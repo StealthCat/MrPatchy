@@ -69,7 +69,8 @@ def test_rebuilt_tokens_evaluate_exactly_like_the_captured_text():
     assert programs['/usr/local/sbin/boot-hook']['run_as'] == ['root', 'dhcpd']
     assert programs['/bin/false']['argv_literal'] == ['/bin/false', 'a"b\\c']
     assert SECRET not in repr(report) and 'example.org' not in repr(report) and '10.5.5.26' not in repr(report)
-    assert 'MSFT' in repr(report)  # a class match condition is part of the reported scope context
+    # The class name is the reported scope; its 'match if' condition is not evaluated by the contract and is dropped.
+    assert [20, 'string', 'phones'] in report['tokens'] and 'MSFT' not in repr(report)
 
 
 FRAGMENTS = [
@@ -115,6 +116,41 @@ def test_unquoted_secret_punctuation_and_non_ascii_values_are_dropped():
     assert any(t == [5, 'string', '\u00e9'] for t in report['tokens'])  # kept inside execute()
     raw = de.assess_config([{'path': CONF, 'state': 'regular', 'text': text}])
     assert _norm(_via_agent(text)[2]) == _norm(raw)
+
+
+@pytest.mark.parametrize('secret', ['AbCd/if+SeCrEtTaIl0123/xyz==', 'Qw+subnet/HiddenPart9==', 'zz/HOST+Tail42==', 'a+Group/b+Include/c==',
+                                    'q/execute+Tail7==', 'x/Switch+y/elsif+Tail==', 'p+case/q+if+Tail=='])
+def test_keyword_fragments_of_unquoted_secrets_never_start_retention(secret):
+    # Review of #1713: a base64 fragment equal to a retaining keyword turned retention on for the rest of the secret.
+    text = (f'key k {{ algorithm hmac-md5; secret {secret}; }}\nkey "q" {{ secret "{secret}"; }}\n'
+            f'failover peer "p" {{ primary; secret {secret}; }}\noption x {secret};\n'
+            f'subnet 10.0.0.0 netmask 255.0.0.0 {{ on commit {{ execute("/bin/a", "b"); }} }}\n')
+    report = agent.parse_dhcpd(text.encode())
+    persistence.validate_dhcpd(report, CONF)
+    keywords = persistence.DHCPD_KEYWORDS
+    leaked = [t for t in report['tokens'] if t[0] <= 4 and t[1] in ('name', 'number', 'string') and t[2].lower() not in keywords]
+    assert leaked == [] and 'Tail' not in repr(report) and 'HiddenPart' not in repr(report)
+    assert any(t == [5, 'string', '/bin/a'] for t in report['tokens'])
+    raw = de.assess_config([{'path': CONF, 'state': 'regular', 'text': text}])
+    assert _norm(_via_agent(text)[2]) == _norm(raw)
+
+
+def test_validator_rejects_values_kept_after_a_keyword_fragment():
+    # A forged upload keeping a secret's tail after an 'if' fragment is refused by the controller.
+    report = agent.parse_dhcpd(b'key k { secret Ab/if+x; }\n')
+    tokens = [[1, 'name', 'key'], [1, 'dropped', ''], [1, 'punct', '{'], [1, 'dropped', ''], [1, 'name', 'if'],
+              [1, 'punct', '+'], [1, 'name', 'SeCrEt'], [1, 'punct', ';'], [1, 'punct', '}']]
+    with pytest.raises(ValueError, match='not retained'):
+        persistence.validate_dhcpd({**report, 'tokens': tokens}, CONF)
+
+
+def test_statement_start_keywords_still_retain_after_else_and_case_labels():
+    text = ('switch (option host-name) { case "a": execute("/bin/case-a"); default: if exists x { execute("/bin/d"); } }\n'
+            'if a { execute("/bin/1"); } else if b = "c" { execute("/bin/2"); } else { execute("/bin/3"); }\n')
+    raw = de.assess_config([{'path': CONF, 'state': 'regular', 'text': text}])
+    report, _, rebuilt = _via_agent(text)
+    assert _norm(rebuilt) == _norm(raw)
+    assert {p['program'] for p in raw['programs']} == {'/bin/case-a', '/bin/d', '/bin/1', '/bin/2', '/bin/3'}
 
 
 def test_retention_bounded_gap_reports_the_brace_line():

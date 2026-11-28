@@ -595,19 +595,31 @@ _DHCPD_WORD=re.compile(r'[A-Za-z0-9-][A-Za-z0-9_-]*')
 
 
 def dhcpd_retained(tokens):
-    """Indexes that may keep a value, the same rule as the agent: from a retaining keyword to ';' at parenthesis
-    depth 0 or the next brace."""
+    """Indexes that may keep a value, the same rule as the agent: from a retaining keyword where a statement can
+    start (file start, after a depth-0 ';', after a brace, after a depth-0 case/default label ':' and after a
+    statement-start 'else') to ';' at parenthesis depth 0 or the next brace. A keyword inside a dropped value,
+    such as an unquoted key secret, never starts retention (#1713 review)."""
     keep=[False]*len(tokens);active=False;depth=0
+    start=True;first=None;outer=0
     for index,(_,kind,value) in enumerate(tokens):
+        punct=kind=='punct'
         if active:
-            if kind=='punct' and value in '{}':active=False
-            elif kind=='punct' and value==';' and not depth:active=False
+            if punct and value in '{}':active=False
+            elif punct and value==';' and not depth:active=False
             else:
                 keep[index]=True
-                if kind=='punct' and value=='(':depth+=1
-                elif kind=='punct' and value==')':depth=max(0,depth-1)
+                if punct and value=='(':depth+=1
+                elif punct and value==')':depth=max(0,depth-1)
                 continue
-        if kind=='name' and value.lower() in DHCPD_RETAIN:active=True;depth=0
+            outer=0
+        if punct and value in '{}':start=True;first=None;outer=0;continue
+        if punct and value==';' and not outer:start=True;first=None;continue
+        if punct and value==':' and not outer and first in ('case','default'):start=True;first=None;continue
+        word=value.lower() if kind=='name' else None
+        if start and word in DHCPD_RETAIN:active=True;depth=0;start=False;continue
+        if punct and value=='(':outer+=1
+        elif punct and value==')':outer=max(0,outer-1)
+        if start:first=word;start=word=='else'
     return keep
 
 

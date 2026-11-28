@@ -2819,20 +2819,34 @@ def _dhcpd_lex(text):
 def dhcpd_retained(tokens):
     """Which token indexes keep their value: from a retaining keyword to ';' at parenthesis depth 0, or to
     the next brace. A brace inside open parentheses ends retention early and is reported with the line of the
-    first such brace (None when retention was never cut)."""
+    first such brace (None when retention was never cut). A retaining keyword counts only where a statement
+    can start (file start, after a depth-0 ';', after a brace, after a depth-0 case/default label ':' and
+    after a statement-start 'else'), so a fragment of an unquoted value, such as 'if' or 'subnet' inside a
+    base64 key secret, never turns retention on (#1713 review). app/persistence.validate_dhcpd applies the
+    same rule."""
     keep=[False]*len(tokens);active=False;depth=0;bounded=None
+    start=True;first=None;outer=0
     for index,(kind,value,line) in enumerate(tokens):
+        punct=kind=='punct'
         if active:
-            if kind=='punct' and value in '{}':
+            if punct and value in '{}':
                 if depth and bounded is None:bounded=line
                 active=False
-            elif kind=='punct' and value==';' and not depth:active=False
+            elif punct and value==';' and not depth:active=False
             else:
                 keep[index]=True
-                if kind=='punct' and value=='(':depth+=1
-                elif kind=='punct' and value==')':depth=max(0,depth-1)
+                if punct and value=='(':depth+=1
+                elif punct and value==')':depth=max(0,depth-1)
                 continue
-        if kind=='name' and value.lower() in DHCPD_RETAIN:active=True;depth=0
+            outer=0
+        if punct and value in '{}':start=True;first=None;outer=0;continue
+        if punct and value==';' and not outer:start=True;first=None;continue
+        if punct and value==':' and not outer and first in ('case','default'):start=True;first=None;continue
+        word=value.lower() if kind=='name' else None
+        if start and word in DHCPD_RETAIN:active=True;depth=0;start=False;continue
+        if punct and value=='(':outer+=1
+        elif punct and value==')':outer=max(0,outer-1)
+        if start:first=word;start=word=='else'
     return keep,bounded
 
 
