@@ -6,6 +6,10 @@ on:
         description: Use 4,500 ms loopback responses for the cross-server paced fixture
         type: boolean
         default: false
+      slow_same_server_provider:
+        description: Use the 4,500 ms same-server fixture in place of the cross-server paced fixture
+        type: boolean
+        default: false
   pull_request:
     paths:
       - '.github/workflows/ai-sqlite-benchmark.yml'
@@ -15,16 +19,16 @@ permissions:
 
 jobs:
   capped-fixture:
-    name: Capped fixture (${{ matrix.database }}, ${{ matrix.layout }})
+    name: Capped fixture (${{ matrix.database }}, ${{ matrix.label || matrix.layout }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      BENCHMARK_PROVIDER_DELAY: ${{ matrix.layout == 'cross-server-paced' && inputs.slow_paced_provider && '4500' || '150' }}
+      BENCHMARK_PROVIDER_DELAY: ${{ matrix.layout == 'paced' && (inputs.slow_paced_provider || inputs.slow_same_server_provider) && '4500' || '150' }}
     strategy:
       fail-fast: false
       matrix:
         database: [sqlite, mysql]
-        layout: [cross-server, same-server, cross-server-paced]
+        layout: [cross-server, same-server, paced]
         include:
           - layout: cross-server
             hosts: 8
@@ -34,9 +38,10 @@ jobs:
             hosts: 1
             artifact-suffix: -same-server
             control-mode: daily_cap
-          - layout: cross-server-paced
-            hosts: 8
-            artifact-suffix: -paced
+          - layout: paced
+            label: ${{ inputs.slow_same_server_provider && 'same-server-paced' || 'cross-server-paced' }}
+            hosts: ${{ inputs.slow_same_server_provider && 1 || 8 }}
+            artifact-suffix: ${{ inputs.slow_same_server_provider && '-same-server-paced' || '-paced' }}
             control-mode: rate_and_daily
             starts-per-hour: 1000
     services:
@@ -133,6 +138,8 @@ jobs:
               side = series[mode]
               if side["fixture_hosts"] != expected_hosts:
                   raise SystemExit(f"{mode}: expected {expected_hosts} fixture hosts")
+              if expected_hosts == 1 and side.get("single_server_slots") != 4:
+                  raise SystemExit(f"{mode}: expected four configured slots for the fixture server")
               if side["ai_control_mode"] != expected_mode:
                   raise SystemExit(f"{mode}: expected {expected_mode} AI control mode")
               if side.get("fixture_rate", {}).get("starts_per_hour") != expected_rate:
