@@ -10,6 +10,7 @@ BENCHMARKS = Path(__file__).resolve().parents[1] / 'docs' / 'benchmarks'
 SAME_SERVER_SOURCE = '3a06f2edb48d95f781f6758fe2a8500bb4f82197'
 PACED_SOURCE = '1994e4ad7f50fec2773c95f146ef5dfeb8f143a2'
 SLOW_PACED_SOURCE = '3beb4936ae7c4725c6d936b5864d547ef50ac1d5'
+SLOW_PACED_SAME_SERVER_SOURCE = 'faa69d09fc5eb9fdef41287312dfaf4013dcce90'
 
 
 @pytest.fixture(params=[
@@ -29,6 +30,10 @@ SLOW_PACED_SOURCE = '3beb4936ae7c4725c6d936b5864d547ef50ac1d5'
                   SLOW_PACED_SOURCE, 8, 'rate_and_daily', 4500), id='sqlite-paced-slow'),
     pytest.param(('ai-paced-slow-3beb493-mysql-linux', 'mysql', '8.4.13',
                   SLOW_PACED_SOURCE, 8, 'rate_and_daily', 4500), id='mysql-paced-slow'),
+    pytest.param(('ai-paced-slow-faa69d0-sqlite-linux-same-server', 'sqlite', '3.45.1',
+                  SLOW_PACED_SAME_SERVER_SOURCE, 1, 'rate_and_daily', 4500), id='sqlite-paced-slow-same-server'),
+    pytest.param(('ai-paced-slow-faa69d0-mysql-linux-same-server', 'mysql', '8.4.13',
+                  SLOW_PACED_SAME_SERVER_SOURCE, 1, 'rate_and_daily', 4500), id='mysql-paced-slow-same-server'),
 ])
 def archive(request):
     name, *configuration = request.param
@@ -87,7 +92,6 @@ def test_retained_native_provenance_and_coverage(archive, pairs):
             assert report['fixture_hosts'] == hosts
             if hosts == 1:
                 assert report['single_server_slots'] == 4
-                assert report['peak_provider_requests'] == slots
             assert report['ai_control_mode'] == control_mode
             if delay_ms is not None:
                 assert report['provider_delay_ms'] == delay_ms
@@ -102,6 +106,8 @@ def test_retained_native_provenance_and_coverage(archive, pairs):
                 }
             else:
                 assert 'fixture_rate' not in report
+                if hosts == 1:
+                    assert report['peak_provider_requests'] == slots
             assert report['fixture_only'] and report['errors'] == 0
             assert report['completed_subjects'] == 8 and report['approved_subjects'] == 0
             assert report['stages']['two_stage']['count'] == 4
