@@ -1,5 +1,5 @@
 """Read-only review of bounded stored startup metadata and parsed cron jobs, never job/default attestation."""
-from . import autofs_program_maps, clamav_event_commands, cron_loading, dhcpd_execute, dovecot_services, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, runit_services, samba_commands, strongswan_updown
+from . import autofs_program_maps, pam_namespace_init, clamav_event_commands, cron_loading, dhcpd_execute, dovecot_services, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, runit_services, samba_commands, strongswan_updown
 from .db import Host
 from .incidents import digest
 import fnmatch
@@ -79,7 +79,7 @@ GAPS=[
     'Samba: the /etc/samba directory (smb.conf, files it includes there, and any other files it holds, such as smbpasswd or lmhosts, as metadata and SHA-256 only) and the RPM-family /etc/sysconfig/samba options file (which supplies SMBDOPTIONS and NMBDOPTIONS) are hashed as startup files, and agents that report them reduce every regular file under /etc/samba from the hashed bytes to logical lines with the Samba 4.19 tini.c rules. This view evaluates /etc/samba/smb.conf and its includes and shows which root preexec/postexec commands smbd runs as root, which preexec/postexec commands it runs as the connecting user or force user account, for which share (including the implicit IPC$ share), whether a failing command refuses the connection, and which global user, group, share and printer management scripts, panic action and other configured programs it runs, with each source line. Only section names and the parameters the evaluation reads keep their text; every other line, including passwords and smbpasswd entries, is dropped, and commands use the same best-effort redaction as cron commands. A file Samba would reject is shown with its line, because smbd then does not load it. Files included from outside /etc/samba, symlinked files, % substituted includes, the registry configuration backend, /etc/passwd (so a force user other than root is not resolved), the private and state directories under /var/lib/samba, options set in the service unit or passed on the command line (-s), printing, dfree and magic script commands, whether smbd runs and the commands themselves are not observed or evaluated. A custom /etc/sysconfig path saved earlier keeps its own scope and leaves the options file to built-in scope.',
     'CUPS: the /etc/cups directory (printers.conf, classes.conf, cups-files.conf, cupsd.conf, ppd, ssl and any other files it holds, as metadata and SHA-256 only; device URI credentials, certificates and keys are never stored) is hashed as startup files by agents that report it, but which <ServerBin>/backend/<scheme> program cupsd runs for each printers.conf DeviceURI on every print job, and whether it runs as root (a backend with no world-execute bit) or as the configured User (normally lp), are not yet evaluated in this view. cupsd rewrites printers.conf and subscriptions.conf when queue state changes, so a changed hash there does not by itself mean an administrator edited a device URI. The backend, filter and notifier programs under /usr/lib/cups, configuration passed with cupsd -c or -s, whether cupsd runs and the programs themselves are not observed or evaluated.',
     'Squid: the /etc/squid directory (squid.conf, conf.d and any other files it holds, such as cachemgr.conf, mime.conf or errorpage.css, as metadata and SHA-256 only; helper credentials, cachemgr passwords and other values are never stored) is hashed as startup files by agents that report it, but which url_rewrite_program, store_id_program, auth_param program and external_acl_type helpers squid starts for proxied requests, with which argv, and whether they run as cache_effective_user or the compiled-in default account, are not yet evaluated in this view. Files included from outside /etc/squid, the RPM-family /etc/sysconfig/squid options file, configuration passed with squid -f or set in the service unit, the compiled-default helpers (unlinkd, pinger, logfile daemon) and SSL helper programs, whether squid runs and the helper programs themselves are not observed or evaluated.',
-    'pam_namespace: /etc/security/namespace.conf, the /etc/security/namespace.d drop-in directory and the default init script /etc/security/namespace.init are hashed as startup files, as metadata and SHA-256 only, by agents that report them. The mode shows whether namespace.init is executable. Which polyinstantiated directories pam_namespace configures, which init script (namespace.init or a per-directory iscript=) it runs as root on every session open with which argv, and whether a configuration error fails every session are not yet evaluated in this view. Which PAM services load pam_namespace.so and with which arguments, iscript= programs outside /etc/security/namespace.d, the rest of /etc/security, the polyinstantiated instance directories, whether any session uses pam_namespace and the scripts\' behaviour are not observed or evaluated. A custom /etc/security path saved earlier keeps its own scope and leaves these three paths to built-in scope.',
+    'pam_namespace: /etc/security/namespace.conf, the /etc/security/namespace.d drop-in directory and the default init script /etc/security/namespace.init are hashed as startup files, as metadata and SHA-256 only, by agents that report them. The mode shows whether namespace.init is executable. Agents that report them also reduce namespace.conf and each non-hidden namespace.d/*.conf drop-in, from the hashed bytes, to the lines pam_namespace reads (comments and blank lines dropped; a line over 8192 characters is withheld and more than 1024 lines truncate, either making the view incomplete). This view evaluates which polyinstantiated directories they configure, which init script (namespace.init or a per-directory iscript=) runs as root on every session open with which argv, whether the script state from the recorded mode makes the session fail, and whether a configuration error fails every session. The Linux-PAM version that decides the argv form is not verified. Which PAM services load pam_namespace.so and with which arguments, iscript= programs outside /etc/security/namespace.d, the rest of /etc/security, the polyinstantiated instance directories, whether any session uses pam_namespace and the scripts\' behaviour are not observed or evaluated. A custom /etc/security path saved earlier keeps its own scope and leaves these three paths to built-in scope.',
     'Symlink targets are recorded, not followed. Custom scope does not imply individual jobs or referenced scripts were inspected.',
     'Package ownership/default authenticity and custom-versus-vendor origin are not assessed; no AI classification is made.',
     'Exception for at queues: Debian-family at job files in /var/spool/cron/atjobs are parsed into a queue, job number, scheduled time, owner and up to 32 command lines from the hashed bytes by agents that report them. Exported environment values are counted, never stored; commands use the same best-effort redaction; unrecognized layouts are shown as unparsed. Whether atd runs is not evaluated, and the RHEL-family /var/spool/at queue is outside built-in scope.',
@@ -658,6 +658,107 @@ def samba_text_search(entry):
     return ' '.join(i.get('value') or i.get('name') or '' for i in entry.get('samba',{}).get('lines',()))
 
 
+def pam_namespace_state(entry):
+    """Whether namespace.conf/namespace.d lines were reported, refused (NUL or invalid UTF-8) or not reported (older agent)."""
+    if 'pam_namespace' in entry:return 'parsed' if entry['pam_namespace']['parsed'] else 'unparsed'
+    return 'not_reported' if entry['kind']=='regular' and persistence.pam_namespace_reads(entry['path']) else None
+
+
+def pam_namespace_text(report):
+    """Rebuild text app/pam_namespace_init reads identically: each reported line at its own line number."""
+    items=report['lines']
+    if not items:return ''
+    lines=['']*items[-1]['line']
+    for item in items:lines[item['line']-1]=item['text']
+    return '\n'.join(lines)+'\n'
+
+
+_PAM_NAMESPACE_HOLDERS=('pam_namespace','pam_namespace_d','pam_namespace_init')
+_PAM_NAMESPACE_KEPT=('path','line','polydir','instance_prefix','method','flags','iscript','script','script_state','effect',
+                     'expansions','applies_to','create_accounts','error','fields')
+
+
+def _pam_namespace_bounded(value):
+    if isinstance(value,str):return value[:300]
+    if isinstance(value,list):return [_pam_namespace_bounded(v) for v in value[:64]]
+    if isinstance(value,dict):return {k:_pam_namespace_bounded(v) for k,v in value.items()}
+    return value
+
+
+def pam_namespace_view(inventory):
+    """Evaluate app/pam_namespace_init over the agents' reduced namespace.conf and namespace.d drop-ins, with
+    init-script states from the recorded modes. Unreported, refused, truncated and symlinked files stay
+    unobserved, and the PAM services that load pam_namespace.so (and their arguments) are not joined yet.
+    Never a safety verdict and never authorizes a response."""
+    conf,root,init=persistence.PAM_NAMESPACE_CONF,persistence.PAM_NAMESPACE_D,persistence.PAM_NAMESPACE_INIT
+    entries={e['path']:e for e in inventory['entries']}
+    missing=set(inventory['missing_roots']);gaps=[]
+    # The agent records a gap as '<path>: <reason>' and stops listing at 50, so a directory listing is
+    # complete only when no recorded gap can concern it and no gap went unrecorded.
+    listed=root not in missing and (inventory['state']=='collected' or (inventory['skipped']<=len(inventory['gaps'])
+           and not any(g.startswith(('Inventory:',root+':',root+'/')) for g in inventory['gaps'])))
+
+    def observed(path):
+        entry=entries.get(path)
+        if entry is None:
+            if path in missing:return {'state':'absent'}
+            gaps.append({'code':'file_not_recorded','path':path,'blocking':True});return {'state':'unknown'}
+        if entry['kind']=='symlink':
+            gaps.append({'code':'symlink_not_followed','path':path,'blocking':True});return {'state':'unknown'}
+        state=pam_namespace_state(entry)
+        if state=='not_reported':
+            gaps.append({'code':'not_reported_by_agent','path':path,'blocking':True});return {'state':'unknown'}
+        report=entry['pam_namespace']
+        if state=='unparsed':
+            gaps.append({'code':report['error'],'path':path,'blocking':True});return {'state':'unknown'}
+        if report['truncated']:gaps.append({'code':'line_limit_reached','path':path,'limit':persistence.PAM_NAMESPACE_LINES,'blocking':True})
+        if report['withheld']:gaps.append({'code':'lines_withheld','path':path,'lines':report['withheld'][:64],'limit':persistence.PAM_NAMESPACE_TEXT,'blocking':True})
+        return {'state':'regular','text':pam_namespace_text(report)}
+
+    listing={'state':'absent'} if root in missing else {'state':'unknown'}
+    if listed:
+        children={}
+        for path in sorted(entries):
+            if not path.startswith(root+'/'):continue
+            name,_,rest=path[len(root)+1:].partition('/')
+            if rest:
+                # glob() also returns a directory named *.conf; pam_namespace's reading of it is not modelled.
+                if name.endswith('.conf') and not name.startswith('.'):children.setdefault(name,{'state':'not_regular'})
+            elif name.endswith('.conf') and not name.startswith('.'):children[name]=observed(path)
+            else:children[name]={'state':'unknown'}
+        listing={'state':'listed','entries':children}
+
+    def script_state(path):
+        entry=entries.get(path)
+        if entry is not None:
+            if entry['kind']=='regular':return 'executable' if entry['mode']&0o111 else 'not_executable'
+            return 'unknown'
+        if posixpath.normpath(path)!=path:return 'unknown'
+        if path==init and init in missing:return 'absent'
+        if path.startswith(root+'/') and (root in missing or (listed and '/' not in path[len(root)+1:])):return 'absent'
+        return 'unknown'
+
+    observation={'model':None,'namespace_conf':observed(conf),'namespace_d':listing}
+    first=pam_namespace_init.resolve(observation)
+    scripts={d['script']:script_state(d['script']) for d in first['directories']}
+    for path,state in scripts.items():
+        if state=='unknown' and entries.get(path,{}).get('kind')=='symlink':gaps.append({'code':'script_symlink_not_followed','path':path,'blocking':True})
+    result=pam_namespace_init.resolve({**observation,'scripts':scripts})
+    gaps+=[{**_pam_namespace_bounded(g),'blocking':True} for g in result['gaps']]
+    gaps.append({'code':'pam_stack_not_joined','detail':'which PAM services load pam_namespace.so, and whether they pass ignore_config_error or unmnt_only, are not evaluated','blocking':False})
+    return {'config_outcome':result['config_outcome'],'config_fatal':result['config_fatal'],'session_stops_at':result['session_stops_at'],
+            'commands':[_pam_namespace_bounded(c) for c in result['commands'][:128]],'reachable_commands':result['reachable_commands'],
+            'directories':[_pam_namespace_bounded({k:d.get(k) for k in _PAM_NAMESPACE_KEPT}) for d in result['directories'][:128]],
+            'invalid_lines':[_pam_namespace_bounded({k:d.get(k) for k in ('path','line','error','fields')}) for d in result['invalid_lines'][:128]],
+            'sources':result['sources'][:64],'model':result['model'],'model_verified':False,
+            'complete':not any(g['blocking'] for g in gaps),'gaps':gaps[:100],'not_modelled':result['not_modelled'],
+            'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
+
+
+def pam_namespace_text_search(entry):
+    return ' '.join(i['text'] for i in entry.get('pam_namespace',{}).get('lines',()))
+
+
 def dovecot_text_search(entry):
     return ' '.join(i.get('pattern') or i.get('name') or i.get('value') or '' for i in entry.get('dovecot',{}).get('statements',()))
 
@@ -1043,6 +1144,11 @@ def catalog_rows(inventory):
             states=[samba_state(e) for e in found]
             parsed=states.count('parsed')
             label+=f' · {parsed} parsed file{"" if parsed==1 else "s"}'+(' · not reported by this agent version' if 'not_reported' in states else '')
+        if key in ('pam_namespace','pam_namespace_d'):
+            found=[e for e in inventory['entries'] if mechanism(e['path'])[0]==key and e['kind']=='regular' and persistence.pam_namespace_reads(e['path'])]
+            states=[pam_namespace_state(e) for e in found]
+            parsed=states.count('parsed')
+            label+=f' · {parsed} parsed file{"" if parsed==1 else "s"}'+(' · not reported by this agent version' if 'not_reported' in states else '')
         if key in ('strongswan','strongswan_rpm'):
             found=[e for e in inventory['entries'] if mechanism(e['path'])[0]==key and e['kind']=='regular']
             states=[strongswan_state(e) for e in found]
@@ -1127,16 +1233,23 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         state=samba_state(entry)
         if state:row['samba_state']=state
         if entry['path']==samba_commands.DEFAULT_CONFIG_PATH and state in ('parsed','unparsed'):row['samba']=samba_view(inventory)
+        state=pam_namespace_state(entry)
+        if state:row['pam_namespace_state']=state
+        if state=='parsed':row['pam_namespace_lines']=len(entry['pam_namespace']['lines'])
         if entry['path'] in loading:row['cron_loading']=loading[entry['path']]
         jobs=' '.join(str(j['account'] or '')+' '+j['command'] for j in entry.get('cron',{}).get('jobs',()))
         # Built-in paths added after the baseline was collected were never compared, so they are not "unchanged".
         if changes is not None and within(entry['path'],newly) and not within(entry['path'],earlier):row['change']='not_in_baseline'
-        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+samba_text_search(entry)).casefold():rows.append(row)
+        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+samba_text_search(entry)+' '+pam_namespace_text_search(entry)).casefold():rows.append(row)
     rows.sort(key=lambda r:r['path'])
     rows=with_at_jobs(rows,inventory,q,changes)
     # One runit evaluation (#1628), on the first matching runit row: /etc/service itself when it was recorded.
     holder=next((r for r in rows if r['path']==RUNIT_SCAN_DIR),None) or next((r for r in rows if r['mechanism'] in ('runit','runit_stages','runit_sv')),None)
     if holder is not None:holder['runit']=runit_view(inventory)
+    # One pam_namespace evaluation (#1564), on namespace.conf when it is listed, otherwise the first drop-in or init-script row.
+    if persistence.PAM_NAMESPACE_CONF in inventory['scope']:
+        holder=next((r for r in rows if r['path']==persistence.PAM_NAMESPACE_CONF),None) or next((r for r in rows if r['mechanism'] in _PAM_NAMESPACE_HOLDERS),None)
+        if holder is not None:holder['pam_namespace']=pam_namespace_view(inventory)
     catalog=catalog_rows(inventory)
     parsed=[e for e in inventory['entries'] if 'cron' in e]
     cron={'files':len(parsed),'jobs':sum(len(e['cron']['jobs']) for e in parsed),'unparsed':sum(e['cron']['unparsed'] for e in parsed),

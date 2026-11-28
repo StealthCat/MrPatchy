@@ -2570,6 +2570,44 @@ def parse_postgresql(data,path):
     return result
 
 
+# pam_namespace (#1564): /etc/security/namespace.conf and every non-hidden namespace.d/*.conf drop-in are
+# reduced, from the exact hashed bytes, to the lines app/pam_namespace_init reads: getline() splits on '\n',
+# leading isspace is skipped, the first '#' ends the line (even inside quotes) and empty lines are dropped.
+# Each remaining line keeps its number and text, because every field (polydir, instance prefix, method
+# flags with iscript=, uids) decides which init script root runs on session open. A line longer than the
+# text limit is withheld by number and the line limit truncates; both leave the view incomplete. Nothing
+# is run.
+PAM_NAMESPACE_CONF = '/etc/security/namespace.conf'
+PAM_NAMESPACE_D = '/etc/security/namespace.d'
+PAM_NAMESPACE_LINE_LIMIT = 1024
+PAM_NAMESPACE_TEXT_LIMIT = 8192
+PAM_NAMESPACE_SPACE = ' \t\n\v\f\r'
+
+
+def pam_namespace_reads(path):
+    if path==PAM_NAMESPACE_CONF:return True
+    name=path[len(PAM_NAMESPACE_D)+1:]
+    return path.startswith(PAM_NAMESPACE_D+'/') and '/' not in name and name.endswith('.conf') and not name.startswith('.')
+
+
+def parse_pam_namespace(data):
+    """Reduce namespace.conf or one namespace.d drop-in to the lines app/pam_namespace_init evaluates."""
+    result={'parsed':False,'error':None,'lines':[],'withheld':[],'truncated':False}
+    if b'\x00' in data:result['error']='nul_byte';return result
+    try:text=data.decode('utf-8')
+    except UnicodeDecodeError:result['error']='invalid_utf8';return result
+    raw=text.split('\n')
+    if raw and raw[-1]=='':raw.pop()
+    for number,line in enumerate(raw,1):
+        line=line.lstrip(PAM_NAMESPACE_SPACE).split('#',1)[0]
+        if not line:continue
+        if len(result['lines'])+len(result['withheld'])>=PAM_NAMESPACE_LINE_LIMIT:result['truncated']=True;break
+        if len(line)>PAM_NAMESPACE_TEXT_LIMIT:result['withheld'].append(number);continue
+        result['lines'].append({'line':number,'text':line})
+    result['parsed']=True
+    return result
+
+
 # Samba (#1580): every regular file under /etc/samba is reduced, from the exact hashed bytes, to the
 # logical lines app/samba_commands reads (lib/util/tini.c line handling, Samba 4.19). Section headers, the
 # parameters the contract tracks and the line Samba rejects a file at are kept; every other line, including
@@ -3107,6 +3145,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         if dhcpd and content is None:content=bytearray()
         samba=cron_jobs and samba_reads(str(path))
         if samba and content is None:content=bytearray()
+        pam_namespace=cron_jobs and pam_namespace_reads(str(path))
+        if pam_namespace and content is None:content=bytearray()
         if len(report['entries'])>=256 or time.monotonic()>deadline:
             raise TimeoutError('Persistence inventory budget exhausted')
         try:
@@ -3174,6 +3214,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 row['dhcpd']=parse_dhcpd(bytes(content))
             if samba and row['kind']=='regular':
                 row['samba']=parse_smb_conf(bytes(content))
+            if pam_namespace and row['kind']=='regular':
+                row['pam_namespace']=parse_pam_namespace(bytes(content))
             report['entries'].append(row)
         except (OSError,ValueError) as error:gap(path,type(error).__name__)
         finally:
