@@ -181,7 +181,7 @@ def test_catalogs_label_paths_and_state_the_gap():
     for other in (SECURITY + '/limits.conf', SECURITY + '/namespace.conf.bak', SECURITY + '/namespace.d.old/x.conf'):
         assert startup_inventory.mechanism(other)[0] == 'additional'
     gap = next(g for g in startup_inventory.GAPS if g.startswith('pam_namespace:'))
-    assert 'not yet evaluated' in gap and 'iscript=' in gap and 'pam_namespace.so' in gap and 'as root' in gap
+    assert 'This view evaluates' in gap and 'iscript=' in gap and 'pam_namespace.so' in gap and 'as root' in gap
     mechanism = next(m for m in startup_catalog._MECHANISMS if m['id'] == 'pam_namespace')
     assert [loc['path'] for loc in mechanism['locations']] == list(NEW)
     assert mechanism['trigger'] == 'login' and mechanism['parse'] == 'metadata'
