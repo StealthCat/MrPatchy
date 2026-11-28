@@ -544,6 +544,7 @@ def test_reply_revalidation_scans_rpm_inventory_once_for_five_packages(admin, mo
     version_index = update_scores.version_index
     reply_started = False
     scans = []
+    host_reads = []
 
     def change_inventory(*args, **kwargs):
         nonlocal reply_started
@@ -567,11 +568,24 @@ def test_reply_revalidation_scans_rpm_inventory_once_for_five_packages(admin, mo
             scans.append(('indexed', set(index)))
         return index
 
+    def observe_host_read(_connection, _cursor, statement, parameters, _context, _many):
+        if reply_started and statement.startswith('SELECT hosts.'):
+            host_reads.append((statement.partition('\n')[0], parameters))
+
     monkeypatch.setattr(ai, 'request', change_inventory)
     monkeypatch.setattr(update_scores, 'versions', observe_versions)
     monkeypatch.setattr(update_scores, 'version_index', observe_index)
-    update_scores.run_one()
+    event.listen(engine, 'before_cursor_execute', observe_host_read)
+    try:
+        update_scores.run_one()
+    finally:
+        event.remove(engine, 'before_cursor_execute', observe_host_read)
 
+    assert len(host_reads) == 1
+    query, bindings = host_reads[0]
+    assert 'JSON_EXTRACT' in query.upper()
+    assert not query.startswith('SELECT hosts.id, hosts.inventory')
+    assert all(field in str(bindings) for field in ('os', 'package_manager', 'rpm_packages'))
     assert sent == expected
     assert sent[0]['installed'] == ['0:1.1-1', '0:1.2-1']
     assert sent[-1]['installed'] == ['1']
