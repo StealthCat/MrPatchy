@@ -744,7 +744,7 @@ def samba_view(inventory):
     gaps.append({'code':'passwd_not_collected','detail':'force user accounts other than root are not resolved to a uid','blocking':False})
     gaps.append({'code':'service_options_not_evaluated','detail':'smbd -s/--configfile options in the service unit or /etc/sysconfig/samba are not evaluated','blocking':False})
     redacted=any(i['op']=='set' and i['redacted'] for e in entries.values() for i in e.get('samba',{}).get('lines',()))
-    keep=('parameter','share','template','command','account','trigger','file','line','implicit_share','forced_user','root_for_admin_users',
+    keep=('parameter','share','template','command','account','trigger','file','line','implicit_share','copied_from','forced_user','root_for_admin_users',
           'share_available','refuses_connection_on_failure')
     return {'config_file':config,'state':'evaluated','loads':result['loads'],'reject_reason':(result['reject_reason'] or '')[:300] or None,
             'commands':[{k:c.get(k) for k in keep} for c in result['commands'][:512]],'root_commands':len(result['root_commands']),

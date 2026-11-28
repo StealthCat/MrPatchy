@@ -45,7 +45,7 @@ def test_empty_include_is_ignored_like_native_strongswan():
     assert result['complete'] and not result['gaps']
     assert [(c['connection'], c['child'], c['command']) for c in result['commands']] == [('site', 'net', '/usr/local/bin/up.sh marker')]
     assert {'code': 'include_pattern_empty', 'file': CONF, 'line': 1} in result['notes']
-    assert result['contract_version'] == 2
+    assert result['contract_version'] == 3
 
 
 def test_agent_reports_an_empty_include_and_the_controller_accepts_it():
