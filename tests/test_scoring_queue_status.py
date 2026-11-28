@@ -77,6 +77,50 @@ def test_each_current_update_is_classified_once_like_the_scheduler(admin, monkey
     assert result['oldest_waiting_since'] == pytest.approx(oldest)
 
 
+def test_queue_summary_projects_inventory_across_pages(admin, monkeypatch):
+    monkeypatch.setattr(scoring_queue_status, 'CHUNK', 4)
+    now = seed()
+    inventories = {
+        'done': {
+            'os': 'ID=almalinux\nVERSION_ID=9',
+            'package_manager': 'rpm',
+            'rpm_packages': [{'name': 'secret-package', 'arch': 'x86_64', 'evr': '0:1-1'}],
+            'status': 'unused inventory text',
+        },
+        'retry': {'os': None, 'package_manager': None},
+        'old-block': {},
+    }
+    with Session() as session:
+        for host_id, inventory in inventories.items():
+            host = session.get(Host, host_id)
+            package = session.get(Package, host_id + ':secret-package')
+            score = session.get(update_scores.UpdateScore, update_scores.identity(host, package))
+            host.inventory = inventory
+            score.id = update_scores.identity(host, package)
+        session.commit()
+
+    host_reads = []
+
+    def observe(_connection, _cursor, statement, parameters, _context, _many):
+        if statement.startswith('SELECT hosts.'):
+            host_reads.append((statement.partition('\n')[0], parameters))
+
+    event.listen(engine, 'before_cursor_execute', observe)
+    try:
+        result = summary(now)
+    finally:
+        event.remove(engine, 'before_cursor_execute', observe)
+
+    assert len(host_reads) == 3
+    for query, bindings in host_reads:
+        assert 'JSON_EXTRACT' in query.upper()
+        assert not query.startswith('SELECT hosts.id, hosts.inventory')
+        assert all(field in str(bindings) for field in ('os', 'package_manager', 'rpm_packages'))
+    assert result['counts'] == {'eligible': 4, 'retry_wait': 2, 'deferred': 1, 'blocked': 1,
+                                'running': 1, 'complete': 1}
+    assert result['next_eligible_at'] == pytest.approx(now + 900)
+
+
 def test_retry_wait_reports_the_hourly_retry_boundary(admin):
     now = seed()
     with Session() as s:
@@ -177,6 +221,8 @@ def test_context_change_counts_as_eligible_exactly_when_the_scheduler_rescores(a
 
 
 def test_summary_leaves_the_scheduler_memo_and_score_rows_untouched(admin, monkeypatch):
+    monkeypatch.setattr(update_scores, '_memo',
+                        lambda *_: pytest.fail('Queue status must use request-local indexes'))
     monkeypatch.setattr(update_scores, 'cached_identity',
                         lambda *_: pytest.fail('One-pass status must not memoize package identities'))
     now = seed()

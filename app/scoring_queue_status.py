@@ -28,7 +28,7 @@ from sqlalchemy.orm import load_only
 
 from . import ai_policy, ai_retry, host_lifecycle, update_scores
 from .ai_runs import AIRun
-from .db import Host, Package, Setting
+from .db import Package, Setting
 from .package_history import version_index
 from .update_scores import UpdateScore
 
@@ -90,7 +90,7 @@ def _current_candidates(session):
         cursor = (packages[-1].available_since, packages[-1].id)
         missing = list(dict.fromkeys(p.host_id for p in packages if p.host_id not in hosts))
         if missing:
-            for host_id, inventory in session.execute(select(Host.id, Host.inventory).where(Host.id.in_(missing))):
+            for host_id, inventory in update_scores.scoring_inventory_rows(session, missing):
                 index = version_index(inventory)
                 context = update_scores._inventory_scoring_context(inventory)
                 hosts[host_id] = update_scores._ScoringHost(host_id, context, index)
