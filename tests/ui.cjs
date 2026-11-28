@@ -265,6 +265,7 @@ const assert=require('assert/strict');
     await require('./ui_startup_dhcpd.cjs')(page,capture);
     await require('./ui_startup_samba.cjs')(page,capture);
     await require('./ui_startup_cups.cjs')(page,capture);
+    await require('./ui_startup_pam_namespace.cjs')(page,capture);
     await require('./ui_startup_strongswan.cjs')(page,capture);
     await require('./ui_startup_runit.cjs')(page,capture);
     await require('./ui_startup_lighttpd.cjs')(page,capture);

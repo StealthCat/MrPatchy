@@ -414,12 +414,11 @@ def run_one():
                             if package and package.candidate:
                                 names_by_host.setdefault(score.host_id, set()).add(package.name)
                         hosts = {
-                            host.id: _ScoringHost(
-                                host.id, _inventory_scoring_context(host.inventory),
-                                version_index(host.inventory, names=names_by_host[host.id]),
+                            host_id: _ScoringHost(
+                                host_id, _inventory_scoring_context(inventory),
+                                version_index(inventory, names=names_by_host[host_id]),
                             )
-                            for host in s.execute(
-                                select(Host.id, Host.inventory).where(Host.id.in_(names_by_host)))
+                            for host_id, inventory in scoring_inventory_rows(s, names_by_host)
                         }
                         for item in rows:
                             row = scores[item['id']]
