@@ -802,6 +802,8 @@ def validate(inventory):
 # Samba configuration (#1580): smbd runs root preexec/postexec as root, preexec/postexec as the
 # connecting user and global scripts from smb.conf; /etc/samba on both families, and the RPM-family
 # /etc/sysconfig/samba options file only.
+# Squid configuration (#1519): squid starts the url_rewrite, store_id, auth_param and external_acl_type
+# helper programs named in squid.conf and its includes, as cache_effective_user; /etc/squid on both families.
 ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
                         '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/request-key.d',
                         '/etc/clamav','/etc/clamd.d','/etc/freshclam.conf','/etc/dovecot',
@@ -811,7 +813,8 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server',
                         '/etc/syslog-ng','/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                         '/etc/collectd','/etc/collectd.conf','/etc/collectd.d',
-                        '/etc/samba','/etc/sysconfig/samba')
+                        '/etc/samba','/etc/sysconfig/samba',
+                        '/etc/squid')
 NEWLY_IN_SCOPE_NOTE=(' Newly covered built-in paths are not in the earlier inventory, so they are listed separately '
                      'and not reported as added; collect a new baseline to include them in future comparisons.')
 
