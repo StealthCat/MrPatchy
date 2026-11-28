@@ -78,15 +78,40 @@ def test_cups_files_settings_match():
     assert 'server_root_relocated' in [g['code'] for g in full['gaps']]
 
 
-@pytest.mark.parametrize('line', ['DeviceURI ipp://a:b@c@host/q', 'DeviceURI ' + 'x' * 1100 + ':/q'])
-def test_inexact_uris_are_flagged(line):
-    report = _report(f'<Printer q>\n{line}\n</Printer>\n')
-    assert report['inexact'] == [2]
+@pytest.mark.parametrize('line,marker', [('DeviceURI ipp://a:b@c@host/q', 'c@host'),
+                                         ('DeviceURI xx' + 'x' * 1100 + ':/q', 'xxxxxxxxxx'),
+                                         ('DeviceURI ipp://' + 'u' * 1100 + ':' + SECRET + '@host/q', 'uuuuuuuuuu')])
+def test_inexact_uris_are_withheld(line, marker):
+    text = f'<Printer q>\n{line}\n</Printer>\n<Printer other>\nDeviceURI lpd://h/o\n</Printer>\n'
+    report = _report(text)
+    assert report['inexact'] == [2] and report['credentials_removed'] == []
+    # The source line stays, without any URI text, and no backend metadata is looked up from it.
+    assert {'line': 2, 'directive': 'DeviceURI', 'value': None} in report['lines']
+    sent = json.dumps(report)
+    assert marker not in sent and SECRET not in sent and 'ipp' not in sent
+    assert not any(p.endswith('/backend/ipp') or 'xxxx' in p for p in report['observed'])
     entry = {'path': PRINTERS, 'kind': 'regular', 'uid': 0, 'gid': 7, 'mode': 0o640, 'size': 1, 'mtime_ns': 1,
              'sha256': 'a' * 64, 'cups': report}
     view = si.cups_view(_inventory(entry))
     assert {'code': 'agent_value_inexact', 'path': PRINTERS, 'line': 2, 'blocking': True} in view['gaps']
     assert not view['complete']
+    # No speculative backend row (such as the section's default file:///dev/null) for the withheld queue;
+    # the other queue is still shown.
+    assert [r['printer'] for r in view['backends']] == ['other']
+    assert marker not in json.dumps(view) and 'ipp' not in json.dumps(view)
+    assert marker not in si.cups_text_search(entry) and 'ipp' not in si.cups_text_search(entry)
+
+
+def test_validator_requires_inexact_uris_withheld():
+    report = _report('<Printer q>\nDeviceURI ipp://a:b@c@host/q\n</Printer>\n')
+    bad = copy.deepcopy(report)
+    bad['lines'][1]['value'] = 'ipp://c@host/q'
+    with pytest.raises(ValueError):
+        persistence.validate_cups(bad, PRINTERS)
+    bad = copy.deepcopy(report)
+    bad['credentials_removed'] = [2]
+    with pytest.raises(ValueError):
+        persistence.validate_cups(bad, PRINTERS)
 
 
 def test_long_lines_nul_and_invalid_utf8():

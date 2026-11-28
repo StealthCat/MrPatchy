@@ -831,7 +831,9 @@ def validate_cups(report,path):
             if len(cups_line(item).encode('utf-8'))>limit:raise ValueError('Invalid CUPS value')
     if set(report['long_lines'])&numbers:raise ValueError('Invalid CUPS long lines')
     uris={i['line'] for i in items if i['directive'].lower()=='deviceuri' and i['value'] is not None}
-    if not set(report['credentials_removed'])<=uris or not set(report['inexact'])<=uris:raise ValueError('Invalid CUPS URI lines')
+    # Agents withhold an inexact DeviceURI value entirely, so an inexact line must arrive without text.
+    withheld={i['line'] for i in items if i['directive'].lower()=='deviceuri' and i['value'] is None}
+    if not set(report['credentials_removed'])<=uris or not set(report['inexact'])<=withheld:raise ValueError('Invalid CUPS URI lines')
 
 
 def cups_line(item):

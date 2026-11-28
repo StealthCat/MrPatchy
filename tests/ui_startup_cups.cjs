@@ -20,7 +20,7 @@ module.exports=async(page,capture)=>{
   assert.doesNotMatch(await page.locator('#content').innerText(),/secret|alice/);
   await page.getByText('This list is incomplete',{exact:false}).first().waitFor();
   await page.locator('.startup-cups-gaps summary').first().click();
-  await page.getByText('DeviceURI argv[0] not reproduced exactly',{exact:false}).first().waitFor();
+  await page.getByText('DeviceURI withheld: argv[0] not reproduced exactly',{exact:false}).first().waitFor();
   await page.getByText('CUPS backends: not reported by this agent version.',{exact:false}).waitFor();
   await page.getByText('CUPS rows: the file was not UTF-8 or contained NUL bytes',{exact:false}).waitFor();
   assert.equal(await page.locator('#content img[src=x]').count(),0);assert.equal(await page.evaluate(()=>window.__cupsInjected),undefined);

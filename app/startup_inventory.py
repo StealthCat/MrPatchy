@@ -702,9 +702,15 @@ def cups_view(inventory):
     result=cups_backends.evaluate(printers_conf=texts[CUPS_PRINTERS],cups_files_conf=texts.get(CUPS_FILES_CONF),file_meta=meta,
                                   passwd_text=_cups_accounts(passwd),group_text=_cups_accounts(groups),cupsd_uid=0)
     gaps+=[{k:(v[:300] if isinstance(v,str) else v) for k,v in g.items()} for g in result['gaps']]
+    # A queue whose DeviceURI the agent withheld (inexact) gets no backend row: the contract would otherwise fall
+    # back to the section's default file:///dev/null URI and show a backend cupsd does not run. The line's
+    # agent_value_inexact gap already makes the view incomplete.
+    starts=sorted(r['line'] for r in result['backends'])
+    withheld={max((s for s in starts if s<line),default=None) for line in inexact}
+    shown=[row for row in result['backends'] if row['line'] not in withheld]
     backends=[{k:(v[:1024] if isinstance(v,str) else v) for k,v in row.items()}|{'uri_has_credentials':row['device_uri_line'] in credentials}
-              for row in result['backends'][:256]]
-    if len(result['backends'])>256:gaps.append({'code':'queues_not_shown','count':len(result['backends'])-256,'blocking':True})
+              for row in shown[:256]]
+    if len(shown)>256:gaps.append({'code':'queues_not_shown','count':len(shown)-256,'blocking':True})
     blocking=any(g['blocking'] for g in gaps)
     return {'state':'evaluated','backends':backends,'root_backends':[r['printer'][:300] for r in backends if r['runs_as_root']],
             'server_bin':result['server_bin'],'user':result['user'],'group':result['group'],'complete':result['complete'] and not blocking,

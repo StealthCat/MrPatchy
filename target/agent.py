@@ -2755,10 +2755,13 @@ def parse_cups_conf(data,role):
         if len(lines)>=CUPS_LINE_LIMIT:result['truncated']=True;break
         if directive.lower()=='deviceuri' and value is not None:
             argv0=cups_device_argv0(value);oversized=len(value.encode('utf-8'))>CUPS_URI_BUFFER-1
-            if not oversized and argv0!=value:result['credentials_removed'].append(number)
-            # Only a value the controller re-reads to the same argv[0] is exact.
-            if oversized or cups_device_argv0(argv0)!=argv0:result['inexact'].append(number)
-            value=argv0
+            # Only a value the controller re-reads to the same argv[0] is exact. An inexact (oversized or
+            # ambiguous, such as a@b@host) URI is withheld entirely: truncation or a second '@' can leave part
+            # of a credential in the bounded argv[0], so only the line number leaves the host.
+            if oversized or cups_device_argv0(argv0)!=argv0:result['inexact'].append(number);value=None
+            else:
+                if argv0!=value:result['credentials_removed'].append(number)
+                value=argv0
         lines.append({'line':number,'directive':directive,'value':value})
     observed=result['observed'];names=['lp','nobody'];ids=[]
     def look(path):
