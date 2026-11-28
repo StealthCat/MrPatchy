@@ -7,7 +7,7 @@ from time import perf_counter
 from typing import NamedTuple
 from sqlalchemy import String, Text, Integer, Double, Index, select, tuple_, and_, or_, update
 from sqlalchemy.orm import Mapped, load_only, mapped_column
-from sqlalchemy import Boolean, column, literal, true
+from sqlalchemy import Boolean, column, func, literal, true
 from . import host_lifecycle
 from .db import Base, Session, Host, Package, Setting, config, config_from_setting
 from . import ai, ai_runs, ai_policy, ai_retry
@@ -116,10 +116,9 @@ _MEMO = {}
 _MEMO_HOSTS = 256  # Warm entries stay resident; overflow uses pass-local indexes
 
 
-def _memo(host, context=None):
+def _memo(host_id, inventory, context=None):
     """Reuse the per-host memo while the inventory inputs to scoring stay stable."""
-    inventory = host.inventory
-    entry = _MEMO.get(host.id)
+    entry = _MEMO.get(host_id)
     if entry is None and len(_MEMO) >= _MEMO_HOSTS:
         # Overflow uses a memo for this pass without evicting a warm server.
         return None, version_index(inventory), {}
@@ -132,7 +131,7 @@ def _memo(host, context=None):
         context = {**context, 'rpm_packages': inventory.get('rpm_packages', [])}
     fp = hashlib.sha256(json.dumps(context, sort_keys=True, default=str).encode()).hexdigest()
     if entry is None or entry[0] != fp:
-        entry = _MEMO[host.id] = (fp, version_index(inventory), {})
+        entry = _MEMO[host_id] = (fp, version_index(inventory), {})
     return entry
 
 
@@ -157,16 +156,37 @@ INSTRUCTIONS='''Assess the importance of installing each exact pending Linux pac
 
 
 def _load_scoring_hosts(s, host_ids):
-    """Prepare scoring inputs and release the raw inventory rows with this batch."""
-    rows = s.execute(select(Host.id, Host.inventory).where(Host.id.in_(host_ids)))
+    """Read only host inventory fields used for scoring evidence and its memo."""
+    inventory = Host.inventory
+    sqlite = s.get_bind().dialect.name == 'sqlite'
+
+    def field_type(name):
+        if sqlite:
+            return func.json_type(inventory, f'$.{name}')
+        return func.json_type(inventory[name])
+
+    rows = s.execute(select(
+        Host.id, inventory['os'].label('os'), inventory['package_manager'].label('manager'),
+        inventory['rpm_packages'].label('rpm_packages'), func.json_type(inventory).label('inventory_type'),
+        field_type('package_manager').label('manager_type'), field_type('rpm_packages').label('rpm_type'),
+    ).where(Host.id.in_(host_ids)))
     raw_hosts = {row.id: row for row in rows}
     prepared = {}
     for host_id in host_ids:
         raw = raw_hosts.pop(host_id, None)
-        if raw is not None:
-            context = _inventory_scoring_context(raw.inventory)
-            memo = _memo(raw, context)
-            prepared[host_id] = _ScoringHost(host_id, context, memo[1]), memo
+        if raw is None:
+            continue
+        if str(raw.inventory_type).lower() != 'object':
+            raise ValueError('Invalid host inventory for update scoring')
+        fields = {'os': raw.os}
+        # SQL NULL means the field is missing. JSON null remains an explicit value.
+        if raw.manager_type is not None:
+            fields['package_manager'] = raw.manager
+        if raw.rpm_type is not None:
+            fields['rpm_packages'] = raw.rpm_packages
+        context = _inventory_scoring_context(fields)
+        memo = _memo(host_id, fields, context)
+        prepared[host_id] = _ScoringHost(host_id, context, memo[1]), memo
     return prepared
 
 
