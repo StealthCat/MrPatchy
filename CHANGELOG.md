@@ -1,3 +1,9 @@
+## 1.144.0 — 2026-11-25
+
+1. [PR #1746](https://github.com/StealthCat/MrPatchy/pull/1746): Agents hash the Squid configuration directory `/etc/squid` as metadata-only built-in startup scope, because squid starts the `url_rewrite`, `store_id`, `auth_param` and `external_acl_type` helper programs it names. Earlier baselines stay comparable, and saved custom paths inside it stay valid. The coordinator resolved its overlap with the CUPS scope from #1739 as a union. Compatibility: older agents keep working. After the agent update, existing baselines show the directory as newly in scope until an administrator approves a new baseline. Increment 2 of #1519.
+
+Integrated through [PR #1750](https://github.com/StealthCat/MrPatchy/pull/1750). This source update does not publish a Docker image.
+
 ## 1.143.0 — 2026-11-25
 
 1. [PR #1739](https://github.com/StealthCat/MrPatchy/pull/1739): Agents hash the CUPS configuration directory `/etc/cups` as metadata-only built-in startup scope. Earlier baselines stay comparable, and saved custom paths inside it stay valid. Compatibility: older agents keep working. After the agent update, existing baselines show the directory as newly in scope until an administrator approves a new baseline. Increment 2 of #1532.
