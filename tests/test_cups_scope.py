@@ -130,7 +130,8 @@ def test_catalogs_label_paths_and_state_the_gap():
     assert startup_inventory.mechanism('/etc/cups.bak')[0] == 'additional'
     assert startup_inventory.mechanism('/etc/cupsd.conf')[0] == 'additional'
     gap = next(g for g in startup_inventory.GAPS if g.startswith('CUPS:'))
-    assert 'DeviceURI' in gap and 'not yet evaluated' in gap and 'world-execute' in gap
+    assert 'DeviceURI' in gap and 'world-execute' in gap and 'without the user:password part' in gap
+    assert 'not yet evaluated' not in gap  # agents report the reduced files and the view evaluates them (#1532 increment 3)
     assert '/usr/lib/cups' in gap and 'cupsd -c' in gap and 'rewrites printers.conf' in gap
     mechanism = next(m for m in startup_catalog._MECHANISMS if m['id'] == 'cups')
     assert [loc['path'] for loc in mechanism['locations']] == list(NEW)

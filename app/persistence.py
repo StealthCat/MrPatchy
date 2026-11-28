@@ -765,6 +765,84 @@ def validate_samba(report,path):
     return len(items)
 
 
+# CUPS (#1532): the agent reduces /etc/cups/printers.conf and cups-files.conf to the directive rows
+# app/cups_backends reads (target/agent.py parse_cups_conf). DeviceURI values arrive as argv[0], without the
+# user:password@ part; backend stat() metadata and the account ids the contract names come with them.
+CUPS_FILES={'/etc/cups/printers.conf':'printers','/etc/cups/cups-files.conf':'cups_files'}
+CUPS_KEYS={'parsed','error','lines','long_lines','dropped','truncated','credentials_removed','inexact','observed','accounts'}
+CUPS_KEPT={'printers':frozenset(('<printer','<defaultprinter','</printer>','</defaultprinter>','deviceuri','state')),
+           'cups_files':frozenset(('user','group','serverroot','serverbin'))}
+CUPS_BUFFERS={'printers':4096,'cups_files':2048}
+CUPS_ERRORS=('nul_byte','invalid_utf8')
+CUPS_LINES=4000
+CUPS_LONG_LINES=64
+CUPS_OBSERVED=256
+CUPS_ACCOUNTS=32
+CUPS_LINE_NUMBER=1024*1024+1
+_CUPS_SPACE=' \t\n\v\f\r'
+
+
+def _cups_lines_ok(numbers,limit):
+    return isinstance(numbers,list) and len(numbers)<=limit and all(type(n) is int and 1<=n<=CUPS_LINE_NUMBER for n in numbers) and numbers==sorted(set(numbers))
+
+
+def validate_cups(report,path):
+    """Strictly validate one reduced CUPS file (#1532)."""
+    role=CUPS_FILES.get(path)
+    if role is None:raise ValueError('CUPS rows outside printers.conf and cups-files.conf')
+    if not isinstance(report,dict) or set(report)!=CUPS_KEYS or type(report['parsed']) is not bool or type(report['truncated']) is not bool:
+        raise ValueError('Invalid CUPS rows')
+    if type(report['dropped']) is not int or not 0<=report['dropped']<=CUPS_LINE_NUMBER:raise ValueError('Invalid CUPS rows')
+    items=report['lines']
+    if not isinstance(items,list) or len(items)>CUPS_LINES:raise ValueError('Invalid CUPS rows')
+    for key in ('long_lines','credentials_removed','inexact'):
+        if not _cups_lines_ok(report[key],CUPS_LONG_LINES if key=='long_lines' else CUPS_LINES):raise ValueError('Invalid CUPS line list')
+    observed=report['observed'];accounts=report['accounts']
+    if not isinstance(observed,dict) or len(observed)>CUPS_OBSERVED:raise ValueError('Invalid CUPS metadata')
+    if not isinstance(accounts,dict) or set(accounts)!={'passwd','group'}:raise ValueError('Invalid CUPS accounts')
+    if not report['parsed']:
+        if report['error'] not in CUPS_ERRORS or items or report['dropped'] or report['truncated'] or report['long_lines'] \
+                or report['credentials_removed'] or report['inexact'] or observed or any(accounts.values()):
+            raise ValueError('Invalid CUPS error')
+        return
+    if report['error'] is not None:raise ValueError('Invalid CUPS error')
+    for meta_path,entry in observed.items():
+        if not path_ok(meta_path):raise ValueError('Invalid CUPS metadata path')
+        if entry is None:continue
+        if not isinstance(entry,dict) or set(entry)!={'mode','uid'} or any(type(entry[k]) is not int or not 0<=entry[k]<=0xFFFFFFFF for k in entry):
+            raise ValueError('Invalid CUPS metadata')
+    for table in accounts.values():
+        if not isinstance(table,dict) or len(table)>CUPS_ACCOUNTS:raise ValueError('Invalid CUPS accounts')
+        for name,number in table.items():
+            if not isinstance(name,str) or not 1<=len(name)<=256 or any(c in name for c in ':\n\r\x00') or type(number) is not int or not 0<=number<=0xFFFFFFFF:
+                raise ValueError('Invalid CUPS account')
+    limit=CUPS_BUFFERS[role]-1;last=0;numbers=set()
+    for item in items:
+        if not isinstance(item,dict) or set(item)!={'line','directive','value'}:raise ValueError('Invalid CUPS row')
+        if type(item['line']) is not int or not last<item['line']<=CUPS_LINE_NUMBER:raise ValueError('Invalid CUPS row line')
+        last=item['line'];numbers.add(last)
+        directive,value=item['directive'],item['value']
+        if not isinstance(directive,str) or directive.lower() not in CUPS_KEPT[role]:raise ValueError('CUPS directive not retained by agents')
+        if any(c in directive for c in _CUPS_SPACE+'#\x00') or not directive.isascii():raise ValueError('Invalid CUPS directive')
+        if value is not None:
+            if not isinstance(value,str) or any(c in value for c in '\n\r\x00'):raise ValueError('Invalid CUPS value')
+            if value[:1] in tuple(_CUPS_SPACE) or value[-1:] in tuple(_CUPS_SPACE):raise ValueError('Invalid CUPS value')
+            if not value and not directive.startswith('<'):raise ValueError('Invalid CUPS value')
+            if len(cups_line(item).encode('utf-8'))>limit:raise ValueError('Invalid CUPS value')
+    if set(report['long_lines'])&numbers:raise ValueError('Invalid CUPS long lines')
+    uris={i['line'] for i in items if i['directive'].lower()=='deviceuri' and i['value'] is not None}
+    if not set(report['credentials_removed'])<=uris or not set(report['inexact'])<=uris:raise ValueError('Invalid CUPS URI lines')
+
+
+def cups_line(item):
+    """One rebuilt line that app/cups_backends.parse_conf_line reads back to the same directive and value."""
+    value=item['value']
+    if value is None:return item['directive']
+    hash_at=value.find('#')
+    if hash_at>=0:value=value[:hash_at]+'\\'+value[hash_at:]
+    return item['directive']+' '+value+('>' if item['directive'].startswith('<') else '')
+
+
 # rsnapshot (#1530): the agent splits /etc/rsnapshot.conf into rsnapshot's logical lines (target/agent.py
 # parse_rsnapshot_conf). Directives that run programs, snapshot_root and backup keep their tab-separated fields;
 # every other directive keeps only its name and whether it had a value (values None).
@@ -825,8 +903,8 @@ def validate_rsnapshot(report,path):
 
 
 def metadata(row):
-    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/rsnapshot/Samba detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','lighttpd','lvm','postgresql','dhcpd','rsnapshot','samba')} if row is not None else None
+    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/rsnapshot/Samba/CUPS detail, for comparisons and incident evidence."""
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','lighttpd','lvm','postgresql','dhcpd','rsnapshot','samba','cups')} if row is not None else None
 
 
 MAX_SCOPE=64
@@ -906,6 +984,9 @@ def validate(inventory):
         if 'rsnapshot' in row:
             if row['kind']!='regular':raise ValueError('rsnapshot statements require a regular file')
             validate_rsnapshot(row['rsnapshot'],path)
+        if 'cups' in row:
+            if row['kind']!='regular':raise ValueError('CUPS rows require a regular file')
+            validate_cups(row['cups'],path)
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
     if inventory['state']=='collected' and (gaps or inventory['skipped']):raise ValueError('Persistence coverage contradicts collected state')
 

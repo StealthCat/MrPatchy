@@ -2655,6 +2655,140 @@ def parse_smb_conf(data):
     return result
 
 
+# CUPS (#1532): /etc/cups/printers.conf and /etc/cups/cups-files.conf are reduced, from the exact hashed bytes,
+# to the directive rows app/cups_backends reads (cupsFileGets/cupsFileGetConf, CUPS 2.4.7). Nothing is run.
+# printers.conf keeps queue sections, State and DeviceURI with the user:password@ part removed exactly as
+# cupsdSetDeviceURI builds argv[0]; the full URI, which can hold a password, never leaves the host.
+# cups-files.conf keeps User, Group, ServerRoot and ServerBin. Every other line is dropped and counted.
+# stat() (symlinks followed) of each backend <ServerBin>/backend/<scheme> under the packaged ServerBin, its
+# directory and any configured ServerBin, and the passwd/group ids of the accounts the contract names,
+# are observed read-only.
+CUPS_DIR = '/etc/cups'
+CUPS_FILES = {'/etc/cups/printers.conf':'printers','/etc/cups/cups-files.conf':'cups_files'}
+CUPS_SERVER_BIN = '/usr/lib/cups'
+CUPS_BUFFERS = {'printers':4096,'cups_files':2048}
+CUPS_KEPT = {'printers':frozenset(('<printer','<defaultprinter','</printer>','</defaultprinter>','deviceuri','state')),
+             'cups_files':frozenset(('user','group','serverroot','serverbin'))}
+CUPS_SPACE = ' \t\n\v\f\r'
+CUPS_LINE_LIMIT = 4000
+CUPS_LONG_LINES = 64
+CUPS_OBSERVED_LIMIT = 256
+CUPS_URI_BUFFER = 1024
+
+
+def _cups_line(raw):
+    """cupsFileGetConf on one line, exactly as app/cups_backends.parse_conf_line."""
+    buf=raw;hash_at=buf.find('#')
+    if hash_at>=0:
+        if hash_at>0 and buf[hash_at-1]=='\\':buf=buf[:hash_at-1]+buf[hash_at:]
+        else:
+            end=hash_at
+            while end>0 and buf[end-1] in CUPS_SPACE:end-=1
+            buf=buf[:end]
+    buf=buf.lstrip(CUPS_SPACE)
+    if not buf:return None
+    split=0
+    while split<len(buf) and buf[split] not in CUPS_SPACE:split+=1
+    directive=buf[:split];value=buf[split:].lstrip(CUPS_SPACE)
+    if not value:return directive,None
+    if directive.startswith('<'):
+        if not value.endswith('>'):return directive,None
+        value=value[:-1]
+    return directive,value.rstrip(CUPS_SPACE)
+
+
+def cups_device_argv0(uri):
+    """argv[0] as cupsdSetDeviceURI builds it: at most 1023 bytes, without the user:password@ part."""
+    buffer=uri.encode('utf-8')[:CUPS_URI_BUFFER-1].decode('utf-8','ignore')
+    colon=buffer.find(':')
+    if colon<0:return buffer
+    start=colon+1
+    while start<len(buffer) and buffer[start]=='/':start+=1
+    slash=buffer.find('/',start)
+    if slash<0:slash=len(buffer)
+    at=buffer.find('@',start)
+    if 0<=at<slash:buffer=buffer[:start]+buffer[at+1:]
+    return buffer
+
+
+def _cups_stat(path):
+    try:info=os.stat(path)
+    except FileNotFoundError:return None
+    except NotADirectoryError:return None
+    return {'mode':info.st_mode,'uid':info.st_uid}
+
+
+def _cups_accounts(names,ids):
+    import grp,pwd
+    passwd={};groups={}
+    for name in names:
+        try:passwd[name]=pwd.getpwnam(name).pw_uid
+        except (KeyError,UnicodeError,ValueError):pass
+        try:groups[name]=grp.getgrnam(name).gr_gid
+        except (KeyError,UnicodeError,ValueError):pass
+    for kind,number in ids:
+        try:
+            if kind=='uid':entry=pwd.getpwuid(number);passwd.setdefault(entry.pw_name,entry.pw_uid)
+            else:entry=grp.getgrgid(number);groups.setdefault(entry.gr_name,entry.gr_gid)
+        except (KeyError,OverflowError,ValueError):pass
+    return {'passwd':passwd,'group':groups}
+
+
+def parse_cups_conf(data,role):
+    """Reduce printers.conf or cups-files.conf to the directive rows app/cups_backends evaluates."""
+    result={'parsed':False,'error':None,'lines':[],'long_lines':[],'dropped':0,'truncated':False,
+            'credentials_removed':[],'inexact':[],'observed':{},'accounts':{'passwd':{},'group':{}}}
+    if b'\x00' in data:result['error']='nul_byte';return result
+    try:text=data.decode('utf-8')
+    except UnicodeDecodeError:result['error']='invalid_utf8';return result
+    physical=re.split(r'\r\n|\r|\n',text)
+    if physical and physical[-1]=='':physical.pop()
+    limit=CUPS_BUFFERS[role]-1;kept=CUPS_KEPT[role];lines=result['lines']
+    for number,raw in enumerate(physical,start=1):
+        if len(raw.encode('utf-8'))>limit:
+            if len(result['long_lines'])>=CUPS_LONG_LINES:result['truncated']=True;break
+            result['long_lines'].append(number);continue
+        parsed=_cups_line(raw)
+        if parsed is None:continue
+        directive,value=parsed
+        if directive.lower() not in kept:result['dropped']+=1;continue
+        if len(lines)>=CUPS_LINE_LIMIT:result['truncated']=True;break
+        if directive.lower()=='deviceuri' and value is not None:
+            argv0=cups_device_argv0(value);oversized=len(value.encode('utf-8'))>CUPS_URI_BUFFER-1
+            if not oversized and argv0!=value:result['credentials_removed'].append(number)
+            # Only a value the controller re-reads to the same argv[0] is exact.
+            if oversized or cups_device_argv0(argv0)!=argv0:result['inexact'].append(number)
+            value=argv0
+        lines.append({'line':number,'directive':directive,'value':value})
+    observed=result['observed'];names=['lp','nobody'];ids=[]
+    def look(path):
+        # Only normalized absolute paths, the form the controller accepts; anything else stays unobserved.
+        normal=len(path)<=4096 and path.startswith('/') and not path.startswith('//') and '\x00' not in path \
+            and os.path.normpath(path)==path and '..' not in path.split('/')
+        if normal and path not in observed and len(observed)<CUPS_OBSERVED_LIMIT:observed[path]=_cups_stat(path)
+    if role=='printers':
+        look(CUPS_SERVER_BIN);look(CUPS_SERVER_BIN+'/backend')
+        for item in lines:
+            uri=item['value']
+            if item['directive'].lower()!='deviceuri' or uri is None or uri.startswith('file:') or ':' not in uri:continue
+            scheme=uri.split(':',1)[0]
+            if scheme and '/' not in scheme and scheme not in ('.','..') and len(scheme.encode('utf-8'))<=254:look(CUPS_SERVER_BIN+'/backend/'+scheme)
+    else:
+        for item in lines:
+            name=item['directive'].lower();value=item['value']
+            if value is None:continue
+            if name=='serverbin':
+                look(value if value.startswith('/') else CUPS_DIR+'/'+value)
+            elif name in ('user','group'):
+                if value[:1].isascii() and value[:1].isdigit():
+                    if value.isascii() and value.isdigit() and int(value)<=0xFFFFFFFF:ids.append(('uid' if name=='user' else 'gid',int(value)))
+                elif value not in names:names.append(value)
+    if len(observed)>=CUPS_OBSERVED_LIMIT:result['truncated']=True
+    result['accounts']=_cups_accounts(names[:16],ids[:16])
+    result['parsed']=True
+    return result
+
+
 # strongSwan swanctl (#1624): every regular *.conf file under the Debian-family /etc/swanctl and the
 # RPM-family /etc/strongswan/swanctl is reduced, from the exact hashed bytes, to the statement stream
 # app/strongswan_updown reads (strongSwan 5.9.13 settings lexing). Nothing is run. Section names, include
@@ -3093,6 +3227,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         if dhcpd and content is None:content=bytearray()
         samba=cron_jobs and samba_reads(str(path))
         if samba and content is None:content=bytearray()
+        cups=CUPS_FILES.get(str(path)) if cron_jobs else None
+        if cups and content is None:content=bytearray()
         if len(report['entries'])>=256 or time.monotonic()>deadline:
             raise TimeoutError('Persistence inventory budget exhausted')
         try:
@@ -3160,6 +3296,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 row['dhcpd']=parse_dhcpd(bytes(content))
             if samba and row['kind']=='regular':
                 row['samba']=parse_smb_conf(bytes(content))
+            if cups and row['kind']=='regular':
+                row['cups']=parse_cups_conf(bytes(content),cups)
             report['entries'].append(row)
         except (OSError,ValueError) as error:gap(path,type(error).__name__)
         finally:
