@@ -431,8 +431,9 @@ def evaluate(*, files: Mapping[str, str | bytes | None], directories: Mapping[st
         conf_path = posixpath.normpath(strongswan_conf_path)
         plugin = {'state': 'unknown', 'config_path': conf_path}
         settings: dict[str, Any] = {'sections': {}, 'keys': {}}
-        before = len(log.gaps)
-        conf_reader = _Reader(files or {}, directories or {}, log)
+        # A separate log, so a gap identical to one from swanctl.conf (deduplicated) still counts here.
+        conf_log = _Gaps()
+        conf_reader = _Reader(files or {}, directories or {}, conf_log)
         observed = (files or {}).get(conf_path, '') is not None
         conf_reader.load(conf_path, settings, 0)
         plugin_files = conf_reader.read
@@ -440,8 +441,12 @@ def evaluate(*, files: Mapping[str, str | bytes | None], directories: Mapping[st
             # Native: charon aborts without strongswan.conf, so nothing runs.
             log.note('strongswan_conf_absent', file=conf_path)
             plugin.update(state='not_loaded', reason='strongswan_conf_absent')
-        elif len(log.gaps) == before:
+        elif not conf_log.gaps:
             plugin.update(_plugin_state(settings, log), config_path=conf_path)
+        for entry in conf_log.gaps:
+            log.gap(**entry)
+        for entry in conf_log.notes:
+            log.note(**entry)
         plugin['files'] = plugin_files
 
     rows: list[dict[str, Any]] = []

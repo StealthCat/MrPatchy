@@ -164,3 +164,14 @@ def test_plugin_state_changes_the_command_fingerprint():
     assert evaluate()['command_sha256'] == su.evaluate(files={SWANCTL: CHILD})['command_sha256']
     assert evaluate('charon { plugins { updown { load = no } } }\n')['root_commands'] == []
     assert evaluate()['authorizes_response'] is False
+
+
+def test_strongswan_conf_gap_counts_even_when_swanctl_reported_the_same_gap():
+    # Both readers exceed MAX_FILES; the deduplicated gap must still leave the plugin unknown.
+    names = [f'{i:04}.conf' for i in range(su.MAX_FILES + 5)]
+    files = {SWANCTL: CHILD + 'include /etc/many/*.conf\n', SC: 'include /etc/many/*.conf\n'}
+    files.update({f'/etc/many/{name}': '' for name in names})
+    result = su.evaluate(files=files, directories={'/etc/many': names}, strongswan_conf_path=SC)
+    assert [g['code'] for g in result['gaps']] == ['too_many_files']
+    assert result['updown_plugin']['state'] == 'unknown' and not result['complete']
+    assert result['commands'][0]['plugin_loaded'] is None
