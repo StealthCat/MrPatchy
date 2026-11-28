@@ -41,7 +41,15 @@ to, and whether it reads the configuration at all, from the text of
   chroot. ``PATH`` in the defaults file selects which ``dhcpd``, ``touch``,
   ``chown`` and ``chmod`` the root shell runs, and ``LD_*`` loader variables
   reach the root process and its ``execute()`` children; both are blocking
-  gaps. ``OPTIONS`` is read only by the SysV init script, never by the unit.
+  gaps. ``EnvironmentFile=`` exports **every** assignment to dhcpd and so to
+  every ``execute()`` child (``execvp`` keeps ``environ``). Interpreter and
+  loader variables such as ``BASH_ENV``, ``PERL5OPT`` or ``GCONV_PATH`` make
+  those root children run code the configuration does not name, so the
+  contract fails closed: any variable outside ``INERT_VARIABLES`` is a
+  blocking ``environment_variable_set`` gap. ``INERT_VARIABLES`` holds the two
+  interface variables, ``OPTIONS`` and the ``DHCPDv*_CONF``/``DHCPDv*_PID``
+  names, which only the SysV init script reads (dhcpd itself reads
+  ``PATH_DHCPD_*``, not these).
 
 The defaults file is parsed conservatively, as systemd reads plain
 ``NAME=value`` lines: ``#`` and ``;`` comments, the last assignment wins, a
@@ -71,7 +79,7 @@ UNIT = {4: 'isc-dhcp-server.service', 6: 'isc-dhcp-server6.service'}
 VARIABLE = {4: 'INTERFACESv4', 6: 'INTERFACESv6'}
 PID_FILE = {4: '/run/dhcp-server/dhcpd.pid', 6: '/run/dhcp-server6/dhcpd6.pid'}
 FILE_STATES = ('regular', 'absent', 'unreadable', 'not_regular', 'unknown')
-MAX_TEXT = 65536
+MAX_TEXT = 65536   # bytes of UTF-8 text
 MAX_WORDS = 256
 IFNAMSIZ = 16
 SPLIT = re.compile(r'[ \t\n]+')
@@ -85,7 +93,12 @@ EARLY_EXIT = frozenset({'--version', '--help', '-h'})
 BLOCKING = frozenset({
     'defaults_not_observed', 'defaults_state_unknown', 'defaults_unreadable', 'defaults_unparsed',
     'defaults_over_limit', 'ltsp_config_not_observed', 'pathname_expansion', 'too_many_words',
-    'path_variable_set', 'loader_variable_set', 'trace_playback', 'chroot',
+    'path_variable_set', 'loader_variable_set', 'environment_variable_set', 'trace_playback', 'chroot',
+})
+# Assignments that reach dhcpd's environment but that neither dhcpd nor a
+# program it starts interprets. Everything else fails closed.
+INERT_VARIABLES = frozenset({
+    'INTERFACESv4', 'INTERFACESv6', 'OPTIONS', 'DHCPDv4_CONF', 'DHCPDv6_CONF', 'DHCPDv4_PID', 'DHCPDv6_PID',
 })
 NOT_MODELLED = (
     'unit drop-ins and overrides', 'RPM-family dhcpd.service and /etc/sysconfig/dhcpd',
@@ -108,9 +121,13 @@ def _value(raw: str) -> str | None:
     return None if '"' in value or "'" in value else value
 
 
+def _over_limit(text: str) -> bool:
+    return len(text.encode('utf-8', 'surrogatepass')) > MAX_TEXT
+
+
 def parse_defaults(text: str) -> dict[str, str] | None:
     """Return the defaults file's assignments (last one wins), or ``None`` when it is not parsed."""
-    if len(text) > MAX_TEXT or '\x00' in text:
+    if _over_limit(text) or '\x00' in text:
         return None
     values: dict[str, str] = {}
     for line in text.split('\n'):
@@ -217,7 +234,7 @@ def assess_command_line(defaults: dict[str, Any] | None, *, ltsp_config: dict[st
     if not isinstance(text, str):
         _gap(gaps, 'defaults_unparsed', 'The defaults text is missing.')
         return result
-    if len(text) > MAX_TEXT:
+    if _over_limit(text):
         _gap(gaps, 'defaults_over_limit', DEFAULTS_PATH)
         return result
     values = parse_defaults(text)
@@ -227,12 +244,16 @@ def assess_command_line(defaults: dict[str, Any] | None, *, ltsp_config: dict[st
     result['unit_starts'] = True
     variable = VARIABLE[family]
     result['variables'] = sorted(values)
-    result['ignored_variables'] = sorted(n for n in values if n != variable and n != 'PATH' and not n.startswith('LD_'))
+    result['ignored_variables'] = sorted(n for n in values if n != variable and n in INERT_VARIABLES)
     if 'PATH' in values:
         _gap(gaps, 'path_variable_set', 'PATH selects which dhcpd, touch, chown and chmod the root shell runs.')
     loader = sorted(n for n in values if n.startswith('LD_'))
     if loader:
         _gap(gaps, 'loader_variable_set', ', '.join(loader))
+    other = sorted(n for n in values if n not in INERT_VARIABLES and n != 'PATH' and not n.startswith('LD_'))
+    if other:
+        _gap(gaps, 'environment_variable_set',
+             'EnvironmentFile= exports these to dhcpd and its root execute() children: ' + ', '.join(other))
     ltsp_state = ltsp_config.get('state') if isinstance(ltsp_config, dict) else None
     if ltsp_state == 'regular':
         config = LTSP_CONFIG[family]

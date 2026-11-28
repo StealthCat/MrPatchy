@@ -142,7 +142,7 @@ def test_unobserved_defaults_are_blocking(observation, code):
 @pytest.mark.parametrize('text', [
     'INTERFACESv4="eth0\\\n eth1"\n', 'INTERFACESv4=$IF\n', 'INTERFACESv4="a"b"\n',
     'INTERFACESv4=\'eth0" \n', 'export INTERFACESv4=eth0\n', 'INTERFACESv4 = eth0\n',
-    'INTERFACESv4=eth0\x00\n', 'OPTIONS="-d \\"x\\""\n',
+    'INTERFACESv4=eth0\x00\n', 'OPTIONS="-d \\"x\\""\n', 'INTERFACESv4="\n',
 ])
 def test_lines_this_contract_does_not_read_are_unparsed(text):
     result = run(text)
@@ -159,6 +159,30 @@ def test_path_and_loader_variables_are_blocking_gaps():
     result = run('PATH=/opt/evil:/usr/sbin:/usr/bin\nLD_PRELOAD=/opt/x.so\nINTERFACESv4=eth0\n')
     assert codes(result) == ['path_variable_set', 'loader_variable_set'] and not result['complete']
     assert result['argv'] is not None and result['ignored_variables'] == []
+
+
+@pytest.mark.parametrize('name', ['BASH_ENV', 'GCONV_PATH', 'PERL5OPT', 'PYTHONPATH', 'NODE_OPTIONS',
+                                  'ENV', 'PATH_DHCPD_CONF', 'SOMETHING_NEW'])
+def test_any_variable_outside_the_inert_list_is_a_blocking_gap(name):
+    # Review of a21f30f: EnvironmentFile= exports every assignment to dhcpd and its root execute() children.
+    result = run('INTERFACESv4=eth0\n%s=/tmp/x\n' % name)
+    assert codes(result) == ['environment_variable_set'] and not result['complete']
+    assert name in result['gaps'][0]['detail'] and name not in result['ignored_variables']
+    assert result['argv'] is not None
+
+
+def test_packaged_sysv_variables_are_inert():
+    result = run('INTERFACESv4=eth0\nINTERFACESv6=\nOPTIONS=\nDHCPDv4_CONF=/etc/dhcp/dhcpd.conf\n'
+                 'DHCPDv4_PID=/var/run/dhcpd.pid\nDHCPDv6_CONF=/etc/dhcp/dhcpd6.conf\nDHCPDv6_PID=/var/run/d6.pid\n')
+    assert result['complete'] is True and codes(result) == []
+    assert result['ignored_variables'] == ['DHCPDv4_CONF', 'DHCPDv4_PID', 'DHCPDv6_CONF', 'DHCPDv6_PID',
+                                           'INTERFACESv6', 'OPTIONS']
+
+
+def test_text_limit_counts_utf8_bytes():
+    text = 'OPTIONS="' + '\u00e9' * (dc.MAX_TEXT // 2) + '"\n'
+    assert len(text) <= dc.MAX_TEXT
+    assert codes(run(text)) == ['defaults_over_limit']
 
 
 def test_ltsp_configuration_replaces_the_default_and_unobserved_is_blocking():
