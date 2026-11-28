@@ -1111,7 +1111,8 @@ PERSISTENCE_ROOTS = ('/etc/systemd/system','/etc/cron.d','/etc/cron.daily',
                      '/etc/collectd','/etc/collectd.d',
                      '/etc/samba',
                      '/etc/cups',
-                     '/etc/squid')
+                     '/etc/squid',
+                     '/etc/security/namespace.d')
 PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/anacrontab',
                      '/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
                      '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/freshclam.conf',
@@ -1119,7 +1120,8 @@ PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/a
                      '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server',
                      '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                      '/etc/collectd.conf',
-                     '/etc/sysconfig/samba')
+                     '/etc/sysconfig/samba',
+                     '/etc/security/namespace.conf','/etc/security/namespace.init')
 # Built-in files inside a directory an administrator could previously select as a custom path
 # (#1599). Only these two LVM cascade files are built-in: the rest of /etc/lvm (archive/, backup/,
 # cache/) holds metadata backups that would consume the entry budget. A saved custom ancestor such
@@ -1135,7 +1137,14 @@ PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/a
 NESTED_PERSISTENCE_FILES = ('/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf',
                             '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server',
                             '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
-                            '/etc/sysconfig/samba')
+                            '/etc/sysconfig/samba',
+                            '/etc/security/namespace.conf','/etc/security/namespace.init')
+# pam_namespace (#1564) reads /etc/security/namespace.conf, the namespace.d/*.conf drop-ins and runs
+# namespace.init. /etc/security also holds limits.conf, access.conf and every other PAM module's
+# configuration, so only these three paths are built-in: the two files above and the drop-in
+# directory below. A saved custom /etc/security stays valid, and its traversal leaves all three to
+# built-in scope so each file is inventoried once.
+NESTED_PERSISTENCE_ROOTS = ('/etc/security/namespace.d',)
 # Built-in files that administrators could previously select as custom paths. A stored
 # custom path equal to one of them is already covered by built-in scope, so it is
 # accepted and inventoried once instead of failing saved policies after an upgrade.
@@ -1145,7 +1154,8 @@ PROMOTED_PERSISTENCE_FILES = ('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.d
                               '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server',
                               '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                               '/etc/collectd.conf',
-                              '/etc/sysconfig/samba')
+                              '/etc/sysconfig/samba',
+                              '/etc/security/namespace.conf','/etc/security/namespace.init')
 # Built-in directories that administrators could previously select, or select files inside,
 # as custom paths. Such a stored path is covered by the built-in directory, so it is
 # accepted and inventoried once instead of failing saved policies after an upgrade.
@@ -1155,7 +1165,8 @@ PROMOTED_PERSISTENCE_ROOTS = ('/etc/request-key.d','/etc/clamav','/etc/clamd.d',
                               '/etc/collectd','/etc/collectd.d',
                               '/etc/samba',
                               '/etc/cups',
-                              '/etc/squid')
+                              '/etc/squid',
+                              '/etc/security/namespace.d')
 # Built-in roots that may themselves be a symlink by design. runit's /etc/service is a directory
 # on some layouts and, on Debian and Ubuntu, the symlink runit/runsvdir/current (#1628). A
 # symlinked one is recorded as a symlink entry, never followed; a directory is walked as usual.
@@ -1181,7 +1192,7 @@ def validate_custom_paths(paths):
             continue
         if not isinstance(value,str) or not 1<len(value)<=4096 or not value.startswith('/') or value.startswith('//') or str(Path(value))!=value or '..' in Path(value).parts or any(ord(c)<32 for c in value):raise ValueError('Custom paths must be canonical absolute paths without control characters')
         if scan_excluded(Path(value)):raise ValueError('Custom path is in an excluded filesystem or quarantine directory')
-        if any(value==root or value.startswith(root+'/') or (root.startswith(value+'/') and root not in NESTED_PERSISTENCE_FILES) for root in selected):raise ValueError('Custom paths must not overlap each other or built-in startup scope')
+        if any(value==root or value.startswith(root+'/') or (root.startswith(value+'/') and root not in NESTED_PERSISTENCE_FILES and root not in NESTED_PERSISTENCE_ROOTS) for root in selected):raise ValueError('Custom paths must not overlap each other or built-in startup scope')
         selected.append(value)
     return selected
 
@@ -3070,8 +3081,10 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                             iterator=scan_entries(root,path,report,deadline,gap)
                             try:
                                 for directory_fd,directory,name in iterator:
-                                    # Built-in scope already inventoried these nested files (#1599).
-                                    if str(directory/name) in NESTED_PERSISTENCE_FILES:continue
+                                    # Built-in scope already inventoried these nested files (#1599)
+                                    # and the contents of nested built-in directories (#1564).
+                                    child=str(directory/name)
+                                    if child in NESTED_PERSISTENCE_FILES or any(child==root or child.startswith(root+'/') for root in NESTED_PERSISTENCE_ROOTS):continue
                                     capture(directory_fd,directory,name)
                             finally:iterator.close()
                             with scan_root(path) as current:
