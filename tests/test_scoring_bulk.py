@@ -62,7 +62,7 @@ def test_candidate_host_reads_only_load_scoring_inputs(admin):
     host_selects=[]
     def observe(conn,cursor,statement,parameters,context,executemany):
         if statement.startswith('SELECT hosts.'):
-            host_selects.append(statement.partition('\n')[0].strip())
+            host_selects.append((statement.partition('\n')[0].strip(), parameters))
 
     with Session() as s:
         event.listen(engine,'before_cursor_execute',observe)
@@ -70,7 +70,11 @@ def test_candidate_host_reads_only_load_scoring_inputs(admin):
             candidates=list(update_scores.scoring_candidates(s))
         finally:
             event.remove(engine,'before_cursor_execute',observe)
-        assert host_selects==['SELECT hosts.id, hosts.inventory'],host_selects
+        assert len(host_selects) == 1
+        query, bindings = host_selects[0]
+        assert 'JSON_EXTRACT' in query.upper()
+        assert 'hosts.id, hosts.inventory,' not in query
+        assert all(field in str(bindings) for field in ('os', 'package_manager', 'rpm_packages'))
         assert [package.id for package,*_ in candidates]==expected_order
         full_hosts={host.id:host for host in s.scalars(select(Host))}
         for package,host,key,score,deferred in candidates:
@@ -85,6 +89,22 @@ def test_candidate_host_reads_only_load_scoring_inputs(admin):
             assert score is None and not deferred
         rpm_package,rpm_host,*_=candidates[1]
         assert update_scores.evidence(rpm_host,rpm_package)['installed']==['0:1-1']
+
+
+def test_candidate_host_projection_preserves_inventory_defaults_and_nulls(admin):
+    seed(3, completed=0, host_count=3)
+    inventories = [{}, {'os': None, 'package_manager': None}, {'package_manager': 'rpm'}]
+    with Session() as session:
+        for index, inventory in enumerate(inventories):
+            session.get(Host, f'bulk-{index}').inventory = inventory
+        session.commit()
+    with Session() as session:
+        actual = list(update_scores.scoring_candidates(session))
+        assert len(actual) == len(inventories)
+        for package, projected, identity, _, _ in actual:
+            original = session.get(Host, package.host_id)
+            assert update_scores.evidence(projected, package) == update_scores.evidence(original, package)
+            assert identity == update_scores.identity(original, package)
 
 
 def test_scoring_memo_survives_unrelated_inventory_refresh(admin, monkeypatch):
