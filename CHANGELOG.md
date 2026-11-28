@@ -1,3 +1,11 @@
+## 1.143.0 — 2026-11-25
+
+1. [PR #1739](https://github.com/StealthCat/MrPatchy/pull/1739): Agents hash the CUPS configuration directory `/etc/cups` as metadata-only built-in startup scope. Earlier baselines stay comparable, and saved custom paths inside it stay valid. Compatibility: older agents keep working. After the agent update, existing baselines show the directory as newly in scope until an administrator approves a new baseline. Increment 2 of #1532.
+2. [PR #1741](https://github.com/StealthCat/MrPatchy/pull/1741): Keeps both native same-server slow-provider benchmark archives in the repository, 28 files matching the original artifacts byte for byte. Replay tests check six equivalent pairs per database, at one fixture server with four per-server slots. Compatibility: records and tests only. Fixes #1740.
+3. [PR #1744](https://github.com/StealthCat/MrPatchy/pull/1744): Fixed: the AI scheduler gave new update-scoring turns even when the saved provider model or credential was missing. Those turns are now left to triage, using the same configured check the scoring worker already applies. Interrupted scoring recovery still gets a turn. Compatibility: no configuration, schema, provider or authorization change. Fixes #1743.
+
+Integrated together through batch [PR #1747](https://github.com/StealthCat/MrPatchy/pull/1747). This source update does not publish a Docker image.
+
 ## 1.142.0 — 2026-11-25
 
 1. [PR #1694](https://github.com/StealthCat/MrPatchy/pull/1694): Startup Files shows the `include_shell`, piped-logger and FastCGI/SCGI `bin-path` commands lighttpd runs from `/etc/lighttpd`. Each shows its timing, account, source line and coverage gaps. Agents report configuration tokens and drop every value the evaluation doesn't need. Values of credential-named settings are never kept: `pass`, `pw`, `secret`, `token`, `cred` or `key` names, and every `auth.*`, `secdownload.*`, `mysql-vhost.*` and `ssl.*` setting. That includes values assigned into those settings through references and aliases, followed transitively. A command built from such a value shows a dropped marker and a blocking gap. Out-of-range integers and over-long conditions are whole-file lexing gaps. Compatibility: no schema, auth or response-authorization change; older agents show as not reported. Refs #1603.

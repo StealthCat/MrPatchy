@@ -1,0 +1,185 @@
+{
+  "fixture_only": true,
+  "source_commit": "faa69d09fc5eb9fdef41287312dfaf4013dcce90",
+  "execution": "parallel",
+  "concurrency": 4,
+  "provider_delay_ms": 4500,
+  "ssh_delay_ms": 50,
+  "persistence_delay_ms": 15,
+  "queue_age_seconds": 2,
+  "runs": 8,
+  "provider_calls": 12,
+  "fixture_hosts": 1,
+  "single_server_slots": 4,
+  "peak_provider_requests": 3,
+  "database": "sqlite",
+  "database_version": "3.45.1",
+  "retained_history_rows": 1000,
+  "connections": 3,
+  "elapsed_seconds": 34.586,
+  "runs_per_second": 0.231,
+  "workload_fingerprint": {
+    "version": 1,
+    "sha256": "4e1ca27accd9b238d272e7de57ad5995472b1694e4016c759e30f54c5069abac"
+  },
+  "persisted_assessments": {
+    "subjects": 8,
+    "input_stages": 12,
+    "follow_up_subjects": 4
+  },
+  "ai_control_mode": "rate_and_daily",
+  "fixture_budget": {
+    "pricing_version": "synthetic-v1",
+    "cap_usd": 10,
+    "timezone": "UTC",
+    "settled_calls": 12,
+    "settled_microusd": 240
+  },
+  "fixture_rate": {
+    "starts_per_hour": 1000,
+    "admitted_starts": 8,
+    "dispatch_wait_seconds": 25.413
+  },
+  "stages": {
+    "run": {
+      "count": 8,
+      "p50_ms": 6903.713,
+      "p95_ms": 9181.229
+    },
+    "one_stage": {
+      "count": 4,
+      "p50_ms": 4570.751,
+      "p95_ms": 4644.339
+    },
+    "two_stage": {
+      "count": 4,
+      "p50_ms": 9167.531,
+      "p95_ms": 9181.229
+    },
+    "provider": {
+      "count": 12,
+      "p50_ms": 4537.778,
+      "p95_ms": 4572.087
+    },
+    "ssh_evidence": {
+      "count": 4,
+      "p50_ms": 50.2,
+      "p95_ms": 50.215
+    },
+    "admission": {
+      "count": 8,
+      "p50_ms": 13.32,
+      "p95_ms": 39.87
+    },
+    "queue_age": {
+      "count": 8,
+      "p50_ms": 14750.961,
+      "p95_ms": 27436.483
+    },
+    "executor_wait": {
+      "count": 8,
+      "p50_ms": 0.557,
+      "p95_ms": 1.029
+    },
+    "receipt_persistence": {
+      "count": 12,
+      "p50_ms": 16.346,
+      "p95_ms": 17.267
+    },
+    "usage_persistence": {
+      "count": 12,
+      "p50_ms": 16.191,
+      "p95_ms": 17.753
+    },
+    "budget_reservation": {
+      "count": 12,
+      "p50_ms": 1.785,
+      "p95_ms": 2.783
+    },
+    "budget_reconciliation": {
+      "count": 12,
+      "p50_ms": 0.863,
+      "p95_ms": 1.309
+    }
+  },
+  "persisted_stages": {
+    "claim_lock": {
+      "count": 8,
+      "p50_ms": 0.122,
+      "p95_ms": 0.141
+    },
+    "claim_lock_hold": {
+      "count": 8,
+      "p50_ms": 9.024,
+      "p95_ms": 29.877
+    },
+    "admission": {
+      "count": 8,
+      "p50_ms": 13.288,
+      "p95_ms": 39.838
+    },
+    "queue_age": {
+      "count": 8,
+      "p50_ms": 14750.958,
+      "p95_ms": 27436.48
+    },
+    "file_provenance": {
+      "count": 8,
+      "p50_ms": 2.426,
+      "p95_ms": 4.962
+    },
+    "known_good_lookup": {
+      "count": 8,
+      "p50_ms": 1.78,
+      "p95_ms": 2.623
+    },
+    "provider_admission": {
+      "count": 12,
+      "p50_ms": 4.788,
+      "p95_ms": 7.283
+    },
+    "receipt_persistence": {
+      "count": 12,
+      "p50_ms": 16.348,
+      "p95_ms": 17.27
+    },
+    "provider": {
+      "count": 12,
+      "p50_ms": 4501.782,
+      "p95_ms": 4531.756
+    },
+    "usage_persistence": {
+      "count": 12,
+      "p50_ms": 17.192,
+      "p95_ms": 19.252
+    },
+    "result_persistence": {
+      "count": 8,
+      "p50_ms": 3.152,
+      "p95_ms": 5.908
+    },
+    "run": {
+      "count": 8,
+      "p50_ms": 6877.779,
+      "p95_ms": 9160.662
+    },
+    "ssh_evidence": {
+      "count": 4,
+      "p50_ms": 51.194,
+      "p95_ms": 51.233
+    },
+    "evidence_persistence": {
+      "count": 4,
+      "p50_ms": 3.365,
+      "p95_ms": 7.014
+    }
+  },
+  "input_tokens": 1200,
+  "output_tokens": 240,
+  "completed_subjects": 8,
+  "approved_subjects": 0,
+  "errors": 0,
+  "cost_status": "unavailable: synthetic model/usage, no paid API calls",
+  "initial_fixture_queue_age_seconds": 2,
+  "notes": "Loopback provider, SSH delay, queue age and the optional receipt/usage persistence delay are synthetic; no production/TLS/database speed claim. Admission includes lock/query/run creation; run includes persistence."
+}

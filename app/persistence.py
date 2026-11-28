@@ -949,6 +949,9 @@ def validate(inventory):
 # Samba configuration (#1580): smbd runs root preexec/postexec as root, preexec/postexec as the
 # connecting user and global scripts from smb.conf; /etc/samba on both families, and the RPM-family
 # /etc/sysconfig/samba options file only.
+# CUPS configuration (#1532): cupsd runs the <ServerBin>/backend/<scheme> program named by each
+# printers.conf DeviceURI for every print job, as root when the backend has no world-execute bit;
+# /etc/cups (printers.conf, cups-files.conf, cupsd.conf and the rest) on both families.
 ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
                         '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/request-key.d',
                         '/etc/clamav','/etc/clamd.d','/etc/freshclam.conf','/etc/dovecot',
@@ -958,7 +961,8 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server',
                         '/etc/syslog-ng','/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                         '/etc/collectd','/etc/collectd.conf','/etc/collectd.d',
-                        '/etc/samba','/etc/sysconfig/samba')
+                        '/etc/samba','/etc/sysconfig/samba',
+                        '/etc/cups')
 NEWLY_IN_SCOPE_NOTE=(' Newly covered built-in paths are not in the earlier inventory, so they are listed separately '
                      'and not reported as added; collect a new baseline to include them in future comparisons.')
 

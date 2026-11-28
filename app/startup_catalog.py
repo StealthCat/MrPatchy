@@ -229,6 +229,8 @@ _MECHANISMS: tuple[dict[str, Any], ...] = (
     {'id': 'samba', 'label': 'Samba share preexec/postexec and global script commands', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata',
      'locations': (_loc('/etc/samba'), _loc('/etc/sysconfig/samba', ('rpm',)))},
+    {'id': 'cups', 'label': 'CUPS printer DeviceURI backend programs', 'trigger': 'event',
+     'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/cups'),)},
     {'id': 'supervisord', 'label': 'supervisord programs and event listeners', 'trigger': 'boot', 'scope': 'system',
      'parse': 'metadata',
      'locations': (_loc('/etc/supervisor', ('debian',)), _loc('/etc/supervisord.conf'),
