@@ -41,10 +41,40 @@ process command line and its arguments:
 Unobserved files or listings, unsupported include patterns, unknown escapes,
 unbalanced quotes or braces, NUL bytes, over-limit input and a non-root or
 invalid daemon uid are blocking gaps, and ``complete`` is false whenever one
-is present. Whether a connection's other settings load, whether its tunnels
-ever come up and whether ``strongswan.conf`` disables the updown plugin are
-not assessed. ``origin`` is always ``not_assessed`` and
-``authorizes_response`` is always false.
+is present. Whether a connection's other settings load and whether its
+tunnels ever come up are not assessed. ``origin`` is always ``not_assessed``
+and ``authorizes_response`` is always false.
+
+Whether charon loads the updown plugin at all (#1624 increment 4) is assessed
+only when the caller passes ``strongswan_conf_path``; otherwise
+``updown_plugin.state`` is ``not_assessed``. ``strongswan.conf`` uses the same
+settings syntax and include rules as ``swanctl.conf``. Native runs of
+``charon-systemd`` 5.9.13-2ubuntu4.24.04.5, reading its ``loaded plugins:``
+log line, showed:
+
+- Every setting is read under the ``charon-systemd`` namespace first, then
+  ``charon``, key by key: ``charon-systemd.plugins.updown.load = yes`` beats
+  ``charon.plugins.updown.load = no``.
+- ``load_modular`` is true only for ``yes``, ``true``, ``enabled`` or ``1``
+  (any case); unset, ``no`` or any other value means false. The packaged
+  file sets ``charon { load_modular = yes }``.
+- Modular loading ignores the ``load`` list and loads the plugin only when
+  ``plugins.updown.load`` is a true word, or an integer (``strtol`` base 0,
+  whole value) other than zero: ``yes``, ``2``, ``-1``, ``0x1`` and ``010``
+  load it; ``no``, ``on``, ``garbage``, ``00``, ``2x``, ``1.5``, an empty
+  value and a missing key do not.
+- Non-modular loading takes the whitespace-separated ``load`` list, or the
+  built-in list (which includes updown) when ``load`` is unset. Names are
+  case-sensitive, a trailing ``!`` only marks a plugin critical, and a comma
+  is part of a name. The plugin is then dropped only when
+  ``plugins.updown.load`` is ``no``, ``false``, ``disabled`` or ``0``.
+- An absent ``strongswan.conf`` or one with a syntax error makes charon abort
+  ("abort initialization due to invalid configuration"), so no updown
+  command runs; this contract reports such a parse failure as a blocking gap
+  with state ``unknown``, because its lexer accepts some text charon rejects.
+
+When the plugin is not loaded every command row has ``runs`` false and
+``plugin_loaded`` false.
 """
 from __future__ import annotations
 
@@ -55,10 +85,15 @@ import posixpath
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-CONTRACT_VERSION = 2
+CONTRACT_VERSION = 3
 SOURCE_VERSION = 'strongSwan 5.9.13 (Ubuntu 24.04 strongswan-swanctl 5.9.13-2ubuntu4.24.04.5)'
 
 DEFAULT_CONFIG = '/etc/swanctl/swanctl.conf'
+DEFAULT_STRONGSWAN_CONF = '/etc/strongswan.conf'
+NAMESPACES = ('charon-systemd', 'charon')
+BOOL_TRUE = frozenset({'1', 'yes', 'true', 'enabled'})
+BOOL_FALSE = frozenset({'0', 'no', 'false', 'disabled'})
+INT_MIN, INT_MAX = -2 ** 31, 2 ** 31 - 1
 MAX_DEPTH = 10
 MAX_TEXT = 1024 * 1024
 MAX_FILES = 512
@@ -251,6 +286,95 @@ class _Reader:
             self.log.gap('unbalanced_braces', file=path, line=tokens[-1][2] if tokens else 1)
 
 
+def _setting(root: Mapping[str, Any], *path: str) -> dict[str, Any] | None:
+    """Return the entry for ``<namespace>.<path>``, with charon-systemd falling back to charon."""
+    for namespace in NAMESPACES:
+        node: Mapping[str, Any] | None = root['sections'].get(namespace)
+        for name in path[:-1]:
+            if node is None:
+                break
+            node = node['sections'].get(name)
+        if node is not None and path[-1] in node['keys']:
+            return {**node['keys'][path[-1]], 'namespace': namespace}
+    return None
+
+
+def _as_bool(value: str) -> bool | None:
+    lowered = value.lower()
+    if lowered in BOOL_TRUE:
+        return True
+    if lowered in BOOL_FALSE:
+        return False
+    return None
+
+
+def _as_int(value: str) -> int | None:
+    """``strtol(value, &end, 0)`` that must consume the whole value; None when it does not."""
+    text = value.lstrip(' \t\n\r\f\v')
+    sign = ''
+    if text[:1] in '+-' and text:
+        sign, text = text[0], text[1:]
+    if not text:
+        return None
+    try:
+        if text[:2].lower() == '0x':
+            number = int(text[2:], 16) if text[2:] and all(c in '0123456789abcdefABCDEF' for c in text[2:]) else None
+        elif text[0] == '0':
+            number = int(text, 8) if all(c in '01234567' for c in text) else None
+        else:
+            number = int(text, 10) if text.isdigit() and text.isascii() else None
+    except ValueError:
+        return None
+    if number is None:
+        return None
+    return -number if sign == '-' else number
+
+
+def _where(entry: Mapping[str, Any] | None) -> dict[str, Any]:
+    if entry is None:
+        return {}
+    return {'setting': f"{entry['namespace']}.{entry['key']}", 'value': entry['value'], 'file': entry['file'],
+            'line': entry['line']}
+
+
+def _plugin_state(root: Mapping[str, Any], log: _Gaps) -> dict[str, Any]:
+    """Decide whether charon-systemd loads the updown plugin from a parsed strongswan.conf."""
+    def get(*path: str) -> dict[str, Any] | None:
+        entry = _setting(root, *path)
+        return None if entry is None else {**entry, 'key': '.'.join(path)}
+
+    modular_entry = get('load_modular')
+    modular = modular_entry is not None and _as_bool(modular_entry['value']) is True
+    load_entry = get('plugins', 'updown', 'load')
+    base = {'mode': 'modular' if modular else 'static', 'load_modular': _where(modular_entry),
+            'plugin_load': _where(load_entry)}
+    if modular:
+        if load_entry is None:
+            return {**base, 'state': 'not_loaded', 'reason': 'plugin_load_unset'}
+        value = load_entry['value']
+        flag = _as_bool(value)
+        if flag is not None:
+            return {**base, 'state': 'loaded' if flag else 'not_loaded',
+                    'reason': 'plugin_load_true' if flag else 'plugin_load_false'}
+        number = _as_int(value)
+        if number is not None and not INT_MIN <= number <= INT_MAX:
+            log.gap('plugin_load_value_out_of_range', **_where(load_entry))
+            return {**base, 'state': 'unknown', 'reason': 'plugin_load_value_out_of_range'}
+        if number:
+            return {**base, 'state': 'loaded', 'reason': 'plugin_load_priority'}
+        return {**base, 'state': 'not_loaded', 'reason': 'plugin_load_not_true'}
+    list_entry = get('load')
+    base['load_list'] = _where(list_entry)
+    if list_entry is not None:
+        names = {name[:-1] if name.endswith('!') else name for name in list_entry['value'].split()}
+        if 'updown' not in names:
+            return {**base, 'state': 'not_loaded', 'reason': 'not_in_load_list'}
+    if load_entry is not None and _as_bool(load_entry['value']) is False:
+        return {**base, 'state': 'not_loaded', 'reason': 'plugin_load_false'}
+    return {**base, 'state': 'loaded',
+            'reason': 'in_load_list' if list_entry is not None else 'built_in_plugin_list'}
+
+
 def _command_row(conn: str, child: str, entry: Mapping[str, Any], uid: int | None) -> dict[str, Any]:
     command = entry['value']
     words = command.split()
@@ -278,13 +402,17 @@ def _fingerprint(rows: list[dict[str, Any]]) -> str:
 
 
 def evaluate(*, files: Mapping[str, str | bytes | None], directories: Mapping[str, Sequence[str] | None]
-             | None = None, config_path: str = DEFAULT_CONFIG, charon_uid: int = 0) -> dict[str, Any]:
+             | None = None, config_path: str = DEFAULT_CONFIG, charon_uid: int = 0,
+             strongswan_conf_path: str | None = None) -> dict[str, Any]:
     """Return the updown commands charon runs for swanctl connections, and as which account.
 
     ``files`` maps absolute paths to captured text, or ``None`` when the path
     does not exist; ``directories`` maps absolute directories to their entry
     names, or ``None`` when absent. A path in neither mapping is unobserved.
     ``charon_uid`` is the daemon's uid (0 for the packaged service).
+    ``strongswan_conf_path`` (normally ``DEFAULT_STRONGSWAN_CONF``), when
+    given, is read from the same mappings to decide whether the updown plugin
+    loads; when omitted that question is ``not_assessed``.
     """
     log = _Gaps()
     uid: int | None = charon_uid
@@ -296,6 +424,25 @@ def evaluate(*, files: Mapping[str, str | bytes | None], directories: Mapping[st
     root: dict[str, Any] = {'sections': {}, 'keys': {}}
     reader = _Reader(files or {}, directories or {}, log)
     reader.load(posixpath.normpath(config_path), root, 0)
+
+    plugin: dict[str, Any] = {'state': 'not_assessed'}
+    plugin_files: list[str] = []
+    if strongswan_conf_path is not None:
+        conf_path = posixpath.normpath(strongswan_conf_path)
+        plugin = {'state': 'unknown', 'config_path': conf_path}
+        settings: dict[str, Any] = {'sections': {}, 'keys': {}}
+        before = len(log.gaps)
+        conf_reader = _Reader(files or {}, directories or {}, log)
+        observed = (files or {}).get(conf_path, '') is not None
+        conf_reader.load(conf_path, settings, 0)
+        plugin_files = conf_reader.read
+        if conf_path in (files or {}) and not observed:
+            # Native: charon aborts without strongswan.conf, so nothing runs.
+            log.note('strongswan_conf_absent', file=conf_path)
+            plugin.update(state='not_loaded', reason='strongswan_conf_absent')
+        elif len(log.gaps) == before:
+            plugin.update(_plugin_state(settings, log), config_path=conf_path)
+        plugin['files'] = plugin_files
 
     rows: list[dict[str, Any]] = []
     connections = root['sections'].get('connections', {'sections': {}})['sections']
@@ -320,9 +467,17 @@ def evaluate(*, files: Mapping[str, str | bytes | None], directories: Mapping[st
                 r['connection_discarded'] = True
                 r['runs'] = False
         rows.extend(conn_rows)
+    loaded = {'loaded': True, 'not_loaded': False}.get(plugin['state'])
+    for r in rows:
+        r['plugin_loaded'] = loaded
+        if loaded is False:
+            r['runs'] = False
     if connections:
         log.note('connection_load_not_assessed')
-    log.note('updown_plugin_load_not_assessed')
+    if plugin['state'] == 'not_assessed':
+        log.note('updown_plugin_load_not_assessed')
+    elif plugin['state'] == 'not_loaded':
+        log.note('updown_plugin_not_loaded', reason=plugin['reason'])
     blocking = [gap for gap in log.gaps if gap['blocking']]
     return {
         'command_sha256': _fingerprint(rows),
@@ -333,6 +488,7 @@ def evaluate(*, files: Mapping[str, str | bytes | None], directories: Mapping[st
         'config_path': posixpath.normpath(config_path),
         'charon_uid': uid,
         'files': reader.read,
+        'updown_plugin': plugin,
         'commands': rows,
         'root_commands': [i for i, r in enumerate(rows) if r['runs'] and r['uid'] == 0],
         'shell_note': 'charon runs each command through /bin/sh -c, so shell syntax and variables apply',
