@@ -824,12 +824,14 @@ def scan_root(path):
     finally:os.close(fd)
 
 
-def scan_entries(fd,path,report,deadline,gap,depth=0,anchors=()):
+def scan_entries(fd,path,report,deadline,gap,depth=0,anchors=(),skip=()):
     # Keep directory handles while descending, with an explicit depth/entry budget.
     # ``anchors`` are saved custom paths that a built-in root now covers (#1645): the walk
     # always descends towards them and restarts the depth budget at each one, so each keeps
     # the depth it had when it was traversed as its own root. Past the limit, only the saved
     # paths and their ancestors are followed; anything else there is disclosed as a gap.
+    # ``skip`` names paths another traversal already covers (#1564): they are neither yielded
+    # nor descended into, so a covered directory does not spend the shared entry budget twice.
     limited=depth>SCAN_MAX_DEPTH
     if limited and not any(anchor.startswith(str(path)+'/') for anchor in anchors):
         gap(path,'Directory depth limit reached');return
@@ -841,6 +843,7 @@ def scan_entries(fd,path,report,deadline,gap,depth=0,anchors=()):
                 if report['entries_examined']>SCAN_MAX_ENTRIES or time.monotonic()>deadline:
                     raise TimeoutError('Traversal budget exhausted')
                 child=path/entry.name
+                if str(child) in skip:continue
                 if scan_excluded(child):
                     gap(child,'Directory excluded from scan');continue
                 try:
@@ -853,7 +856,7 @@ def scan_entries(fd,path,report,deadline,gap,depth=0,anchors=()):
                             opened=os.fstat(child_fd)
                             if (opened.st_dev,opened.st_ino)!=(info.st_dev,info.st_ino):
                                 gap(child,'Directory changed during traversal');continue
-                            yield from scan_entries(child_fd,child,report,deadline,gap,0 if str(child) in anchors else depth+1,anchors)
+                            yield from scan_entries(child_fd,child,report,deadline,gap,0 if str(child) in anchors else depth+1,anchors,skip)
                         finally:os.close(child_fd)
                     else:yield fd,path,entry.name
                 except TimeoutError:raise
@@ -3078,14 +3081,12 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                         with scan_root(path) as root:
                             opened=os.fstat(root)
                             if (opened.st_dev,opened.st_ino)!=(info.st_dev,info.st_ino):raise ValueError('Custom directory replaced before traversal')
-                            iterator=scan_entries(root,path,report,deadline,gap)
+                            # Built-in scope already inventoried these nested files (#1599) and
+                            # nested directories (#1564); the walk prunes them before descending.
+                            iterator=scan_entries(root,path,report,deadline,gap,
+                                                  skip=frozenset(NESTED_PERSISTENCE_FILES+NESTED_PERSISTENCE_ROOTS))
                             try:
-                                for directory_fd,directory,name in iterator:
-                                    # Built-in scope already inventoried these nested files (#1599)
-                                    # and the contents of nested built-in directories (#1564).
-                                    child=str(directory/name)
-                                    if child in NESTED_PERSISTENCE_FILES or any(child==root or child.startswith(root+'/') for root in NESTED_PERSISTENCE_ROOTS):continue
-                                    capture(directory_fd,directory,name)
+                                for directory_fd,directory,name in iterator:capture(directory_fd,directory,name)
                             finally:iterator.close()
                             with scan_root(path) as current:
                                 after=os.fstat(current)

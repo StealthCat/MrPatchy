@@ -234,3 +234,24 @@ def test_full_custom_scope_still_fits_the_controller_bound():
     after['entries'][1]['mode'] = 0o644
     assert [(c['path'], c['kind'], c['fields']) for c in persistence.compare(before, after)['changes']] == [
         (INIT, 'changed', ['mode'])]
+
+
+def test_custom_security_walk_prunes_namespace_d_before_spending_the_entry_budget(tmp_path, monkeypatch):
+    # Review of 17feb7a: the custom walk descended into namespace.d again and filtered its files after
+    # counting them, so a tight budget dropped a later custom directory.
+    security = security_tree(tmp_path, tmp_path / 'ran')
+    for i in range(8):
+        (security / 'namespace.d' / f'inert{i}.conf').write_text('# inert\n')
+    other = tmp_path / 'other'
+    other.mkdir()
+    (other / 'start').write_text('run\n')
+    files, roots = patch_scope(monkeypatch, security)
+    # Built-in walk: 10 drop-ins. Custom walks: /etc/security has 5 entries (namespace.d,
+    # namespace.conf, namespace.init, limits.conf, opasswd) and the other directory has 1.
+    monkeypatch.setattr(agent, 'SCAN_MAX_ENTRIES', 16)
+    result = agent.persistence_inventory(time.monotonic() + 5, custom_paths=[str(security), str(other)])
+    paths = [r['path'] for r in result['entries']]
+    assert result['state'] == 'collected', result['gaps']
+    assert str(other / 'start') in paths and len(paths) == len(set(paths))
+    assert sum(p.startswith(str(security / 'namespace.d') + '/') for p in paths) == 10
+    assert result['entries_examined'] == 16
