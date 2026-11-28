@@ -152,11 +152,24 @@ def test_least_recent_host_turn_survives_claim_release(admin):
     # the committed turn and serves the never-admitted host before host-0 again.
     second=ai_claims.acquire();assert second.host_id=='host-1'
     with second:pass
-    third=ai_claims.acquire();assert third.host_id=='host-0'
-    with Session() as s:
-        assert s.get(ai_claims.HostTurn,'host-0').last_turn==3
-        assert s.get(ai_claims.HostTurn,'host-1').last_turn==2
-    with third:pass
+    turn_statements = []
+
+    def observe_turn_statement(connection, cursor, statement, *args):
+        query = statement.lstrip().lower()
+        if query.startswith(('select ai_triage_host_turns.', 'update ai_triage_host_turns')):
+            turn_statements.append(query.split()[0])
+
+    event.listen(engine, 'before_cursor_execute', observe_turn_statement)
+    try:
+        third = ai_claims.acquire()
+    finally:
+        event.remove(engine, 'before_cursor_execute', observe_turn_statement)
+
+    assert third.host_id == 'host-0'
+    with third, Session() as s:
+        assert turn_statements == ['update']
+        assert s.get(ai_claims.HostTurn, 'host-0').last_turn == 3
+        assert s.get(ai_claims.HostTurn, 'host-1').last_turn == 2
 
 
 def test_successful_claim_retains_separate_monotonic_lock_wait_and_hold(admin,monkeypatch):

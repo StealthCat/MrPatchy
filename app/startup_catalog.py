@@ -233,6 +233,8 @@ _MECHANISMS: tuple[dict[str, Any], ...] = (
      'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/cups'),)},
     {'id': 'squid', 'label': 'Squid url_rewrite, store_id, auth and external ACL helper programs', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/squid'),)},
+    {'id': 'dkms', 'label': 'DKMS framework and per-module configuration sourced by dkms as root', 'trigger': 'event',
+     'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/dkms'),)},
     {'id': 'pam_namespace', 'label': 'pam_namespace namespace.init and iscript= programs', 'trigger': 'login',
      'scope': 'system', 'parse': 'metadata',
      'locations': (_loc('/etc/security/namespace.conf'), _loc('/etc/security/namespace.d'),
