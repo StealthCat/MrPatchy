@@ -38,7 +38,7 @@ and ``source3/param/loadparm.c`` section/parameter handling, checked against
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, NoReturn
 
 SCHEMA = 'samba-commands/1'
 DEFAULT_CONFIG_PATH = '/etc/samba/smb.conf'
@@ -173,7 +173,19 @@ def _trim_one(s: str) -> str:
 
 
 class _Reject(Exception):
-    pass
+    """Raised, without a message, after ``reject`` records why Samba rejects the file."""
+
+
+# Why Samba rejects a whole file (#1737). ``reject_reason`` is built only from these fixed texts, the
+# captured file path, the line number and a canonical parameter name from this contract's own table.
+# It never carries an exception's text or the rejected value.
+_REJECT_REASONS = {
+    'invalid_boolean': '{parameter} is not set to a boolean',
+    'include_depth': f'maximum include depth ({MAX_INCLUDE_DEPTH}) exceeded',
+    'too_many_shares': 'more than 1024 shares',
+    'unterminated_section': 'section header without ]',
+    'empty_parameter_name': 'empty parameter name',
+}
 
 
 # Agent-reduced files (#1580 increment 3). Agents build logical lines from the hashed bytes with the
@@ -191,6 +203,11 @@ class LogicalLines:
 
 
 TRACKED_NAMES = frozenset(_CANONICAL)
+
+
+def _reject_reason(code: str, path: str | None, line: int | None, parameter: str | None) -> str:
+    text = _REJECT_REASONS[code].format(parameter=parameter)
+    return text if path is None else f'{path}:{line}: {text}'
 
 
 def tracked(name: str) -> bool:
@@ -224,7 +241,11 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
     defaults: dict[str, tuple[str, str, int]] = {}
     globals_: dict[str, tuple[str, str, int]] = {}
     shares: dict[str, dict[str, Any]] = {}
-    state: dict[str, Any] = {'section': None, 'files': 0, 'bytes': 0}
+    state: dict[str, Any] = {'section': None, 'files': 0, 'bytes': 0, 'reject': None}
+
+    def reject(code: str, path: str | None = None, line: int | None = None, parameter: str | None = None) -> NoReturn:
+        state['reject'] = (code, path, line, parameter)
+        raise _Reject
 
     def check_text(path: str, text: Any) -> str | None:
         if not isinstance(text, str):
@@ -264,7 +285,7 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
         if canonical in _BOOLEAN_SHARE or canonical in CLOSE_FLAGS:
             low = value.lower()
             if low not in _TRUE and low not in _FALSE:
-                raise _Reject(f'{path}:{line}: {canonical} = {value} is not a boolean')
+                reject('invalid_boolean', path, line, canonical)
         if canonical in _GLOBAL_ONLY:
             if section is not None:
                 notes.append(f'{path}:{line}: global parameter {canonical} in [{section["name"]}] is ignored by Samba')
@@ -285,7 +306,7 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
             gap('relative_include', f'{path}:{line}: include path {value} is relative to smbd\'s working directory')
             return
         if depth + 1 > MAX_INCLUDE_DEPTH:
-            raise _Reject(f'{path}:{line}: maximum include depth ({MAX_INCLUDE_DEPTH}) exceeded')
+            reject('include_depth', path, line)
         if value not in includes:
             gap('unobserved_include', f'{path}:{line}: include {value} was not captured')
             return
@@ -302,7 +323,7 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
         existing = shares.get(raw.lower())
         if existing is None:
             if len(shares) >= 1024:
-                raise _Reject('more than 1024 shares')
+                reject('too_many_shares')
             existing = {'name': raw, 'params': dict(defaults), 'implicit': False}
             shares[raw.lower()] = existing
         state['section'] = existing
@@ -327,7 +348,7 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
             if line.startswith('['):
                 end = line.find(']', 1)
                 if end < 0:
-                    raise _Reject(f'{path}:{lineno}: section header without ]')
+                    reject('unterminated_section', path, lineno)
                 start_section(line[1:end])
                 continue
             if '=' not in line:
@@ -335,7 +356,7 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
             name, value = line.split('=', 1)
             name = _trim_one(name)
             if not name:
-                raise _Reject(f'{path}:{lineno}: empty parameter name')
+                reject('empty_parameter_name', path, lineno)
             set_param(name, _trim_one(value), path, lineno, depth)
 
     loads = True
@@ -345,9 +366,9 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
     else:
         try:
             process(config_path, config_text, 0)
-        except _Reject as exc:
+        except _Reject:
             loads = False
-            reject_reason = str(exc)
+            reject_reason = _reject_reason(*state['reject'])
 
     commands: list[dict[str, Any]] = []
     configured_not_evaluated: set[str] = set()
