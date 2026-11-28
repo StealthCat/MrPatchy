@@ -1,3 +1,11 @@
+## 1.141.0 — 2026-11-25
+
+1. [PR #1733](https://github.com/StealthCat/MrPatchy/pull/1733): The net-snmp snmpd program contract models `-C`, including when it's bundled with other flags. snmpd then reads only the `-c` files and their `includeFile`/`includeDir` targets, and `includeSearch` reads nothing, matching the packaged snmpd 5.9.4. Compatibility: contract version 2. Refs #1327.
+2. [PR #1736](https://github.com/StealthCat/MrPatchy/pull/1736): The optional native benchmark workflow can manually select a paced same-server fixture: overlapping AI investigations on one server with slow loopback responses, shared rate pacing and a daily cap, on SQLite and MySQL. The default and cross-server options are unchanged. Compatibility: optional CI workflow only. Fixes #1735.
+3. [PR #1738](https://github.com/StealthCat/MrPatchy/pull/1738): Security: when Samba would reject a configuration, the Startup Files view explains why with fixed messages that keep the file and line. Rejected values and internal error text are no longer included in the response (CodeQL `py/stack-trace-exposure`). Compatibility: no API shape, schema or authorization change. Fixes #1737.
+
+Integrated together through batch [PR #1742](https://github.com/StealthCat/MrPatchy/pull/1742). This source update does not publish a Docker image.
+
 ## 1.140.1 — 2026-11-25
 
 1. [PR #1732](https://github.com/StealthCat/MrPatchy/pull/1732): Keeps both native slow-provider benchmark fixture archives in the repository, 28 files matching the original artifacts byte for byte. Replay tests cover all six pairs per database, the 4,500 ms response delay, evidence and synthetic settlements, and the observed one-versus-three peaks. Compatibility: records and tests only. Fixes #1731.
