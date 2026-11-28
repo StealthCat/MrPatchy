@@ -14,7 +14,7 @@ from math import ceil
 from contextvars import ContextVar
 from types import SimpleNamespace
 from time import perf_counter
-from sqlalchemy import String, Double, select, func, and_, or_, union_all, literal, bindparam
+from sqlalchemy import String, Double, select, func, and_, or_, union_all, literal, bindparam, update
 from sqlalchemy.orm import Mapped, mapped_column
 from .db import Base, Session, Behavior, Host, Setting, config
 from .coordination import Lock
@@ -128,10 +128,12 @@ def _legacy_allowance_reached(s,limit,now):
 
 def record_turn(s,host_id):
     """Assign the next durable turn while the distributed admission lock is held."""
-    turn=(s.scalar(select(func.max(HostTurn.last_turn))) or 0)+1
-    row=s.get(HostTurn,host_id)
-    if row:row.last_turn=turn
-    else:s.add(HostTurn(host_id=host_id,last_turn=turn))
+    turn = (s.scalar(select(func.max(HostTurn.last_turn))) or 0) + 1
+    # Keep rowcount reliable on SQLite by avoiding RETURNING for synchronization.
+    written = s.execute(update(HostTurn).where(HostTurn.host_id == host_id)
+                        .values(last_turn=turn).execution_options(synchronize_session='evaluate'))
+    if written.rowcount == 0:
+        s.add(HostTurn(host_id=host_id, last_turn=turn))
 
 
 FREE_HIT_SCAN=50
