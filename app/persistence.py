@@ -866,6 +866,8 @@ def validate(inventory):
 # CUPS configuration (#1532): cupsd runs the <ServerBin>/backend/<scheme> program named by each
 # printers.conf DeviceURI for every print job, as root when the backend has no world-execute bit;
 # /etc/cups (printers.conf, cups-files.conf, cupsd.conf and the rest) on both families.
+# Squid configuration (#1519): squid starts the url_rewrite, store_id, auth_param and external_acl_type
+# helper programs named in squid.conf and its includes, as cache_effective_user; /etc/squid on both families.
 ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
                         '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/request-key.d',
                         '/etc/clamav','/etc/clamd.d','/etc/freshclam.conf','/etc/dovecot',
@@ -876,7 +878,8 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         '/etc/syslog-ng','/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                         '/etc/collectd','/etc/collectd.conf','/etc/collectd.d',
                         '/etc/samba','/etc/sysconfig/samba',
-                        '/etc/cups')
+                        '/etc/cups',
+                        '/etc/squid')
 NEWLY_IN_SCOPE_NOTE=(' Newly covered built-in paths are not in the earlier inventory, so they are listed separately '
                      'and not reported as added; collect a new baseline to include them in future comparisons.')
 
