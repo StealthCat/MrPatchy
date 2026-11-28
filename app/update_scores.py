@@ -9,7 +9,7 @@ from sqlalchemy import String, Text, Integer, Double, Index, select, tuple_, and
 from sqlalchemy.orm import Mapped, load_only, mapped_column
 from sqlalchemy import Boolean, column, literal, true
 from . import host_lifecycle
-from .db import Base, Session, Host, Package, Setting, config
+from .db import Base, Session, Host, Package, Setting, config, config_from_setting
 from . import ai, ai_runs, ai_policy, ai_retry
 from .coordination import Lock
 from .security import unseal
@@ -272,10 +272,18 @@ def _legacy_scoring_blocked(settings, now):
     ).offset(limit - 1).limit(1).exists()
 
 
+def _scoring_configured(settings, credential_saved):
+    return bool(settings['ai_enabled'] and settings['ai_updates_enabled']
+                and settings['ai_model'] and credential_saved)
+
+
 def needs_dispatch(session):
-    """Keep idle or legacy-throttled scoring from taking an executor slot."""
-    settings = config(session)
-    if not settings['ai_enabled'] or not settings['ai_updates_enabled']:
+    """Reserve executor time for possible scoring or interrupted-run recovery."""
+    credential_saved = select(Setting.key).where(Setting.key == 'openai_key').exists().correlate(None)
+    saved = session.execute(select(Setting, credential_saved).where(Setting.key == 'config')).one_or_none()
+    config_row, has_credential = saved if saved is not None else (None, False)
+    settings = config_from_setting(config_row)
+    if not _scoring_configured(settings, has_credential):
         return session.scalar(select(_running_score_exists()))
     if settings['ai_control_mode'] == 'legacy':
         work = true() if _MEMO else _scoring_candidates_exist()
@@ -307,7 +315,7 @@ def run_one():
             s.commit()
         with Session() as s:
             cfg=config(s);secret=s.get(Setting,'openai_key');now=time.time()
-            if not cfg['ai_enabled'] or not cfg['ai_updates_enabled'] or not cfg['ai_model'] or not secret:return
+            if not _scoring_configured(cfg, bool(secret)):return
             signature=ai_retry.configuration_signature(cfg['ai_model'],secret.value)
             if cfg['ai_control_mode'] == 'legacy' and s.scalar(select(_legacy_scoring_blocked(cfg, now))):
                 return

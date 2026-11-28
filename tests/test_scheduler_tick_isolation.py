@@ -194,6 +194,9 @@ def test_optional_producer_import_failure_does_not_skip_other_producers(monkeypa
     ('paused', ['triage'] * 4),
     ('inactive', ['triage'] * 4),
     ('eligible', ['scoring', 'triage', 'scoring', 'triage']),
+    ('missing-model', ['triage'] * 4),
+    ('missing-key', ['triage'] * 4),
+    ('missing-key-recovery', ['scoring', 'triage', 'triage', 'triage']),
     ('recovery', ['scoring', 'triage', 'triage', 'triage']),
     ('warm', ['scoring', 'triage', 'triage', 'triage']),
     ('legacy-zero', ['triage'] * 4),
@@ -205,17 +208,19 @@ def test_serial_ai_dispatch_uses_scoring_turn_only_when_needed(admin, monkeypatc
     enabled = queue not in ('disabled', 'recovery')
     memo = {'absent': (None, {}, {})} if queue in ('warm', 'legacy-full-warm') else {}
     legacy = queue.startswith('legacy-')
-    recovery = queue in ('recovery', 'legacy-recovery')
+    recovery = queue in ('recovery', 'legacy-recovery', 'missing-key-recovery')
     legacy_limit = 0 if queue in ('legacy-zero', 'legacy-recovery') else 1
     now = base = int(time.time())
     monkeypatch.setattr(worker.update_scores, '_MEMO', memo)
     with Session() as s:
         s.merge(Setting(key='config', value={'ai_enabled': True, 'ai_updates_enabled': enabled,
-                                             'ai_model': 'fixture-model',
+                                             'ai_model': '' if queue == 'missing-model' else 'fixture-model',
                                              'ai_control_mode': 'legacy' if legacy else 'unthrottled',
                                              'ai_update_hourly_limit': legacy_limit}))
-        s.merge(Setting(key='openai_key', value={'encrypted': 'fixture'}))
-        if queue in ('eligible', 'inactive', 'paused', 'legacy-zero', 'legacy-cutoff'):
+        if queue not in ('missing-key', 'missing-key-recovery'):
+            s.merge(Setting(key='openai_key', value={'encrypted': 'fixture'}))
+        if queue in ('eligible', 'inactive', 'paused', 'legacy-zero', 'legacy-cutoff',
+                     'missing-model', 'missing-key', 'missing-key-recovery'):
             s.add(Host(id='score-host', name='Scoring fixture', address='192.0.2.1',
                        fingerprint='', enabled=queue != 'inactive'))
             s.add(Package(id='score-host:fixture', host_id='score-host', name='fixture',
