@@ -765,6 +765,51 @@ def validate_samba(report,path):
     return len(items)
 
 
+# pam_namespace (#1564): agents reduce /etc/security/namespace.conf and each non-hidden namespace.d/*.conf
+# drop-in to the lines app/pam_namespace_init reads (target/agent.py parse_pam_namespace): leading isspace
+# skipped, cut at the first '#', empty lines dropped. Over-long lines are withheld by number.
+PAM_NAMESPACE_CONF='/etc/security/namespace.conf'
+PAM_NAMESPACE_D='/etc/security/namespace.d'
+PAM_NAMESPACE_INIT='/etc/security/namespace.init'
+PAM_NAMESPACE_KEYS={'parsed','error','lines','withheld','truncated'}
+PAM_NAMESPACE_ERRORS=('nul_byte','invalid_utf8')
+PAM_NAMESPACE_LINES=1024
+PAM_NAMESPACE_TEXT=8192
+PAM_NAMESPACE_LINE_NUMBER=1024*1024+1
+PAM_NAMESPACE_SPACE=' \t\n\v\f\r'
+
+
+def pam_namespace_reads(path):
+    if path==PAM_NAMESPACE_CONF:return True
+    name=path[len(PAM_NAMESPACE_D)+1:]
+    return path.startswith(PAM_NAMESPACE_D+'/') and '/' not in name and name.endswith('.conf') and not name.startswith('.')
+
+
+def validate_pam_namespace(report,path):
+    """Strictly validate the namespace.conf/namespace.d lines reported by newer agents (#1564)."""
+    if not pam_namespace_reads(path):raise ValueError('pam_namespace lines outside namespace.conf and namespace.d/*.conf')
+    if not isinstance(report,dict) or set(report)!=PAM_NAMESPACE_KEYS or type(report['parsed']) is not bool or type(report['truncated']) is not bool:
+        raise ValueError('Invalid pam_namespace lines')
+    lines,withheld=report['lines'],report['withheld']
+    if not isinstance(lines,list) or not isinstance(withheld,list) or len(lines)+len(withheld)>PAM_NAMESPACE_LINES:raise ValueError('Invalid pam_namespace lines')
+    if not report['parsed']:
+        if report['error'] not in PAM_NAMESPACE_ERRORS or lines or withheld or report['truncated']:raise ValueError('Invalid pam_namespace error')
+        return
+    if report['error'] is not None:raise ValueError('Invalid pam_namespace error')
+    if report['truncated'] and len(lines)+len(withheld)!=PAM_NAMESPACE_LINES:raise ValueError('Invalid pam_namespace truncation')
+    previous=0
+    for item in lines:
+        if not isinstance(item,dict) or set(item)!={'line','text'}:raise ValueError('Invalid pam_namespace line')
+        number,text=item['line'],item['text']
+        if type(number) is not int or not previous<number<=PAM_NAMESPACE_LINE_NUMBER:raise ValueError('Invalid pam_namespace line number')
+        if not isinstance(text,str) or not 1<=len(text)<=PAM_NAMESPACE_TEXT or any(c in text for c in '\n\x00#') or text[0] in PAM_NAMESPACE_SPACE:
+            raise ValueError('Invalid pam_namespace line text')
+        previous=number
+    numbers={item['line'] for item in lines}
+    if any(type(n) is not int or not 1<=n<=PAM_NAMESPACE_LINE_NUMBER or n in numbers for n in withheld) or withheld!=sorted(set(withheld)):
+        raise ValueError('Invalid pam_namespace withheld lines')
+
+
 # rsnapshot (#1530): the agent splits /etc/rsnapshot.conf into rsnapshot's logical lines (target/agent.py
 # parse_rsnapshot_conf). Directives that run programs, snapshot_root and backup keep their tab-separated fields;
 # every other directive keeps only its name and whether it had a value (values None).
@@ -918,8 +963,8 @@ def validate_collectd(report,path):
 
 
 def metadata(row):
-    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/rsnapshot/Samba/collectd detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','lighttpd','lvm','postgresql','dhcpd','rsnapshot','samba','collectd')} if row is not None else None
+    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/rsnapshot/Samba/collectd/pam_namespace detail, for comparisons and incident evidence."""
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','lighttpd','lvm','postgresql','dhcpd','rsnapshot','samba','collectd','pam_namespace')} if row is not None else None
 
 
 # 50 built-in paths plus 16 custom paths exceeded 64 when pam_namespace joined built-in scope (#1564).
@@ -1003,6 +1048,9 @@ def validate(inventory):
         if 'collectd' in row:
             if row['kind']!='regular':raise ValueError('collectd items require a regular file')
             validate_collectd(row['collectd'],path)
+        if 'pam_namespace' in row:
+            if row['kind']!='regular':raise ValueError('pam_namespace lines require a regular file')
+            validate_pam_namespace(row['pam_namespace'],path)
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
     if inventory['state']=='collected' and (gaps or inventory['skipped']):raise ValueError('Persistence coverage contradicts collected state')
 
