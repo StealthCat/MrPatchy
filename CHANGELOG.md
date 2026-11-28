@@ -1,3 +1,10 @@
+## 1.145.0 — 2026-11-25
+
+1. [PR #1713](https://github.com/StealthCat/MrPatchy/pull/1713): Startup Files shows the `execute()` programs ISC dhcpd runs from `/etc/dhcp/dhcpd.conf`. For each one it shows the lease event (commit, release, expiry, transmission, or every start and `dhcpd -t` for global scope), the scope, the conditions and the accounts (root, then the `-user` account). It also shows whether a later or inner `on` statement replaces it. Agents parse the hashed bytes locally and keep only structural punctuation, keywords and the values of the statements shown. Key secrets are never kept. A redacted or buffer-limited value keeps its blocking warning. Compatibility: no schema, auth or response-authorization change; older agents show as not reported. Increment 3 of #1593.
+2. [PR #1749](https://github.com/StealthCat/MrPatchy/pull/1749): Update scoring reads only the host inventory fields it needs during candidate selection: OS, package manager and installed RPM package records. That reduces result size on hosts with large inventories. Candidate order, scoring keys and evidence are unchanged. Compatibility: no schema migration, API or authorization change. Fixes #1748.
+
+Integrated together through batch [PR #1754](https://github.com/StealthCat/MrPatchy/pull/1754). This source update does not publish a Docker image.
+
 ## 1.144.0 — 2026-11-25
 
 1. [PR #1746](https://github.com/StealthCat/MrPatchy/pull/1746): Agents hash the Squid configuration directory `/etc/squid` as metadata-only built-in startup scope, because squid starts the `url_rewrite`, `store_id`, `auth_param` and `external_acl_type` helper programs it names. Earlier baselines stay comparable, and saved custom paths inside it stay valid. The coordinator resolved its overlap with the CUPS scope from #1739 as a union. Compatibility: older agents keep working. After the agent update, existing baselines show the directory as newly in scope until an administrator approves a new baseline. Increment 2 of #1519.

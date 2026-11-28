@@ -35,22 +35,22 @@ def test_memoized_identity_reuses_unchanged_and_invalidates_on_change(monkeypatc
     real_index,real_identity=update_scores.version_index,update_scores.identity
     monkeypatch.setattr(update_scores,'version_index',lambda inv:(calls.__setitem__('index',calls['index']+1),real_index(inv))[1])
     monkeypatch.setattr(update_scores,'identity',lambda *a:(calls.__setitem__('identity',calls['identity']+1),real_identity(*a))[1])
-    first=update_scores.cached_identity(H,P,update_scores._memo(H))
-    for _ in range(3):assert update_scores.cached_identity(H,P,update_scores._memo(H))==first
+    first=update_scores.cached_identity(H,P,update_scores._memo(H.id, H.inventory))
+    for _ in range(3):assert update_scores.cached_identity(H,P,update_scores._memo(H.id, H.inventory))==first
     assert calls=={'index':1,'identity':1}
     assert first==real_identity(H,P)
     H.inventory={**_inv(),'rpm_packages':_inv()['rpm_packages']+[{'name':'kernel','arch':'x86_64','evr':'5.1-3'}]}
-    changed=update_scores.cached_identity(H,P,update_scores._memo(H))
+    changed=update_scores.cached_identity(H,P,update_scores._memo(H.id, H.inventory))
     assert changed!=first and changed==real_identity(H,P) and calls=={'index':2,'identity':2}
     P.candidate='5.3-1'
-    assert update_scores.cached_identity(H,P,update_scores._memo(H))==real_identity(H,P)
+    assert update_scores.cached_identity(H,P,update_scores._memo(H.id, H.inventory))==real_identity(H,P)
 
 
 def test_memo_ignores_timestamp_only_inventory_refresh():
     update_scores._MEMO.clear()
     class H:id='h-ts';inventory={**_inv(),'collected':1.0}
-    first=update_scores._memo(H)
+    first=update_scores._memo(H.id, H.inventory)
     H.inventory={**H.inventory,'collected':2.0}
-    assert update_scores._memo(H) is first
+    assert update_scores._memo(H.id, H.inventory) is first
     H.inventory={**H.inventory,'rpm_packages':H.inventory['rpm_packages']+[{'name':'kernel','arch':'x86_64','evr':'5.1-3'}]}
-    assert update_scores._memo(H) is not first
+    assert update_scores._memo(H.id, H.inventory) is not first
