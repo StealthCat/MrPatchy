@@ -1,3 +1,9 @@
+## 1.142.0 — 2026-11-25
+
+1. [PR #1694](https://github.com/StealthCat/MrPatchy/pull/1694): Startup Files shows the `include_shell`, piped-logger and FastCGI/SCGI `bin-path` commands lighttpd runs from `/etc/lighttpd`. Each shows its timing, account, source line and coverage gaps. Agents report configuration tokens and drop every value the evaluation doesn't need. Values of credential-named settings are never kept: `pass`, `pw`, `secret`, `token`, `cred` or `key` names, and every `auth.*`, `secdownload.*`, `mysql-vhost.*` and `ssl.*` setting. That includes values assigned into those settings through references and aliases, followed transitively. A command built from such a value shows a dropped marker and a blocking gap. Out-of-range integers and over-long conditions are whole-file lexing gaps. Compatibility: no schema, auth or response-authorization change; older agents show as not reported. Refs #1603.
+
+Integrated through [PR #1745](https://github.com/StealthCat/MrPatchy/pull/1745). This source update does not publish a Docker image.
+
 ## 1.141.0 — 2026-11-25
 
 1. [PR #1733](https://github.com/StealthCat/MrPatchy/pull/1733): The net-snmp snmpd program contract models `-C`, including when it's bundled with other flags. snmpd then reads only the `-c` files and their `includeFile`/`includeDir` targets, and `includeSearch` reads nothing, matching the packaged snmpd 5.9.4. Compatibility: contract version 2. Refs #1327.
