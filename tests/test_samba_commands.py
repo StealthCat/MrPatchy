@@ -91,6 +91,26 @@ def test_samba_rejects_whole_file(text):
     assert r['loads'] is False and r['commands'] == [] and r['root_commands'] == [] and r['reject_reason']
 
 
+@pytest.mark.parametrize('text, reason', [
+    ('[s]\npath=/s\navailable = SECRET-maybe-value\n', '/etc/samba/smb.conf:3: available is not set to a boolean'),
+    ('[s]\npreexec close = hunter2\n', '/etc/samba/smb.conf:2: preexec close is not set to a boolean'),
+    ('[s]\npath=/s\n = SECRET\n', '/etc/samba/smb.conf:3: empty parameter name'),
+    ('[s]\n[SECRET-share\n', '/etc/samba/smb.conf:2: section header without ]'),
+    (''.join(f'[s{i}]\n' for i in range(1025)), 'more than 1024 shares'),
+])
+def test_reject_reason_is_a_fixed_text_without_the_rejected_value(text, reason):
+    # #1737 (CodeQL py/stack-trace-exposure): the reason is built from known outcomes, never from an
+    # exception's text, and never echoes the rejected value or section name.
+    r = sc.analyze(text)
+    assert r['loads'] is False and r['reject_reason'] == reason
+    assert 'SECRET' not in r['reject_reason'] and 'hunter2' not in r['reject_reason']
+
+
+def test_reject_reason_in_an_include_names_the_include_and_its_line():
+    r = sc.analyze('[s]\ninclude = /etc/samba/inc.conf\n', {'/etc/samba/inc.conf': '\n[t]\navailable = nope\n'})
+    assert r['loads'] is False and r['reject_reason'] == '/etc/samba/inc.conf:3: available is not set to a boolean'
+
+
 def test_include_is_textual_and_missing_include_is_skipped():
     text = ('[s2]\npath = /srv/s2\ninclude = /etc/samba/inc.conf\npostexec = /bin/after-include\n'
             '[s3]\npath=/s3\ninclude = /etc/samba/missing.conf\ninclude = /etc/samba/nohdr.conf\n')
@@ -109,7 +129,7 @@ def test_include_is_textual_and_missing_include_is_skipped():
 def test_self_include_exceeds_depth_and_rejects():
     r = sc.analyze('[s]\npath=/s\ninclude = /etc/samba/smb.conf\n',
                    {'/etc/samba/smb.conf': '[s]\npath=/s\ninclude = /etc/samba/smb.conf\n'})
-    assert r['loads'] is False and 'include depth' in r['reject_reason']
+    assert r['loads'] is False and r['reject_reason'] == '/etc/samba/smb.conf:3: maximum include depth (100) exceeded'
 
 
 @pytest.mark.parametrize('line, code', [
