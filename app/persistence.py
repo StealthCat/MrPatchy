@@ -729,6 +729,9 @@ def _collectd_item(item,kept):
     elif item['values'] is not None:raise ValueError('collectd value not retained by agents')
 
 
+COLLECTD_OPTION_BLOCKS=('loadplugin','autoloadplugin','plugindir')
+
+
 def validate_collectd(report,path):
     """Strictly validate the collectd configuration items reported by newer agents (#1551)."""
     if not collectd_reads(path):raise ValueError('collectd items outside the collectd configuration')
@@ -758,14 +761,16 @@ def validate_collectd(report,path):
         if item['line']<previous:raise ValueError('Invalid collectd item order')
         previous=item['line']
         if low=='plugin' and not (item['values'] and item['values'][0][0]=='string' and item['values'][0][1].lower()=='exec'):raise ValueError('collectd plugin block not retained by agents')
-        if low not in ('include','plugin') and (children or item['block']):raise ValueError('Invalid collectd item')
+        # LoadPlugin, AutoLoadPlugin and PluginDir may be written as blocks (<LoadPlugin python> Globals true
+        # </LoadPlugin>); agents keep the item and count its options as dropped, so children stay empty (#1729 review).
+        if low not in ('include','plugin') and (children or (item['block'] and low not in COLLECTD_OPTION_BLOCKS)):raise ValueError('Invalid collectd item')
         if children and not item['block']:raise ValueError('Invalid collectd block')
         for child in children:
             if not isinstance(child,dict):raise ValueError('Invalid collectd item')
             child_key=child.get('key').lower() if isinstance(child.get('key'),str) else None
             kept=(child_key=='filter') if low=='include' else child_key in ('exec','notificationexec')
             _collectd_item(child,kept)
-            if child['children']!=[] or (low=='include' and child['block']) or not item['line']<child['line']:raise ValueError('Invalid collectd child')
+            if child['children']!=[] or not item['line']<child['line']:raise ValueError('Invalid collectd child')
         total+=1+len(children)
     if total>COLLECTD_ITEM_LIMIT:raise ValueError('Too many collectd items')
     return len(items)

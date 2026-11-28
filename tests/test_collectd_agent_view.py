@@ -204,6 +204,36 @@ def test_older_agents_are_reported_as_not_reported():
     assert view['programs'] == [] and any(g['code'] == 'not_reported_by_agent' for g in view['gaps'])
 
 
+@pytest.mark.parametrize('form', ['<LoadPlugin python>\n  Globals true\n</LoadPlugin>\n',
+                                  '<LoadPlugin "df">\n  Interval 3600\n</LoadPlugin>\n',
+                                  '<LoadPlugin exec>\n  Interval 60\n</LoadPlugin>\n',
+                                  '<AutoLoadPlugin false>\n  Foo 1\n</AutoLoadPlugin>\n',
+                                  '<PluginDir "/usr/lib/collectd">\n  Foo 1\n</PluginDir>\n',
+                                  '<Include "/etc/collectd/collectd.conf.d">\n  Filter "*.conf"\n  <Plugin cpu>\n    X 1\n  </Plugin>\n</Include>\n'])
+def test_documented_block_forms_keep_the_inventory_valid(form):
+    # Review of #1729: <LoadPlugin ...> blocks (collectd.conf(5)) were rejected by validate_collectd, which made
+    # persistence.validate fail for the whole inventory, so the host's Startup Files view did not load.
+    text = 'LoadPlugin syslog\n' + form + 'LoadPlugin exec\n<Plugin exec>\n  Exec "nobody" "/usr/local/bin/check"\n</Plugin>\n'
+    files = {DEB: text, '/etc/collectd/collectd.conf.d/extra.conf': DROPIN}
+    result = report(text)
+    assert persistence.validate_collectd(result, DEB) == len(result['items'])
+    assert 'Globals' not in repr(result) and '3600' not in repr(result)
+    inv = inventory(files)
+    view = si.collectd_view(inv, DEB)
+    same(view, direct(files))
+    assert '/usr/local/bin/check' in [p['executable'] for p in view['programs']]
+    assert view['config_accepted'] is True
+
+
+def test_block_option_items_still_reject_reported_children():
+    result = report('<LoadPlugin python>\n  Globals true\n</LoadPlugin>\n')
+    item = result['items'][0]
+    assert item['block'] is True and item['children'] == [] and result['dropped'] == 1
+    item['children'] = [{'key': 'Globals', 'line': 2, 'values': [['boolean', True]], 'children': [], 'block': False}]
+    with pytest.raises(ValueError):
+        persistence.validate_collectd(result, DEB)
+
+
 WORDS = ['LoadPlugin', 'Plugin', 'Include', 'Exec', 'NotificationExec', 'AutoLoadPlugin', 'PluginDir', 'Filter',
          'Interval', 'exec', 'Exec', 'cpu', 'nobody', 'daemon', 'true', 'false', 'On', 'no']
 PIECES = ['"exec"', '"nobody:daemon"', '"/opt/p.sh"', '"a b"', '"x\\"y"', '"/etc/collectd/d"', '"/etc/collectd/d/*.conf"',
