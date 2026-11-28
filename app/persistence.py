@@ -829,7 +829,8 @@ def metadata(row):
     return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','lighttpd','lvm','postgresql','dhcpd','rsnapshot','samba')} if row is not None else None
 
 
-MAX_SCOPE=64
+# 50 built-in paths plus 16 custom paths exceeded 64 when pam_namespace joined built-in scope (#1564).
+MAX_SCOPE=128
 
 
 def validate(inventory):
@@ -954,6 +955,8 @@ def validate(inventory):
 # /etc/cups (printers.conf, cups-files.conf, cupsd.conf and the rest) on both families.
 # Squid configuration (#1519): squid starts the url_rewrite, store_id, auth_param and external_acl_type
 # helper programs named in squid.conf and its includes, as cache_effective_user; /etc/squid on both families.
+# pam_namespace (#1564): every login session that polyinstantiates a directory runs namespace.init or a
+# per-directory iscript= as root; /etc/security/namespace.conf, namespace.d and namespace.init only.
 ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
                         '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/request-key.d',
                         '/etc/clamav','/etc/clamd.d','/etc/freshclam.conf','/etc/dovecot',
@@ -965,7 +968,8 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         '/etc/collectd','/etc/collectd.conf','/etc/collectd.d',
                         '/etc/samba','/etc/sysconfig/samba',
                         '/etc/cups',
-                        '/etc/squid')
+                        '/etc/squid',
+                        '/etc/security/namespace.conf','/etc/security/namespace.d','/etc/security/namespace.init')
 NEWLY_IN_SCOPE_NOTE=(' Newly covered built-in paths are not in the earlier inventory, so they are listed separately '
                      'and not reported as added; collect a new baseline to include them in future comparisons.')
 
