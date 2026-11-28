@@ -695,6 +695,7 @@ def test_scheduler_bounds_slots_alternates_purposes_and_drains(admin,monkeypatch
     with Session() as session:
         session.merge(Setting(key='config', value={'ai_enabled': True, 'ai_updates_enabled': True,
                                                    'ai_model': 'fixture-model'}))
+        session.merge(Setting(key='openai_key', value={'encrypted': seal('fixture-scoring-key')}))
         session.add(Host(id='score-host', name='Scoring fixture', address='192.0.2.1', fingerprint=''))
         session.add(Package(id='score-host:fixture', host_id='score-host', name='fixture',
                             installed='1', candidate='2'))
@@ -800,6 +801,7 @@ def test_scheduler_reserves_capacity_for_newly_eligible_scoring(admin, monkeypat
             with Session() as session:
                 session.merge(Setting(key='config', value={'ai_enabled': True,
                     'ai_updates_enabled': True, 'ai_model': 'fixture-model'}))
+                session.merge(Setting(key='openai_key', value={'encrypted': seal('fixture-scoring-key')}))
                 session.add(Host(id='score-host', name='Score fixture', address='192.0.2.1',
                                  fingerprint=''))
                 session.add(Package(id='score-host:fixture', host_id='score-host',
