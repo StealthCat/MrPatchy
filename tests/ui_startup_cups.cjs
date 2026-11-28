@@ -14,8 +14,8 @@ module.exports=async(page,capture)=>{
   await page.goto(new URL('/#servers/'+host+'/startup/files',page.url()).href);await page.locator('#startup-file-items').waitFor();
   await page.getByRole('heading',{name:'CUPS backends (3 queues · 1 run as root)',exact:true}).waitFor();
   const table=await page.locator('.startup-cups-backends').first().innerText();
-  assert.match(table,/office \(default\)\s+\/usr\/lib\/cups\/backend\/probe\s+probe:\/\/host\/q\s+Credentials removed\s+root group lp\s+Passes cupsd file check\s+2/);
-  assert.match(table,/<img src=x onerror=window\.__cupsInjected=true>\s+\/usr\/lib\/cups\/backend\/lpd\s+lpd:\/\/h\/q\s+lp group lp\s+Passes cupsd file check/);
+  assert.match(table,/office\s+\(default\)\s+\/usr\/lib\/cups\/backend\/probe\s+probe:\/\/host\/q\s+Credentials removed\s+root\s+group lp\s+Passes cupsd file check\s+2/);
+  assert.match(table,/<img src=x onerror=window\.__cupsInjected=true>\s+\/usr\/lib\/cups\/backend\/lpd\s+lpd:\/\/h\/q\s+lp\s+group lp\s+Passes cupsd file check/);
   assert.match(table,/gone\s+Stopped\s+\/usr\/lib\/cups\/backend\/nosuch\s+nosuch:\/x\s+Does not run\s+Backend missing: queue stopped at load/);
   assert.doesNotMatch(await page.locator('#content').innerText(),/secret|alice/);
   await page.getByText('This list is incomplete',{exact:false}).first().waitFor();
