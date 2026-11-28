@@ -713,7 +713,11 @@ def pam_namespace_view(inventory):
             gaps.append({'code':report['error'],'path':path,'blocking':True});return {'state':'unknown'}
         if report['truncated']:gaps.append({'code':'line_limit_reached','path':path,'limit':persistence.PAM_NAMESPACE_LINES,'blocking':True})
         if report['withheld']:gaps.append({'code':'lines_withheld','path':path,'lines':report['withheld'][:64],'limit':persistence.PAM_NAMESPACE_TEXT,'blocking':True})
-        return {'state':'regular','text':pam_namespace_text(report)}
+        text=pam_namespace_text(report)
+        # A 1 MiB file without a final newline rebuilds one character over the contract's input limit (#1758 review).
+        if len(text)>pam_namespace_init.MAX_TEXT:
+            gaps.append({'code':'text_limit_reached','path':path,'limit':pam_namespace_init.MAX_TEXT,'blocking':True});return {'state':'unknown'}
+        return {'state':'regular','text':text}
 
     listing={'state':'absent'} if root in missing else {'state':'unknown'}
     if listed:
@@ -753,6 +757,17 @@ def pam_namespace_view(inventory):
             'sources':result['sources'][:64],'model':result['model'],'model_verified':False,
             'complete':not any(g['blocking'] for g in gaps),'gaps':gaps[:100],'not_modelled':result['not_modelled'],
             'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
+
+
+def pam_namespace_page_view(inventory):
+    """pam_namespace_view for the Startup Files page: a contract refusal gives a fixed incomplete view
+    instead of failing the whole page for the server."""
+    try:return pam_namespace_view(inventory)
+    except pam_namespace_init.Invalid:
+        return {'config_outcome':None,'config_fatal':False,'session_stops_at':None,'commands':[],'reachable_commands':0,'directories':[],
+                'invalid_lines':[],'sources':[],'model':None,'model_verified':False,'complete':False,
+                'gaps':[{'code':'evaluation_refused','blocking':True}],'not_modelled':list(pam_namespace_init.NOT_MODELLED),'origin':'not_assessed','authorizes_response':False,
+                'contract_version':pam_namespace_init.CONTRACT_VERSION}
 
 
 def pam_namespace_text_search(entry):
@@ -1249,7 +1264,7 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
     # One pam_namespace evaluation (#1564), on namespace.conf when it is listed, otherwise the first drop-in or init-script row.
     if persistence.PAM_NAMESPACE_CONF in inventory['scope']:
         holder=next((r for r in rows if r['path']==persistence.PAM_NAMESPACE_CONF),None) or next((r for r in rows if r['mechanism'] in _PAM_NAMESPACE_HOLDERS),None)
-        if holder is not None:holder['pam_namespace']=pam_namespace_view(inventory)
+        if holder is not None:holder['pam_namespace']=pam_namespace_page_view(inventory)
     catalog=catalog_rows(inventory)
     parsed=[e for e in inventory['entries'] if 'cron' in e]
     cron={'files':len(parsed),'jobs':sum(len(e['cron']['jobs']) for e in parsed),'unparsed':sum(e['cron']['unparsed'] for e in parsed),

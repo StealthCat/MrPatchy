@@ -305,3 +305,45 @@ def test_startup_page_attaches_one_evaluation_and_catalog_counts(admin):
     assert labels['pam_namespace'].endswith('· 1 parsed file') and labels['pam_namespace_d'].endswith('· 1 parsed file')
     found = admin.get('/api/hosts/one/security/startup-inventory', params={'q': 'iscript=hook'}).json()['items']
     assert [r['path'] for r in found] == [D + '/a.conf']
+
+
+def _limit_gap(result, code, path=None):
+    return any(g['code'] == code and g['blocking'] and (path is None or g.get('path') == path) for g in result['gaps'])
+
+
+@pytest.mark.parametrize('where', ['conf', 'dropin'])
+def test_exactly_one_mebibyte_file_is_a_blocking_gap_not_a_page_failure(where):
+    # 1,048,575 newlines then one non-empty last line: the agent and validator accept it, and the
+    # rebuilt text (which always ends in a newline) is one character over pam_namespace_init.MAX_TEXT.
+    data = b'\n' * (1024 * 1024 - 1) + b'x'
+    assert len(si.pam_namespace_text(report(data))) == pni.MAX_TEXT + 1
+    conf, dropins = (data, None) if where == 'conf' else ('', {'big.conf': data})
+    result = view(conf, dropins, {INIT: 0o755})
+    path = CONF if where == 'conf' else D + '/big.conf'
+    assert _limit_gap(result, 'text_limit_reached', path) and result['complete'] is False
+    assert result['authorizes_response'] is False
+    # A file one character under the limit is still evaluated.
+    small = view(b'\n' * (1024 * 1024 - 2) + b'x', None, {INIT: 0o755})
+    assert not _limit_gap(small, 'text_limit_reached')
+
+
+def test_contract_refusal_gives_a_fixed_incomplete_view_on_the_page(monkeypatch):
+    def refuse(observation):
+        raise pni.Invalid('refused')
+    monkeypatch.setattr(pni, 'resolve', refuse)
+    result = si.pam_namespace_page_view(inventory([row(CONF, ''), row(INIT, mode=0o755)]))
+    assert result['complete'] is False and result['authorizes_response'] is False and result['commands'] == []
+    assert [g['code'] for g in result['gaps']] == ['evaluation_refused']
+
+
+def test_startup_page_still_loads_for_a_one_mebibyte_namespace_conf(admin):
+    inv = inventory([row(CONF, b'\n' * (1024 * 1024 - 1) + b'x'), row(INIT, mode=0o755)], missing=['/etc/crontab'])
+    with Session() as s:
+        s.add(Host(id='big', name='big', address='192.0.2.2', fingerprint='test'))
+        s.add(Inspection(id='big-new', host_id='big', created=time.time() - 1, report={'persistence': inv}))
+        s.commit()
+    response = admin.get('/api/hosts/big/security/startup-inventory')
+    assert response.status_code == 200
+    tab = {r['path']: r for r in response.json()['items']}[CONF]['pam_namespace']
+    assert tab['complete'] is False and tab['commands'] == []
+    assert any(g['code'] == 'text_limit_reached' and g['path'] == CONF for g in tab['gaps'])
