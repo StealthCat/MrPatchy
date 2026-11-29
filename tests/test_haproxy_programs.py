@@ -333,3 +333,143 @@ def test_escaped_nul_ends_the_c_string_word():
     result = run(GLOBAL + 'program p3\n    command "\\x00" x\n')
     assert {'program_malformed', 'program_without_command'} <= codes(result)
     assert result['complete'] is False and argvs(result) == {'p3': None}
+
+
+# Increment 3 native runs: Ubuntu 24.04 haproxy 2.8.30-0ubuntu0.24.04.2 as root. Each Lua file appended
+# its tag, pid, uid, gid and ``...`` to a log. The run directory is shortened to /tmp/hl here.
+LUA_A = ('global\n    master-worker\n    user nobody\n    group nogroup\n    nbthread 3\n'
+         '    lua-load /tmp/hl/conf/s1.lua one "two words" "" three\n'
+         '    lua-load-per-thread s2.lua x y\n    default-path config\n    lua-load rel.lua\n'
+         'defaults\n    mode http\n    timeout client 1s\n    timeout server 1s\n    timeout connect 1s\n'
+         'frontend f\n    bind 127.0.0.1:18080\n')
+LUA_B = 'backend broken\n    this-is-not-a-keyword\nglobal\n    lua-load /tmp/hl/conf/s3.lua after-error\n'
+
+
+def files(*pairs):
+    return hp.evaluate([{'path': path, 'text': text} for path, text in pairs])
+
+
+def lua(result):
+    return [(entry['resolved_path'] or entry['relative_to_start_directory'], entry['args'])
+            for entry in result['lua_loads']]
+
+
+def test_native_lua_load_run_matches_contract():
+    # Started from /tmp/hl/cwd as ``haproxy -c -f ../conf/a.cfg -f ../conf/b.cfg``, then ``haproxy -W``.
+    # Both modes ran s1 [one][two words], s2 [x][y], conf/rel.lua (not cwd/rel.lua) and s3 [after-error],
+    # all in the parsing process (the master) as uid 0 gid 0 although "user nobody" is set and b.cfg has
+    # a fatal unknown keyword. In -W mode s2 ran twice more (nbthread 3) and the register_init callback
+    # ran in the master as root. A registered task ran in the worker and could not write the root-owned log.
+    result = run(('../conf/a.cfg', LUA_A), ('../conf/b.cfg', LUA_B))
+    assert lua(result) == [
+        ('/tmp/hl/conf/s1.lua', ['one', 'two words']),
+        ('s2.lua', ['x', 'y']),
+        ('../conf/rel.lua', []),
+        ('/tmp/hl/conf/s3.lua', ['after-error']),
+    ]
+    s1, s2, rel, _ = result['lua_loads']
+    assert s1['lua_state'] == 'shared' and not s1['runs_once_per_thread']
+    assert s2['lua_state'] == 'per_thread' and s2['runs_once_per_thread']
+    assert s2['resolved_path'] is None and rel['resolved_path'] is None
+    assert all(e['runs_during_config_check'] and e['runs_on_every_reload'] for e in result['lua_loads'])
+    assert 'root under the packaged systemd unit' in s1['runs_as']['user_note']
+    assert s1['location'] == {'path': '../conf/a.cfg', 'line': 6}
+    # Unknown proxy keywords are not validated (see UNOBSERVED); the fatal line must not hide s3.
+    sliced = files(('../conf/a.cfg', LUA_A))
+    assert sliced['complete']
+
+
+LUA_X = ('global\n    no lua-load /tmp/hl/lib_noload.lua n1\n    lua-load /tmp/hl/lib_err.lua\n'
+         '    default-path parent\n    lua-load parent.lua\n    lua-prepend-path /tmp/hl/lib/?.lua\n'
+         '    lua-load /tmp/hl/lib_req.lua\n.if 0\n    lua-load /tmp/hl/lib_if0.lua\n.endif\n'
+         'backend b\n    lua-load /tmp/hl/lib_inbackend.lua\n')
+LUA_Y = ('global\n    lua-load "parent.lua" second-file\n    default-path config\n    lua-load c2.lua\n'
+         '    default-path origin /tmp/hl/origin\n    lua-load o.lua\n')
+LUA_Z = 'global\n    lua-load o.lua third-file-origin-persists\n'
+
+
+def test_native_default_path_modifiers_and_skipped_loads():
+    # ``haproxy -c -f /tmp/hl/p1/sub/{x,y,z}.cfg`` ran, in order: noload [n1] (after the negation alert),
+    # lib_err (a Lua runtime error, top-level code ran), p1/parent.lua, the required module from the
+    # prepended path, lib_req, p1/parent.lua [second-file], p1/sub/c2.lua, origin/o.lua and
+    # origin/o.lua [third-file-origin-persists]. The .if 0 file and the backend-section load did not run.
+    base = '/tmp/hl/p1/sub/'
+    result = run((base + 'x.cfg', LUA_X), (base + 'y.cfg', LUA_Y), (base + 'z.cfg', LUA_Z))
+    assert lua(result) == [
+        ('/tmp/hl/lib_noload.lua', ['n1']),
+        ('/tmp/hl/lib_err.lua', []),
+        ('/tmp/hl/p1/sub/../parent.lua', []),
+        ('/tmp/hl/lib_req.lua', []),
+        ('/tmp/hl/p1/sub/../parent.lua', ['second-file']),
+        ('/tmp/hl/p1/sub/c2.lua', []),
+        ('/tmp/hl/origin/o.lua', []),
+        ('/tmp/hl/origin/o.lua', ['third-file-origin-persists']),
+    ]
+    assert result['lua_prepend_paths'] == [
+        {'path': '/tmp/hl/lib/?.lua', 'type': 'path', 'location': {'path': base + 'x.cfg', 'line': 6}}]
+    assert 'modifier_not_supported' in codes(result) and not result['complete']
+
+
+def test_default_path_resolution_rules():
+    def one(cfg_path, mode_line, name='f.lua'):
+        text = f'global\n{mode_line}    lua-load {name}\n'
+        entry = files((cfg_path, text))['lua_loads'][0]
+        return entry['resolved_path'], entry['relative_to_start_directory']
+
+    assert one(CFG, '') == (None, 'f.lua')  # default-path current: the unobserved startup directory
+    assert one(CFG, '    default-path config\n') == ('/etc/haproxy/f.lua', None)
+    assert one(CFG, '    default-path parent\n') == ('/etc/haproxy/../f.lua', None)
+    assert one('haproxy.cfg', '    default-path config\n') == (None, 'f.lua')  # no slash: no chdir
+    assert one('haproxy.cfg', '    default-path parent\n') == (None, '../f.lua')
+    assert one('/x.cfg', '    default-path config\n') == (None, 'f.lua')  # empty directory part: no chdir
+    assert one(CFG, '    default-path origin rel/dir\n') == (None, 'rel/dir/f.lua')
+    assert one(CFG, '    default-path origin /srv/\n') == ('/srv/f.lua', None)
+    assert one(CFG, '    default-path config\n    default-path current\n') == (None, 'f.lua')
+    assert one(CFG, '    default-path config\n', '/abs.lua') == ('/abs.lua', None)
+    # The mode set in one file is re-applied to the next file's own directory.
+    result = run((CFG, 'global\n    default-path config\n'), ('/opt/h/b.cfg', 'global\n    lua-load f.lua\n'))
+    assert result['lua_loads'][0]['resolved_path'] == '/opt/h/f.lua'
+
+
+def test_lua_malformed_inputs_fail_closed():
+    cases = [
+        ('global\n    lua-load\n', 'lua_malformed'),
+        ('global\n    lua-load-per-thread ""\n', 'lua_malformed'),
+        ('global\n    lua-prepend-path\n', 'lua_malformed'),
+        ('global\n    lua-prepend-path /x/?.lua lib\n', 'lua_malformed'),
+        ('global\n    lua-prepend-path /x/?.lua path extra\n', 'lua_malformed'),
+        ('global\n    default-path\n', 'default_path_malformed'),
+        ('global\n    default-path origin\n', 'default_path_malformed'),
+        ('global\n    default-path elsewhere\n', 'default_path_malformed'),
+    ]
+    for text, code in cases:
+        result = run(text)
+        assert code in codes(result) and not result['complete'], text
+        assert result['lua_loads'] == []
+    ok = run('global\n    lua-prepend-path /x/?.so cpath\n    lua-prepend-path /y/?.lua ""\n')
+    assert [(p['path'], p['type']) for p in ok['lua_prepend_paths']] == [('/x/?.so', 'cpath'), ('/y/?.lua', 'path')]
+    assert ok['complete']
+    # A rejected origin still switches the mode, so the next file keeps the previous origin directory.
+    result = run((CFG, 'global\n    default-path origin /a\n    default-path origin\n'),
+                 ('/opt/b.cfg', 'global\n    lua-load f.lua\n'))
+    assert result['lua_loads'][0]['resolved_path'] == '/a/f.lua'
+
+
+def test_lua_loads_before_an_abort_are_still_reported():
+    result = run('global\n    lua-load /a.lua\n.alert stop\n    lua-load /b.lua\n')
+    assert [e['file'] for e in result['lua_loads']] == ['/a.lua']
+    assert 'config_alert' in codes(result) and not result['complete']
+    many = run('global\n' + '    lua-load /a.lua\n' * (hp.MAX_LUA_LOADS + 1))
+    assert 'too_many_lua_loads' in codes(many) and not many['complete']
+
+
+def test_relative_config_path_after_a_directory_change_is_a_gap():
+    # Native: from /tmp/hl/s/a, ``haproxy -c -f /tmp/hl/s/x.cfg -f b/y.cfg`` where x.cfg sets
+    # "default-path origin /tmp/hl/" exits with "Could not open configuration file b/y.cfg": fopen() runs
+    # from the origin directory before default-path is applied to the new file.
+    first = ('/tmp/hl/s/x.cfg', 'global\n    default-path origin /tmp/hl/\n')
+    result = files(first, ('b/y.cfg', 'global\n    lua-load /a.lua\n'))
+    assert 'config_path_relative_after_chdir' in codes(result) and not result['complete']
+    assert files(first, ('/tmp/hl/b/y.cfg', 'global\n')).get('complete')
+    back = files(('/tmp/hl/s/x.cfg', 'global\n    default-path config\n    default-path current\n'), ('b/y.cfg', 'global\n'))
+    assert back['complete']  # "current" returns to the startup directory
