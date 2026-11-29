@@ -41,6 +41,7 @@ CATALOG=(
     ('dhcpd','ISC dhcpd configuration','/etc/dhcp/dhcpd.conf'),
     ('dhcpd6','ISC dhcpd DHCPv6 configuration','/etc/dhcp/dhcpd6.conf'),
     ('dhcpd_defaults','ISC DHCP server defaults','/etc/default/isc-dhcp-server'),
+    ('dhcpd_ltsp','ISC dhcpd LTSP configuration','/etc/ltsp/dhcpd.conf'),
     ('postgresql','PostgreSQL cluster configuration','/etc/postgresql'),
     ('postgresql_auto','PostgreSQL ALTER SYSTEM settings (postgresql.auto.conf)','/var/lib/postgresql'),
     ('syslog_ng','syslog-ng configuration','/etc/syslog-ng'),
@@ -53,6 +54,9 @@ CATALOG=(
     ('samba_sysconfig','Samba daemon options','/etc/sysconfig/samba'),
     ('cups','CUPS configuration','/etc/cups'),
     ('squid','Squid configuration','/etc/squid'),
+    ('haproxy','HAProxy configuration','/etc/haproxy'),
+    ('haproxy_defaults','HAProxy service defaults','/etc/default/haproxy'),
+    ('haproxy_sysconfig','HAProxy service options','/etc/sysconfig/haproxy'),
     ('dkms','DKMS configuration','/etc/dkms'),
     ('pam_namespace','pam_namespace configuration','/etc/security/namespace.conf'),
     ('pam_namespace_d','pam_namespace drop-ins','/etc/security/namespace.d'),
@@ -75,8 +79,8 @@ GAPS=[
     'strongSwan: the Debian-family /etc/swanctl directory (swanctl.conf, conf.d and the x509, private and other credential directories, as metadata and SHA-256 only) and the RPM-family /etc/strongswan directory (swanctl/, strongswan.conf and strongswan.d) are hashed as startup files, and agents that report them parse every *.conf file under /etc/swanctl and /etc/strongswan/swanctl from the hashed bytes with the strongSwan 5.9.13 settings rules. This view evaluates swanctl.conf and its includes and shows the updown command charon runs through /bin/sh for each connection child on CHILD_SA up and down, with its source line, shell syntax and whether swanctl discards the connection. Only section names, include patterns, setting names and updown commands are stored; every other value, including secrets, is dropped, and commands use the same best-effort redaction. Included files that are not *.conf files under those directories, symlinked files and files over 1 MiB, not UTF-8 or with NUL bytes are not observed, so an evaluation that reaches them reports a blocking gap. charon is assumed to run as root, as the packaged service does. Agents that report them also parse the Debian-family /etc/strongswan.conf and /etc/strongswan.d, and the RPM-family /etc/strongswan/strongswan.conf and strongswan.d, keeping only load and load_modular values, and this view shows whether charon loads the updown plugin; a command does not run when the plugin is not loaded, and older agents leave that question not assessed. Whether the other settings of each connection load, legacy ipsec.conf leftupdown and leftfirewall, configuration passed with swanctl --file, connections loaded over vici by other clients, whether charon runs and the commands themselves are not evaluated.',
     'runit: /etc/service (on Debian and Ubuntu a symlink to runit/runsvdir/current, recorded, not followed), the /etc/runit directory (the 1, 2 and 3 stage scripts, ctrlaltdel and the runsvdir run-level directories of service links) and the /etc/sv service definitions (run, finish, log/run, down and control files) are hashed as startup files, as metadata and SHA-256 only, by agents that report them. Startup Files evaluates which run, finish, log/run and control programs runsv runs for each service in /etc/service, from this recorded metadata only: symlinks are resolved through recorded entries inside these paths, never on the host, and a link leading elsewhere stays unobserved. Directories are known only from files recorded beneath them, so an empty down, log or control directory looks absent. Service directories outside these paths (such as /usr/share/runit/sv or a runsvdir started with another directory), the supervise state under /run/runit, the contents of run scripts (including any chpst privilege drop), whether runsvdir runs (and so whether programs start automatically and as which account), noexec mounts and the programs themselves are not evaluated.',
     'lighttpd: the /etc/lighttpd directory (lighttpd.conf, conf-available, conf-enabled and any other files it holds, including certificates and keys, as metadata and SHA-256 only) is hashed as startup files, and agents that report them reduce every *.conf file under it, from the hashed bytes, to lighttpd 1.4.74 configuration tokens. This view evaluates /etc/lighttpd/lighttpd.conf and its includes and shows the include_shell commands lighttpd runs through $SHELL -c as root while it parses the configuration, the piped loggers (server.errorlog, server.breakagelog and accesslog.filename starting with |) and the FastCGI/SCGI bin-path backends it starts as server.username, each with its source line and enclosing conditional. Keys, references and integers are kept; strings are kept only for include targets, conditional selector fields and patterns, var.* values, the account, logger and syslog settings, keys the same file references (except credential-named keys such as passwords, secrets, tokens, keys and auth.*, mysql-vhost.*, secdownload.* and ssl.* settings and the names their values are built from, whose values are dropped and make a command built from them a blocking gap), and backend extension and option names with bin-path and max-procs values. Every other string, including socket paths, bin-environment names and values and any bare string outside those positions (also in files lighttpd would reject), is dropped, and kept strings use the same best-effort redaction. include_shell output, /etc/passwd and /etc/group are not captured, so a configuration that uses include_shell or sets server.username reports a blocking gap; symlinks are followed only to a reported file under /etc/lighttpd, and included files outside it (such as /usr/share/lighttpd helper scripts), files over 1 MiB, not UTF-8 or with NUL bytes are not observed. The service is assumed to start as root with SHELL unset in /. Configuration passed with -f, cgi.assign interpreters, mod_magnet scripts, module load success, whether lighttpd runs and the commands themselves are not evaluated.',
-    'LVM2: /etc/lvm/lvm.conf and /etc/lvm/lvmlocal.conf are hashed as startup files, and agents that report them parse both from the hashed bytes with the lvm2 2.03.16 libdm-config rules. This view shows the thin/cache check, dump and repair executables, vdoformat and fsadm programs lvm commands run as root, the lvmlockctl kill command, and the dmeventd executable, plugin libraries and thin/vdo commands, with each value\'s source after the lvm.conf, lvmlocal.conf and host-tag merge. Agents keep only those settings, section tags filters and the tags section; every other value is dropped, command settings use best-effort redaction and values are bounded to 512 characters. A file LVM would reject is shown with its reason and line, because every LVM command then fails. Host-tag files (/etc/lvm/lvm_<tag>.conf) are not collected yet, so a cascade that names a host tag stays incomplete. Profiles, the archive, backup, cache and devices directories, configuration passed with --config or LVM_SYSTEM_DIR, copies in the initramfs, whether dmeventd runs, which volumes are thin, cache, VDO or monitored, and the programs themselves are not observed or evaluated. A custom /etc/lvm path saved earlier keeps its own scope and leaves the two files to built-in scope.',
-    'ISC dhcpd: /etc/dhcp/dhcpd.conf, /etc/dhcp/dhcpd6.conf and the Debian-family /etc/default/isc-dhcp-server command-line defaults are hashed as startup files, as metadata and SHA-256 only (dhcpd.conf can hold TSIG and OMAPI key secrets, which are never stored), and agents that report them reduce /etc/dhcp/dhcpd.conf, from the hashed bytes, to the dhcpd 4.4.3-P1 conflex tokens. This view shows which execute() programs dhcpd runs on lease commit, release, expiry and transmission, in which scope and under which conditions, as the -user account it drops to, and which global-scope ones it runs as root at every start and dhcpd -t, with replacement by later or inner on statements. Only structural punctuation, keywords and the values of execute() arguments, include targets, scope declarations and if, elsif and switch conditions are stored; every other value, including key secrets, is dropped with its punctuation, and kept strings use the same best-effort redaction. Agents that report /etc/default/isc-dhcp-server reduce it to its variable names and the INTERFACESv4/INTERFACESv6 values (every other value is dropped) and record whether /etc/ltsp/dhcpd.conf exists, and the view builds the packaged isc-dhcp-server.service command line from them: interface words that add -user, -group, -cf, -t or an option dhcpd rejects change the account, the configuration read or whether dhcpd reads it at all, and other exported variables are blocking gaps. Without that report the -user account assumes the packaged unit (-user dhcpd -group dhcpd). Unit drop-ins, whether the accounts exist, whether a class or host matches a client and argument expressions are not evaluated. dhcpd6.conf is hashed but not parsed. Files named by include statements, the rest of /etc/dhcp (dhclient hooks are described separately, leases are not captured), the contents of /etc/ltsp/dhcpd.conf (which the Debian-family unit prefers when present), the RPM-family /etc/sysconfig/dhcpd, configuration passed with -cf, whether dhcpd runs and the programs themselves are not observed or evaluated. A custom /etc/dhcp or /etc/default path saved earlier keeps its own scope and leaves these files to built-in scope.',
+    'LVM2: /etc/lvm/lvm.conf and /etc/lvm/lvmlocal.conf are hashed as startup files, and agents that report them parse both from the hashed bytes with the lvm2 2.03.16 libdm-config rules. This view shows the thin/cache check, dump and repair executables, vdoformat and fsadm programs lvm commands run as root, the lvmlockctl kill command, and the dmeventd executable, plugin libraries and thin/vdo commands, with each value\'s source after the lvm.conf, lvmlocal.conf and host-tag merge. Agents keep only those settings, section tags filters and the tags section; every other value is dropped, command settings use best-effort redaction and values are bounded to 512 characters. A file LVM would reject is shown with its reason and line, because every LVM command then fails. Newer agents also list /etc/lvm one level deep and reduce each host-tag file (/etc/lvm/lvm_<tag>.conf) the same way, so the cascade follows every host tag; a tag file an agent did not report, or one behind a symlink, stays a blocking gap. A custom path inside /etc/lvm, or /etc/lvm itself, keeps its own walk instead of the listing. Profiles, the archive, backup, cache and devices directories, configuration passed with --config or LVM_SYSTEM_DIR, copies in the initramfs, whether dmeventd runs, which volumes are thin, cache, VDO or monitored, and the programs themselves are not observed or evaluated. A custom /etc/lvm path saved earlier keeps its own scope and leaves the two files to built-in scope.',
+    'ISC dhcpd: /etc/dhcp/dhcpd.conf, /etc/dhcp/dhcpd6.conf and the Debian-family /etc/default/isc-dhcp-server command-line defaults are hashed as startup files, as metadata and SHA-256 only (dhcpd.conf can hold TSIG and OMAPI key secrets, which are never stored), and agents that report them reduce /etc/dhcp/dhcpd.conf, from the hashed bytes, to the dhcpd 4.4.3-P1 conflex tokens. This view shows which execute() programs dhcpd runs on lease commit, release, expiry and transmission, in which scope and under which conditions, as the -user account it drops to, and which global-scope ones it runs as root at every start and dhcpd -t, with replacement by later or inner on statements. Only structural punctuation, keywords and the values of execute() arguments, include targets, scope declarations and if, elsif and switch conditions are stored; every other value, including key secrets, is dropped with its punctuation, and kept strings use the same best-effort redaction. Agents that report /etc/default/isc-dhcp-server reduce it to its variable names and the INTERFACESv4/INTERFACESv6 values (every other value is dropped) and record whether /etc/ltsp/dhcpd.conf exists, and the view builds the packaged isc-dhcp-server.service command line from them: interface words that add -user, -group, -cf, -t or an option dhcpd rejects change the account, the configuration read or whether dhcpd reads it at all, and other exported variables are blocking gaps. Without that report the -user account assumes the packaged unit (-user dhcpd -group dhcpd). Unit drop-ins, whether the accounts exist, whether a class or host matches a client and argument expressions are not evaluated. /etc/ltsp/dhcpd.conf, which the Debian-family unit passes with -cf when it exists, is reduced and evaluated the same way, and when dhcpd reads it the /etc/dhcp/dhcpd.conf view names it as the evaluated file. dhcpd6.conf is hashed but not parsed. Files named by include statements, the rest of /etc/dhcp (dhclient hooks are described separately, leases are not captured), the RPM-family /etc/sysconfig/dhcpd, configuration passed with -cf, whether dhcpd runs and the programs themselves are not observed or evaluated. A custom /etc/dhcp or /etc/default path saved earlier keeps its own scope and leaves these files to built-in scope.',
     'PostgreSQL: the Debian-family /etc/postgresql directory (postgresql.conf, conf.d, pg_hba.conf, pg_ident.conf, start.conf, pg_ctl.conf and environment for each version and cluster, as metadata and SHA-256 only) is hashed as startup files by agents that report it, and agents that report parsed statements let this view evaluate, for each /etc/postgresql/<version>/<cluster>/postgresql.conf, which archive, restore, recovery and ssl_passphrase commands the server runs through /bin/sh -c and which archive and preload libraries it loads as the postgres account, with the PostgreSQL 16 rules. Only include directives and the settings the evaluation reads keep their values; every other value is dropped, and lines PostgreSQL rejects keep only their line number. Commands use the same best-effort credential redaction as cron commands. postgresql.auto.conf (written by ALTER SYSTEM, read last) is collected and parsed the same way from Debian-family cluster data directories (/var/lib/postgresql/<version>/<cluster>/postgresql.auto.conf only; nothing else in the data directory is read, and symlinked version or cluster directories are not followed). An evaluation whose data_directory names any other location, or whose postgresql.auto.conf was not reported (older agents, or a missing file), keeps a blocking gap for it. The RPM-family data directory (/var/lib/pgsql/data or /var/lib/pgsql/<version>/data) that holds postgresql.conf there is not collected. Included files outside /etc/postgresql and symlinked files are not observed. /etc/postgresql-common, settings passed on the command line, recovery and standby signal files, whether the server runs and the commands themselves are not evaluated.',
     'syslog-ng: the /etc/syslog-ng directory (syslog-ng.conf, conf.d, scl.conf, patterndb.d and any other files it holds, as metadata and SHA-256 only) and the Debian-family /etc/default/syslog-ng or RPM-family /etc/sysconfig/syslog-ng option files (which supply SYSLOGNG_OPTS, such as --user and -f) are hashed as startup files by agents that report them, but which program() sources and destinations, hook-commands() and confgen exec() commands syslog-ng runs, and as which account, are not yet evaluated in this view. The SCL under /usr/share/syslog-ng/include, included files outside /etc/syslog-ng, options set in the service unit or passed on the command line, whether syslog-ng runs and the commands themselves are not observed or evaluated. A custom /etc/default or /etc/sysconfig path saved earlier keeps its own scope and leaves these files to built-in scope.',
     'collectd: the Debian-family /etc/collectd directory (collectd.conf, collectd.conf.d, collection.conf, filters.conf and thresholds.conf), the RPM-family /etc/collectd.conf and the /etc/collectd.d directory are hashed as startup files, as metadata and SHA-256 only (network plugin passwords and other values are never stored), by agents that report them, and agents that report parsed items let this view evaluate, for /etc/collectd/collectd.conf and /etc/collectd.conf, which Exec programs the exec plugin starts and which NotificationExec programs it runs on every notification, with which argv and as which user[:group], with the collectd 5.12.0 rules. Only top-level Include (with Filter), LoadPlugin, AutoLoadPlugin and PluginDir items and <Plugin exec> blocks keep their values; every other value, including network plugin passwords, is dropped. Exec arguments use the same best-effort credential redaction as cron commands. /etc/passwd and /etc/group are not captured, so accounts are shown by name and whether collectd refuses a root or unknown user is not assessed. Files named by Include outside these paths, symlinked or non-UTF-8 files, configuration passed with -C, the python and perl plugin modules, whether collectd runs and the programs themselves are not observed or evaluated.',
@@ -85,6 +89,7 @@ GAPS=[
     'Squid: the /etc/squid directory (squid.conf, conf.d and any other files it holds, such as cachemgr.conf, mime.conf or errorpage.css, as metadata and SHA-256 only; helper credentials, cachemgr passwords and other values are never stored) is hashed as startup files. Agents that report it split /etc/squid/squid.conf and every other regular file under /etc/squid, from the hashed bytes, into the logical lines Squid 6.10 reads (first-CR cut, # comments, backslash continuation and the 8 KiB line limit), and this view shows the url_rewrite_program, store_id_program, auth_param program and external_acl_type helpers squid starts for proxied requests, with their executable, argv and whether they run as cache_effective_user or the compiled-in default account. Only helper, include, if/else/endif, cache_effective_user/group and configuration_includes_quoted_values lines keep their text, and other helper directives keep only their name; every other value, including cachemgr passwords, stays on the host. Helper lines use the same best-effort redaction as cron commands and kept text is bounded to 512 characters; either makes the view incomplete. Absolute include paths below /etc/squid are resolved from a complete inventory with the glob(3) rules squid uses (the matches of each word sorted, * and ? never matching a leading dot, no match being fatal) and the matched files are evaluated; includes outside /etc/squid or relative to the squid working directory, bracket expressions and wildcards in directory names, symlinks, matched directories, files from older agents or not UTF-8, an incomplete inventory and several matches whose order would depend on the squid locale are blocking gaps. Empty directories are not recorded by the inventory. Per-process macros, the RPM-family /etc/sysconfig/squid options file, configuration passed with squid -f or set in the service unit, the compiled-default helpers (unlinkd, pinger, logfile daemon) and SSL helper programs, whether squid runs and the helper programs themselves are not observed or evaluated.',
     'DKMS: the /etc/dkms directory (framework.conf, the framework.conf.d drop-ins, per-module overrides such as <module>.conf or <module>-<version>.conf, and any other files it holds, such as signing helpers or packaging templates) is hashed as startup files by agents that report it. dkms sources framework.conf, every framework.conf.d/*.conf file and each matching per-module override with bash as root on every add, build, install, status and remove, including when a kernel package or module package triggers it, so any line in them runs as root. Agents that report them also reduce framework.conf, each non-hidden framework.conf.d/*.conf drop-in and each top-level /etc/dkms/*.conf override, from the hashed bytes, to their non-comment lines (a line the best-effort credential redaction would change or over 4096 characters is withheld by number, and more than 1024 lines truncate; either makes the view incomplete). This view evaluates them with the dkms 3.0.11 rules: the framework files in source order, whether each holds only literal assignments, the dkms_tree and sign_file they set, and each override\'s POST_ADD, PRE_BUILD, POST_BUILD, PRE_INSTALL, POST_INSTALL and POST_REMOVE hook and MAKE, MAKE_MATCH and CLEAN values, including values dkms re-parses and command substitutions that run when it sources them. Each module\'s own dkms.conf under /usr/src or /var/lib/dkms, which modules exist (and so which overrides a module sources), the hook scripts and their executable bits, which MAKE a kernel selects, the kernel postinst.d hooks that start dkms, whether dkms is installed and the programs themselves are not observed or evaluated, so the result is never complete.',
     'pam_namespace: /etc/security/namespace.conf, the /etc/security/namespace.d drop-in directory and the default init script /etc/security/namespace.init are hashed as startup files, as metadata and SHA-256 only, by agents that report them. The mode shows whether namespace.init is executable. Agents that report them also reduce namespace.conf and each non-hidden namespace.d/*.conf drop-in, from the hashed bytes, to the lines pam_namespace reads (comments and blank lines dropped; a line over 8192 characters is withheld and more than 1024 lines truncate, either making the view incomplete). This view evaluates which polyinstantiated directories they configure, which init script (namespace.init or a per-directory iscript=) runs as root on every session open with which argv, whether the script state from the recorded mode makes the session fail, and whether a configuration error fails every session. The Linux-PAM version that decides the argv form is not verified. Which PAM services load pam_namespace.so and with which arguments, iscript= programs outside /etc/security/namespace.d, the rest of /etc/security, the polyinstantiated instance directories, whether any session uses pam_namespace and the scripts\' behaviour are not observed or evaluated. A custom /etc/security path saved earlier keeps its own scope and leaves these three paths to built-in scope.',
+    'HAProxy: the /etc/haproxy directory (haproxy.cfg, the RPM-family conf.d directory, error pages, Lua files and any other files it holds, including certificates and keys, as metadata and SHA-256 only) and the Debian-family /etc/default/haproxy or RPM-family /etc/sysconfig/haproxy unit environment files (which supply CONFIG, EXTRAOPTS and OPTIONS) are hashed as startup files by agents that report them, but which program sections the master process starts with which argv and as which user, which external-check commands workers fork for health checks, and which lua-load and lua-load-per-thread files run as root while the configuration is parsed, are not yet evaluated in this view. Configuration files and Lua files outside /etc/haproxy, the -f arguments set in the service unit or a drop-in, the startup working directory, whether haproxy runs and the programs, check commands and Lua code themselves are not observed or evaluated. A custom /etc/default or /etc/sysconfig path saved earlier keeps its own scope and leaves these files to built-in scope.',
     'Symlink targets are recorded, not followed. Custom scope does not imply individual jobs or referenced scripts were inspected.',
     'Package ownership/default authenticity and custom-versus-vendor origin are not assessed; no AI classification is made.',
     'Exception for at queues: Debian-family at job files in /var/spool/cron/atjobs are parsed into a queue, job number, scheduled time, owner and up to 32 command lines from the hashed bytes by agents that report them. Exported environment values are counted, never stored; commands use the same best-effort redaction; unrecognized layouts are shown as unparsed. Whether atd runs is not evaluated, and the RHEL-family /var/spool/at queue is outside built-in scope.',
@@ -96,6 +101,9 @@ def within(path,roots):
 
 
 def mechanism(path):
+    # Host-tag files are the only /etc/lvm names the built-in listing captures (#1599); the rest of a
+    # custom /etc/lvm walk stays additional scope.
+    if persistence.lvm_tag_file(path):return 'lvm_tags','LVM host-tag configuration'
     for key,label,prefix in CATALOG:
         if path==prefix or path.startswith(prefix+'/') or (prefix=='/etc/cron' and (path.startswith('/etc/cron.') or path=='/etc/crontab')):
             return key,label
@@ -283,7 +291,7 @@ def clamav_text(entry):
 
 def lvm_state(entry):
     """Whether the reduced LVM tree was parsed, rejected, not reported (older agent) or behind a symlink."""
-    if entry['path'] not in persistence.LVM_FILES:return None
+    if not persistence.lvm_reads(entry['path']):return None
     if 'lvm' in entry:return 'parsed' if entry['lvm']['parsed'] else 'rejected'
     return 'not_reported' if entry['kind']=='regular' else 'not_followed'
 
@@ -320,17 +328,24 @@ def lvm_text(report):
     return '\n'.join(lines)+'\n'
 
 
+def _lvm_absent(inventory,path):
+    """An unreported file is absent only when this inventory's complete scope covered its path."""
+    if any(path==root or path.startswith(root+'/') for root in inventory['missing_roots']):return True
+    return inventory['state']=='collected' and any(path==root or path.startswith(root+'/') for root in inventory['scope'])
+
+
 def lvm_view(inventory):
-    """Evaluate app/lvm_commands over the agents' reduced /etc/lvm trees. Host-tag lvm_<tag>.conf files are
-    not collected yet, so a cascade that names a host tag stays incomplete. Symlinked files are not followed.
-    LVM commands run as root. Never a safety verdict and never authorizes a response."""
+    """Evaluate app/lvm_commands over the agents' reduced /etc/lvm trees, including the host-tag
+    lvm_<tag>.conf files newer agents report (#1599). A tag file outside the collected scope, unreported
+    or symlinked stays a blocking gap. LVM commands run as root. Never a safety verdict and never
+    authorizes a response."""
     entries={e['path']:e for e in inventory['entries']}
-    complete=inventory['state']=='collected'
+    tagged=sorted(p for p in entries if persistence.lvm_tag_file(p))
     files=[];inexact=[];nodename=None
-    for path in persistence.LVM_FILES:
+    for path in (*persistence.LVM_FILES,*tagged):
         entry=entries.get(path);state=lvm_state(entry) if entry else None
         if entry is None:
-            files.append({'path':path,'state':'absent' if complete or path in inventory['missing_roots'] else 'unknown'})
+            files.append({'path':path,'state':'absent' if _lvm_absent(inventory,path) else 'unknown'})
         elif state=='parsed':
             report=entry['lvm'];nodename=nodename or report['nodename']
             inexact+=[{'path':path,'setting':s} for s in report['inexact']]
@@ -340,8 +355,17 @@ def lvm_view(inventory):
         else:
             files.append({'path':path,'state':'not_regular' if state=='not_followed' else 'unknown'})
     result=lvm_commands.assess(files,hostname=nodename)
+    # A tag file the cascade names but nobody reported: absent when the complete scope covered it. Absent
+    # files add no tags, so one more pass settles the cascade.
+    named=[f['path'] for f in result['files'] if f['path'] not in entries and f['path'] not in persistence.LVM_FILES]
+    if any(_lvm_absent(inventory,p) for p in named):
+        files+=[{'path':p,'state':'absent'} for p in named if _lvm_absent(inventory,p)]
+        result=lvm_commands.assess(files,hostname=nodename)
     gaps=[{**{k:(str(g[k])[:300] if isinstance(g[k],str) else g[k]) for k in g},'blocking':True} for g in result['gaps']]
-    for entry in (entries.get(p) for p in persistence.LVM_FILES):
+    # Only files the cascade reads can make it incomplete: a tag file no active tag names is never loaded.
+    read={f['path'] for f in result['files']}
+    inexact=[i for i in inexact if i['path'] in read]
+    for entry in (entries.get(p) for p in (*persistence.LVM_FILES,*tagged) if p in read):
         if entry is not None and lvm_state(entry)=='not_reported':
             gaps.append({'reason':'not_reported_by_agent','path':entry['path'],'blocking':True})
         if entry is not None and lvm_state(entry)=='not_followed':
@@ -867,9 +891,10 @@ def postgresql_text_search(entry):
 
 
 def dhcpd_state(entry):
-    """Whether dhcpd tokens were reported, refused or not reported (older agent) for /etc/dhcp/dhcpd.conf."""
+    """Whether dhcpd tokens were reported, refused or not reported (older agent) for /etc/dhcp/dhcpd.conf
+    or /etc/ltsp/dhcpd.conf."""
     if 'dhcpd' in entry:return 'parsed' if entry['dhcpd']['parsed'] else 'unparsed'
-    return 'not_reported' if entry['kind']=='regular' and entry['path']==persistence.DHCPD_CONF else None
+    return 'not_reported' if entry['kind']=='regular' and entry['path'] in persistence.DHCPD_CONFS else None
 
 
 def _dhcpd_quote(value):
@@ -930,20 +955,24 @@ def dhcpd_view(entry,inventory=None):
     """Evaluate app/dhcpd_execute over the reported tokens, with the dhcpd command line the packaged unit builds
     from the reported /etc/default/isc-dhcp-server (app/dhcpd_command_line). When that file was not reduced, the
     contract assumes the packaged unit. Includes are not followed. Never a safety verdict."""
-    report=entry['dhcpd']
+    report=entry['dhcpd'];path=entry['path']
     command=dhcpd_command_line_view(inventory)
     argv=command['argv']
-    result=dhcpd_execute.assess_config([{'path':persistence.DHCPD_CONF,'state':'regular','text':dhcpd_text(report)}],argv=argv)
+    result=dhcpd_execute.assess_config([{'path':path,'state':'regular','text':dhcpd_text(report)}],config_path=path,argv=argv)
     gaps=[{k:(str(g[k])[:300] if isinstance(g[k],str) else g[k]) for k in ('code','line','detail','blocking')} for g in result['gaps']]
     gaps+=[{'code':g['code'],'line':g['line'],'detail':'','blocking':True} for g in report['lex_gaps']]
     if report['truncated']:gaps.append({'code':'tokens_truncated','line':None,'detail':'The agent token or value limit was reached.','blocking':True})
     if command['source']=='reported':gaps+=command['gaps']
-    reads_this_file=None
+    reads_this_file=None;evaluated_config=None
     if command['reads_config'] is False:reads_this_file=False
     elif command['config_path'] is not None:
-        reads_this_file=command['config_path']==persistence.DHCPD_CONF
+        reads_this_file=command['config_path']==path
         if not reads_this_file:
             gaps.append({'code':'config_path_differs','line':None,'detail':command['config_path'],'blocking':True})
+            # The file dhcpd reads has its own evaluated view when the agent reduced it (#1593 increment 6).
+            other=next((e for e in (inventory or {}).get('entries',()) if e['path']==command['config_path']),None)
+            if other is not None and other['path'] in persistence.DHCPD_CONFS and other['kind']=='regular' and dhcpd_state(other)=='parsed':
+                evaluated_config=other['path']
     keep=('program','path_search','truncated_at_nul','argv_literal','arguments','events','scope','conditions','run_as','runs_as_root_at_startup',
           'replaced_in_same_scope','replaced_events','may_be_replaced_by','line','runs_only_if_config_accepted')
     programs=[{k:p.get(k,False) if k=='runs_only_if_config_accepted' else p[k] for k in keep} for p in result['programs'][:200]]
@@ -952,8 +981,8 @@ def dhcpd_view(entry,inventory=None):
     return {'programs':programs,'root_programs':sum(1 for p in result['programs'] if 'root' in p['run_as']),
             'process_user':user,'rejected_by_parser':result['rejected_by_parser'],
             'config_errors':result['config_errors'][:50],'gaps':gaps[:100],'not_modelled':result['not_modelled'],
-            'redacted':report['redacted'],'config_path':persistence.DHCPD_CONF,'complete':False,
-            'command_line':command,'reads_this_file':reads_this_file,
+            'redacted':report['redacted'],'config_path':path,'complete':False,
+            'command_line':command,'reads_this_file':reads_this_file,'evaluated_config':evaluated_config,
             'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
 
 
@@ -1793,8 +1822,9 @@ def catalog_rows(inventory):
             states=[collectd_state(e) for e in found]
             parsed=states.count('parsed')
             label+=f' · {parsed} parsed file{"" if parsed==1 else "s"}'+(' · rejected by the collectd parser' if 'syntax_error' in states else '')+(' · not reported by this agent version' if 'not_reported' in states else '')
-        if key=='dhcpd':
-            state=next((dhcpd_state(e) for e in inventory['entries'] if e['path']==persistence.DHCPD_CONF and e['kind']=='regular'),None)
+        if key in ('dhcpd','dhcpd_ltsp'):
+            conf=persistence.DHCPD_CONF if key=='dhcpd' else persistence.DHCPD_LTSP_CONF
+            state=next((dhcpd_state(e) for e in inventory['entries'] if e['path']==conf and e['kind']=='regular'),None)
             if state=='parsed':label+=' · execute() programs parsed'
             elif state=='unparsed':label+=' · not parsed (over limit, NUL bytes or not UTF-8)'
             elif state=='not_reported':label+=' · not reported by this agent version'

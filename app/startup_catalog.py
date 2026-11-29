@@ -213,7 +213,7 @@ _MECHANISMS: tuple[dict[str, Any], ...] = (
     {'id': 'dhcpd', 'label': 'ISC dhcpd execute() programs on lease events', 'trigger': 'event', 'scope': 'system',
      'parse': 'metadata',
      'locations': (_loc('/etc/dhcp/dhcpd.conf'), _loc('/etc/dhcp/dhcpd6.conf'),
-                   _loc('/etc/default/isc-dhcp-server', ('debian',)))},
+                   _loc('/etc/default/isc-dhcp-server', ('debian',)), _loc('/etc/ltsp/dhcpd.conf', ('debian',)))},
     # Debian keeps postgresql.conf under /etc/postgresql/<version>/<cluster>; RPM keeps it in the data
     # directory, which agents do not collect (only its configuration files belong in startup scope).
     {'id': 'postgresql', 'label': 'PostgreSQL archive, recovery and passphrase commands and preload libraries',
@@ -234,6 +234,10 @@ _MECHANISMS: tuple[dict[str, Any], ...] = (
      'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/cups'),)},
     {'id': 'squid', 'label': 'Squid url_rewrite, store_id, auth and external ACL helper programs', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/squid'),)},
+    {'id': 'haproxy', 'label': 'HAProxy program sections, external-check commands and lua-load files', 'trigger': 'boot',
+     'scope': 'system', 'parse': 'metadata',
+     'locations': (_loc('/etc/haproxy'), _loc('/etc/default/haproxy', ('debian',)),
+                   _loc('/etc/sysconfig/haproxy', ('rpm',)))},
     {'id': 'dkms', 'label': 'DKMS framework and per-module configuration sourced by dkms as root', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/dkms'),)},
     {'id': 'pam_namespace', 'label': 'pam_namespace namespace.init and iscript= programs', 'trigger': 'login',

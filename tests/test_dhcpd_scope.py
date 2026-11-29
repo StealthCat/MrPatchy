@@ -141,7 +141,7 @@ def test_earlier_custom_dhcpd_file_is_promoted_and_keeps_comparing():
     assert comparison['newly_in_scope'] == sorted([DHCPD6, DEFAULTS])
 
 
-@pytest.mark.parametrize('extra', [DHCP_DIR, DEFAULT_DIR, '/etc/dhcp/dhclient.conf', '/etc/ltsp/dhcpd.conf'])
+@pytest.mark.parametrize('extra', [DHCP_DIR, DEFAULT_DIR, '/etc/dhcp/dhclient.conf', '/etc/ltsp', '/etc/ltsp/dhcpd6.conf'])
 def test_other_dhcp_paths_are_not_additive_built_in_scope(extra):
     before = inventory()
     after = inventory(scope=(*EARLIER, extra))
@@ -156,7 +156,8 @@ def test_catalogs_label_files_and_state_the_gap():
     gap = next(g for g in startup_inventory.GAPS if g.startswith('ISC dhcpd:'))
     assert 'execute() programs dhcpd runs' in gap and 'key secrets, is dropped' in gap and 'include' in gap and '/etc/ltsp/dhcpd.conf' in gap and 'never stored' in gap
     mechanism = next(m for m in startup_catalog._MECHANISMS if m['id'] == 'dhcpd')
-    assert [loc['path'] for loc in mechanism['locations']] == list(NEW)
+    # /etc/ltsp/dhcpd.conf joined in #1593 increment 6 (tests/test_dhcpd_ltsp.py).
+    assert [loc['path'] for loc in mechanism['locations']] == [*NEW, '/etc/ltsp/dhcpd.conf']
 
 
 def store(before, after):

@@ -227,7 +227,7 @@ def test_startup_view_lists_namespace_files_as_newly_covered_after_upgrade(admin
 def test_full_custom_scope_still_fits_the_controller_bound():
     # On main e03f21b the 47 built-in paths plus 16 saved custom paths were 63 of 64; these three made 66.
     scope = agent.validate_custom_paths([f'/opt/app{i}' for i in range(16)])
-    assert set(NEW) <= set(scope) and len(scope) == len(agent.PERSISTENCE_ROOTS) + len(agent.PERSISTENCE_FILES) + 16
+    assert set(NEW) <= set(scope) and len(scope) == len(agent.PERSISTENCE_ROOTS) + len(agent.PERSISTENCE_FILES) + 1 + 16  # +1: the /etc/lvm host-tag listing (#1599)
     assert len(scope) <= persistence.MAX_SCOPE
     before = inventory(scope=scope, entries=[entry('/etc/crontab'), entry(INIT, 'c', 0o755)])
     after = copy.deepcopy(before)

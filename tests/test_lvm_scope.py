@@ -30,8 +30,10 @@ def test_agent_built_in_scope_holds_only_the_cascade_files():
     assert set(NEW) <= set(agent.PERSISTENCE_FILES)
     assert {p for p in agent.NESTED_PERSISTENCE_FILES if p.startswith(LVM_DIR + '/')} == set(NEW)
     assert LVM_DIR not in agent.PERSISTENCE_ROOTS and LVM_DIR not in agent.PERSISTENCE_FILES
-    assert set(NEW) <= set(agent.validate_custom_paths([]))
-    assert set(NEW) <= set(persistence.ADDITIVE_BUILTIN_SCOPE) and LVM_DIR not in persistence.ADDITIVE_BUILTIN_SCOPE
+    # The host-tag listing (#1599 increment 4) adds /etc/lvm itself, right after the cascade files.
+    scope = agent.validate_custom_paths([])
+    assert set(NEW) <= set(scope) and scope.index(LVM_DIR) == scope.index(LVM_LOCAL) + 1
+    assert {*NEW, LVM_DIR} <= set(persistence.ADDITIVE_BUILTIN_SCOPE)
 
 
 def test_agent_hashes_cascade_files_without_walking_backups_or_running_commands(tmp_path, monkeypatch):
@@ -59,10 +61,13 @@ def test_agent_hashes_cascade_files_without_walking_backups_or_running_commands(
 
 def test_absent_cascade_files_are_missing_not_gaps(tmp_path, monkeypatch):
     files = (str(tmp_path / 'lvm' / 'lvm.conf'), str(tmp_path / 'lvm' / 'lvmlocal.conf'))
+    monkeypatch.setattr(agent, 'LVM_TAG_ROOT', str(tmp_path / 'lvm'))
+    monkeypatch.setattr(agent, 'LVM_FILES', files)
     monkeypatch.setattr(agent, 'PERSISTENCE_ROOTS', ())
     monkeypatch.setattr(agent, 'PERSISTENCE_FILES', files)
     result = agent.persistence_inventory(time.monotonic() + 5)
-    assert result['state'] == 'collected' and result['missing_roots'] == list(files) and not result['entries']
+    assert result['state'] == 'collected' and not result['entries']
+    assert result['missing_roots'] == [*files, str(tmp_path / 'lvm')]
 
 
 @pytest.mark.parametrize('stored', [[LVM_DIR], [LVM_DIR + '/profile'], [LVM_CONF], [LVM_LOCAL, '/etc/lvm/archive'],
@@ -88,6 +93,9 @@ def test_custom_lvm_directory_leaves_cascade_files_to_built_in_scope(tmp_path, m
     monkeypatch.setattr(agent, 'PERSISTENCE_ROOTS', ())
     monkeypatch.setattr(agent, 'PERSISTENCE_FILES', files)
     monkeypatch.setattr(agent, 'NESTED_PERSISTENCE_FILES', files)
+    monkeypatch.setattr(agent, 'LVM_TAG_ROOT', str(lvm))
+    monkeypatch.setattr(agent, 'LVM_FILES', files)
+    # The custom directory overlaps the host-tag listing root, so its own walk replaces the listing.
     assert agent.validate_custom_paths([str(lvm)]) == [*files, str(lvm)]
     result = agent.persistence_inventory(time.monotonic() + 5, custom_paths=[str(lvm)])
     paths = [r['path'] for r in result['entries']]
@@ -126,7 +134,8 @@ def test_earlier_custom_lvm_file_is_promoted_and_keeps_comparing():
     assert comparison['newly_in_scope'] == [LVM_LOCAL]
 
 
-@pytest.mark.parametrize('extra', [LVM_DIR, '/etc/lvm/archive', '/etc/lvm/lvm_web.conf'])
+# /etc/lvm itself is now additive built-in scope: the host-tag listing (#1599 increment 4).
+@pytest.mark.parametrize('extra', ['/etc/lvm/archive', '/etc/lvm/lvm_web.conf', '/etc/lvm/profile'])
 def test_other_lvm_paths_are_not_additive_built_in_scope(extra):
     before = inventory()
     after = inventory(scope=(*EARLIER, extra))
@@ -137,8 +146,10 @@ def test_catalogs_label_files_and_state_the_gap():
     assert startup_inventory.mechanism(LVM_CONF) == ('lvm', 'LVM configuration')
     assert startup_inventory.mechanism(LVM_LOCAL) == ('lvm_local', 'LVM local configuration')
     assert startup_inventory.mechanism(LVM_DIR + '/profile/thin.profile')[0] == 'additional'
+    assert startup_inventory.mechanism(LVM_DIR + '/lvm_web.conf') == ('lvm_tags', 'LVM host-tag configuration')
+    assert startup_inventory.mechanism(LVM_DIR + '/profile/lvm_web.conf')[0] == 'additional'
     gap = next(g for g in startup_inventory.GAPS if g.startswith('LVM2:'))
-    assert 'are not collected yet' in gap and 'lvm_<tag>.conf' in gap and 'archive' in gap and 'parse both from the hashed bytes' in gap
+    assert 'one level deep' in gap and 'lvm_<tag>.conf' in gap and 'archive' in gap and 'parse both from the hashed bytes' in gap
     mechanism = next(m for m in startup_catalog._MECHANISMS if m['id'] == 'lvm')
     assert [loc['path'] for loc in mechanism['locations']] == list(NEW)
 

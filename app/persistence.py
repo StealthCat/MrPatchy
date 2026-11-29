@@ -497,6 +497,21 @@ def validate_lighttpd(report,path):
 # LVM2 program settings (#1599): agents parse /etc/lvm/lvm.conf and lvmlocal.conf and keep only the reduced
 # tree app/lvm_commands evaluates (target/agent.py parse_lvm_conf).
 LVM_FILES=('/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf')
+# Host-tag files /etc/lvm/lvm_<tag>.conf (#1599 increment 4) carry the same reduced tree. Agents list
+# /etc/lvm one level deep for them while no custom path overlaps it.
+LVM_TAG_ROOT='/etc/lvm'
+_LVM_TAG_NAME=re.compile(r'lvm_([A-Za-z0-9._+-]+)\.conf')
+
+
+def lvm_tag_file(path):
+    match=_LVM_TAG_NAME.fullmatch(path[len(LVM_TAG_ROOT)+1:]) if isinstance(path,str) and path.startswith(LVM_TAG_ROOT+'/') else None
+    return match is not None and not match.group(1).startswith('-') and match.group(1) not in ('.','..')
+
+
+def lvm_reads(path):
+    return path in LVM_FILES or lvm_tag_file(path)
+
+
 LVM_KEYS={'parsed','error','sections','inexact','nodename'}
 LVM_SETTINGS={'global':('thin_check_executable','thin_dump_executable','thin_repair_executable','cache_check_executable',
                         'cache_dump_executable','cache_repair_executable','vdo_format_executable','fsadm_executable',
@@ -538,7 +553,7 @@ def _lvm_assignments(items,allowed):
 
 def validate_lvm(report,path):
     """Strictly validate the reduced LVM configuration tree reported by newer agents (#1599)."""
-    if path not in LVM_FILES:raise ValueError('LVM settings outside /etc/lvm')
+    if not lvm_reads(path):raise ValueError('LVM settings outside /etc/lvm')
     if not isinstance(report,dict) or set(report)!=LVM_KEYS or type(report['parsed']) is not bool:raise ValueError('Invalid LVM settings')
     if report['nodename'] is not None and not (_lvm_text(report['nodename'],255) and report['nodename']):raise ValueError('Invalid LVM node name')
     inexact=report['inexact'];sections=report['sections'];error=report['error']
@@ -652,6 +667,9 @@ def validate_postgresql(report,path):
 # included, only inside execute(...), include, scope declarations and if/elsif/switch conditions.
 # Everything else is a valueless 'dropped' token.
 DHCPD_CONF='/etc/dhcp/dhcpd.conf'
+# /etc/ltsp/dhcpd.conf (#1593 increment 6): the Debian-family unit passes it with -cf when it exists; same reduction.
+DHCPD_LTSP_CONF='/etc/ltsp/dhcpd.conf'
+DHCPD_CONFS=(DHCPD_CONF,DHCPD_LTSP_CONF)
 DHCPD_KEYS={'parsed','tokens','lex_gaps','truncated','redacted'}
 DHCPD_TOKENS=20000
 DHCPD_VALUE=2048
@@ -723,7 +741,7 @@ def dhcpd_retained(tokens):
 
 def validate_dhcpd(report,path):
     """Strictly validate the dhcpd.conf token stream; no value outside the reported statements is accepted."""
-    if path!=DHCPD_CONF:raise ValueError('dhcpd tokens outside /etc/dhcp/dhcpd.conf')
+    if path not in DHCPD_CONFS:raise ValueError('dhcpd tokens outside /etc/dhcp/dhcpd.conf and /etc/ltsp/dhcpd.conf')
     if not isinstance(report,dict) or set(report)!=DHCPD_KEYS:raise ValueError('Invalid dhcpd tokens')
     if any(type(report[k]) is not bool for k in ('parsed','truncated','redacted')):raise ValueError('Invalid dhcpd tokens')
     tokens,gaps=report['tokens'],report['lex_gaps']
@@ -1401,12 +1419,14 @@ def validate(inventory):
 # piped loggers and FastCGI/SCGI bin-path backends as server.username; /etc/lighttpd on both families.
 # LVM2 configuration cascade (#1599): lvm commands run thin/cache check, dump and repair executables
 # and dmeventd loads plugins and runs thin/vdo commands as root; /etc/lvm/lvm.conf and lvmlocal.conf
-# only. A custom /etc/lvm saved earlier already observed them, so they keep comparing.
+# only. A custom /etc/lvm saved earlier already observed them, so they keep comparing. The /etc/lvm
+# listing for host-tag lvm_<tag>.conf files (#1599 increment 4) captures only those names.
 # PostgreSQL configuration (#1597): the server runs archive, restore, recovery and passphrase commands
 # through /bin/sh and loads preload libraries as postgres; /etc/postgresql/<version>/<cluster> on Debian.
 # ISC dhcpd configuration (#1593): dhcpd runs execute() programs on lease commit, release and expiry
 # as its process user, and global-scope ones as root at every start; /etc/dhcp/dhcpd.conf and
-# dhcpd6.conf, and the Debian-family /etc/default/isc-dhcp-server command-line defaults, only.
+# dhcpd6.conf, and the Debian-family /etc/default/isc-dhcp-server command-line defaults, only; and
+# /etc/ltsp/dhcpd.conf, which that unit prefers when present (increment 6).
 # syslog-ng configuration (#1570): syslog-ng runs program() sources and destinations, hook-commands()
 # and confgen exec() commands as its user (root unless --user is passed); /etc/syslog-ng on both
 # families, and the /etc/default/syslog-ng (Debian) or /etc/sysconfig/syslog-ng (RPM) option files only.
@@ -1421,6 +1441,9 @@ def validate(inventory):
 # /etc/cups (printers.conf, cups-files.conf, cupsd.conf and the rest) on both families.
 # Squid configuration (#1519): squid starts the url_rewrite, store_id, auth_param and external_acl_type
 # helper programs named in squid.conf and its includes, as cache_effective_user; /etc/squid on both families.
+# HAProxy configuration (#1555): the master forks program sections and runs lua-load files while it parses
+# haproxy.cfg, as root under the packaged unit, and workers fork external-check commands; /etc/haproxy on
+# both families, and the /etc/default/haproxy (Debian) or /etc/sysconfig/haproxy (RPM) unit environment files only.
 # DKMS (#1524): dkms sources /etc/dkms/framework.conf, framework.conf.d/*.conf and per-module overrides
 # such as /etc/dkms/<module>.conf with bash as root on every add, build, install and status; /etc/dkms only.
 # PostgreSQL data directories (#1597): /var/lib/postgresql/<version>/<cluster>/postgresql.auto.conf only,
@@ -1431,14 +1454,15 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/request-key.d',
                         '/etc/clamav','/etc/clamd.d','/etc/freshclam.conf','/etc/dovecot',
                         '/etc/swanctl','/etc/strongswan','/etc/strongswan.conf','/etc/strongswan.d','/etc/service','/etc/runit','/etc/sv','/etc/lighttpd',
-                        '/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf',
+                        '/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf','/etc/lvm',
                         '/etc/postgresql','/var/lib/postgresql',
-                        '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server',
+                        '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
                         '/etc/syslog-ng','/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                         '/etc/collectd','/etc/collectd.conf','/etc/collectd.d',
                         '/etc/samba','/etc/sysconfig/samba',
                         '/etc/cups',
                         '/etc/squid',
+                        '/etc/haproxy','/etc/default/haproxy','/etc/sysconfig/haproxy',
                         '/etc/dkms',
                         '/etc/security/namespace.conf','/etc/security/namespace.d','/etc/security/namespace.init')
 NEWLY_IN_SCOPE_NOTE=(' Newly covered built-in paths are not in the earlier inventory, so they are listed separately '

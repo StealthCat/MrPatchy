@@ -169,7 +169,7 @@ def test_validation_rejects_values_agents_do_not_retain(mutate):
     with pytest.raises(ValueError):
         persistence.validate_lvm(report, LVM)
     with pytest.raises(ValueError):
-        persistence.validate_lvm(_report('global { }\n'), '/etc/lvm/lvm_x.conf')
+        persistence.validate_lvm(_report('global { }\n'), '/etc/lvm/profile/lvm_x.conf')
 
 
 ATOMS = ['global', 'dmeventd', 'tags', 'devices', 'local', 'activation', '"global"', 'global/tags',
