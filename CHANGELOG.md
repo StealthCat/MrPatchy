@@ -1,3 +1,9 @@
+## 1.152.1 — 2026-11-29
+
+1. [PR #1780](https://github.com/StealthCat/MrPatchy/pull/1780): Process-triage admission now reads the configuration and the saved encrypted provider credential in one keyed statement under the distributed lock, removing one database round trip per claim. The credential is still refreshed separately after the transaction restarts at the host queue gate. Defaults, legacy allowance interpretation, credential and model checks, candidate order, lease boundaries and provider authorization are unchanged. Compatibility: no schema, configuration or API change; production latency and broader Roadmap A acceptance remain open. Fixes #1779.
+
+Integrated through [PR #1794](https://github.com/StealthCat/MrPatchy/pull/1794). This source update does not publish a Docker image.
+
 ## 1.152.0 — 2026-11-29
 
 1. [PR #1776](https://github.com/StealthCat/MrPatchy/pull/1776): Startup Files shows the Squid `url_rewrite_program`, `store_id_program`, `auth_param` and `external_acl_type` helper programs that updated agents parse from `/etc/squid/squid.conf`, with each helper's argv and run-as account. Security: agents redact credential-like helper arguments (for example LDAP `-w`, `--password=`, `token=`, `--api-key` and URL userinfo) on the host and drop `cache_peer login=` and `sslpassword_program` arguments; includes are reported as coverage gaps and the view is never claimed to be complete. Compatibility: an additive optional `squid` inventory key, excluded from `metadata()` comparisons. Older agents keep showing hash-only rows. No schema, authentication, scheduling or response-authorization change. Part of #1519, which stays open.
