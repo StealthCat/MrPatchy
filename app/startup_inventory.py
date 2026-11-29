@@ -1,5 +1,5 @@
 """Read-only review of bounded stored startup metadata and parsed cron jobs, never job/default attestation."""
-from . import autofs_program_maps, pam_namespace_init, clamav_event_commands, collectd_exec, cron_loading, dhcpd_execute, dovecot_services, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, runit_services, samba_commands, strongswan_updown
+from . import autofs_program_maps, pam_namespace_init, clamav_event_commands, collectd_exec, cron_loading, cups_backends, dhcpd_execute, dovecot_services, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, runit_services, samba_commands, strongswan_updown
 from .db import Host
 from .incidents import digest
 import fnmatch
@@ -78,7 +78,7 @@ GAPS=[
     'syslog-ng: the /etc/syslog-ng directory (syslog-ng.conf, conf.d, scl.conf, patterndb.d and any other files it holds, as metadata and SHA-256 only) and the Debian-family /etc/default/syslog-ng or RPM-family /etc/sysconfig/syslog-ng option files (which supply SYSLOGNG_OPTS, such as --user and -f) are hashed as startup files by agents that report them, but which program() sources and destinations, hook-commands() and confgen exec() commands syslog-ng runs, and as which account, are not yet evaluated in this view. The SCL under /usr/share/syslog-ng/include, included files outside /etc/syslog-ng, options set in the service unit or passed on the command line, whether syslog-ng runs and the commands themselves are not observed or evaluated. A custom /etc/default or /etc/sysconfig path saved earlier keeps its own scope and leaves these files to built-in scope.',
     'collectd: the Debian-family /etc/collectd directory (collectd.conf, collectd.conf.d, collection.conf, filters.conf and thresholds.conf), the RPM-family /etc/collectd.conf and the /etc/collectd.d directory are hashed as startup files, as metadata and SHA-256 only (network plugin passwords and other values are never stored), by agents that report them, and agents that report parsed items let this view evaluate, for /etc/collectd/collectd.conf and /etc/collectd.conf, which Exec programs the exec plugin starts and which NotificationExec programs it runs on every notification, with which argv and as which user[:group], with the collectd 5.12.0 rules. Only top-level Include (with Filter), LoadPlugin, AutoLoadPlugin and PluginDir items and <Plugin exec> blocks keep their values; every other value, including network plugin passwords, is dropped. Exec arguments use the same best-effort credential redaction as cron commands. /etc/passwd and /etc/group are not captured, so accounts are shown by name and whether collectd refuses a root or unknown user is not assessed. Files named by Include outside these paths, symlinked or non-UTF-8 files, configuration passed with -C, the python and perl plugin modules, whether collectd runs and the programs themselves are not observed or evaluated.',
     'Samba: the /etc/samba directory (smb.conf, files it includes there, and any other files it holds, such as smbpasswd or lmhosts, as metadata and SHA-256 only) and the RPM-family /etc/sysconfig/samba options file (which supplies SMBDOPTIONS and NMBDOPTIONS) are hashed as startup files, and agents that report them reduce every regular file under /etc/samba from the hashed bytes to logical lines with the Samba 4.19 tini.c rules. This view evaluates /etc/samba/smb.conf and its includes and shows which root preexec/postexec commands smbd runs as root, which preexec/postexec commands it runs as the connecting user or force user account, for which share (including the implicit IPC$ share), whether a failing command refuses the connection, and which global user, group, share and printer management scripts, panic action and other configured programs it runs, with each source line. Only section names and the parameters the evaluation reads keep their text; every other line, including passwords and smbpasswd entries, is dropped, and commands use the same best-effort redaction as cron commands. A file Samba would reject is shown with its line, because smbd then does not load it. Files included from outside /etc/samba, symlinked files, % substituted includes, the registry configuration backend, /etc/passwd (so a force user other than root is not resolved), the private and state directories under /var/lib/samba, options set in the service unit or passed on the command line (-s), printing, dfree and magic script commands, whether smbd runs and the commands themselves are not observed or evaluated. A custom /etc/sysconfig path saved earlier keeps its own scope and leaves the options file to built-in scope.',
-    'CUPS: the /etc/cups directory (printers.conf, classes.conf, cups-files.conf, cupsd.conf, ppd, ssl and any other files it holds, as metadata and SHA-256 only; device URI credentials, certificates and keys are never stored) is hashed as startup files by agents that report it, but which <ServerBin>/backend/<scheme> program cupsd runs for each printers.conf DeviceURI on every print job, and whether it runs as root (a backend with no world-execute bit) or as the configured User (normally lp), are not yet evaluated in this view. cupsd rewrites printers.conf and subscriptions.conf when queue state changes, so a changed hash there does not by itself mean an administrator edited a device URI. The backend, filter and notifier programs under /usr/lib/cups, configuration passed with cupsd -c or -s, whether cupsd runs and the programs themselves are not observed or evaluated.',
+    'CUPS: the /etc/cups directory (printers.conf, classes.conf, cups-files.conf, cupsd.conf, ppd, ssl and any other files it holds, as metadata and SHA-256 only; certificates and keys are never stored) is hashed as startup files, and agents that report it reduce printers.conf and cups-files.conf from the hashed bytes to the directives the CUPS 2.4.7 rules read (queue sections, DeviceURI, State, User, Group, ServerRoot and ServerBin). DeviceURI values are sent as the argv[0] cupsd builds, without the user:password part. A DeviceURI that could still carry a credential (an @ left after that part, as in smb://workgroup/user:password@server/share, a fragment, or a query option other than the known backend options such as serial, uuid or waitjob) is withheld entirely and shown as an inexact gap, so device URI credentials never leave the host. This view shows, for each printers.conf queue, the <ServerBin>/backend/<scheme> program cupsd runs on every print job, its argv[0], whether cupsd refuses it on ownership or permissions, and whether it runs as root (a backend with no world-execute bit) or as the configured User (normally lp), from read-only stat() metadata of the backends under /usr/lib/cups and passwd/group lookups of the accounts cups-files.conf names. cupsd is assumed to run as root, as the packaged service does. A ServerBin outside /usr/lib/cups leaves its backends unobserved, which makes the view incomplete. cupsd rewrites printers.conf and subscriptions.conf when queue state changes, so a changed hash there does not by itself mean an administrator edited a device URI. Filters and notifiers (which never run as root through this path), classes.conf, configuration passed with cupsd -c or -s, whether cupsd runs and the backend programs themselves are not observed or evaluated.',
     'Squid: the /etc/squid directory (squid.conf, conf.d and any other files it holds, such as cachemgr.conf, mime.conf or errorpage.css, as metadata and SHA-256 only; helper credentials, cachemgr passwords and other values are never stored) is hashed as startup files by agents that report it, but which url_rewrite_program, store_id_program, auth_param program and external_acl_type helpers squid starts for proxied requests, with which argv, and whether they run as cache_effective_user or the compiled-in default account, are not yet evaluated in this view. Files included from outside /etc/squid, the RPM-family /etc/sysconfig/squid options file, configuration passed with squid -f or set in the service unit, the compiled-default helpers (unlinkd, pinger, logfile daemon) and SSL helper programs, whether squid runs and the helper programs themselves are not observed or evaluated.',
     'DKMS: the /etc/dkms directory (framework.conf, the framework.conf.d drop-ins, per-module overrides such as <module>.conf or <module>-<version>.conf, and any other files it holds, such as signing helpers or packaging templates, as metadata and SHA-256 only) is hashed as startup files by agents that report it. dkms sources framework.conf, every framework.conf.d/*.conf file and each matching per-module override with bash as root on every add, build, install, status and remove, including when a kernel package or module package triggers it, so any line in them runs as root; but which files a given module sources, which POST_ADD, PRE_BUILD, POST_BUILD, PRE_INSTALL, POST_INSTALL and POST_REMOVE hook programs and MAKE or CLEAN commands it runs, and from which directory, are not yet evaluated in this view. Each module\'s own dkms.conf under /usr/src or /var/lib/dkms, the hook scripts and their executable bits, the dkms tree itself, the kernel postinst.d hooks that start dkms, whether dkms is installed and the programs themselves are not observed or evaluated.',
     'pam_namespace: /etc/security/namespace.conf, the /etc/security/namespace.d drop-in directory and the default init script /etc/security/namespace.init are hashed as startup files, as metadata and SHA-256 only, by agents that report them. The mode shows whether namespace.init is executable. Agents that report them also reduce namespace.conf and each non-hidden namespace.d/*.conf drop-in, from the hashed bytes, to the lines pam_namespace reads (comments and blank lines dropped; a line over 8192 characters is withheld and more than 1024 lines truncate, either making the view incomplete). This view evaluates which polyinstantiated directories they configure, which init script (namespace.init or a per-directory iscript=) runs as root on every session open with which argv, whether the script state from the recorded mode makes the session fail, and whether a configuration error fails every session. The Linux-PAM version that decides the argv form is not verified. Which PAM services load pam_namespace.so and with which arguments, iscript= programs outside /etc/security/namespace.d, the rest of /etc/security, the polyinstantiated instance directories, whether any session uses pam_namespace and the scripts\' behaviour are not observed or evaluated. A custom /etc/security path saved earlier keeps its own scope and leaves these three paths to built-in scope.',
@@ -753,6 +753,78 @@ def samba_view(inventory):
             'origin':'not_assessed','authorizes_response':False,'schema':result['schema']}
 
 
+CUPS_PRINTERS='/etc/cups/printers.conf'
+CUPS_FILES_CONF='/etc/cups/cups-files.conf'
+
+
+def cups_state(entry):
+    """Whether a reduced CUPS file was parsed, refused (NUL or invalid UTF-8), not reported (older agent) or a symlink."""
+    if entry['path'] not in persistence.CUPS_FILES:return None
+    if 'cups' in entry:return 'parsed' if entry['cups']['parsed'] else 'unparsed'
+    return 'not_reported' if entry['kind']=='regular' else 'not_followed'
+
+
+def cups_text(report,path):
+    """Rebuild text app/cups_backends reads identically: each kept row, and a placeholder for each over-long line, at its line number."""
+    numbers=[i['line'] for i in report['lines']]+report['long_lines']
+    lines=['']*(max(numbers) if numbers else 0)
+    for item in report['lines']:lines[item['line']-1]=persistence.cups_line(item)
+    for number in report['long_lines']:lines[number-1]='x'*persistence.CUPS_BUFFERS[persistence.CUPS_FILES[path]]
+    return ''.join(line+'\n' for line in lines)
+
+
+def _cups_accounts(table):
+    return ''.join(f'{name}:x:{number}:\n' for name,number in table.items())
+
+
+def cups_view(inventory):
+    """Evaluate app/cups_backends over the agents' reduced printers.conf and cups-files.conf. Backends are observed
+    only under the packaged ServerBin, and cupsd is taken to run as root (the packaged cupsd -l service); whether
+    it runs is not observed. Never a safety verdict and never authorizes a response."""
+    entries={e['path']:e for e in inventory['entries'] if e['path'] in persistence.CUPS_FILES}
+    complete=inventory['state']=='collected' and '/etc/cups' not in inventory['missing_roots']
+    texts={};gaps=[];meta={};passwd={};groups={};credentials=set();inexact=set()
+    for path in (CUPS_PRINTERS,CUPS_FILES_CONF):
+        entry=entries.get(path);state=cups_state(entry) if entry else None
+        if entry is None:
+            if path==CUPS_FILES_CONF or not complete:gaps.append({'code':'file_absent' if complete else 'file_unobserved','path':path,'blocking':True})
+            continue
+        if state!='parsed':
+            gaps.append({'code':{'unparsed':'file_undecodable','not_reported':'not_reported_by_agent','not_followed':'symlink_not_followed'}[state],
+                         'path':path,'blocking':True})
+            continue
+        report=entry['cups']
+        if report['truncated']:gaps.append({'code':'rows_truncated','path':path,'blocking':True})
+        texts[path]=cups_text(report,path);meta.update(report['observed'])
+        passwd.update(report['accounts']['passwd']);groups.update(report['accounts']['group'])
+        if path==CUPS_PRINTERS:credentials.update(report['credentials_removed']);inexact.update(report['inexact'])
+    gaps+=[{'code':'agent_value_inexact','path':CUPS_PRINTERS,'line':line,'blocking':True} for line in sorted(inexact)[:64]]
+    if CUPS_PRINTERS not in texts:
+        return {'state':'unevaluated','backends':[],'root_backends':[],'server_bin':None,'user':None,'group':None,'complete':False,
+                'gaps':gaps[:100],'notes':[],'origin':'not_assessed','authorizes_response':False,'contract_version':cups_backends.CONTRACT_VERSION}
+    result=cups_backends.evaluate(printers_conf=texts[CUPS_PRINTERS],cups_files_conf=texts.get(CUPS_FILES_CONF),file_meta=meta,
+                                  passwd_text=_cups_accounts(passwd),group_text=_cups_accounts(groups),cupsd_uid=0)
+    gaps+=[{k:(v[:300] if isinstance(v,str) else v) for k,v in g.items()} for g in result['gaps']]
+    # A queue whose DeviceURI the agent withheld (inexact) gets no backend row: the contract would otherwise fall
+    # back to the section's default file:///dev/null URI and show a backend cupsd does not run. The line's
+    # agent_value_inexact gap already makes the view incomplete.
+    starts=sorted(r['line'] for r in result['backends'])
+    withheld={max((s for s in starts if s<line),default=None) for line in inexact}
+    shown=[row for row in result['backends'] if row['line'] not in withheld]
+    backends=[{k:(v[:1024] if isinstance(v,str) else v) for k,v in row.items()}|{'uri_has_credentials':row['device_uri_line'] in credentials}
+              for row in shown[:256]]
+    if len(shown)>256:gaps.append({'code':'queues_not_shown','count':len(shown)-256,'blocking':True})
+    blocking=any(g['blocking'] for g in gaps)
+    return {'state':'evaluated','backends':backends,'root_backends':[r['printer'][:300] for r in backends if r['runs_as_root']],
+            'server_bin':result['server_bin'],'user':result['user'],'group':result['group'],'complete':result['complete'] and not blocking,
+            'gaps':gaps[:100],'notes':[{'code':'cupsd_uid_assumed_root','blocking':False}]+result['notes'][:64],
+            'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
+
+
+def cups_text_search(entry):
+    return ' '.join(i['value'] or '' for i in entry.get('cups',{}).get('lines',()))
+
+
 def samba_text_search(entry):
     return ' '.join(i.get('value') or i.get('name') or '' for i in entry.get('samba',{}).get('lines',()))
 
@@ -1356,6 +1428,9 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         state=samba_state(entry)
         if state:row['samba_state']=state
         if entry['path']==samba_commands.DEFAULT_CONFIG_PATH and state in ('parsed','unparsed'):row['samba']=samba_view(inventory)
+        state=cups_state(entry)
+        if state:row['cups_state']=state
+        if entry['path']==CUPS_PRINTERS and state=='parsed':row['cups']=cups_view(inventory)
         state=pam_namespace_state(entry)
         if state:row['pam_namespace_state']=state
         if state=='parsed':row['pam_namespace_lines']=len(entry['pam_namespace']['lines'])
@@ -1363,7 +1438,7 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         jobs=' '.join(str(j['account'] or '')+' '+j['command'] for j in entry.get('cron',{}).get('jobs',()))
         # Built-in paths added after the baseline was collected were never compared, so they are not "unchanged".
         if changes is not None and within(entry['path'],newly) and not within(entry['path'],earlier):row['change']='not_in_baseline'
-        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+samba_text_search(entry)+' '+collectd_text_search(entry)+' '+pam_namespace_text_search(entry)).casefold():rows.append(row)
+        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+samba_text_search(entry)+' '+collectd_text_search(entry)+' '+cups_text_search(entry)+' '+pam_namespace_text_search(entry)).casefold():rows.append(row)
     rows.sort(key=lambda r:r['path'])
     rows=with_at_jobs(rows,inventory,q,changes)
     # One runit evaluation (#1628), on the first matching runit row: /etc/service itself when it was recorded.
