@@ -824,7 +824,7 @@ def scan_root(path):
     finally:os.close(fd)
 
 
-def scan_entries(fd,path,report,deadline,gap,depth=0,anchors=(),skip=()):
+def scan_entries(fd,path,report,deadline,gap,depth=0,anchors=(),skip=(),record_directory=None):
     # Keep directory handles while descending, with an explicit depth/entry budget.
     # ``anchors`` are saved custom paths that a built-in root now covers (#1645): the walk
     # always descends towards them and restarts the depth budget at each one, so each keeps
@@ -837,6 +837,8 @@ def scan_entries(fd,path,report,deadline,gap,depth=0,anchors=(),skip=()):
         gap(path,'Directory depth limit reached');return
     skipped=False
     try:
+        if record_directory is not None:
+            record_directory(path, fd)
         with os.scandir(fd) as entries:
             for entry in entries:
                 report['entries_examined']+=1
@@ -856,7 +858,8 @@ def scan_entries(fd,path,report,deadline,gap,depth=0,anchors=(),skip=()):
                             opened=os.fstat(child_fd)
                             if (opened.st_dev,opened.st_ino)!=(info.st_dev,info.st_ino):
                                 gap(child,'Directory changed during traversal');continue
-                            yield from scan_entries(child_fd,child,report,deadline,gap,0 if str(child) in anchors else depth+1,anchors,skip)
+                            yield from scan_entries(child_fd,child,report,deadline,gap,0 if str(child) in anchors else depth+1,
+                                                    anchors,skip,record_directory)
                         finally:os.close(child_fd)
                     else:yield fd,path,entry.name
                 except TimeoutError:raise
@@ -1189,6 +1192,8 @@ PROMOTED_PERSISTENCE_ROOTS = ('/etc/request-key.d','/etc/clamav','/etc/clamd.d',
 # on some layouts and, on Debian and Ubuntu, the symlink runit/runsvdir/current (#1628). A
 # symlinked one is recorded as a symlink entry, never followed; a directory is walked as usual.
 SYMLINK_RECORDED_ROOTS = ('/etc/service',)
+RUNIT_DIRECTORY_ROOTS = ('/etc/service', '/etc/runit', '/etc/sv')
+RUNIT_DIRECTORY_LIMIT = 256
 PACKAGE_ID = r'[A-Za-z0-9][A-Za-z0-9+_.:-]{0,199}'
 
 
@@ -2274,14 +2279,15 @@ def parse_lvm_conf(data):
 # rsnapshot configuration (#1530): /etc/rsnapshot.conf is split, from the hashed bytes, into the logical lines
 # rsnapshot 1.4.5 parse_config_file() reads (comments, blank lines, continuation joining, tab-separated fields and
 # the final-"0" stop), exactly as app/rsnapshot_commands does. Nothing is run and no include_conf file is opened.
-# Only the directives that make rsnapshot run programs, plus snapshot_root and backup sources the contract checks,
-# keep their values; every other directive keeps its name and whether it had a value. Command fields get the cron
+# Only the directives that make rsnapshot run programs, plus snapshot_root and backup sources the contract checks and
+# the retain/interval/sync_first lines that decide which level a cron job runs, keep their values; every other directive keeps its name and whether it had a value. Command fields get the cron
 # best-effort redaction and fields are cut to 512 characters; both are flagged as inexact by line number.
 RSNAPSHOT_CONF = '/etc/rsnapshot.conf'
 RSNAPSHOT_COMMANDS = frozenset(('include_conf','cmd_preexec','cmd_postexec','backup_script','backup_exec'))
 RSNAPSHOT_KEPT = RSNAPSHOT_COMMANDS|frozenset(('cmd_rsync','cmd_ssh','cmd_cp','cmd_rm','cmd_logger','cmd_du',
                                               'cmd_rsnapshot_diff','linux_lvm_cmd_lvcreate','linux_lvm_cmd_lvremove',
-                                              'linux_lvm_cmd_mount','linux_lvm_cmd_umount','snapshot_root','backup'))
+                                              'linux_lvm_cmd_mount','linux_lvm_cmd_umount','snapshot_root','backup',
+                                              'retain','interval','sync_first'))
 RSNAPSHOT_STATEMENTS = 1024
 RSNAPSHOT_NAME_LIMIT = 120
 RSNAPSHOT_SPACE = ' \t\n\r\f\v'
@@ -4002,6 +4008,27 @@ def lvm_host_tag_files(report,deadline,gap,capture):
     except OSError:gap(root,'LVM configuration directory inaccessible or symlinked')
 
 
+def inspect_systemctl_release(bounded, deadline):
+    """Read the local systemctl binary's release with a bounded version probe."""
+    remaining = min(2, deadline - time.monotonic())
+    if remaining <= 0:
+        return {'state': 'unavailable'}
+    try:
+        output, _ = bounded(
+            ['systemctl', '--version'], timeout=remaining, limit=4096,
+            env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C', 'SYSTEMD_COLORS': '0'},
+        )
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+        return {'state': 'unavailable'}
+    if len(output) > 4096 or '\x00' in output:
+        return {'state': 'unrecognized'}
+    first = output.partition('\n')[0].rstrip(' \t\r')
+    match = re.fullmatch(r'systemd ([1-9][0-9]{0,3})(?: \([\x21-\x7e][\x20-\x7e]{0,127}\))?', first)
+    if not match:
+        return {'state': 'unrecognized'}
+    return {'state': 'observed', 'release': int(match[1])}
+
+
 def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
     paths=[] if custom_paths is None else custom_paths
     scope=validate_custom_paths(paths)
@@ -4011,6 +4038,17 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         report['skipped']+=1
         if len(report['gaps'])<50:report['gaps'].append(str(path)+': '+reason)
     cron_total=[0]
+    runit_directories = {'entries': [], 'truncated': False}
+    if cron_jobs:
+        report['runit_directories'] = runit_directories
+
+    def record_runit_directory(path, fd):
+        path_text = str(path)
+        if len(path_text) > 4096 or len(runit_directories['entries']) >= RUNIT_DIRECTORY_LIMIT:
+            runit_directories['truncated'] = True
+            return
+        runit_directories['entries'].append({'path': path_text, 'mode': stat.S_IMODE(os.fstat(fd).st_mode)})
+
     def capture(directory_fd,directory,name):
         path=directory/name;fd=None;form=cron_format(path) if cron_jobs else None;at_name=at_job_name(path) if cron_jobs else None;anacron=cron_jobs and str(path)==ANACRONTAB;tcpw=cron_jobs and str(path) in TCP_WRAPPERS_FILES;kdump=cron_jobs and str(path)==KDUMP_CONF;request_key=cron_jobs and request_key_reads(str(path));autofs=cron_jobs and str(path)==AUTOFS_MASTER;clamav=CLAMAV_FILES.get(str(path)) if cron_jobs else None;lvm=cron_jobs and lvm_reads(str(path));rsnapshot=cron_jobs and str(path)==RSNAPSHOT_CONF;content=bytearray() if form or at_name or anacron or tcpw or kdump or request_key or autofs or clamav or lvm or rsnapshot else None
         dovecot=cron_jobs and dovecot_reads(str(path))
@@ -4142,7 +4180,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 except OSError:gap(path,'Persistence root inaccessible');continue
             try:
                 with scan_root(path) as fd:
-                    iterator=scan_entries(fd,path,report,deadline,gap,anchors=anchors)
+                    record_directory = record_runit_directory if cron_jobs and value in RUNIT_DIRECTORY_ROOTS else None
+                    iterator=scan_entries(fd,path,report,deadline,gap,anchors=anchors,record_directory=record_directory)
                     try:
                         for directory_fd,directory,name in iterator:capture(directory_fd,directory,name)
                     finally:iterator.close()
@@ -4188,6 +4227,10 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
     except TimeoutError:gap('Inventory','Persistence inventory budget exhausted')
     report['state']='incomplete' if report['gaps'] else 'collected'
     return report
+
+
+# The controller accepts inspection receipts up to this JSON size (app/incidents.py).
+SECURITY_INSPECTION_REPORT_LIMIT = 2_000_000
 
 
 def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False):
@@ -4241,7 +4284,21 @@ def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False
     if persistence:report['persistence']=persistence_inventory(min(deadline,time.monotonic()+15),custom_paths,cron_jobs is True)
     incomplete=report['gaps'] or any(row['state']=='incomplete' for row in report['packages']) or (persistence and report['persistence']['state']=='incomplete')
     report['state']='incomplete' if incomplete else 'collected'
+    context = report['persistence']
+    if context is not None and cron_jobs is True and '/etc/systemd/system' in context['scope']:
+        context['systemctl_release'] = inspect_systemctl_release(bounded, deadline)
+        report['finished'] = time.time()
+        # Keep the same inspection receipt bound as the controller (app/incidents.py).
+        if len(json.dumps(report)) <= 2_000_000:
+            return report
+        del context['systemctl_release']
     report['finished']=time.time()
+    inventory = report['persistence']
+    if inventory is not None and 'runit_directories' in inventory and len(json.dumps(report)) > SECURITY_INSPECTION_REPORT_LIMIT:
+        # The optional directory report must not displace the existing file receipt.
+        inventory['runit_directories'] = {'entries': [], 'truncated': True}
+        if len(json.dumps(report)) > SECURITY_INSPECTION_REPORT_LIMIT:
+            del inventory['runit_directories']
     return report
 
 

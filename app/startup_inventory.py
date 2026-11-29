@@ -77,7 +77,7 @@ GAPS=[
     'ClamAV: the Debian-family /etc/clamav directory (clamd.conf, freshclam.conf and the onupdateexecute.d and onerrorexecute.d directories), the RPM-family /etc/clamd.d directory and /etc/freshclam.conf are hashed as startup files, and agents that report them parse /etc/clamav/clamd.conf and /etc/clamav/freshclam.conf from the hashed bytes with the ClamAV 1.5.4 option-parser rules. This view shows the VirusEvent command clamd runs through /bin/sh on every detection, waiting under a lock shared by every scan, and the OnUpdateExecute, OnErrorExecute and OnOutdatedExecute commands freshclam runs through system(), with their line and account. A file the parser rejects (unknown option, Example line, bad value or quoting) loads nothing, and its reason and line are shown. Commands use the same best-effort redaction and are bounded to 512 characters; the User, DatabaseOwner and daemon values are kept and every other value, including proxy passwords, is dropped. Accounts assume clamd and freshclam start as root, as the packaged units do. Whether freshclam runs in daemon mode is not observed, so which text OnOutdatedExecute runs and whether an EXIT_<n> command exits instead of running are shown as conditional. The RPM-family files are hashed but not yet parsed. Options given on the command line, alternate files passed with --config-file, the onupdateexecute.d and onerrorexecute.d scripts, whether either daemon runs, and the commands themselves are not evaluated.',
     'Dovecot: the /etc/dovecot directory (dovecot.conf, conf.d and any other files it holds, including passdb/userdb and key files, as metadata and SHA-256 only) is hashed as startup files by agents that report it, and agents that report parsed statements let this view evaluate the non-default service executables the root master process execs from dovecot.conf, as root unless drop_priv_before_exec is set. Only section headers, include patterns and the service and global settings the evaluation reads are stored; every other value is dropped. Included files outside /etc/dovecot (such as /usr/share/dovecot/protocols.d) and symlinked files are not observed, so an evaluation that reaches them stops with a blocking gap. /etc/passwd and /etc/group are not captured, so accounts are shown by name only. Configuration passed with -c, whether dovecot runs, the programs themselves, checkpassword passdb/userdb programs, quota_warning and sieve extprograms are not evaluated.',
     'strongSwan: the Debian-family /etc/swanctl directory (swanctl.conf, conf.d and the x509, private and other credential directories, as metadata and SHA-256 only) and the RPM-family /etc/strongswan directory (swanctl/, strongswan.conf and strongswan.d) are hashed as startup files, and agents that report them parse every *.conf file under /etc/swanctl and /etc/strongswan/swanctl from the hashed bytes with the strongSwan 5.9.13 settings rules. This view evaluates swanctl.conf and its includes and shows the updown command charon runs through /bin/sh for each connection child on CHILD_SA up and down, with its source line, shell syntax and whether swanctl discards the connection. Only section names, include patterns, setting names and updown commands are stored; every other value, including secrets, is dropped, and commands use the same best-effort redaction. Included files that are not *.conf files under those directories, symlinked files and files over 1 MiB, not UTF-8 or with NUL bytes are not observed, so an evaluation that reaches them reports a blocking gap. charon is assumed to run as root, as the packaged service does. Agents that report them also parse the Debian-family /etc/strongswan.conf and /etc/strongswan.d, and the RPM-family /etc/strongswan/strongswan.conf and strongswan.d, keeping only load and load_modular values, and this view shows whether charon loads the updown plugin; a command does not run when the plugin is not loaded, and older agents leave that question not assessed. Whether the other settings of each connection load, legacy ipsec.conf leftupdown and leftfirewall, configuration passed with swanctl --file, connections loaded over vici by other clients, whether charon runs and the commands themselves are not evaluated.',
-    'runit: /etc/service (on Debian and Ubuntu a symlink to runit/runsvdir/current, recorded, not followed), the /etc/runit directory (the 1, 2 and 3 stage scripts, ctrlaltdel and the runsvdir run-level directories of service links) and the /etc/sv service definitions (run, finish, log/run, down and control files) are hashed as startup files, as metadata and SHA-256 only, by agents that report them. Startup Files evaluates which run, finish, log/run and control programs runsv runs for each service in /etc/service, from this recorded metadata only: symlinks are resolved through recorded entries inside these paths, never on the host, and a link leading elsewhere stays unobserved. Directories are known only from files recorded beneath them, so an empty down, log or control directory looks absent. Service directories outside these paths (such as /usr/share/runit/sv or a runsvdir started with another directory), the supervise state under /run/runit, the contents of run scripts (including any chpst privilege drop), whether runsvdir runs (and so whether programs start automatically and as which account), noexec mounts and the programs themselves are not evaluated.',
+    'runit: /etc/service (on Debian and Ubuntu a symlink to runit/runsvdir/current, recorded, not followed), the /etc/runit directory (the 1, 2 and 3 stage scripts, ctrlaltdel and the runsvdir run-level directories of service links) and the /etc/sv service definitions (run, finish, log/run, down and control files) are hashed as startup files, as metadata and SHA-256 only, by agents that report them. Startup Files evaluates which run, finish, log/run and control programs runsv runs for each service in /etc/service, from this recorded metadata only: symlinks are resolved through recorded entries inside these paths, never on the host, and a link leading elsewhere stays unobserved. Newer agents record directory paths and permission bits within these roots. Older reports infer directories from descendant files, so an empty down, log or control directory may appear absent. Service directories outside these paths (such as /usr/share/runit/sv or a runsvdir started with another directory), the supervise state under /run/runit, the contents of run scripts (including any chpst privilege drop), whether runsvdir runs (and so whether programs start automatically and as which account), noexec mounts and the programs themselves are not evaluated.',
     'lighttpd: the /etc/lighttpd directory (lighttpd.conf, conf-available, conf-enabled and any other files it holds, including certificates and keys, as metadata and SHA-256 only) is hashed as startup files, and agents that report them reduce every *.conf file under it, from the hashed bytes, to lighttpd 1.4.74 configuration tokens. This view evaluates /etc/lighttpd/lighttpd.conf and its includes and shows the include_shell commands lighttpd runs through $SHELL -c as root while it parses the configuration, the piped loggers (server.errorlog, server.breakagelog and accesslog.filename starting with |) and the FastCGI/SCGI bin-path backends it starts as server.username, each with its source line and enclosing conditional. Keys, references and integers are kept; strings are kept only for include targets, conditional selector fields and patterns, var.* values, the account, logger and syslog settings, keys the same file references (except credential-named keys such as passwords, secrets, tokens, keys and auth.*, mysql-vhost.*, secdownload.* and ssl.* settings and the names their values are built from, whose values are dropped and make a command built from them a blocking gap), and backend extension and option names with bin-path and max-procs values. Every other string, including socket paths, bin-environment names and values and any bare string outside those positions (also in files lighttpd would reject), is dropped, and kept strings use the same best-effort redaction. include_shell output, /etc/passwd and /etc/group are not captured, so a configuration that uses include_shell or sets server.username reports a blocking gap; symlinks are followed only to a reported file under /etc/lighttpd, and included files outside it (such as /usr/share/lighttpd helper scripts), files over 1 MiB, not UTF-8 or with NUL bytes are not observed. The service is assumed to start as root with SHELL unset in /. Configuration passed with -f, cgi.assign interpreters, mod_magnet scripts, module load success, whether lighttpd runs and the commands themselves are not evaluated.',
     'LVM2: /etc/lvm/lvm.conf and /etc/lvm/lvmlocal.conf are hashed as startup files, and agents that report them parse both from the hashed bytes with the lvm2 2.03.16 libdm-config rules. This view shows the thin/cache check, dump and repair executables, vdoformat and fsadm programs lvm commands run as root, the lvmlockctl kill command with the argv lvmlockctl --kill runs (read back through lvm config, at most 256 characters, absolute path only, the VG name appended, split without a shell, at most 32 arguments), and the dmeventd executable, plugin libraries and thin/vdo commands, with each value\'s source after the lvm.conf, lvmlocal.conf and host-tag merge. Agents keep only those settings, section tags filters and the tags section; every other value is dropped, command settings use best-effort redaction and values are bounded to 512 characters. A file LVM would reject is shown with its reason and line, because every LVM command then fails. Newer agents also list /etc/lvm one level deep and reduce each host-tag file (/etc/lvm/lvm_<tag>.conf) the same way, so the cascade follows every host tag; a tag file an agent did not report, or one behind a symlink, stays a blocking gap. A custom path inside /etc/lvm, or /etc/lvm itself, keeps its own walk instead of the listing. Profiles, the archive, backup, cache and devices directories, configuration passed with --config or LVM_SYSTEM_DIR, copies in the initramfs, whether dmeventd runs, which volumes are thin, cache, VDO or monitored, and the programs themselves are not observed or evaluated. A custom /etc/lvm path saved earlier keeps its own scope and leaves the two files to built-in scope.',
     'ISC dhcpd: /etc/dhcp/dhcpd.conf, /etc/dhcp/dhcpd6.conf and the Debian-family /etc/default/isc-dhcp-server command-line defaults are hashed as startup files, as metadata and SHA-256 only (dhcpd.conf can hold TSIG and OMAPI key secrets, which are never stored), and agents that report them reduce /etc/dhcp/dhcpd.conf, from the hashed bytes, to the dhcpd 4.4.3-P1 conflex tokens. This view shows which execute() programs dhcpd runs on lease commit, release, expiry and transmission, in which scope and under which conditions, as the -user account it drops to, and which global-scope ones it runs as root at every start and dhcpd -t, with replacement by later or inner on statements. Only structural punctuation, keywords and the values of execute() arguments, include targets, scope declarations and if, elsif and switch conditions are stored; every other value, including key secrets, is dropped with its punctuation, and kept strings use the same best-effort redaction. Agents that report /etc/default/isc-dhcp-server reduce it to its variable names and the INTERFACESv4/INTERFACESv6 values (every other value is dropped) and record whether /etc/ltsp/dhcpd.conf exists, and the view builds the packaged isc-dhcp-server.service command line from them: interface words that add -user, -group, -cf, -t or an option dhcpd rejects change the account, the configuration read or whether dhcpd reads it at all, and other exported variables are blocking gaps. Without that report the -user account assumes the packaged unit (-user dhcpd -group dhcpd). Unit drop-ins, whether the accounts exist, whether a class or host matches a client and argument expressions are not evaluated. /etc/ltsp/dhcpd.conf, which the Debian-family unit passes with -cf when it exists, is reduced and evaluated the same way, and when dhcpd reads it the /etc/dhcp/dhcpd.conf view names it as the evaluated file. dhcpd6.conf is hashed but not parsed. Files named by include statements, the rest of /etc/dhcp (dhclient hooks are described separately, leases are not captured), the RPM-family /etc/sysconfig/dhcpd, configuration passed with -cf, whether dhcpd runs and the programs themselves are not observed or evaluated. A custom /etc/dhcp or /etc/default path saved earlier keeps its own scope and leaves these files to built-in scope.',
@@ -417,6 +417,24 @@ def rsnapshot_view(entry):
             'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
 
 
+def _rsnapshot_levels_bounded(levels):
+    out={k:v for k,v in levels.items() if k in ('state','reason','level_count','sync_first','exits','line')}
+    if 'levels' in levels:out['levels']=[{'name':l['name'][:120],'count':l['count'],'line':l['line']} for l in levels['levels'][:64]]
+    if 'errors' in levels:out['errors']=[_rsnapshot_bounded(e) for e in levels['errors'][:32]]
+    return out
+
+
+def rsnapshot_levels(inventory):
+    """The backup levels and sync_first of the agent-reported /etc/rsnapshot.conf (#1530 increment 5), or why they
+    are not known: no parsed file, an older agent that withheld level values, inexact or truncated lines, include_conf."""
+    entry=next((e for e in inventory['entries'] if e['path']==persistence.RSNAPSHOT_CONF),None)
+    state=rsnapshot_state(entry) if entry else 'not_listed'
+    if state!='parsed':return {'state':'not_checked','reason':f'config_{state}'}
+    report=entry['rsnapshot']
+    accepted=not rsnapshot_view(entry)['rejected_by_parser']
+    return rsnapshot_invocations.config_levels(report['statements'],exact=not report['inexact'] and not report['truncated'],accepted=accepted)
+
+
 def rsnapshot_invocations_view(inventory,loading):
     """Which reported cron and anacron jobs run rsnapshot (#1530 increment 4), from app/rsnapshot_invocations.
     Scripts run through run-parts or by a job, and systemd timers, are not read. Never a safety verdict."""
@@ -434,7 +452,7 @@ def rsnapshot_invocations_view(inventory,loading):
                 jobs.append({'mechanism':'anacron','path':entry['path'],'line':job['line'],'account':'root','command':job['command'],
                              'period_days':job['period_days'],'period_name':job['period_name'],'delay_minutes':job['delay_minutes'],
                              'redacted':job.get('redacted'),'command_truncated':job.get('command_truncated')})
-    result=rsnapshot_invocations.assess(jobs)
+    result=rsnapshot_invocations.assess(jobs,rsnapshot_levels(inventory))
     gaps=[_rsnapshot_bounded(g) for g in result['gaps'][:100]]
     if any(e['cron']['truncated'] or e['cron']['unparsed'] for e in inventory['entries'] if 'cron' in e):
         gaps.append({'reason':'cron_jobs_not_all_parsed','blocking':True})
@@ -450,6 +468,7 @@ def rsnapshot_invocations_view(inventory,loading):
     return {'invocations':rows,'backup_runs':result['backup_runs'],'backup_accounts':result['backup_accounts'][:32],
             'uncertain_backup_runs':result['uncertain_backup_runs'],'uncertain_backup_accounts':result['uncertain_backup_accounts'][:32],
             'not_loaded_backup_runs':result['not_loaded_backup_runs'],
+            'unknown_level_runs':result['unknown_level_runs'],'hook_runs':result['hook_runs'],'levels':_rsnapshot_levels_bounded(result['levels']),
             'unknown':result['unknown'],'complete':False,'gaps':gaps,'not_observed':result['not_observed'],
             'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
 
@@ -1517,7 +1536,7 @@ def strongswan_text_search(entry):
 # runit service directories (#1628): the scan directory Debian's runit.service starts runsvdir with, and the roots whose
 # metadata the view may read. Symlinks are resolved only through recorded inventory entries, never on the host.
 RUNIT_SCAN_DIR='/etc/service'
-RUNIT_ROOTS=('/etc/service','/etc/runit','/etc/sv')
+RUNIT_ROOTS=persistence.RUNIT_DIRECTORY_ROOTS
 RUNIT_MAX_HOPS=32
 # Display limits: the view lists at most this many services, programs per service and gaps, and reports what it omits.
 RUNIT_MAX_SERVICES=200
@@ -1530,10 +1549,13 @@ def runit_view(inventory):
 
     Nothing is read from the host. A symlink is followed only through recorded entries inside RUNIT_ROOTS; a
     target outside them, an unrecorded or looping target, and absence in an incomplete collection stay
-    unobserved, so they produce blocking contract gaps. Agents record files and symlinks, not directories: a
-    directory is known only from a recorded path beneath it, and an empty directory cannot be told from a missing
-    path. The runsvdir process, its account and mount flags are not observed. Never a safety verdict."""
+    unobserved, so they produce blocking contract gaps. New reports explicitly record directories and modes.
+    Older reports infer directories from descendants and disclose that empty directories may be missing.
+    The runsvdir process, its account and mount flags are not observed. Never a safety verdict."""
     entries={e['path']:e for e in inventory['entries'] if within(e['path'],RUNIT_ROOTS)}
+    directory_report = inventory.get('runit_directories')
+    directories = {row['path']: row['mode'] for row in directory_report['entries']} if directory_report else {}
+    directories_truncated = bool(directory_report and directory_report['truncated'])
     # Roots this agent walked; a root it reported missing is observed absent. A root outside the reported scope
     # (an older agent) is not observed at all.
     walked=[root for root in RUNIT_ROOTS if root in inventory['scope'] and root not in inventory['missing_roots']]
@@ -1541,7 +1563,7 @@ def runit_view(inventory):
     collected=inventory['state']=='collected'
     ancestors={'/','/etc'}
     children={}
-    for path in entries:
+    for path in entries.keys() | directories.keys():
         parent,name=posixpath.split(path)
         while within(parent,RUNIT_ROOTS):
             children.setdefault(parent,set()).add(name)
@@ -1568,14 +1590,14 @@ def runit_view(inventory):
         if within(real,gone):return ('absent',None)
         entry=entries.get(real)
         if entry is not None:return ('file',entry['mode']) if entry['kind']=='regular' else None
+        if real in directories:return ('directory',directories[real])
         if real in children:return ('directory',None)
-        # A complete collection records every file and symlink under a walked root, so an unrecorded path is absent
-        # (or an empty directory, which the gap below discloses).
-        return ('absent',None) if collected and within(real,walked) else None
+        # After a bounded directory report, a path outside the retained records may still be a directory.
+        return ('absent',None) if collected and not directories_truncated and within(real,walked) else None
     def meta(path):
         found=kind(path)
-        # Directory modes are not recorded; the contract does not read them for run, finish, down or log.
-        return None if found is None else {'type':found[0],'mode':found[1] if found[0]=='file' else 0}
+        # The contract uses directory modes for control entries only.
+        return None if found is None else {'type':found[0],'mode':found[1] or 0}
     def listing(path):
         found=kind(path)
         if found is None:return None
@@ -1584,15 +1606,19 @@ def runit_view(inventory):
     def control_entry(path,name):
         found=kind(path)
         if found is None:return {'name':name}
-        # stat and the owner execute bit decide; a directory's mode is not recorded, so it stays unresolved.
+        # stat and the owner execute bit decide. Inferred directories have no recorded mode.
         return {'name':name,'type':found[0],'mode':found[1]}
     gaps=[{'code':'supervisor_not_observed','blocking':True,'detail':'Whether runsvdir runs, which directory it scans and as which account are not observed. /etc/service is the directory the packaged runit.service scans.'},
-          {'code':'mount_flags_unobserved','blocking':False,'detail':'Whether a noexec mount stops a program is not observed.'},
-          {'code':'empty_directories_not_recorded','blocking':True,'detail':'Agents record files and symlinks, not directories, so an empty down, log or control directory looks absent.'}]
+          {'code':'mount_flags_unobserved','blocking':False,'detail':'Whether a noexec mount stops a program is not observed.'}]
+    if directory_report is None:
+        gaps.append({'code':'empty_directories_not_recorded','blocking':True,'detail':'This agent did not record directories. An empty down, log or control directory may appear absent.'})
+    elif directories_truncated:
+        gaps.append({'code':'runit_directories_truncated','blocking':True,'detail':'The directory metadata limit was reached. A directory without a record may still exist.'})
     if not collected:
         gaps.append({'code':'collection_incomplete','blocking':True,'detail':'The stored collection is incomplete, so a path that was not recorded may still exist.'})
     scan=listing(RUNIT_SCAN_DIR);scan_real=resolve(RUNIT_SCAN_DIR)
     scan_dir=None
+    control_states={}
     if scan is not None:
         scan_dir={'path':RUNIT_SCAN_DIR,'state':scan['state'],'truncated':False,'entries':[]}
         for name in scan['entries']:
@@ -1605,6 +1631,8 @@ def runit_view(inventory):
             elif found is not None:item['type']=found[0]
             if found is not None and found[0]=='directory':
                 log=listing(base+'/log');control=listing(base+'/control')
+                if directory_report is not None and control is not None:
+                    control_states[name] = control['state']
                 item['service']={'state':'listed','files':{k:meta(base+'/'+k) for k in ('run','finish','down','log')},
                                  'log':{'state':'listed','files':{k:meta(base+'/log/'+k) for k in ('run','down')}} if log is not None and log['state']=='listed' else None,
                                  'control':None if control is None else {'state':control['state'],'entries':[control_entry(base+'/control/'+c,c) for c in control['entries']]}}
@@ -1617,6 +1645,7 @@ def runit_view(inventory):
     def program(p):
         return {k:(list(p[k]) if k=='argv' else p[k]) for k in ('role','path','letter','argv','cwd','event','outcome','reason','automatic') if k in p}
     services=[{**{k:s[k] for k in ('name','path','outcome','reason','wanted_down','has_log','log_wanted_down') if k in s},
+               **({'control_state':control_states[s['name']]} if s['name'] in control_states else {}),
                'programs':[program(p) for p in s['programs'][:RUNIT_MAX_PROGRAMS]],
                'programs_omitted':max(0,len(s['programs'])-RUNIT_MAX_PROGRAMS)} for s in result['services'][:RUNIT_MAX_SERVICES]]
     # Every count covers the whole evaluation, so a total never exceeds what the listed rows can explain silently.
@@ -1761,6 +1790,17 @@ def catalog_rows(inventory):
     """Mechanism counts; the at, anacron, TCP wrappers, kdump, request-key and ClamAV rows also report parsed jobs/commands and older-agent files."""
     result=[]
     for key,label,_ in CATALOG:
+        if key == 'systemd_local':
+            release = inventory.get('systemctl_release', {})
+            state = release.get('state')
+            labels = {
+                'unavailable': 'Installed systemctl release unavailable',
+                'unrecognized': 'systemctl version output unrecognized',
+            }
+            detail = f"Installed systemctl release {release['release']}" if state == 'observed' else labels.get(
+                state, 'Installed systemctl release not collected',
+            )
+            label += f' · {detail} · running manager version unobserved'
         if key=='anacron':
             states=[anacron_state(e) for e in inventory['entries']]
             jobs=sum(len(e['anacron']['jobs']) for e in inventory['entries'] if 'anacron' in e)
@@ -1957,7 +1997,13 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
     rows=with_at_jobs(rows,inventory,q,changes)
     # One runit evaluation (#1628), on the first matching runit row: /etc/service itself when it was recorded.
     holder=next((r for r in rows if r['path']==RUNIT_SCAN_DIR),None) or next((r for r in rows if r['mechanism'] in ('runit','runit_stages','runit_sv')),None)
-    if holder is not None:holder['runit']=runit_view(inventory)
+    runit = None
+    if holder is not None:
+        holder['runit'] = runit_view(inventory)
+    elif any(row['path'] == RUNIT_SCAN_DIR for row in inventory.get('runit_directories', {}).get('entries', ())):
+        label = mechanism(RUNIT_SCAN_DIR)[1]
+        if q.casefold() in (RUNIT_SCAN_DIR + ' ' + label).casefold():
+            runit = runit_view(inventory)
     # One pam_namespace evaluation (#1564), on namespace.conf when it is listed, otherwise the first drop-in or init-script row.
     if persistence.PAM_NAMESPACE_CONF in inventory['scope']:
         holder=next((r for r in rows if r['path']==persistence.PAM_NAMESPACE_CONF),None) or next((r for r in rows if r['mechanism'] in _PAM_NAMESPACE_HOLDERS),None)
@@ -1981,4 +2027,5 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
     return {'state':inventory['state'],'items':rows[offset:offset+25],'cron':cron,'more':len(rows)>offset+25,'total':len(rows),'digest':revision,
         'inspection_id':latest['id'],'created':latest['created'],'baseline_state':assessment['state'],'catalog':catalog,'scope':inventory['scope'],
         'missing_roots':inventory['missing_roots'],'newly_in_scope':newly,'skipped':inventory['skipped'],'gaps':GAPS+inventory['gaps'],
+        **({'runit': runit} if runit is not None and offset == 0 else {}),
         'note':'Only files present in this bounded stored receipt. Missing files/mechanisms are not proof of absence or safety; removed files remain in baseline differences.'}
