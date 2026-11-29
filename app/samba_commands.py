@@ -27,6 +27,14 @@ and ``source3/param/loadparm.c`` section/parameter handling, checked against
   included file ended in. A missing include file is skipped; more than 100 nested
   includes rejects the file.
 * An invalid boolean for a tracked boolean parameter rejects the file.
+* ``copy = name`` (#1580 increment 4) copies the current share parameters of a share
+  defined earlier, found by case-insensitive (but whitespace-sensitive) name, into the
+  current share. Parameters the current share already set itself keep their values; every
+  other share parameter, including ones the source only inherited or never set, takes the
+  source's value, and a later ``copy`` overwrites an earlier one the same way. Parameters
+  set after the ``copy`` line apply normally. ``copy`` naming an unknown or later share,
+  ``global``, the implicit ``IPC$``, the share itself, or appearing in ``[global]`` makes
+  Samba reject the whole file.
 * After loading, smbd adds ``IPC$`` (and ``ADMIN$`` with ``enable asu support``) from
   the *final* ``[global]`` defaults, so inherited ``root preexec``/``preexec`` run on
   every client connection; an explicit ``[IPC$]`` keeps its own snapshot and is forced
@@ -122,6 +130,8 @@ _CANONICAL = {_key(n): n for n in (*SHARE_COMMANDS, *CLOSE_FLAGS, *GLOBAL_COMMAN
                                    'enable asu support', *_ACCOUNT_PARAMS)}
 _CANONICAL.update({_key(k): v for k, v in _SYNONYMS.items()})
 _GLOBAL_ONLY = {*GLOBAL_COMMANDS, *NOT_EVALUATED[9:], 'config file', 'config backend', 'enable asu support'}
+# Share (P_LOCAL) parameters this contract tracks, which ``copy =`` copies between shares.
+_LOCAL_TRACKED = (*SHARE_COMMANDS, *CLOSE_FLAGS, *_LOCAL_NOT_EVALUATED, 'available', *_ACCOUNT_PARAMS)
 
 
 def _logical_lines(text: str):
@@ -185,6 +195,9 @@ _REJECT_REASONS = {
     'too_many_shares': 'more than 1024 shares',
     'unterminated_section': 'section header without ]',
     'empty_parameter_name': 'empty parameter name',
+    'copy_source_not_found': 'copy = names no share defined before this line',
+    'copy_self': 'copy = names the share it is in',
+    'copy_in_global': 'copy = in [global] has no share to copy into',
 }
 
 
@@ -279,8 +292,7 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
                 gap('alternate_configuration', f'{path}:{line}: {canonical} = {value} is not evaluated')
             return
         if canonical == 'copy':
-            if section is not None:
-                gap('share_copy', f'{path}:{line}: copy = {value} in [{section["name"]}] is not evaluated')
+            copy(value, path, line)
             return
         if canonical in _BOOLEAN_SHARE or canonical in CLOSE_FLAGS:
             low = value.lower()
@@ -292,8 +304,33 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
                 return
             globals_[canonical] = (value, path, line)
             return
-        target = defaults if section is None else section['params']
-        target[canonical] = (value, path, line)
+        if section is None:
+            defaults[canonical] = (value, path, line)
+            return
+        section['params'][canonical] = (value, path, line)
+        section['explicit'].add(canonical)
+        section['copied'].pop(canonical, None)
+
+    def copy(value: str, path: str, line: int) -> None:
+        # loadparm handle_copy/copy_service: only parameters whose copymap bit is still set
+        # (never set in this share) are replaced, including by an empty source value.
+        section = state['section']
+        if section is None:
+            reject('copy_in_global', path, line)
+        source = shares.get(value.lower())
+        if source is None:
+            reject('copy_source_not_found', path, line)
+        if source is section:
+            reject('copy_self', path, line)
+        for name in _LOCAL_TRACKED:
+            if name in section['explicit']:
+                continue
+            if name in source['params']:
+                section['params'][name] = source['params'][name]
+                section['copied'][name] = source['copied'].get(name, source['name'])
+            else:
+                section['params'].pop(name, None)
+                section['copied'].pop(name, None)
 
     def include(value: str, path: str, line: int, depth: int) -> None:
         if value.strip().lower() == 'registry':
@@ -324,7 +361,7 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
         if existing is None:
             if len(shares) >= 1024:
                 reject('too_many_shares')
-            existing = {'name': raw, 'params': dict(defaults), 'implicit': False}
+            existing = {'name': raw, 'params': dict(defaults), 'implicit': False, 'explicit': set(), 'copied': {}}
             shares[raw.lower()] = existing
         state['section'] = existing
 
@@ -382,7 +419,8 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
         for name in added:
             share = shares.get(name.lower())
             if share is None:
-                shares[name.lower()] = {'name': name, 'params': dict(defaults), 'implicit': True}
+                shares[name.lower()] = {'name': name, 'params': dict(defaults), 'implicit': True, 'explicit': set(),
+                                        'copied': {}}
             else:
                 share['params']['available'] = ('yes', '', 0)
         for name, (value, path, line) in sorted(globals_.items()):
@@ -419,6 +457,7 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
                 commands.append({
                     'parameter': name, 'share': share['name'], 'template': template, 'command': value,
                     'implicit_share': share['implicit'],
+                    'copied_from': share['copied'].get(name),
                     'account': user_account if runs_as_user else account, 'trigger': trigger,
                     'file': path, 'line': line,
                     'forced_user': forced[0] if runs_as_user and forced[0] else None,

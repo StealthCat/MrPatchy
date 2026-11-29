@@ -100,6 +100,8 @@ def _random_text(rng):
             sep = rng.choice(['=', ' = ', '\t=\t', '  =  '])
             name = rng.choice(names)
             value = rng.choice(['yes', 'No', 'TRUE', '0']) if name.lower() in BOOLEANS else rng.choice(values)
+            if name == 'copy' and rng.random() < 0.8:
+                value = rng.choice(['s', 'S', 'homes', 'IPC$', 'x'])  # mostly earlier shares, so copies apply
             lines.append(rng.choice(['', ' ', '\t']) + name + sep + value
                          + rng.choice(['', ' ', '\\']))
     return rng.choice(['\n', '\r\n']).join(lines) + rng.choice(['', '\n'])
