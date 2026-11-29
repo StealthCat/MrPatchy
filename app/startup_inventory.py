@@ -534,7 +534,7 @@ def squid_includes(inventory):
         for item in (entry.get('squid') or {}).get('statements',()):
             text=item['text']
             if text and persistence.squid_statement_kind(text)=='include' and '"' not in text and '\\' not in text:
-                words+=[w for w in text[8:].split() if w not in words]
+                words+=[w for w in squid_helpers.split_words(text[8:]) if w not in words]
     includes={};notes=[]
     def note(word,code,detail,path=None,blocking=True):
         notes.append({'code':code,'pattern':word,**({'file':path} if path else {}),'blocking':blocking,'detail':detail})

@@ -279,3 +279,37 @@ def test_random_multi_file_configurations_match_a_real_glob(tmp_path):
         _same(view, full)
         resolved += bool(view['complete'] and view['included_files'] and view['helpers'])
     assert compared > 300 and resolved > 50, (compared, resolved)
+
+
+# Characters Python's str.split() treats as whitespace but squid's strwordtok (xisspace, ASCII only) keeps in a word.
+_NOT_SQUID_SPACE = ('\x1c', '\x1d', '\x1e', '\x1f', '\x85', '\xa0', ' ', '　')
+
+
+def test_include_words_split_only_on_squid_ascii_whitespace():
+    for sep in _NOT_SQUID_SPACE:
+        word = '/etc/squid/a.conf' + sep + '/etc/squid/b.conf'
+        files = {CONF: 'include ' + word + '\n',
+                 '/etc/squid/a.conf': 'http_port 3128\n',
+                 '/etc/squid/b.conf': 'http_port 3129\n',
+                 # squid reads one word: the file b.conf under the directory "a.conf<sep>".
+                 word: 'url_rewrite_program /usr/local/bin/rewriter\n'}
+        view = _view(files)
+        assert view['included_files'] == [word], repr(sep)
+        assert [h['executable'] for h in view['helpers']] == ['/usr/local/bin/rewriter'], repr(sep)
+        _same(view, _full(files, {word: [{'path': word, 'text': files[word]}]}))
+        # Without the planted file squid finds no match and refuses to start; the two halves are never read.
+        del files[word]
+        view = _view(files)
+        assert _codes(view) == ['include_no_match'] and view['complete'] is False, repr(sep)
+        assert view['included_files'] == [], repr(sep)
+
+
+def test_evaluator_include_words_use_squid_whitespace():
+    assert sh.split_words(' a\tb\x0bc\x0cd\re \n') == ['a', 'b', 'c', 'd', 'e']
+    assert sh.split_words('a\x1cb\xa0c') == ['a\x1cb\xa0c']
+    text = 'url_rewrite_program /bin/x\n'
+    result = sh.evaluate({'config': {'path': CONF, 'text': 'include /etc/squid/a.conf\x1c/etc/squid/b.conf\n'},
+                          'includes': {'/etc/squid/a.conf': [{'path': '/etc/squid/a.conf', 'text': text}],
+                                       '/etc/squid/b.conf': [{'path': '/etc/squid/b.conf', 'text': text}]}})
+    assert [g['code'] for g in result['gaps']] == ['include_not_observed'] and result['complete'] is False
+    assert result['gaps'][0]['pattern'] == '/etc/squid/a.conf\x1c/etc/squid/b.conf' and result['helpers'] == []
