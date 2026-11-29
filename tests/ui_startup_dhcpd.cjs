@@ -66,6 +66,12 @@ module.exports=async(page,capture)=>{
   assert.match(await page.locator('.startup-dhcpd-not-read').innerText(),/a --version or help argument makes dhcpd exit \(--version\)\. No execute\(\) program below runs/);
   assert.equal(await page.locator('.startup-dhcpd-other-config').count(),0);
   await page.getByText('dhcpd command-line defaults: a line is not a plain NAME=value assignment',{exact:false}).waitFor();
+  // A reported defaults file that does not evaluate to an argv says so instead of an empty "built by" sentence.
+  body=respond([row('/etc/dhcp/dhcpd.conf',{dhcpd_state:'parsed',dhcpd:view({command_line:cl({argv:null,complete:false,gaps:[{code:'pathname_expansion',line:null,detail:'',blocking:true}]}),reads_this_file:true})})]);
+  await open();
+  await page.locator('.startup-dhcpd-command').getByText('could not be evaluated',{exact:false}).waitFor();
+  assert.match(await page.locator('.startup-dhcpd-command').innerText(),/dhcpd command line: the one isc-dhcp-server\.service builds from \/etc\/default\/isc-dhcp-server could not be evaluated \(see the coverage gaps\), so the packaged unit's account is assumed\. Unit drop-ins/);
+  assert.doesNotMatch(await page.locator('.startup-dhcpd-command').innerText(),/built by/);
   body=respond([row('/etc/dhcp/dhcpd.conf',{dhcpd_state:'not_reported'})]);await open();
   await page.getByText('dhcpd execute() programs: not reported by this agent version.',{exact:false}).waitFor();
   body=respond([row('/etc/dhcp/dhcpd.conf',{dhcpd_state:'unparsed'})]);await open();
