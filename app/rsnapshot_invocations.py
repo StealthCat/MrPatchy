@@ -18,6 +18,23 @@ Semantics come from ``rsnapshot-program.pl`` in rsnapshot 1.4.5 (``find_config_f
 * Extra words after a command other than ``du``, ``diff`` or ``sync`` make rsnapshot exit 1.
 * Without ``-c`` the configuration is ``/etc/rsnapshot.conf`` (Debian builds with ``sysconfdir=/etc``).
 
+Increment 5 adds which level a backup run names, from the ``retain``/``interval`` and ``sync_first`` lines of
+the default configuration (``parse_config_file``, ``validate_config_file``, ``get_interval_data`` and
+``handle_interval``):
+
+* Levels are kept in file order. A name must match ``^[\\w\\d]+$`` (ASCII, because rsnapshot reads bytes), must not
+  be a reserved word and needs a positive integer count; otherwise the configuration is rejected.
+* With no level rsnapshot exits 1. A first level kept once with a second level configured also exits 1.
+* ``sync`` exits 1 unless ``sync_first 1``. With it, ``sync`` runs ``cmd_preexec``, the backups and
+  ``cmd_postexec``.
+* The first (lowest) level runs ``cmd_preexec``, rotates, backs up and runs ``cmd_postexec``, or only rotates
+  when ``sync_first 1``. Any other configured level only rotates, so no hook or backup command runs.
+* A name that is not configured bails with ``Interval "x" unknown`` before any hook runs. rsnapshot has already
+  logged its start, taken the lock file and created ``snapshot_root`` by then.
+
+The level list is only known from one completely reported configuration without ``include_conf`` (an included
+file can add levels before the ones shown). Otherwise each run's level is ``not_checked`` with a named reason.
+
 Cron runs each command with ``/bin/sh -c`` (or the crontab's ``SHELL``). Only a plain command of
 literal words, optional ``VAR=value`` prefixes and simple redirections is understood. Anything else that
 mentions rsnapshot (pipes, lists, substitutions, wrappers such as ``nice``) is ``unknown`` with a named
@@ -32,8 +49,8 @@ import posixpath
 import re
 from typing import Any
 
-CONTRACT_VERSION = 1
-SOURCE_VERSIONS = ('rsnapshot 1.4.5 (rsnapshot-program.pl parse_cmd_line_opts)', 'Perl Getopt::Std getopts')
+CONTRACT_VERSION = 2
+SOURCE_VERSIONS = ('rsnapshot 1.4.5 (rsnapshot-program.pl parse_cmd_line_opts, get_interval_data, handle_interval)', 'Perl Getopt::Std getopts')
 DEFAULT_CONFIG = '/etc/rsnapshot.conf'
 FLAGS = frozenset('vtxqVD')
 EXITS_EARLY = frozenset(('help', 'version', 'version-only', 'check-config-version'))
@@ -48,8 +65,15 @@ NOT_OBSERVED = (
     'so rsnapshot started from inside them is not listed.',
     'systemd timers and services that start rsnapshot are not evaluated.',
     'Whether the rsnapshot program exists, and which file a bare rsnapshot resolves to on PATH, is not observed.',
-    'Whether a level is a retain or interval name in the configuration is not checked.',
+    'Levels are only checked against /etc/rsnapshot.conf; other validate_config_file exits (no backup point, '
+    'no_create_root without snapshot_root) and lock-file contention are not evaluated.',
 )
+RESERVED_WORDS = frozenset(('archive', 'check-config-version', 'configtest', 'diff', 'delete', 'du',
+                            'get-latest-snapshot', 'help', 'history', 'list', 'print-config', 'restore', 'rollback',
+                            'sync', 'upgrade-config-file', 'version', 'version-only'))
+LEVEL_DIRECTIVES = frozenset(('retain', 'interval'))
+_LEVEL_NAME = re.compile(r'[A-Za-z0-9_]+\Z')
+_COUNT = re.compile(r'[0-9]+\Z')
 NOT_A_VERDICT = 'Scheduling text only. This is not a safety verdict and origin is not assessed.'
 
 _ASSIGNMENT = re.compile(r'[A-Za-z_][A-Za-z0-9_]*=')
@@ -233,12 +257,93 @@ def assess_command(command: str, *, shell: str | None = None) -> dict[str, Any] 
     return result
 
 
-def assess(jobs: Any) -> dict[str, Any]:
+def config_levels(statements: Any, *, exact: bool = True, accepted: bool = True) -> dict[str, Any]:
+    """Read the backup levels and ``sync_first`` from the logical lines of the default configuration.
+
+    ``statements`` are ``{'line', 'directive', 'values'}`` records in file order (``values`` None when an older
+    agent withheld them). ``exact`` is False when any line was redacted, cut or the statement list truncated;
+    ``accepted`` is False when the rest of the configuration is already rejected by rsnapshot's parser.
+    """
+    if not isinstance(statements, list):
+        return {'state': 'not_checked', 'reason': 'config_not_parsed'}
+    if not exact:
+        return {'state': 'not_checked', 'reason': 'config_lines_inexact'}
+    levels: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    sync_first = False
+    for item in statements:
+        if not isinstance(item, dict):
+            return {'state': 'not_checked', 'reason': 'config_not_parsed'}
+        directive, values, line = item.get('directive'), item.get('values'), item.get('line')
+        if directive == 'include_conf':
+            return {'state': 'not_checked', 'reason': 'include_conf_not_collected', 'line': line}
+        if directive not in LEVEL_DIRECTIVES and directive != 'sync_first':
+            continue
+        if values is None:
+            return {'state': 'not_checked', 'reason': 'level_lines_not_reported_by_agent'}
+        # Perl's split drops trailing empty fields, so an empty last field is undefined.
+        fields = list(values)
+        while fields and fields[-1] == '':
+            fields.pop()
+        value = fields[0] if fields else None
+        if directive == 'sync_first':
+            if value in ('0', '1'):
+                sync_first = value == '1'
+            else:
+                errors.append({'line': line, 'reason': 'sync_first_not_0_or_1'})
+            continue
+        count = fields[1] if len(fields) > 1 else None
+        if value is None:
+            errors.append({'line': line, 'reason': 'level_blank'})
+        elif value in RESERVED_WORDS:
+            errors.append({'line': line, 'reason': 'level_reserved_word', 'name': value[:120]})
+        elif not _LEVEL_NAME.match(value):
+            errors.append({'line': line, 'reason': 'level_not_alphanumeric', 'name': value[:120]})
+        elif count is None:
+            errors.append({'line': line, 'reason': 'level_count_blank', 'name': value[:120]})
+        elif not _COUNT.match(count) or int(count) <= 0:
+            errors.append({'line': line, 'reason': 'level_count_not_positive', 'name': value[:120]})
+        else:
+            levels.append({'name': value, 'count': int(count), 'line': line})
+    if errors:
+        return {'state': 'config_rejected', 'reason': 'level_lines_rejected', 'errors': errors[:32]}
+    if not accepted:
+        return {'state': 'config_rejected', 'reason': 'config_rejected_by_parser'}
+    exits = None
+    if not levels:
+        exits = 'no_levels_configured'
+    elif len(levels) > 1 and levels[0]['count'] == 1:
+        exits = 'first_level_kept_once_with_higher_level'
+    return {'state': 'known', 'levels': levels[:64], 'level_count': len(levels), 'sync_first': sync_first,
+            **({'exits': exits} if exits else {})}
+
+
+def check_level(found: dict[str, Any], levels: dict[str, Any]) -> dict[str, Any]:
+    """What one default-configuration backup run does for its level (rsnapshot 1.4.5 handle_interval)."""
+    if levels.get('state') != 'known':
+        return {'level_check': levels.get('state', 'not_checked'), 'level_reason': levels.get('reason')}
+    if levels.get('exits'):
+        return {'state': 'exits', 'reason': levels['exits'], 'level_check': 'exits_before_level'}
+    level, sync_first = found['level'], levels['sync_first']
+    names = [item['name'] for item in levels['levels']]
+    if level == 'sync':
+        if not sync_first:
+            return {'state': 'exits', 'reason': 'sync_first_disabled', 'level_check': 'sync'}
+        return {'level_check': 'sync', 'runs': 'hooks_and_backups'}
+    if level not in names:
+        return {'state': 'exits', 'reason': 'unknown_level', 'level_check': 'unknown_level'}
+    if names.index(level) == 0:
+        return {'level_check': 'lowest_level', 'runs': 'rotation_only' if sync_first else 'hooks_and_backups'}
+    return {'level_check': 'higher_level', 'runs': 'rotation_only', 'level_position': names.index(level) + 1}
+
+
+def assess(jobs: Any, levels: dict[str, Any] | None = None) -> dict[str, Any]:
     """Resolve which reported cron/anacron jobs run rsnapshot.
 
     ``jobs`` lists ``{'mechanism': 'cron'|'anacron', 'path', 'line', 'account', 'command', ...}`` with
     the agent's ``schedule``/``period_days``/``period_name``, ``shell``, ``redacted``,
-    ``command_truncated`` and the controller's ``loading`` state for the file.
+    ``command_truncated`` and the controller's ``loading`` state for the file. ``levels`` is
+    ``config_levels()`` for the default configuration; without it levels are not checked.
     """
     gaps: list[dict[str, Any]] = []
     if not isinstance(jobs, list):
@@ -255,6 +360,8 @@ def assess(jobs: Any) -> dict[str, Any]:
         found = assess_command(job['command'], shell=job.get('shell'))
         if found is None:
             continue
+        if levels is not None and found['state'] == 'backup_run' and found.get('config_state') == 'default_config':
+            found = {**found, **check_level(found, levels)}
         source = {k: job[k] for k in ('mechanism', 'path', 'line') if k in job}
         row: dict[str, Any] = {**found, 'source': source, 'account': job.get('account'),
                                'command_text': job['command'][:512]}
@@ -275,6 +382,8 @@ def assess(jobs: Any) -> dict[str, Any]:
                          'blocking': True})
         elif found.get('config_state') == 'relative_to_job_directory':
             gaps.append({'reason': 'relative_config_path', **source, 'blocking': True})
+        elif found.get('level_check') in ('not_checked', 'config_rejected'):
+            gaps.append({'reason': 'level_not_checked', 'detail': found.get('level_reason'), **source, 'blocking': True})
         if len(invocations) < MAX_RESULTS:
             invocations.append(row)
         elif not any(g['reason'] == 'results_truncated' for g in gaps):
@@ -291,6 +400,9 @@ def assess(jobs: Any) -> dict[str, Any]:
         'uncertain_backup_accounts': sorted({str(i['account']) for i in uncertain if i.get('account') is not None}),
         'not_loaded_backup_runs': sum(i['state'] == 'backup_run' and i['scheduled'] == 'no' for i in invocations),
         'unknown': sum(i['state'] == 'unknown' for i in invocations),
+        'unknown_level_runs': sum(i.get('reason') == 'unknown_level' for i in invocations),
+        'hook_runs': sum(i.get('runs') == 'hooks_and_backups' and i['scheduled'] == 'yes' for i in invocations),
+        **({'levels': levels} if levels is not None else {}),
         'complete': False,
         'gaps': gaps,
         'not_observed': list(NOT_OBSERVED),
