@@ -1275,6 +1275,26 @@ def metadata(row):
 
 # 50 built-in paths plus 16 custom paths exceeded 64 when pam_namespace joined built-in scope (#1564).
 MAX_SCOPE=128
+RUNIT_DIRECTORY_ROOTS = ('/etc/service', '/etc/runit', '/etc/sv')
+RUNIT_DIRECTORY_LIMIT = 256
+
+
+def validate_runit_directories(report, scope, missing, files):
+    if (not isinstance(report, dict) or set(report) != {'entries', 'truncated'}
+            or type(report['truncated']) is not bool or not isinstance(report['entries'], list)
+            or len(report['entries']) > RUNIT_DIRECTORY_LIMIT):
+        raise ValueError('Invalid runit directory report')
+    roots = set(RUNIT_DIRECTORY_ROOTS).intersection(scope).difference(missing)
+    seen = set(files)
+    for row in report['entries']:
+        if not isinstance(row, dict) or set(row) != {'path', 'mode'}:
+            raise ValueError('Invalid runit directory record')
+        path, mode = row['path'], row['mode']
+        if (not path_ok(path) or path in seen or type(mode) is not int or not 0 <= mode <= 0o7777
+                or not any(path == root or path.startswith(root + '/') for root in roots)
+                or any(str(parent) in files for parent in PurePosixPath(path).parents)):
+            raise ValueError('Invalid runit directory record')
+        seen.add(path)
 
 
 def validate(inventory):
@@ -1372,6 +1392,8 @@ def validate(inventory):
         if 'dkms' in row:
             if row['kind']!='regular':raise ValueError('DKMS lines require a regular file')
             validate_dkms(row['dkms'],path)
+    if 'runit_directories' in inventory:
+        validate_runit_directories(inventory['runit_directories'], scope, missing, seen)
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
     if inventory['state']=='collected' and (gaps or inventory['skipped']):raise ValueError('Persistence coverage contradicts collected state')
 

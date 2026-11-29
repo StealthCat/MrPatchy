@@ -38,6 +38,24 @@ module.exports=async(page,capture)=>{
   assert.match(await page.locator('.startup-runit-services').innerText(),/2 more programs not listed \(display limit 64\)/);
   await page.locator('.startup-runit-gaps summary').click();
   assert.match(await page.locator('.startup-runit-gaps').innerText(),/2 more gaps not listed \(display limit 100\)/);
+  body.items=[];body.total=0;body.runit={...view,resolved_directory:'/etc/service',runs:0,
+   services:[{name:'empty-service',path:'/etc/service/empty-service',outcome:'supervised',wanted_down:true,
+    has_log:true,control_state:'listed',programs:[]}]};
+  body.runit.gaps=[{code:'runit_directories_truncated',blocking:true,detail:'Some directories may still exist.'}];
+  await page.reload();await page.locator('#startup-file-items').waitFor();
+  await page.getByRole('heading',{name:'runit service programs (1 entry · 0 runnable)',exact:true}).waitFor();
+  assert.equal(await page.getByText('No matching stored files',{exact:true}).count(),0);
+  await page.locator('.startup-runit-gaps summary').click();
+  assert.match(await page.locator('.startup-runit-gaps').innerText(),/Directory metadata limit/);
+  const observed=await page.locator('.startup-runit-services').innerText();
+  assert.match(observed,/Wanted down/);assert.match(observed,/Log directory observed/);assert.match(observed,/Control directory observed/);
+  for(const width of [320,768,1440]){
+   await page.setViewportSize({width,height:1000});
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   await capture('startup-runit-directories-'+width);
+  }
+  body.items=[row('/etc/service',{runit:capped})];body.total=1;delete body.runit;
+  await page.reload();await page.locator('.startup-runit-services').waitFor();
   for(const width of [320,768,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await capture('startup-runit-'+width);}
  }finally{await page.unroute('**/api/hosts/*/security/startup-inventory?*',handler);await page.setViewportSize({width:1440,height:1000});await page.goto(new URL('/#activity',page.url()).href);}
 };

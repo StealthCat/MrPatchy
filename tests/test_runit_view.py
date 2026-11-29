@@ -151,8 +151,8 @@ def test_page_attaches_the_view_once_and_keeps_text_out_of_html_contexts():
 
 
 # Seeded differential: a real tree collected by the agent and evaluated from its report must give the same services
-# and programs as the contract evaluated over os.stat metadata of the same tree. Empty directories and special files
-# are outside the comparison (they are disclosed as gaps).
+# and programs as the contract evaluated over os.stat metadata of the same tree. Special files remain outside
+# the comparison.
 
 def real_input(etc):
     def meta(path):
@@ -161,7 +161,7 @@ def real_input(etc):
         except FileNotFoundError:
             return {'type': 'absent'}
         kind = 'directory' if stat.S_ISDIR(info.st_mode) else 'file' if stat.S_ISREG(info.st_mode) else 'other'
-        return {'type': kind, 'mode': stat.S_IMODE(info.st_mode) if kind == 'file' else 0}
+        return {'type': kind, 'mode': stat.S_IMODE(info.st_mode)}
 
     def listing(path):
         found = meta(path)
@@ -200,7 +200,6 @@ def build(etc, rng):
         name = f's{index}'
         service = sv / name
         service.mkdir(parents=True)
-        (service / 'marker').write_text('')  # never empty, so the directory is recorded
         for program in ('run', 'finish'):
             choice = rng.random()
             if choice < 0.6:
@@ -211,17 +210,20 @@ def build(etc, rng):
                 (service / program / 'inner').write_text('')
         if rng.random() < 0.3:
             (service / 'down').write_text('')
+        elif rng.random() < 0.4:
+            (service / 'down').mkdir()
         elif rng.random() < 0.1:
             (service / 'down').symlink_to('/etc/sv/missing-target')
         if rng.random() < 0.5:
             (service / 'log').mkdir()
-            (service / 'log' / 'run').write_text('#!/bin/sh\n')
-            (service / 'log' / 'run').chmod(rng.choice((0o755, 0o644)))
+            if rng.random() < 0.7:
+                (service / 'log' / 'run').write_text('#!/bin/sh\n')
+                (service / 'log' / 'run').chmod(rng.choice((0o755, 0o644)))
             if rng.random() < 0.3:
                 (service / 'log' / 'down').write_text('')
         if rng.random() < 0.5:
             (service / 'control').mkdir()
-            for letter in rng.sample(list('udxtkpcah12z') + ['README'], rng.randint(1, 4)):
+            for letter in rng.sample(list('udxtkpcah12z') + ['README'], rng.randint(0, 4)):
                 (service / 'control' / letter).write_text('#!/bin/sh\n')
                 (service / 'control' / letter).chmod(rng.choice((0o755, 0o644, 0o744)))
         target = rng.choice((f'/etc/sv/{name}', f'../../../sv/{name}'))
@@ -235,7 +237,7 @@ def build(etc, rng):
 
 
 def rebase(report, root):
-    for row in report['entries']:
+    for row in report['entries'] + report.get('runit_directories', {}).get('entries', []):
         row['path'] = row['path'][len(root):]
     report['scope'] = [SERVICE, RUNIT, SV]
     report['missing_roots'] = [p[len(root):] for p in report['missing_roots']]
@@ -252,6 +254,7 @@ def test_seeded_differential_against_real_metadata(tmp_path, monkeypatch, seed):
     # tree through a chroot-like rewrite: every absolute target is repointed inside the test root first.
     roots = tuple(str(etc / p) for p in ('service', 'runit', 'sv'))
     monkeypatch.setattr(agent, 'PERSISTENCE_ROOTS', roots)
+    monkeypatch.setattr(agent, 'RUNIT_DIRECTORY_ROOTS', roots)
     monkeypatch.setattr(agent, 'SYMLINK_RECORDED_ROOTS', (roots[0],))
     monkeypatch.setattr(agent, 'PERSISTENCE_FILES', ())
     report = agent.persistence_inventory(time.monotonic() + 10, cron_jobs=True)
@@ -272,7 +275,7 @@ def test_seeded_differential_against_real_metadata(tmp_path, monkeypatch, seed):
                           sorted((p['path'], p['outcome']) for p in s['programs'])) for s in view['services']}
     assert actual == expected
     # Only the disclosed view-level gaps and per-program mount-flag notes remain; nothing else blocks.
-    assert {g['code'] for g in view['gaps']} <= {'supervisor_not_observed', 'mount_flags_unobserved', 'empty_directories_not_recorded'}
+    assert {g['code'] for g in view['gaps']} <= {'supervisor_not_observed', 'mount_flags_unobserved'}
 
 
 def test_startup_route_attaches_one_view_to_the_service_row(admin):
@@ -291,3 +294,83 @@ def test_startup_route_attaches_one_view_to_the_service_row(admin):
     # A search that hides /etc/service moves the single view to the first runit row that matches.
     data = admin.get('/api/hosts/one/security/startup-inventory', params={'q': 'getty'}).json()
     assert [r['path'] for r in data['items'] if 'runit' in r] == [RUNIT + '/runsvdir/default/getty-5']
+
+
+def directory_report(report, paths, *, truncated=False):
+    report['runit_directories'] = {
+        'entries': [{'path': path, 'mode': 0o755} for path in paths],
+        'truncated': truncated,
+    }
+    return report
+
+
+def test_observed_empty_directories_affect_service_state():
+    report = directory_report(
+        inventory([entry(SERVICE + '/web/run'), entry(SERVICE + '/db/run')]),
+        (SERVICE, SERVICE + '/web', SERVICE + '/web/down', SERVICE + '/web/log',
+         SERVICE + '/web/control', SERVICE + '/db', SERVICE + '/idle'),
+    )
+    persistence.validate(report)
+    view = startup_inventory.runit_view(report)
+    services = by_name(view)
+    assert set(services) == {'web', 'db', 'idle'}
+    assert services['web']['wanted_down'] is True
+    assert services['web']['has_log'] is True
+    assert not any(g.get('path') == SERVICE + '/web/control' for g in view['gaps'])
+    assert services['web']['control_state'] == 'listed'
+    assert services['db']['control_state'] == 'absent'
+    assert services['db']['wanted_down'] is False
+    assert services['db']['has_log'] is False
+    assert services['idle']['outcome'] == 'supervised'
+    assert 'empty_directories_not_recorded' not in codes(view)
+    assert view['authorizes_response'] is False
+
+
+def test_reported_directory_cap_does_not_prove_absence():
+    report = directory_report(
+        inventory([entry(SERVICE + '/web/run')]),
+        (SERVICE, SERVICE + '/web', SERVICE + '/web/log'),
+        truncated=True,
+    )
+    persistence.validate(report)
+    view = startup_inventory.runit_view(report)
+    assert by_name(view)['web']['wanted_down'] is None
+    assert by_name(view)['web']['has_log'] is True
+    assert codes(view)['runit_directories_truncated'] is True
+
+
+@pytest.mark.parametrize('records', [
+    [{'path': '/etc/cron.d', 'mode': 0o755}],
+    [{'path': SERVICE + '/web/run', 'mode': 0o755}],
+    [{'path': SERVICE, 'mode': 0o755}, {'path': SERVICE, 'mode': 0o700}],
+    [{'path': SERVICE, 'mode': -1}],
+    [{'path': SERVICE + '/web/run/nested', 'mode': 0o755}],
+    [{'path': SERVICE + f'/d{i}', 'mode': 0o755} for i in range(257)],
+    [{'path': SERVICE, 'mode': 0o755, 'target': '/etc/elsewhere'}],
+])
+def test_runit_directory_records_are_bounded_and_validated(records):
+    report = inventory([entry(SERVICE + '/web/run')], scope=(SERVICE, '/etc/cron.d'))
+    report['runit_directories'] = {'entries': records, 'truncated': False}
+    with pytest.raises(ValueError, match='runit directory'):
+        persistence.validate(report)
+
+
+def test_startup_page_shows_runit_when_the_scan_directory_has_no_file_rows(monkeypatch):
+    from types import SimpleNamespace
+
+    report = directory_report(inventory([], scope=(SERVICE,)), (SERVICE, SERVICE + '/idle'))
+    state = {
+        'latest': {'id': 'one', 'created': 1, 'inventory': report},
+        'baseline': None,
+        'comparison': {'state': 'not_compared'},
+        'state': 'not_compared',
+    }
+    monkeypatch.setattr(persistence, 'status', lambda *_: state)
+    session = SimpleNamespace(get=lambda *_: None)
+
+    result = startup_inventory.page(session, 'host')
+    assert result['items'] == []
+    assert by_name(result['runit'])['idle']['outcome'] == 'supervised'
+    assert 'runit' in startup_inventory.page(session, 'host', q='/etc/service')
+    assert 'runit' not in startup_inventory.page(session, 'host', q='unrelated')
+    assert 'runit' not in startup_inventory.page(session, 'host', offset=25)

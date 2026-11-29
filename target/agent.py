@@ -824,7 +824,7 @@ def scan_root(path):
     finally:os.close(fd)
 
 
-def scan_entries(fd,path,report,deadline,gap,depth=0,anchors=(),skip=()):
+def scan_entries(fd,path,report,deadline,gap,depth=0,anchors=(),skip=(),record_directory=None):
     # Keep directory handles while descending, with an explicit depth/entry budget.
     # ``anchors`` are saved custom paths that a built-in root now covers (#1645): the walk
     # always descends towards them and restarts the depth budget at each one, so each keeps
@@ -837,6 +837,8 @@ def scan_entries(fd,path,report,deadline,gap,depth=0,anchors=(),skip=()):
         gap(path,'Directory depth limit reached');return
     skipped=False
     try:
+        if record_directory is not None:
+            record_directory(path, fd)
         with os.scandir(fd) as entries:
             for entry in entries:
                 report['entries_examined']+=1
@@ -856,7 +858,8 @@ def scan_entries(fd,path,report,deadline,gap,depth=0,anchors=(),skip=()):
                             opened=os.fstat(child_fd)
                             if (opened.st_dev,opened.st_ino)!=(info.st_dev,info.st_ino):
                                 gap(child,'Directory changed during traversal');continue
-                            yield from scan_entries(child_fd,child,report,deadline,gap,0 if str(child) in anchors else depth+1,anchors,skip)
+                            yield from scan_entries(child_fd,child,report,deadline,gap,0 if str(child) in anchors else depth+1,
+                                                    anchors,skip,record_directory)
                         finally:os.close(child_fd)
                     else:yield fd,path,entry.name
                 except TimeoutError:raise
@@ -1180,6 +1183,8 @@ PROMOTED_PERSISTENCE_ROOTS = ('/etc/request-key.d','/etc/clamav','/etc/clamd.d',
 # on some layouts and, on Debian and Ubuntu, the symlink runit/runsvdir/current (#1628). A
 # symlinked one is recorded as a symlink entry, never followed; a directory is walked as usual.
 SYMLINK_RECORDED_ROOTS = ('/etc/service',)
+RUNIT_DIRECTORY_ROOTS = ('/etc/service', '/etc/runit', '/etc/sv')
+RUNIT_DIRECTORY_LIMIT = 256
 PACKAGE_ID = r'[A-Za-z0-9][A-Za-z0-9+_.:-]{0,199}'
 
 
@@ -3955,6 +3960,17 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         report['skipped']+=1
         if len(report['gaps'])<50:report['gaps'].append(str(path)+': '+reason)
     cron_total=[0]
+    runit_directories = {'entries': [], 'truncated': False}
+    if cron_jobs:
+        report['runit_directories'] = runit_directories
+
+    def record_runit_directory(path, fd):
+        path_text = str(path)
+        if len(path_text) > 4096 or len(runit_directories['entries']) >= RUNIT_DIRECTORY_LIMIT:
+            runit_directories['truncated'] = True
+            return
+        runit_directories['entries'].append({'path': path_text, 'mode': stat.S_IMODE(os.fstat(fd).st_mode)})
+
     def capture(directory_fd,directory,name):
         path=directory/name;fd=None;form=cron_format(path) if cron_jobs else None;at_name=at_job_name(path) if cron_jobs else None;anacron=cron_jobs and str(path)==ANACRONTAB;tcpw=cron_jobs and str(path) in TCP_WRAPPERS_FILES;kdump=cron_jobs and str(path)==KDUMP_CONF;request_key=cron_jobs and request_key_reads(str(path));autofs=cron_jobs and str(path)==AUTOFS_MASTER;clamav=CLAMAV_FILES.get(str(path)) if cron_jobs else None;lvm=cron_jobs and str(path) in LVM_FILES;rsnapshot=cron_jobs and str(path)==RSNAPSHOT_CONF;content=bytearray() if form or at_name or anacron or tcpw or kdump or request_key or autofs or clamav or lvm or rsnapshot else None
         dovecot=cron_jobs and dovecot_reads(str(path))
@@ -4086,7 +4102,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 except OSError:gap(path,'Persistence root inaccessible');continue
             try:
                 with scan_root(path) as fd:
-                    iterator=scan_entries(fd,path,report,deadline,gap,anchors=anchors)
+                    record_directory = record_runit_directory if cron_jobs and value in RUNIT_DIRECTORY_ROOTS else None
+                    iterator=scan_entries(fd,path,report,deadline,gap,anchors=anchors,record_directory=record_directory)
                     try:
                         for directory_fd,directory,name in iterator:capture(directory_fd,directory,name)
                     finally:iterator.close()
