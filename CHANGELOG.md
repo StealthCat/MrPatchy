@@ -1,3 +1,9 @@
+## 1.159.2 — 2026-11-29
+
+1. [PR #1828](https://github.com/StealthCat/MrPatchy/pull/1828): Startup Files now distinguishes an observed empty runit service, down, log or control directory from an absent path, so an empty service or its wanted-down state is no longer missed. Agents report directory paths and permission bits, but no contents, from the existing bounded traversal of `/etc/service`, `/etc/runit` and `/etc/sv`. The report is capped at 256 records and disclosed when incomplete, and optional rows are dropped rather than exceeding the inspection receipt size limit. The controller validates duplicate, out-of-scope and conflicting paths. Compatibility: the report is optional, so older receipts keep the empty-directory coverage gap, and file-baseline comparisons are unchanged. No schema, authentication, scheduling or response-authorization change. Part of #1628, which stays open.
+
+Integrated through [PR #1831](https://github.com/StealthCat/MrPatchy/pull/1831). This source update does not publish a Docker image.
+
 ## 1.159.1 — 2026-11-29
 
 1. [PR #1825](https://github.com/StealthCat/MrPatchy/pull/1825): The original native Linux SQLite 3.45.1 and MySQL 8.4.13 cross-server daily-cap benchmark captures, with their AI budget lock acquisition and hold timings, are retained under `docs/benchmarks/` after the workflow downloads expire. That is all 28 files: twelve reports, a published series and provenance per database. Archive tests replay the six one-slot/four-slot pairs per database with the existing series comparator. They validate source, engine version, workload, budget settlement and twelve observations in each of the four timing stages. Acquisition timings include database connection setup and lock wait, and the captures do not establish production performance. Compatibility: fixtures and tests only; no runtime, deployment, schema or settings change. Fixes #1824.
