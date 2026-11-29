@@ -1,5 +1,5 @@
 """Read-only review of bounded stored startup metadata and parsed cron jobs, never job/default attestation."""
-from . import autofs_program_maps, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_execute, dovecot_services, git_system_config, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, runit_services, samba_commands, squid_helpers, strongswan_updown
+from . import autofs_program_maps, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_execute, dovecot_services, git_system_config, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_updown
 from .db import Host
 from .incidents import digest
 import fnmatch
@@ -62,7 +62,7 @@ GAPS=[
     '/var/spool/anacron timestamps, user login/autostart/SSH hooks, udev and module-load mechanisms are not comprehensively inventoried.',
     'Exception for anacron: /etc/anacrontab is hashed and its jobs are parsed into period, delay, job identifier and command from the hashed bytes by agents that report them, with the START_HOURS_RANGE and RANDOM_DELAY settings. Other environment values are counted, never stored; commands use the same best-effort redaction and are bounded to 64 jobs; lines anacron would reject are counted as unparsed. Scripts that run-parts commands execute, anacron timestamps and whether anacron runs (cron, systemd timer or boot) are not evaluated.',
     'TCP wrappers: /etc/hosts.allow and /etc/hosts.deny are hashed as startup files, and agents that report them parse their spawn, twist and aclexec commands from the hashed bytes with the libwrap 7.6.q (Debian patch set) rules: backslash continuations, the 2048-byte line limit, first-match order and option errors. Each command runs through /bin/sh -c as the daemon process user, often root, because the patched user and group options change no identity. A command after an entry that matches every daemon and client is shown as shadowed; weaker patterns are never treated as shadowing. Commands use the same best-effort redaction, are bounded to 64 per file and other option values are not stored. Whether any running daemon is linked against libwrap, which daemon and client names match a request, and what the commands do are not evaluated.',
-    'rsnapshot: /etc/rsnapshot.conf is hashed as a startup file, and agents that report it split it, from the hashed bytes, into the logical lines rsnapshot 1.4.5 reads (comments, continuation lines, tab-separated fields and the final-0 stop). This view shows the cmd_preexec and cmd_postexec hooks, backup_script and backup_exec commands and backtick include_conf commands rsnapshot runs, with argv or /bin/sh -c, when each runs, what a failure does and the configured program paths (cmd_rsync, cmd_ssh, cmd_cp, cmd_rm, cmd_logger, cmd_du, cmd_rsnapshot_diff and linux_lvm_cmd_*), and says when rsnapshot rejects the configuration so no backup command runs. Only those directives, snapshot_root and backup sources keep their values; every other directive keeps only its name. Commands use the same best-effort redaction as cron commands and values are bounded to 512 characters; either makes the view incomplete. Files named by include_conf are not collected, so each include is a blocking gap, and backtick include output is not modelled. Program existence, alternate configurations passed with -c and which cron entry or timer invokes rsnapshot (and as which account) are not evaluated.',
+    'rsnapshot: /etc/rsnapshot.conf is hashed as a startup file, and agents that report it split it, from the hashed bytes, into the logical lines rsnapshot 1.4.5 reads (comments, continuation lines, tab-separated fields and the final-0 stop). This view shows the cmd_preexec and cmd_postexec hooks, backup_script and backup_exec commands and backtick include_conf commands rsnapshot runs, with argv or /bin/sh -c, when each runs, what a failure does and the configured program paths (cmd_rsync, cmd_ssh, cmd_cp, cmd_rm, cmd_logger, cmd_du, cmd_rsnapshot_diff and linux_lvm_cmd_*), and says when rsnapshot rejects the configuration so no backup command runs. Only those directives, snapshot_root and backup sources keep their values; every other directive keeps only its name. Commands use the same best-effort redaction as cron commands and values are bounded to 512 characters; either makes the view incomplete. Files named by include_conf are not collected, so each include is a blocking gap, and backtick include output is not modelled. Reported cron and anacron jobs that run rsnapshot are listed with their account, schedule, command (backup level, -t, du, configtest and similar) and configuration file; commands that mention rsnapshot in a form that is not a plain command are shown as not understood. Program existence, alternate configurations passed with -c, scripts run through run-parts or by a job and systemd timers are not evaluated.',
     'autofs: /etc/auto.master is hashed as a startup file, and agents that report it also send its text (up to 64 KiB). This view lists its entries (mount point and map) with the autofs 5.1.9 master-map rules, but the agent never looks up the map paths they name, because a lookup at or below an automount point can mount a map or run a program map. Which maps are program maps that automount runs as root on each key lookup is therefore not resolved, and every entry stays unknown. Also not evaluated: the map files and their + includes and sub-maps, the /etc/auto.master.d directory, master-map + includes, the /etc/auto_master fallback, an alternate master map set in autofs.conf or on the command line, autofs.conf amd sections, nsswitch automount sources, remote (LDAP, NIS, SSS) maps and whether automount runs. The result is never complete.',
     'System git configuration: /etc/gitconfig is hashed as a startup file, and agents that report it parse it, from the hashed bytes, with git 2.43 config.c rules. This view shows the shell aliases, pagers, editors, ssh/proxy/askpass commands, fsmonitor hooks, hook paths, credential helpers, gpg programs and diff, filter, merge, difftool, mergetool and browser drivers it can make every git invocation run, and says when git refuses the file so every git command fails. Only those entries, include paths and protocol.allow keep their values; every other entry is only counted. Values use the same best-effort redaction as cron commands, URL userinfo is withheld and values are bounded to 512 characters; either makes the view incomplete. Files it includes are not collected, so each include is a blocking gap. Per-user, XDG and repository configuration, GIT_CONFIG_* and GIT_PAGER-style environment overrides, gitattributes driver activation, whether an includeIf condition matches, inner-whitespace handling of other git versions and which accounts or jobs run git are not evaluated.',
     'kdump: /etc/kdump.conf is hashed as a startup file, and agents that report it parse its kdump_pre, kdump_post and kdump_emergency programs and core_collector argv from the hashed bytes with the kdump-utils 7bf4714 rules, in capture order. Each runs as root in the crash-capture environment after a kernel crash. Options kdumpctl rejects (unknown, deprecated, empty, repeated, a second dump target or a second --mount) are listed with their line, and such a configuration loads no capture kernel, so nothing runs. Programs use the same best-effort redaction, other option values are never stored, and text over 64 KiB, with 2048 or more lines, not UTF-8 or with NUL bytes is shown as unparsed. The /etc/kdump/pre.d, post.d and emergency.d directories are not yet listed, so their programs are missing from the sequence. The hook programs themselves, other kdumpctl checks, whether the loaded crash-capture initramfs matches the current files and the Debian kdump-tools configuration are not evaluated.',
@@ -387,6 +387,41 @@ def rsnapshot_view(entry):
             'ssh_backup_points':result.get('ssh_backup_points'),'lvm_backup_points':result.get('lvm_backup_points'),
             'files':[{'path':f['path'],'state':f['state']} for f in result['files'][:64]],'run_as':result['run_as'],
             'complete':result['complete'] and not gaps,'gaps':gaps[:100],'not_modelled':result['not_modelled'],
+            'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
+
+
+def rsnapshot_invocations_view(inventory,loading):
+    """Which reported cron and anacron jobs run rsnapshot (#1530 increment 4), from app/rsnapshot_invocations.
+    Scripts run through run-parts or by a job, and systemd timers, are not read. Never a safety verdict."""
+    jobs=[]
+    for entry in inventory['entries']:
+        load=loading.get(entry['path'])
+        for job in entry.get('cron',{}).get('jobs',()):
+            jobs.append({'mechanism':'cron','path':entry['path'],'line':job['line'],'account':job['account'],'command':job['command'],
+                         'schedule':job['schedule'],'shell':job.get('shell'),'redacted':job.get('redacted') or job.get('shell_truncated'),
+                         'command_truncated':job.get('command_truncated'),'loading':load['state'] if load else None})
+        report=entry.get('anacron')
+        if report and report.get('parsed'):
+            for job in report['jobs']:
+                # anacron runs every job as root through /bin/sh; SHELL lines are not reported by agents.
+                jobs.append({'mechanism':'anacron','path':entry['path'],'line':job['line'],'account':'root','command':job['command'],
+                             'period_days':job['period_days'],'period_name':job['period_name'],'delay_minutes':job['delay_minutes'],
+                             'redacted':job.get('redacted'),'command_truncated':job.get('command_truncated')})
+    result=rsnapshot_invocations.assess(jobs)
+    gaps=[_rsnapshot_bounded(g) for g in result['gaps'][:100]]
+    if any(e['cron']['truncated'] or e['cron']['unparsed'] for e in inventory['entries'] if 'cron' in e):
+        gaps.append({'reason':'cron_jobs_not_all_parsed','blocking':True})
+    if any(jobs_state(e)=='not_reported' for e in inventory['entries']):
+        gaps.append({'reason':'cron_jobs_not_reported','blocking':True})
+    if inventory['state']!='collected':gaps.append({'reason':'inventory_incomplete','blocking':True})
+    rows=[]
+    for item in result['invocations']:
+        row=_rsnapshot_bounded({k:v for k,v in item.items() if k not in ('source','flags','arguments')})
+        row['source']=_rsnapshot_bounded(item['source']);row['flags']=[f[:16] for f in item.get('flags',())[:16]]
+        row['arguments']=[a[:300] for a in item.get('arguments',())[:16]]
+        rows.append(row)
+    return {'invocations':rows,'backup_runs':result['backup_runs'],'backup_accounts':result['backup_accounts'][:32],
+            'unknown':result['unknown'],'complete':False,'gaps':gaps,'not_observed':result['not_observed'],
             'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
 
 
@@ -1634,6 +1669,7 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         state=rsnapshot_state(entry)
         if state:row['rsnapshot_state']=state
         if state=='parsed':row['rsnapshot']=rsnapshot_view(entry)
+        if entry['path']==persistence.RSNAPSHOT_CONF:row['rsnapshot_invocations']=rsnapshot_invocations_view(inventory,loading)
         state=git_system_state(entry)
         if state:row['git_system_state']=state
         if state=='parsed':row['git_system']=git_system_view(entry)
