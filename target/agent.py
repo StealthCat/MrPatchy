@@ -2922,7 +2922,10 @@ SAMBA_COMMANDS = frozenset((
     'queueresume command','dfree command','magic script','dns update command','nsupdate command',
     'samba kcc command','spn update command','gpo update command','mit kdc command'))
 SAMBA_KEPT = frozenset(SAMBA_COMMANDS|{'root preexec close','preexec close','available','include','copy','config file',
-                                       'config backend','enable asu support','force user','admin users'})
+                                       'config backend','enable asu support','force user','admin users',
+                                       'printing','printable','print ok'})
+# Format 2 (#1580 increment 6) also keeps the printing, printable and print ok lines.
+SAMBA_FORMAT = 2
 
 
 def _samba_key(name):
@@ -2970,7 +2973,7 @@ def _samba_trim(value):
 
 def parse_smb_conf(data):
     """Reduce one /etc/samba file to the logical lines app/samba_commands evaluates. Nothing is executed."""
-    result={'parsed':False,'error':None,'lines':[],'dropped':0,'truncated':False}
+    result={'parsed':False,'error':None,'lines':[],'dropped':0,'truncated':False,'format':SAMBA_FORMAT}
     if b'\x00' in data:result['error']='nul_byte';return result
     try:text=data.decode('utf-8')
     except UnicodeDecodeError:result['error']='invalid_utf8';return result
