@@ -87,10 +87,16 @@ def test_claim_loads_candidate_evidence_only_after_the_queue_gate(admin, error_s
         s.commit()
 
     evidence_queries=[]
-    def capture(_connection,_cursor,statement,*_args):
-        projection=statement.lower().split('from',1)[0]
-        if projection.lstrip().startswith('select') and 'behaviors.evidence' in projection:
+    settings_reads = []
+
+    def capture(_connection, _cursor, statement, parameters, *_args):
+        projection = statement.lower().split('from', 1)[0].lstrip()
+        if projection.startswith('select') and 'behaviors.evidence' in projection:
             evidence_queries.append(statement)
+        if projection.startswith('select settings.') and 'settings.value' in projection:
+            keys = set(parameters.values() if isinstance(parameters, dict) else parameters)
+            if keys.intersection({'config', 'openai_key'}):
+                settings_reads.append(keys)
 
     event.listen(engine,'before_cursor_execute',capture)
     try:
@@ -101,6 +107,8 @@ def test_claim_loads_candidate_evidence_only_after_the_queue_gate(admin, error_s
     with lease:
         assert lease.subject==expected and lease.work.evidence==expected_evidence
         assert len(evidence_queries)==1
+        # The credential still reloads after the transaction restarts at the queue gate.
+        assert settings_reads == [{'config', 'openai_key'}, {'openai_key'}]
 
 
 def test_atomic_hourly_admission_and_no_duplicate_subject(admin,monkeypatch):

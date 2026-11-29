@@ -16,7 +16,7 @@ from types import SimpleNamespace
 from time import perf_counter
 from sqlalchemy import String, Double, select, func, and_, or_, union_all, literal, bindparam, update
 from sqlalchemy.orm import Mapped, mapped_column
-from .db import Base, Session, Behavior, Host, Setting, config
+from .db import Base, Session, Behavior, Host, Setting, config_from_setting
 from .coordination import Lock
 from . import ai, ai_runs, ai_retry, ai_assessments, ai_policy, host_lifecycle
 
@@ -315,7 +315,10 @@ def acquire(owner=None):
     try:
         with Session() as s:
             now=time.time();reconcile(s,now);s.commit()
-            cfg=config(s);secret=s.get(Setting,'openai_key')
+            rows = s.scalars(select(Setting).where(Setting.key.in_(('config', 'openai_key'))))
+            settings = {row.key: row for row in rows}
+            cfg = config_from_setting(settings.get('config'))
+            secret = settings.get('openai_key')
             if not cfg['ai_enabled'] or not cfg['ai_model'] or not secret or not owner_valid(s,owner,True):return None
             if cfg['ai_control_mode']=='legacy' and _legacy_allowance_reached(s,cfg['ai_hourly_limit'],now):
                 return None
