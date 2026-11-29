@@ -1110,6 +1110,7 @@ PERSISTENCE_ROOTS = ('/etc/systemd/system','/etc/cron.d','/etc/cron.daily',
                      '/var/spool/cron','/etc/init.d','/etc/profile.d','/etc/request-key.d',
                      '/etc/clamav','/etc/clamd.d','/etc/dovecot','/etc/swanctl','/etc/strongswan',
                      '/etc/sv','/etc/runit','/etc/service','/etc/lighttpd','/etc/postgresql',
+                     '/var/lib/postgresql',
                      '/etc/syslog-ng',
                      '/etc/collectd','/etc/collectd.d',
                      '/etc/samba',
@@ -1190,7 +1191,11 @@ def promoted_custom_path(value):
 
 def validate_custom_paths(paths):
     if not isinstance(paths,list) or len(paths)>16:raise ValueError('Select up to 16 custom file or directory paths')
-    selected=list(PERSISTENCE_ROOTS)+list(PERSISTENCE_FILES)
+    # The PostgreSQL data root (#1597) is built-in only while no custom path overlaps it: a saved custom
+    # /var/lib/postgresql, a path inside it or an ancestor such as /var/lib is walked as before (its
+    # postgresql.auto.conf files are parsed there), so stored policies stay valid and nothing is listed twice.
+    root=POSTGRESQL_DATA_ROOT
+    selected=[p for p in PERSISTENCE_ROOTS if p!=root]+list(PERSISTENCE_FILES)
     for value in paths:
         if promoted_custom_path(value):
             if paths.count(value)>1:raise ValueError('Custom paths must not overlap each other or built-in startup scope')
@@ -1199,6 +1204,8 @@ def validate_custom_paths(paths):
         if scan_excluded(Path(value)):raise ValueError('Custom path is in an excluded filesystem or quarantine directory')
         if any(value==root or value.startswith(root+'/') or (root.startswith(value+'/') and root not in NESTED_PERSISTENCE_FILES and root not in NESTED_PERSISTENCE_ROOTS) for root in selected):raise ValueError('Custom paths must not overlap each other or built-in startup scope')
         selected.append(value)
+    if root in PERSISTENCE_ROOTS and not any(v==root or v.startswith(root+'/') or root.startswith(v+'/') for v in paths if not promoted_custom_path(v)):
+        selected.insert(PERSISTENCE_ROOTS.index(root),root)
     return selected
 
 
@@ -2654,8 +2661,25 @@ _PG_LETTER = frozenset(_PG_ALPHA|{ord('_')}|set(range(0x80,0x100)));_PG_LETTER_D
 _PG_USTRING = frozenset(_PG_LETTER_DIGIT|set(b'-._:/'))
 
 
+# postgresql.auto.conf (#1597 increment 4): ALTER SYSTEM writes it in the data directory and the server
+# reads it last, so a database superuser can set archive_command or preload libraries without shell
+# access. Only the Debian-family cluster layout /var/lib/postgresql/<version>/<cluster> is collected:
+# each version and cluster directory is opened without following links and only postgresql.auto.conf
+# is read from it, never the rest of the data directory. Dot-named entries (the postgres account's
+# home files) and names outside POSTGRESQL_DATA_NAME are not clusters and are ignored; a symlinked
+# version or cluster directory is disclosed as a gap and not followed.
+POSTGRESQL_DATA_ROOT = '/var/lib/postgresql'
+POSTGRESQL_AUTO_CONF = 'postgresql.auto.conf'
+POSTGRESQL_DATA_NAME = r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}'
+POSTGRESQL_DATA_LIMIT = 32
+
+
+def postgresql_auto_conf(path):
+    return re.fullmatch(re.escape(POSTGRESQL_DATA_ROOT)+'/'+POSTGRESQL_DATA_NAME+'/'+POSTGRESQL_DATA_NAME+'/'+re.escape(POSTGRESQL_AUTO_CONF),path) is not None
+
+
 def postgresql_reads(path):
-    return path.startswith(POSTGRESQL_DIR+'/')
+    return path.startswith(POSTGRESQL_DIR+'/') or postgresql_auto_conf(path)
 
 
 def _pg_run(buf,i,allowed):
@@ -3799,6 +3823,53 @@ def parse_lighttpd(data):
     return result
 
 
+def postgresql_clusters(report,deadline,gap,capture):
+    """Capture /var/lib/postgresql/<version>/<cluster>/postgresql.auto.conf only (#1597). Read-only;
+    every directory is opened with O_NOFOLLOW and verified against its lstat identity."""
+    root=Path(POSTGRESQL_DATA_ROOT)
+    def directories(fd,path):
+        found=[]
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                report['entries_examined']+=1
+                if report['entries_examined']>SCAN_MAX_ENTRIES or time.monotonic()>deadline:raise TimeoutError('Traversal budget exhausted')
+                if entry.name.startswith('.') or not re.fullmatch(POSTGRESQL_DATA_NAME,entry.name):continue
+                info=entry.stat(follow_symlinks=False)
+                if stat.S_ISLNK(info.st_mode):gap(path/entry.name,'Symlinked PostgreSQL directory not followed');continue
+                if not stat.S_ISDIR(info.st_mode):continue
+                if len(found)>=POSTGRESQL_DATA_LIMIT:gap(path,'PostgreSQL directory limit reached');break
+                found.append((entry.name,info))
+        return sorted(found)
+    def opened(fd,name,info):
+        child=os.open(name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+        now=os.fstat(child)
+        if (now.st_dev,now.st_ino)!=(info.st_dev,info.st_ino):os.close(child);raise ValueError('Directory changed')
+        return child
+    try:
+        with scan_root(root) as fd:
+            for version,vinfo in directories(fd,root):
+                try:
+                    vfd=opened(fd,version,vinfo)
+                    try:
+                        for cluster,cinfo in directories(vfd,root/version):
+                            path=root/version/cluster
+                            try:
+                                cfd=opened(vfd,cluster,cinfo)
+                                try:
+                                    try:os.stat(POSTGRESQL_AUTO_CONF,dir_fd=cfd,follow_symlinks=False)
+                                    except FileNotFoundError:continue
+                                    capture(cfd,path,POSTGRESQL_AUTO_CONF)
+                                finally:os.close(cfd)
+                            except TimeoutError:raise
+                            except (OSError,ValueError):gap(path,'PostgreSQL cluster directory inaccessible or changed')
+                    finally:os.close(vfd)
+                except TimeoutError:raise
+                except (OSError,ValueError):gap(root/version,'PostgreSQL version directory inaccessible or changed')
+    except FileNotFoundError:report['missing_roots'].append(POSTGRESQL_DATA_ROOT)
+    except TimeoutError:raise
+    except OSError:gap(root,'PostgreSQL data root inaccessible or symlinked')
+
+
 def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
     paths=[] if custom_paths is None else custom_paths
     scope=validate_custom_paths(paths)
@@ -3920,6 +3991,10 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
     try:
         for value in PERSISTENCE_ROOTS:
             path=Path(value)
+            if value==POSTGRESQL_DATA_ROOT:
+                # Only cluster postgresql.auto.conf files, never a walk of the data directories (#1597).
+                if value in scope:postgresql_clusters(report,deadline,gap,capture)
+                continue
             # Saved custom paths this root now covers keep their own traversal depth.
             anchors=tuple(p for p in paths if promoted_custom_path(p) and p.startswith(value+'/'))
             if value in SYMLINK_RECORDED_ROOTS:

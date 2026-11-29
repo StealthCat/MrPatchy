@@ -31,7 +31,7 @@ module.exports=async(page,capture)=>{
   await page.getByText('Evaluated from 2 files starting at',{exact:false}).waitFor();
   await page.getByText('This list is incomplete (1 blocking gap) and is not a safety verdict.',{exact:false}).waitFor();
   await page.locator('.startup-postgresql-gaps summary').click();
-  assert.match(await page.locator('.startup-postgresql-gaps').innerText(),/Blocking: postgresql\.auto\.conf \(ALTER SYSTEM\) not collected \/var\/lib\/postgresql\/16\/main\/postgresql\.auto\.conf/);
+  assert.match(await page.locator('.startup-postgresql-gaps').innerText(),/Blocking: postgresql\.auto\.conf \(ALTER SYSTEM\) not observed \/var\/lib\/postgresql\/16\/main\/postgresql\.auto\.conf/);
   await page.getByText('PostgreSQL statements: 3 kept.',{exact:false}).waitFor();
   await page.getByText('PostgreSQL statements: not reported by this agent version.',{exact:false}).waitFor();
   await page.getByText('PostgreSQL statements: the file was not UTF-8 or contained NUL bytes',{exact:false}).waitFor();
