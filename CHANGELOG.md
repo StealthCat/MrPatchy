@@ -1,3 +1,9 @@
+## 1.159.1 — 2026-11-29
+
+1. [PR #1825](https://github.com/StealthCat/MrPatchy/pull/1825): The original native Linux SQLite 3.45.1 and MySQL 8.4.13 cross-server daily-cap benchmark captures, with their AI budget lock acquisition and hold timings, are retained under `docs/benchmarks/` after the workflow downloads expire. That is all 28 files: twelve reports, a published series and provenance per database. Archive tests replay the six one-slot/four-slot pairs per database with the existing series comparator. They validate source, engine version, workload, budget settlement and twelve observations in each of the four timing stages. Acquisition timings include database connection setup and lock wait, and the captures do not establish production performance. Compatibility: fixtures and tests only; no runtime, deployment, schema or settings change. Fixes #1824.
+
+Integrated through [PR #1829](https://github.com/StealthCat/MrPatchy/pull/1829). This source update does not publish a Docker image.
+
 ## 1.159.0 — 2026-11-29
 
 1. [PR #1818](https://github.com/StealthCat/MrPatchy/pull/1818): Agents now collect LVM host-tag files `/etc/lvm/lvm_<tag>.conf`, and the Startup Files LVM evaluation follows the whole `lvm.conf` → `lvmlocal.conf` → host-tag cascade. A named tag no longer ends in a blocking `file_unknown` gap when the host has no such file. Agents list `/etc/lvm` one level deep with an `O_NOFOLLOW` open and capture only valid tag file names. They never walk the archive, backup, cache, devices or profile directories, and capture at most 64 tag files. Each file is reduced with the existing `parse_lvm_conf`, and symlinks are recorded but not followed. Compatibility: `/etc/lvm` is additive built-in scope, so earlier baselines list it as newly covered, and saved custom `/etc/lvm` paths keep their own walk. Increment 4 of #1599, which stays open.
