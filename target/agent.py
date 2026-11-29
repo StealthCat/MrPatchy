@@ -3685,6 +3685,61 @@ def parse_dhcpd(data):
     return result
 
 
+# ISC dhcpd command line (#1593 increment 5): /etc/default/isc-dhcp-server is reduced, from the exact
+# hashed bytes, with the plain NAME=value rules of app/dhcpd_command_line.parse_defaults. Only the variable
+# names and the INTERFACESv4/INTERFACESv6 values (the words the packaged unit appends to dhcpd's argv) are
+# kept; every other value is dropped. Whether /etc/ltsp/dhcpd.conf and dhcpd6.conf pass the unit's [ -f ]
+# test is recorded by stat. Nothing is run or sourced.
+DHCPD_DEFAULTS = '/etc/default/isc-dhcp-server'
+DHCPD_LTSP = {'4':'/etc/ltsp/dhcpd.conf','6':'/etc/ltsp/dhcpd6.conf'}
+DHCPD_DEFAULTS_TEXT_LIMIT = 65536
+DHCPD_DEFAULTS_NAMES = 64
+DHCPD_DEFAULTS_NAME_LIMIT = 128
+DHCPD_INTERFACE_LIMIT = 4096
+DHCPD_INTERFACE_VARIABLES = ('INTERFACESv4','INTERFACESv6')
+_DHCPD_ASSIGN = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)=(.*)')
+
+
+def _dhcpd_defaults_value(raw):
+    value=raw.strip()
+    if '\\' in value or '$' in value:return None
+    if len(value)>=2 and value[0]==value[-1] and value[0] in '"\'':
+        inner=value[1:-1]
+        return None if '"' in inner or "'" in inner else inner
+    return None if '"' in value or "'" in value else value
+
+
+def dhcpd_ltsp_state(path):
+    """The unit's [ -f path ] test as a state: regular, absent, not_regular or unknown."""
+    try:info=os.stat(path)
+    except (FileNotFoundError,NotADirectoryError):return 'absent'
+    except OSError:return 'unknown'
+    return 'regular' if stat.S_ISREG(info.st_mode) else 'not_regular'
+
+
+def parse_dhcpd_defaults(data):
+    """Reduce /etc/default/isc-dhcp-server to variable names and the interface values. Nothing is sourced."""
+    result={'parsed':False,'names':[],'interfaces':{v:None for v in DHCPD_INTERFACE_VARIABLES},
+            'ltsp':{k:dhcpd_ltsp_state(v) for k,v in DHCPD_LTSP.items()}}
+    if len(data)>DHCPD_DEFAULTS_TEXT_LIMIT or b'\x00' in data:return result
+    try:text=data.decode('utf-8')
+    except UnicodeDecodeError:return result
+    values={}
+    for line in text.split('\n'):
+        stripped=line.strip()
+        if not stripped or stripped[0] in '#;':continue
+        if stripped.endswith('\\'):return result
+        match=_DHCPD_ASSIGN.fullmatch(stripped)
+        if match is None:return result
+        value=_dhcpd_defaults_value(match.group(2))
+        if value is None:return result
+        values[match.group(1)]=value
+    if len(values)>DHCPD_DEFAULTS_NAMES or any(len(n)>DHCPD_DEFAULTS_NAME_LIMIT for n in values):return result
+    if any(len(values.get(v,'').encode('utf-8','surrogatepass'))>DHCPD_INTERFACE_LIMIT for v in DHCPD_INTERFACE_VARIABLES):return result
+    result.update(parsed=True,names=sorted(values),interfaces={v:values.get(v) for v in DHCPD_INTERFACE_VARIABLES})
+    return result
+
+
 # lighttpd (#1603): every regular *.conf file under /etc/lighttpd is reduced, from the exact hashed bytes,
 # to the token stream app/lighttpd_commands reads (lighttpd 1.4.74 configuration lexing). Nothing is run.
 # Keys, references, operators, conditionals and integers are kept. Strings are kept only where the contract
@@ -3959,6 +4014,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         if collectd and content is None:content=bytearray()
         dhcpd=cron_jobs and str(path)==DHCPD_CONF
         if dhcpd and content is None:content=bytearray()
+        dhcpd_defaults=cron_jobs and str(path)==DHCPD_DEFAULTS
+        if dhcpd_defaults and content is None:content=bytearray()
         samba=cron_jobs and samba_reads(str(path))
         if samba and content is None:content=bytearray()
         cups=CUPS_FILES.get(str(path)) if cron_jobs else None
@@ -4040,6 +4097,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 row['collectd']=parse_collectd(bytes(content))
             if dhcpd and row['kind']=='regular':
                 row['dhcpd']=parse_dhcpd(bytes(content))
+            if dhcpd_defaults and row['kind']=='regular':
+                row['dhcpd_defaults']=parse_dhcpd_defaults(bytes(content))
             if samba and row['kind']=='regular':
                 row['samba']=parse_smb_conf(bytes(content))
             if cups and row['kind']=='regular':
