@@ -47,6 +47,7 @@ reported complete.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 CONTRACT_VERSION = 1
@@ -64,6 +65,15 @@ MAX_INT_DIGITS = 32  # more significant digits than any long in base 8, 10 or 16
 OUT_OF_RANGE = 'out_of_range'
 W_SPACE = ' \t\n\r'
 C_SPACE = ' \t\n\v\f\r'  # xisspace
+
+
+def split_words(text: str) -> list[str]:
+    """Split like strwordtok without quotes or escapes: only xisspace (ASCII) separates words.
+
+    str.split() also splits on \\x1c-\\x1f, \\x85, \\xa0 and other Unicode spaces, which squid keeps inside a word."""
+    return [w for w in re.split('[' + re.escape(C_SPACE) + ']+', text) if w]
+
+
 AUTH_SCHEMES = ('basic', 'digest', 'negotiate', 'ntlm')
 MACROS = ('${service_name}', '${process_name}', '${process_number}')
 REDIRECT = ('url_rewrite_program', 'redirect_program')
@@ -381,7 +391,7 @@ class _Parser:
                                                     'modelled.')
             return
         matches: list[Any] = []
-        for pattern in rest.split():
+        for pattern in split_words(rest):
             found = self.includes.get(pattern)
             if found is None:
                 _gap(self.gaps, 'include_not_observed', {**loc, 'pattern': pattern})

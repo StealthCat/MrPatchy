@@ -229,8 +229,11 @@ def test_validator_rejects_reports_agents_never_produce(mutate):
 
 
 def test_validator_rejects_other_paths_and_errors_with_statements():
-    with pytest.raises(ValueError):
-        persistence.validate_squid(_report(BASE), '/etc/squid/conf.d/debian.conf')
+    # Every /etc/squid file is an include candidate (#1519 increment 4); paths outside it are not.
+    persistence.validate_squid(_report(BASE), '/etc/squid/conf.d/debian.conf')
+    for path in ('/etc/squidx/squid.conf', '/etc/squid/', '/etc/squid', '/etc/cron.d/squid'):
+        with pytest.raises(ValueError):
+            persistence.validate_squid(_report(BASE), path)
     with pytest.raises(ValueError):
         persistence.validate_squid({'parsed': False, 'error': 'other', 'statements': [], 'long_lines': [], 'inexact': [],
                                     'truncated': False}, CONF)
@@ -248,7 +251,7 @@ def test_whole_inventory_validation_accepts_the_report_and_metadata_drops_it():
         persistence.validate({**inventory, 'entries': [{**entry, 'kind': 'symlink', 'target': '/x'}]})
 
 
-def test_agent_walk_attaches_lines_to_squid_conf_only(tmp_path, monkeypatch):
+def test_agent_walk_attaches_lines_to_every_squid_file(tmp_path, monkeypatch):
     squid = tmp_path / 'squid'
     (squid / 'conf.d').mkdir(parents=True)
     (squid / 'squid.conf').write_text(PACKAGED + HELPERS)
@@ -256,12 +259,15 @@ def test_agent_walk_attaches_lines_to_squid_conf_only(tmp_path, monkeypatch):
     (squid / 'passwd').write_text('alice:$apr1$hash\n')
     roots = (str(squid),)
     for name, value in (('PERSISTENCE_ROOTS', roots), ('PERSISTENCE_FILES', ()), ('NESTED_PERSISTENCE_FILES', ()),
-                        ('NESTED_PERSISTENCE_ROOTS', roots), ('SQUID_CONF', str(squid / 'squid.conf'))):
+                        ('NESTED_PERSISTENCE_ROOTS', roots), ('SQUID_CONF', str(squid / 'squid.conf')),
+                        ('SQUID_DIR', str(squid))):
         monkeypatch.setattr(agent, name, value)
     result = agent.persistence_inventory(time.monotonic() + 5, cron_jobs=True)
     rows = {r['path']: r for r in result['entries']}
     assert rows[str(squid / 'squid.conf')]['squid'] == agent.parse_squid_conf((PACKAGED + HELPERS).encode())
-    assert 'squid' not in rows[str(squid / 'conf.d' / 'debian.conf')] and 'squid' not in rows[str(squid / 'passwd')]
+    assert rows[str(squid / 'conf.d' / 'debian.conf')]['squid'] == agent.parse_squid_conf(b'url_rewrite_program /bin/elsewhere\n')
+    # The password file is reduced too, but none of its lines is a statement the contract reads.
+    assert rows[str(squid / 'passwd')]['squid']['statements'] == []
     assert '$apr1$hash' not in repr(result) and 'hunter2' not in repr(result)
     # Without cron job parsing the agent reports metadata only.
     plain = agent.persistence_inventory(time.monotonic() + 5)
@@ -281,7 +287,8 @@ def test_startup_page_attaches_the_evaluation_and_catalog_counts(admin):
     data = admin.get('/api/hosts/one/security/startup-inventory').json()
     rows = {r['path']: r for r in data['items']}
     assert rows[CONF]['squid_state'] == 'parsed' and rows[CONF]['squid']['helper_count'] == 4
-    assert [g['code'] for g in rows[CONF]['squid']['gaps']] == ['include_not_observed']
+    # debian.conf comes from an older agent that did not report its lines, so the include stays unobserved.
+    assert sorted(g['code'] for g in rows[CONF]['squid']['gaps']) == ['include_not_observed', 'include_not_reported']
     assert 'squid' not in rows['/etc/squid/conf.d/debian.conf'] and 'squid_state' not in rows['/etc/squid/conf.d/debian.conf']
     labels = {c['id']: c['label'] for c in data['catalog']}
     assert labels['squid'].endswith('· 4 parsed helper programs')
