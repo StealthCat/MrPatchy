@@ -1313,11 +1313,17 @@ def _dkms_modules(inventory,entries,paths,observed,unparsed,listed,gaps):
     literal PACKAGE_NAME and PACKAGE_VERSION name its directory. Registration in the dkms tree and hook executable
     bits are not observed, so no hook is reported as running or skipped."""
     root,src=persistence.DKMS_DIR,persistence.DKMS_SOURCE_ROOT
-    if src not in inventory['scope']:
+    # A saved custom path that equals, contains or is inside /usr/src replaces the built-in listing (the agent
+    # walks it instead), so module files it captured are evaluated, but only within that custom coverage.
+    custom=[p for p in inventory['scope'] if p!=src and (p.startswith(src+'/') or src.startswith(p+'/'))]
+    if src not in inventory['scope'] and not custom:
         gaps.append({'code':'module_dkms_conf_not_collected','detail':'this agent version does not capture module dkms.conf files, so which overrides a module sources and which hooks run are not resolved','blocking':True})
         return []
+    if src not in inventory['scope']:
+        gaps.append({'code':'module_scope_custom','paths':custom[:16],'blocking':True,
+                     'detail':'a saved custom path inside /usr/src replaces the built-in listing, so only module dkms.conf files within it are observed'})
     missing=set(inventory['missing_roots'])
-    if src not in missing and inventory['state']!='collected' and (inventory['skipped']>len(inventory['gaps'])
+    if src in inventory['scope'] and src not in missing and inventory['state']!='collected' and (inventory['skipped']>len(inventory['gaps'])
             or any(g.startswith(('Inventory:',src+':',src+'/')) for g in inventory['gaps'])):
         gaps.append({'code':'source_listing_incomplete','path':src,'blocking':True})
     names=None
@@ -1462,7 +1468,7 @@ def dkms_view(inventory):
                          'sign_file':_dkms_bounded(result['framework']['sign_file'])},
             'overrides':_dkms_bounded(overrides[:128]),'override_count':len(overrides),'not_sourced':not_sourced[:64],
             'modules':_dkms_bounded(modules[:64]),'module_count':len(modules),
-            'modules_collected':persistence.DKMS_SOURCE_ROOT in inventory['scope'],
+            'modules_collected':persistence.DKMS_SOURCE_ROOT in inventory['scope'] or bool(modules) or any(g['code']=='module_scope_custom' for g in gaps),
             'runs_as':dkms_hooks.RUNS_AS,'complete':not any(g['blocking'] for g in gaps),'gaps':gaps[:100],
             'unobserved':result['unobserved'],'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
 

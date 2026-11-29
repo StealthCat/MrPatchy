@@ -243,3 +243,19 @@ def test_saved_custom_usr_src_is_walked_once_and_the_inventory_validates(tmp_pat
     result['scope'] = [real(p) for p in result['scope']]
     result['missing_roots'] = [real(p) for p in result['missing_roots']]
     persistence.validate(result)
+
+
+def test_custom_scope_inside_usr_src_keeps_captured_modules_with_a_coverage_gap():
+    # Review of eaf9a23: a saved custom /usr/src/module-1 captured and reduced the file, but the view
+    # dropped it and reported an older-agent gap.
+    conf = SRC + '/module-1/dkms.conf'
+    view = si.dkms_view(inventory([row(FRAMEWORK, ''), row(conf, 'PACKAGE_NAME=module\nPACKAGE_VERSION=1\nPOST_ADD=a.sh\n')],
+                                  scope=['/etc/crontab', ROOT, SRC + '/module-1']))
+    assert view['modules_collected'] and [m['path'] for m in view['modules']] == [conf]
+    assert view['modules'][0]['identity'] == 'resolved'
+    gap = next(g for g in view['gaps'] if g['code'] == 'module_scope_custom')
+    assert gap['blocking'] and gap['paths'] == [SRC + '/module-1']
+    assert 'module_dkms_conf_not_collected' not in codes(view) and not view['complete']
+    ancestor = si.dkms_view(inventory([row(FRAMEWORK, ''), row(conf, 'PACKAGE_NAME=module\nPACKAGE_VERSION=1\n')],
+                                      scope=['/etc/crontab', ROOT, '/usr']))
+    assert [m['path'] for m in ancestor['modules']] == [conf] and 'module_scope_custom' in codes(ancestor)
