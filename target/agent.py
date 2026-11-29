@@ -1226,6 +1226,9 @@ def validate_custom_paths(paths):
     # The LVM host-tag listing (#1599) joins scope the same way, right after the two cascade files.
     if lvm_tag_listing(paths):
         selected.insert(selected.index(LVM_FILES[-1])+1,LVM_TAG_ROOT)
+    # The /usr/src listing for module dkms.conf files (#1524 increment 4) joins right after /etc/dkms.
+    if dkms_source_listing(paths) and DKMS_DIR in selected:
+        selected.insert(selected.index(DKMS_DIR)+1,DKMS_SOURCE_ROOT)
     return selected
 
 
@@ -2945,8 +2948,29 @@ DKMS_TEXT_LIMIT = 4096
 DKMS_SIGNING_SECRET = re.compile(r'(?i)(?<![a-z0-9])pin(?:code)?(?![a-z])')
 
 
+# Module dkms.conf files (#1524 increment 4): dkms add -m <module> -v <version> uses /usr/src/<module>-<version>
+# as the source tree, and dkms sources its dkms.conf with bash as root on every add, build, install, status and
+# remove. Only that one file per top-level /usr/src directory is captured: /usr/src is listed once (names and
+# lstat kinds, read-only), each non-symlinked directory is opened with O_NOFOLLOW and checked against its lstat
+# identity, and nothing else in the source trees is read. The listing is built-in only while no saved custom
+# path equals, contains or is inside /usr/src, so stored policies keep their own traversal.
+DKMS_SOURCE_ROOT = '/usr/src'
+DKMS_MODULE_CONF = 'dkms.conf'
+DKMS_SOURCE_NAME = r'[A-Za-z0-9][A-Za-z0-9_.+:~-]{0,199}'
+DKMS_SOURCE_LIMIT = 64
+
+
+def dkms_module_conf(path):
+    return re.fullmatch(re.escape(DKMS_SOURCE_ROOT)+'/'+DKMS_SOURCE_NAME+'/'+re.escape(DKMS_MODULE_CONF),path) is not None
+
+
+def dkms_source_listing(paths):
+    root=DKMS_SOURCE_ROOT
+    return not any(v==root or v.startswith(root+'/') or root.startswith(v+'/') for v in paths if not promoted_custom_path(v))
+
+
 def dkms_reads(path):
-    if path==DKMS_FRAMEWORK:return True
+    if path==DKMS_FRAMEWORK or dkms_module_conf(path):return True
     for root in (DKMS_FRAMEWORK_D,DKMS_DIR):
         name=path[len(root)+1:]
         if path.startswith(root+'/') and name and '/' not in name:
@@ -4007,6 +4031,44 @@ def lvm_host_tag_files(report,deadline,gap,capture):
     except OSError:gap(root,'LVM configuration directory inaccessible or symlinked')
 
 
+def dkms_module_confs(report,deadline,gap,capture):
+    """Capture /usr/src/<module>-<version>/dkms.conf only (#1524): one listing of /usr/src, never a walk of
+    the source trees. Read-only; each directory is opened with O_NOFOLLOW and verified against its lstat identity,
+    and capture() records a symlinked dkms.conf without following it."""
+    root=Path(DKMS_SOURCE_ROOT)
+    try:
+        with scan_root(root) as fd:
+            found=[]
+            with os.scandir(fd) as entries:
+                for entry in entries:
+                    report['entries_examined']+=1
+                    if report['entries_examined']>SCAN_MAX_ENTRIES or time.monotonic()>deadline:raise TimeoutError('Traversal budget exhausted')
+                    if entry.name.startswith('.') or not re.fullmatch(DKMS_SOURCE_NAME,entry.name):continue
+                    info=entry.stat(follow_symlinks=False)
+                    if stat.S_ISLNK(info.st_mode):gap(root/entry.name,'Symlinked DKMS source directory not followed');continue
+                    if stat.S_ISDIR(info.st_mode):found.append((entry.name,info))
+            found.sort(key=lambda item:item[0].encode('utf-8','surrogateescape'))
+            captured=0
+            for name,info in found:
+                path=root/name
+                try:
+                    child=os.open(name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+                    try:
+                        now=os.fstat(child)
+                        if (now.st_dev,now.st_ino)!=(info.st_dev,info.st_ino):raise ValueError('Directory changed')
+                        try:os.stat(DKMS_MODULE_CONF,dir_fd=child,follow_symlinks=False)
+                        except FileNotFoundError:continue
+                        if captured>=DKMS_SOURCE_LIMIT:gap(root,'DKMS module configuration limit reached');break
+                        captured+=1
+                        capture(child,path,DKMS_MODULE_CONF)
+                    finally:os.close(child)
+                except TimeoutError:raise
+                except (OSError,ValueError):gap(path,'DKMS source directory inaccessible or changed')
+    except FileNotFoundError:report['missing_roots'].append(DKMS_SOURCE_ROOT)
+    except TimeoutError:raise
+    except OSError:gap(root,'DKMS source root inaccessible or symlinked')
+
+
 def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
     paths=[] if custom_paths is None else custom_paths
     scope=validate_custom_paths(paths)
@@ -4175,6 +4237,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
             except FileNotFoundError:report['missing_roots'].append(value)
             except OSError:gap(path,'Persistence file parent inaccessible')
         if lvm_tag_listing(paths):lvm_host_tag_files(report,deadline,gap,capture)
+        if DKMS_SOURCE_ROOT in scope:dkms_module_confs(report,deadline,gap,capture)
         for value in paths:
             if promoted_custom_path(value):continue
             path=Path(value);selected=False

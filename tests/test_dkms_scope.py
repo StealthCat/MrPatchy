@@ -127,7 +127,7 @@ def test_earlier_custom_dkms_directory_is_promoted_and_keeps_comparing():
     assert [(c['path'], c['kind']) for c in comparison['changes']] == [(FRAMEWORK, 'changed')]
 
 
-@pytest.mark.parametrize('extra', ['/etc/dkms.bak', '/etc/dkms2', '/usr/src', '/var/lib/dkms', '/usr/lib/dkms',
+@pytest.mark.parametrize('extra', ['/etc/dkms.bak', '/etc/dkms2', '/usr/src/linux', '/var/lib/dkms', '/usr/lib/dkms',
                                    '/usr/share/dkms', '/etc/kernel/postinst.d', '/etc/default/dkms'])
 def test_neighbouring_paths_are_not_additive_built_in_scope(extra):
     assert persistence.compare(inventory(), inventory(scope=(*EARLIER, extra)))['note'].startswith('Inventory scope changed')
@@ -137,7 +137,10 @@ def test_catalogs_label_paths_and_state_the_gap():
     for path in (FRAMEWORK, DROPIN, OVERRIDE):
         assert startup_inventory.mechanism(path) == ('dkms', 'DKMS configuration')
     assert startup_inventory.mechanism('/etc/dkms.bak')[0] == 'additional'
-    assert startup_inventory.mechanism('/usr/src/zfs-2.2.2/dkms.conf')[0] == 'additional'
+    # The /usr/src listing (increment 4) captures only top-level module dkms.conf files.
+    assert startup_inventory.mechanism('/usr/src/zfs-2.2.2/dkms.conf') == ('dkms_modules', 'DKMS module configuration')
+    assert startup_inventory.mechanism('/usr/src/zfs-2.2.2/scripts/dkms.conf')[0] == 'additional'
+    assert startup_inventory.mechanism('/usr/src/linux-headers-6.8.0/Makefile')[0] == 'additional'
     gap = next(g for g in startup_inventory.GAPS if g.startswith('DKMS:'))
     assert 'bash as root' in gap and 'never complete' in gap
     for hook in ('POST_ADD', 'PRE_BUILD', 'POST_BUILD', 'PRE_INSTALL', 'POST_INSTALL', 'POST_REMOVE', 'MAKE', 'CLEAN'):
