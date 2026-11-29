@@ -983,8 +983,18 @@ DKMS_LINE_NUMBER=1024*1024+1
 DKMS_SIGNING_SECRET=re.compile(r'(?i)(?<![a-z0-9])pin(?:code)?(?![a-z])')
 
 
+# Module dkms.conf files (#1524 increment 4): mirrors target/agent.py dkms_module_conf. Agents capture only
+# /usr/src/<module>-<version>/dkms.conf from one /usr/src listing.
+DKMS_SOURCE_ROOT='/usr/src'
+_DKMS_MODULE_CONF=re.compile(re.escape(DKMS_SOURCE_ROOT)+r'/[A-Za-z0-9][A-Za-z0-9_.+:~-]{0,199}/dkms\.conf')
+
+
+def dkms_module_conf(path):
+    return isinstance(path,str) and _DKMS_MODULE_CONF.fullmatch(path) is not None
+
+
 def dkms_reads(path):
-    if path==DKMS_FRAMEWORK:return True
+    if path==DKMS_FRAMEWORK or dkms_module_conf(path):return True
     for root in (DKMS_FRAMEWORK_D,DKMS_DIR):
         name=path[len(root)+1:]
         if path.startswith(root+'/') and name and '/' not in name:
@@ -994,7 +1004,7 @@ def dkms_reads(path):
 
 def validate_dkms(report,path):
     """Strictly validate the /etc/dkms lines reported by newer agents (#1524)."""
-    if not dkms_reads(path):raise ValueError('DKMS lines outside the /etc/dkms files dkms sources')
+    if not dkms_reads(path):raise ValueError('DKMS lines outside the /etc/dkms and module dkms.conf files dkms sources')
     if not isinstance(report,dict) or set(report)!=DKMS_KEYS or type(report['parsed']) is not bool or type(report['truncated']) is not bool:
         raise ValueError('Invalid DKMS lines')
     lines,withheld=report['lines'],report['withheld']
@@ -1493,6 +1503,8 @@ def validate(inventory):
 # both families, and the /etc/default/haproxy (Debian) or /etc/sysconfig/haproxy (RPM) unit environment files only.
 # DKMS (#1524): dkms sources /etc/dkms/framework.conf, framework.conf.d/*.conf and per-module overrides
 # such as /etc/dkms/<module>.conf with bash as root on every add, build, install and status; /etc/dkms only.
+# The /usr/src listing (#1524 increment 4) captures only each /usr/src/<module>-<version>/dkms.conf, which dkms
+# sources the same way.
 # PostgreSQL data directories (#1597): /var/lib/postgresql/<version>/<cluster>/postgresql.auto.conf only,
 # written by ALTER SYSTEM and read last by the server; and the RPM-family /var/lib/pgsql/data and
 # /var/lib/pgsql/<version>/data postgresql.conf and postgresql.auto.conf only (increment 5).
@@ -1511,7 +1523,7 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         '/etc/cups',
                         '/etc/squid',
                         '/etc/haproxy','/etc/default/haproxy','/etc/sysconfig/haproxy',
-                        '/etc/dkms',
+                        '/etc/dkms','/usr/src',
                         '/etc/security/namespace.conf','/etc/security/namespace.d','/etc/security/namespace.init')
 NEWLY_IN_SCOPE_NOTE=(' Newly covered built-in paths are not in the earlier inventory, so they are listed separately '
                      'and not reported as added; collect a new baseline to include them in future comparisons.')

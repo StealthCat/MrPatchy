@@ -143,7 +143,7 @@ def test_full_custom_scope_is_accepted_by_the_controller():
     # #1666: on main 5a77984 the built-in scope plus 16 saved custom paths (41 paths) exceeded the controller's
     # 32-path bound, so every comparison and the startup view rejected the inventory as invalid.
     scope = agent.validate_custom_paths([f'/opt/app{i}' for i in range(16)])
-    assert len(scope) == len(agent.PERSISTENCE_ROOTS) + len(agent.PERSISTENCE_FILES) + 1 + 16  # +1: the /etc/lvm host-tag listing (#1599)
+    assert len(scope) == len(agent.PERSISTENCE_ROOTS) + len(agent.PERSISTENCE_FILES) + 2 + 16  # +2: the /etc/lvm host-tag (#1599) and /usr/src module dkms.conf (#1524) listings
     assert len(scope) <= persistence.MAX_SCOPE
     before = inventory(scope=scope, entries=[entry('/etc/crontab'), entry('/opt/app3/start')])
     after = copy.deepcopy(before)
