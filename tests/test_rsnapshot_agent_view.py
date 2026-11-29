@@ -101,7 +101,9 @@ def test_packaged_configuration_matches_the_full_file_and_drops_other_values():
         'cmd_cp': '/bin/cp', 'cmd_rm': '/bin/rm', 'cmd_rsync': '/usr/bin/rsync', 'cmd_logger': '/usr/bin/logger'}
     report = _report(PACKAGED)
     kept = {s['directive']: s['values'] for s in report['statements']}
-    assert kept['lockfile'] is None and kept['retain'] is None and kept['verbose'] is None
+    assert kept['lockfile'] is None and kept['verbose'] is None
+    # Level lines are kept since #1530 increment 5; they decide which level a cron job runs.
+    assert [s['values'] for s in report['statements'] if s['directive'] == 'retain'] == [['alpha', '6'], ['beta', '7']]
     assert kept['backup'] == ['/usr/local/', 'localhost/']
     assert view['authorizes_response'] is False and view['origin'] == 'not_assessed'
 
@@ -180,7 +182,7 @@ def test_agent_and_controller_limits_agree():
     assert agent.RSNAPSHOT_STATEMENTS == persistence.RSNAPSHOT_STATEMENTS
     assert agent.RSNAPSHOT_NAME_LIMIT == persistence.RSNAPSHOT_NAME_LIMIT
     assert set(persistence.RSNAPSHOT_KEPT) - {'snapshot_root', 'backup', 'include_conf', 'cmd_preexec', 'cmd_postexec',
-                                             'backup_script', 'backup_exec'} == set(rc.PROGRAM_KEYS) | set(rc.LVM_KEYS)
+                                             'backup_script', 'backup_exec'} - persistence.RSNAPSHOT_LEVEL_KEPT == set(rc.PROGRAM_KEYS) | set(rc.LVM_KEYS)
 
 
 @pytest.mark.parametrize('mutate', [

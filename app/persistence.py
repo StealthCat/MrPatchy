@@ -1020,7 +1020,10 @@ RSNAPSHOT_CONF='/etc/rsnapshot.conf'
 RSNAPSHOT_KEYS={'parsed','error','statements','inexact','truncated'}
 RSNAPSHOT_KEPT=frozenset(('include_conf','cmd_preexec','cmd_postexec','backup_script','backup_exec','cmd_rsync','cmd_ssh',
                           'cmd_cp','cmd_rm','cmd_logger','cmd_du','cmd_rsnapshot_diff','linux_lvm_cmd_lvcreate',
-                          'linux_lvm_cmd_lvremove','linux_lvm_cmd_mount','linux_lvm_cmd_umount','snapshot_root','backup'))
+                          'linux_lvm_cmd_lvremove','linux_lvm_cmd_mount','linux_lvm_cmd_umount','snapshot_root','backup',
+                          'retain','interval','sync_first'))
+# Level lines agents keep since #1530 increment 5; agents before it withheld their values (reported as None).
+RSNAPSHOT_LEVEL_KEPT=frozenset(('retain','interval','sync_first'))
 RSNAPSHOT_ERRORS=('nul_byte','invalid_utf8')
 RSNAPSHOT_STATEMENTS=1024
 RSNAPSHOT_NAME_LIMIT=120
@@ -1054,7 +1057,7 @@ def validate_rsnapshot(report,path):
         if type(line) is not int or type(end) is not int or not previous<line<=end<=RSNAPSHOT_LINES:raise ValueError('Invalid rsnapshot statement lines')
         if not isinstance(directive,str) or len(directive)>RSNAPSHOT_NAME_LIMIT or any(c in directive for c in '\t\n\x00'):
             raise ValueError('Invalid rsnapshot directive')
-        if values is None and directive in RSNAPSHOT_KEPT:raise ValueError('rsnapshot values withheld for a retained directive')
+        if values is None and directive in RSNAPSHOT_KEPT and directive not in RSNAPSHOT_LEVEL_KEPT:raise ValueError('rsnapshot values withheld for a retained directive')
         if values is not None:
             if values!=[] and directive not in RSNAPSHOT_KEPT:raise ValueError('rsnapshot value not retained by agents')
             if not isinstance(values,list) or len(values)>(2 if directive=='backup' else 3):raise ValueError('Invalid rsnapshot values')
@@ -1291,6 +1294,19 @@ def metadata(row):
     return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','dkms','git_config')} if row is not None else None
 
 
+def validate_systemctl_release(report):
+    if not isinstance(report, dict):
+        raise ValueError('Invalid systemctl release report')
+    state = report.get('state')
+    if state == 'observed':
+        release = report.get('release')
+        if set(report) == {'state', 'release'} and type(release) is int and 1 <= release <= 9999:
+            return
+    elif state in ('unavailable', 'unrecognized') and set(report) == {'state'}:
+        return
+    raise ValueError('Invalid systemctl release report')
+
+
 # 50 built-in paths plus 16 custom paths exceeded 64 when pam_namespace joined built-in scope (#1564).
 MAX_SCOPE=128
 RUNIT_DIRECTORY_ROOTS = ('/etc/service', '/etc/runit', '/etc/sv')
@@ -1323,6 +1339,10 @@ def validate(inventory):
     # (target/agent.py validate_custom_paths), so the bound leaves room for both (#1666).
     if not isinstance(scope,list) or not 1<=len(scope)<=MAX_SCOPE or not all(path_ok(p) for p in scope) or len(set(scope))!=len(scope):
         raise ValueError('Invalid persistence scope')
+    if 'systemctl_release' in inventory:
+        if '/etc/systemd/system' not in scope:
+            raise ValueError('Unscoped systemctl release report')
+        validate_systemctl_release(inventory['systemctl_release'])
     if not isinstance(entries,list) or len(entries)>256 or not isinstance(gaps,list) or len(gaps)>50 or not all(isinstance(g,str) and len(g)<=8192 for g in gaps):
         raise ValueError('Invalid persistence coverage')
     if not isinstance(missing,list) or any(p not in scope for p in missing):raise ValueError('Invalid missing persistence roots')
