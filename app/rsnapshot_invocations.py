@@ -60,6 +60,7 @@ EXTRA_ARGS = frozenset(('du', 'diff', 'sync'))
 POSIX_SHELLS = frozenset(('/bin/sh', '/bin/dash', '/bin/bash', '/usr/bin/sh', '/usr/bin/dash', '/usr/bin/bash'))
 MAX_JOBS = 4096
 MAX_RESULTS = 128
+MAX_LEVELS_SHOWN = 64
 NOT_OBSERVED = (
     'Scripts that cron runs through run-parts (/etc/cron.daily and similar) or that a job calls are not read, '
     'so rsnapshot started from inside them is not listed.',
@@ -314,8 +315,10 @@ def config_levels(statements: Any, *, exact: bool = True, accepted: bool = True)
         exits = 'no_levels_configured'
     elif len(levels) > 1 and levels[0]['count'] == 1:
         exits = 'first_level_kept_once_with_higher_level'
-    return {'state': 'known', 'levels': levels[:64], 'level_count': len(levels), 'sync_first': sync_first,
-            **({'exits': exits} if exits else {})}
+    # The run is resolved against every configured name (rsnapshot 1.4.5 scans the whole interval array);
+    # only the displayed ``levels`` list is bounded.
+    return {'state': 'known', 'levels': levels[:MAX_LEVELS_SHOWN], 'level_names': [item['name'] for item in levels],
+            'level_count': len(levels), 'sync_first': sync_first, **({'exits': exits} if exits else {})}
 
 
 def check_level(found: dict[str, Any], levels: dict[str, Any]) -> dict[str, Any]:
@@ -325,7 +328,9 @@ def check_level(found: dict[str, Any], levels: dict[str, Any]) -> dict[str, Any]
     if levels.get('exits'):
         return {'state': 'exits', 'reason': levels['exits'], 'level_check': 'exits_before_level'}
     level, sync_first = found['level'], levels['sync_first']
-    names = [item['name'] for item in levels['levels']]
+    names = levels.get('level_names')
+    if not isinstance(names, list):
+        names = [item['name'] for item in levels['levels']]
     if level == 'sync':
         if not sync_first:
             return {'state': 'exits', 'reason': 'sync_first_disabled', 'level_check': 'sync'}

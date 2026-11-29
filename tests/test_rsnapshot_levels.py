@@ -82,6 +82,21 @@ def test_invalid_level_lines_reject_the_configuration(lines, reason):
     assert result['state'] == 'backup_run' and result['level_check'] == 'config_rejected'
 
 
+def test_levels_beyond_the_displayed_list_still_resolve():
+    many = ''.join(f'retain\tlevel{n}\t2\n' for n in range(1, 66))
+    levels = _levels(many)
+    assert levels['level_count'] == 65 and len(levels['levels']) == 64
+    for level, expected in (('level1', {'level_check': 'lowest_level', 'runs': 'hooks_and_backups'}),
+                            ('level64', {'level_check': 'higher_level', 'level_position': 64}),
+                            ('level65', {'level_check': 'higher_level', 'runs': 'rotation_only', 'level_position': 65}),
+                            ('level66', {'state': 'exits', 'reason': 'unknown_level'})):
+        found = ri.assess_command(f'/usr/bin/rsnapshot {level}')
+        result = ri.check_level(found, levels)
+        assert {k: result.get(k) for k in expected} == expected, level
+    shown = si._rsnapshot_levels_bounded(levels)
+    assert shown['level_count'] == 65 and len(shown['levels']) == 64 and 'level_names' not in shown
+
+
 def test_levels_are_not_checked_when_the_list_may_be_incomplete():
     assert _levels(TWO + 'include_conf\t/etc/rsnapshot.d/extra.conf\n')['reason'] == 'include_conf_not_collected'
     assert _levels(TWO, exact=False)['reason'] == 'config_lines_inexact'
