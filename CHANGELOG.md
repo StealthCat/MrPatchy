@@ -1,3 +1,9 @@
+## 1.151.0 — 2026-11-25
+
+1. [PR #1771](https://github.com/StealthCat/MrPatchy/pull/1771): Startup Files evaluates `/etc/dkms` from lines reported by updated agents. It shows the framework files dkms sources as root and the `dkms_tree` and `sign_file` they set. For each per-module override it shows the hook, `MAKE` and `CLEAN` values, including values dkms re-parses and command substitutions that run as root, plus shell-code and coverage gaps. The view is never claimed to be complete. Security: agents reduce the framework, `framework.conf.d` and per-module override files they already hash to the lines `app/dkms_hooks` reads. They withhold by line number any credential-like or over-limit line, including module-signing PIN lines such as `KBUILD_SIGN_PIN`, `SIGN_PIN` and `mok_key_pin`. `persistence.validate_dkms` rejects such lines from older or modified agents. Compatibility: an additive optional `dkms` inventory key, excluded from `metadata()` comparisons. Older agents keep showing hash-only rows. No schema, authentication, scheduling or response-authorization change. Increment 3 of #1524, which stays open.
+
+Integrated through [PR #1781](https://github.com/StealthCat/MrPatchy/pull/1781). This source update does not publish a Docker image.
+
 ## 1.150.2 — 2026-11-25
 
 1. [PR #1775](https://github.com/StealthCat/MrPatchy/pull/1775): The update-scoring worker reads its configuration and its saved encrypted provider credential in one keyed statement during locked admission, instead of two. The later provider-policy configuration read stays separate. Existing defaults and legacy mode normalization still apply, and a missing configuration or credential still leaves work queued without creating an AI run. Compatibility: no schema, configuration or API change. Fixes #1773.
