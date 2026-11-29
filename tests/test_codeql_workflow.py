@@ -29,6 +29,7 @@ def test_codeql_actions_are_sha_pinned_and_permissions_are_bounded():
     for name, version in actions:
         assert re.fullmatch(r'[^@]+@[0-9a-f]{40}', name)
         assert version
+    assert actions[1][0].split('@')[1] == actions[2][0].split('@')[1]
     assert text.count('security-events: write') == 1
     assert not re.search(r'^\s+(?!security-events:)[\w-]+: write$', text, re.M)
     assert re.search(r'^    timeout-minutes: (?:[1-2]?\d|30)$', text, re.M)

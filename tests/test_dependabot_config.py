@@ -53,3 +53,13 @@ def test_dependabot_manifest_locations_exist_for_other_ecosystems():
         assert (ROOT / manifest).exists()
     assert (ROOT / ".github" / "workflows").is_dir()
     assert "/" in _directories(blocks["github-actions"])
+
+
+
+def test_dependabot_groups_codeql_actions_for_version_updates():
+    actions = _blocks((ROOT / '.github' / 'dependabot.yml').read_text())['github-actions']
+    assert re.search(
+        r'^    groups:\n      codeql-actions:\n        patterns:\n          - "github/codeql-action/\*"$',
+        actions,
+        re.M,
+    )
