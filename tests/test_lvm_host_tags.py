@@ -163,3 +163,18 @@ def test_baselines_from_earlier_agents_compare_and_list_the_tag_files_as_new():
     later = _inventory({LVM: TAGGED, '/etc/lvm/lvm_web.conf': WEB, '/etc/lvm/lvm_db.conf': DB}, missing=(LOCAL,))
     changes = persistence.compare(after, later)['changes']
     assert [(c['path'], c['kind']) for c in changes] == [('/etc/lvm/lvm_db.conf', 'added')]
+
+
+def test_unnamed_tag_files_never_make_the_cascade_incomplete():
+    unnamed = {**_row('/etc/lvm/lvm_old.conf', 'global { lvmlockctl_kill_command = "/bin/kill --password=hunter2" }\n')}
+    older = {k: v for k, v in _row('/etc/lvm/lvm_legacy.conf', 'global { }\n').items() if k != 'lvm'}
+    link = {**{k: v for k, v in older.items() if k != 'sha256'}, 'path': '/etc/lvm/lvm_link.conf', 'kind': 'symlink'}
+    inventory = _inventory({LVM: 'global { }\n'})
+    inventory['entries'] += [unnamed, older, link]
+    view = si.lvm_view(inventory)
+    assert view['complete'] is True and view['gaps'] == []
+    # Once a tag names them, each one blocks again.
+    inventory['entries'][0] = _row(LVM, 'tags {\n\told { }\n\tlegacy { }\n\tlink { }\n}\n')
+    reasons = {(g['reason'], g['path']) for g in si.lvm_view(inventory)['gaps']}
+    assert {('agent_value_inexact', '/etc/lvm/lvm_old.conf'), ('not_reported_by_agent', '/etc/lvm/lvm_legacy.conf'),
+            ('symlink_not_followed', '/etc/lvm/lvm_link.conf')} <= reasons

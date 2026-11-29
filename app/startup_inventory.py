@@ -357,7 +357,10 @@ def lvm_view(inventory):
         files+=[{'path':p,'state':'absent'} for p in named if _lvm_absent(inventory,p)]
         result=lvm_commands.assess(files,hostname=nodename)
     gaps=[{**{k:(str(g[k])[:300] if isinstance(g[k],str) else g[k]) for k in g},'blocking':True} for g in result['gaps']]
-    for entry in (entries.get(p) for p in (*persistence.LVM_FILES,*tagged)):
+    # Only files the cascade reads can make it incomplete: a tag file no active tag names is never loaded.
+    read={f['path'] for f in result['files']}
+    inexact=[i for i in inexact if i['path'] in read]
+    for entry in (entries.get(p) for p in (*persistence.LVM_FILES,*tagged) if p in read):
         if entry is not None and lvm_state(entry)=='not_reported':
             gaps.append({'reason':'not_reported_by_agent','path':entry['path'],'blocking':True})
         if entry is not None and lvm_state(entry)=='not_followed':
