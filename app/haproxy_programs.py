@@ -67,6 +67,32 @@ in ``haproxy.c``:
   ``insecure-fork-wanted`` the worker sets ``RLIMIT_NPROC`` to 0, so the fork
   fails unless the worker is still root.
 
+Increment 3 adds the Lua code HAProxy loads, ported from ``hlua.c``
+(``hlua_load``, ``hlua_load_per_thread``, ``hlua_load_state``,
+``hlua_config_prepend_path``, ``hlua_post_init``) and the ``default-path``
+handling in ``cfgparse.c`` (``cfg_parse_global_def_path``,
+``cfg_apply_default_path``):
+
+* ``lua-load <file> [args...]`` and ``lua-load-per-thread <file> [args...]``
+  are global keywords. The parser runs the file's top-level code at once, while
+  the configuration is being read, with the arguments up to the first empty
+  word as ``...``. That happens in the process that parses the configuration
+  (the master in master-worker mode), before chroot and before the global
+  ``user``/``group`` switch, so it runs with the identity HAProxy started with:
+  root under the packaged unit. It runs for ``haproxy -c`` too (the packaged
+  unit's ``ExecStartPre``), on every reload (the master re-executes itself),
+  and even when another line has a fatal error. Only an abort stops later
+  files. A ``no``/``default`` prefix only raises an alert; the file still runs.
+  A per-thread file runs once more for each further thread.
+* ``luaL_loadfile`` opens a relative file name from the current directory,
+  which ``default-path`` sets: ``current`` (the startup directory), ``config``
+  (the directory of the file being parsed), ``parent`` (its ``..``) or
+  ``origin <dir>``. The mode is applied again at the start of every file and
+  persists across files. The next file is opened before the mode is applied
+  again, so a relative ``-f`` name after a directory change is a blocking gap.
+* ``lua-prepend-path <path> [path|cpath]`` prepends to ``package.path`` or
+  ``package.cpath`` for every later ``require``.
+
 It performs no I/O and never authorizes a response action. Constructs it does not
 model (environment variables, ``.if`` conditions other than integer constants,
 scope directives, named ``defaults ... from`` inheritance, a repeated global
@@ -79,7 +105,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-CONTRACT_VERSION = 2
+CONTRACT_VERSION = 3
 REFERENCE = {'haproxy': '2.8.30'}
 MAX_TEXT = 262144
 MAX_FILES = 256
@@ -108,8 +134,13 @@ BLOCKING = frozenset({
     'unknown_directive', 'modifier_not_supported', 'out_of_section', 'program_malformed',
     'program_duplicate', 'program_without_command', 'external_check_malformed', 'external_check_not_enabled',
     'external_check_without_command', 'external_check_relative_without_path', 'defaults_from_unmodelled',
-    'global_identity_ambiguous', 'gaps_truncated',
+    'global_identity_ambiguous', 'lua_malformed', 'default_path_malformed', 'too_many_lua_loads',
+    'config_path_relative_after_chdir', 'gaps_truncated',
 })
+MAX_LUA_LOADS = 256
+DEFAULT_PATH_MODES = frozenset({'current', 'config', 'parent', 'origin'})
+LUA_RUNS_AS = ('the identity HAProxy was started with (root under the packaged systemd unit); the code runs while '
+               'the configuration is parsed, before chroot and the global user/group switch')
 UNOBSERVED = (
     ('Files are taken in the order supplied; the collector must reproduce the -f order HAProxy loads, with '
      'directory entries in the order HAProxy lists them.'),
@@ -130,6 +161,14 @@ UNOBSERVED = (
      'was started with (root under the packaged systemd unit), including its supplementary groups unless a '
      'group is set.'),
     'A chroot path is reported as written; the command and PATH entries are resolved inside it.',
+    ('Lua files are reported as entry points only. Modules they load (require, dofile, loadfile), commands they '
+     'run (os.execute, io.popen) and the actions, services, fetches and tasks they register are not evaluated. '
+     'Registered tasks and actions run later in worker processes, as the worker identity.'),
+    ('A relative Lua file name is resolved against the startup working directory under "default-path current" '
+     '(the default), or when the configuration path itself is relative. That directory is not observed; the '
+     'packaged systemd unit starts HAProxy in /.'),
+    ('A per-thread Lua file runs once for each thread; the thread count (nbthread, by default the number of CPUs) '
+     'is not evaluated.'),
 )
 NOT_A_VERDICT = 'Configuration text only. This is not a safety verdict and origin is not assessed.'
 
@@ -330,6 +369,38 @@ def _external_checks(proxies: list[dict[str, Any]], glob: dict[str, Any],
     return checks
 
 
+def _cwd_after_apply(state: dict[str, Any], file_path: str, origin: str | None) -> None:
+    """``cfg_apply_default_path``: set the directory relative names are opened from.
+
+    ``state['cwd']`` is None for the startup directory, otherwise a path that is
+    absolute or relative to the startup directory. ``state['current']`` mirrors
+    HAProxy's static ``current_cwd``, which survives mode changes and files.
+    """
+    mode = state['mode']
+    if mode == 'current':
+        state['cwd'] = None  # back to initial_cwd; current_cwd is left as it was
+        return
+    slash = file_path.rfind('/')
+    part = file_path[:slash] if slash > 0 else ''
+    if mode == 'origin':
+        if origin is not None:
+            state['current'] = origin
+    elif mode == 'config':
+        state['current'] = part
+    else:  # parent
+        state['current'] = part + '/..' if part else '..'
+    state['cwd'] = state['current'] or None
+
+
+def _lua_target(name: str, cwd: str | None) -> dict[str, Any]:
+    if name.startswith('/'):
+        return {'resolved_path': name, 'relative_to_start_directory': None}
+    joined = name if cwd is None else (cwd + name if cwd.endswith('/') else cwd + '/' + name)
+    if joined.startswith('/'):
+        return {'resolved_path': joined, 'relative_to_start_directory': None}
+    return {'resolved_path': None, 'relative_to_start_directory': joined}
+
+
 def evaluate(files: Any) -> dict[str, Any]:
     """Report the program sections HAProxy's master starts for ``files``.
 
@@ -339,9 +410,12 @@ def evaluate(files: Any) -> dict[str, Any]:
     programs: list[dict[str, Any]] = []
     master_worker: dict[str, Any] | None = None
     external_checks: list[dict[str, Any]] = []
+    lua_loads: list[dict[str, Any]] = []
+    lua_prepend_paths: list[dict[str, Any]] = []
     result: dict[str, Any] = {
         'contract_version': CONTRACT_VERSION, 'reference': REFERENCE, 'complete': False, 'programs': programs,
-        'external_checks': external_checks, 'master_worker_in_config': None, 'gaps': gaps,
+        'external_checks': external_checks, 'lua_loads': lua_loads, 'lua_prepend_paths': lua_prepend_paths,
+        'master_worker_in_config': None, 'gaps': gaps,
         'unobserved': list(UNOBSERVED), 'not_a_verdict': NOT_A_VERDICT,
     }
     if not isinstance(files, (list, tuple)) or not all(
@@ -361,8 +435,15 @@ def evaluate(files: Any) -> dict[str, Any]:
     proxies: list[dict[str, Any]] = []
     proxy: dict[str, Any] | None = None
     last_defaults: dict[str, Any] | None = None  # cfg_parse_listen's static last_defproxy spans files
+    dpath: dict[str, Any] = {'mode': 'current', 'current': '', 'cwd': None}  # static default_path_mode/current_cwd
     for f in files:
         path, text = f['path'], f['text']
+        if not path.startswith('/') and dpath['cwd'] is not None:
+            # readcfgfile fopen()s the file before re-applying default-path, so a relative name is opened
+            # from the directory the previous file left, not from the startup directory.
+            _gap(gaps, 'config_path_relative_after_chdir', {'path': path},
+                 f'Opened relative to {dpath["cwd"]!r}, which the previous file\'s default-path selected.')
+        _cwd_after_apply(dpath, path, None)
         section: str | None = None
         label: str | None = None
         conds: list[str] = []  # 'take', 'drop' (no branch taken yet), 'done', 'unknown'
@@ -513,6 +594,42 @@ def evaluate(files: Any) -> dict[str, Any]:
                         glob[head] = arg(1)
                 elif head == 'chroot' and kwm == 'std' and arg(1) and glob['chroot'] is None:
                     glob['chroot'] = arg(1)
+                elif head in ('lua-load', 'lua-load-per-thread'):
+                    # A no/default prefix only alerts: the keyword parser still runs and loads the file.
+                    if not arg(1):
+                        _gap(gaps, 'lua_malformed', where, f'"{head}" needs a file name.')
+                        continue
+                    if len(lua_loads) >= MAX_LUA_LOADS:
+                        _gap(gaps, 'too_many_lua_loads', where)
+                        return result
+                    lua_args: list[str] = []
+                    for word in words[2:]:
+                        if not word:
+                            break  # hlua_load_state stops at the first empty word
+                        lua_args.append(word)
+                    per_thread = head == 'lua-load-per-thread'
+                    lua_loads.append({
+                        'keyword': head, 'file': arg(1), 'args': lua_args, 'location': where,
+                        **_lua_target(arg(1), dpath['cwd']),
+                        'lua_state': 'per_thread' if per_thread else 'shared',
+                        'runs_once_per_thread': per_thread, 'runs_during_config_check': True,
+                        'runs_on_every_reload': True, 'runs_as': {'user_note': LUA_RUNS_AS},
+                    })
+                elif head == 'lua-prepend-path':
+                    if not arg(1) or arg(2) not in ('', 'path', 'cpath') or arg(3):
+                        _gap(gaps, 'lua_malformed', where, '"lua-prepend-path" takes <path> [path|cpath].')
+                    else:
+                        lua_prepend_paths.append({'path': arg(1), 'type': arg(2) or 'path', 'location': where})
+                elif head == 'default-path':
+                    mode = arg(1)
+                    if mode not in DEFAULT_PATH_MODES or (mode == 'origin' and not arg(2)):
+                        _gap(gaps, 'default_path_malformed', where,
+                             '"default-path" takes current, config, parent or origin <dir>.')
+                        if mode in DEFAULT_PATH_MODES:
+                            dpath['mode'] = mode  # set before the missing origin is rejected
+                        continue
+                    dpath['mode'] = mode
+                    _cwd_after_apply(dpath, path, arg(2) if mode == 'origin' else None)
                 continue
             if section != 'program':
                 continue
