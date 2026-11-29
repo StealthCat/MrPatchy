@@ -666,6 +666,32 @@ DHCPD_STRUCTURE=frozenset('{}();:')
 _DHCPD_WORD=re.compile(r'[A-Za-z0-9-][A-Za-z0-9_-]*')
 
 
+# The Debian-family dhcpd command-line defaults (#1593 increment 5): variable names, the two interface
+# values the packaged unit appends to dhcpd's argv, and whether the LTSP configurations exist. No other value.
+DHCPD_DEFAULTS='/etc/default/isc-dhcp-server'
+DHCPD_DEFAULTS_KEYS={'parsed','names','interfaces','ltsp'}
+DHCPD_INTERFACE_VARIABLES=('INTERFACESv4','INTERFACESv6')
+DHCPD_LTSP_STATES=('regular','absent','not_regular','unknown')
+_DHCPD_NAME=re.compile(r'[A-Za-z_][A-Za-z0-9_]{0,127}')
+
+
+def validate_dhcpd_defaults(report,path):
+    """Strictly validate the reduced /etc/default/isc-dhcp-server; only names and interface values are accepted."""
+    if path!=DHCPD_DEFAULTS:raise ValueError('dhcpd defaults outside /etc/default/isc-dhcp-server')
+    if not isinstance(report,dict) or set(report)!=DHCPD_DEFAULTS_KEYS or type(report['parsed']) is not bool:raise ValueError('Invalid dhcpd defaults')
+    names,interfaces,ltsp=report['names'],report['interfaces'],report['ltsp']
+    if not isinstance(names,list) or len(names)>64 or any(type(n) is not str or not _DHCPD_NAME.fullmatch(n) for n in names) or names!=sorted(set(names)):
+        raise ValueError('Invalid dhcpd defaults names')
+    if not isinstance(interfaces,dict) or set(interfaces)!=set(DHCPD_INTERFACE_VARIABLES):raise ValueError('Invalid dhcpd defaults interfaces')
+    for name,value in interfaces.items():
+        if value is None:continue
+        if type(value) is not str or name not in names or len(value.encode('utf-8','surrogatepass'))>4096 or any(c in value for c in '\n\x00"\'\\$') or any(0xd800<=ord(c)<=0xdfff for c in value):
+            raise ValueError('Invalid dhcpd defaults interfaces')
+    if any(n in names and interfaces[n] is None for n in DHCPD_INTERFACE_VARIABLES):raise ValueError('Invalid dhcpd defaults interfaces')
+    if not isinstance(ltsp,dict) or set(ltsp)!={'4','6'} or any(v not in DHCPD_LTSP_STATES for v in ltsp.values()):raise ValueError('Invalid dhcpd defaults LTSP state')
+    if not report['parsed'] and (names or any(v is not None for v in interfaces.values())):raise ValueError('Invalid dhcpd defaults')
+
+
 def dhcpd_retained(tokens):
     """Indexes that may keep a value, the same rule as the agent: from a retaining keyword where a statement can
     start (file start, after a depth-0 ';', after a brace, after a depth-0 case/default label ':' and after a
@@ -1242,8 +1268,8 @@ def validate_squid(report,path):
 
 
 def metadata(row):
-    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/DKMS/git detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','lighttpd','lvm','postgresql','dhcpd','rsnapshot','samba','collectd','cups','pam_namespace','squid','dkms','git_config')} if row is not None else None
+    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/DKMS/git detail, for comparisons and incident evidence."""
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','dkms','git_config')} if row is not None else None
 
 
 # 50 built-in paths plus 16 custom paths exceeded 64 when pam_namespace joined built-in scope (#1564).
@@ -1318,6 +1344,9 @@ def validate(inventory):
         if 'dhcpd' in row:
             if row['kind']!='regular':raise ValueError('dhcpd tokens require a regular file')
             validate_dhcpd(row['dhcpd'],path)
+        if 'dhcpd_defaults' in row:
+            if row['kind']!='regular':raise ValueError('dhcpd defaults require a regular file')
+            validate_dhcpd_defaults(row['dhcpd_defaults'],path)
         if 'samba' in row:
             if row['kind']!='regular':raise ValueError('Samba lines require a regular file')
             validate_samba(row['samba'],path)
