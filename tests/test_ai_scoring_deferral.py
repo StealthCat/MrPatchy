@@ -5,8 +5,8 @@ import httpx
 import pytest
 from sqlalchemy import event, select
 
-from app import ai, ai_admission, ai_provider_backoff, ai_runs, update_scores
-from app.db import Host, Package, Session, Setting, engine
+from app import ai, ai_admission, ai_policy, ai_provider_backoff, ai_runs, scoring_queue_status, update_scores
+from app.db import Host, Package, Session, Setting, config, engine
 from app.security import seal
 
 
@@ -103,6 +103,60 @@ def test_scoring_recovery_rolls_back_run_if_score_update_fails(admin):
     with Session() as session:
         assert session.get(ai_runs.AIRun, 'old-run').state == 'running'
         assert session.get(update_scores.UpdateScore, key).state == 'running'
+
+
+@pytest.mark.parametrize('stop_at', ['before-run', 'before-link'])
+def test_scoring_waits_to_retry_when_worker_stops_before_linkage(admin, monkeypatch, stop_at):
+    seed()
+    attempted = time.time()
+    monkeypatch.setattr(time, 'time', lambda: attempted)
+    calls = []
+
+    class WorkerStopped(BaseException):
+        '''Stop outside the worker's handled error path.'''
+
+    def stop(*_args):
+        raise WorkerStopped
+
+    def post(*args, **kwargs):
+        calls.append(1)
+        return success(*args, **kwargs)
+
+    monkeypatch.setattr(ai.transport, 'post', post)
+    with monkeypatch.context() as stopping_worker:
+        if stop_at == 'before-run':
+            stopping_worker.setattr(ai_policy, 'require', stop)
+        else:
+            stopping_worker.setattr(update_scores, 'unseal', stop)
+        with pytest.raises(WorkerStopped):
+            update_scores.run_one()
+
+    update_scores.run_one()
+
+    with Session() as session:
+        row = session.scalars(select(update_scores.UpdateScore)).one()
+        assert (row.state, row.attempted, row.run_id) == ('pending', attempted, '')
+        status = scoring_queue_status.status(session, config(session), now=attempted)
+        assert status['counts']['running'] == 0
+        assert status['counts']['retry_wait'] == 1
+        assert status['next_eligible_at'] == attempted + 3600
+        runs = session.scalars(select(ai_runs.AIRun)).all()
+        assert [run.state for run in runs] == (['interrupted'] if stop_at == 'before-link' else [])
+        assert session.scalars(select(ai_runs.AICall)).all() == []
+    assert calls == []
+
+    monkeypatch.setattr(time, 'time', lambda: attempted + 3599)
+    update_scores.run_one()
+    assert calls == []
+
+    monkeypatch.setattr(time, 'time', lambda: attempted + 3600)
+    update_scores.run_one()
+    with Session() as session:
+        row = session.scalars(select(update_scores.UpdateScore)).one()
+        assert (row.state, row.score) == ('complete', 50)
+        run = session.get(ai_runs.AIRun, row.run_id)
+        assert (run.state, run.calls) == ('complete', 1)
+    assert calls == [1]
 
 
 def test_rate_refusal_is_durably_deferred_and_resumes_at_exact_eligibility(admin, monkeypatch):

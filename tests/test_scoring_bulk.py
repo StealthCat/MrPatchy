@@ -388,7 +388,8 @@ def test_scoring_batch_links_and_persists_outcomes_with_bounded_reads(admin, mon
             run = session.scalars(select(ai_runs.AIRun)).one()
             scores = session.scalars(select(update_scores.UpdateScore)).all()
             linked_at_request.append((run.state, {row.id for row in scores} == ids,
-                                      {row.run_id for row in scores} == {run.id}))
+                                      {row.run_id for row in scores} == {run.id},
+                                      {row.state for row in scores} == {'running'}))
         return provider(payload, key)
 
     monkeypatch.setattr(ai, 'request', check_committed_link)
@@ -404,7 +405,7 @@ def test_scoring_batch_links_and_persists_outcomes_with_bounded_reads(admin, mon
                 setting_reads.append(keys)
         if 'from update_scores' in query and 'where update_scores.id ' in query:
             score_reads.append(query)
-        if query.startswith('update update_scores set run_id='):
+        if query.startswith('update update_scores set ') and 'run_id=' in query:
             link_updates.append((query, executemany))
 
     event.listen(engine, 'before_cursor_execute', observe)
@@ -423,14 +424,14 @@ def test_scoring_batch_links_and_persists_outcomes_with_bounded_reads(admin, mon
         assert {row.score for row in rows} == ({50} if outcome == 'complete' else {None})
         assert all((row.next_at > time.time()) == (outcome == 'deferred') for row in rows)
 
-    assert linked_at_request == [('running', True, True)]
+    assert linked_at_request == [('running', True, True, True)]
     # Admission reads the pair together. Provider policy still reloads configuration.
     assert setting_reads == [{'config', 'openai_key'}, {'config'}]
     # Read exact scores only for candidate admission and outcome persistence.
     assert len(score_reads) == 2
     assert all('where update_scores.id in (' in query for query in score_reads)
     [(link_update, executemany)] = link_updates
-    assert not executemany and 'where update_scores.id in (' in link_update
+    assert not executemany and 'where update_scores.id in (' in link_update and 'state=' in link_update
 
 
 @pytest.mark.parametrize('missing_key', ['config', 'openai_key'])
