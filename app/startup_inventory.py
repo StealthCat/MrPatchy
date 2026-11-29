@@ -421,6 +421,8 @@ def rsnapshot_invocations_view(inventory,loading):
         row['arguments']=[a[:300] for a in item.get('arguments',())[:16]]
         rows.append(row)
     return {'invocations':rows,'backup_runs':result['backup_runs'],'backup_accounts':result['backup_accounts'][:32],
+            'uncertain_backup_runs':result['uncertain_backup_runs'],'uncertain_backup_accounts':result['uncertain_backup_accounts'][:32],
+            'not_loaded_backup_runs':result['not_loaded_backup_runs'],
             'unknown':result['unknown'],'complete':False,'gaps':gaps,'not_observed':result['not_observed'],
             'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
 
@@ -1669,7 +1671,6 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         state=rsnapshot_state(entry)
         if state:row['rsnapshot_state']=state
         if state=='parsed':row['rsnapshot']=rsnapshot_view(entry)
-        if entry['path']==persistence.RSNAPSHOT_CONF:row['rsnapshot_invocations']=rsnapshot_invocations_view(inventory,loading)
         state=git_system_state(entry)
         if state:row['git_system_state']=state
         if state=='parsed':row['git_system']=git_system_view(entry)
@@ -1721,6 +1722,12 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
     if persistence.PAM_NAMESPACE_CONF in inventory['scope']:
         holder=next((r for r in rows if r['path']==persistence.PAM_NAMESPACE_CONF),None) or next((r for r in rows if r['mechanism'] in _PAM_NAMESPACE_HOLDERS),None)
         if holder is not None:holder['pam_namespace']=pam_namespace_page_view(inventory)
+    # One rsnapshot jobs evaluation (#1530), on /etc/rsnapshot.conf when it is listed, otherwise on the first listed
+    # file that holds a job running rsnapshot, so jobs using -c files show even when the default file is absent.
+    jobs_view=rsnapshot_invocations_view(inventory,loading)
+    sources={i['source']['path'] for i in jobs_view['invocations']}
+    holder=next((r for r in rows if r['path']==persistence.RSNAPSHOT_CONF),None) or next((r for r in rows if r['path'] in sources),None)
+    if holder is not None and (sources or holder['path']==persistence.RSNAPSHOT_CONF):holder['rsnapshot_invocations']=jobs_view
     # One DKMS evaluation (#1524), on framework.conf when it is listed, otherwise the first /etc/dkms row.
     if persistence.DKMS_DIR in inventory['scope']:
         holder=next((r for r in rows if r['path']==persistence.DKMS_FRAMEWORK),None) or next((r for r in rows if r['mechanism']=='dkms'),None)

@@ -29,6 +29,10 @@ CONF = '/etc/rsnapshot.conf'
      {'config': '/etc/rsnapshot.d/db.conf', 'config_state': 'alternate_config_not_collected'}),
     ('rsnapshot -cdb.conf daily', 'backup_run', {'config': 'db.conf', 'config_state': 'relative_to_job_directory'}),
     ('rsnapshot -c /etc//rsnapshot.conf daily', 'backup_run', {'config_state': 'alternate_config_not_collected'}),
+    ('rsnapshot -c /etc/../etc/rsnapshot.conf daily', 'backup_run', {'config_state': 'alternate_config_not_collected'}),
+    ('rsnapshot -c /etc/./rsnapshot.conf daily', 'backup_run', {'config_state': 'alternate_config_not_collected'}),
+    ('rsnapshot -c /tmp/../etc/rsnapshot.conf daily', 'backup_run', {'config_state': 'alternate_config_not_collected'}),
+    ('rsnapshot -c /etc/rsnapshot.conf daily', 'backup_run', {'config_state': 'default_config'}),
     ('rsnapshot -vt daily', 'test_only', {'flags': ['v', 't']}),
     ('rsnapshot du localhost', 'read_only', {'command': 'du'}),
     ('rsnapshot configtest', 'parses_config_only', {}),
@@ -186,5 +190,45 @@ def test_page_serves_the_view_on_the_rsnapshot_row(admin):
     assert response.status_code == 200, response.text
     rows = {r['path']: r for r in response.json()['items']}
     view = rows[CONF]['rsnapshot_invocations']
-    assert view['backup_runs'] == 2 and len(view['invocations']) == 4
+    # This stored inventory names no distribution family, so cron loading is unknown and both runs stay uncertain.
+    assert view['backup_runs'] == 0 and view['uncertain_backup_runs'] == 2 and len(view['invocations']) == 4
     assert 'rsnapshot_invocations' not in rows['/etc/cron.d/rsnapshot']
+
+
+def _view(inventory, family='debian'):
+    loading = {e['path']: si.cron_loading.assess(e, family) for e in inventory['entries'] if si.cron_loading.applies(e['path'])}
+    return si.rsnapshot_invocations_view(inventory, loading)
+
+
+def test_skipped_cron_file_is_listed_but_never_counted_as_running():
+    inventory = _inventory()
+    inventory['entries'][0]['mode'] = 0o666  # Debian cron skips group/other-writable /etc/cron.d files.
+    view = _view(inventory)
+    row = next(i for i in view['invocations'] if i['source'] == {'mechanism': 'cron', 'path': '/etc/cron.d/rsnapshot', 'line': 2})
+    assert row['loading'] == 'skipped' and row['scheduled'] == 'no' and row['state'] == 'backup_run'
+    assert view['backup_runs'] == 0 and view['backup_accounts'] == [] and view['not_loaded_backup_runs'] == 2
+    assert view['uncertain_backup_runs'] == 0
+
+
+def test_unknown_loading_stays_uncertain():
+    view = _view(_inventory(), family=None)
+    rows = [i for i in view['invocations'] if i['source']['mechanism'] == 'cron']
+    assert all(i['loading'] == 'unknown' and i['scheduled'] == 'uncertain' for i in rows)
+    assert view['backup_runs'] == 0 and view['backup_accounts'] == []
+    assert view['uncertain_backup_runs'] == 2 and view['uncertain_backup_accounts'] == ['backup', 'root']
+
+
+def test_page_shows_jobs_when_the_default_configuration_is_absent(admin):
+    crond = '0 1 * * * root /usr/bin/rsnapshot -c /etc/rsnapshot.d/nightly.conf daily\n'
+    inventory = {'scope': ['/etc/cron.d', CONF], 'state': 'collected', 'gaps': [], 'skipped': 0, 'missing_roots': [CONF],
+                 'entries': [_row('/etc/cron.d/nightly', crond, cron=agent.parse_cron(crond.encode(), 'system'))]}
+    persistence.validate(inventory)
+    with Session() as s:
+        s.add(Host(id='rs2', name='rs2', address='192.0.2.10', fingerprint='test'))
+        s.add(Inspection(id='rs2-new', host_id='rs2', created=time.time() - 1, report={'persistence': inventory}))
+        s.commit()
+    response = admin.get('/api/hosts/rs2/security/startup-inventory')
+    assert response.status_code == 200, response.text
+    rows = {r['path']: r for r in response.json()['items']}
+    view = rows['/etc/cron.d/nightly']['rsnapshot_invocations']
+    assert [(i['config'], i['config_state']) for i in view['invocations']] == [('/etc/rsnapshot.d/nightly.conf', 'alternate_config_not_collected')]

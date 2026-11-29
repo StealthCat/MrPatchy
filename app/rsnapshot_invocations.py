@@ -224,7 +224,9 @@ def assess_command(command: str, *, shell: str | None = None) -> dict[str, Any] 
     config = result['config']
     if not config.startswith('/'):
         result['config_state'] = 'relative_to_job_directory'
-    elif posixpath.normpath(config) == DEFAULT_CONFIG and '//' not in config:
+    elif config == DEFAULT_CONFIG:
+        # Only the exact path names the evaluated file; '..', '.', '//' or symlinked components are resolved
+        # by the kernel at run time and are not observed, so they stay unobserved like any other -c file.
         result['config_state'] = 'default_config'
     else:
         result['config_state'] = 'alternate_config_not_collected'
@@ -259,6 +261,10 @@ def assess(jobs: Any) -> dict[str, Any]:
         for key in ('schedule', 'period_days', 'period_name', 'delay_minutes', 'loading'):
             if job.get(key) is not None:
                 row[key] = job[key]
+        # Only a cron file cron_loading found eligible is known to be loaded. A skipped file never runs; an
+        # unknown or unassessed one (user crontabs, anacrontab) stays uncertain.
+        row['scheduled'] = {'eligible': 'yes', 'skipped': 'no'}.get(job.get('loading'), 'uncertain') \
+            if job.get('mechanism') == 'cron' else 'uncertain'
         if job.get('redacted') or job.get('command_truncated'):
             row['inexact'] = True
             gaps.append({'reason': 'command_redacted_or_truncated', **source, 'blocking': True})
@@ -273,13 +279,17 @@ def assess(jobs: Any) -> dict[str, Any]:
             invocations.append(row)
         elif not any(g['reason'] == 'results_truncated' for g in gaps):
             gaps.append({'reason': 'results_truncated', 'limit': MAX_RESULTS, 'blocking': True})
-    backups = [i for i in invocations if i['state'] == 'backup_run']
+    backups = [i for i in invocations if i['state'] == 'backup_run' and i['scheduled'] == 'yes']
+    uncertain = [i for i in invocations if i['state'] == 'backup_run' and i['scheduled'] == 'uncertain']
     return {
         'contract_version': CONTRACT_VERSION,
         'source_versions': list(SOURCE_VERSIONS),
         'invocations': invocations,
         'backup_runs': len(backups),
         'backup_accounts': sorted({str(i['account']) for i in backups if i.get('account') is not None}),
+        'uncertain_backup_runs': len(uncertain),
+        'uncertain_backup_accounts': sorted({str(i['account']) for i in uncertain if i.get('account') is not None}),
+        'not_loaded_backup_runs': sum(i['state'] == 'backup_run' and i['scheduled'] == 'no' for i in invocations),
         'unknown': sum(i['state'] == 'unknown' for i in invocations),
         'complete': False,
         'gaps': gaps,
