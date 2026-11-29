@@ -180,3 +180,26 @@ def test_unparsed_or_symlinked_conf_keeps_its_position(admin):
     rows = {r['path']: r for r in admin.get('/api/hosts/one/security/startup-inventory').json()['items']}
     assert rows[A]['request_key']['lookups']['read_order'] == [A, CONF]
     assert rows[CONF]['request_key_state'] == 'not_followed'
+
+
+def test_incomplete_inventory_shows_observed_order_without_read_positions(admin):
+    # Review of ad2d253: a traversal-budget gap means other drop-ins may not have been captured, so
+    # absolute read positions are not established; the observed relative order and shadowing remain.
+    value = inventory({A: RULE, B: RULE}, order=[A, B])
+    value.update(state='incomplete', gaps=['Traversal: Scan budget exhausted; remaining entries not examined'], skipped=1)
+    persistence.validate(value)
+    store(value)
+    rows = view(admin)
+    for path in (A, B):
+        assert rows[path]['lookups']['read_order'] == [A, B]
+        assert rows[path]['lookups']['complete'] is True
+        assert rows[path]['lookups']['read_order_complete'] is False
+        assert rows[path]['read_position'] is None
+    assert rows[B]['rules'][0]['shadowed_by'] == A + ':1'
+
+
+def test_complete_inventory_reports_read_order_complete(admin):
+    store(valid())
+    rows = view(admin)
+    assert all(rows[p]['lookups']['read_order_complete'] is True for p in (A, B, CONF))
+    assert [rows[p]['read_position'] for p in (B, A, CONF)] == [1, 2, 3]
