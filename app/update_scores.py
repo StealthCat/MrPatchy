@@ -9,7 +9,7 @@ from sqlalchemy import String, Text, Integer, Double, Index, select, tuple_, and
 from sqlalchemy.orm import Mapped, load_only, mapped_column
 from sqlalchemy import Boolean, column, func, literal, true
 from . import host_lifecycle
-from .db import Base, Session, Host, Package, Setting, config, config_from_setting
+from .db import Base, Session, Host, Package, Setting, config_from_setting
 from . import ai, ai_runs, ai_policy, ai_retry
 from .coordination import Lock
 from .security import unseal
@@ -339,7 +339,12 @@ def run_one():
                          explanation='Scoring was interrupted before a result was saved. Normal retry timing applies.'))
             s.commit()
         with Session() as s:
-            cfg=config(s);secret=s.get(Setting,'openai_key');now=time.time()
+            settings = {row.key: row for row in s.scalars(
+                select(Setting).where(Setting.key.in_(('config', 'openai_key')))
+            )}
+            cfg = config_from_setting(settings.get('config'))
+            secret = settings.get('openai_key')
+            now = time.time()
             if not _scoring_configured(cfg, bool(secret)):return
             signature=ai_retry.configuration_signature(cfg['ai_model'],secret.value)
             if cfg['ai_control_mode'] == 'legacy' and s.scalar(select(_legacy_scoring_blocked(cfg, now))):

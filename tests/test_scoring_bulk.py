@@ -381,6 +381,8 @@ def test_scoring_batch_links_and_persists_outcomes_with_bounded_reads(admin, mon
     linked_at_request = []
 
     def check_committed_link(payload, key):
+        assert payload['model'] == 'fixture'
+        assert key == 'fixture-key'
         ids = {item['id'] for item in json.loads(payload['input'])}
         with Session() as session:
             run = session.scalars(select(ai_runs.AIRun)).one()
@@ -390,11 +392,16 @@ def test_scoring_batch_links_and_persists_outcomes_with_bounded_reads(admin, mon
         return provider(payload, key)
 
     monkeypatch.setattr(ai, 'request', check_committed_link)
+    setting_reads = []
     score_reads = []
     link_updates = []
 
     def observe(conn, cursor, statement, parameters, context, executemany):
         query = statement.lower()
+        if query.startswith('select settings.') and 'settings.value' in query:
+            keys = set(parameters.values() if isinstance(parameters, dict) else parameters)
+            if keys.intersection({'config', 'openai_key'}):
+                setting_reads.append(keys)
         if 'from update_scores' in query and 'where update_scores.id ' in query:
             score_reads.append(query)
         if query.startswith('update update_scores set run_id='):
@@ -417,11 +424,28 @@ def test_scoring_batch_links_and_persists_outcomes_with_bounded_reads(admin, mon
         assert all((row.next_at > time.time()) == (outcome == 'deferred') for row in rows)
 
     assert linked_at_request == [('running', True, True)]
+    # Admission reads the pair together. Provider policy still reloads configuration.
+    assert setting_reads == [{'config', 'openai_key'}, {'config'}]
     # Read exact scores only for candidate admission and outcome persistence.
     assert len(score_reads) == 2
     assert all('where update_scores.id in (' in query for query in score_reads)
     [(link_update, executemany)] = link_updates
     assert not executemany and 'where update_scores.id in (' in link_update
+
+
+@pytest.mark.parametrize('missing_key', ['config', 'openai_key'])
+def test_scoring_without_settings_or_saved_key_does_not_start_a_run(admin, monkeypatch, missing_key):
+    seed(1, completed=0)
+    with Session() as session:
+        session.delete(session.get(Setting, missing_key))
+        session.commit()
+    monkeypatch.setattr(ai, 'request', lambda *_: pytest.fail('Unconfigured worker called the provider'))
+
+    update_scores.run_one()
+
+    with Session() as session:
+        assert session.scalars(select(ai_runs.AIRun)).first() is None
+        assert session.scalars(select(update_scores.UpdateScore)).first() is None
 
 
 def test_partial_scoring_run_link_rolls_back_before_provider(admin, monkeypatch):
