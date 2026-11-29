@@ -139,7 +139,7 @@ def test_catalogs_label_paths_and_state_the_gap():
     assert startup_inventory.mechanism('/etc/dkms.bak')[0] == 'additional'
     assert startup_inventory.mechanism('/usr/src/zfs-2.2.2/dkms.conf')[0] == 'additional'
     gap = next(g for g in startup_inventory.GAPS if g.startswith('DKMS:'))
-    assert 'not yet evaluated' in gap and 'bash as root' in gap
+    assert 'bash as root' in gap and 'never complete' in gap
     for hook in ('POST_ADD', 'PRE_BUILD', 'POST_BUILD', 'PRE_INSTALL', 'POST_INSTALL', 'POST_REMOVE', 'MAKE', 'CLEAN'):
         assert hook in gap
     assert '/usr/src' in gap and '/var/lib/dkms' in gap and 'postinst.d' in gap
