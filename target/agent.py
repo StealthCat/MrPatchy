@@ -1209,6 +1209,9 @@ def validate_custom_paths(paths):
         selected.append(value)
     if root in PERSISTENCE_ROOTS and not any(v==root or v.startswith(root+'/') or root.startswith(v+'/') for v in paths if not promoted_custom_path(v)):
         selected.insert(PERSISTENCE_ROOTS.index(root),root)
+    # The LVM host-tag listing (#1599) joins scope the same way, right after the two cascade files.
+    if lvm_tag_listing(paths):
+        selected.insert(selected.index(LVM_FILES[-1])+1,LVM_TAG_ROOT)
     return selected
 
 
@@ -2058,6 +2061,30 @@ LVM_DEPTH = 64
 LVM_VALUES = 64
 LVM_TAGS = 64
 LVM_SPACE = ' \t\n\v\f\r'
+# Host-tag files (#1599 increment 4): toolcontext.c then reads /etc/lvm/lvm_<tag>.conf for each host tag.
+# /etc/lvm is listed one level deep and only these names are captured; archive/, backup/, cache/,
+# devices/ and profile/ are never walked. The root is built-in only while no custom path overlaps it,
+# exactly like the PostgreSQL data root, so a saved custom /etc/lvm (or a path inside it) keeps its walk.
+LVM_TAG_ROOT = '/etc/lvm'
+LVM_TAG_NAME = re.compile(r'lvm_([A-Za-z0-9._+-]+)\.conf')
+LVM_TAG_FILES = 64
+
+
+def lvm_tag_file(path):
+    match=LVM_TAG_NAME.fullmatch(path[len(LVM_TAG_ROOT)+1:]) if path.startswith(LVM_TAG_ROOT+'/') else None
+    return match is not None and not match.group(1).startswith('-') and match.group(1) not in ('.','..')
+
+
+def lvm_reads(path):
+    return path in LVM_FILES or lvm_tag_file(path)
+
+
+def lvm_tag_listing(paths):
+    """Whether built-in scope lists /etc/lvm: only alongside the built-in cascade files, and only while no
+    saved custom path equals, contains or is inside it."""
+    root=LVM_TAG_ROOT
+    if not all(p in PERSISTENCE_FILES for p in LVM_FILES):return False
+    return not any(v==root or v.startswith(root+'/') or root.startswith(v+'/') for v in paths if not promoted_custom_path(v))
 
 
 class LvmParseError(Exception):
@@ -3946,6 +3973,26 @@ def postgresql_clusters(report,deadline,gap,capture):
     except OSError:gap(root,'PostgreSQL data root inaccessible or symlinked')
 
 
+def lvm_host_tag_files(report,deadline,gap,capture):
+    """Capture /etc/lvm/lvm_<tag>.conf only (#1599): one directory listing, never a walk. Read-only; the
+    directory is opened with O_NOFOLLOW, and capture() records a symlinked name without following it."""
+    root=Path(LVM_TAG_ROOT)
+    try:
+        with scan_root(root) as fd:
+            names=[]
+            with os.scandir(fd) as entries:
+                for entry in entries:
+                    report['entries_examined']+=1
+                    if report['entries_examined']>SCAN_MAX_ENTRIES or time.monotonic()>deadline:raise TimeoutError('Traversal budget exhausted')
+                    if lvm_tag_file(LVM_TAG_ROOT+'/'+entry.name):names.append(entry.name)
+            names.sort(key=lambda n:n.encode('utf-8','surrogateescape'))
+            if len(names)>LVM_TAG_FILES:gap(root,'LVM host-tag file limit reached');names=names[:LVM_TAG_FILES]
+            for name in names:capture(fd,root,name)
+    except FileNotFoundError:report['missing_roots'].append(LVM_TAG_ROOT)
+    except TimeoutError:raise
+    except OSError:gap(root,'LVM configuration directory inaccessible or symlinked')
+
+
 def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
     paths=[] if custom_paths is None else custom_paths
     scope=validate_custom_paths(paths)
@@ -3956,7 +4003,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         if len(report['gaps'])<50:report['gaps'].append(str(path)+': '+reason)
     cron_total=[0]
     def capture(directory_fd,directory,name):
-        path=directory/name;fd=None;form=cron_format(path) if cron_jobs else None;at_name=at_job_name(path) if cron_jobs else None;anacron=cron_jobs and str(path)==ANACRONTAB;tcpw=cron_jobs and str(path) in TCP_WRAPPERS_FILES;kdump=cron_jobs and str(path)==KDUMP_CONF;request_key=cron_jobs and request_key_reads(str(path));autofs=cron_jobs and str(path)==AUTOFS_MASTER;clamav=CLAMAV_FILES.get(str(path)) if cron_jobs else None;lvm=cron_jobs and str(path) in LVM_FILES;rsnapshot=cron_jobs and str(path)==RSNAPSHOT_CONF;content=bytearray() if form or at_name or anacron or tcpw or kdump or request_key or autofs or clamav or lvm or rsnapshot else None
+        path=directory/name;fd=None;form=cron_format(path) if cron_jobs else None;at_name=at_job_name(path) if cron_jobs else None;anacron=cron_jobs and str(path)==ANACRONTAB;tcpw=cron_jobs and str(path) in TCP_WRAPPERS_FILES;kdump=cron_jobs and str(path)==KDUMP_CONF;request_key=cron_jobs and request_key_reads(str(path));autofs=cron_jobs and str(path)==AUTOFS_MASTER;clamav=CLAMAV_FILES.get(str(path)) if cron_jobs else None;lvm=cron_jobs and lvm_reads(str(path));rsnapshot=cron_jobs and str(path)==RSNAPSHOT_CONF;content=bytearray() if form or at_name or anacron or tcpw or kdump or request_key or autofs or clamav or lvm or rsnapshot else None
         dovecot=cron_jobs and dovecot_reads(str(path))
         if dovecot and content is None:content=bytearray()
         swanctl=cron_jobs and swanctl_reads(str(path))
@@ -4101,6 +4148,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                     capture(fd,path.parent,path.name)
             except FileNotFoundError:report['missing_roots'].append(value)
             except OSError:gap(path,'Persistence file parent inaccessible')
+        if lvm_tag_listing(paths):lvm_host_tag_files(report,deadline,gap,capture)
         for value in paths:
             if promoted_custom_path(value):continue
             path=Path(value);selected=False
