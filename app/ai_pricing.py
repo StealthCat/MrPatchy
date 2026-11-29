@@ -148,7 +148,7 @@ _call_catalog = ContextVar('ai_price_call_catalog', default=None)
 
 
 @contextmanager
-def call_snapshot():
+def call_snapshot(*, eager=True):
     """Price one provider call with a single catalog snapshot.
 
     The reservation ceiling is quoted when the call is admitted, but usage is
@@ -158,9 +158,10 @@ def call_snapshot():
     confirmation (or expiry) only affects calls admitted after it. Capped
     admission re-pins the snapshot under the shared budget lock with
     ``pin_call_catalog()``, so a confirmation completed before admission is
-    never missed.
+    never missed. The provider request path defers the first read so capped
+    calls can start with the authoritative under-lock snapshot.
     """
-    holder = [active_catalog()]
+    holder = [active_catalog() if eager else None]
     token = _call_catalog.set(holder)
     try:
         yield
@@ -180,9 +181,13 @@ def pin_call_catalog():
 
 
 def call_catalog():
-    """The current call's pinned snapshot, or the effective catalog outside a call."""
+    """Read and pin a deferred snapshot once, or use the existing pinned catalog."""
     holder = _call_catalog.get()
-    return holder[0] if holder is not None else active_catalog()
+    if holder is None:
+        return active_catalog()
+    if holder[0] is None:
+        return pin_call_catalog()
+    return holder[0]
 
 
 def revision(catalog):

@@ -230,8 +230,8 @@ def request(payload,key,timeout=60):
     encoded_body=_encode_request_body(provider_payload)
     with ExitStack() as stack:
         reservation=None
-        # One price snapshot from reservation through usage settlement (#1488).
-        stack.enter_context(ai_pricing.call_snapshot())
+        # Let a capped reservation pin the authoritative prices under its lock.
+        stack.enter_context(ai_pricing.call_snapshot(eager=False))
         try:
             with ai_runs.measure('provider_admission'):
                 stack.enter_context(ai_policy.provider())
@@ -247,6 +247,8 @@ def request(payload,key,timeout=60):
                     wait.retry_after=BUDGET_CONNECTION_RETRY_SECONDS
                     raise wait from None
                 ai_admission.admit(payload.get('model',''))
+            # Pin uncapped estimates before transmission. A capped reservation already did this.
+            ai_pricing.call_catalog()
             return _request(provider_payload,key,timeout,reservation,encoded_body)
         except Exception:
             ai_budget.release_unsent(reservation,'No provider request was sent.')

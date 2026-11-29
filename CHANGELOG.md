@@ -1,3 +1,9 @@
+## 1.153.2 — 2026-11-29
+
+1. [PR #1804](https://github.com/StealthCat/MrPatchy/pull/1804): Capped AI requests no longer load and validate a redundant price catalog before admission. They read the authoritative catalog once under the existing budget lock, and that same snapshot prices both the reservation and its settlement. Uncapped requests pin their price snapshot after admission and before the provider request, so a request deferred by backoff or rate admission reads no catalog at all. New price confirmations still apply before reservation, and unreadable prices still hold capped work. Compatibility: no schema, retention, authorization, reservation, pacing or transport change; production throughput remains open. Fixes #1803.
+
+Integrated through [PR #1808](https://github.com/StealthCat/MrPatchy/pull/1808). This source update does not publish a Docker image.
+
 ## 1.153.1 — 2026-11-29
 
 1. [PR #1800](https://github.com/StealthCat/MrPatchy/pull/1800): The AI diagnostics now show separately how long capped AI requests wait to acquire the shared budget lock and how long the reservation and reconciliation steps hold it (`budget_reserve_lock_wait`/`_hold` and `budget_reconcile_lock_wait`/`_hold`). Samples are written after the lock is released, an acquisition failure records only a wait sample, and uncapped calls keep their fast path. A deliberately cap-blocked admission records its hold sample with `outcome=error`, so that error share is not a failure rate. Compatibility: no schema, settings, budget rule, pricing, provider authorization, scheduling or ledger retention change; production throughput and failover validation remain open. Fixes #1799.
