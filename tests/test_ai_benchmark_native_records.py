@@ -11,6 +11,12 @@ SAME_SERVER_SOURCE = '3a06f2edb48d95f781f6758fe2a8500bb4f82197'
 PACED_SOURCE = '1994e4ad7f50fec2773c95f146ef5dfeb8f143a2'
 SLOW_PACED_SOURCE = '3beb4936ae7c4725c6d936b5864d547ef50ac1d5'
 SLOW_PACED_SAME_SERVER_SOURCE = 'faa69d09fc5eb9fdef41287312dfaf4013dcce90'
+BUDGET_LOCK_SOURCE = '5764009c451ff3f22619c5f7200fb77e1ed7e9d9'
+BUDGET_LOCK_STAGES = {
+    f'budget_{operation}_lock_{phase}'
+    for operation in ('reserve', 'reconcile')
+    for phase in ('wait', 'hold')
+}
 
 
 @pytest.fixture(params=[
@@ -34,6 +40,10 @@ SLOW_PACED_SAME_SERVER_SOURCE = 'faa69d09fc5eb9fdef41287312dfaf4013dcce90'
                   SLOW_PACED_SAME_SERVER_SOURCE, 1, 'rate_and_daily', 4500), id='sqlite-paced-slow-same-server'),
     pytest.param(('ai-paced-slow-faa69d0-mysql-linux-same-server', 'mysql', '8.4.13',
                   SLOW_PACED_SAME_SERVER_SOURCE, 1, 'rate_and_daily', 4500), id='mysql-paced-slow-same-server'),
+    pytest.param(('ai-capped-5764009-sqlite-linux', 'sqlite', '3.45.1',
+                  BUDGET_LOCK_SOURCE, 8, 'daily_cap', 150), id='sqlite-budget-lock-v1155'),
+    pytest.param(('ai-capped-5764009-mysql-linux', 'mysql', '8.4.13',
+                  BUDGET_LOCK_SOURCE, 8, 'daily_cap', 150), id='mysql-budget-lock-v1155'),
 ])
 def archive(request):
     name, *configuration = request.param
@@ -69,6 +79,11 @@ def test_retained_native_provenance_and_coverage(archive, pairs):
     provenance = (records / 'provenance.txt').read_text(encoding='utf-8').splitlines()
     assert provenance[0] == f'commit={source}'
     assert provenance[1].startswith('Linux ')
+    if source == BUDGET_LOCK_SOURCE:
+        assert f'database={backend}' in provenance
+        assert f'fixture_hosts={hosts}' in provenance
+        assert f'ai_control_mode={control_mode}' in provenance
+        assert f'provider_delay_ms={delay_ms}' in provenance
     if control_mode == 'rate_and_daily':
         assert 'ai_control_mode=rate_and_daily' in provenance
         assert 'starts_per_hour=1000' in provenance
@@ -114,3 +129,7 @@ def test_retained_native_provenance_and_coverage(archive, pairs):
             assert report['stages']['ssh_evidence']['count'] == 4
             assert report['provider_calls'] == 12 and report['fixture_budget']['settled_calls'] == 12
             assert report['fixture_budget']['settled_microusd'] == 240
+            if source == BUDGET_LOCK_SOURCE:
+                timings = report['persisted_stages']
+                assert BUDGET_LOCK_STAGES <= timings.keys()
+                assert all(timings[stage]['count'] == 12 for stage in BUDGET_LOCK_STAGES)

@@ -1,0 +1,378 @@
+{
+  "budget_lock_timing_differences": {
+    "budget_reconcile_lock_hold": {
+      "p50_ms": {
+        "max": 2.59,
+        "median": 1.107,
+        "min": 0.199,
+        "pair_count": 6
+      },
+      "p95_ms": {
+        "max": 27.975,
+        "median": 8.5015,
+        "min": 2.703,
+        "pair_count": 6
+      }
+    },
+    "budget_reconcile_lock_wait": {
+      "p50_ms": {
+        "max": 0.438,
+        "median": 0.1315,
+        "min": -0.001,
+        "pair_count": 6
+      },
+      "p95_ms": {
+        "max": 9.633,
+        "median": 3.895,
+        "min": 0.645,
+        "pair_count": 6
+      }
+    },
+    "budget_reserve_lock_hold": {
+      "p50_ms": {
+        "max": 3.382,
+        "median": 2.855,
+        "min": 2.138,
+        "pair_count": 6
+      },
+      "p95_ms": {
+        "max": 22.451,
+        "median": 8.789,
+        "min": 4.169,
+        "pair_count": 6
+      }
+    },
+    "budget_reserve_lock_wait": {
+      "p50_ms": {
+        "max": 0.352,
+        "median": 0.0965,
+        "min": 0.06,
+        "pair_count": 6
+      },
+      "p95_ms": {
+        "max": 23.321,
+        "median": 7.029,
+        "min": 1.977,
+        "pair_count": 6
+      }
+    }
+  },
+  "budget_timing_differences": {
+    "budget_reconciliation": {
+      "p50_ms": {
+        "max": 3.449,
+        "median": 1.7035,
+        "min": 0.213,
+        "pair_count": 6
+      },
+      "p95_ms": {
+        "max": 29.943,
+        "median": 12.686,
+        "min": 2.636,
+        "pair_count": 6
+      }
+    },
+    "budget_reservation": {
+      "p50_ms": {
+        "max": 6.346,
+        "median": 3.919,
+        "min": 2.766,
+        "pair_count": 6
+      },
+      "p95_ms": {
+        "max": 39.101,
+        "median": 13.1065,
+        "min": 6.483,
+        "pair_count": 6
+      }
+    }
+  },
+  "capability": {
+    "fixture_budget": {
+      "cap_usd": 10,
+      "pricing_version": "synthetic-v1",
+      "settled_calls": 12,
+      "settled_microusd": 240,
+      "timezone": "UTC"
+    },
+    "input_tokens": 1200,
+    "output_tokens": 240,
+    "provider_calls": 12,
+    "runs": 8,
+    "stage_samples": {
+      "admission": 8,
+      "one_stage": 4,
+      "provider": 12,
+      "queue_age": 8,
+      "receipt_persistence": 12,
+      "run": 8,
+      "ssh_evidence": 4,
+      "two_stage": 4,
+      "usage_persistence": 12
+    },
+    "workload_fingerprint": {
+      "sha256": "9014ae6c2139f0875c424df4f876c657b07fd161ce04d408227066f1c8273a89",
+      "version": 1
+    }
+  },
+  "capability_equivalent": true,
+  "fixture_only": true,
+  "interpretation": "Each difference is parallel minus serial within one pair. Median and range describe the spread in these disposable, synthetic fixture runs.",
+  "pair_count": 6,
+  "paired_differences": {
+    "elapsed_seconds": {
+      "absolute": {
+        "max": -1.597,
+        "median": -1.655,
+        "min": -1.817
+      },
+      "percent": {
+        "max": -54.117,
+        "median": -55.307,
+        "min": -57.646
+      }
+    },
+    "runs_per_second": {
+      "absolute": {
+        "max": 3.483,
+        "median": 3.31,
+        "min": 3.198
+      },
+      "percent": {
+        "max": 136.013,
+        "median": 123.8225,
+        "min": 117.964
+      }
+    }
+  },
+  "pairs": [
+    {
+      "elapsed_seconds": {
+        "absolute": -1.707,
+        "baseline": 3.01,
+        "candidate": 1.303,
+        "percent": -56.711,
+        "percent_unavailable": null
+      },
+      "parallel_peak_provider_requests": 4,
+      "parallel_report": "pair-1-slots-4.json",
+      "runs_per_second": {
+        "absolute": 3.483,
+        "baseline": 2.658,
+        "candidate": 6.141,
+        "percent": 131.038,
+        "percent_unavailable": null
+      },
+      "serial_peak_provider_requests": 1,
+      "serial_report": "pair-1-slots-1.json"
+    },
+    {
+      "elapsed_seconds": {
+        "absolute": -1.613,
+        "baseline": 2.964,
+        "candidate": 1.351,
+        "percent": -54.42,
+        "percent_unavailable": null
+      },
+      "parallel_peak_provider_requests": 4,
+      "parallel_report": "pair-2-slots-4.json",
+      "runs_per_second": {
+        "absolute": 3.222,
+        "baseline": 2.699,
+        "candidate": 5.921,
+        "percent": 119.378,
+        "percent_unavailable": null
+      },
+      "serial_peak_provider_requests": 1,
+      "serial_report": "pair-2-slots-1.json"
+    },
+    {
+      "elapsed_seconds": {
+        "absolute": -1.617,
+        "baseline": 2.959,
+        "candidate": 1.342,
+        "percent": -54.647,
+        "percent_unavailable": null
+      },
+      "parallel_peak_provider_requests": 4,
+      "parallel_report": "pair-3-slots-4.json",
+      "runs_per_second": {
+        "absolute": 3.257,
+        "baseline": 2.704,
+        "candidate": 5.961,
+        "percent": 120.451,
+        "percent_unavailable": null
+      },
+      "serial_peak_provider_requests": 1,
+      "serial_report": "pair-3-slots-1.json"
+    },
+    {
+      "elapsed_seconds": {
+        "absolute": -1.817,
+        "baseline": 3.152,
+        "candidate": 1.335,
+        "percent": -57.646,
+        "percent_unavailable": null
+      },
+      "parallel_peak_provider_requests": 4,
+      "parallel_report": "pair-4-slots-4.json",
+      "runs_per_second": {
+        "absolute": 3.452,
+        "baseline": 2.538,
+        "candidate": 5.99,
+        "percent": 136.013,
+        "percent_unavailable": null
+      },
+      "serial_peak_provider_requests": 1,
+      "serial_report": "pair-4-slots-1.json"
+    },
+    {
+      "elapsed_seconds": {
+        "absolute": -1.693,
+        "baseline": 3.025,
+        "candidate": 1.332,
+        "percent": -55.967,
+        "percent_unavailable": null
+      },
+      "parallel_peak_provider_requests": 4,
+      "parallel_report": "pair-5-slots-4.json",
+      "runs_per_second": {
+        "absolute": 3.363,
+        "baseline": 2.644,
+        "candidate": 6.007,
+        "percent": 127.194,
+        "percent_unavailable": null
+      },
+      "serial_peak_provider_requests": 1,
+      "serial_report": "pair-5-slots-1.json"
+    },
+    {
+      "elapsed_seconds": {
+        "absolute": -1.597,
+        "baseline": 2.951,
+        "candidate": 1.354,
+        "percent": -54.117,
+        "percent_unavailable": null
+      },
+      "parallel_peak_provider_requests": 4,
+      "parallel_report": "pair-6-slots-4.json",
+      "runs_per_second": {
+        "absolute": 3.198,
+        "baseline": 2.711,
+        "candidate": 5.909,
+        "percent": 117.964,
+        "percent_unavailable": null
+      },
+      "serial_peak_provider_requests": 1,
+      "serial_report": "pair-6-slots-1.json"
+    }
+  ],
+  "parallel": {
+    "ai_control_mode": "daily_cap",
+    "ai_control_mode_source": "report",
+    "concurrency": 4,
+    "cost_status": "unavailable: synthetic model/usage, no paid API calls",
+    "database": "sqlite",
+    "database_version": "3.45.1",
+    "execution": "parallel",
+    "fixture_hosts": 8,
+    "persistence_delay_ms": 15,
+    "persistence_delay_source": "report",
+    "provider_delay_ms": 150,
+    "queue_age_seconds": 2,
+    "queue_age_source": "report",
+    "retained_history_rows": 1000,
+    "runs": 8,
+    "single_server_slots": null,
+    "source_commit": "5764009c451ff3f22619c5f7200fb77e1ed7e9d9",
+    "ssh_delay_ms": 50,
+    "ssh_delay_source": "report"
+  },
+  "schema_version": 1,
+  "serial": {
+    "ai_control_mode": "daily_cap",
+    "ai_control_mode_source": "report",
+    "concurrency": 1,
+    "cost_status": "unavailable: synthetic model/usage, no paid API calls",
+    "database": "sqlite",
+    "database_version": "3.45.1",
+    "execution": "serial",
+    "fixture_hosts": 8,
+    "persistence_delay_ms": 15,
+    "persistence_delay_source": "report",
+    "provider_delay_ms": 150,
+    "queue_age_seconds": 2,
+    "queue_age_source": "report",
+    "retained_history_rows": 1000,
+    "runs": 8,
+    "single_server_slots": null,
+    "source_commit": "5764009c451ff3f22619c5f7200fb77e1ed7e9d9",
+    "ssh_delay_ms": 50,
+    "ssh_delay_source": "report"
+  },
+  "stage_p50_ms_differences": {
+    "admission": {
+      "max": 49.603,
+      "median": 42.607,
+      "min": 35.273
+    },
+    "claim_lock": {
+      "max": 9.696,
+      "median": 3.485,
+      "min": 1.653,
+      "pair_count": 6
+    },
+    "claim_lock_hold": {
+      "max": 12.7,
+      "median": 7.5905,
+      "min": 6.18,
+      "pair_count": 6
+    },
+    "executor_wait": {
+      "max": -1053.57,
+      "median": -1078.0415,
+      "min": -1115.261,
+      "pair_count": 6
+    },
+    "one_stage": {
+      "max": 205.125,
+      "median": 190.4115,
+      "min": 156.247
+    },
+    "provider": {
+      "max": 26.623,
+      "median": 16.4995,
+      "min": 4.244
+    },
+    "queue_age": {
+      "max": -984.729,
+      "median": -1021.6225,
+      "min": -1061.028
+    },
+    "receipt_persistence": {
+      "max": 3.814,
+      "median": 1.6495,
+      "min": 0.943
+    },
+    "run": {
+      "max": 123.328,
+      "median": 112.2415,
+      "min": 80.847
+    },
+    "ssh_evidence": {
+      "max": 0.219,
+      "median": 0.0805,
+      "min": -0.001
+    },
+    "two_stage": {
+      "max": 218.121,
+      "median": 199.9185,
+      "min": 135.857
+    },
+    "usage_persistence": {
+      "max": 4.363,
+      "median": 2.399,
+      "min": -0.109
+    }
+  }
+}
