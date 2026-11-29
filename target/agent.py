@@ -3949,6 +3949,9 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
     scope=validate_custom_paths(paths)
     report={'scope':scope,'entries':[],'entries_examined':0,
             'skipped':0,'gaps':[],'missing_roots':[],'state':'incomplete'}
+    # The order the walk met each request-key drop-in it captured (#1632). scan_entries keeps the
+    # unsorted scandir() stream, which is the readdir() order /sbin/request-key reads them in.
+    if cron_jobs:report['request_key_order']=[]
     def gap(path,reason):
         report['skipped']+=1
         if len(report['gaps'])<50:report['gaps'].append(str(path)+': '+reason)
@@ -4063,6 +4066,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
             if dkms and row['kind']=='regular':
                 row['dkms']=parse_dkms_conf(bytes(content))
             report['entries'].append(row)
+            if request_key and row['kind']=='regular' and str(directory)==REQUEST_KEY_DIR:
+                report['request_key_order'].append(str(path))
         except (OSError,ValueError) as error:gap(path,type(error).__name__)
         finally:
             if fd is not None:os.close(fd)

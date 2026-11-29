@@ -219,6 +219,20 @@ def request_key_reads(path):
     return parent==REQUEST_KEY_DIR and not name.startswith('.') and len(name)>=5 and name.endswith('.conf')
 
 
+def request_key_dropins(entries):
+    """Paths of the captured regular drop-ins /sbin/request-key reads (request-key.conf excluded)."""
+    return [e['path'] for e in entries if e.get('kind')=='regular' and e['path']!=REQUEST_KEY_CONF and request_key_reads(e['path'])]
+
+
+def validate_request_key_order(order,entries):
+    """Newer agents report the readdir() order their walk met each captured request-key drop-in (#1632).
+
+    It must name every captured regular drop-in request-key reads exactly once, and nothing else."""
+    if not isinstance(order,list) or len(order)>256 or not all(isinstance(p,str) for p in order) or len(set(order))!=len(order):
+        raise ValueError('Invalid request-key drop-in order')
+    if set(order)!=set(request_key_dropins(entries)):raise ValueError('Invalid request-key drop-in order')
+
+
 def _request_key_pattern(value):
     return isinstance(value,str) and 1<=len(value)<=256 and '\x00' not in value
 
@@ -1372,6 +1386,7 @@ def validate(inventory):
             if row['kind']!='regular':raise ValueError('DKMS lines require a regular file')
             validate_dkms(row['dkms'],path)
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
+    if 'request_key_order' in inventory:validate_request_key_order(inventory['request_key_order'],entries)
     if inventory['state']=='collected' and (gaps or inventory['skipped']):raise ValueError('Persistence coverage contradicts collected state')
 
 
