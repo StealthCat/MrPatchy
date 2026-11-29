@@ -4265,10 +4265,12 @@ def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False
     context = report['persistence']
     if context is not None and cron_jobs is True and '/etc/systemd/system' in context['scope']:
         context['systemctl_release'] = inspect_systemctl_release(bounded, deadline)
-    report['finished']=time.time()
-    # Keep the same inspection receipt bound as the controller (app/incidents.py).
-    if context is not None and 'systemctl_release' in context and len(json.dumps(report)) > 2_000_000:
+        report['finished'] = time.time()
+        # Keep the same inspection receipt bound as the controller (app/incidents.py).
+        if len(json.dumps(report)) <= 2_000_000:
+            return report
         del context['systemctl_release']
+    report['finished']=time.time()
     return report
 
 
