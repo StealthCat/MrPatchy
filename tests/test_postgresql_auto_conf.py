@@ -177,8 +177,16 @@ def test_adding_the_data_root_keeps_earlier_baselines_comparable():
     assert result['newly_in_scope'] == [DATA]
 
 
-@pytest.mark.skipif(not os.access('/var/lib/postgresql', os.R_OK) or not Path('/etc/postgresql').is_dir(),
-                    reason='native Debian-family PostgreSQL cluster not readable here')
+def _native_auto_conf_readable():
+    # A runner image can ship /etc/postgresql and a readable /var/lib/postgresql while the cluster
+    # directory itself stays postgres-only (mode 0700). Require an actually readable cluster file.
+    if not Path(PG).is_dir():
+        return False
+    return any(os.access(path, os.R_OK) for path in Path(DATA).glob('*/*/postgresql.auto.conf'))
+
+
+@pytest.mark.skipif(not _native_auto_conf_readable(),
+                    reason='no readable native Debian-family cluster postgresql.auto.conf here')
 def test_native_cluster_auto_conf_is_collected_and_evaluated():
     result = agent.persistence_inventory(time.monotonic() + 30, cron_jobs=True)
     persistence.validate(result)
