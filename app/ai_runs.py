@@ -104,7 +104,9 @@ def shared_run_ids(s, run_ids):
 # cache ledger. Monotonic elapsed time never depends on host wall-clock changes.
 TIMING_STAGES = {'provider_admission','provider','receipt_persistence','usage_persistence',
                  'ssh_evidence','evidence_persistence','result_persistence','run','admission','queue_age',
-                 'file_provenance','known_good_lookup','claim_lock','claim_lock_hold','oldest_update_age'}
+                 'file_provenance','known_good_lookup','claim_lock','claim_lock_hold','oldest_update_age',
+                 'budget_reserve_lock_wait','budget_reserve_lock_hold',
+                 'budget_reconcile_lock_wait','budget_reconcile_lock_hold'}
 
 
 TIMING_SUMMARY_RUN_LIMIT = 100

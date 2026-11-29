@@ -56,6 +56,82 @@ def test_default_cap_is_normalized_and_matches_budget_summary(admin, endpoint):
     assert state['ai_budget']['remaining_usd'] == '10'
 
 
+@pytest.mark.parametrize("operation", ["reserve", "reconcile"])
+def test_budget_lock_timings_are_buffered_after_release(admin, monkeypatch, operation):
+    configure()
+    if operation == "reconcile":
+        reservation = ai_budget.reserve(payload())
+        ai_budget.mark_sent(reservation, "fixture-receipt")
+
+    events = []
+    lock_held = False
+    real_lock = ai_budget.Lock
+    real_timing = ai_runs.timing
+
+    @contextmanager
+    def recording_lock(name):
+        nonlocal lock_held
+        try:
+            with real_lock(name):
+                lock_held = True
+                yield
+        finally:
+            lock_held = False
+
+    def record(stage, seconds, outcome="complete"):
+        if stage.startswith("budget_"):
+            assert not lock_held
+            events.append((stage, outcome))
+        real_timing(stage, seconds, outcome)
+
+    monkeypatch.setattr(ai_budget, "Lock", recording_lock)
+    monkeypatch.setattr(ai_runs, "timing", record)
+    with ai_runs.track("triage", payload()["model"]):
+        if operation == "reserve":
+            assert ai_budget.reserve(payload())
+        else:
+            ai_budget.reconcile(reservation, {"status": "estimated", "pricing": {"estimated_usd": "0.001"}})
+
+    wait_stage = f"budget_{operation}_lock_wait"
+    hold_stage = f"budget_{operation}_lock_hold"
+    assert events == [(wait_stage, "complete"), (hold_stage, "complete")]
+    summary = admin.get("/api/ai/triage/timings").json()
+    for stage in (wait_stage, hold_stage):
+        assert summary["stages"][stage]["samples"] == 1
+        assert summary["stages"][stage]["errors"] == 0
+        assert summary["stages"][stage]["p50_ms"] >= 0
+
+
+@pytest.mark.parametrize("case", ["uncapped", "lock_failure", "guarded_failure"])
+def test_budget_lock_timings_preserve_admission_outcomes(admin, monkeypatch, case):
+    configure(mode="unthrottled" if case == "uncapped" else "daily_cap")
+    events = []
+    monkeypatch.setattr(ai_runs, "timing", lambda stage, seconds, outcome="complete": events.append((stage, outcome)))
+
+    if case == "lock_failure":
+        def unavailable(_name):
+            raise RuntimeError("fixture lock unavailable")
+        monkeypatch.setattr(ai_budget, "Lock", unavailable)
+
+    if case == "uncapped":
+        assert ai_budget.reserve(payload()) is None
+        assert events == []
+    elif case == "lock_failure":
+        with pytest.raises(RuntimeError, match="fixture lock unavailable"):
+            ai_budget.reserve(payload())
+        assert events == [("budget_reserve_lock_wait", "error")]
+    else:
+        with pytest.raises(ai.AIError, match="safe reservation"):
+            ai_budget.reserve(payload("private-model"))
+        assert events == [
+            ("budget_reserve_lock_wait", "complete"),
+            ("budget_reserve_lock_hold", "error"),
+        ]
+
+    with Session() as session:
+        assert session.query(ai_budget.BudgetEntry).count() == 0
+
+
 def test_capped_unknown_pricing_fails_before_rate_or_provider(admin, monkeypatch):
     configure(mode='rate_and_daily')
     sent=[]
