@@ -117,19 +117,49 @@ GLOBAL_COMMANDS: dict[str, tuple[str, str]] = {
     'log nt token command': ('not_assessed', 'logon'),
 }
 
+# Share (P_LOCAL) printing commands (#1580 increment 6), with the trigger smbd's generic print
+# backend runs each on. Only printable shares run them, and only when ``printing`` selects the
+# generic backend (every type except ``cups`` and ``iprint``, whose backends talk to the print
+# server through its library and ignore these values; ``lpq command`` then only names the queue).
+PRINT_COMMANDS: dict[str, str] = {
+    'print command': 'print_job_submit',
+    'lpq command': 'print_queue_status',
+    'lprm command': 'print_job_delete',
+    'lppause command': 'print_job_pause',
+    'lpresume command': 'print_job_resume',
+    'queuepause command': 'print_queue_pause',
+    'queueresume command': 'print_queue_resume',
+}
+_LIBRARY_BACKENDS = ('cups', 'iprint')
+# ``init_printer_values``: the command values ``printing = <type>`` in a share section resets that
+# share to (Samba 4.19 loadparm.c). In ``[global]`` it changes only the type: native ``testparm``
+# keeps the default commands, so shares inherit the type with the cups defaults below.
+_BSD = {'lpq command': "lpq -P'%p'", 'lprm command': "lprm -P'%p' %j", 'print command': "lpr -r -P'%p' %s"}
+_LPRNG = {**_BSD, 'queuepause command': "lpc stop '%p'", 'queueresume command': "lpc start '%p'",
+          'lppause command': "lpc hold '%p' %j", 'lpresume command': "lpc release '%p' %j"}
+_SYSV = {'lpq command': 'lpstat -o%p', 'lprm command': 'cancel %p-%j', 'print command': 'lp -c -d%p %s; rm %s',
+         'queuepause command': 'disable %p', 'queueresume command': 'enable %p',
+         'lppause command': 'lp -i %p-%j -H hold', 'lpresume command': 'lp -i %p-%j -H resume'}
+_CUPS = {'lpq command': '%p', 'lprm command': '', 'print command': '', 'lppause command': '', 'lpresume command': '',
+         'queuepause command': '', 'queueresume command': ''}
+PRINTING_DEFAULTS: dict[str, dict[str, str]] = {
+    'sysv': _SYSV, 'aix': _BSD, 'hpux': _SYSV, 'bsd': _BSD,
+    'qnx': {'lpq command': 'lpq -P%p', 'lprm command': 'lprm -P%p %j', 'print command': 'lp -r -P%p %s'},
+    'plp': _LPRNG, 'lprng': _LPRNG, 'cups': _CUPS, 'iprint': _CUPS, 'nt': _BSD, 'os2': _BSD,
+}
+# Ubuntu and RPM-family Samba builds are built with CUPS, so the compiled-in type is ``cups``.
+DEFAULT_PRINTING = 'cups'
+
 # Command-bearing parameters this increment does not evaluate. Setting one is reported
 # as a non-blocking note so the result never implies they were inspected.
-_LOCAL_NOT_EVALUATED = (
-    'print command', 'lpq command', 'lprm command', 'lppause command', 'lpresume command',
-    'queuepause command', 'queueresume command',
-)
+_LOCAL_NOT_EVALUATED: tuple[str, ...] = ()
 _GLOBAL_NOT_EVALUATED = (
     'dns update command', 'nsupdate command', 'samba kcc command', 'spn update command',
     'gpo update command', 'mit kdc command',
 )
 NOT_EVALUATED = (*_LOCAL_NOT_EVALUATED, *_GLOBAL_NOT_EVALUATED)
 
-_BOOLEAN_SHARE = ('available', 'root preexec close', 'preexec close', 'enable asu support')
+_BOOLEAN_SHARE = ('available', 'root preexec close', 'preexec close', 'enable asu support', 'printable')
 # Share parameters that change the account ``preexec``/``postexec`` run as.
 _ACCOUNT_PARAMS = ('force user', 'admin users')
 # Shares smbd adds after loading (``lp_add_ipc``) from the final ``[global]`` defaults.
@@ -143,14 +173,15 @@ def _key(name: str) -> str:
     return ''.join(ch for ch in name if ch not in _WS).lower()
 
 
-_SYNONYMS = {'exec': 'preexec'}
-_CANONICAL = {_key(n): n for n in (*SHARE_COMMANDS, *CLOSE_FLAGS, *FILE_COMMANDS, *GLOBAL_COMMANDS, *NOT_EVALUATED,
-                                   'available', 'include', 'copy', 'config file', 'config backend',
+_SYNONYMS = {'exec': 'preexec', 'print ok': 'printable'}
+_CANONICAL = {_key(n): n for n in (*SHARE_COMMANDS, *CLOSE_FLAGS, *FILE_COMMANDS, *PRINT_COMMANDS, *GLOBAL_COMMANDS,
+                                   *NOT_EVALUATED, 'printing', 'printable', 'available', 'include', 'copy', 'config file', 'config backend',
                                    'enable asu support', *_ACCOUNT_PARAMS)}
 _CANONICAL.update({_key(k): v for k, v in _SYNONYMS.items()})
 _GLOBAL_ONLY = {*GLOBAL_COMMANDS, *_GLOBAL_NOT_EVALUATED, 'config file', 'config backend', 'enable asu support'}
 # Share (P_LOCAL) parameters this contract tracks, which ``copy =`` copies between shares.
-_LOCAL_TRACKED = (*SHARE_COMMANDS, *CLOSE_FLAGS, *FILE_COMMANDS, *_LOCAL_NOT_EVALUATED, 'available', *_ACCOUNT_PARAMS)
+_LOCAL_TRACKED = (*SHARE_COMMANDS, *CLOSE_FLAGS, *FILE_COMMANDS, *PRINT_COMMANDS, *_LOCAL_NOT_EVALUATED, 'printing',
+                  'printable', 'available', *_ACCOUNT_PARAMS)
 
 
 def _logical_lines(text: str):
@@ -217,6 +248,7 @@ _REJECT_REASONS = {
     'copy_source_not_found': 'copy = names no share defined before this line',
     'copy_self': 'copy = names the share it is in',
     'copy_in_global': 'copy = in [global] has no share to copy into',
+    'invalid_printing': 'printing = is not a print system this Samba build supports',
 }
 
 
@@ -251,7 +283,7 @@ def command_parameter(name: str) -> bool:
     """Whether a trimmed parameter name holds a command (agents redact these values)."""
     canonical = _CANONICAL.get(_key(name))
     return (canonical in SHARE_COMMANDS or canonical in FILE_COMMANDS or canonical in GLOBAL_COMMANDS
-            or canonical in NOT_EVALUATED)
+            or canonical in PRINT_COMMANDS or canonical in NOT_EVALUATED)
 
 
 def analyze(config_text: str | None, includes: Mapping[str, str | None] | None = None,
@@ -271,7 +303,9 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
         if len(gaps) < 64:
             gaps.append({'code': code, 'detail': detail, 'blocking': True})
 
-    defaults: dict[str, tuple[str, str, int]] = {}
+    # init_globals: the compiled-in print system and its init_printer_values commands.
+    defaults: dict[str, tuple[str, str, int]] = {
+        name: (value, '', 0) for name, value in PRINTING_DEFAULTS[DEFAULT_PRINTING].items() if value}
     globals_: dict[str, tuple[str, str, int]] = {}
     shares: dict[str, dict[str, Any]] = {}
     state: dict[str, Any] = {'section': None, 'files': 0, 'bytes': 0, 'reject': None}
@@ -313,6 +347,23 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
             return
         if canonical == 'copy':
             copy(value, path, line)
+            return
+        if canonical == 'printing':
+            kind = value.lower()
+            if kind not in PRINTING_DEFAULTS:
+                reject('invalid_printing', path, line)
+            if section is None:
+                defaults['printing'] = (kind, path, line)
+                return
+            section['params']['printing'] = (kind, path, line)
+            section['explicit'].add('printing')
+            section['copied'].pop('printing', None)
+            # handle_printing -> init_printer_values resets the commands its type lists (the
+            # others keep their values) without marking them as set, so a later ``copy`` still
+            # replaces them.
+            for name, default in PRINTING_DEFAULTS[kind].items():
+                section['params'][name] = (default, path, line)
+                section['copied'].pop(name, None)
             return
         if canonical in _BOOLEAN_SHARE or canonical in CLOSE_FLAGS:
             low = value.lower()
@@ -372,7 +423,15 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
             return
         process(value, includes[value], depth + 1)
 
+    def finish_section() -> None:
+        # service_ok, run when each section ends: a [printers] section is made printable then, so a
+        # share that later copies it is printable too.
+        section = state['section']
+        if section is not None and _key(section['name']) == 'printers' and not _bool(section['params'].get('printable'), False):
+            section['params']['printable'] = ('yes', '', 0)
+
     def start_section(raw: str) -> None:
+        finish_section()
         key = _key(raw)
         if key in ('global', 'globals'):
             state['section'] = None
@@ -423,6 +482,7 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
     else:
         try:
             process(config_path, config_text, 0)
+            finish_section()
         except _Reject:
             loads = False
             reject_reason = _reject_reason(*state['reject'])
@@ -458,9 +518,6 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
             params = share['params']
             available = _bool(params.get('available'), True)
             template = share['name'].lower() if share['name'].lower() in ('homes', 'printers') else None
-            for name in _LOCAL_NOT_EVALUATED:
-                if params.get(name, ('',))[0]:
-                    configured_not_evaluated.add(name)
             forced = params.get('force user', ('', '', 0))
             admins = params.get('admin users', ('', '', 0))[0] or None
             user_account = 'connecting_user'
@@ -508,6 +565,37 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
                     'refuses_connection_on_failure': False,
                     'primary_group': spec['primary_group'],
                     'client_supplied_program': spec['client_supplied_program'],
+                })
+            printing = params.get('printing', (DEFAULT_PRINTING, '', 0))
+            if not _bool(params.get('printable'), False):
+                continue
+            library = printing[0] in _LIBRARY_BACKENDS
+            for name, trigger in PRINT_COMMANDS.items():
+                value, path, line = params.get(name, ('', '', 0))
+                if not value:
+                    continue
+                if library:
+                    if (path, line) != ('', 0):
+                        notes.append(f'{path}:{line}: [{share["name"]}] {name} is ignored by the {printing[0]} print backend')
+                    continue
+                if (path, line) == ('', 0):
+                    source = 'built_in_default'
+                elif (path, line) == printing[1:] and value == PRINTING_DEFAULTS[printing[0]].get(name):
+                    source = 'printing_default'
+                else:
+                    source = 'configured'
+                commands.append({
+                    'parameter': name, 'share': share['name'], 'template': template, 'command': value,
+                    'implicit_share': share['implicit'],
+                    'copied_from': share['copied'].get(name),
+                    'account': 'not_assessed', 'trigger': trigger,
+                    'file': path or None, 'line': line or None,
+                    'forced_user': forced[0] or None,
+                    'root_for_admin_users': None,
+                    'share_available': available,
+                    'refuses_connection_on_failure': False,
+                    'primary_group': None, 'client_supplied_program': False,
+                    'printing': printing[0], 'value_source': source,
                 })
     if len(commands) > MAX_COMMANDS:
         gap('too_many_commands', f'more than {MAX_COMMANDS} commands')

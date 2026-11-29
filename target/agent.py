@@ -2279,6 +2279,161 @@ def parse_rsnapshot_conf(data):
         result['statements'].append({'line':first,'end':i,'directive':var,'values':values})
     return result
 
+# System git configuration (#1535): /etc/gitconfig is parsed, from the hashed bytes, with a copy of the git 2.43
+# config.c rules app/git_system_config.parse_config follows. Nothing is run, no include is opened and no command
+# is looked up. Only entries whose values app/git_system_config reads (aliases, pagers, editors, helpers, hooks,
+# drivers, gpg programs, include paths and protocol.allow) are reported; every other entry is only counted, so
+# values such as http.extraHeader never leave the server. Values and subsections get the cron best-effort
+# redaction plus URL userinfo removal and are cut to 512 characters; both are flagged as inexact by line.
+GIT_SYSTEM_CONFIG = '/etc/gitconfig'
+GIT_CONFIG_TEXT_LIMIT = 262144
+GIT_CONFIG_ENTRY_LIMIT = 8192
+GIT_CONFIG_REPORTED = 1024
+GIT_CONFIG_SPACE = ' \t\n\r'
+GIT_CONFIG_SIMPLE = frozenset(('core.pager','core.editor','sequence.editor','core.sshcommand','core.askpass',
+                               'core.gitproxy','core.fsmonitor','diff.external','interactive.difffilter',
+                               'gpg.program','gpg.openpgp.program','gpg.x509.program','gpg.ssh.program',
+                               'gpg.ssh.defaultkeycommand','uploadpack.packobjectshook','web.browser',
+                               'core.hookspath','include.path','protocol.allow','protocol.ext.allow'))
+GIT_CONFIG_DRIVERS = frozenset((('diff','command'),('diff','textconv'),('filter','clean'),('filter','smudge'),
+                                ('filter','process'),('merge','driver'),('difftool','cmd'),('mergetool','cmd'),
+                                ('browser','cmd')))
+# Everything from :// to the last @ in the value is withheld, even when '/' or white space means git would not
+# read it as userinfo: an administrator may still have typed a real password there (#1795 review).
+def git_config_mask_userinfo(value):
+    """Withhold value[first '://' + 3 : last '@'], in linear time; unchanged when no '@' follows a '://'."""
+    start=value.find('://');end=value.rfind('@')
+    if start<0 or end<start+3:return value
+    return value[:start+3]+'[REDACTED]'+value[end:]
+
+
+class _GitConfigError(Exception):
+    pass
+
+
+def _git_config_entries(text,verbatim):
+    """git 2.43 config.c over one file: [(line, section, subsection, key, value)], or _GitConfigError(line, reason)."""
+    text=text[1:] if text.startswith('﻿') else text
+    state={'pos':0,'line':1,'eof':False}
+    def nxt():
+        if state['pos']>=len(text):state['eof']=True;return '\n'
+        c=text[state['pos']];state['pos']+=1
+        if c=='\r' and text[state['pos']:state['pos']+1]=='\n':c='\n';state['pos']+=1
+        if c=='\n':state['line']+=1
+        return c
+    def value():
+        out=[];space=[];quote=comment=False;start=state['line']
+        while True:
+            c=nxt()
+            if c=='\n':
+                if quote:raise _GitConfigError(start,'unterminated_quote')
+                return ''.join(out)
+            if comment:continue
+            if c in GIT_CONFIG_SPACE and not quote:
+                if out:space.append(c if verbatim else ' ')
+                continue
+            if not quote and c in ';#':comment=True;continue
+            out.extend(space);space=[]
+            if c=='\\':
+                c=nxt()
+                if c=='\n':continue
+                mapped={'t':'\t','b':'\b','n':'\n','\\':'\\','"':'"'}.get(c)
+                if mapped is None:raise _GitConfigError(state['line'],'invalid_escape')
+                out.append(mapped);continue
+            if c=='"':quote=not quote;continue
+            out.append(c)
+    def header():
+        name=[]
+        while True:
+            c=nxt()
+            if state['eof']:raise _GitConfigError(state['line'],'unterminated_section')
+            if c in GIT_CONFIG_SPACE:break
+            if c==']':return ''.join(name),None
+            if not (c.isascii() and (c.isalnum() or c in '-.')):raise _GitConfigError(state['line'],'invalid_section')
+            name.append(c.lower())
+        c=nxt()
+        while c in ' \t':c=nxt()
+        if c!='"':raise _GitConfigError(state['line'],'invalid_section')
+        sub=[]
+        while True:
+            c=nxt()
+            if c=='\n':raise _GitConfigError(state['line']-1,'invalid_subsection')
+            if c=='"':break
+            if c=='\\':
+                c=nxt()
+                if c=='\n':raise _GitConfigError(state['line']-1,'invalid_subsection')
+            sub.append(c)
+        if nxt()!=']':raise _GitConfigError(state['line'],'invalid_section')
+        return ''.join(name),''.join(sub)
+    entries=[];section=subsection=None;comment=False
+    while True:
+        c=nxt()
+        if c=='\n':
+            if state['eof']:return entries
+            comment=False;continue
+        if comment or c in GIT_CONFIG_SPACE:continue
+        if c in '#;':comment=True;continue
+        if c=='[':
+            section,subsection=header()
+            if not section:raise _GitConfigError(state['line'],'invalid_section')
+            if subsection is None and '.' in section:section,_,subsection=section.partition('.')
+            continue
+        if not (c.isascii() and c.isalpha()):raise _GitConfigError(state['line'],'invalid_key')
+        line=state['line'];key=[c.lower()]
+        while True:
+            c=nxt()
+            if state['eof'] or not (c.isascii() and (c.isalnum() or c=='-')):break
+            key.append(c.lower())
+        while c in ' \t':c=nxt()
+        found=None
+        if c!='\n':
+            if c!='=':raise _GitConfigError(line,'invalid_key_line')
+            found=value()
+        entries.append((line,section,subsection,''.join(key),found))
+        if len(entries)>GIT_CONFIG_ENTRY_LIMIT:raise _GitConfigError(line,'too_many_entries')
+
+
+def git_config_retained(section,subsection,key):
+    """Mirror of app/git_system_config.retained: whether the contract reads this entry."""
+    if '.'.join(p for p in (section,subsection,key) if p is not None) in GIT_CONFIG_SIMPLE:return True
+    if section=='includeif':return key=='path' and subsection is not None
+    if section in ('alias','credential'):return section=='alias' or key=='helper'
+    if section=='pager':return subsection is None
+    if section=='hook':return key=='command'
+    return (section,key) in GIT_CONFIG_DRIVERS and subsection is not None
+
+
+def parse_git_system_config(data):
+    """Reduce the hashed /etc/gitconfig to the entries app/git_system_config evaluates."""
+    result={'parsed':False,'error':None,'syntax_error':None,'entries':[],'withheld':0,'inexact':[],
+            'whitespace_dependent':[],'truncated':False}
+    if len(data)>GIT_CONFIG_TEXT_LIMIT:result['error']='over_limit';return result
+    if b'\x00' in data:result['error']='nul_byte';return result
+    try:text=data.decode('utf-8')
+    except UnicodeDecodeError:result['error']='invalid_utf8';return result
+    result['parsed']=True
+    try:
+        entries=_git_config_entries(text,False);verbatim=_git_config_entries(text,True)
+    except _GitConfigError as exc:
+        result['syntax_error']={'line':exc.args[0],'reason':exc.args[1]};return result
+    def bounded(value,line,command):
+        if value is None:return None
+        out=git_config_mask_userinfo(value)
+        if command:out=redact_cron_command(out)[0]
+        if len(out)>CRON_COMMAND_LIMIT:out=out[:CRON_COMMAND_LIMIT]
+        if out!=value and line not in result['inexact']:result['inexact'].append(line)
+        return out
+    for (line,section,subsection,key,value),other in zip(entries,verbatim):
+        if not git_config_retained(section,subsection,key):result['withheld']+=1;continue
+        if len(result['entries'])>=GIT_CONFIG_REPORTED:result['truncated']=True;break
+        if other[4]!=value and line not in result['whitespace_dependent']:result['whitespace_dependent'].append(line)
+        path_value=key=='path' or section=='protocol'
+        result['entries'].append({'line':line,'section':section,'subsection':bounded(subsection,line,False),'key':key,
+                                  'value':bounded(value,line,not path_value)})
+    result['inexact']=result['inexact'][:GIT_CONFIG_REPORTED]
+    result['whitespace_dependent']=result['whitespace_dependent'][:GIT_CONFIG_REPORTED]
+    return result
+
 # Squid configuration (#1519): /etc/squid/squid.conf is split, from the hashed bytes, into the logical lines
 # Squid 6.10 parseOneConfigFile() reads (first-CR cut, leading white space, # comments, trailing-backslash
 # continuation, trailing white space and the 8 KiB fgets line), exactly as app/squid_helpers does. Nothing is run
@@ -2767,7 +2922,10 @@ SAMBA_COMMANDS = frozenset((
     'queueresume command','dfree command','magic script','dns update command','nsupdate command',
     'samba kcc command','spn update command','gpo update command','mit kdc command'))
 SAMBA_KEPT = frozenset(SAMBA_COMMANDS|{'root preexec close','preexec close','available','include','copy','config file',
-                                       'config backend','enable asu support','force user','admin users'})
+                                       'config backend','enable asu support','force user','admin users',
+                                       'printing','printable','print ok'})
+# Format 2 (#1580 increment 6) also keeps the printing, printable and print ok lines.
+SAMBA_FORMAT = 2
 
 
 def _samba_key(name):
@@ -2815,7 +2973,7 @@ def _samba_trim(value):
 
 def parse_smb_conf(data):
     """Reduce one /etc/samba file to the logical lines app/samba_commands evaluates. Nothing is executed."""
-    result={'parsed':False,'error':None,'lines':[],'dropped':0,'truncated':False}
+    result={'parsed':False,'error':None,'lines':[],'dropped':0,'truncated':False,'format':SAMBA_FORMAT}
     if b'\x00' in data:result['error']='nul_byte';return result
     try:text=data.decode('utf-8')
     except UnicodeDecodeError:result['error']='invalid_utf8';return result
@@ -3672,6 +3830,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         squid=cron_jobs and str(path)==SQUID_CONF
         if squid and content is None:content=bytearray()
         if pam_namespace and content is None:content=bytearray()
+        git_system=cron_jobs and str(path)==GIT_SYSTEM_CONFIG
+        if git_system and content is None:content=bytearray()
         dkms=cron_jobs and dkms_reads(str(path))
         if dkms and content is None:content=bytearray()
         if len(report['entries'])>=256 or time.monotonic()>deadline:
@@ -3729,6 +3889,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 row['lvm']=parse_lvm_conf(bytes(content))
             if rsnapshot and row['kind']=='regular':
                 row['rsnapshot']=parse_rsnapshot_conf(bytes(content))
+            if git_system and row['kind']=='regular':
+                row['git_config']=parse_git_system_config(bytes(content))
             if dovecot and row['kind']=='regular':
                 row['dovecot']=parse_dovecot(bytes(content))
             if swanctl and row['kind']=='regular':
