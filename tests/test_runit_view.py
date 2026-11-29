@@ -374,3 +374,33 @@ def test_startup_page_shows_runit_when_the_scan_directory_has_no_file_rows(monke
     assert 'runit' in startup_inventory.page(session, 'host', q='/etc/service')
     assert 'runit' not in startup_inventory.page(session, 'host', q='unrelated')
     assert 'runit' not in startup_inventory.page(session, 'host', offset=25)
+
+
+@pytest.mark.parametrize('keep_truncation_notice', [True, False])
+def test_runit_directories_yield_to_existing_inspection_receipt_limit(monkeypatch, keep_truncation_notice):
+    import json
+    from target import bridge
+
+    report = directory_report(
+        inventory([entry(SERVICE + '/web/run')]),
+        (SERVICE, SERVICE + '/web', SERVICE + '/web/down'),
+    )
+    monkeypatch.setattr(bridge, 'rpm_backend', lambda: False)
+    monkeypatch.setattr(agent.time, 'time', lambda: 123.0)
+    monkeypatch.setattr(agent, 'persistence_inventory', lambda *_: report)
+    probe = agent.security_inspect([], cron_jobs=True)
+    report['runit_directories'] = {'entries': [], 'truncated': True}
+    limit = len(json.dumps(probe))
+    if not keep_truncation_notice:
+        report.pop('runit_directories')
+        limit = len(json.dumps(probe))
+    directory_report(report, (SERVICE, SERVICE + '/web', SERVICE + '/web/down'))
+    monkeypatch.setattr(agent, 'SECURITY_INSPECTION_REPORT_LIMIT', limit, raising=False)
+
+    result = agent.security_inspect([], cron_jobs=True)
+    assert len(json.dumps(result)) <= limit
+    assert result['persistence']['entries'] == [entry(SERVICE + '/web/run')]
+    if keep_truncation_notice:
+        assert result['persistence']['runit_directories'] == {'entries': [], 'truncated': True}
+    else:
+        assert 'runit_directories' not in result['persistence']

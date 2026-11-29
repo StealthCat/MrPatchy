@@ -4150,6 +4150,10 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
     return report
 
 
+# The controller accepts inspection receipts up to this JSON size (app/incidents.py).
+SECURITY_INSPECTION_REPORT_LIMIT = 2_000_000
+
+
 def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False):
     """Local database comparison and metadata-only startup inventory; no remediation."""
     validate_inspection(packages,persistence,custom_paths)
@@ -4202,6 +4206,12 @@ def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False
     incomplete=report['gaps'] or any(row['state']=='incomplete' for row in report['packages']) or (persistence and report['persistence']['state']=='incomplete')
     report['state']='incomplete' if incomplete else 'collected'
     report['finished']=time.time()
+    inventory = report['persistence']
+    if inventory is not None and 'runit_directories' in inventory and len(json.dumps(report)) > SECURITY_INSPECTION_REPORT_LIMIT:
+        # The optional directory report must not displace the existing file receipt.
+        inventory['runit_directories'] = {'entries': [], 'truncated': True}
+        if len(json.dumps(report)) > SECURITY_INSPECTION_REPORT_LIMIT:
+            del inventory['runit_directories']
     return report
 
 
