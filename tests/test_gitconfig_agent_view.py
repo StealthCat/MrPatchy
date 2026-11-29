@@ -163,6 +163,18 @@ def test_malformed_url_userinfo_is_withheld_and_marks_the_line_inexact():
         assert secret not in repr(view)
 
 
+def test_userinfo_masking_is_linear_and_matches_the_conservative_rule():
+    assert agent.git_config_mask_userinfo('a https://h/r b') == 'a https://h/r b'
+    assert agent.git_config_mask_userinfo('x@y https://h/r') == 'x@y https://h/r'
+    assert agent.git_config_mask_userinfo('https://u:p@h https://v:q@g/r') == 'https://[REDACTED]@g/r'
+    assert agent.git_config_mask_userinfo('https://@h') == 'https://[REDACTED]@h'
+    value = '://' * 200_000
+    started = time.perf_counter()
+    assert agent.git_config_mask_userinfo(value) == value
+    assert agent.git_config_mask_userinfo(value + '@') == '://[REDACTED]@'
+    assert time.perf_counter() - started < 0.5
+
+
 def test_includes_are_blocking_gaps_and_paths_are_kept():
     text = ('[include]\n\tpath = /etc/gitconfig.d/site\n\tpath = local.inc\n\tpath = ~/.gitconfig.extra\n'
             '[includeIf "gitdir:/srv/"]\n\tpath = /etc/git-srv\n[includeIf "weird:x"]\n\tpath = /nope\n')

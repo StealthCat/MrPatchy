@@ -2300,7 +2300,11 @@ GIT_CONFIG_DRIVERS = frozenset((('diff','command'),('diff','textconv'),('filter'
                                 ('browser','cmd')))
 # Everything from :// to the last @ in the value is withheld, even when '/' or white space means git would not
 # read it as userinfo: an administrator may still have typed a real password there (#1795 review).
-GIT_CONFIG_USERINFO = re.compile(r'(?<=://).*@', re.S)
+def git_config_mask_userinfo(value):
+    """Withhold value[first '://' + 3 : last '@'], in linear time; unchanged when no '@' follows a '://'."""
+    start=value.find('://');end=value.rfind('@')
+    if start<0 or end<start+3:return value
+    return value[:start+3]+'[REDACTED]'+value[end:]
 
 
 class _GitConfigError(Exception):
@@ -2414,7 +2418,7 @@ def parse_git_system_config(data):
         result['syntax_error']={'line':exc.args[0],'reason':exc.args[1]};return result
     def bounded(value,line,command):
         if value is None:return None
-        out=GIT_CONFIG_USERINFO.sub('[REDACTED]@',value)
+        out=git_config_mask_userinfo(value)
         if command:out=redact_cron_command(out)[0]
         if len(out)>CRON_COMMAND_LIMIT:out=out[:CRON_COMMAND_LIMIT]
         if out!=value and line not in result['inexact']:result['inexact'].append(line)
