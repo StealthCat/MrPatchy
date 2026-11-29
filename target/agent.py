@@ -1109,6 +1109,7 @@ PERSISTENCE_ROOTS = ('/etc/systemd/system','/etc/cron.d','/etc/cron.daily',
                      '/etc/cron.hourly','/etc/cron.weekly','/etc/cron.monthly',
                      '/var/spool/cron','/etc/init.d','/etc/profile.d','/etc/request-key.d',
                      '/etc/clamav','/etc/clamd.d','/etc/dovecot','/etc/swanctl','/etc/strongswan',
+                     '/etc/strongswan.d',
                      '/etc/sv','/etc/runit','/etc/service','/etc/lighttpd','/etc/postgresql',
                      '/etc/syslog-ng',
                      '/etc/collectd','/etc/collectd.d',
@@ -1125,7 +1126,8 @@ PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/a
                      '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                      '/etc/collectd.conf',
                      '/etc/sysconfig/samba',
-                     '/etc/security/namespace.conf','/etc/security/namespace.init')
+                     '/etc/security/namespace.conf','/etc/security/namespace.init',
+                     '/etc/strongswan.conf')
 # Built-in files inside a directory an administrator could previously select as a custom path
 # (#1599). Only these two LVM cascade files are built-in: the rest of /etc/lvm (archive/, backup/,
 # cache/) holds metadata backups that would consume the entry budget. A saved custom ancestor such
@@ -1159,12 +1161,13 @@ PROMOTED_PERSISTENCE_FILES = ('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.d
                               '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                               '/etc/collectd.conf',
                               '/etc/sysconfig/samba',
-                              '/etc/security/namespace.conf','/etc/security/namespace.init')
+                              '/etc/security/namespace.conf','/etc/security/namespace.init',
+                              '/etc/strongswan.conf')
 # Built-in directories that administrators could previously select, or select files inside,
 # as custom paths. Such a stored path is covered by the built-in directory, so it is
 # accepted and inventoried once instead of failing saved policies after an upgrade.
 PROMOTED_PERSISTENCE_ROOTS = ('/etc/request-key.d','/etc/clamav','/etc/clamd.d','/etc/dovecot','/etc/swanctl',
-                              '/etc/strongswan','/etc/sv','/etc/runit','/etc/service','/etc/lighttpd','/etc/postgresql',
+                              '/etc/strongswan','/etc/strongswan.d','/etc/sv','/etc/runit','/etc/service','/etc/lighttpd','/etc/postgresql',
                               '/etc/syslog-ng',
                               '/etc/collectd','/etc/collectd.d',
                               '/etc/samba',
@@ -3163,14 +3166,25 @@ def parse_cups_conf(data,role):
 # patterns and setting keys are kept; only updown values keep their text (with the best-effort credential
 # redaction used for cron commands). Every other value, including secrets{} PSKs, is dropped.
 SWANCTL_DIRS = ('/etc/swanctl','/etc/strongswan/swanctl')
+# strongswan.conf (#1624 increment 5): the Debian-family /etc/strongswan.conf and /etc/strongswan.d, and the
+# RPM-family /etc/strongswan/strongswan.conf and /etc/strongswan/strongswan.d, are reduced the same way so the
+# controller can decide whether charon loads the updown plugin. Only load and load_modular values keep their text.
+STRONGSWAN_CONF_FILES = ('/etc/strongswan.conf','/etc/strongswan/strongswan.conf')
+STRONGSWAN_CONF_DIRS = ('/etc/strongswan.d','/etc/strongswan/strongswan.d')
+SWANCTL_KEPT = ('updown',)
+STRONGSWAN_CONF_KEPT = ('load','load_modular')
 SWANCTL_TEXT_LIMIT = 1024*1024
 SWANCTL_STATEMENT_LIMIT = 2000
 SWANCTL_NAME_LIMIT = 1024
 SWANCTL_ESCAPES = {'"':'"','\\':'\\','n':'\n','t':'\t','r':'\r'}
 
 
+def strongswan_conf_reads(path):
+    return path in STRONGSWAN_CONF_FILES or (path.endswith('.conf') and any(path.startswith(d+'/') for d in STRONGSWAN_CONF_DIRS))
+
+
 def swanctl_reads(path):
-    return path.endswith('.conf') and any(path.startswith(d+'/') for d in SWANCTL_DIRS)
+    return strongswan_conf_reads(path) or (path.endswith('.conf') and any(path.startswith(d+'/') for d in SWANCTL_DIRS))
 
 
 def _swanctl_tokens(text):
@@ -3202,8 +3216,8 @@ def _swanctl_tokens(text):
     return out
 
 
-def parse_swanctl(data):
-    """Reduce one swanctl configuration file to app/strongswan_updown statements. Nothing is executed."""
+def parse_swanctl(data,kept_keys=SWANCTL_KEPT):
+    """Reduce one swanctl or strongswan.conf file to app/strongswan_updown statements. Nothing is executed."""
     result={'parsed':False,'statements':[],'truncated':False,'dropped':0}
     if len(data)>SWANCTL_TEXT_LIMIT or b'\x00' in data:return result
     try:text=data.decode('utf-8')
@@ -3242,16 +3256,21 @@ def parse_swanctl(data):
             key=bounded(value)
             if key is None:break
             joined=' '.join(parts);kept=None;redacted=False
-            if key=='updown':
+            if key in kept_keys:
                 kept,redacted=redact_cron_command(joined)
                 if bounded(kept,CRON_COMMAND_LIMIT) is None:break
             # A following '=' or '{' starts the next statement, which reports the syntax gap on its own line.
             if not add({'line':line,'op':'set','key':key,'value':kept,'redacted':redacted}):break
             # Counted only once the setting is emitted: a setting past the statement cap is not a dropped value (#1680).
-            if key!='updown' and joined:result['dropped']+=1
+            if key not in kept_keys and joined:result['dropped']+=1
             i=j;continue
         add({'line':line,'op':'error','code':'syntax'});break
     return result
+
+
+def reduce_strongswan(path,data):
+    """Reduce a swanctl file (updown values kept) or a strongswan.conf file (load and load_modular kept)."""
+    return parse_swanctl(data,STRONGSWAN_CONF_KEPT if strongswan_conf_reads(path) else SWANCTL_KEPT)
 
 
 # collectd (#1551): every regular file under the Debian-family /etc/collectd, the RPM-family /etc/collectd.conf
@@ -3894,7 +3913,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
             if dovecot and row['kind']=='regular':
                 row['dovecot']=parse_dovecot(bytes(content))
             if swanctl and row['kind']=='regular':
-                row['strongswan']=parse_swanctl(bytes(content))
+                row['strongswan']=reduce_strongswan(str(path),bytes(content))
             if lighttpd and row['kind']=='regular':
                 row['lighttpd']=parse_lighttpd(bytes(content))
             if postgresql and row['kind']=='regular':
