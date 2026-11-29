@@ -5,6 +5,7 @@ from decimal import Decimal, InvalidOperation
 import hashlib
 import time
 import uuid
+from time import perf_counter
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import String, Text, Double, LargeBinary, Numeric, and_, case, cast, func, or_, select, update
@@ -128,16 +129,16 @@ def waiting(session,now,payload=None,*,settings=None,quote=None):
 def _timed_budget_lock(operation):
     from . import ai_runs
 
-    started = time.perf_counter()
+    started = perf_counter()
     acquired = None
     outcome = 'error'
     try:
         with Lock('ai-shared-budget'):
-            acquired = time.perf_counter()
+            acquired = perf_counter()
             yield
         outcome = 'complete'
     finally:
-        finished = time.perf_counter()
+        finished = perf_counter()
         wait_stage = f'budget_{operation}_lock_wait'
         # Timing may flush a diagnostic batch. Keep that write outside the ledger lock.
         if acquired is None:
