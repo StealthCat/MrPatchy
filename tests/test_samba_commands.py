@@ -10,6 +10,17 @@ the guest uid on every connection, that an explicit ``[IPC$]`` keeps its creatio
 snapshot and is forced available, and that ``force user = root``, ``force user = daemon``
 and ``admin users = nobody`` ran ``preexec`` as uid 0, 1 and 0. ``test_live_testparm_differential`` repeats the comparison when ``testparm`` is
 installed.
+
+Increment 5 native runs (Ubuntu 24.04 ``smbd 4.19.5``, guest ``smbclient`` ``du`` and ``put``
+of a file named by ``magic script``) recorded ``/proc/self/status`` from the programs:
+``dfree command`` ran with argument ``.`` in the share path with every uid set to the guest
+uid 65534 (``force user = daemon``: 1; ``force user = root`` and ``admin users = nobody``: 0)
+but every gid 0. ``magic script`` ran ``./<name>`` with the same uids and the account's own
+gid (65534, 1, 65534 for admin users, 0), then smbd deleted the script and kept its output.
+A read-only share refused the write, so the magic script did not run. Neither ran on the
+implicit or an explicit ``IPC$``, nor on ``ADMIN$`` with ``enable asu support``; an explicit
+``[ADMIN$]`` without it ran ``dfree command`` like any share, and an ``available = no`` share
+refused the tree connect.
 """
 import shutil
 import subprocess
@@ -171,7 +182,9 @@ def test_live_testparm_differential(tmp_path):
     text = (f'[global]\nroot preexec = /bin/g1\n EXEC = /bin/e \\ \n  more\nadd user script = /bin/au %u\n'
             f'[a]\npath=/a\npostexec = a  b\t\tc\n[ globals ]\nroot preexec = /bin/g2\n[B]\npath=/b\n'
             f'include = {inc}\npreexec = /bin/after\n[a]\nroot postexec = /bin/ra\n'
-            f'[cp]\npath=/c\npostexec = /bin/own\ncopy = B\n[cp2]\npath=/c\ncopy = a\ncopy = incs\n')
+            f'[cp]\npath=/c\npostexec = /bin/own\ncopy = B\n[cp2]\npath=/c\ncopy = a\ncopy = incs\n'
+            f'[global]\ndfree command = /bin/df1\n[fd]\npath=/f\nmagic script = m.sh\n[fd2]\npath=/f\ncopy = fd\n'
+            f'dfree command = /bin/df2\n')
     conf = tmp_path / 'smb.conf'
     conf.write_text(text)
     r = sc.analyze(text, {str(inc): inc.read_text()}, config_path=str(conf))
@@ -179,7 +192,7 @@ def test_live_testparm_differential(tmp_path):
     for share in r['shares']:
         if share in ('IPC$', 'ADMIN$'):
             continue  # testparm does not add the implicit IPC shares
-        for param in sc.SHARE_COMMANDS:
+        for param in (*sc.SHARE_COMMANDS, *sc.FILE_COMMANDS):
             out = subprocess.run(['testparm', '-s', '-v', '--section-name', share, '--parameter-name', param,
                                   str(conf)], capture_output=True, text=True, check=True).stdout.rstrip('\n')
             assert out == got.get((share, param), ''), (share, param)
@@ -325,3 +338,72 @@ def test_failed_copy_rejects_the_whole_file(text, reason):
     assert r['loads'] is False and r['commands'] == [] and r['complete']
     assert r['reject_reason'] == f'{sc.DEFAULT_CONFIG_PATH}:{reason}'
     assert 'nope' not in r['reject_reason']
+
+
+def file_cmds(result, parameter):
+    return {c['share']: c for c in result['commands'] if c['parameter'] == parameter}
+
+
+def test_dfree_command_and_magic_script_are_share_commands():
+    r = sc.analyze('[global]\ndfree command = /usr/local/bin/df.sh\n[pub]\npath=/p\nmagic script = run.sh\n'
+                   '[homes]\nbrowseable = no\n')
+    assert r['complete'] and r['configured_not_evaluated'] == []
+    dfree, magic = file_cmds(r, 'dfree command'), file_cmds(r, 'magic script')
+    assert set(dfree) == {'pub', 'homes'}  # inherited from [global], but not by IPC$
+    assert set(magic) == {'pub'}
+    d = dfree['pub']
+    assert (d['account'], d['trigger'], d['primary_group'], d['client_supplied_program']) == (
+        'connecting_user', 'disk_free_query', 'root', False)
+    assert (d['file'], d['line'], d['share_available'], d['refuses_connection_on_failure']) == (sc.DEFAULT_CONFIG_PATH, 2,
+                                                                                               True, False)
+    assert dfree['homes']['template'] == 'homes'
+    m = magic['pub']
+    assert (m['account'], m['trigger'], m['primary_group'], m['client_supplied_program'], m['command']) == (
+        'connecting_user', 'client_file_close', None, True, 'run.sh')
+    assert r['root_commands'] == []
+    others = [c for c in r['commands'] if c['parameter'] not in sc.FILE_COMMANDS]
+    assert all(c['primary_group'] is None and c['client_supplied_program'] is False for c in others)
+
+
+def test_file_commands_follow_force_user_and_admin_users():
+    passwd = 'root:x:0:0::/root:/bin/sh\ndaemon:x:1:1::/:/bin/false\ntoor:x:0:0::/:/bin/sh\n'
+    text = ('[global]\ndfree command = /bin/df\nmagic script = m.sh\n[forced]\npath=/f\nforce user = daemon\n'
+            '[froot]\npath=/f\nforce user = root\n[toor]\npath=/f\nforce user = toor\n'
+            '[admin]\npath=/f\nadmin users = nobody\n[off]\npath=/f\navailable = no\nroot preexec close = no\n')
+    r = sc.analyze(text, passwd_text=passwd)
+    assert r['complete']
+    for parameter in sc.FILE_COMMANDS:
+        got = file_cmds(r, parameter)
+        assert got['forced']['account'] == 'forced_user' and got['forced']['forced_user'] == 'daemon'
+        assert got['froot']['account'] == 'root' and got['toor']['account'] == 'root'
+        assert got['admin']['account'] == 'connecting_user' and got['admin']['root_for_admin_users'] == 'nobody'
+        assert got['off']['share_available'] is False
+    roots = {(c['share'], c['parameter']) for c in r['root_commands']}
+    assert roots == {(s, p) for s in ('froot', 'toor', 'admin') for p in sc.FILE_COMMANDS}
+
+
+def test_file_commands_with_unresolved_force_user_are_blocking():
+    r = sc.analyze('[s]\npath=/s\nforce user = alice\ndfree command = /bin/df\n')
+    assert r['complete'] is False and [g['code'] for g in r['gaps']] == ['unresolved_force_user']
+    assert 'dfree command' in r['gaps'][0]['detail']
+    assert file_cmds(r, 'dfree command')['s']['account'] == 'not_assessed'
+
+
+def test_file_commands_never_run_on_ipc_shares():
+    base = '[global]\ndfree command = /bin/df\nmagic script = m.sh\n'
+    r = sc.analyze(base + '[IPC$]\npath=/i\n')
+    assert file_cmds(r, 'dfree command') == {} and file_cmds(r, 'magic script') == {}
+    r = sc.analyze(base + 'enable asu support = yes\n[ADMIN$]\npath=/a\n')
+    assert file_cmds(r, 'dfree command') == {}
+    r = sc.analyze(base + '[ADMIN$]\npath=/a\n')  # without asu support ADMIN$ is an ordinary share
+    assert set(file_cmds(r, 'dfree command')) == {'ADMIN$'}
+
+
+def test_file_commands_are_copied_and_global_only_rules_do_not_apply():
+    r = sc.analyze('[src]\npath=/s\ndfree command = /bin/df\nmagic script = m.sh\n[dst]\npath=/d\n'
+                   'magic script = own.sh\ncopy = src\n')
+    dfree, magic = file_cmds(r, 'dfree command'), file_cmds(r, 'magic script')
+    assert dfree['dst']['command'] == '/bin/df' and dfree['dst']['copied_from'] == 'src'
+    assert magic['dst']['command'] == 'own.sh' and magic['dst']['copied_from'] is None
+    assert sc.command_parameter('Dfree Command') and sc.command_parameter('magicscript') and sc.tracked('magic script')
+    assert 'dfree command' not in sc.NOT_EVALUATED and 'magic script' not in sc.NOT_EVALUATED

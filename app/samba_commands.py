@@ -39,6 +39,9 @@ and ``source3/param/loadparm.c`` section/parameter handling, checked against
   the *final* ``[global]`` defaults, so inherited ``root preexec``/``preexec`` run on
   every client connection; an explicit ``[IPC$]`` keeps its own snapshot and is forced
   available.
+* ``dfree command`` and ``magic script`` (#1580 increment 5) run as the same account as
+  ``preexec``, on a free-space query and on the close of a client-written file with the
+  configured name; ``dfree command`` keeps the root group, and neither runs on IPC shares.
 * ``preexec``/``postexec`` run as the ``force user`` account when one is set (``root``
   or a name resolving to uid 0 in captured ``/etc/passwd`` is root), and as root for
   ``admin users``; an unresolvable ``force user`` is a blocking gap.
@@ -66,6 +69,20 @@ SHARE_COMMANDS: dict[str, tuple[str, str]] = {
     'postexec': ('connecting_user', 'share_disconnect'),
 }
 CLOSE_FLAGS = {'root preexec close': 'root preexec', 'preexec close': 'preexec'}
+
+# Share (P_LOCAL) parameters that run a program on a file-system request (#1580 increment 5).
+# Native Ubuntu 24.04 ``smbd 4.19.5`` runs both with every uid set to the account ``preexec``
+# runs as (connecting user, ``force user`` account, root for ``admin users``), in the share
+# path. ``dfree command`` keeps gid 0 (root group) in every gid slot; ``magic script`` runs
+# with the account's own group. Neither runs on the ``IPC$``/``ADMIN$`` IPC shares, which
+# have no file system.
+FILE_COMMANDS: dict[str, dict[str, Any]] = {
+    # Run with the share-relative directory as its argument when a client asks for free space.
+    'dfree command': {'trigger': 'disk_free_query', 'primary_group': 'root', 'client_supplied_program': False},
+    # The value names a file; when a client closes a file it wrote with that name, smbd marks it
+    # executable, runs it, deletes it and keeps its output (``magic output``).
+    'magic script': {'trigger': 'client_file_close', 'primary_group': None, 'client_supplied_program': True},
+}
 
 # Global (P_GLOBAL) parameters whose value is a command. ``root`` only where the Samba
 # 4.19 parameter documentation states the command runs as root; otherwise the account
@@ -102,13 +119,15 @@ GLOBAL_COMMANDS: dict[str, tuple[str, str]] = {
 
 # Command-bearing parameters this increment does not evaluate. Setting one is reported
 # as a non-blocking note so the result never implies they were inspected.
-NOT_EVALUATED = (
+_LOCAL_NOT_EVALUATED = (
     'print command', 'lpq command', 'lprm command', 'lppause command', 'lpresume command',
-    'queuepause command', 'queueresume command', 'dfree command', 'magic script',
+    'queuepause command', 'queueresume command',
+)
+_GLOBAL_NOT_EVALUATED = (
     'dns update command', 'nsupdate command', 'samba kcc command', 'spn update command',
     'gpo update command', 'mit kdc command',
 )
-_LOCAL_NOT_EVALUATED = NOT_EVALUATED[:9]
+NOT_EVALUATED = (*_LOCAL_NOT_EVALUATED, *_GLOBAL_NOT_EVALUATED)
 
 _BOOLEAN_SHARE = ('available', 'root preexec close', 'preexec close', 'enable asu support')
 # Share parameters that change the account ``preexec``/``postexec`` run as.
@@ -125,13 +144,13 @@ def _key(name: str) -> str:
 
 
 _SYNONYMS = {'exec': 'preexec'}
-_CANONICAL = {_key(n): n for n in (*SHARE_COMMANDS, *CLOSE_FLAGS, *GLOBAL_COMMANDS, *NOT_EVALUATED,
+_CANONICAL = {_key(n): n for n in (*SHARE_COMMANDS, *CLOSE_FLAGS, *FILE_COMMANDS, *GLOBAL_COMMANDS, *NOT_EVALUATED,
                                    'available', 'include', 'copy', 'config file', 'config backend',
                                    'enable asu support', *_ACCOUNT_PARAMS)}
 _CANONICAL.update({_key(k): v for k, v in _SYNONYMS.items()})
-_GLOBAL_ONLY = {*GLOBAL_COMMANDS, *NOT_EVALUATED[9:], 'config file', 'config backend', 'enable asu support'}
+_GLOBAL_ONLY = {*GLOBAL_COMMANDS, *_GLOBAL_NOT_EVALUATED, 'config file', 'config backend', 'enable asu support'}
 # Share (P_LOCAL) parameters this contract tracks, which ``copy =`` copies between shares.
-_LOCAL_TRACKED = (*SHARE_COMMANDS, *CLOSE_FLAGS, *_LOCAL_NOT_EVALUATED, 'available', *_ACCOUNT_PARAMS)
+_LOCAL_TRACKED = (*SHARE_COMMANDS, *CLOSE_FLAGS, *FILE_COMMANDS, *_LOCAL_NOT_EVALUATED, 'available', *_ACCOUNT_PARAMS)
 
 
 def _logical_lines(text: str):
@@ -231,7 +250,8 @@ def tracked(name: str) -> bool:
 def command_parameter(name: str) -> bool:
     """Whether a trimmed parameter name holds a command (agents redact these values)."""
     canonical = _CANONICAL.get(_key(name))
-    return canonical in SHARE_COMMANDS or canonical in GLOBAL_COMMANDS or canonical in NOT_EVALUATED
+    return (canonical in SHARE_COMMANDS or canonical in FILE_COMMANDS or canonical in GLOBAL_COMMANDS
+            or canonical in NOT_EVALUATED)
 
 
 def analyze(config_text: str | None, includes: Mapping[str, str | None] | None = None,
@@ -416,6 +436,7 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
         # section with the same name keeps its own creation-time snapshot. Both are
         # forced available.
         added = ['IPC$'] + (['ADMIN$'] if _bool(globals_.get('enable asu support'), False) else [])
+        added_upper = {name.upper() for name in added}
         for name in added:
             share = shares.get(name.lower())
             if share is None:
@@ -464,6 +485,29 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
                     'root_for_admin_users': admins if runs_as_user else None,
                     'share_available': available,
                     'refuses_connection_on_failure': _bool(params.get(close_flag), False) if close_flag else False,
+                    'primary_group': None, 'client_supplied_program': False,
+                })
+            if share['name'].upper() in added_upper:
+                continue  # IPC shares have no file system: smbd never asks them for free space or file closes
+            for name, spec in FILE_COMMANDS.items():
+                value, path, line = params.get(name, ('', '', 0))
+                if not value:
+                    continue
+                if user_account not in ('connecting_user', 'root', 'forced_user'):
+                    gap('unresolved_force_user', f'[{share["name"]}] force user = {forced[0]} ({forced[1]}:{forced[2]}) '
+                        f'could not be resolved to a uid, so the account of {name} is not known')
+                commands.append({
+                    'parameter': name, 'share': share['name'], 'template': template, 'command': value,
+                    'implicit_share': share['implicit'],
+                    'copied_from': share['copied'].get(name),
+                    'account': user_account, 'trigger': spec['trigger'],
+                    'file': path, 'line': line,
+                    'forced_user': forced[0] or None,
+                    'root_for_admin_users': admins,
+                    'share_available': available,
+                    'refuses_connection_on_failure': False,
+                    'primary_group': spec['primary_group'],
+                    'client_supplied_program': spec['client_supplied_program'],
                 })
     if len(commands) > MAX_COMMANDS:
         gap('too_many_commands', f'more than {MAX_COMMANDS} commands')
