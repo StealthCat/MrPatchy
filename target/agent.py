@@ -2726,6 +2726,12 @@ CUPS_LINE_LIMIT = 4000
 CUPS_LONG_LINES = 64
 CUPS_OBSERVED_LIMIT = 256
 CUPS_URI_BUFFER = 1024
+# Query option names the CUPS 2.4 ipp, lpd, socket, usb and dnssd backends and HPLIP's hp backend read (options are
+# separated by '&' or '+'). None of them carries a credential, so a DeviceURI whose query uses only these names is
+# sent unchanged. Any other name is unknown and may hold a secret, so that URI is withheld.
+CUPS_URI_QUERY_KEYS = frozenset(('banner','compression','contimeout','device','encryption','format','hostname',
+                                 'interface','ip','mode','order','port','reserve','sanitize_title','serial','snmp',
+                                 'timeout','uuid','version','waiteof','waitjob','waitprinter','zc'))
 
 
 def _cups_line(raw):
@@ -2761,6 +2767,15 @@ def cups_device_argv0(uri):
     at=buffer.find('@',start)
     if 0<=at<slash:buffer=buffer[:start]+buffer[at+1:]
     return buffer
+
+
+def cups_uri_disclosable(argv0):
+    """Whether an argv[0] can leave the host: no '@' (smbspool takes credentials after the last '@' anywhere in
+    the URI, such as smb://workgroup/user:password@server/share), no fragment and only known query option names."""
+    if '@' in argv0 or '#' in argv0:return False
+    query=argv0.find('?')
+    if query<0:return True
+    return all(part.split('=',1)[0].lower() in CUPS_URI_QUERY_KEYS for part in re.split(r'[&+]',argv0[query+1:]))
 
 
 def _cups_stat(path):
@@ -2810,7 +2825,10 @@ def parse_cups_conf(data,role):
             # Only a value the controller re-reads to the same argv[0] is exact. An inexact (oversized or
             # ambiguous, such as a@b@host) URI is withheld entirely: truncation or a second '@' can leave part
             # of a credential in the bounded argv[0], so only the line number leaves the host.
-            if oversized or cups_device_argv0(argv0)!=argv0:result['inexact'].append(number);value=None
+            # A remaining '@', a fragment or an unknown query option can still carry a credential that a backend
+            # honours outside the stripped user:password@ part, so that value is withheld the same way.
+            if oversized or cups_device_argv0(argv0)!=argv0 or not cups_uri_disclosable(argv0):
+                result['inexact'].append(number);value=None
             else:
                 if argv0!=value:result['credentials_removed'].append(number)
                 value=argv0

@@ -780,6 +780,17 @@ CUPS_OBSERVED=256
 CUPS_ACCOUNTS=32
 CUPS_LINE_NUMBER=1024*1024+1
 _CUPS_SPACE=' \t\n\v\f\r'
+# The query option names target/agent.py CUPS_URI_QUERY_KEYS lets agents send; any other DeviceURI is withheld.
+CUPS_URI_QUERY_KEYS=frozenset(('banner','compression','contimeout','device','encryption','format','hostname',
+                               'interface','ip','mode','order','port','reserve','sanitize_title','serial','snmp',
+                               'timeout','uuid','version','waiteof','waitjob','waitprinter','zc'))
+
+
+def cups_uri_disclosable(value):
+    """A DeviceURI value agents send: no '@' anywhere, no fragment and only known query option names."""
+    if '@' in value or '#' in value:return False
+    query=value.find('?')
+    return query<0 or all(part.split('=',1)[0].lower() in CUPS_URI_QUERY_KEYS for part in re.split(r'[&+]',value[query+1:]))
 
 
 def _cups_lines_ok(numbers,limit):
@@ -829,6 +840,7 @@ def validate_cups(report,path):
             if value[:1] in tuple(_CUPS_SPACE) or value[-1:] in tuple(_CUPS_SPACE):raise ValueError('Invalid CUPS value')
             if not value and not directive.startswith('<'):raise ValueError('Invalid CUPS value')
             if len(cups_line(item).encode('utf-8'))>limit:raise ValueError('Invalid CUPS value')
+            if directive.lower()=='deviceuri' and not cups_uri_disclosable(value):raise ValueError('CUPS DeviceURI not withheld by agents')
     if set(report['long_lines'])&numbers:raise ValueError('Invalid CUPS long lines')
     uris={i['line'] for i in items if i['directive'].lower()=='deviceuri' and i['value'] is not None}
     # Agents withhold an inexact DeviceURI value entirely, so an inexact line must arrive without text.

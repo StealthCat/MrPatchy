@@ -65,10 +65,18 @@ def _same(printers, files=None, file_meta=None):
 def test_native_fixture_matches_and_drops_credentials():
     full, report = _same(NATIVE_PRINTERS)
     assert {r['printer']: r['run_user'] for r in full['backends'] if r['runs_backend']}['rootq'] == 'root'
-    assert report['credentials_removed'] == [3, 33]
+    # Line 18 keeps an escaped '#' and line 33 an unknown query option (x=1): both could carry a credential,
+    # so agents withhold them and the view reports them as inexact gaps.
+    assert report['credentials_removed'] == [3] and report['inexact'] == [18, 33]
     text = json.dumps(report)
-    assert 'secret' not in text and 'bob:pw' not in text and 'alice' not in text
+    assert 'secret' not in text and 'bob:pw' not in text and 'alice' not in text and 'notcomment' not in text
     assert report['dropped'] == 6  # the Accepting lines; comment-only lines are not directives
+    # With those two values in a form agents send, the reduced text evaluates exactly like the full text.
+    sendable = NATIVE_PRINTERS.replace('probeox:/x\\#notcomment', 'probeox:/x').replace('?x=1', '?waitjob=false')
+    assert sendable.count('\n') == NATIVE_PRINTERS.count('\n') and sendable != NATIVE_PRINTERS
+    _, report = _same(sendable)
+    assert report['credentials_removed'] == [3, 33] and report['inexact'] == []
+    assert 'bob:pw' not in json.dumps(report)
 
 
 def test_cups_files_settings_match():
@@ -100,6 +108,38 @@ def test_inexact_uris_are_withheld(line, marker):
     assert [r['printer'] for r in view['backends']] == ['other']
     assert marker not in json.dumps(view) and 'ipp' not in json.dumps(view)
     assert marker not in si.cups_text_search(entry) and 'ipp' not in si.cups_text_search(entry)
+
+
+@pytest.mark.parametrize('uri', ['smb://WORKGRP/bob:' + SECRET + '@srv/share',
+                                 'smb://srv/share?user=bob&password=' + SECRET,
+                                 'ipp://host/printers/q%40x:' + SECRET + '@y',
+                                 'ipp://host/q?waitjob=false+password=' + SECRET,
+                                 'ipp://host/q?Passwd=' + SECRET,
+                                 'ipp://host/q\\#' + SECRET,
+                                 'smb://alice:pw@WORKGRP/bob:' + SECRET + '@srv/share'])
+def test_uris_that_can_still_carry_credentials_are_withheld(uri):
+    # Coordinator review of f4a9f96: smbspool takes credentials after the last '@' anywhere in the URI, and a
+    # query or fragment can carry one too. Agents withhold such values before serialization.
+    report = _report(f'<Printer q>\nDeviceURI {uri}\n</Printer>\n')
+    assert report['inexact'] == [2] and report['credentials_removed'] == []
+    assert {'line': 2, 'directive': 'DeviceURI', 'value': None} in report['lines']
+    assert SECRET not in json.dumps(report) and 'bob' not in json.dumps(report)
+    # Older or modified agents that send the value anyway are rejected.
+    bad = copy.deepcopy(report)
+    bad['lines'][1]['value'] = agent.cups_device_argv0(uri.replace('\\#', '#'))
+    bad['inexact'] = []
+    with pytest.raises(ValueError):
+        persistence.validate_cups(bad, PRINTERS)
+
+
+@pytest.mark.parametrize('uri', ['usb://HP/LaserJet%20Pro?serial=ABC123', 'usb://Epson/ET-2750?serial=X&interface=1',
+                                 'ipp://host:631/printers/q?waitjob=false&waitprinter=false', 'socket://10.0.0.5:9100?waiteof=false',
+                                 'dnssd://Office._ipp._tcp.local/?uuid=1234', 'hp:/net/Officejet?ip=10.0.0.9',
+                                 'lpd://host/queue?format=l+banner=on'])
+def test_known_backend_options_are_still_sent(uri):
+    assert agent.CUPS_URI_QUERY_KEYS == persistence.CUPS_URI_QUERY_KEYS
+    report = _report(f'<Printer q>\nDeviceURI {uri}\n</Printer>\n')
+    assert report['inexact'] == [] and {'line': 2, 'directive': 'DeviceURI', 'value': uri} in report['lines']
 
 
 def test_validator_requires_inexact_uris_withheld():
