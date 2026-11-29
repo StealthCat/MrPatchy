@@ -124,6 +124,37 @@ def test_unobserved_drop_in_keeps_the_plugin_unknown_and_blocking():
     assert [(c['runs'], c['plugin_loaded']) for c in view['commands']] == [(True, None)]
 
 
+def test_redacted_deciding_load_value_keeps_the_plugin_unknown_and_blocking():
+    # Review of fd5a223: a reduced statement whose value the agent redacted is not the original text, so a
+    # decision reached from it must not read as complete.
+    inventory = _debian(_stock(load='no'))
+    drop = next(e for e in inventory['entries'] if e['path'] == SS_D + '/charon/updown.conf')
+    statement = next(s for s in drop['strongswan']['statements'] if s['op'] == 'set' and s['key'] == 'load')
+    statement['redacted'] = True
+    view = _view(inventory)
+    assert view['updown_plugin']['state'] == 'unknown' and not view['config_complete']
+    gap = next(g for g in view['gaps'] if g['code'] == 'strongswan_conf_value_redacted')
+    assert gap['blocking'] and gap['file'] == SS_D + '/charon/updown.conf' and gap['line'] == 3 and gap['setting'] == 'load'
+    assert [(c['runs'], c['plugin_loaded']) for c in view['commands']] == [(True, None)]
+
+
+def test_agent_redacted_load_value_does_not_decide_not_loaded():
+    # Without redaction tracking, 'no --password [REDACTED]' is not a boolean and reads as not loaded, complete.
+    inventory = _debian(_stock(load='no --password hunter2'))
+    drop = next(e for e in inventory['entries'] if e['path'] == SS_D + '/charon/updown.conf')
+    assert any(s.get('redacted') for s in drop['strongswan']['statements']) and 'hunter2' not in repr(inventory)
+    view = _view(inventory)
+    assert view['updown_plugin']['state'] == 'unknown' and not view['config_complete'] and view['root_commands'] == [0]
+    assert any(g['code'] == 'strongswan_conf_value_redacted' and g['blocking'] for g in view['gaps'])
+
+
+def test_redacted_value_that_does_not_decide_keeps_the_decision():
+    radius = RADIUS.replace('load = yes', 'load = yes --token abc')
+    view = _view(_debian(_stock(**{SS_D + '/charon/eap-radius.conf': radius})))
+    assert view['updown_plugin']['state'] == 'loaded' and view['config_complete']
+    assert 'strongswan_conf_value_redacted' not in {g['code'] for g in view['gaps']}
+
+
 def test_incomplete_collection_keeps_the_plugin_unknown():
     inventory = _debian(_stock())
     inventory['state'] = 'incomplete'

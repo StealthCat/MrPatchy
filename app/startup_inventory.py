@@ -1214,8 +1214,23 @@ def strongswan_view(inventory,config_path):
     # An agent from before increment 5 does not report strongswan.conf: Debian-family scope lacks it, and the
     # RPM-family file is hashed without statements. The plugin question then stays not assessed.
     conf_reported=all(in_scope(r) for r in conf_roots) and not (conf_entry and strongswan_state(conf_entry)=='not_reported')
-    result=strongswan_updown.evaluate(files=Observed(files),directories=directories,config_path=config_path,charon_uid=0,
-                                      strongswan_conf_path=conf_path if conf_reported else None)
+    def evaluate():
+        return strongswan_updown.evaluate(files=Observed(files),directories=directories,config_path=config_path,charon_uid=0,
+                                          strongswan_conf_path=conf_path if conf_reported else None)
+    result=evaluate()
+    # Agents redact load and load_modular values best-effort, so a redacted value is not the original text. A
+    # decision reached from one is unreliable: that file becomes unobserved, leaving the plugin state unknown.
+    redacted={(p,i['line']):i['key'] for p,e in entries.items() if p in files and persistence.strongswan_conf_reads(p)
+              for i in e['strongswan']['statements'] if i['op']=='set' and i.get('redacted')}
+    decision=result['updown_plugin']
+    altered=sorted({(d['file'],d['line']) for d in (decision.get(k) for k in ('load_modular','plugin_load','load_list'))
+                    if d and (d['file'],d['line']) in redacted}) if decision['state'] in ('loaded','not_loaded') else []
+    if altered:
+        for path,line in altered:
+            files.pop(path,None)
+            gaps.append({'code':'strongswan_conf_value_redacted','file':path,'line':line,'setting':redacted[(path,line)],'blocking':True,
+                         'detail':'The agent redacted this value, so whether charon loads the updown plugin cannot be decided from it.'})
+        result=evaluate()
     gaps+=[{'code':'charon_uid_assumed','blocking':False,'detail':'charon is assumed to run as root, as the packaged strongswan service does; its account is not observed.'}]
     if not conf_reported:
         gaps.append({'code':'strongswan_conf_not_reported','blocking':False,'file':conf_path,
