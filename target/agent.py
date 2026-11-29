@@ -2444,10 +2444,11 @@ def parse_git_system_config(data):
     result['whitespace_dependent']=result['whitespace_dependent'][:GIT_CONFIG_REPORTED]
     return result
 
-# Squid configuration (#1519): /etc/squid/squid.conf is split, from the hashed bytes, into the logical lines
-# Squid 6.10 parseOneConfigFile() reads (first-CR cut, leading white space, # comments, trailing-backslash
-# continuation, trailing white space and the 8 KiB fgets line), exactly as app/squid_helpers does. Nothing is run
-# and no include file is opened. Only the lines app/squid_helpers acts on keep their text: if/else/endif, include,
+# Squid configuration (#1519): /etc/squid/squid.conf and every other regular file under /etc/squid (which squid
+# reads when an include names it) is split, from the hashed bytes, into the logical lines Squid 6.10
+# parseOneConfigFile() reads (first-CR cut, leading white space, # comments, trailing-backslash continuation,
+# trailing white space and the 8 KiB fgets line), exactly as app/squid_helpers does. Nothing is run, no glob is
+# expanded and no file outside the inventory walk is opened; the controller resolves includes from the inventory. Only the lines app/squid_helpers acts on keep their text: if/else/endif, include,
 # the url_rewrite/store_id/auth_param/external_acl_type helper lines, cache_effective_user/group and
 # configuration_includes_quoted_values. Helper directives outside the contract keep only their name (and the macros
 # they use). Any other
@@ -2455,6 +2456,7 @@ def parse_git_system_config(data):
 # substitutes macros on every line. Helper lines get the cron best-effort redaction and every kept text is cut to
 # 512 characters with trailing white space and backslashes removed; each of those is flagged as inexact.
 SQUID_CONF = '/etc/squid/squid.conf'
+SQUID_DIR = '/etc/squid'
 SQUID_STATEMENTS = 1024
 SQUID_LONG_LINES = 64
 SQUID_BUFSIZ = 8192
@@ -3974,7 +3976,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         cups=CUPS_FILES.get(str(path)) if cron_jobs else None
         if cups and content is None:content=bytearray()
         pam_namespace=cron_jobs and pam_namespace_reads(str(path))
-        squid=cron_jobs and str(path)==SQUID_CONF
+        squid=cron_jobs and str(path).startswith(SQUID_DIR+'/')
         if squid and content is None:content=bytearray()
         if pam_namespace and content is None:content=bytearray()
         git_system=cron_jobs and str(path)==GIT_SYSTEM_CONFIG
