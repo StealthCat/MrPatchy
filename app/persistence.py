@@ -1165,10 +1165,11 @@ def validate_collectd(report,path):
     return len(items)
 
 
-# Squid (#1519): the agent splits /etc/squid/squid.conf into the logical lines Squid 6.10 reads (target/agent.py
+# Squid (#1519): the agent splits /etc/squid/squid.conf and every other regular file under /etc/squid into the logical lines Squid 6.10 reads (target/agent.py
 # parse_squid_conf) and keeps text only for the lines app/squid_helpers acts on. A statement without text is a
 # dropped line that used a per-process macro.
 SQUID_CONF='/etc/squid/squid.conf'
+SQUID_DIR='/etc/squid'
 SQUID_KEYS={'parsed','error','statements','long_lines','inexact','truncated'}
 SQUID_ERRORS=('nul_byte','invalid_utf8')
 SQUID_STATEMENTS=1024
@@ -1203,8 +1204,8 @@ def _squid_lines(values,limit):
 
 
 def validate_squid(report,path):
-    """Strictly validate the logical squid.conf lines reported by newer agents (#1519)."""
-    if path!=SQUID_CONF:raise ValueError('Squid statements outside /etc/squid/squid.conf')
+    """Strictly validate the logical squid.conf (or /etc/squid include candidate) lines reported by newer agents (#1519)."""
+    if not path.startswith(SQUID_DIR+'/') or len(path)==len(SQUID_DIR)+1:raise ValueError('Squid statements outside /etc/squid')
     if not isinstance(report,dict) or set(report)!=SQUID_KEYS or type(report['parsed']) is not bool or type(report['truncated']) is not bool:
         raise ValueError('Invalid Squid statements')
     statements=report['statements']

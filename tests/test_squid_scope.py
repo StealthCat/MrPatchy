@@ -130,7 +130,7 @@ def test_catalogs_label_paths_and_state_the_gap():
     assert startup_inventory.mechanism('/etc/squid.bak')[0] == 'additional'
     assert startup_inventory.mechanism('/etc/squid3/squid.conf')[0] == 'additional'
     gap = next(g for g in startup_inventory.GAPS if g.startswith('Squid:'))
-    assert 'Included files are not yet collected' in gap and 'cache_effective_user' in gap and 'not yet evaluated' not in gap
+    assert 'resolved from a complete inventory' in gap and 'Included files are not yet collected' not in gap and 'cache_effective_user' in gap and 'not yet evaluated' not in gap
     for helper in ('url_rewrite_program', 'store_id_program', 'auth_param program', 'external_acl_type'):
         assert helper in gap
     assert '/etc/sysconfig/squid' in gap and 'squid -f' in gap and 'unlinkd' in gap
