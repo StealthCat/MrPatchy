@@ -1,3 +1,9 @@
+## 1.161.1 — 2026-11-29
+
+1. [PR #1840](https://github.com/StealthCat/MrPatchy/pull/1840): New acceptance coverage for a worker that gains scheduler leadership while both of its real executor threads are busy with triage. The newly promoted coordinator submits no new work while full. When one investigation finishes, it gives the freed slot to scoring on the next tick and persists the score while the other triage is still held. In this scenario slot alternation or the scoring reservation lets scoring take the first free slot, so the case does not isolate the reservation itself. The fixture finishes two triages and one score, provider concurrency peaks at two, and three receipts match three settled charges. Compatibility: tests and checkpoint only; no runtime change. Fixes #1839.
+
+Integrated through [PR #1845](https://github.com/StealthCat/MrPatchy/pull/1845). This source update does not publish a Docker image.
+
 ## 1.161.0 — 2026-11-29
 
 1. [PR #1834](https://github.com/StealthCat/MrPatchy/pull/1834): Startup Files shows the exact argv that `lvmlockctl --kill <vg>` runs as root for `global/lvmlockctl_kill_command`, or says why nothing runs. It follows lvm2 `v2_03_16`: the `lvm config` value read, the no-shell splitter with its backslash, control and non-ASCII rules, and the 32-argument limit. Previously the value was split on whitespace. The appended volume group is tracked by position, so configured text can never be mistaken for it. Compatibility: the kill-command entry gains fields, and its argv changes only in the edge cases listed in the PR. No agent, schema, authentication, scheduling or response-authorization change. Increment 5 of #1599, which stays open.
