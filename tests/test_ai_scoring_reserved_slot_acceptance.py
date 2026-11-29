@@ -3,7 +3,7 @@
 import json
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 
 import httpx
@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy import select
 
 from app import ai, ai_budget, ai_runs, controller_registry, update_scores, worker, worker_registry
+from app.coordination import Lock
 from app.db import Behavior, Host, Package, Session
 from tests.test_ai_claims import result as triage_response
 from tests.test_ai_rate_throttle_acceptance import PRICED, USAGE, clock as clock, configure
@@ -27,8 +28,11 @@ def triage_completed():
         return list(session.scalars(select(Behavior.verdict))) == ['low', 'low']
 
 
-@pytest.mark.parametrize('reserved', [False, True], ids=['shared', 'reserved'])
-def test_new_scoring_batch_can_use_only_available_executor_capacity(admin, clock, monkeypatch, reserved):
+@pytest.mark.parametrize('capacity_mode', ['shared', 'reserved', 'promoted'])
+def test_new_scoring_batch_can_use_only_available_executor_capacity(admin, clock, monkeypatch, capacity_mode):
+    promoted = capacity_mode == 'promoted'
+    reserved = capacity_mode != 'shared'
+    former_coordinator = Lock('scheduler') if promoted else None
     now = datetime.now(timezone.utc)
     clock.advance(now.replace(hour=12, minute=0, second=0, microsecond=0).timestamp() - now.timestamp())
     configure('daily_cap', ai_updates_enabled=True)
@@ -45,7 +49,9 @@ def test_new_scoring_batch_can_use_only_available_executor_capacity(admin, clock
     monkeypatch.setenv('MRPATCHY_AI_CONCURRENCY', '2')
     monkeypatch.setenv('MRPATCHY_AI_RESERVE_SCORING_SLOT', '1' if reserved else '0')
     monkeypatch.setattr(update_scores, '_MEMO', {})
-    monkeypatch.setattr(worker, 'periodic_ticks', lambda *_: None)
+    tick = 0
+    leadership_ticks = []
+    monkeypatch.setattr(worker, 'periodic_ticks', lambda *_: leadership_ticks.append(tick))
     monkeypatch.setattr(worker, 'poll_host', lambda *_: None)
     monkeypatch.setattr(worker, 'reconcile_interrupted_advisory_jobs', lambda: None)
     monkeypatch.setattr(worker.worker_health, 'touch', lambda: None)
@@ -59,6 +65,7 @@ def test_new_scoring_batch_can_use_only_available_executor_capacity(admin, clock
     })
 
     release_triage = threading.Event()
+    release_first_triage = threading.Event()
     score_started = threading.Event()
     triage_saturated = threading.Event()
     guard = threading.Lock()
@@ -66,12 +73,18 @@ def test_new_scoring_batch_can_use_only_available_executor_capacity(admin, clock
     in_flight = 0
     peak = 0
     triage_starts = 0
-    initial_triage_slots = 1 if reserved else 2
+    initial_triage_slots = 1 if capacity_mode == 'reserved' else 2
+    scoring_tick = 4 if promoted else 3
+
+    def release_all_triage():
+        release_first_triage.set()
+        release_triage.set()
 
     def post(*args, **kwargs):
         nonlocal in_flight, peak, triage_starts
         payload = kwargs['json']
         is_scoring = payload['text']['format']['name'] == 'update_importance'
+        release = release_triage
         with guard:
             in_flight += 1
             peak = max(peak, in_flight)
@@ -80,13 +93,15 @@ def test_new_scoring_batch_can_use_only_available_executor_capacity(admin, clock
                 score_started.set()
             else:
                 triage_starts += 1
+                if promoted and triage_starts == 1:
+                    release = release_first_triage
                 if triage_starts == initial_triage_slots:
                     triage_saturated.set()
         try:
             if is_scoring:
                 response = scoring_response(*args, **kwargs)
             else:
-                assert release_triage.wait(timeout=30), 'Triage fixture was not released'
+                assert release.wait(timeout=60 if promoted else 30), 'Triage fixture was not released'
                 response = triage_response()
             return httpx.Response(200, request=response.request, json={
                 **response.json(), 'model': PRICED, 'service_tier': 'default', 'usage': USAGE,
@@ -108,7 +123,6 @@ def test_new_scoring_batch_can_use_only_available_executor_capacity(admin, clock
             return future
 
     monkeypatch.setattr(worker.concurrent.futures, 'ThreadPoolExecutor', ObservedExecutor)
-    tick = 0
 
     def step(_):
         nonlocal tick
@@ -124,35 +138,53 @@ def test_new_scoring_batch_can_use_only_available_executor_capacity(admin, clock
                     session.add(Package(id='score-host:fixture', host_id='score-host', name='fixture',
                                         installed='1', candidate='2', available_since=time.time() - 30))
                     session.commit()
-            elif tick == 3:
+                if former_coordinator is not None:
+                    assert leadership_ticks == []
+                    former_coordinator.release()
+            elif promoted and tick == 3:
+                assert leadership_ticks == [2]
+                assert len(submitted) == 2 and all(fn is worker.investigate_one and not future.done()
+                                                   for fn, future in submitted)
+                assert not score_started.is_set() and not score_completed()
+                release_first_triage.set()
+                completed, pending = wait([future for _, future in submitted], timeout=20, return_when=FIRST_COMPLETED)
+                assert len(completed) == len(pending) == 1
+                next(iter(completed)).result()
+            elif tick == scoring_tick:
                 scoring = [future for fn, future in submitted if fn is update_scores.run_one]
                 if reserved:
                     assert len(scoring) == 1
                     assert score_started.wait(timeout=20), 'Scoring did not start in the reserved slot'
                     scoring[0].result(timeout=20)
                     assert score_completed() and not triage_completed()
+                    if promoted:
+                        assert len(submitted) == 3
                 else:
                     assert not scoring and not score_started.is_set()
-                release_triage.set()
+                release_all_triage()
                 for fn, future in submitted:
                     if fn is worker.investigate_one:
                         future.result(timeout=20)
-            elif tick == 4:
+            elif tick == scoring_tick + 1:
                 for _, future in submitted:
                     future.result(timeout=20)
                 assert triage_completed() and score_completed()
         except BaseException:
-            release_triage.set()
+            release_all_triage()
             raise
-        return tick >= 4
+        return tick >= scoring_tick + 1
 
     monkeypatch.setattr(worker.stop, 'wait', step)
-    with worker_registry.Registration() as node:
-        try:
+    if former_coordinator is not None:
+        assert former_coordinator.acquire(blocking=False)
+    try:
+        with worker_registry.Registration() as node:
             worker._loop(node)
-        finally:
-            release_triage.set()
-        assert node.last_state == 'drained'
+            assert node.last_state == 'drained'
+    finally:
+        release_all_triage()
+        if former_coordinator is not None and former_coordinator.owned():
+            former_coordinator.release()
 
     assert peak == 2
     assert len(entries) == 3
