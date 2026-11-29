@@ -297,3 +297,26 @@ def test_series_omits_budget_deltas_without_any_fully_measured_pair(tmp_path):
     result = run_series(make_pairs(tmp_path, older))
     assert result.returncode == 0, result.stderr
     assert 'budget_timing_differences' not in json.loads(result.stdout)
+
+
+def test_series_summarizes_only_pairs_with_budget_lock_timings(tmp_path):
+    from tests.test_ai_benchmark_compare_budget_timings import add_lock_samples
+
+    def capped(index, baseline, candidate):
+        for data in (baseline, candidate):
+            data.update(ai_control_mode='daily_cap', fixture_budget=capped_budget())
+        if index != 2:
+            add_lock_samples(baseline)
+        add_lock_samples(candidate, adjustment=index)
+
+    result = run_series(make_pairs(tmp_path, capped))
+    assert result.returncode == 0, result.stderr
+    output = json.loads(result.stdout)
+    assert output['pair_count'] == 3 and output['capability_equivalent']
+    stages = output['budget_lock_timing_differences']
+    assert len(stages) == 4
+    for values in stages.values():
+        assert values == {
+            'p50_ms': {'pair_count': 2, 'median': 2, 'min': 1, 'max': 3},
+            'p95_ms': {'pair_count': 2, 'median': 4, 'min': 2, 'max': 6},
+        }
