@@ -167,6 +167,40 @@ def test_unobserved_auto_conf_keeps_the_blocking_gap(case):
         assert startup_inventory.postgresql_state(inventory['entries'][1]) == 'not_reported'
 
 
+OTHER_CONF = PG + '/15/other/postgresql.conf'
+OTHER_AUTO = DATA + '/15/other/postgresql.auto.conf'
+
+
+def _two_clusters(truncate):
+    inventory = _inventory({CONF: MAIN, AUTO: ALTER_SYSTEM,
+                            OTHER_CONF: MAIN.replace('/16/main', '/15/other'), OTHER_AUTO: ALTER_SYSTEM})
+    for entry in inventory['entries']:
+        if entry['path'] == truncate:
+            entry['postgresql']['truncated'] = True
+    persistence.validate(inventory)
+    return startup_inventory.postgresql_view(inventory, CONF)
+
+
+def test_another_clusters_truncated_auto_conf_adds_no_gap_to_this_cluster():
+    """#1809 review: a truncated file this evaluation never opens must not block the selected cluster."""
+    view = _two_clusters(OTHER_AUTO)
+    assert view['files'] == [CONF, AUTO]
+    assert all(g.get('path') != OTHER_AUTO for g in view['gaps'])
+    assert not [g for g in view['gaps'] if g['blocking']]
+
+
+def test_own_truncated_auto_conf_keeps_the_blocking_truncation_gap():
+    view = _two_clusters(AUTO)
+    codes = {(g['code'], g.get('path')) for g in view['gaps'] if g['blocking']}
+    assert ('statements_truncated', AUTO) in codes and ('file_unknown', AUTO) in codes
+    assert view['files'] == [CONF]
+    command = next(c for c in view['commands'] if c['setting'] == 'archive_command')
+    assert command['file'] == CONF
+    other = startup_inventory.postgresql_view(
+        _inventory({CONF: MAIN, AUTO: ALTER_SYSTEM, OTHER_CONF: MAIN.replace('/16/main', '/15/other')}), OTHER_CONF)
+    assert ('auto_conf_not_observed', OTHER_AUTO) in {(g['code'], g.get('path')) for g in other['gaps']}
+
+
 def test_adding_the_data_root_keeps_earlier_baselines_comparable():
     before = _inventory({CONF: MAIN}, scope=(PG,))
     after = copy.deepcopy(before)

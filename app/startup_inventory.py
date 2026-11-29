@@ -688,11 +688,11 @@ def postgresql_view(inventory,config):
     entries={e['path']:e for e in inventory['entries'] if postgresql_path(e['path'])}
     complete=inventory['state']=='collected' and root not in inventory['missing_roots']
     links=[p for p,e in entries.items() if e['kind']=='symlink']
-    files={};directories={};gaps=[]
+    files={};directories={};gaps=[];truncated=[]
     for path,entry in entries.items():
         state=postgresql_state(entry)
         if state=='parsed' and not entry['postgresql']['truncated']:files[path]={'state':'regular','text':postgresql_text(entry['postgresql'])}
-        elif state=='parsed':files[path]={'state':'unknown'};gaps.append({'code':'statements_truncated','path':path,'blocking':True})
+        elif state=='parsed':files[path]={'state':'unknown'};truncated.append(path)
         elif entry['kind']=='symlink':files[path]={'state':'unknown'}
         for item in entry.get('postgresql',{}).get('statements',()):
             if item['op']!='include' or item['directive']!='include_dir':continue
@@ -709,6 +709,11 @@ def postgresql_view(inventory,config):
             if dict.__contains__(self,path):return dict.__getitem__(self,path)
             return {'state':'absent'} if self._absent(path) else default
     result=postgresql_commands.assess(Observed(files),config_file=config,directories=directories)
+    # A truncated file is a gap only where this evaluation tried to read it (#1809 review): another cluster's
+    # truncated file is never opened for this one. A full gap list may have dropped that attempt, so keep them all.
+    attempted={g.get('path') for g in result['gaps'] if g['reason']=='file_unknown'}
+    capped=any(g['reason']=='gap_limit_reached' for g in result['gaps'])
+    gaps+=[{'code':'statements_truncated','path':path,'blocking':True} for path in truncated if capped or path in attempted]
     keep=('reason','path','state','limit','setting')
     gaps+=[{'code':g['reason'],'blocking':True,**{k:(str(g[k])[:300] if isinstance(g[k],str) else g[k]) for k in keep[1:] if k in g}} for g in result['gaps']]
     errors=[{k:e[k] for k in ('reason','file','line','path','state','setting') if k in e} for e in result['errors']]
