@@ -45,6 +45,7 @@ module.exports=async(page,capture)=>{
   body=respond([row('/etc/dhcp/dhcpd.conf',{dhcpd_state:'parsed',dhcpd:view({process_user:user,gaps:[],command_line:cl(),reads_this_file:true})}),
    row('/etc/default/isc-dhcp-server',{mechanism:'dhcpd_defaults',mechanism_label:'ISC DHCP server defaults',dhcpd_defaults_state:'parsed'})]);
   await open();
+  await page.getByText('dhcpd command line built by',{exact:false}).waitFor();
   assert.match(await page.locator('.startup-dhcpd-command').innerText(),/dhcpd command line built by isc-dhcp-server\.service from \/etc\/default\/isc-dhcp-server: dhcpd -user dhcpd .* -cf \/etc\/dhcp\/dhcpd\.conf eth0 -user <b id=dhInj>root<\/b>\. Unit drop-ins/);
   await page.getByText('before dhcpd drops to <b id=dhInj>root</b> (from the packaged unit and the defaults file; dhcpd stops if the account does not exist)',{exact:false}).waitFor();
   await page.getByText('dhcpd command-line defaults: variable names and the INTERFACESv4/INTERFACESv6 values were reported',{exact:false}).waitFor();
@@ -52,6 +53,7 @@ module.exports=async(page,capture)=>{
   assert.equal(await page.locator('.startup-dhcpd-other-config, .startup-dhcpd-not-read, .startup-dhcpd-config-test').count(),0);
   body=respond([row('/etc/dhcp/dhcpd.conf',{dhcpd_state:'parsed',dhcpd:view({process_user:user,command_line:cl({config_path:'/etc/ltsp/dhcpd.conf',config_test:true,serves_packets:false}),reads_this_file:false,gaps:[{code:'config_path_differs',line:null,detail:'/etc/ltsp/dhcpd.conf',blocking:true}]})})]);
   await open();
+  await page.locator('.startup-dhcpd-other-config').waitFor();
   assert.match(await page.locator('.startup-dhcpd-other-config').innerText(),/dhcpd reads \/etc\/ltsp\/dhcpd\.conf, not this file\./);
   await page.locator('.startup-dhcpd-config-test').waitFor();
   await page.locator('.startup-dhcpd-gaps summary').click();assert.match(await page.locator('.startup-dhcpd-gaps').innerText(),/Blocking: dhcpd reads another configuration file \/etc\/ltsp\/dhcpd\.conf/);
@@ -60,6 +62,7 @@ module.exports=async(page,capture)=>{
   body=respond([row('/etc/dhcp/dhcpd.conf',{dhcpd_state:'parsed',dhcpd:view({process_user:user,command_line:cl({reads_config:false,serves_packets:false,stop_reason:'version_or_help',stop_detail:'--version'}),reads_this_file:false})}),
    row('/etc/default/isc-dhcp-server',{mechanism:'dhcpd_defaults',mechanism_label:'ISC DHCP server defaults',dhcpd_defaults_state:'unparsed'})]);
   await open();
+  await page.locator('.startup-dhcpd-not-read').waitFor();
   assert.match(await page.locator('.startup-dhcpd-not-read').innerText(),/a --version or help argument makes dhcpd exit \(--version\)\. No execute\(\) program below runs/);
   assert.equal(await page.locator('.startup-dhcpd-other-config').count(),0);
   await page.getByText('dhcpd command-line defaults: a line is not a plain NAME=value assignment',{exact:false}).waitFor();
