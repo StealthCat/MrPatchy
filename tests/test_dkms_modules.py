@@ -218,3 +218,28 @@ def test_mechanism_and_catalog_labels():
     assert si.mechanism(SRC + '/acme-1.0/dkms.conf') == ('dkms_modules', 'DKMS module configuration')
     gap = next(g for g in si.GAPS if g.startswith('DKMS:'))
     assert '/usr/src/<module>-<version>/dkms.conf' in gap and 'never complete' in gap
+
+
+@pytest.mark.parametrize('custom', [None, 'root', 'inside'])
+def test_saved_custom_usr_src_is_walked_once_and_the_inventory_validates(tmp_path, monkeypatch, custom):
+    # Review of eaf9a23: a saved custom path equal to /usr/src kept the same string in scope, so the
+    # targeted listing and the custom walk both emitted each dkms.conf and the controller rejected the duplicate.
+    src = tmp_path / 'src'
+    (src / 'module-1').mkdir(parents=True)
+    (src / 'module-1' / 'dkms.conf').write_text('PACKAGE_NAME=module\nPACKAGE_VERSION=1\n')
+    monkeypatch.setattr(agent, 'PERSISTENCE_ROOTS', (ROOT,))
+    monkeypatch.setattr(agent, 'PERSISTENCE_FILES', ())
+    monkeypatch.setattr(agent, 'DKMS_SOURCE_ROOT', str(src))
+    paths = {None: [], 'root': [str(src)], 'inside': [str(src / 'module-1')]}[custom]
+    result = agent.persistence_inventory(time.monotonic() + 5, custom_paths=paths, cron_jobs=True)
+    conf = str(src / 'module-1' / 'dkms.conf')
+    assert [r['path'] for r in result['entries']].count(conf) == 1
+    assert result['scope'].count(str(src)) == (0 if custom == 'inside' else 1)
+    # The controller validator rejects duplicate rows; rewrite the tmp prefix to the real root first.
+    def real(p):
+        return p.replace(str(src), SRC)
+    for r in result['entries']:
+        r['path'] = real(r['path'])
+    result['scope'] = [real(p) for p in result['scope']]
+    result['missing_roots'] = [real(p) for p in result['missing_roots']]
+    persistence.validate(result)

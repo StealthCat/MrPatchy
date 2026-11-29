@@ -4259,7 +4259,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
             except FileNotFoundError:report['missing_roots'].append(value)
             except OSError:gap(path,'Persistence file parent inaccessible')
         if lvm_tag_listing(paths):lvm_host_tag_files(report,deadline,gap,capture)
-        if DKMS_SOURCE_ROOT in scope:dkms_module_confs(report,deadline,gap,capture)
+        # Only the built-in listing: a saved custom /usr/src keeps its own walk, which already captures the files.
+        if dkms_source_listing(paths) and DKMS_SOURCE_ROOT in scope:dkms_module_confs(report,deadline,gap,capture)
         for value in paths:
             if promoted_custom_path(value):continue
             path=Path(value);selected=False
