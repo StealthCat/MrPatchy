@@ -77,28 +77,36 @@ def compare_series(pairs, *, fixed_concurrency=False):
         for stage, count in capability['stage_samples'].items() if count
     }
     queue_differences = {}
-    budget_differences = {}
+    budget_groups = {
+        'budget_timings': 'budget_timing_differences',
+        'budget_lock_timings': 'budget_lock_timing_differences',
+    }
+    budget_differences = {name: {} for name in budget_groups.values()}
     for result in comparisons:
         for stage, timing in result.get('queue_timing', {}).items():
             delta = timing['p50_ms']
             if delta is not None:
                 queue_differences.setdefault(stage, []).append(delta['absolute'])
         # The pair comparator supplies deltas only when both reports have measurements.
-        budget_deltas = result.get('budget_timings', {}).get('deltas')
-        for stage, timings in (budget_deltas or {}).items():
-            paired = budget_differences.setdefault(stage, {})
-            for percentile, delta in timings.items():
-                paired.setdefault(percentile, []).append(delta['absolute'])
+        for evidence, name in budget_groups.items():
+            deltas = result.get(evidence, {}).get('deltas')
+            for stage, timings in (deltas or {}).items():
+                paired = budget_differences[name].setdefault(stage, {})
+                for percentile, delta in timings.items():
+                    paired.setdefault(percentile, []).append(delta['absolute'])
     stage_summaries.update({
         stage: {'pair_count': len(differences), **_summary(differences)}
         for stage, differences in queue_differences.items()
     })
     budget_summaries = {
-        stage: {
-            percentile: {'pair_count': len(differences), **_summary(differences)}
-            for percentile, differences in timings.items()
+        name: {
+            stage: {
+                percentile: {'pair_count': len(differences), **_summary(differences)}
+                for percentile, differences in timings.items()
+            }
+            for stage, timings in stages.items()
         }
-        for stage, timings in budget_differences.items()
+        for name, stages in budget_differences.items() if stages
     }
     baseline_label, candidate_label = ('baseline', 'candidate') if fixed_concurrency else ('serial', 'parallel')
     return {
@@ -131,7 +139,7 @@ def compare_series(pairs, *, fixed_concurrency=False):
             for metric in ('elapsed_seconds', 'runs_per_second')
         },
         'stage_p50_ms_differences': stage_summaries,
-        **({'budget_timing_differences': budget_summaries} if budget_summaries else {}),
+        **budget_summaries,
         'interpretation': (
             f'Each difference is {candidate_label} minus {baseline_label} within one pair. Median and range '
             'describe the spread in these disposable, synthetic fixture runs.'

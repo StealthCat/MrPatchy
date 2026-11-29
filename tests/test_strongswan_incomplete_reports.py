@@ -55,7 +55,9 @@ def test_agent_reports_an_empty_include_and_the_controller_accepts_it():
     inv = inventory(row(CONF, EMPTY_INCLUDE))
     persistence.validate(inv)
     view = startup_inventory.strongswan_view(inv, CONF)
-    assert view['config_complete'] and [g['code'] for g in view['gaps']] == ['charon_uid_assumed']
+    # This inventory is from an agent before strongswan.conf capture, so the plugin question stays not assessed.
+    assert view['config_complete'] and [g['code'] for g in view['gaps']] == ['charon_uid_assumed', 'strongswan_conf_not_reported']
+    assert not any(g['blocking'] for g in view['gaps']) and view['updown_plugin'] == {'state': 'not_assessed'}
     assert [c['command'] for c in view['commands']] == ['/usr/local/bin/up.sh marker']
     assert su.evaluate(files={CONF: startup_inventory.swanctl_text(report)})['commands'] == su.evaluate(files={CONF: EMPTY_INCLUDE})['commands']
 

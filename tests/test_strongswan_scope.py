@@ -46,8 +46,12 @@ def test_agent_built_in_scope_includes_both_directories():
         assert root in agent.PERSISTENCE_ROOTS and root in agent.PROMOTED_PERSISTENCE_ROOTS
         assert root in agent.validate_custom_paths([])
         assert root in persistence.ADDITIVE_BUILTIN_SCOPE
-    # The Debian-family strongswan.conf and its drop-ins are not in built-in scope yet.
-    for path in ('/etc/strongswan.conf', '/etc/strongswan.d', '/etc/ipsec.conf', '/etc/ipsec.d'):
+    # The Debian-family strongswan.conf and its drop-ins are built-in since #1624 increment 5.
+    assert '/etc/strongswan.conf' in agent.PERSISTENCE_FILES and '/etc/strongswan.conf' in agent.PROMOTED_PERSISTENCE_FILES
+    assert '/etc/strongswan.d' in agent.PERSISTENCE_ROOTS and '/etc/strongswan.d' in agent.PROMOTED_PERSISTENCE_ROOTS
+    for path in ('/etc/strongswan.conf', '/etc/strongswan.d'):
+        assert path in agent.validate_custom_paths([]) and path in persistence.ADDITIVE_BUILTIN_SCOPE
+    for path in ('/etc/ipsec.conf', '/etc/ipsec.d'):
         assert path not in agent.PERSISTENCE_ROOTS and path not in agent.PERSISTENCE_FILES
 
 
@@ -146,7 +150,7 @@ def test_earlier_custom_swanctl_path_is_still_compared_after_promotion(stored, o
     assert [(c['path'], c['kind']) for c in result['changes']] == [(customs[0]['path'], 'changed')]
 
 
-@pytest.mark.parametrize('extra', ['/etc/strongswan.conf', '/etc/strongswan.d', '/etc/ipsec.conf', '/etc/ipsec.d',
+@pytest.mark.parametrize('extra', ['/etc/ipsec.conf', '/etc/ipsec.d',
                                    '/etc/swanctl.bak', '/etc/strongswan-old', '/usr/lib/ipsec', '/var/lib/strongswan'])
 def test_unreviewed_neighbouring_paths_remain_non_additive(extra):
     before = inventory()
@@ -176,7 +180,7 @@ def test_duplicate_promoted_paths_are_rejected(root):
         agent.validate_custom_paths([root, root])
 
 
-@pytest.mark.parametrize('value', ['/etc/strongswan.conf', '/etc/strongswan.d', '/etc/swanctl.bak',
+@pytest.mark.parametrize('value', ['/etc/strongswan.conf.bak', '/etc/strongswan.d.old', '/etc/swanctl.bak',
                                    '/etc/strongswan-old/x', '/etc/ipsec.d'])
 def test_sibling_paths_are_not_promoted_and_stay_additional_scope(value):
     assert not agent.promoted_custom_path(value)
@@ -194,18 +198,20 @@ def test_catalogs_label_paths_and_state_the_gap():
     assert startup_inventory.mechanism(SWANCTL + '/swanctl.conf') == ('strongswan', 'strongSwan swanctl configuration')
     assert startup_inventory.mechanism(SWANCTL + '/conf.d/site.conf') == ('strongswan', 'strongSwan swanctl configuration')
     assert startup_inventory.mechanism(RPM + '/swanctl/swanctl.conf') == ('strongswan_rpm', 'strongSwan configuration')
-    for other in ('/etc/strongswan.conf', '/etc/strongswan.d/charon.conf', '/etc/swanctl.bak/x.conf'):
+    assert startup_inventory.mechanism('/etc/strongswan.conf') == ('strongswan_conf', 'strongSwan daemon configuration')
+    assert startup_inventory.mechanism('/etc/strongswan.d/charon.conf') == ('strongswan_conf_d', 'strongSwan daemon configuration drop-ins')
+    for other in ('/etc/strongswan.conf.bak', '/etc/swanctl.bak/x.conf'):
         assert startup_inventory.mechanism(other) == ('additional', 'Additional inventory scope')
     rows = {r['id']: r for r in startup_inventory.catalog_rows(upgraded(inventory()))}
     assert rows['strongswan']['observed_files'] == 2 and rows['strongswan_rpm']['observed_files'] == 0
     mechanism = next(m for m in startup_catalog._MECHANISMS if m['id'] == 'strongswan')
     assert mechanism['parse'] == 'metadata' and mechanism['trigger'] == 'event' and mechanism['scope'] == 'system'
-    assert [(loc['path'], loc['families']) for loc in mechanism['locations']] == [(SWANCTL, ('debian',)),
-                                                                                  (RPM, ('rpm',))]
+    assert [(loc['path'], loc['families']) for loc in mechanism['locations']] == [
+        (SWANCTL, ('debian',)), ('/etc/strongswan.conf', ('debian',)), ('/etc/strongswan.d', ('debian',)), (RPM, ('rpm',))]
     assert SWANCTL in startup_catalog._all_locations('debian') and RPM not in startup_catalog._all_locations('debian')
     assert RPM in startup_catalog._all_locations('rpm') and SWANCTL not in startup_catalog._all_locations('rpm')
     assert any(SWANCTL in gap and RPM in gap and 'updown' in gap and 'This view evaluates swanctl.conf' in gap and 'secrets, is dropped' in gap
-               and '/etc/strongswan.conf' in gap and 'leftupdown' in gap for gap in startup_inventory.GAPS)
+               and '/etc/strongswan.conf' in gap and 'updown plugin' in gap and 'leftupdown' in gap for gap in startup_inventory.GAPS)
 
 
 def test_saved_monitor_policy_with_promoted_paths_is_accepted(admin):

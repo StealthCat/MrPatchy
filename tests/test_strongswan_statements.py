@@ -198,7 +198,7 @@ def test_validation_rejects_statements_outside_the_swanctl_files(path):
 def _row(path, text):
     row = {'path': path, 'kind': 'regular', 'uid': 0, 'gid': 0, 'mode': 0o644, 'size': len(text), 'mtime_ns': 1, 'sha256': 'a' * 64}
     if persistence.swanctl_reads(path):
-        row['strongswan'] = agent.parse_swanctl(text.encode())
+        row['strongswan'] = agent.reduce_strongswan(path, text.encode())
     return row
 
 
@@ -219,7 +219,8 @@ def test_view_evaluates_includes_from_a_complete_collection():
     assert commands['other', 'a']['connection_discarded'] and not commands['other', 'a']['runs']
     assert view['files'] == [CONF, SITE] and view['config_complete'] is True
     assert view['complete'] is False and view['authorizes_response'] is False and view['origin'] == 'not_assessed'
-    assert [g['code'] for g in view['gaps']] == ['charon_uid_assumed'] and not view['gaps'][0]['blocking']
+    assert [g['code'] for g in view['gaps']] == ['charon_uid_assumed', 'strongswan_conf_not_reported']
+    assert not any(g['blocking'] for g in view['gaps'])
     assert {n['code'] for n in view['notes']} >= {'updown_plugin_load_not_assessed', 'connection_discarded'}
     assert SECRET not in repr(view)
     # A missing include directory in a complete collection includes nothing, as swanctl does.
@@ -250,9 +251,14 @@ def test_rpm_layout_and_older_agent_files_are_explained():
                             '/etc/strongswan/strongswan.conf': 'charon { plugins { updown { load = no } } }\n'})
     inventory['missing_roots'] = ['/etc/swanctl']
     persistence.validate(inventory)
-    assert 'strongswan' not in inventory['entries'][2]
+    # The RPM-family strongswan.conf is reduced too (#1624 increment 5), keeping only load values.
+    assert [s for s in inventory['entries'][2]['strongswan']['statements'] if s['op'] == 'set'] == [
+        {'line': 1, 'op': 'set', 'key': 'load', 'value': 'no', 'redacted': False}]
     view = startup_inventory.strongswan_view(inventory, RPM_CONF)
     assert {c['connection'] for c in view['commands']} == {'site', 'other'} and view['config_complete']
+    assert view['updown_plugin']['state'] == 'not_loaded' and view['updown_plugin']['reason'] == 'plugin_load_false'
+    assert not any(c['runs'] for c in view['commands']) and view['root_commands'] == []
+    assert all(c['plugin_loaded'] is False for c in view['commands'])
     old = {k: v for k, v in _row(SITE, '').items() if k != 'strongswan'}
     debian = _inventory({CONF: 'include conf.d/*.conf\n'})
     debian['entries'].append(old)

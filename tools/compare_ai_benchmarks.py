@@ -31,6 +31,10 @@ PACED_MODES = ('rate', 'rate_and_daily')
 CONTROL_MODES = ('legacy', 'unthrottled', 'daily_cap', *PACED_MODES)
 LEGACY_CONTROL_MODE = 'legacy'
 BUDGET_TIMING_STAGES = ('budget_reservation', 'budget_reconciliation')
+BUDGET_LOCK_TIMING_STAGES = (
+    'budget_reserve_lock_wait', 'budget_reserve_lock_hold',
+    'budget_reconcile_lock_wait', 'budget_reconcile_lock_hold',
+)
 
 
 class ComparisonError(ValueError):
@@ -370,21 +374,21 @@ def _delta(baseline, candidate):
     }
 
 
-def _budget_timings(report, validated, label):
-    """Validate the optional timing evidence emitted by the capped fixture."""
-    stages = report['stages']
-    if not any(stage in stages for stage in BUDGET_TIMING_STAGES):
+def _budget_timings(report, validated, label, *, group, names, description):
+    """Validate one complete group of optional capped-fixture timing evidence."""
+    stages = report.get(group)
+    if not isinstance(stages, dict) or not any(stage in stages for stage in names):
         return None
     if validated['fixture_budget'] is None:
-        raise ComparisonError(f'{label} budget timings apply only to capped modes')
+        raise ComparisonError(f'{label} {description} apply only to capped modes')
     maximum = validated['elapsed_seconds'] * 1000 + 1  # allow report rounding
     expected_count = validated['fixture_budget']['settled_calls']
     timings = {}
-    for stage in BUDGET_TIMING_STAGES:
-        field = f'{label}.stages.{stage}'
+    for stage in names:
+        field = f'{label}.{group}.{stage}'
         value = stages.get(stage)
         if not isinstance(value, dict):
-            raise ComparisonError(f'{field} must be an object when budget timings are present')
+            raise ComparisonError(f'{field} must be an object when {description} are present')
         count = _integer(value.get('count'), f'{field}.count')
         if count != expected_count:
             raise ComparisonError(f'{field}.count must equal settled provider calls')
@@ -428,21 +432,26 @@ def compare(baseline, candidate, baseline_name='baseline', candidate_name='candi
     for stage in STAGES:
         if base['stages'][stage]['count'] != current['stages'][stage]['count']:
             raise ComparisonError(f'capability mismatch: stages.{stage}.count differs')
-    baseline_budget = _budget_timings(baseline, base, 'baseline')
-    candidate_budget = _budget_timings(candidate, current, 'candidate')
-    budget_deltas = None
-    if baseline_budget is not None and candidate_budget is not None:
-        budget_deltas = {
-            stage: {percentile: _delta(baseline_budget[stage][percentile], candidate_budget[stage][percentile])
-                    for percentile in ('p50_ms', 'p95_ms')}
-            for stage in BUDGET_TIMING_STAGES
-        }
+    budget_evidence = {}
+    for key, group, names, description in (
+        ('budget_timings', 'stages', BUDGET_TIMING_STAGES, 'budget timings'),
+        ('budget_lock_timings', 'persisted_stages', BUDGET_LOCK_TIMING_STAGES, 'budget lock timings'),
+    ):
+        before = _budget_timings(baseline, base, 'baseline', group=group, names=names, description=description)
+        after = _budget_timings(candidate, current, 'candidate', group=group, names=names, description=description)
+        if before is None and after is None:
+            continue
+        deltas = None
+        if before is not None and after is not None:
+            deltas = {
+                stage: {percentile: _delta(before[stage][percentile], after[stage][percentile])
+                        for percentile in ('p50_ms', 'p95_ms')}
+                for stage in names
+            }
+        budget_evidence[key] = {'baseline': before, 'candidate': after, 'deltas': deltas}
     return {
         'schema_version': SCHEMA_VERSION,
-        **({'budget_timings': {
-            'baseline': baseline_budget, 'candidate': candidate_budget, 'deltas': budget_deltas,
-        }}
-           if baseline_budget is not None or candidate_budget is not None else {}),
+        **budget_evidence,
         'fixture_only': True,
         **({'queue_timing': queue_timing} if queue_timing else {}),
         'capability_equivalent': True,

@@ -374,6 +374,12 @@ def validate_dovecot(report,path):
 # /etc/strongswan/swanctl to the statement stream app/strongswan_updown reads. Section names, include
 # patterns and setting keys are kept; only updown values keep their text, every other value is dropped.
 SWANCTL_DIRS=('/etc/swanctl','/etc/strongswan/swanctl')
+# strongswan.conf (#1624 increment 5): reduced the same way, keeping only load and load_modular values, so the
+# view can decide whether charon loads the updown plugin; Debian /etc/strongswan.conf and /etc/strongswan.d,
+# RPM /etc/strongswan/strongswan.conf and /etc/strongswan/strongswan.d.
+STRONGSWAN_CONF_FILES=('/etc/strongswan.conf','/etc/strongswan/strongswan.conf')
+STRONGSWAN_CONF_DIRS=('/etc/strongswan.d','/etc/strongswan/strongswan.d')
+STRONGSWAN_CONF_KEPT=frozenset({'load','load_modular'})
 SWANCTL_KEYS={'parsed','statements','truncated','dropped'}
 SWANCTL_STATEMENT_KEYS={'error':{'line','op','code'},'close':{'line','op'},'include':{'line','op','pattern'},
                         'open':{'line','op','name'},'set':{'line','op','key','value','redacted'}}
@@ -383,8 +389,12 @@ SWANCTL_LINES=1024*1024+1
 SWANCTL_NAME=1024
 
 
+def strongswan_conf_reads(path):
+    return path in STRONGSWAN_CONF_FILES or (path.endswith('.conf') and any(path.startswith(d+'/') for d in STRONGSWAN_CONF_DIRS))
+
+
 def swanctl_reads(path):
-    return path.endswith('.conf') and any(path.startswith(d+'/') for d in SWANCTL_DIRS)
+    return strongswan_conf_reads(path) or (path.endswith('.conf') and any(path.startswith(d+'/') for d in SWANCTL_DIRS))
 
 
 def _swanctl_text(value,limit=SWANCTL_NAME):
@@ -402,6 +412,7 @@ def validate_swanctl(report,path):
     items=report['statements']
     if not isinstance(items,list) or len(items)>SWANCTL_STATEMENTS or (not report['parsed'] and (items or report['truncated'] or report['dropped'])):
         raise ValueError('Invalid strongSwan statements')
+    kept=STRONGSWAN_CONF_KEPT if strongswan_conf_reads(path) else frozenset({'updown'})
     last=1
     for index,item in enumerate(items):
         if not isinstance(item,dict) or item.get('op') not in SWANCTL_STATEMENT_KEYS or set(item)!=SWANCTL_STATEMENT_KEYS[item['op']]:
@@ -418,8 +429,8 @@ def validate_swanctl(report,path):
         if op=='open' and not _swanctl_text(item['name']):raise ValueError('Invalid strongSwan section')
         if op=='set':
             if not _swanctl_text(item['key']) or type(item['redacted']) is not bool:raise ValueError('Invalid strongSwan setting')
-            if item['key']=='updown':
-                if not _swanctl_text(item['value'],CRON_COMMAND_LIMIT):raise ValueError('Invalid strongSwan updown')
+            if item['key'] in kept:
+                if not _swanctl_text(item['value'],CRON_COMMAND_LIMIT):raise ValueError('Invalid strongSwan value')
             elif item['value'] is not None or item['redacted']:raise ValueError('strongSwan value not retained by agents')
     return len(items)
 
@@ -1379,6 +1390,7 @@ def validate(inventory):
 # its configuration names, as root unless drop_priv_before_exec is set; /etc/dovecot on both families.
 # strongSwan swanctl configuration (#1624): charon runs each child's updown command as root through /bin/sh
 # on CHILD_SA up/down; /etc/swanctl on Debian, /etc/strongswan (swanctl/ and strongswan.conf) on RPM.
+# The Debian-family /etc/strongswan.conf and /etc/strongswan.d decide whether charon loads the updown plugin.
 # runit service directories (#1628): runsvdir (as root) makes runsv exec each service's run, finish,
 # log/run and control programs; /etc/service (a symlink on Debian), /etc/runit and /etc/sv.
 # lighttpd configuration (#1603): include_shell commands run as root while the configuration is parsed,
@@ -1412,7 +1424,7 @@ def validate(inventory):
 ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
                         '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/request-key.d',
                         '/etc/clamav','/etc/clamd.d','/etc/freshclam.conf','/etc/dovecot',
-                        '/etc/swanctl','/etc/strongswan','/etc/service','/etc/runit','/etc/sv','/etc/lighttpd',
+                        '/etc/swanctl','/etc/strongswan','/etc/strongswan.conf','/etc/strongswan.d','/etc/service','/etc/runit','/etc/sv','/etc/lighttpd',
                         '/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf',
                         '/etc/postgresql',
                         '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server',
