@@ -55,9 +55,23 @@ module.exports=async(page,capture)=>{
   await open();
   await page.locator('.startup-dhcpd-other-config').waitFor();
   assert.match(await page.locator('.startup-dhcpd-other-config').innerText(),/dhcpd reads \/etc\/ltsp\/dhcpd\.conf, not this file\./);
+  assert.match(await page.locator('.startup-dhcpd-other-config').innerText(),/That file is not observed\. The programs below are from \/etc\/dhcp\/dhcpd\.conf and do not run/);
   await page.locator('.startup-dhcpd-config-test').waitFor();
   await page.locator('.startup-dhcpd-gaps summary').click();assert.match(await page.locator('.startup-dhcpd-gaps').innerText(),/Blocking: dhcpd reads another configuration file \/etc\/ltsp\/dhcpd\.conf/);
   for(const width of [320,768,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await capture('startup-dhcpd-command-'+width);}
+  await page.setViewportSize({width:1440,height:1000});
+  // The agent reduced /etc/ltsp/dhcpd.conf (#1593 increment 6): the dhcpd.conf notice points at that row, which shows what runs.
+  const ltspCl=cl({config_path:'/etc/ltsp/dhcpd.conf'});
+  body=respond([row('/etc/dhcp/dhcpd.conf',{dhcpd_state:'parsed',dhcpd:view({process_user:user,command_line:ltspCl,reads_this_file:false,evaluated_config:'/etc/ltsp/dhcpd.conf',gaps:[{code:'config_path_differs',line:null,detail:'/etc/ltsp/dhcpd.conf',blocking:true}]})}),
+   row('/etc/ltsp/dhcpd.conf',{mechanism:'dhcpd_ltsp',mechanism_label:'ISC dhcpd LTSP configuration',dhcpd_state:'parsed',dhcpd:view({process_user:user,gaps:[],command_line:ltspCl,reads_this_file:true,evaluated_config:null,config_path:'/etc/ltsp/dhcpd.conf',programs:[prog('/usr/local/bin/ltsp-lease')],root_programs:0})})]);
+  await open();
+  // The previous response also showed this notice, so wait for the new sentence rather than the element.
+  await page.locator('.startup-dhcpd-other-config').getByText('Its execute() programs are shown on the',{exact:false}).waitFor();
+  assert.equal(await page.locator('.startup-dhcpd-other-config').count(),1);
+  assert.match(await page.locator('.startup-dhcpd-other-config').innerText(),/dhcpd reads \/etc\/ltsp\/dhcpd\.conf, not this file\. Its execute\(\) programs are shown on the \/etc\/ltsp\/dhcpd\.conf row\. The programs below are from \/etc\/dhcp\/dhcpd\.conf/);
+  await page.getByRole('heading',{name:'dhcpd execute() programs (1 configured · 0 run as root)',exact:true}).waitFor();
+  assert.match(await page.locator('.startup-dhcpd-programs').last().innerText(),/\/usr\/local\/bin\/ltsp-lease commit/);
+  for(const width of [320,768,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await capture('startup-dhcpd-ltsp-'+width);}
   await page.setViewportSize({width:1440,height:1000});
   body=respond([row('/etc/dhcp/dhcpd.conf',{dhcpd_state:'parsed',dhcpd:view({process_user:user,command_line:cl({reads_config:false,serves_packets:false,stop_reason:'version_or_help',stop_detail:'--version'}),reads_this_file:false})}),
    row('/etc/default/isc-dhcp-server',{mechanism:'dhcpd_defaults',mechanism_label:'ISC DHCP server defaults',dhcpd_defaults_state:'unparsed'})]);
