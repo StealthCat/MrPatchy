@@ -170,6 +170,84 @@ def capped_luna(monkeypatch):
             'store': False, 'service_tier': 'default'}
 
 
+@pytest.mark.parametrize('mode', ['daily_cap', 'unthrottled'])
+def test_admitted_request_reads_one_catalog_before_transmission(admin, monkeypatch, mode):
+    from app import ai_runs
+
+    request = capped_luna(monkeypatch)
+    with Session() as session:
+        config = session.get(Setting, 'config')
+        config.value = {**config.value, 'ai_control_mode': mode}
+        session.commit()
+
+    reads = []
+    receipts = []
+    read_catalog = ai_pricing._stored_value
+
+    def read():
+        reads.append(True)
+        return read_catalog()
+
+    def respond(*args, **kwargs):
+        assert len(reads) == 1
+        # The price source can change after transmission starts. The reply must
+        # still use the snapshot taken before this callback.
+        monkeypatch.setattr(ai_pricing, '_stored_value',
+                            lambda: pytest.fail('Re-read prices after provider transmission'))
+        return httpx.Response(200, request=httpx.Request('POST', ai.URL), json={
+            'status': 'completed', 'model': 'gpt-6-luna', 'service_tier': 'default',
+            'usage': {'input_tokens': 100, 'output_tokens': 80, 'total_tokens': 180,
+                      'input_tokens_details': {'cached_tokens': 0, 'cache_write_tokens': 0}},
+            'output': [{'content': [{'type': 'output_text', 'text': '{"accepted":true}'}]}],
+        })
+
+    monkeypatch.setattr(ai_pricing, '_stored_value', read)
+    monkeypatch.setattr(ai.transport, 'post', respond)
+    monkeypatch.setattr(ai_runs, 'record_usage', lambda call_id, values: receipts.append(values))
+
+    assert ai.request(request, 'fixture-key') == {'accepted': True}
+    assert len(reads) == 1
+    [receipt] = receipts
+    assert receipt['pricing']['version'] == ai_pricing.VERSION
+    assert Decimal(receipt['pricing']['estimated_usd']) == Decimal('0.00005')
+    with Session() as session:
+        entries = session.query(ai_budget.BudgetEntry).all()
+        if mode == 'daily_cap':
+            [entry] = entries
+            assert entry.pricing_version == receipt['pricing']['version']
+            assert entry.status == 'settled' and entry.actual_usd == Decimal('0.00005')
+        else:
+            assert entries == []
+
+
+@pytest.mark.parametrize('gate', ['backoff', 'rate'])
+def test_deferred_uncapped_request_does_not_read_catalog(admin, monkeypatch, gate):
+    from app import ai_admission, ai_provider_backoff
+
+    request = capped_luna(monkeypatch)
+    with Session() as session:
+        config = session.get(Setting, 'config')
+        config.value = {**config.value, 'ai_control_mode': 'rate'}
+        session.commit()
+
+    reads = []
+    read_catalog = ai_pricing._stored_value
+
+    def read():
+        reads.append(True)
+        return read_catalog()
+
+    def defer(*args):
+        raise ai.AIError('fixture admission wait', policy_wait=True, retry_after=5)
+
+    monkeypatch.setattr(ai_pricing, '_stored_value', read)
+    monkeypatch.setattr(ai_provider_backoff if gate == 'backoff' else ai_admission, 'admit', defer)
+    monkeypatch.setattr(ai.transport, 'post', lambda *args, **kwargs: pytest.fail('Unexpected provider call'))
+    with pytest.raises(ai.AIError, match='fixture admission wait'):
+        ai.request(request, 'fixture-key')
+    assert reads == [] and ledger_rows() == 0
+
+
 def ledger_rows():
     with Session() as session:
         return session.query(ai_budget.BudgetEntry).count()
