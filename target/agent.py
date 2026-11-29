@@ -2279,6 +2279,97 @@ def parse_rsnapshot_conf(data):
         result['statements'].append({'line':first,'end':i,'directive':var,'values':values})
     return result
 
+# Squid configuration (#1519): /etc/squid/squid.conf is split, from the hashed bytes, into the logical lines
+# Squid 6.10 parseOneConfigFile() reads (first-CR cut, leading white space, # comments, trailing-backslash
+# continuation, trailing white space and the 8 KiB fgets line), exactly as app/squid_helpers does. Nothing is run
+# and no include file is opened. Only the lines app/squid_helpers acts on keep their text: if/else/endif, include,
+# the url_rewrite/store_id/auth_param/external_acl_type helper lines, cache_effective_user/group and
+# configuration_includes_quoted_values. Helper directives outside the contract keep only their name (and the macros
+# they use). Any other
+# line is dropped, except that a dropped line using a per-process macro is reported without text, because squid
+# substitutes macros on every line. Helper lines get the cron best-effort redaction and every kept text is cut to
+# 512 characters with trailing white space and backslashes removed; each of those is flagged as inexact.
+SQUID_CONF = '/etc/squid/squid.conf'
+SQUID_STATEMENTS = 1024
+SQUID_LONG_LINES = 64
+SQUID_BUFSIZ = 8192
+SQUID_C_SPACE = ' \t\n\v\f\r'
+SQUID_W_SPACE = ' \t\n\r'
+SQUID_HELPERS = frozenset(('url_rewrite_program','redirect_program','store_id_program','storeurl_rewrite_program',
+                           'auth_param','external_acl_type'))
+SQUID_SETTINGS = frozenset(('cache_effective_user','cache_effective_group','configuration_includes_quoted_values'))
+SQUID_UNMODELLED = frozenset(('sslcrtd_program','sslcrtvalidator_program','logfile_daemon','unlinkd_program',
+                              'diskd_program','pinger_program','sslpassword_program','cache_dns_program'))
+SQUID_MACROS = ('${service_name}','${process_name}','${process_number}')
+# Squid's bundled LDAP and RADIUS helpers (basic_ldap_auth, digest_ldap_auth, ext_ldap_group_acl,
+# ext_edirectory_userip_acl, basic_radius_auth) take the bind password or shared secret as "-w <secret>", which the
+# cron patterns do not recognise. Its value, quoted or not, is redacted on helper lines.
+_SQUID_REDACTIONS = (
+    (re.compile(r'((?<!\S)-w)(\s*)("[^"]*"?|\'[^\']*\'?|[^\s"\'][^\s]*)'),r'\1\2[REDACTED]'),
+)
+
+
+def redact_squid_helper(text):
+    redacted,changed=redact_cron_command(text)
+    for pattern,replacement in _SQUID_REDACTIONS:redacted=pattern.sub(replacement,redacted)
+    return redacted,changed or redacted!=text
+
+
+def squid_statement_kind(text):
+    """Which app/squid_helpers statement a logical line is, in the contract's own order, or None when it ignores it."""
+    for word in ('if','endif','else'):
+        rest=text.lstrip(SQUID_C_SPACE)
+        if rest.startswith(word) and (rest==word or rest[len(word)] in SQUID_C_SPACE):return 'control'
+    if len(text)>=9 and text.startswith('include') and text[7] in SQUID_C_SPACE:return 'include'
+    cut=next((i for i,ch in enumerate(text) if ch in SQUID_W_SPACE),len(text));name=text[:cut]
+    if name in SQUID_HELPERS:return 'helper'
+    if name in SQUID_SETTINGS:return 'setting'
+    if name in SQUID_UNMODELLED:return 'unmodelled'
+    return None
+
+
+def parse_squid_conf(data):
+    """Reduce the hashed squid.conf to the logical lines app/squid_helpers evaluates."""
+    result={'parsed':False,'error':None,'statements':[],'long_lines':[],'inexact':[],'truncated':False}
+    if b'\x00' in data:result['error']='nul_byte';return result
+    try:text=data.decode('utf-8')
+    except UnicodeDecodeError:result['error']='invalid_utf8';return result
+    result['parsed']=True
+    physical=text.split('\n')
+    if physical and physical[-1]=='':physical.pop()
+    pending='';start=0;end=0
+    for number,raw in enumerate(physical,start=1):
+        if len(raw.encode('utf-8'))+1>=SQUID_BUFSIZ:
+            # fgets would split this line; the controller reports it as the contract's line_too_long gap.
+            if len(result['long_lines'])>=SQUID_LONG_LINES:result['truncated']=True;break
+            result['long_lines'].append(number);continue
+        line=raw.split('\r',1)[0].lstrip(SQUID_C_SPACE)
+        if not line or line[0]=='#':continue
+        if not pending:start=number;pending=line
+        else:pending+=line.lstrip(SQUID_C_SPACE)
+        end=number
+        if pending.endswith('\\'):pending=pending[:-1];continue
+        logical=pending.rstrip(SQUID_C_SPACE);pending=''
+        kind=squid_statement_kind(logical)
+        if kind is None:
+            if not any(m in logical for m in SQUID_MACROS):continue
+            kept=None
+        elif kind=='unmodelled':
+            # The name alone, plus any per-process macro the line uses so the controller sees the same macro gap.
+            kept=' '.join([logical[:next((i for i,ch in enumerate(logical) if ch in SQUID_W_SPACE),len(logical))]]+[m for m in SQUID_MACROS if m in logical])
+        else:
+            kept,changed=redact_squid_helper(logical) if kind=='helper' else (logical,False)
+            if len(kept)>CRON_COMMAND_LIMIT:kept=kept[:CRON_COMMAND_LIMIT];changed=True
+            trimmed=kept.rstrip(SQUID_C_SPACE+'\\')
+            if trimmed!=kept:kept=trimmed;changed=True
+            if changed:result['inexact'].append(start)
+        if len(result['statements'])>=SQUID_STATEMENTS:
+            result['truncated']=True
+            if start in result['inexact']:result['inexact'].remove(start)
+            break
+        result['statements'].append({'line':start,'end':end,'text':kept})
+    return result
+
 # autofs master map (#1375): the hashed /etc/auto.master bytes are reported as bounded latin-1 text and
 # nothing else. No map path the text names is stat-ed, opened or run: the agent cannot establish a
 # non-triggering lookup boundary (symlinks, nested automount points and the live mount topology), and a
@@ -3578,6 +3669,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         cups=CUPS_FILES.get(str(path)) if cron_jobs else None
         if cups and content is None:content=bytearray()
         pam_namespace=cron_jobs and pam_namespace_reads(str(path))
+        squid=cron_jobs and str(path)==SQUID_CONF
+        if squid and content is None:content=bytearray()
         if pam_namespace and content is None:content=bytearray()
         dkms=cron_jobs and dkms_reads(str(path))
         if dkms and content is None:content=bytearray()
@@ -3654,6 +3747,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 row['cups']=parse_cups_conf(bytes(content),cups)
             if pam_namespace and row['kind']=='regular':
                 row['pam_namespace']=parse_pam_namespace(bytes(content))
+            if squid and row['kind']=='regular':
+                row['squid']=parse_squid_conf(bytes(content))
             if dkms and row['kind']=='regular':
                 row['dkms']=parse_dkms_conf(bytes(content))
             report['entries'].append(row)
