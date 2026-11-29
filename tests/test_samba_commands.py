@@ -137,7 +137,6 @@ def test_self_include_exceeds_depth_and_rejects():
     ('include = registry', 'registry_configuration'),
     ('include = conf.d/x.conf', 'relative_include'),
     ('include = /etc/samba/unseen.conf', 'unobserved_include'),
-    ('copy = homes', 'share_copy'),
 ])
 def test_blocking_gaps(line, code):
     r = sc.analyze(f'[s]\npath=/s\n{line}\n')
@@ -171,7 +170,8 @@ def test_live_testparm_differential(tmp_path):
     inc.write_text('[incs]\nroot postexec = /bin/inc\n')
     text = (f'[global]\nroot preexec = /bin/g1\n EXEC = /bin/e \\ \n  more\nadd user script = /bin/au %u\n'
             f'[a]\npath=/a\npostexec = a  b\t\tc\n[ globals ]\nroot preexec = /bin/g2\n[B]\npath=/b\n'
-            f'include = {inc}\npreexec = /bin/after\n[a]\nroot postexec = /bin/ra\n')
+            f'include = {inc}\npreexec = /bin/after\n[a]\nroot postexec = /bin/ra\n'
+            f'[cp]\npath=/c\npostexec = /bin/own\ncopy = B\n[cp2]\npath=/c\ncopy = a\ncopy = incs\n')
     conf = tmp_path / 'smb.conf'
     conf.write_text(text)
     r = sc.analyze(text, {str(inc): inc.read_text()}, config_path=str(conf))
@@ -247,3 +247,81 @@ def test_unresolved_force_user_is_blocking(value, passwd):
     cmd = next(c for c in r['commands'] if c['share'] == 's')
     assert cmd['account'] == 'not_assessed' and r['complete'] is False
     assert {g['code'] for g in r['gaps']} == {'unresolved_force_user'}
+
+
+# copy = (#1580 increment 4). Each case replays native Ubuntu 24.04 samba 2:4.19.5 ``testparm -s``
+# output on the same text (see docs/checkpoints/1580.md).
+def test_copy_takes_source_values_except_explicit_ones():
+    text = ('[a]\npath=/tmp\npreexec = /a\nroot postexec = /ra\n[b]\npath=/tmp\nroot postexec = /rb\ncopy = A\n')
+    r = sc.analyze(text)
+    assert r['loads'] and r['complete']
+    assert cmds(r, 'b') == {('b', 'preexec'): '/a', ('b', 'root postexec'): '/rb'}
+    pre = next(c for c in r['commands'] if c['share'] == 'b' and c['parameter'] == 'preexec')
+    assert pre['copied_from'] == 'a' and pre['line'] == 3
+    own = next(c for c in r['commands'] if c['share'] == 'b' and c['parameter'] == 'root postexec')
+    assert own['copied_from'] is None
+
+
+def test_copy_chain_after_line_and_synonym():
+    chain = sc.analyze('[a]\npath=/tmp\npreexec=/a\n[b]\npath=/tmp\ncopy=a\nroot preexec=/rb\n[c]\npath=/tmp\ncopy=b\n')
+    assert cmds(chain, 'c') == {('c', 'preexec'): '/a', ('c', 'root preexec'): '/rb'}
+    c_pre = next(c for c in chain['commands'] if c['share'] == 'c' and c['parameter'] == 'preexec')
+    assert c_pre['copied_from'] == 'a'
+    after = sc.analyze('[a]\npath=/tmp\npreexec=/a\n[b]\npath=/tmp\ncopy=a\npreexec=/b\n')
+    assert cmds(after, 'b') == {('b', 'preexec'): '/b'}
+    assert next(c for c in after['commands'] if c['share'] == 'b')['copied_from'] is None
+    synonym = sc.analyze('[a]\npath=/tmp\nexec=/a\n[b]\npath=/tmp\nexec=/b\ncopy=a\n')
+    assert cmds(synonym, 'b') == {('b', 'preexec'): '/b'}
+
+
+def test_copy_overwrites_inherited_and_earlier_copied_values():
+    # The source's creation-time [global] snapshot wins over the destination's, an empty source
+    # value clears an inherited one, and a second copy replaces the first copy's values.
+    defaults = sc.analyze('[global]\nroot preexec=/g1\n[a]\npath=/tmp\n[global]\nroot preexec=/g2\npostexec=/gp\n'
+                          '[b]\npath=/tmp\ncopy=a\n[c]\npath=/tmp\n')
+    assert cmds(defaults, 'b') == {('b', 'root preexec'): '/g1'}
+    assert cmds(defaults, 'c') == {('c', 'root preexec'): '/g2', ('c', 'postexec'): '/gp'}
+    twice = sc.analyze('[a]\npath=/tmp\npreexec=/a\n[c]\npath=/tmp\npostexec=/c\n[b]\npath=/tmp\npreexec=/b\n'
+                       'copy=c\ncopy=a\n')
+    assert cmds(twice, 'b') == {('b', 'preexec'): '/b'}
+    twice2 = sc.analyze('[a]\npath=/tmp\npreexec=/a\n[c]\npath=/tmp\npostexec=/c\n[b]\npath=/tmp\npostexec=/bp\n'
+                        'copy=a\ncopy=c\n')
+    assert cmds(twice2, 'b') == {('b', 'postexec'): '/bp'}
+
+
+def test_copy_carries_accounts_availability_and_close_flags():
+    reopen = sc.analyze('[a]\npath=/tmp\npreexec=/a\nforce user=root\n[b]\npath=/tmp\npreexec=/b\n[c]\npath=/tmp\n'
+                        '[b]\ncopy=a\n')
+    b = next(c for c in reopen['commands'] if c['share'] == 'b')
+    assert b['command'] == '/b' and b['account'] == 'root' and b['forced_user'] == 'root'
+    flags = sc.analyze('[a]\npath=/tmp\nroot preexec close=yes\nadmin users=bob\nroot preexec=/r\npreexec=/p\n'
+                       '[b]\npath=/tmp\ninclude=/etc/samba/none.conf\ncopy = a \n', {'/etc/samba/none.conf': None})
+    rb = {c['parameter']: c for c in flags['commands'] if c['share'] == 'b'}
+    assert rb['root preexec']['refuses_connection_on_failure'] is True
+    assert rb['preexec']['root_for_admin_users'] == 'bob' and rb['preexec'] in flags['root_commands']
+    avail = sc.analyze('[a]\npath=/tmp\navailable=no\npreexec=/a\n[b]\npath=/tmp\ncopy=a\n')
+    assert all(c['share_available'] is False for c in avail['commands'])
+
+
+def test_copy_lookup_is_case_insensitive_but_not_whitespace_insensitive():
+    case = sc.analyze('[A]\npath=/tmp\npreexec=/a\n[b]\npath=/tmp\ncopy=a\n[a]\npreexec=/a2\n[d]\npath=/tmp\ncopy=A\n')
+    assert cmds(case, 'b')[('b', 'preexec')] == '/a' and cmds(case, 'd')[('d', 'preexec')] == '/a2'
+    spaced = sc.analyze('[my share]\npath=/tmp\npreexec=/a\n[b]\npath=/tmp\ncopy=MY SHARE\n')
+    assert cmds(spaced, 'b') == {('b', 'preexec'): '/a'}
+    assert sc.analyze('[my share]\npath=/tmp\npreexec=/a\n[b]\npath=/tmp\ncopy=myshare\n')['loads'] is False
+
+
+@pytest.mark.parametrize('text, reason', [
+    ('[a]\npath=/tmp\ncopy = nope\npreexec=/x\n', '3: copy = names no share defined before this line'),
+    ('[b]\npath=/tmp\ncopy=a\n[a]\npath=/tmp\npreexec=/x\n', '3: copy = names no share defined before this line'),
+    ('[b]\npath=/tmp\ncopy=IPC$\n', '3: copy = names no share defined before this line'),
+    ('[b]\npath=/tmp\ncopy=global\n', '3: copy = names no share defined before this line'),
+    ('[a]\npath=/tmp\n[b]\npath=/tmp\ncopy=\n', '5: copy = names no share defined before this line'),
+    ('[a]\npath=/tmp\ncopy = a\npreexec=/x\n', '3: copy = names the share it is in'),
+    ('[global]\ncopy = a\n[a]\npath=/tmp\npreexec=/x\n', '2: copy = in [global] has no share to copy into'),
+])
+def test_failed_copy_rejects_the_whole_file(text, reason):
+    r = sc.analyze(text)
+    assert r['loads'] is False and r['commands'] == [] and r['complete']
+    assert r['reject_reason'] == f'{sc.DEFAULT_CONFIG_PATH}:{reason}'
+    assert 'nope' not in r['reject_reason']
