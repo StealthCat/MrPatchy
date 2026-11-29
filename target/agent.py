@@ -1117,6 +1117,7 @@ PERSISTENCE_ROOTS = ('/etc/systemd/system','/etc/cron.d','/etc/cron.daily',
                      '/etc/samba',
                      '/etc/cups',
                      '/etc/squid',
+                     '/etc/haproxy',
                      '/etc/dkms',
                      '/etc/security/namespace.d')
 PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/anacrontab',
@@ -1127,6 +1128,7 @@ PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/a
                      '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                      '/etc/collectd.conf',
                      '/etc/sysconfig/samba',
+                     '/etc/default/haproxy','/etc/sysconfig/haproxy',
                      '/etc/security/namespace.conf','/etc/security/namespace.init',
                      '/etc/strongswan.conf')
 # Built-in files inside a directory an administrator could previously select as a custom path
@@ -1141,10 +1143,13 @@ PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/a
 # /etc/sysconfig hold every package's defaults.
 # The RPM-family Samba options file (#1580) is built-in the same way: /etc/sysconfig holds every
 # package's options.
+# The HAProxy unit environment files (#1555) are built-in the same way: the packaged units read
+# CONFIG and EXTRAOPTS (Debian family) or OPTIONS (RPM family) from them and pass those to haproxy.
 NESTED_PERSISTENCE_FILES = ('/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf',
                             '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server',
                             '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                             '/etc/sysconfig/samba',
+                            '/etc/default/haproxy','/etc/sysconfig/haproxy',
                             '/etc/security/namespace.conf','/etc/security/namespace.init')
 # pam_namespace (#1564) reads /etc/security/namespace.conf, the namespace.d/*.conf drop-ins and runs
 # namespace.init. /etc/security also holds limits.conf, access.conf and every other PAM module's
@@ -1162,6 +1167,7 @@ PROMOTED_PERSISTENCE_FILES = ('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.d
                               '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                               '/etc/collectd.conf',
                               '/etc/sysconfig/samba',
+                              '/etc/default/haproxy','/etc/sysconfig/haproxy',
                               '/etc/security/namespace.conf','/etc/security/namespace.init',
                               '/etc/strongswan.conf')
 # Built-in directories that administrators could previously select, or select files inside,
@@ -1174,6 +1180,7 @@ PROMOTED_PERSISTENCE_ROOTS = ('/etc/request-key.d','/etc/clamav','/etc/clamd.d',
                               '/etc/samba',
                               '/etc/cups',
                               '/etc/squid',
+                              '/etc/haproxy',
                               '/etc/dkms',
                               '/etc/security/namespace.d')
 # Built-in roots that may themselves be a symlink by design. runit's /etc/service is a directory
