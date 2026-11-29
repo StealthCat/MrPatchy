@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import select
 
 from app import ai, ai_budget, ai_pricing, ai_runs, update_scores, worker, worker_registry
-from app.db import Behavior, Host, Session
+from app.db import Behavior, Host, Package, Session
 from tests.test_ai_daily_cap_billable_paths import (
     MODEL,
     NOW,
@@ -39,20 +39,68 @@ with Lock('scheduler'):
 """
 
 
+HOLD_SCORING = """
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import sys
+import threading
+import time
+
+import pytest
+
+from app import ai, update_scores
+from app.coordination import Lock
+from tests.pricing_catalog import pin_fresh_pricing_catalog
+from tests.test_ai_daily_cap_billable_paths import respond, scores
+
+ready = Path(sys.argv[1])
+now = float(sys.argv[2])
+sent = threading.Event()
+finish = threading.Event()
+respond_score = respond(scores)
+
+def post(*args, **kwargs):
+    ready.touch()
+    sent.set()
+    assert finish.wait(timeout=60), 'The scoring response was never released'
+    return respond_score(*args, **kwargs)
+
+with pytest.MonkeyPatch.context() as patch:
+    patch.setattr(time, 'time', lambda: now)
+    patch.setattr(ai.transport, 'post', post)
+    pin_fresh_pricing_catalog(patch)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        try:
+            with Lock('scheduler'):
+                scoring = executor.submit(update_scores.run_one)
+                assert sent.wait(timeout=25), 'The predecessor did not reach the provider'
+                assert sys.stdin.buffer.read(1) == b'r'
+            ready.with_suffix('.released').touch()
+            assert sys.stdin.buffer.read(1) == b'f'
+        finally:
+            finish.set()
+        scoring.result(timeout=20)
+"""
+
+
+def wait_for_marker(process, marker):
+    deadline = time.monotonic() + 30
+    while not marker.exists() and time.monotonic() < deadline and process.poll() is None:
+        time.sleep(0.025)
+    if process.poll() is not None:
+        pytest.fail(f'Scheduler fixture exited: {process.stderr.read().decode(errors="replace")}')
+    assert marker.exists(), f'The former coordinator did not reach {marker.name}'
+
+
 @contextmanager
-def former_coordinator(ready):
-    """Hold the real scheduler lock in a disposable process until it is killed."""
+def former_coordinator(ready, program=HOLD_SCHEDULER, *arguments):
+    """Start a disposable process holding the real scheduler lock."""
     with subprocess.Popen(
-        [sys.executable, '-c', HOLD_SCHEDULER, str(ready)],
+        [sys.executable, '-c', program, str(ready), *arguments],
         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
     ) as process:
         try:
-            deadline = time.monotonic() + 20
-            while not ready.exists() and time.monotonic() < deadline and process.poll() is None:
-                time.sleep(0.025)
-            if process.poll() is not None:
-                pytest.fail(f'Scheduler fixture exited: {process.stderr.read().decode(errors="replace")}')
-            assert ready.exists(), 'The former coordinator never acquired the scheduler lock'
+            wait_for_marker(process, ready)
             yield process
         finally:
             if process.poll() is None:
@@ -170,3 +218,85 @@ def test_replacement_coordinator_keeps_shared_budget(admin, monkeypatch, clock, 
             assert score.state == run.state == 'deferred' and score.score is None and run.calls == 0
             assert score.next_at == pytest.approx(RESET, abs=1)
             assert counted == triage.reservation_usd
+
+
+def test_replacement_waits_for_the_predecessors_in_flight_score(admin, monkeypatch, clock, tmp_path):
+    configure(Decimal('10'))
+    seed_scoring()
+    sent = []
+    scoring_ticks = []
+    leadership_ticks = []
+    score = update_scores.run_one
+    respond_score = respond(scores)
+
+    def post(*args, **kwargs):
+        sent.extend(item['package'] for item in json.loads(kwargs['json']['input']))
+        return respond_score(*args, **kwargs)
+
+    def run_scoring():
+        scoring_ticks.append(time.time())
+        return score()
+
+    monkeypatch.setattr(ai.transport, 'post', post)
+    monkeypatch.setattr(update_scores, 'run_one', run_scoring)
+    monkeypatch.setattr(update_scores, '_MEMO', {})
+    monkeypatch.setattr(worker.concurrent.futures, 'ThreadPoolExecutor', InlinePool)
+    monkeypatch.setattr(worker, 'periodic_ticks', lambda now, _: leadership_ticks.append(now))
+    monkeypatch.setattr(worker, 'reconcile_interrupted_advisory_jobs', lambda: None)
+    monkeypatch.setattr(worker.operations, 'collect_alerts', lambda **_: None)
+    monkeypatch.setenv('MRPATCHY_AI_CONCURRENCY', '1')
+
+    ticks = 0
+    ready = tmp_path / 'scoring-ready'
+    with former_coordinator(ready, HOLD_SCORING, str(NOW)) as former:
+        [held_charge] = ledger_rows()
+        assert held_charge.status == 'sent' and held_charge.call_id
+        with Session() as session:
+            session.get(Host, 'cap-score').last_repo = NOW
+            session.add(Host(id='cap-score-later', name='Later score', address='192.0.2.11',
+                             fingerprint='', state='online', last_repo=NOW, inventory={'os': 'ID=debian'}))
+            session.add(Package(id='cap-score-later:later', host_id='cap-score-later', name='later',
+                                installed='1', candidate='2', available_since=NOW - 30))
+            session.commit()
+        former.stdin.write(b'r')
+        former.stdin.flush()
+        wait_for_marker(former, ready.with_suffix('.released'))
+
+        def step(_):
+            nonlocal ticks
+            ticks += 1
+            clock.value = NOW + ticks * 6
+            if ticks == 2:
+                assert leadership_ticks == scoring_ticks == [NOW + 6]
+                assert sent == []
+                with Session() as session:
+                    observed = session.execute(select(update_scores.UpdateScore.name, update_scores.UpdateScore.state)).all()
+                    assert observed == [('fixture', 'running')]
+                [still_held] = ledger_rows()
+                assert (still_held.id, still_held.status, still_held.call_id) == (held_charge.id, 'sent', held_charge.call_id)
+                former.stdin.write(b'f')
+                former.stdin.flush()
+                assert former.wait(timeout=25) == 0, former.stderr.read().decode(errors='replace')
+            # A serial worker can give triage the first tick after scoring.
+            return ticks >= 4 or (ticks >= 3 and bool(sent))
+
+        monkeypatch.setattr(worker.stop, 'wait', step)
+        with worker_registry.Registration() as node:
+            worker._loop(node)
+
+    assert len(scoring_ticks) == 2
+    assert sent == ['later']
+    with Session() as session:
+        score_rows = session.scalars(select(update_scores.UpdateScore)).all()
+        assert sorted((row.name, row.state, row.score) for row in score_rows) == [
+            ('fixture', 'complete', 40), ('later', 'complete', 40),
+        ]
+        runs = session.scalars(select(ai_runs.AIRun)).all()
+        assert len(runs) == 2 and all((run.purpose, run.state, run.calls) == ('update_scoring', 'complete', 1) for run in runs)
+        calls = session.scalars(select(ai_runs.AICall)).all()
+    charges = ledger_rows()
+    assert len(charges) == len(calls) == 2
+    assert {row.call_id for row in charges} == {call.id for call in calls}
+    assert {row.run_id for row in charges} == {run.id for run in runs} == {row.run_id for row in score_rows}
+    assert held_charge.id in {row.id for row in charges}
+    assert all(row.status == 'settled' and row.actual_usd > 0 and row.reset_at == RESET for row in charges)
