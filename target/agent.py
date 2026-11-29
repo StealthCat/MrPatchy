@@ -2610,6 +2610,45 @@ def parse_pam_namespace(data):
     return result
 
 
+# DKMS (#1524): dkms sources /etc/dkms/framework.conf, framework.conf.d/*.conf and per-module overrides
+# /etc/dkms/<module>[-<version>[-<kernel>[-<arch>]]].conf with bash as root, so every line of them is root
+# shell code. Each is reduced, from the exact hashed bytes, to the lines app/dkms_hooks.parse_assignments
+# reads: lines split on '\n'; a line that is empty or a '#' comment after leading spaces and tabs is dropped.
+# Every other line keeps its number and exact text, because any of them can run a command or set a hook.
+# A line the best-effort credential redaction would change, or one longer than the text limit, is withheld
+# by number (the controller treats it as not understood) and the line limit truncates. Nothing is sourced.
+DKMS_DIR = '/etc/dkms'
+DKMS_FRAMEWORK = '/etc/dkms/framework.conf'
+DKMS_FRAMEWORK_D = '/etc/dkms/framework.conf.d'
+DKMS_LINE_LIMIT = 1024
+DKMS_TEXT_LIMIT = 4096
+
+
+def dkms_reads(path):
+    if path==DKMS_FRAMEWORK:return True
+    for root in (DKMS_FRAMEWORK_D,DKMS_DIR):
+        name=path[len(root)+1:]
+        if path.startswith(root+'/') and name and '/' not in name:
+            return name.endswith('.conf') and not (root==DKMS_FRAMEWORK_D and name.startswith('.'))
+    return False
+
+
+def parse_dkms_conf(data):
+    """Reduce one /etc/dkms file dkms sources to the lines app/dkms_hooks evaluates."""
+    result={'parsed':False,'error':None,'lines':[],'withheld':[],'truncated':False}
+    if b'\x00' in data:result['error']='nul_byte';return result
+    try:text=data.decode('utf-8')
+    except UnicodeDecodeError:result['error']='invalid_utf8';return result
+    for number,line in enumerate(text.split('\n'),1):
+        stripped=line.lstrip(' \t')
+        if not stripped or stripped.startswith('#'):continue
+        if len(result['lines'])+len(result['withheld'])>=DKMS_LINE_LIMIT:result['truncated']=True;break
+        if len(line)>DKMS_TEXT_LIMIT or redact_cron_command(line)[1]:result['withheld'].append(number);continue
+        result['lines'].append({'line':number,'text':line})
+    result['parsed']=True
+    return result
+
+
 # Samba (#1580): every regular file under /etc/samba is reduced, from the exact hashed bytes, to the
 # logical lines app/samba_commands reads (lib/util/tini.c line handling, Samba 4.19). Section headers, the
 # parameters the contract tracks and the line Samba rejects a file at are kept; every other line, including
@@ -3378,6 +3417,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         if samba and content is None:content=bytearray()
         pam_namespace=cron_jobs and pam_namespace_reads(str(path))
         if pam_namespace and content is None:content=bytearray()
+        dkms=cron_jobs and dkms_reads(str(path))
+        if dkms and content is None:content=bytearray()
         if len(report['entries'])>=256 or time.monotonic()>deadline:
             raise TimeoutError('Persistence inventory budget exhausted')
         try:
@@ -3449,6 +3490,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 row['samba']=parse_smb_conf(bytes(content))
             if pam_namespace and row['kind']=='regular':
                 row['pam_namespace']=parse_pam_namespace(bytes(content))
+            if dkms and row['kind']=='regular':
+                row['dkms']=parse_dkms_conf(bytes(content))
             report['entries'].append(row)
         except (OSError,ValueError) as error:gap(path,type(error).__name__)
         finally:

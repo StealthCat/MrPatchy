@@ -810,6 +810,55 @@ def validate_pam_namespace(report,path):
         raise ValueError('Invalid pam_namespace withheld lines')
 
 
+# DKMS (#1524): agents reduce /etc/dkms/framework.conf, each non-hidden framework.conf.d/*.conf drop-in and each
+# top-level /etc/dkms/*.conf override to the lines app/dkms_hooks reads (target/agent.py parse_dkms_conf): lines
+# that are empty or '#' comments after leading spaces and tabs are dropped; every other line keeps its exact text.
+# Lines the credential redaction would change or over the text limit are withheld by number.
+DKMS_DIR='/etc/dkms'
+DKMS_FRAMEWORK='/etc/dkms/framework.conf'
+DKMS_FRAMEWORK_D='/etc/dkms/framework.conf.d'
+DKMS_KEYS={'parsed','error','lines','withheld','truncated'}
+DKMS_ERRORS=('nul_byte','invalid_utf8')
+DKMS_LINES=1024
+DKMS_TEXT=4096
+DKMS_LINE_NUMBER=1024*1024+1
+
+
+def dkms_reads(path):
+    if path==DKMS_FRAMEWORK:return True
+    for root in (DKMS_FRAMEWORK_D,DKMS_DIR):
+        name=path[len(root)+1:]
+        if path.startswith(root+'/') and name and '/' not in name:
+            return name.endswith('.conf') and not (root==DKMS_FRAMEWORK_D and name.startswith('.'))
+    return False
+
+
+def validate_dkms(report,path):
+    """Strictly validate the /etc/dkms lines reported by newer agents (#1524)."""
+    if not dkms_reads(path):raise ValueError('DKMS lines outside the /etc/dkms files dkms sources')
+    if not isinstance(report,dict) or set(report)!=DKMS_KEYS or type(report['parsed']) is not bool or type(report['truncated']) is not bool:
+        raise ValueError('Invalid DKMS lines')
+    lines,withheld=report['lines'],report['withheld']
+    if not isinstance(lines,list) or not isinstance(withheld,list) or len(lines)+len(withheld)>DKMS_LINES:raise ValueError('Invalid DKMS lines')
+    if not report['parsed']:
+        if report['error'] not in DKMS_ERRORS or lines or withheld or report['truncated']:raise ValueError('Invalid DKMS error')
+        return
+    if report['error'] is not None:raise ValueError('Invalid DKMS error')
+    if report['truncated'] and len(lines)+len(withheld)!=DKMS_LINES:raise ValueError('Invalid DKMS truncation')
+    previous=0
+    for item in lines:
+        if not isinstance(item,dict) or set(item)!={'line','text'}:raise ValueError('Invalid DKMS line')
+        number,text=item['line'],item['text']
+        if type(number) is not int or not previous<number<=DKMS_LINE_NUMBER:raise ValueError('Invalid DKMS line number')
+        stripped=text.lstrip(' \t') if isinstance(text,str) else ''
+        if not isinstance(text,str) or len(text)>DKMS_TEXT or not stripped or stripped.startswith('#') or any(c in text for c in '\n\x00'):
+            raise ValueError('Invalid DKMS line text')
+        previous=number
+    numbers={item['line'] for item in lines}
+    if any(type(n) is not int or not 1<=n<=DKMS_LINE_NUMBER or n in numbers for n in withheld) or withheld!=sorted(set(withheld)):
+        raise ValueError('Invalid DKMS withheld lines')
+
+
 # rsnapshot (#1530): the agent splits /etc/rsnapshot.conf into rsnapshot's logical lines (target/agent.py
 # parse_rsnapshot_conf). Directives that run programs, snapshot_root and backup keep their tab-separated fields;
 # every other directive keeps only its name and whether it had a value (values None).
@@ -963,8 +1012,8 @@ def validate_collectd(report,path):
 
 
 def metadata(row):
-    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/rsnapshot/Samba/collectd/pam_namespace detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','lighttpd','lvm','postgresql','dhcpd','rsnapshot','samba','collectd','pam_namespace')} if row is not None else None
+    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/rsnapshot/Samba/collectd/pam_namespace/DKMS detail, for comparisons and incident evidence."""
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','lighttpd','lvm','postgresql','dhcpd','rsnapshot','samba','collectd','pam_namespace','dkms')} if row is not None else None
 
 
 # 50 built-in paths plus 16 custom paths exceeded 64 when pam_namespace joined built-in scope (#1564).
@@ -1051,6 +1100,9 @@ def validate(inventory):
         if 'pam_namespace' in row:
             if row['kind']!='regular':raise ValueError('pam_namespace lines require a regular file')
             validate_pam_namespace(row['pam_namespace'],path)
+        if 'dkms' in row:
+            if row['kind']!='regular':raise ValueError('DKMS lines require a regular file')
+            validate_dkms(row['dkms'],path)
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
     if inventory['state']=='collected' and (gaps or inventory['skipped']):raise ValueError('Persistence coverage contradicts collected state')
 

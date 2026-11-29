@@ -1,5 +1,5 @@
 """Read-only review of bounded stored startup metadata and parsed cron jobs, never job/default attestation."""
-from . import autofs_program_maps, pam_namespace_init, clamav_event_commands, collectd_exec, cron_loading, dhcpd_execute, dovecot_services, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, runit_services, samba_commands, strongswan_updown
+from . import autofs_program_maps, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, dhcpd_execute, dovecot_services, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, runit_services, samba_commands, strongswan_updown
 from .db import Host
 from .incidents import digest
 import fnmatch
@@ -80,7 +80,7 @@ GAPS=[
     'Samba: the /etc/samba directory (smb.conf, files it includes there, and any other files it holds, such as smbpasswd or lmhosts, as metadata and SHA-256 only) and the RPM-family /etc/sysconfig/samba options file (which supplies SMBDOPTIONS and NMBDOPTIONS) are hashed as startup files, and agents that report them reduce every regular file under /etc/samba from the hashed bytes to logical lines with the Samba 4.19 tini.c rules. This view evaluates /etc/samba/smb.conf and its includes and shows which root preexec/postexec commands smbd runs as root, which preexec/postexec commands it runs as the connecting user or force user account, for which share (including the implicit IPC$ share), whether a failing command refuses the connection, and which global user, group, share and printer management scripts, panic action and other configured programs it runs, with each source line. Only section names and the parameters the evaluation reads keep their text; every other line, including passwords and smbpasswd entries, is dropped, and commands use the same best-effort redaction as cron commands. A file Samba would reject is shown with its line, because smbd then does not load it. Files included from outside /etc/samba, symlinked files, % substituted includes, the registry configuration backend, /etc/passwd (so a force user other than root is not resolved), the private and state directories under /var/lib/samba, options set in the service unit or passed on the command line (-s), printing, dfree and magic script commands, whether smbd runs and the commands themselves are not observed or evaluated. A custom /etc/sysconfig path saved earlier keeps its own scope and leaves the options file to built-in scope.',
     'CUPS: the /etc/cups directory (printers.conf, classes.conf, cups-files.conf, cupsd.conf, ppd, ssl and any other files it holds, as metadata and SHA-256 only; device URI credentials, certificates and keys are never stored) is hashed as startup files by agents that report it, but which <ServerBin>/backend/<scheme> program cupsd runs for each printers.conf DeviceURI on every print job, and whether it runs as root (a backend with no world-execute bit) or as the configured User (normally lp), are not yet evaluated in this view. cupsd rewrites printers.conf and subscriptions.conf when queue state changes, so a changed hash there does not by itself mean an administrator edited a device URI. The backend, filter and notifier programs under /usr/lib/cups, configuration passed with cupsd -c or -s, whether cupsd runs and the programs themselves are not observed or evaluated.',
     'Squid: the /etc/squid directory (squid.conf, conf.d and any other files it holds, such as cachemgr.conf, mime.conf or errorpage.css, as metadata and SHA-256 only; helper credentials, cachemgr passwords and other values are never stored) is hashed as startup files by agents that report it, but which url_rewrite_program, store_id_program, auth_param program and external_acl_type helpers squid starts for proxied requests, with which argv, and whether they run as cache_effective_user or the compiled-in default account, are not yet evaluated in this view. Files included from outside /etc/squid, the RPM-family /etc/sysconfig/squid options file, configuration passed with squid -f or set in the service unit, the compiled-default helpers (unlinkd, pinger, logfile daemon) and SSL helper programs, whether squid runs and the helper programs themselves are not observed or evaluated.',
-    'DKMS: the /etc/dkms directory (framework.conf, the framework.conf.d drop-ins, per-module overrides such as <module>.conf or <module>-<version>.conf, and any other files it holds, such as signing helpers or packaging templates, as metadata and SHA-256 only) is hashed as startup files by agents that report it. dkms sources framework.conf, every framework.conf.d/*.conf file and each matching per-module override with bash as root on every add, build, install, status and remove, including when a kernel package or module package triggers it, so any line in them runs as root; but which files a given module sources, which POST_ADD, PRE_BUILD, POST_BUILD, PRE_INSTALL, POST_INSTALL and POST_REMOVE hook programs and MAKE or CLEAN commands it runs, and from which directory, are not yet evaluated in this view. Each module\'s own dkms.conf under /usr/src or /var/lib/dkms, the hook scripts and their executable bits, the dkms tree itself, the kernel postinst.d hooks that start dkms, whether dkms is installed and the programs themselves are not observed or evaluated.',
+    'DKMS: the /etc/dkms directory (framework.conf, the framework.conf.d drop-ins, per-module overrides such as <module>.conf or <module>-<version>.conf, and any other files it holds, such as signing helpers or packaging templates) is hashed as startup files by agents that report it. dkms sources framework.conf, every framework.conf.d/*.conf file and each matching per-module override with bash as root on every add, build, install, status and remove, including when a kernel package or module package triggers it, so any line in them runs as root. Agents that report them also reduce framework.conf, each non-hidden framework.conf.d/*.conf drop-in and each top-level /etc/dkms/*.conf override, from the hashed bytes, to their non-comment lines (a line the best-effort credential redaction would change or over 4096 characters is withheld by number, and more than 1024 lines truncate; either makes the view incomplete). This view evaluates them with the dkms 3.0.11 rules: the framework files in source order, whether each holds only literal assignments, the dkms_tree and sign_file they set, and each override\'s POST_ADD, PRE_BUILD, POST_BUILD, PRE_INSTALL, POST_INSTALL and POST_REMOVE hook and MAKE, MAKE_MATCH and CLEAN values, including values dkms re-parses and command substitutions that run when it sources them. Each module\'s own dkms.conf under /usr/src or /var/lib/dkms, which modules exist (and so which overrides a module sources), the hook scripts and their executable bits, which MAKE a kernel selects, the kernel postinst.d hooks that start dkms, whether dkms is installed and the programs themselves are not observed or evaluated, so the result is never complete.',
     'pam_namespace: /etc/security/namespace.conf, the /etc/security/namespace.d drop-in directory and the default init script /etc/security/namespace.init are hashed as startup files, as metadata and SHA-256 only, by agents that report them. The mode shows whether namespace.init is executable. Agents that report them also reduce namespace.conf and each non-hidden namespace.d/*.conf drop-in, from the hashed bytes, to the lines pam_namespace reads (comments and blank lines dropped; a line over 8192 characters is withheld and more than 1024 lines truncate, either making the view incomplete). This view evaluates which polyinstantiated directories they configure, which init script (namespace.init or a per-directory iscript=) runs as root on every session open with which argv, whether the script state from the recorded mode makes the session fail, and whether a configuration error fails every session. The Linux-PAM version that decides the argv form is not verified. Which PAM services load pam_namespace.so and with which arguments, iscript= programs outside /etc/security/namespace.d, the rest of /etc/security, the polyinstantiated instance directories, whether any session uses pam_namespace and the scripts\' behaviour are not observed or evaluated. A custom /etc/security path saved earlier keeps its own scope and leaves these three paths to built-in scope.',
     'Symlink targets are recorded, not followed. Custom scope does not imply individual jobs or referenced scripts were inspected.',
     'Package ownership/default authenticity and custom-versus-vendor origin are not assessed; no AI classification is made.',
@@ -873,6 +873,132 @@ def pam_namespace_text_search(entry):
     return ' '.join(i['text'] for i in entry.get('pam_namespace',{}).get('lines',()))
 
 
+def dkms_state(entry):
+    """Whether a file dkms sources from /etc/dkms was reported, refused (NUL or invalid UTF-8) or not reported (older agent)."""
+    if 'dkms' in entry:return 'parsed' if entry['dkms']['parsed'] else 'unparsed'
+    return 'not_reported' if entry['kind']=='regular' and persistence.dkms_reads(entry['path']) else None
+
+
+_DKMS_WITHHELD='!withheld-by-agent'
+
+
+def dkms_text(report):
+    """Rebuild text app/dkms_hooks.parse_assignments reads identically: each reported line at its own number.
+    A withheld line becomes a line that is never a literal assignment, so its file stays not understood."""
+    numbers=[i['line'] for i in report['lines']]+report['withheld']
+    if not numbers:return ''
+    lines=['']*max(numbers)
+    for item in report['lines']:lines[item['line']-1]=item['text']
+    for number in report['withheld']:lines[number-1]=_DKMS_WITHHELD
+    return '\n'.join(lines)+'\n'
+
+
+def _dkms_bounded(value):
+    if isinstance(value,str):return value[:300]
+    if isinstance(value,list):return [_dkms_bounded(v) for v in value[:64]]
+    if isinstance(value,dict):return {k:_dkms_bounded(v) for k,v in value.items()}
+    return value
+
+
+_DKMS_HOOKS={name:(where,when) for name,where,when in dkms_hooks.HOOKS}
+_DKMS_COMMANDS=('MAKE','MAKE_MATCH','CLEAN')
+
+
+def dkms_view(inventory):
+    """Evaluate app/dkms_hooks over the agents' reduced /etc/dkms files: the framework chain dkms sources as root
+    (and the dkms_tree it sets), and each per-module override's hook, MAKE and CLEAN assignments. Module dkms.conf
+    files, the dkms tree and hook executable bits are not collected, so which module sources which override and
+    which hooks actually run stay unresolved. Never a safety verdict and never authorizes a response."""
+    root,framework,dropins=persistence.DKMS_DIR,persistence.DKMS_FRAMEWORK,persistence.DKMS_FRAMEWORK_D
+    entries={e['path']:e for e in inventory['entries']}
+    missing=set(inventory['missing_roots']);gaps=[]
+    # As for pam_namespace: a listing is complete only when no recorded gap can concern it and none went unrecorded.
+    listed=root not in missing and (inventory['state']=='collected' or (inventory['skipped']<=len(inventory['gaps'])
+           and not any(g.startswith(('Inventory:',root+':',root+'/')) for g in inventory['gaps'])))
+    withheld={}
+
+    def observed(path):
+        entry=entries.get(path)
+        if entry is None:
+            if root in missing or listed:return {'state':'absent'}
+            return None
+        if entry['kind']=='symlink':
+            gaps.append({'code':'symlink_not_followed','path':path,'blocking':True});return {'state':'unreadable'}
+        state=dkms_state(entry)
+        if state=='not_reported':
+            gaps.append({'code':'not_reported_by_agent','path':path,'blocking':True});return {'state':'unreadable'}
+        report=entry['dkms']
+        if state=='unparsed':
+            gaps.append({'code':report['error'],'path':path,'blocking':True});return {'state':'unreadable'}
+        if report['truncated']:
+            gaps.append({'code':'line_limit_reached','path':path,'limit':persistence.DKMS_LINES,'blocking':True});return {'state':'unreadable'}
+        if report['withheld']:
+            withheld[path]=set(report['withheld'])
+            gaps.append({'code':'lines_withheld','path':path,'lines':report['withheld'][:64],'limit':persistence.DKMS_TEXT,'blocking':True})
+        return {'state':'file','text':dkms_text(report)}
+
+    def unparsed(path,items):
+        return [{'line':u['line'],'withheld':True} if u['line'] in withheld.get(path,()) else {'line':u['line'],'text':u['text']} for u in items]
+
+    paths={framework:observed(framework)}
+    if root in missing:paths[dropins]={'state':'absent'}
+    elif listed:
+        children={}
+        for path in sorted(entries):
+            if not path.startswith(dropins+'/'):continue
+            name,_,rest=path[len(dropins)+1:].partition('/')
+            if not name.endswith('.conf') or name.startswith('.'):continue
+            # A directory named *.conf matches dkms' glob; bash fails to source it.
+            children[name]={'state':'other'} if rest else observed(path)
+        paths[dropins]={'state':'directory','entries':children}
+    result=dkms_hooks.assess(paths=paths)
+    tree=result['framework']['dkms_tree']
+    sourced=[{**f,'unparsed_lines':unparsed(f['path'],f['unparsed_lines'])} for f in result['framework']['sourced_files']]
+    overrides=[];not_sourced=[]
+    for path in sorted(entries):
+        if not path.startswith(root+'/'):continue
+        name,_,rest=path[len(root)+1:].partition('/')
+        if rest or path==framework:continue
+        if not name.endswith('.conf'):
+            not_sourced.append({'path':path,'kind':entries[path]['kind']});continue
+        obs=observed(path);item={'path':path,'name':name[:-len('.conf')],'state':obs['state']}
+        if obs['state']=='file' and len(obs['text'].encode('utf-8','surrogateescape'))>dkms_hooks.MAX_BYTES:
+            gaps.append({'code':'too_large','path':path,'limit':dkms_hooks.MAX_BYTES,'blocking':True});item['state']='unreadable'
+        elif obs['state']=='file':
+            parsed=dkms_hooks.parse_assignments(obs['text'])
+            kept=[a for a in parsed['assignments'] if a['name'] in dkms_hooks.CONF_VARIABLES]
+            last={(a['name'],a['index']):a['line'] for a in kept}
+            assignments=[]
+            for a in kept:
+                if a['name'] not in _DKMS_HOOKS and a['name'] not in _DKMS_COMMANDS:continue
+                value=dkms_hooks.echo_back(a['value'])
+                # Shell code elsewhere in the file can change or unset any value before dkms keeps it.
+                if not parsed['understood']:value={'state':'unknown','reason':'conf_not_understood','literal_value':a['value']}
+                row={'name':a['name'],'index':a['index'],'line':a['line'],'effective':last[(a['name'],a['index'])]==a['line'],**value}
+                if a['name'] in _DKMS_HOOKS:
+                    where,when=_DKMS_HOOKS[a['name']];row.update(directory_kind=where,when=when,runs_as=dkms_hooks.RUNS_AS,shell=False)
+                    if value['state']=='known' and value['value']:
+                        first,*rest_argv=value['value'].split(' ')
+                        row['program']=f'{tree or "<dkms_tree>"}/<module>/<version>/{where}/{first}';row['arguments']=rest_argv
+                else:row.update(eval_as=dkms_hooks.RUNS_AS,shell=True)
+                assignments.append(row)
+            item.update(only_literal_assignments=parsed['understood'],unparsed_lines=unparsed(path,parsed['unparsed']),
+                        kept_assignments=len(kept),assignments=assignments[:128])
+        overrides.append(item)
+    gaps+=[{**g,'blocking':g['code'] in dkms_hooks.BLOCKING} for g in result['gaps']]
+    gaps.append({'code':'module_dkms_conf_not_collected','detail':'each module\'s dkms.conf under /usr/src or /var/lib/dkms, the module list and the hook executable bits are not collected, so which overrides a module sources and which hooks run are not resolved','blocking':True})
+    gaps=[_dkms_bounded(g) for g in gaps]
+    return {'framework':{'sourced_files':_dkms_bounded(sourced),'dkms_tree':tree,'dkms_tree_default':tree==dkms_hooks.DEFAULT_DKMS_TREE,
+                         'sign_file':_dkms_bounded(result['framework']['sign_file'])},
+            'overrides':_dkms_bounded(overrides[:128]),'override_count':len(overrides),'not_sourced':not_sourced[:64],
+            'runs_as':dkms_hooks.RUNS_AS,'complete':not any(g['blocking'] for g in gaps),'gaps':gaps[:100],
+            'unobserved':result['unobserved'],'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
+
+
+def dkms_text_search(entry):
+    return ' '.join(i['text'] for i in entry.get('dkms',{}).get('lines',()))
+
+
 def dovecot_text_search(entry):
     return ' '.join(i.get('pattern') or i.get('name') or i.get('value') or '' for i in entry.get('dovecot',{}).get('statements',()))
 
@@ -1258,6 +1384,10 @@ def catalog_rows(inventory):
             if state=='parsed':label+=' · execute() programs parsed'
             elif state=='unparsed':label+=' · not parsed (over limit, NUL bytes or not UTF-8)'
             elif state=='not_reported':label+=' · not reported by this agent version'
+        if key=='dkms':
+            found=[e for e in inventory['entries'] if e['kind']=='regular' and persistence.dkms_reads(e['path'])]
+            states=[dkms_state(e) for e in found];parsed=states.count('parsed')
+            label+=f' · {parsed} parsed file{"" if parsed==1 else "s"}'+(' · not reported by this agent version' if 'not_reported' in states else '')
         if key=='samba':
             found=[e for e in inventory['entries'] if mechanism(e['path'])[0]==key and e['kind']=='regular']
             states=[samba_state(e) for e in found]
@@ -1359,11 +1489,14 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         state=pam_namespace_state(entry)
         if state:row['pam_namespace_state']=state
         if state=='parsed':row['pam_namespace_lines']=len(entry['pam_namespace']['lines'])
+        state=dkms_state(entry)
+        if state:row['dkms_state']=state
+        if state=='parsed':row['dkms_lines']=len(entry['dkms']['lines'])
         if entry['path'] in loading:row['cron_loading']=loading[entry['path']]
         jobs=' '.join(str(j['account'] or '')+' '+j['command'] for j in entry.get('cron',{}).get('jobs',()))
         # Built-in paths added after the baseline was collected were never compared, so they are not "unchanged".
         if changes is not None and within(entry['path'],newly) and not within(entry['path'],earlier):row['change']='not_in_baseline'
-        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+samba_text_search(entry)+' '+collectd_text_search(entry)+' '+pam_namespace_text_search(entry)).casefold():rows.append(row)
+        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+samba_text_search(entry)+' '+collectd_text_search(entry)+' '+pam_namespace_text_search(entry)+' '+dkms_text_search(entry)).casefold():rows.append(row)
     rows.sort(key=lambda r:r['path'])
     rows=with_at_jobs(rows,inventory,q,changes)
     # One runit evaluation (#1628), on the first matching runit row: /etc/service itself when it was recorded.
@@ -1373,6 +1506,10 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
     if persistence.PAM_NAMESPACE_CONF in inventory['scope']:
         holder=next((r for r in rows if r['path']==persistence.PAM_NAMESPACE_CONF),None) or next((r for r in rows if r['mechanism'] in _PAM_NAMESPACE_HOLDERS),None)
         if holder is not None:holder['pam_namespace']=pam_namespace_page_view(inventory)
+    # One DKMS evaluation (#1524), on framework.conf when it is listed, otherwise the first /etc/dkms row.
+    if persistence.DKMS_DIR in inventory['scope']:
+        holder=next((r for r in rows if r['path']==persistence.DKMS_FRAMEWORK),None) or next((r for r in rows if r['mechanism']=='dkms'),None)
+        if holder is not None:holder['dkms']=dkms_view(inventory)
     catalog=catalog_rows(inventory)
     parsed=[e for e in inventory['entries'] if 'cron' in e]
     cron={'files':len(parsed),'jobs':sum(len(e['cron']['jobs']) for e in parsed),'unparsed':sum(e['cron']['unparsed'] for e in parsed),
