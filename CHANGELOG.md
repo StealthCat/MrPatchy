@@ -1,3 +1,9 @@
+## 1.152.2 — 2026-11-29
+
+1. [PR #1790](https://github.com/StealthCat/MrPatchy/pull/1790): CodeQL initialization and analysis now both use `github/codeql-action` v4.39.5 (pinned to `915412f`), and Dependabot groups future `github/codeql-action/*` updates into one pull request so the two actions cannot drift apart. This includes the split bumps from #1783 and #1784. Regression tests check pin parity and the Dependabot group. Compatibility: no runtime, schema or deployment configuration change. Fixes #1788.
+
+Integrated through [PR #1796](https://github.com/StealthCat/MrPatchy/pull/1796). This source update does not publish a Docker image.
+
 ## 1.152.1 — 2026-11-29
 
 1. [PR #1780](https://github.com/StealthCat/MrPatchy/pull/1780): Process-triage admission now reads the configuration and the saved encrypted provider credential in one keyed statement under the distributed lock, removing one database round trip per claim. The credential is still refreshed separately after the transaction restarts at the host queue gate. Defaults, legacy allowance interpretation, credential and model checks, candidate order, lease boundaries and provider authorization are unchanged. Compatibility: no schema, configuration or API change; production latency and broader Roadmap A acceptance remain open. Fixes #1779.
