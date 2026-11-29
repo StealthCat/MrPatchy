@@ -454,7 +454,8 @@ def test_partial_scoring_run_link_rolls_back_before_provider(admin, monkeypatch)
     monkeypatch.setattr(ai, 'request', lambda *_: pytest.fail('Partially linked batch called provider'))
 
     def omit_score(conn, cursor, statement, parameters, context, executemany):
-        if statement.lower().startswith('update update_scores set run_id='):
+        query = statement.lower()
+        if query.startswith('update update_scores set ') and 'run_id=' in query:
             statement += " AND update_scores.name != 'pkg0002'"
         return statement, parameters
 
