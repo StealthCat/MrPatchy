@@ -1761,6 +1761,17 @@ def catalog_rows(inventory):
     """Mechanism counts; the at, anacron, TCP wrappers, kdump, request-key and ClamAV rows also report parsed jobs/commands and older-agent files."""
     result=[]
     for key,label,_ in CATALOG:
+        if key == 'systemd_local':
+            release = inventory.get('systemctl_release', {})
+            state = release.get('state')
+            labels = {
+                'unavailable': 'Installed systemctl release unavailable',
+                'unrecognized': 'systemctl version output unrecognized',
+            }
+            detail = f"Installed systemctl release {release['release']}" if state == 'observed' else labels.get(
+                state, 'Installed systemctl release not collected',
+            )
+            label += f' · {detail} · running manager version unobserved'
         if key=='anacron':
             states=[anacron_state(e) for e in inventory['entries']]
             jobs=sum(len(e['anacron']['jobs']) for e in inventory['entries'] if 'anacron' in e)
