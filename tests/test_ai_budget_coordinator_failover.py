@@ -253,7 +253,9 @@ def test_replacement_waits_for_the_predecessors_in_flight_score(admin, monkeypat
         assert held_charge.status == 'sent' and held_charge.call_id
         with Session() as session:
             session.get(Host, 'cap-score').last_repo = NOW
-            session.add(Package(id='cap-score:later', host_id='cap-score', name='later',
+            session.add(Host(id='cap-score-later', name='Later score', address='192.0.2.11',
+                             fingerprint='', state='online', last_repo=NOW, inventory={'os': 'ID=debian'}))
+            session.add(Package(id='cap-score-later:later', host_id='cap-score-later', name='later',
                                 installed='1', candidate='2', available_since=NOW - 30))
             session.commit()
         former.stdin.write(b'r')
@@ -268,8 +270,8 @@ def test_replacement_waits_for_the_predecessors_in_flight_score(admin, monkeypat
                 assert leadership_ticks == scoring_ticks == [NOW + 6]
                 assert sent == []
                 with Session() as session:
-                    [(name, state)] = session.execute(select(update_scores.UpdateScore.name, update_scores.UpdateScore.state))
-                    assert (name, state) == ('fixture', 'running')
+                    observed = session.execute(select(update_scores.UpdateScore.name, update_scores.UpdateScore.state)).all()
+                    assert observed == [('fixture', 'running')]
                 [still_held] = ledger_rows()
                 assert (still_held.id, still_held.status, still_held.call_id) == (held_charge.id, 'sent', held_charge.call_id)
                 former.stdin.write(b'f')
