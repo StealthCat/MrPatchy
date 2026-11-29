@@ -2298,7 +2298,9 @@ GIT_CONFIG_SIMPLE = frozenset(('core.pager','core.editor','sequence.editor','cor
 GIT_CONFIG_DRIVERS = frozenset((('diff','command'),('diff','textconv'),('filter','clean'),('filter','smudge'),
                                 ('filter','process'),('merge','driver'),('difftool','cmd'),('mergetool','cmd'),
                                 ('browser','cmd')))
-GIT_CONFIG_USERINFO = re.compile(r'(?<=://)[^/\s@]+@')
+# Everything from :// to the last @ in the value is withheld, even when '/' or white space means git would not
+# read it as userinfo: an administrator may still have typed a real password there (#1795 review).
+GIT_CONFIG_USERINFO = re.compile(r'(?<=://).*@', re.S)
 
 
 class _GitConfigError(Exception):

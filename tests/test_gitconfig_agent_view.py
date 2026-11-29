@@ -144,6 +144,25 @@ def test_secrets_in_retained_values_and_subsections_are_withheld_and_mark_the_vi
         assert secret not in repr(view)
 
 
+def test_malformed_url_userinfo_is_withheld_and_marks_the_line_inexact():
+    # Git would not read these as userinfo ('/' or white space before '@'), but they can still hold typed passwords.
+    text = ('[credential "https://bob:pa/ss@example.com"]\n\thelper = store\n'
+            '[alias]\n\tp = !git push https://bob:p ss@host/r\n'
+            '\tq = !git push https://u:a@b@c/r\n'
+            '\tr = !git push https://host/r\n')
+    report = _report(text)
+    for secret in ('pa/ss', 'p ss', 'bob', 'a@b'):
+        assert secret not in repr(report)
+    assert report['inexact'] == [2, 4, 5]
+    assert [e['value'] for e in report['entries'] if e['section'] == 'alias'] == [
+        '!git push https://[REDACTED]@host/r', '!git push https://[REDACTED]@c/r', '!git push https://host/r']
+    view = _view(text)
+    assert not view['complete']
+    assert sorted(g['line'] for g in view['gaps'] if g['reason'] == 'agent_value_inexact') == [2, 4, 5]
+    for secret in ('pa/ss', 'p ss', 'a@b'):
+        assert secret not in repr(view)
+
+
 def test_includes_are_blocking_gaps_and_paths_are_kept():
     text = ('[include]\n\tpath = /etc/gitconfig.d/site\n\tpath = local.inc\n\tpath = ~/.gitconfig.extra\n'
             '[includeIf "gitdir:/srv/"]\n\tpath = /etc/git-srv\n[includeIf "weird:x"]\n\tpath = /nope\n')
