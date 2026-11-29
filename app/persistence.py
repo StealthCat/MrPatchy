@@ -822,6 +822,9 @@ DKMS_ERRORS=('nul_byte','invalid_utf8')
 DKMS_LINES=1024
 DKMS_TEXT=4096
 DKMS_LINE_NUMBER=1024*1024+1
+# Mirrors target/agent.py DKMS_SIGNING_SECRET: agents withhold lines carrying a module-signing PIN
+# (KBUILD_SIGN_PIN and other 'pin' name components), so a reported line that still carries one is rejected.
+DKMS_SIGNING_SECRET=re.compile(r'(?i)(?<![a-z0-9])pin(?:code)?(?![a-z])')
 
 
 def dkms_reads(path):
@@ -851,7 +854,7 @@ def validate_dkms(report,path):
         number,text=item['line'],item['text']
         if type(number) is not int or not previous<number<=DKMS_LINE_NUMBER:raise ValueError('Invalid DKMS line number')
         stripped=text.lstrip(' \t') if isinstance(text,str) else ''
-        if not isinstance(text,str) or len(text)>DKMS_TEXT or not stripped or stripped.startswith('#') or any(c in text for c in '\n\x00'):
+        if not isinstance(text,str) or len(text)>DKMS_TEXT or not stripped or stripped.startswith('#') or any(c in text for c in '\n\x00') or DKMS_SIGNING_SECRET.search(text):
             raise ValueError('Invalid DKMS line text')
         previous=number
     numbers={item['line'] for item in lines}

@@ -133,6 +133,40 @@ def test_agent_keeps_only_evaluated_lines_and_withholds_credentials():
     assert many['truncated'] and len(many['lines']) == persistence.DKMS_LINES
 
 
+MARK = 'INERTMARK1771'
+SIGNING_SECRET_LINES = [
+    f'KBUILD_SIGN_PIN={MARK}',
+    f'export KBUILD_SIGN_PIN="{MARK}"',
+    f'SIGN_PIN="{MARK}"',
+    f'mok_key_pin={MARK}',
+    f'kbuild_sign_pin2={MARK}',
+    f'sign_tool="/usr/bin/kmodsign --pin {MARK}"',
+    f'mok_signing_key="pkcs11:token=mok;pin-value={MARK}"',
+    f'SIGN_PINCODE={MARK}',
+]
+
+
+@pytest.mark.parametrize('line', SIGNING_SECRET_LINES)
+def test_module_signing_pin_lines_are_withheld_and_rejected(line):
+    # Coordinator review of 3901cd2: these lines were sent verbatim, marker included.
+    result = report(f'dkms_tree=/srv\n{line}\nMAKE="make -j4"\n')
+    assert result['withheld'] == [2]
+    assert [item['line'] for item in result['lines']] == [1, 3]
+    assert MARK not in repr(result)
+    forged = copy.deepcopy(result)
+    forged['lines'].insert(1, {'line': 2, 'text': line})
+    forged['withheld'] = []
+    with pytest.raises(ValueError):
+        persistence.validate_dkms(forged, FRAMEWORK)
+    view = via_agent(f'{line}\n')
+    assert MARK not in repr(view) and view['complete'] is False
+
+
+def test_pin_rule_keeps_names_that_only_contain_the_letters():
+    kept = 'spinner=1\nPINGHOST=x\nMAKE="make -C /lib/modules/x/build pinctrl"\nopinion=y\n'
+    assert report(kept)['withheld'] == []
+
+
 def test_withheld_line_leaves_its_file_not_understood_without_disclosing_it():
     result = via_agent('dkms_tree=/srv/d\nsign_tool="x --token=abc"\n')
     framework = result['framework']

@@ -2622,6 +2622,11 @@ DKMS_FRAMEWORK = '/etc/dkms/framework.conf'
 DKMS_FRAMEWORK_D = '/etc/dkms/framework.conf.d'
 DKMS_LINE_LIMIT = 1024
 DKMS_TEXT_LIMIT = 4096
+# Module-signing secrets: scripts/sign-file reads KBUILD_SIGN_PIN as the private-key passphrase or PKCS#11
+# PIN, and these files are sourced as the shell that signs modules. The shared cron redaction has no 'pin'
+# word, so any line with a 'pin' name component (KBUILD_SIGN_PIN, SIGN_PIN, mok_key_pin, pin-value=, --pin)
+# is withheld too. persistence.DKMS_SIGNING_SECRET mirrors this rule.
+DKMS_SIGNING_SECRET = re.compile(r'(?i)(?<![a-z0-9])pin(?:code)?(?![a-z])')
 
 
 def dkms_reads(path):
@@ -2643,7 +2648,7 @@ def parse_dkms_conf(data):
         stripped=line.lstrip(' \t')
         if not stripped or stripped.startswith('#'):continue
         if len(result['lines'])+len(result['withheld'])>=DKMS_LINE_LIMIT:result['truncated']=True;break
-        if len(line)>DKMS_TEXT_LIMIT or redact_cron_command(line)[1]:result['withheld'].append(number);continue
+        if len(line)>DKMS_TEXT_LIMIT or redact_cron_command(line)[1] or DKMS_SIGNING_SECRET.search(line):result['withheld'].append(number);continue
         result['lines'].append({'line':number,'text':line})
     result['parsed']=True
     return result
