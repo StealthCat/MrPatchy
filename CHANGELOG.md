@@ -1,3 +1,9 @@
+## 1.161.2 — 2026-11-29
+
+1. [PR #1844](https://github.com/StealthCat/MrPatchy/pull/1844): New acceptance coverage moves scheduler ownership between two Python processes while the predecessor still holds the update-scoring lock. The replacement coordinator gains leadership and calls the real scoring entry point. It sends no provider request while the predecessor is still scoring, and keeps the running score and its sent reservation. Once the predecessor's response is released, the replacement scores the other host's update. Both scores persist, with two matching receipts and two settled charges in the same budget window. Compatibility: tests and checkpoint only; no runtime change. Deployed multi-controller failover and abrupt loss during a call remain open. Fixes #1843.
+
+Integrated through [PR #1848](https://github.com/StealthCat/MrPatchy/pull/1848). This source update does not publish a Docker image.
+
 ## 1.161.1 — 2026-11-29
 
 1. [PR #1840](https://github.com/StealthCat/MrPatchy/pull/1840): New acceptance coverage for a worker that gains scheduler leadership while both of its real executor threads are busy with triage. The newly promoted coordinator submits no new work while full. When one investigation finishes, it gives the freed slot to scoring on the next tick and persists the score while the other triage is still held. In this scenario slot alternation or the scoring reservation lets scoring take the first free slot, so the case does not isolate the reservation itself. The fixture finishes two triages and one score, provider concurrency peaks at two, and three receipts match three settled charges. Compatibility: tests and checkpoint only; no runtime change. Fixes #1839.
