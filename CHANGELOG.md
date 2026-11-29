@@ -1,3 +1,9 @@
+## 1.160.1 — 2026-11-29
+
+1. [PR #1833](https://github.com/StealthCat/MrPatchy/pull/1833): New acceptance coverage runs the real worker scheduler, executor, provider admission and acceptance paths, with two AI slots and a fixture provider, while triage replies are held. With shared capacity, a newly eligible package score waits while both slots are occupied. With a reserved scoring slot, the score reaches the provider and persists while triage is still in flight. Both runs complete the same two triage assessments and one score, provider concurrency peaks at two, and three usage receipts match three settled charges in one daily budget window. Compatibility: tests and checkpoint only; no runtime change. Fixes #1832.
+
+Integrated through [PR #1837](https://github.com/StealthCat/MrPatchy/pull/1837). This source update does not publish a Docker image.
+
 ## 1.160.0 — 2026-11-29
 
 1. [PR #1827](https://github.com/StealthCat/MrPatchy/pull/1827): In Startup Files, each scheduled job that runs rsnapshot with the default `/etc/rsnapshot.conf` now says whether its level is a configured `retain`/`interval` name and what the run does, following rsnapshot 1.4.5. The lowest level runs the hooks and backups, and higher levels only rotate. An unconfigured level exits before any hook, and `sync` depends on `sync_first`. The view lists the configured levels with their counts and lines, and counts jobs that name an unconfigured level. Agents now keep the `retain`, `interval` and `sync_first` values, which are not command fields. Levels are `not_checked` with a blocking gap when the file is missing, unparsed, inexact or truncated, uses `include_conf`, comes from an older agent or is rejected. Compatibility: older agent reports are still accepted. No schema, authentication, scheduling or response-authorization change. Increment 5 of #1530, which stays open.
