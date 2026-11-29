@@ -85,7 +85,8 @@ BOOLEANS = ('available', 'preexec close', 'root preexec close', 'enable asu supp
 def _random_text(rng):
     names = ['root preexec', 'ROOT  PREEXEC', 'preexec', 'exec', 'postexec', 'root postexec', 'available',
              'preexec close', 'root preexec close', 'force user', 'admin users', 'add user script', 'panic action',
-             'path', 'comment', 'workgroup', 'passdb backend', 'copy', 'print command', 'enable asu support']
+             'path', 'comment', 'workgroup', 'passdb backend', 'copy', 'print command', 'enable asu support',
+             'dfree command', 'MagicScript']
     values = ['/bin/x', '/bin/a  b', 'yes', 'no', 'root', '%U', '', 'a=b', ' padded ', '\\\nnext']
     lines = []
     for _ in range(rng.randint(0, 25)):
@@ -93,7 +94,7 @@ def _random_text(rng):
         if roll < 0.01:
             lines.append(rng.choice(['[broken', '=x', 'available = maybe']))  # Samba rejects the whole file
         elif roll < 0.15:
-            lines.append(rng.choice(['[global]', '[s]', '[S]', '[homes]', '[IPC$]', '[ x ] tail']))
+            lines.append(rng.choice(['[global]', '[s]', '[S]', '[homes]', '[IPC$]', '[ADMIN$]', '[ x ] tail']))
         elif roll < 0.25:
             lines.append(rng.choice(['# c', '; c', '', '   ', 'no equals', '\t\t']))
         else:
