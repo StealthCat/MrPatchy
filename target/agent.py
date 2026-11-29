@@ -2279,14 +2279,15 @@ def parse_lvm_conf(data):
 # rsnapshot configuration (#1530): /etc/rsnapshot.conf is split, from the hashed bytes, into the logical lines
 # rsnapshot 1.4.5 parse_config_file() reads (comments, blank lines, continuation joining, tab-separated fields and
 # the final-"0" stop), exactly as app/rsnapshot_commands does. Nothing is run and no include_conf file is opened.
-# Only the directives that make rsnapshot run programs, plus snapshot_root and backup sources the contract checks,
-# keep their values; every other directive keeps its name and whether it had a value. Command fields get the cron
+# Only the directives that make rsnapshot run programs, plus snapshot_root and backup sources the contract checks and
+# the retain/interval/sync_first lines that decide which level a cron job runs, keep their values; every other directive keeps its name and whether it had a value. Command fields get the cron
 # best-effort redaction and fields are cut to 512 characters; both are flagged as inexact by line number.
 RSNAPSHOT_CONF = '/etc/rsnapshot.conf'
 RSNAPSHOT_COMMANDS = frozenset(('include_conf','cmd_preexec','cmd_postexec','backup_script','backup_exec'))
 RSNAPSHOT_KEPT = RSNAPSHOT_COMMANDS|frozenset(('cmd_rsync','cmd_ssh','cmd_cp','cmd_rm','cmd_logger','cmd_du',
                                               'cmd_rsnapshot_diff','linux_lvm_cmd_lvcreate','linux_lvm_cmd_lvremove',
-                                              'linux_lvm_cmd_mount','linux_lvm_cmd_umount','snapshot_root','backup'))
+                                              'linux_lvm_cmd_mount','linux_lvm_cmd_umount','snapshot_root','backup',
+                                              'retain','interval','sync_first'))
 RSNAPSHOT_STATEMENTS = 1024
 RSNAPSHOT_NAME_LIMIT = 120
 RSNAPSHOT_SPACE = ' \t\n\r\f\v'

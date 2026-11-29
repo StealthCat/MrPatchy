@@ -417,6 +417,24 @@ def rsnapshot_view(entry):
             'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
 
 
+def _rsnapshot_levels_bounded(levels):
+    out={k:v for k,v in levels.items() if k in ('state','reason','level_count','sync_first','exits','line')}
+    if 'levels' in levels:out['levels']=[{'name':l['name'][:120],'count':l['count'],'line':l['line']} for l in levels['levels'][:64]]
+    if 'errors' in levels:out['errors']=[_rsnapshot_bounded(e) for e in levels['errors'][:32]]
+    return out
+
+
+def rsnapshot_levels(inventory):
+    """The backup levels and sync_first of the agent-reported /etc/rsnapshot.conf (#1530 increment 5), or why they
+    are not known: no parsed file, an older agent that withheld level values, inexact or truncated lines, include_conf."""
+    entry=next((e for e in inventory['entries'] if e['path']==persistence.RSNAPSHOT_CONF),None)
+    state=rsnapshot_state(entry) if entry else 'not_listed'
+    if state!='parsed':return {'state':'not_checked','reason':f'config_{state}'}
+    report=entry['rsnapshot']
+    accepted=not rsnapshot_view(entry)['rejected_by_parser']
+    return rsnapshot_invocations.config_levels(report['statements'],exact=not report['inexact'] and not report['truncated'],accepted=accepted)
+
+
 def rsnapshot_invocations_view(inventory,loading):
     """Which reported cron and anacron jobs run rsnapshot (#1530 increment 4), from app/rsnapshot_invocations.
     Scripts run through run-parts or by a job, and systemd timers, are not read. Never a safety verdict."""
@@ -434,7 +452,7 @@ def rsnapshot_invocations_view(inventory,loading):
                 jobs.append({'mechanism':'anacron','path':entry['path'],'line':job['line'],'account':'root','command':job['command'],
                              'period_days':job['period_days'],'period_name':job['period_name'],'delay_minutes':job['delay_minutes'],
                              'redacted':job.get('redacted'),'command_truncated':job.get('command_truncated')})
-    result=rsnapshot_invocations.assess(jobs)
+    result=rsnapshot_invocations.assess(jobs,rsnapshot_levels(inventory))
     gaps=[_rsnapshot_bounded(g) for g in result['gaps'][:100]]
     if any(e['cron']['truncated'] or e['cron']['unparsed'] for e in inventory['entries'] if 'cron' in e):
         gaps.append({'reason':'cron_jobs_not_all_parsed','blocking':True})
@@ -450,6 +468,7 @@ def rsnapshot_invocations_view(inventory,loading):
     return {'invocations':rows,'backup_runs':result['backup_runs'],'backup_accounts':result['backup_accounts'][:32],
             'uncertain_backup_runs':result['uncertain_backup_runs'],'uncertain_backup_accounts':result['uncertain_backup_accounts'][:32],
             'not_loaded_backup_runs':result['not_loaded_backup_runs'],
+            'unknown_level_runs':result['unknown_level_runs'],'hook_runs':result['hook_runs'],'levels':_rsnapshot_levels_bounded(result['levels']),
             'unknown':result['unknown'],'complete':False,'gaps':gaps,'not_observed':result['not_observed'],
             'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
 

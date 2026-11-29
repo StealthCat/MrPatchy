@@ -1020,7 +1020,10 @@ RSNAPSHOT_CONF='/etc/rsnapshot.conf'
 RSNAPSHOT_KEYS={'parsed','error','statements','inexact','truncated'}
 RSNAPSHOT_KEPT=frozenset(('include_conf','cmd_preexec','cmd_postexec','backup_script','backup_exec','cmd_rsync','cmd_ssh',
                           'cmd_cp','cmd_rm','cmd_logger','cmd_du','cmd_rsnapshot_diff','linux_lvm_cmd_lvcreate',
-                          'linux_lvm_cmd_lvremove','linux_lvm_cmd_mount','linux_lvm_cmd_umount','snapshot_root','backup'))
+                          'linux_lvm_cmd_lvremove','linux_lvm_cmd_mount','linux_lvm_cmd_umount','snapshot_root','backup',
+                          'retain','interval','sync_first'))
+# Level lines agents keep since #1530 increment 5; agents before it withheld their values (reported as None).
+RSNAPSHOT_LEVEL_KEPT=frozenset(('retain','interval','sync_first'))
 RSNAPSHOT_ERRORS=('nul_byte','invalid_utf8')
 RSNAPSHOT_STATEMENTS=1024
 RSNAPSHOT_NAME_LIMIT=120
@@ -1054,7 +1057,7 @@ def validate_rsnapshot(report,path):
         if type(line) is not int or type(end) is not int or not previous<line<=end<=RSNAPSHOT_LINES:raise ValueError('Invalid rsnapshot statement lines')
         if not isinstance(directive,str) or len(directive)>RSNAPSHOT_NAME_LIMIT or any(c in directive for c in '\t\n\x00'):
             raise ValueError('Invalid rsnapshot directive')
-        if values is None and directive in RSNAPSHOT_KEPT:raise ValueError('rsnapshot values withheld for a retained directive')
+        if values is None and directive in RSNAPSHOT_KEPT and directive not in RSNAPSHOT_LEVEL_KEPT:raise ValueError('rsnapshot values withheld for a retained directive')
         if values is not None:
             if values!=[] and directive not in RSNAPSHOT_KEPT:raise ValueError('rsnapshot value not retained by agents')
             if not isinstance(values,list) or len(values)>(2 if directive=='backup' else 3):raise ValueError('Invalid rsnapshot values')
