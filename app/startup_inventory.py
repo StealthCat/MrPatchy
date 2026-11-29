@@ -30,6 +30,8 @@ CATALOG=(
     ('dovecot','Dovecot configuration','/etc/dovecot'),
     ('strongswan','strongSwan swanctl configuration','/etc/swanctl'),
     ('strongswan_rpm','strongSwan configuration','/etc/strongswan'),
+    ('strongswan_conf','strongSwan daemon configuration','/etc/strongswan.conf'),
+    ('strongswan_conf_d','strongSwan daemon configuration drop-ins','/etc/strongswan.d'),
     ('runit','runit service directory','/etc/service'),
     ('runit_stages','runit stages and run levels','/etc/runit'),
     ('runit_sv','runit service definitions','/etc/sv'),
@@ -69,7 +71,7 @@ GAPS=[
     'keyutils request-key: /etc/request-key.conf and the /etc/request-key.d drop-in directory are hashed as startup files, and agents that report them parse each file /sbin/request-key reads (drop-ins named *.conf, not starting with a dot, that are regular files) from the hashed bytes with the keyutils 1.6.3 rules. Each rule shows its operation, key type, description and callout patterns, whether the kernel upcall (create) reaches it, the pipe mode and the command it runs as root, with requester-controlled inputs (%d, %c, %{type:description} and piped callout information) named. Lines that abort lookups (4096 bytes or more, or ending before the program) are listed with the patterns a request must match first; one that matches every kernel lookup in any read file makes every lookup abort. Commands use the same best-effort redaction, patterns are bounded to 256 characters, rules and aborts to 64 per file, and text over 64 KiB, not UTF-8 or with NUL bytes is shown as unparsed. The readdir() order of drop-ins is not captured, so which of two equally specific rules in different files wins is not shown. The programs themselves, which key types an unprivileged requester may ask for, whether the kernel has key support and /sbin/request-key installed, and which processes request keys are not evaluated.',
     'ClamAV: the Debian-family /etc/clamav directory (clamd.conf, freshclam.conf and the onupdateexecute.d and onerrorexecute.d directories), the RPM-family /etc/clamd.d directory and /etc/freshclam.conf are hashed as startup files, and agents that report them parse /etc/clamav/clamd.conf and /etc/clamav/freshclam.conf from the hashed bytes with the ClamAV 1.5.4 option-parser rules. This view shows the VirusEvent command clamd runs through /bin/sh on every detection, waiting under a lock shared by every scan, and the OnUpdateExecute, OnErrorExecute and OnOutdatedExecute commands freshclam runs through system(), with their line and account. A file the parser rejects (unknown option, Example line, bad value or quoting) loads nothing, and its reason and line are shown. Commands use the same best-effort redaction and are bounded to 512 characters; the User, DatabaseOwner and daemon values are kept and every other value, including proxy passwords, is dropped. Accounts assume clamd and freshclam start as root, as the packaged units do. Whether freshclam runs in daemon mode is not observed, so which text OnOutdatedExecute runs and whether an EXIT_<n> command exits instead of running are shown as conditional. The RPM-family files are hashed but not yet parsed. Options given on the command line, alternate files passed with --config-file, the onupdateexecute.d and onerrorexecute.d scripts, whether either daemon runs, and the commands themselves are not evaluated.',
     'Dovecot: the /etc/dovecot directory (dovecot.conf, conf.d and any other files it holds, including passdb/userdb and key files, as metadata and SHA-256 only) is hashed as startup files by agents that report it, and agents that report parsed statements let this view evaluate the non-default service executables the root master process execs from dovecot.conf, as root unless drop_priv_before_exec is set. Only section headers, include patterns and the service and global settings the evaluation reads are stored; every other value is dropped. Included files outside /etc/dovecot (such as /usr/share/dovecot/protocols.d) and symlinked files are not observed, so an evaluation that reaches them stops with a blocking gap. /etc/passwd and /etc/group are not captured, so accounts are shown by name only. Configuration passed with -c, whether dovecot runs, the programs themselves, checkpassword passdb/userdb programs, quota_warning and sieve extprograms are not evaluated.',
-    'strongSwan: the Debian-family /etc/swanctl directory (swanctl.conf, conf.d and the x509, private and other credential directories, as metadata and SHA-256 only) and the RPM-family /etc/strongswan directory (swanctl/, strongswan.conf and strongswan.d) are hashed as startup files, and agents that report them parse every *.conf file under /etc/swanctl and /etc/strongswan/swanctl from the hashed bytes with the strongSwan 5.9.13 settings rules. This view evaluates swanctl.conf and its includes and shows the updown command charon runs through /bin/sh for each connection child on CHILD_SA up and down, with its source line, shell syntax and whether swanctl discards the connection. Only section names, include patterns, setting names and updown commands are stored; every other value, including secrets, is dropped, and commands use the same best-effort redaction. Included files that are not *.conf files under those directories, symlinked files and files over 1 MiB, not UTF-8 or with NUL bytes are not observed, so an evaluation that reaches them reports a blocking gap. charon is assumed to run as root, as the packaged service does. The Debian-family /etc/strongswan.conf and /etc/strongswan.d (which can disable the updown plugin), whether the other settings of each connection load, legacy ipsec.conf leftupdown and leftfirewall, configuration passed with swanctl --file, connections loaded over vici by other clients, whether charon runs and the commands themselves are not evaluated.',
+    'strongSwan: the Debian-family /etc/swanctl directory (swanctl.conf, conf.d and the x509, private and other credential directories, as metadata and SHA-256 only) and the RPM-family /etc/strongswan directory (swanctl/, strongswan.conf and strongswan.d) are hashed as startup files, and agents that report them parse every *.conf file under /etc/swanctl and /etc/strongswan/swanctl from the hashed bytes with the strongSwan 5.9.13 settings rules. This view evaluates swanctl.conf and its includes and shows the updown command charon runs through /bin/sh for each connection child on CHILD_SA up and down, with its source line, shell syntax and whether swanctl discards the connection. Only section names, include patterns, setting names and updown commands are stored; every other value, including secrets, is dropped, and commands use the same best-effort redaction. Included files that are not *.conf files under those directories, symlinked files and files over 1 MiB, not UTF-8 or with NUL bytes are not observed, so an evaluation that reaches them reports a blocking gap. charon is assumed to run as root, as the packaged service does. Agents that report them also parse the Debian-family /etc/strongswan.conf and /etc/strongswan.d, and the RPM-family /etc/strongswan/strongswan.conf and strongswan.d, keeping only load and load_modular values, and this view shows whether charon loads the updown plugin; a command does not run when the plugin is not loaded, and older agents leave that question not assessed. Whether the other settings of each connection load, legacy ipsec.conf leftupdown and leftfirewall, configuration passed with swanctl --file, connections loaded over vici by other clients, whether charon runs and the commands themselves are not evaluated.',
     'runit: /etc/service (on Debian and Ubuntu a symlink to runit/runsvdir/current, recorded, not followed), the /etc/runit directory (the 1, 2 and 3 stage scripts, ctrlaltdel and the runsvdir run-level directories of service links) and the /etc/sv service definitions (run, finish, log/run, down and control files) are hashed as startup files, as metadata and SHA-256 only, by agents that report them. Startup Files evaluates which run, finish, log/run and control programs runsv runs for each service in /etc/service, from this recorded metadata only: symlinks are resolved through recorded entries inside these paths, never on the host, and a link leading elsewhere stays unobserved. Directories are known only from files recorded beneath them, so an empty down, log or control directory looks absent. Service directories outside these paths (such as /usr/share/runit/sv or a runsvdir started with another directory), the supervise state under /run/runit, the contents of run scripts (including any chpst privilege drop), whether runsvdir runs (and so whether programs start automatically and as which account), noexec mounts and the programs themselves are not evaluated.',
     'lighttpd: the /etc/lighttpd directory (lighttpd.conf, conf-available, conf-enabled and any other files it holds, including certificates and keys, as metadata and SHA-256 only) is hashed as startup files, and agents that report them reduce every *.conf file under it, from the hashed bytes, to lighttpd 1.4.74 configuration tokens. This view evaluates /etc/lighttpd/lighttpd.conf and its includes and shows the include_shell commands lighttpd runs through $SHELL -c as root while it parses the configuration, the piped loggers (server.errorlog, server.breakagelog and accesslog.filename starting with |) and the FastCGI/SCGI bin-path backends it starts as server.username, each with its source line and enclosing conditional. Keys, references and integers are kept; strings are kept only for include targets, conditional selector fields and patterns, var.* values, the account, logger and syslog settings, keys the same file references (except credential-named keys such as passwords, secrets, tokens, keys and auth.*, mysql-vhost.*, secdownload.* and ssl.* settings and the names their values are built from, whose values are dropped and make a command built from them a blocking gap), and backend extension and option names with bin-path and max-procs values. Every other string, including socket paths, bin-environment names and values and any bare string outside those positions (also in files lighttpd would reject), is dropped, and kept strings use the same best-effort redaction. include_shell output, /etc/passwd and /etc/group are not captured, so a configuration that uses include_shell or sets server.username reports a blocking gap; symlinks are followed only to a reported file under /etc/lighttpd, and included files outside it (such as /usr/share/lighttpd helper scripts), files over 1 MiB, not UTF-8 or with NUL bytes are not observed. The service is assumed to start as root with SHELL unset in /. Configuration passed with -f, cgi.assign interpreters, mod_magnet scripts, module load success, whether lighttpd runs and the commands themselves are not evaluated.',
     'LVM2: /etc/lvm/lvm.conf and /etc/lvm/lvmlocal.conf are hashed as startup files, and agents that report them parse both from the hashed bytes with the lvm2 2.03.16 libdm-config rules. This view shows the thin/cache check, dump and repair executables, vdoformat and fsadm programs lvm commands run as root, the lvmlockctl kill command, and the dmeventd executable, plugin libraries and thin/vdo commands, with each value\'s source after the lvm.conf, lvmlocal.conf and host-tag merge. Agents keep only those settings, section tags filters and the tags section; every other value is dropped, command settings use best-effort redaction and values are bounded to 512 characters. A file LVM would reject is shown with its reason and line, because every LVM command then fails. Host-tag files (/etc/lvm/lvm_<tag>.conf) are not collected yet, so a cascade that names a host tag stays incomplete. Profiles, the archive, backup, cache and devices directories, configuration passed with --config or LVM_SYSTEM_DIR, copies in the initramfs, whether dmeventd runs, which volumes are thin, cache, VDO or monitored, and the programs themselves are not observed or evaluated. A custom /etc/lvm path saved earlier keeps its own scope and leaves the two files to built-in scope.',
@@ -1124,9 +1126,13 @@ def dovecot_text_search(entry):
     return ' '.join(i.get('pattern') or i.get('name') or i.get('value') or '' for i in entry.get('dovecot',{}).get('statements',()))
 
 
-# strongSwan swanctl configuration files and the inventory root each one's observations come from (#1624).
+# strongSwan swanctl configuration files, the inventory roots their observations come from, and the
+# strongswan.conf that decides whether charon loads the updown plugin (#1624).
 SWANCTL_CONFIGS=(('/etc/swanctl/swanctl.conf','/etc/swanctl'),('/etc/strongswan/swanctl/swanctl.conf','/etc/strongswan'))
 SWANCTL_CONFIG_PATHS=frozenset(path for path,_ in SWANCTL_CONFIGS)
+SWANCTL_DIRS_ROOTS=frozenset(root for _,root in SWANCTL_CONFIGS)
+STRONGSWAN_CONF={'/etc/swanctl/swanctl.conf':('/etc/strongswan.conf',('/etc/strongswan.conf','/etc/strongswan.d')),
+                 '/etc/strongswan/swanctl/swanctl.conf':('/etc/strongswan/strongswan.conf',('/etc/strongswan',))}
 _SWANCTL_ERROR_TEXT={'syntax':'=','unterminated_quote':'"','escape_sequence':'"\\q'}
 
 
@@ -1157,11 +1163,19 @@ def strongswan_state(entry):
 def strongswan_view(inventory,config_path):
     """Evaluate app/strongswan_updown over the reported statements. Unreported, unparsed, truncated,
     non-.conf and symlinked files stay unobserved; absent paths and include-directory listings are observed
-    only when the stored inventory is a complete collection. charon is assumed to run as root, as the
-    packaged service does, and updown plugin enablement is not assessed. Never a safety verdict."""
-    root=dict(SWANCTL_CONFIGS)[config_path]
-    entries={e['path']:e for e in inventory['entries'] if e['path'].startswith(root+'/')}
-    complete=inventory['state']=='collected' and root not in inventory['missing_roots']
+    only when the stored inventory is a complete collection of their root. charon is assumed to run as root,
+    as the packaged service does. Whether charon loads the updown plugin is evaluated from the reported
+    strongswan.conf, or left not assessed for agents that do not report it. Never a safety verdict."""
+    conf_path,conf_roots=STRONGSWAN_CONF[config_path]
+    roots=tuple(dict.fromkeys((dict(SWANCTL_CONFIGS)[config_path],)+conf_roots))
+    def root_of(path):return next((r for r in roots if path==r or path.startswith(r+'/')),None)
+    entries={e['path']:e for e in inventory['entries'] if root_of(e['path'])}
+    collected=inventory['state']=='collected'
+    scope=set(inventory['scope']);missing=set(inventory['missing_roots'])
+    # /etc/swanctl and /etc/strongswan predate this check: an earlier collection is complete unless the root is missing.
+    def in_scope(root):return root in SWANCTL_DIRS_ROOTS or root in scope
+    def complete(root):return collected and in_scope(root) and root not in missing
+    def gone(root):return collected and in_scope(root) and root in missing
     files={};gaps=[]
     links=[p for p,e in entries.items() if e['kind']=='symlink']
     def behind_link(path):return any(path==link or path.startswith(link+'/') for link in links)
@@ -1170,32 +1184,54 @@ def strongswan_view(inventory,config_path):
         if state=='parsed' and not entry['strongswan']['truncated']:files[path]=swanctl_text(entry['strongswan'])
         elif state=='parsed':gaps.append({'code':'statements_truncated','path':path,'blocking':True})
     def absent(path):
+        root=root_of(path)
+        if root is None:return False
+        # A missing root does not exist, nor does anything under it.
+        if gone(root):return True
         # A complete collection records every existing path under the root, so an unrecorded one does not exist.
-        return complete and path.startswith(root+'/') and path not in entries and not behind_link(path) and not any(p.startswith(path+'/') for p in entries)
+        return complete(root) and path not in entries and not behind_link(path) and not any(p.startswith(path+'/') for p in entries)
     class Observed(dict):
         def __contains__(self,path):return dict.__contains__(self,path) or absent(path)
         def __getitem__(self,path):
             if dict.__contains__(self,path):return dict.__getitem__(self,path)
             if absent(path):return None
             raise KeyError(path)
+        # The contract tests strongswan.conf presence with get(): an absent path reads as None, an unobserved one as the default.
+        def get(self,path,default=None):return self[path] if path in self else default
     directories={}
     for entry in entries.values():
         for item in entry.get('strongswan',{}).get('statements',()):
             if item['op']!='include' or not item['pattern']:continue
             pattern=item['pattern'] if item['pattern'].startswith('/') else posixpath.join(posixpath.dirname(entry['path']),item['pattern'])
             directory=posixpath.dirname(posixpath.normpath(pattern))
-            if not complete or behind_link(directory) or not (directory+'/').startswith(root+'/'):continue
+            root=root_of(directory)
+            if root is None or behind_link(directory):continue
+            if gone(root):directories[directory]=None;continue
             # Agents record files, not directories: a recorded path here is a file or symlink, never listed.
-            if directory in entries:continue
+            if not complete(root) or directory in entries:continue
             directories[directory]=sorted({p[len(directory)+1:].split('/')[0] for p in entries if p.startswith(directory+'/')})
-    result=strongswan_updown.evaluate(files=Observed(files),directories=directories,config_path=config_path,charon_uid=0)
+    conf_entry=entries.get(conf_path)
+    # An agent from before increment 5 does not report strongswan.conf: Debian-family scope lacks it, and the
+    # RPM-family file is hashed without statements. The plugin question then stays not assessed.
+    conf_reported=all(in_scope(r) for r in conf_roots) and not (conf_entry and strongswan_state(conf_entry)=='not_reported')
+    result=strongswan_updown.evaluate(files=Observed(files),directories=directories,config_path=config_path,charon_uid=0,
+                                      strongswan_conf_path=conf_path if conf_reported else None)
     gaps+=[{'code':'charon_uid_assumed','blocking':False,'detail':'charon is assumed to run as root, as the packaged strongswan service does; its account is not observed.'}]
-    keep=('code','blocking','file','directory','line','pattern','limit','uid')
+    if not conf_reported:
+        gaps.append({'code':'strongswan_conf_not_reported','blocking':False,'file':conf_path,
+                     'detail':'This agent version does not report strongswan.conf, so whether charon loads the updown plugin is not assessed. Update the agent and collect a new integrity inspection.'})
+    keep=('code','blocking','file','directory','line','pattern','limit','uid','setting')
     gaps+=[{k:(str(g[k])[:300] if isinstance(g[k],str) else g[k]) for k in keep if k in g} for g in result['gaps']]
     notes=[{k:(str(n[k])[:300] if isinstance(n[k],str) else n[k]) for k in ('code','file','connection','child','line','reason') if k in n} for n in result['notes']]
-    return {'commands':[{k:r[k] for k in ('connection','child','command','argv','program','shell_metacharacters','uid','file','line','connection_discarded','runs')}
+    plugin=result['updown_plugin']
+    plugin={k:plugin[k] for k in ('state','reason','mode','config_path') if k in plugin}|{
+        k:{f:result['updown_plugin'][k][f] for f in ('setting','value','file','line') if f in result['updown_plugin'][k]}
+        for k in ('load_modular','plugin_load','load_list') if k in result['updown_plugin']}|(
+        {'files':result['updown_plugin']['files'][:100]} if 'files' in result['updown_plugin'] else {})
+    return {'commands':[{k:r[k] for k in ('connection','child','command','argv','program','shell_metacharacters','uid','file','line','connection_discarded','runs','plugin_loaded')}
                         for r in result['commands'][:200]],
             'root_commands':[i for i in result['root_commands'] if i<200],'files':result['files'][:100],'config_path':config_path,
+            'updown_plugin':plugin,
             'config_complete':result['complete'],'complete':False,'gaps':gaps[:100],'notes':notes[:100],
             'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
 
@@ -1524,7 +1560,7 @@ def catalog_rows(inventory):
             states=[pam_namespace_state(e) for e in found]
             parsed=states.count('parsed')
             label+=f' · {parsed} parsed file{"" if parsed==1 else "s"}'+(' · not reported by this agent version' if 'not_reported' in states else '')
-        if key in ('strongswan','strongswan_rpm'):
+        if key in ('strongswan','strongswan_rpm','strongswan_conf','strongswan_conf_d'):
             found=[e for e in inventory['entries'] if mechanism(e['path'])[0]==key and e['kind']=='regular']
             states=[strongswan_state(e) for e in found]
             parsed=states.count('parsed')

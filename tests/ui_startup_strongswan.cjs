@@ -24,6 +24,8 @@ module.exports=async(page,capture)=>{
   assert.match(text,/\/etc\/swanctl\/conf\.d\/site\.conf:3/);
   await page.getByText('Evaluated from 2 files starting at /etc/swanctl/swanctl.conf.',{exact:false}).waitFor();
   await page.getByText('This list is incomplete (1 blocking gap) and is not a safety verdict.',{exact:false}).waitFor();
+  await page.getByText('updown plugin: Not assessed: this agent version does not report strongswan.conf.',{exact:false}).waitFor();
+  assert.match(text,/Yes, as root, if the updown plugin loads/);
   await page.locator('.startup-strongswan-gaps summary').click();
   const gaps=await page.locator('.startup-strongswan-gaps').innerText();
   assert.match(gaps,/charon account assumed/);assert.match(gaps,/Blocking: Included file not observed \/etc\/swanctl\/conf\.d\/old\.conf/);
@@ -32,6 +34,22 @@ module.exports=async(page,capture)=>{
   await page.getByText('strongSwan statements: the file was over 1 MiB, was not UTF-8 or contained NUL bytes',{exact:false}).waitFor();
   assert.equal(await page.locator('#content img[src=x]').count(),0);assert.equal(await page.evaluate(()=>window.__swInjected),undefined);
   for(const width of [320,768,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await capture('startup-strongswan-'+width);}
+  await page.setViewportSize({width:1440,height:1000});
+  // #1624 increment 5: a strongswan.conf that disables the updown plugin means no command runs.
+  const off={...view,commands:commands.map(c=>({...c,runs:false,plugin_loaded:false})),root_commands:[],contract_version:3,gaps:[view.gaps[0]],
+   updown_plugin:{state:'not_loaded',reason:'plugin_load_false',mode:'modular',config_path:'/etc/strongswan.conf',load_modular:{setting:'charon.load_modular',value:'yes',file:'/etc/strongswan.conf',line:3},
+    plugin_load:{setting:'charon.plugins.updown.load',value:'<b>no</b>',file:'/etc/strongswan.d/charon/updown.conf',line:2},load_list:{},files:['/etc/strongswan.conf','/etc/strongswan.d/charon/updown.conf']}};
+  body.items=[row('/etc/strongswan.d/charon/updown.conf',{mechanism:'strongswan_conf_d',strongswan_state:'parsed',strongswan_statements:3}),row('/etc/swanctl/swanctl.conf',{strongswan_state:'parsed',strongswan_statements:4,strongswan:off})];
+  await page.reload();await page.locator('#startup-file-items').waitFor();
+  await page.getByRole('heading',{name:'strongSwan updown commands (3 configured · 0 run as root)',exact:true}).waitFor();
+  const plugin=await page.locator('.startup-strongswan-plugin').innerText();
+  assert.match(plugin,/updown plugin: Not loaded: plugins\.updown\.load is false, so no updown command runs\./);
+  assert.match(plugin,/charon\.plugins\.updown\.load = <b>no<\/b> \(\/etc\/strongswan\.d\/charon\/updown\.conf:2\)/);
+  assert.match(plugin,/Evaluated from \/etc\/strongswan\.conf and 2 files\./);
+  assert.match(await page.locator('.startup-strongswan-commands').innerText(),/No: the updown plugin is not loaded/);
+  await page.getByText('Only section names, include patterns, setting names and load and load_modular values are kept',{exact:false}).waitFor();
+  assert.equal(await page.locator('.startup-strongswan-plugin b').count(),0);
+  for(const width of [320,768,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await capture('startup-strongswan-plugin-'+width);}
   await page.setViewportSize({width:1440,height:1000});
   await page.getByRole('link',{name:'Coverage',exact:true}).click();await page.getByText('strongSwan swanctl configuration · 2 parsed files · not reported by this agent version',{exact:true}).waitFor();
  }finally{await page.unroute('**/api/hosts/*/security/startup-inventory?*',handler);await page.setViewportSize({width:1440,height:1000});await page.goto(new URL('/#activity',page.url()).href);}
