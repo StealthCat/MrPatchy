@@ -1,5 +1,5 @@
 """Read-only review of bounded stored startup metadata and parsed cron jobs, never job/default attestation."""
-from . import autofs_program_maps, pam_namespace_init, clamav_event_commands, collectd_exec, cron_loading, dhcpd_execute, dovecot_services, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, runit_services, samba_commands, strongswan_updown
+from . import autofs_program_maps, pam_namespace_init, clamav_event_commands, collectd_exec, cron_loading, dhcpd_execute, dovecot_services, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, runit_services, samba_commands, squid_helpers, strongswan_updown
 from .db import Host
 from .incidents import digest
 import fnmatch
@@ -79,7 +79,7 @@ GAPS=[
     'collectd: the Debian-family /etc/collectd directory (collectd.conf, collectd.conf.d, collection.conf, filters.conf and thresholds.conf), the RPM-family /etc/collectd.conf and the /etc/collectd.d directory are hashed as startup files, as metadata and SHA-256 only (network plugin passwords and other values are never stored), by agents that report them, and agents that report parsed items let this view evaluate, for /etc/collectd/collectd.conf and /etc/collectd.conf, which Exec programs the exec plugin starts and which NotificationExec programs it runs on every notification, with which argv and as which user[:group], with the collectd 5.12.0 rules. Only top-level Include (with Filter), LoadPlugin, AutoLoadPlugin and PluginDir items and <Plugin exec> blocks keep their values; every other value, including network plugin passwords, is dropped. Exec arguments use the same best-effort credential redaction as cron commands. /etc/passwd and /etc/group are not captured, so accounts are shown by name and whether collectd refuses a root or unknown user is not assessed. Files named by Include outside these paths, symlinked or non-UTF-8 files, configuration passed with -C, the python and perl plugin modules, whether collectd runs and the programs themselves are not observed or evaluated.',
     'Samba: the /etc/samba directory (smb.conf, files it includes there, and any other files it holds, such as smbpasswd or lmhosts, as metadata and SHA-256 only) and the RPM-family /etc/sysconfig/samba options file (which supplies SMBDOPTIONS and NMBDOPTIONS) are hashed as startup files, and agents that report them reduce every regular file under /etc/samba from the hashed bytes to logical lines with the Samba 4.19 tini.c rules. This view evaluates /etc/samba/smb.conf and its includes and shows which root preexec/postexec commands smbd runs as root, which preexec/postexec commands it runs as the connecting user or force user account, for which share (including the implicit IPC$ share), whether a failing command refuses the connection, and which global user, group, share and printer management scripts, panic action and other configured programs it runs, with each source line. Only section names and the parameters the evaluation reads keep their text; every other line, including passwords and smbpasswd entries, is dropped, and commands use the same best-effort redaction as cron commands. A file Samba would reject is shown with its line, because smbd then does not load it. Files included from outside /etc/samba, symlinked files, % substituted includes, the registry configuration backend, /etc/passwd (so a force user other than root is not resolved), the private and state directories under /var/lib/samba, options set in the service unit or passed on the command line (-s), printing, dfree and magic script commands, whether smbd runs and the commands themselves are not observed or evaluated. A custom /etc/sysconfig path saved earlier keeps its own scope and leaves the options file to built-in scope.',
     'CUPS: the /etc/cups directory (printers.conf, classes.conf, cups-files.conf, cupsd.conf, ppd, ssl and any other files it holds, as metadata and SHA-256 only; device URI credentials, certificates and keys are never stored) is hashed as startup files by agents that report it, but which <ServerBin>/backend/<scheme> program cupsd runs for each printers.conf DeviceURI on every print job, and whether it runs as root (a backend with no world-execute bit) or as the configured User (normally lp), are not yet evaluated in this view. cupsd rewrites printers.conf and subscriptions.conf when queue state changes, so a changed hash there does not by itself mean an administrator edited a device URI. The backend, filter and notifier programs under /usr/lib/cups, configuration passed with cupsd -c or -s, whether cupsd runs and the programs themselves are not observed or evaluated.',
-    'Squid: the /etc/squid directory (squid.conf, conf.d and any other files it holds, such as cachemgr.conf, mime.conf or errorpage.css, as metadata and SHA-256 only; helper credentials, cachemgr passwords and other values are never stored) is hashed as startup files by agents that report it, but which url_rewrite_program, store_id_program, auth_param program and external_acl_type helpers squid starts for proxied requests, with which argv, and whether they run as cache_effective_user or the compiled-in default account, are not yet evaluated in this view. Files included from outside /etc/squid, the RPM-family /etc/sysconfig/squid options file, configuration passed with squid -f or set in the service unit, the compiled-default helpers (unlinkd, pinger, logfile daemon) and SSL helper programs, whether squid runs and the helper programs themselves are not observed or evaluated.',
+    'Squid: the /etc/squid directory (squid.conf, conf.d and any other files it holds, such as cachemgr.conf, mime.conf or errorpage.css) is hashed as startup files. Agents that report it split /etc/squid/squid.conf, from the hashed bytes, into the logical lines Squid 6.10 reads (first-CR cut, # comments, backslash continuation and the 8 KiB line limit), and this view shows the url_rewrite_program, store_id_program, auth_param program and external_acl_type helpers squid starts for proxied requests, with their executable, argv and whether they run as cache_effective_user or the compiled-in default account. Only helper, include, if/else/endif, cache_effective_user/group and configuration_includes_quoted_values lines keep their text, and other helper directives keep only their name; every other value, including cachemgr passwords, stays on the host. Helper lines use the same best-effort redaction as cron commands and kept text is bounded to 512 characters; either makes the view incomplete. Included files are not yet collected, so each active include is a blocking gap. Other files in /etc/squid are metadata and SHA-256 only. Per-process macros, the RPM-family /etc/sysconfig/squid options file, configuration passed with squid -f or set in the service unit, the compiled-default helpers (unlinkd, pinger, logfile daemon) and SSL helper programs, whether squid runs and the helper programs themselves are not observed or evaluated.',
     'DKMS: the /etc/dkms directory (framework.conf, the framework.conf.d drop-ins, per-module overrides such as <module>.conf or <module>-<version>.conf, and any other files it holds, such as signing helpers or packaging templates, as metadata and SHA-256 only) is hashed as startup files by agents that report it. dkms sources framework.conf, every framework.conf.d/*.conf file and each matching per-module override with bash as root on every add, build, install, status and remove, including when a kernel package or module package triggers it, so any line in them runs as root; but which files a given module sources, which POST_ADD, PRE_BUILD, POST_BUILD, PRE_INSTALL, POST_INSTALL and POST_REMOVE hook programs and MAKE or CLEAN commands it runs, and from which directory, are not yet evaluated in this view. Each module\'s own dkms.conf under /usr/src or /var/lib/dkms, the hook scripts and their executable bits, the dkms tree itself, the kernel postinst.d hooks that start dkms, whether dkms is installed and the programs themselves are not observed or evaluated.',
     'pam_namespace: /etc/security/namespace.conf, the /etc/security/namespace.d drop-in directory and the default init script /etc/security/namespace.init are hashed as startup files, as metadata and SHA-256 only, by agents that report them. The mode shows whether namespace.init is executable. Agents that report them also reduce namespace.conf and each non-hidden namespace.d/*.conf drop-in, from the hashed bytes, to the lines pam_namespace reads (comments and blank lines dropped; a line over 8192 characters is withheld and more than 1024 lines truncate, either making the view incomplete). This view evaluates which polyinstantiated directories they configure, which init script (namespace.init or a per-directory iscript=) runs as root on every session open with which argv, whether the script state from the recorded mode makes the session fail, and whether a configuration error fails every session. The Linux-PAM version that decides the argv form is not verified. Which PAM services load pam_namespace.so and with which arguments, iscript= programs outside /etc/security/namespace.d, the rest of /etc/security, the polyinstantiated instance directories, whether any session uses pam_namespace and the scripts\' behaviour are not observed or evaluated. A custom /etc/security path saved earlier keeps its own scope and leaves these three paths to built-in scope.',
     'Symlink targets are recorded, not followed. Custom scope does not imply individual jobs or referenced scripts were inspected.',
@@ -392,6 +392,55 @@ def rsnapshot_view(entry):
 
 def rsnapshot_text_search(entry):
     return ' '.join(v for i in entry.get('rsnapshot',{}).get('statements',()) for v in (i['values'] or ()))
+
+
+def squid_state(entry):
+    """Whether /etc/squid/squid.conf lines were parsed, could not be decoded, are not reported (older agent) or sit behind a symlink."""
+    if entry['path']!=persistence.SQUID_CONF:return None
+    if 'squid' in entry:return 'parsed' if entry['squid']['parsed'] else 'undecodable'
+    return 'not_reported' if entry['kind']=='regular' else 'not_followed'
+
+
+# A dropped line that used a per-process macro is rebuilt as this macro alone: app/squid_helpers then reports the
+# same runtime_macro gap at the same line and ignores the line otherwise, as it would the original.
+SQUID_MACRO_PLACEHOLDER='${process_name}'
+
+
+def squid_text(report):
+    """Rebuild configuration text app/squid_helpers reads identically: each kept logical line at its own line number."""
+    statements=report['statements']
+    lines=['']*(statements[-1]['end'] if statements else 0)
+    for item in statements:lines[item['line']-1]=SQUID_MACRO_PLACEHOLDER if item['text'] is None else item['text']
+    return ''.join(line+'\n' for line in lines)
+
+
+def _squid_bounded(value,depth=0):
+    if isinstance(value,str):return value[:300]
+    if isinstance(value,list):return [_squid_bounded(v,depth+1) for v in value[:64]]
+    if isinstance(value,dict) and depth<4:return {k:_squid_bounded(v,depth+1) for k,v in value.items()}
+    return value
+
+
+def squid_view(entry):
+    """Evaluate app/squid_helpers over the agent-reported squid.conf lines. Include files are not collected, so every
+    active include stays a blocking gap. Never a safety verdict and never authorizes a response."""
+    report=entry['squid']
+    result=squid_helpers.evaluate({'config':{'path':persistence.SQUID_CONF,'text':squid_text(report)},'includes':{}})
+    gaps=[{**g,'blocking':g['code'] in squid_helpers.BLOCKING} for g in result['gaps']]
+    gaps+=[{'code':'line_too_long','file':persistence.SQUID_CONF,'line':line,'blocking':True,
+            'detail':'fgets would split this line into several configuration lines.'} for line in report['long_lines']]
+    if report['truncated']:gaps.append({'code':'statement_limit_reached','file':persistence.SQUID_CONF,'blocking':True,
+                                        'detail':'The agent stopped at its statement or long-line limit; later lines are not evaluated.'})
+    gaps+=[{'code':'agent_value_inexact','file':persistence.SQUID_CONF,'line':line,'blocking':True,
+            'detail':'The agent redacted or shortened this line, so its helper or setting may differ.'} for line in report['inexact'][:64]]
+    return {'helpers':_squid_bounded(result['helpers'][:64]),'helper_count':len(result['helpers']),'run_as':_squid_bounded(result['run_as']),
+            'complete':result['complete'] and not any(g['blocking'] for g in gaps),'gaps':_squid_bounded(gaps[:100]),
+            'unobserved':result['unobserved'],'origin':'not_assessed','authorizes_response':False,
+            'contract_version':result['contract_version'],'reference':result['reference']}
+
+
+def squid_text_search(entry):
+    return ' '.join(i['text'] for i in entry.get('squid',{}).get('statements',()) if i['text'])
 
 
 def _dovecot_quote(value):
@@ -1238,6 +1287,11 @@ def catalog_rows(inventory):
             commands=sum(len(rsnapshot_view(e)['commands']) for e in found if rsnapshot_state(e)=='parsed')
             label+=f' · {commands} parsed command{"" if commands==1 else "s"}' if any(rsnapshot_state(e)=='parsed' for e in found) else ''
             label+=(' · not UTF-8 or contains NUL bytes' if any(rsnapshot_state(e)=='undecodable' for e in found) else '')+(' · not reported by this agent version' if any(rsnapshot_state(e)=='not_reported' for e in found) else '')
+        if key=='squid':
+            found=[e for e in inventory['entries'] if e['path']==persistence.SQUID_CONF]
+            helpers=sum(squid_view(e)['helper_count'] for e in found if squid_state(e)=='parsed')
+            label+=f' · {helpers} parsed helper program{"" if helpers==1 else "s"}' if any(squid_state(e)=='parsed' for e in found) else ''
+            label+=(' · not UTF-8 or contains NUL bytes' if any(squid_state(e)=='undecodable' for e in found) else '')+(' · not reported by this agent version' if any(squid_state(e)=='not_reported' for e in found) else '')
         if key=='dovecot':
             found=[e for e in inventory['entries'] if mechanism(e['path'])[0]==key and e['kind']=='regular']
             states=[dovecot_state(e) for e in found]
@@ -1334,6 +1388,9 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         state=rsnapshot_state(entry)
         if state:row['rsnapshot_state']=state
         if state=='parsed':row['rsnapshot']=rsnapshot_view(entry)
+        state=squid_state(entry)
+        if state:row['squid_state']=state
+        if state=='parsed':row['squid']=squid_view(entry)
         state=strongswan_state(entry)
         if state:row['strongswan_state']=state
         if state=='parsed':row['strongswan_statements']=len(entry['strongswan']['statements'])
@@ -1363,7 +1420,7 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         jobs=' '.join(str(j['account'] or '')+' '+j['command'] for j in entry.get('cron',{}).get('jobs',()))
         # Built-in paths added after the baseline was collected were never compared, so they are not "unchanged".
         if changes is not None and within(entry['path'],newly) and not within(entry['path'],earlier):row['change']='not_in_baseline'
-        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+samba_text_search(entry)+' '+collectd_text_search(entry)+' '+pam_namespace_text_search(entry)).casefold():rows.append(row)
+        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+samba_text_search(entry)+' '+collectd_text_search(entry)+' '+pam_namespace_text_search(entry)+' '+squid_text_search(entry)).casefold():rows.append(row)
     rows.sort(key=lambda r:r['path'])
     rows=with_at_jobs(rows,inventory,q,changes)
     # One runit evaluation (#1628), on the first matching runit row: /etc/service itself when it was recorded.

@@ -962,9 +962,82 @@ def validate_collectd(report,path):
     return len(items)
 
 
+# Squid (#1519): the agent splits /etc/squid/squid.conf into the logical lines Squid 6.10 reads (target/agent.py
+# parse_squid_conf) and keeps text only for the lines app/squid_helpers acts on. A statement without text is a
+# dropped line that used a per-process macro.
+SQUID_CONF='/etc/squid/squid.conf'
+SQUID_KEYS={'parsed','error','statements','long_lines','inexact','truncated'}
+SQUID_ERRORS=('nul_byte','invalid_utf8')
+SQUID_STATEMENTS=1024
+SQUID_LONG_LINES=64
+SQUID_LINES=1024*1024+1
+SQUID_C_SPACE=' \t\n\v\f\r'
+SQUID_W_SPACE=' \t\n\r'
+SQUID_HELPERS=frozenset(('url_rewrite_program','redirect_program','store_id_program','storeurl_rewrite_program',
+                         'auth_param','external_acl_type'))
+SQUID_SETTINGS=frozenset(('cache_effective_user','cache_effective_group','configuration_includes_quoted_values'))
+SQUID_MACROS=('${service_name}','${process_name}','${process_number}')
+SQUID_UNMODELLED=frozenset(('sslcrtd_program','sslcrtvalidator_program','logfile_daemon','unlinkd_program',
+                            'diskd_program','pinger_program','sslpassword_program','cache_dns_program'))
+
+
+def squid_statement_kind(text):
+    """The app/squid_helpers statement a logical line is, in the contract's order (same rule as the agent), or None."""
+    rest=text.lstrip(SQUID_C_SPACE)
+    for word in ('if','endif','else'):
+        if rest.startswith(word) and (rest==word or rest[len(word)] in SQUID_C_SPACE):return 'control'
+    if len(text)>=9 and text.startswith('include') and text[7] in SQUID_C_SPACE:return 'include'
+    name=text[:next((i for i,ch in enumerate(text) if ch in SQUID_W_SPACE),len(text))]
+    if name in SQUID_HELPERS:return 'helper'
+    if name in SQUID_SETTINGS:return 'setting'
+    if name in SQUID_UNMODELLED:return 'unmodelled'
+    return None
+
+
+def _squid_lines(values,limit):
+    if not isinstance(values,list) or len(values)>limit or any(type(v) is not int or not 0<v<=SQUID_LINES for v in values) \
+            or values!=sorted(set(values)):raise ValueError('Invalid Squid line numbers')
+
+
+def validate_squid(report,path):
+    """Strictly validate the logical squid.conf lines reported by newer agents (#1519)."""
+    if path!=SQUID_CONF:raise ValueError('Squid statements outside /etc/squid/squid.conf')
+    if not isinstance(report,dict) or set(report)!=SQUID_KEYS or type(report['parsed']) is not bool or type(report['truncated']) is not bool:
+        raise ValueError('Invalid Squid statements')
+    statements=report['statements']
+    if not isinstance(statements,list) or len(statements)>SQUID_STATEMENTS:raise ValueError('Invalid Squid statements')
+    _squid_lines(report['long_lines'],SQUID_LONG_LINES);_squid_lines(report['inexact'],SQUID_STATEMENTS)
+    if not report['parsed']:
+        if report['error'] not in SQUID_ERRORS or statements or report['long_lines'] or report['inexact'] or report['truncated']:
+            raise ValueError('Invalid Squid error')
+        return 0
+    if report['error'] is not None:raise ValueError('Invalid Squid error')
+    previous=0;starts=set();inexact=set(report['inexact'])
+    for item in statements:
+        if not isinstance(item,dict) or set(item)!={'line','end','text'}:raise ValueError('Invalid Squid statement')
+        line,end,text=item['line'],item['end'],item['text']
+        if type(line) is not int or type(end) is not int or not previous<line<=end<=SQUID_LINES:raise ValueError('Invalid Squid statement lines')
+        if text is not None:
+            # The rebuilt line must read back as this one logical line: no comment, no leading or trailing white
+            # space and no trailing backslash that would continue it.
+            if not isinstance(text,str) or not 0<len(text)<=CRON_COMMAND_LIMIT or any(c in text for c in '\n\r\x00') \
+                    or text[0] in SQUID_C_SPACE+'#' or text[-1] in SQUID_C_SPACE+'\\':raise ValueError('Invalid Squid statement text')
+            kind=squid_statement_kind(text)
+            if kind is None and line not in inexact:raise ValueError('Squid text not retained by agents')
+            if kind=='unmodelled':
+                # Only the name, then the per-process macros the line used, in contract order and single-spaced.
+                name,*macros=text.split(' ')
+                if any(c in name for c in SQUID_W_SPACE) or macros!=[m for m in SQUID_MACROS if m in macros]:
+                    raise ValueError('Squid value not retained by agents')
+        elif line in inexact:raise ValueError('Invalid Squid inexact lines')
+        starts.add(line);previous=end
+    if not inexact<=starts:raise ValueError('Invalid Squid inexact lines')
+    return len(statements)
+
+
 def metadata(row):
-    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/rsnapshot/Samba/collectd/pam_namespace detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','lighttpd','lvm','postgresql','dhcpd','rsnapshot','samba','collectd','pam_namespace')} if row is not None else None
+    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/rsnapshot/Samba/collectd/pam_namespace/Squid detail, for comparisons and incident evidence."""
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','lighttpd','lvm','postgresql','dhcpd','rsnapshot','samba','collectd','pam_namespace','squid')} if row is not None else None
 
 
 # 50 built-in paths plus 16 custom paths exceeded 64 when pam_namespace joined built-in scope (#1564).
@@ -1051,6 +1124,9 @@ def validate(inventory):
         if 'pam_namespace' in row:
             if row['kind']!='regular':raise ValueError('pam_namespace lines require a regular file')
             validate_pam_namespace(row['pam_namespace'],path)
+        if 'squid' in row:
+            if row['kind']!='regular':raise ValueError('Squid statements require a regular file')
+            validate_squid(row['squid'],path)
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
     if inventory['state']=='collected' and (gaps or inventory['skipped']):raise ValueError('Persistence coverage contradicts collected state')
 
