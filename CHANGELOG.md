@@ -1,3 +1,9 @@
+## 1.150.2 — 2026-11-25
+
+1. [PR #1775](https://github.com/StealthCat/MrPatchy/pull/1775): The update-scoring worker reads its configuration and its saved encrypted provider credential in one keyed statement during locked admission, instead of two. The later provider-policy configuration read stays separate. Existing defaults and legacy mode normalization still apply, and a missing configuration or credential still leaves work queued without creating an AI run. Compatibility: no schema, configuration or API change. Fixes #1773.
+
+Integrated through [PR #1778](https://github.com/StealthCat/MrPatchy/pull/1778). This source update does not publish a Docker image.
+
 ## 1.150.1 — 2026-11-25
 
 1. [PR #1772](https://github.com/StealthCat/MrPatchy/pull/1772): Startup Files shows which programs Samba runs for `dfree command` and `magic script`: the share, the account (`dfree command` keeps the root group), the trigger, and whether the program is client-written. The rules come from native smbd runs, including the exclusion of the IPC share. Known limitation: `magic script` is still reported on read-only and printable shares, where smbd may not run it. Compatibility: no schema, agent, route, authentication, scheduling or response-authorization change, and existing agent reports are evaluated without an update. Increment 5 of #1580, which stays open.
