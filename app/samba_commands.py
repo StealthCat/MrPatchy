@@ -274,6 +274,11 @@ def _reject_reason(code: str, path: str | None, line: int | None, parameter: str
     return text if path is None else f'{path}:{line}: {text}'
 
 
+def force_user_parameter(name: str) -> bool:
+    """Whether a trimmed parameter name is ``force user`` (agents report the uid of its value, #1580)."""
+    return _CANONICAL.get(_key(name)) == 'force user'
+
+
 def tracked(name: str) -> bool:
     """Whether a trimmed parameter name is one this contract reads (agents drop every other line)."""
     return _key(name) in TRACKED_NAMES

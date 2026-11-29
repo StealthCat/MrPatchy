@@ -2995,8 +2995,14 @@ SAMBA_COMMANDS = frozenset((
 SAMBA_KEPT = frozenset(SAMBA_COMMANDS|{'root preexec close','preexec close','available','include','copy','config file',
                                        'config backend','enable asu support','force user','admin users',
                                        'printing','printable','print ok'})
-# Format 2 (#1580 increment 6) also keeps the printing, printable and print ok lines.
-SAMBA_FORMAT = 2
+# Format 2 (#1580 increment 6) also keeps the printing, printable and print ok lines. Format 3 (increment 7)
+# adds 'accounts': the uid of each force user name in the file, looked up read-only through NSS the way smbd's
+# Get_Pwnam does (lowercase, then as given, then uppercase; username level 0). Names that do not resolve, names
+# with a % macro, ':' or non-ASCII text, and names past the limit are left out, so the controller keeps them
+# unresolved.
+SAMBA_FORMAT = 3
+SAMBA_ACCOUNTS = 32
+SAMBA_ACCOUNT_NAME = 256
 
 
 def _samba_key(name):
@@ -3042,9 +3048,29 @@ def _samba_trim(value):
     return value
 
 
+def samba_account_name(name):
+    """Whether a force user value is looked up: printable ASCII without a % macro or ':', within the limit."""
+    return 0<len(name)<=SAMBA_ACCOUNT_NAME and name.isascii() and name.isprintable() and '%' not in name and ':' not in name
+
+
+def samba_accounts(lines):
+    """uid of each force user name in the kept lines, resolved like smbd Get_Pwnam_internals. Nothing is run."""
+    import pwd
+    names=[]
+    for item in lines:
+        if item['op']=='set' and _samba_key(item['name'])=='forceuser' and samba_account_name(item['value']) and item['value'] not in names:
+            names.append(item['value'])
+    found={}
+    for name in names[:SAMBA_ACCOUNTS]:
+        for candidate in dict.fromkeys((name.lower(),name,name.upper())):
+            try:found[name]=pwd.getpwnam(candidate).pw_uid;break
+            except (KeyError,UnicodeError,ValueError,OverflowError):continue
+    return found
+
+
 def parse_smb_conf(data):
     """Reduce one /etc/samba file to the logical lines app/samba_commands evaluates. Nothing is executed."""
-    result={'parsed':False,'error':None,'lines':[],'dropped':0,'truncated':False,'format':SAMBA_FORMAT}
+    result={'parsed':False,'error':None,'lines':[],'dropped':0,'truncated':False,'format':SAMBA_FORMAT,'accounts':{}}
     if b'\x00' in data:result['error']='nul_byte';return result
     try:text=data.decode('utf-8')
     except UnicodeDecodeError:result['error']='invalid_utf8';return result
@@ -3070,6 +3096,7 @@ def parse_smb_conf(data):
         if len(name)>SAMBA_NAME_LIMIT or len(value)>SAMBA_VALUE_LIMIT:result['truncated']=True;break
         if not add({'line':lineno,'op':'set','name':name,'value':value,'redacted':redacted}):break
     result['parsed']=True
+    result['accounts']=samba_accounts(lines)
     return result
 
 

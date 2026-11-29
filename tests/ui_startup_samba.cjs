@@ -7,6 +7,8 @@ VIEWS.ok.commands.push({"parameter":"dfree command","share":"data","template":nu
  {"parameter":"magic script","share":"data","template":null,"command":"run<i>me</i>.sh","account":"connecting_user","trigger":"client_file_close","file":"/etc/samba/smb.conf","line":8,"implicit_share":false,"copied_from":null,"forced_user":null,"root_for_admin_users":null,"share_available":true,"refuses_connection_on_failure":false,"primary_group":null,"client_supplied_program":true},
  {"parameter":"print command","share":"<b>printers</b>","template":"printers","command":"lpr -r -P'%p' %s","account":"not_assessed","trigger":"print_job_submit","file":"/etc/samba/smb.conf","line":9,"implicit_share":false,"copied_from":null,"forced_user":null,"root_for_admin_users":null,"share_available":true,"refuses_connection_on_failure":false,"primary_group":null,"client_supplied_program":false,"printing":"<i>bsd</i>","value_source":"printing_default"},
  {"parameter":"lpq command","share":"p2","template":null,"command":"%p","account":"not_assessed","trigger":"print_queue_status","file":null,"line":null,"implicit_share":false,"copied_from":null,"forced_user":null,"root_for_admin_users":null,"share_available":true,"refuses_connection_on_failure":false,"primary_group":null,"client_supplied_program":false,"printing":"bsd","value_source":"built_in_default"});
+// #1580 increment 7: a force user a format 3 agent resolved to a non-root uid.
+VIEWS.ok.commands.push({"parameter":"preexec","share":"home","template":null,"command":"/bin/log %u","account":"forced_user","trigger":"share_connect","file":"/etc/samba/smb.conf","line":10,"implicit_share":false,"copied_from":null,"forced_user":"<i>bob</i>","root_for_admin_users":null,"share_available":true,"refuses_connection_on_failure":false,"primary_group":null,"client_supplied_program":false,"printing":null,"value_source":null});
 module.exports=async(page,capture)=>{
  const host=await page.evaluate(async()=>(await(await fetch('/api/hosts')).json())[0].id);
  const row=(path,extra)=>({path,mechanism:'samba',mechanism_label:'Samba configuration',kind:'regular',uid:0,gid:0,mode:420,sha256:'e'.repeat(64),change:'not_compared',jobs_state:'not_crontab',...extra});
@@ -17,7 +19,7 @@ module.exports=async(page,capture)=>{
  await page.route('**/api/hosts/*/security/startup-inventory?*',handler);
  try{
   await page.goto(new URL('/#servers/'+host+'/startup/files',page.url()).href);await page.locator('#startup-file-items').waitFor();
-  await page.getByRole('heading',{name:'Samba commands (10 configured · 4 run as root)',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'Samba commands (11 configured · 4 run as root)',exact:true}).waitFor();
   const table=await page.locator('.startup-samba-commands').first().innerText();
   assert.match(table,/root preexec\s+data\s+<img src=x onerror=window\.__sambaInjected=true>\s+root\s+Share connect\s+\/etc\/samba\/smb\.conf:2/);
   assert.match(table,/preexec\s+data\s+\/bin\/log --password=\[REDACTED\] %u\s+root\s+force user root\s+root for admin users @wheel\s+Share connect\s+Failure refuses the connection\s+\/etc\/samba\/shares\.conf:4/);
@@ -29,11 +31,13 @@ module.exports=async(page,capture)=>{
   assert.match(table,/magic script\s+data\s+run<i>me<\/i>\.sh\s+File name only: the program is whatever a client writes there\s+Connecting user\s+Client closes a file with this name\s+\/etc\/samba\/smb\.conf:8/);
   assert.match(table,/print command\s+<b>printers<\/b>\s+\(template\)\s+lpr -r -P'%p' %s\s+Not assessed\s+Print job submitted\s+\/etc\/samba\/smb\.conf:9\s+Default set by printing\s+printing = <i>bsd<\/i>/);
   assert.match(table,/lpq command\s+p2\s+%p\s+Not assessed\s+Print queue listed\s+Built-in default\s+printing = bsd/);
+  assert.match(table,/preexec\s+home\s+\/bin\/log %u\s+force user account\s+force user <i>bob<\/i>\s+Share connect\s+\/etc\/samba\/smb\.conf:10/);
   assert.equal(await page.locator('.startup-samba-commands b, .startup-samba-commands i').count(),0);
   await page.getByText('and some commands were redacted',{exact:false}).first().waitFor();
   await page.getByText('Configured but not evaluated: print command.',{exact:false}).first().waitFor();
   await page.locator('.startup-samba-gaps summary').first().click();
   await page.getByText('Included file not observed',{exact:false}).first().waitFor();
+  await page.getByText('force user accounts not looked up by this agent version',{exact:false}).first().waitFor();
   const notice=await page.locator('.startup-samba-rejected').innerText();
   assert.match(notice,/Samba rejects this configuration: \/etc\/samba\/smb\.conf:3: section header without \]\. smbd does not load it/);
   await page.getByText('Samba commands: not reported by this agent version.',{exact:false}).waitFor();

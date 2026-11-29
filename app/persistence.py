@@ -778,7 +778,12 @@ def validate_dhcpd(report,path):
 # app/samba_commands reads: section headers, tracked parameters and the line Samba rejects the file at.
 SAMBA_DIR='/etc/samba'
 SAMBA_KEYS={'parsed','error','lines','dropped','truncated'}
-SAMBA_FORMAT=2
+SAMBA_FORMAT=3
+# Format 2 (#1580 increment 6) keeps printing lines; format 3 (increment 7) adds the force user uids.
+SAMBA_PRINTING_FORMATS=(2,3)
+SAMBA_ACCOUNTS=32
+SAMBA_ACCOUNT_NAME=256
+SAMBA_UID_MAX=2**32-1
 SAMBA_LINE_KEYS={'section':{'line','op','name'},'set':{'line','op','name','value','redacted'},'reject':{'line','op','reason'}}
 SAMBA_REJECTS=('section_without_bracket','empty_parameter_name')
 SAMBA_ERRORS=('nul_byte','invalid_utf8')
@@ -795,10 +800,14 @@ def _samba_text(value,limit):
 def validate_samba(report,path):
     """Strictly validate one file's reduced Samba logical lines (#1580)."""
     if not path.startswith(SAMBA_DIR+'/'):raise ValueError('Samba lines outside /etc/samba')
-    if not isinstance(report,dict) or set(report)-{'format'}!=SAMBA_KEYS or type(report['parsed']) is not bool or type(report['truncated']) is not bool:
+    if not isinstance(report,dict) or set(report)-{'format','accounts'}!=SAMBA_KEYS or type(report['parsed']) is not bool or type(report['truncated']) is not bool:
         raise ValueError('Invalid Samba lines')
     # Format 2 agents (#1580 increment 6) also keep printing/printable lines; older reports have no format key.
-    if 'format' in report and (type(report['format']) is not int or report['format']!=SAMBA_FORMAT):raise ValueError('Invalid Samba format')
+    # Format 3 agents (increment 7) also report 'accounts', and only they do.
+    if 'format' in report and (type(report['format']) is not int or report['format'] not in SAMBA_PRINTING_FORMATS):raise ValueError('Invalid Samba format')
+    if ('accounts' in report)!=(report.get('format')==SAMBA_FORMAT):raise ValueError('Invalid Samba accounts')
+    accounts=report.get('accounts',{})
+    if not isinstance(accounts,dict) or len(accounts)>SAMBA_ACCOUNTS or (accounts and not report['parsed']):raise ValueError('Invalid Samba accounts')
     if type(report['dropped']) is not int or not 0<=report['dropped']<=SAMBA_LINE_NUMBER:raise ValueError('Invalid Samba lines')
     items=report['lines']
     if not isinstance(items,list) or len(items)>SAMBA_LINES:raise ValueError('Invalid Samba lines')
@@ -823,7 +832,17 @@ def validate_samba(report,path):
             if name[0] in ' \t\v\f\r' or name[-1] in ' \t\v\f\r':raise ValueError('Invalid Samba parameter')
             if not _samba_text(item['value'],SAMBA_VALUE) or type(item['redacted']) is not bool:raise ValueError('Invalid Samba value')
             if item['redacted'] and not samba_commands.command_parameter(name):raise ValueError('Invalid Samba value')
+    forced={i['value'] for i in items if i['op']=='set' and samba_commands.force_user_parameter(i['name'])}
+    for name,uid in accounts.items():
+        # Only a force user value from this file, in the form agents look up, with a uid_t value.
+        if (not isinstance(name,str) or name not in forced or not samba_account_name(name)
+                or type(uid) is not int or not 0<=uid<=SAMBA_UID_MAX):raise ValueError('Invalid Samba accounts')
     return len(items)
+
+
+def samba_account_name(name):
+    """A force user name agents look up (target/agent.py samba_account_name): printable ASCII, no % macro or ':'."""
+    return 0<len(name)<=SAMBA_ACCOUNT_NAME and name.isascii() and name.isprintable() and '%' not in name and ':' not in name
 
 
 # CUPS (#1532): the agent reduces /etc/cups/printers.conf and cups-files.conf to the directive rows
