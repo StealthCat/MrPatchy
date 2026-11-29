@@ -215,10 +215,11 @@ _MECHANISMS: tuple[dict[str, Any], ...] = (
      'locations': (_loc('/etc/dhcp/dhcpd.conf'), _loc('/etc/dhcp/dhcpd6.conf'),
                    _loc('/etc/default/isc-dhcp-server', ('debian',)), _loc('/etc/ltsp/dhcpd.conf', ('debian',)))},
     # Debian keeps postgresql.conf under /etc/postgresql/<version>/<cluster>; RPM keeps it in the data
-    # directory, which agents do not collect (only its configuration files belong in startup scope).
+    # directory, from which agents collect only postgresql.conf and postgresql.auto.conf (#1597 increment 5):
+    # /var/lib/pgsql/data for distribution packages and /var/lib/pgsql/<version>/data for PGDG packages.
     {'id': 'postgresql', 'label': 'PostgreSQL archive, recovery and passphrase commands and preload libraries',
      'trigger': 'event', 'scope': 'system', 'parse': 'metadata',
-     'locations': (_loc('/etc/postgresql', ('debian',)), _loc('/var/lib/pgsql/data', ('rpm',)))},
+     'locations': (_loc('/etc/postgresql', ('debian',)), _loc('/var/lib/pgsql', ('rpm',)))},
     {'id': 'syslog_ng', 'label': 'syslog-ng program(), hook-commands() and confgen commands', 'trigger': 'boot',
      'scope': 'system', 'parse': 'metadata',
      'locations': (_loc('/etc/syslog-ng'), _loc('/etc/default/syslog-ng', ('debian',)),

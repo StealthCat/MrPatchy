@@ -43,8 +43,10 @@ def test_agent_built_in_scope_includes_postgresql():
     assert PG in agent.PERSISTENCE_ROOTS and PG in agent.PROMOTED_PERSISTENCE_ROOTS
     assert PG in agent.validate_custom_paths([]) and PG in persistence.ADDITIVE_BUILTIN_SCOPE
     assert PG not in agent.SYMLINK_RECORDED_ROOTS
-    # The RPM data directory is not built-in scope: it holds the whole database cluster.
-    assert not any(p.startswith('/var/lib/pgsql') for p in agent.validate_custom_paths([]))
+    # Only the RPM-family root is built in, as a targeted two-file collector (#1597 increment 5), never
+    # a walk of the data directory, which holds the whole database cluster.
+    assert not any(p.startswith('/var/lib/pgsql/') for p in agent.validate_custom_paths([]))
+    assert '/var/lib/pgsql' not in agent.PROMOTED_PERSISTENCE_ROOTS
     assert len(agent.validate_custom_paths([f'/opt/app{i}' for i in range(16)])) <= persistence.MAX_SCOPE
 
 
@@ -188,17 +190,17 @@ def test_catalogs_label_paths_and_state_the_gap():
     mechanism = next(m for m in startup_catalog._MECHANISMS if m['id'] == 'postgresql')
     assert mechanism['parse'] == 'metadata' and mechanism['trigger'] == 'event' and mechanism['scope'] == 'system'
     assert [(loc['path'], loc['families']) for loc in mechanism['locations']] == [
-        (PG, ('debian',)), ('/var/lib/pgsql/data', ('rpm',))]
+        (PG, ('debian',)), ('/var/lib/pgsql', ('rpm',))]
     assert PG in startup_catalog._all_locations('debian') and PG not in startup_catalog._all_locations('rpm')
     assert any(PG in gap and 'evaluate' in gap and 'blocking gap' in gap and 'postgresql.auto.conf' in gap and '/var/lib/pgsql' in gap
                for gap in startup_inventory.GAPS)
 
 
-def test_rpm_data_directory_is_reported_as_not_collected():
+def test_rpm_data_directory_root_is_collected():
     scope = agent.validate_custom_paths([])
     result = startup_catalog.coverage('rpm', scope, [])
     row = next(m for m in result['mechanisms'] if m['id'] == 'postgresql')
-    assert {loc['path']: loc['state'] for loc in row['locations']} == {'/var/lib/pgsql/data': 'not_collected'}
+    assert {loc['path']: loc['state'] for loc in row['locations']} == {'/var/lib/pgsql': 'collected'}
 
 
 def test_saved_monitor_policy_with_promoted_paths_is_accepted(admin):

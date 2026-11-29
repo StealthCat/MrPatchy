@@ -597,6 +597,10 @@ POSTGRESQL_DIR='/etc/postgresql'
 # postgresql.auto.conf in a Debian-family cluster data directory (#1597, target/agent.py postgresql_clusters).
 POSTGRESQL_DATA_ROOT='/var/lib/postgresql'
 POSTGRESQL_AUTO_CONF=re.compile(r'/var/lib/postgresql/[A-Za-z0-9][A-Za-z0-9_.-]{0,63}/[A-Za-z0-9][A-Za-z0-9_.-]{0,63}/postgresql\.auto\.conf')
+# RPM-family data directories (#1597 increment 5, target/agent.py postgresql_rpm_clusters): only
+# postgresql.conf and postgresql.auto.conf in /var/lib/pgsql/data or /var/lib/pgsql/<version>/data.
+POSTGRESQL_RPM_ROOT='/var/lib/pgsql'
+POSTGRESQL_RPM_FILE=re.compile(r'/var/lib/pgsql/(?:[0-9]{1,3}(?:\.[0-9]{1,2})?/)?data/postgresql(?:\.auto)?\.conf')
 POSTGRESQL_KEYS={'parsed','statements','truncated','dropped'}
 POSTGRESQL_STATEMENT_KEYS={'error':{'line','op'},'include':{'line','op','directive','value'},
                            'set':{'line','op','name','value','redacted'}}
@@ -619,7 +623,8 @@ def _postgresql_value(value):
 
 def validate_postgresql(report,path):
     """Strictly validate one file's PostgreSQL statement stream."""
-    if not path.startswith(POSTGRESQL_DIR+'/') and not POSTGRESQL_AUTO_CONF.fullmatch(path):raise ValueError('PostgreSQL statements outside /etc/postgresql and cluster postgresql.auto.conf')
+    if not path.startswith(POSTGRESQL_DIR+'/') and not POSTGRESQL_AUTO_CONF.fullmatch(path) and not POSTGRESQL_RPM_FILE.fullmatch(path):
+        raise ValueError('PostgreSQL statements outside /etc/postgresql and cluster data-directory configuration')
     if not isinstance(report,dict) or set(report)!=POSTGRESQL_KEYS:raise ValueError('Invalid PostgreSQL statements')
     if type(report['parsed']) is not bool or type(report['truncated']) is not bool or type(report['dropped']) is not int or not 0<=report['dropped']<=POSTGRESQL_LINES:
         raise ValueError('Invalid PostgreSQL statements')
@@ -1447,7 +1452,8 @@ def validate(inventory):
 # DKMS (#1524): dkms sources /etc/dkms/framework.conf, framework.conf.d/*.conf and per-module overrides
 # such as /etc/dkms/<module>.conf with bash as root on every add, build, install and status; /etc/dkms only.
 # PostgreSQL data directories (#1597): /var/lib/postgresql/<version>/<cluster>/postgresql.auto.conf only,
-# written by ALTER SYSTEM and read last by the server.
+# written by ALTER SYSTEM and read last by the server; and the RPM-family /var/lib/pgsql/data and
+# /var/lib/pgsql/<version>/data postgresql.conf and postgresql.auto.conf only (increment 5).
 # pam_namespace (#1564): every login session that polyinstantiates a directory runs namespace.init or a
 # per-directory iscript= as root; /etc/security/namespace.conf, namespace.d and namespace.init only.
 ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
@@ -1455,7 +1461,7 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         '/etc/clamav','/etc/clamd.d','/etc/freshclam.conf','/etc/dovecot',
                         '/etc/swanctl','/etc/strongswan','/etc/strongswan.conf','/etc/strongswan.d','/etc/service','/etc/runit','/etc/sv','/etc/lighttpd',
                         '/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf','/etc/lvm',
-                        '/etc/postgresql','/var/lib/postgresql',
+                        '/etc/postgresql','/var/lib/postgresql','/var/lib/pgsql',
                         '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
                         '/etc/syslog-ng','/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                         '/etc/collectd','/etc/collectd.conf','/etc/collectd.d',
