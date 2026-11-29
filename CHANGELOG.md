@@ -1,3 +1,9 @@
+## 1.152.3 — 2026-11-29
+
+1. [PR #1793](https://github.com/StealthCat/MrPatchy/pull/1793): Authlib is updated from 1.9.9 to 1.9.10, and its hashed runtime lock entry is regenerated so container builds install the declared version. This includes the Dependabot bump from #1787. Both lock hashes match PyPI's published sums; 1.9.10 has the same Python floor and dependency requirements, so no other lock entries change. Compatibility: no application code, settings, schema or supported runtime change; deployments receive Authlib 1.9.10 when built from the updated lock. Fixes #1791.
+
+Integrated through [PR #1798](https://github.com/StealthCat/MrPatchy/pull/1798). This source update does not publish a Docker image.
+
 ## 1.152.2 — 2026-11-29
 
 1. [PR #1790](https://github.com/StealthCat/MrPatchy/pull/1790): CodeQL initialization and analysis now both use `github/codeql-action` v4.39.5 (pinned to `915412f`), and Dependabot groups future `github/codeql-action/*` updates into one pull request so the two actions cannot drift apart. This includes the split bumps from #1783 and #1784. Regression tests check pin parity and the Dependabot group. Compatibility: no runtime, schema or deployment configuration change. Fixes #1788.
