@@ -4008,6 +4008,27 @@ def lvm_host_tag_files(report,deadline,gap,capture):
     except OSError:gap(root,'LVM configuration directory inaccessible or symlinked')
 
 
+def inspect_systemctl_release(bounded, deadline):
+    """Read the local systemctl binary's release with a bounded version probe."""
+    remaining = min(2, deadline - time.monotonic())
+    if remaining <= 0:
+        return {'state': 'unavailable'}
+    try:
+        output, _ = bounded(
+            ['systemctl', '--version'], timeout=remaining, limit=4096,
+            env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C', 'SYSTEMD_COLORS': '0'},
+        )
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+        return {'state': 'unavailable'}
+    if len(output) > 4096 or '\x00' in output:
+        return {'state': 'unrecognized'}
+    first = output.partition('\n')[0].rstrip(' \t\r')
+    match = re.fullmatch(r'systemd ([1-9][0-9]{0,3})(?: \([\x21-\x7e][\x20-\x7e]{0,127}\))?', first)
+    if not match:
+        return {'state': 'unrecognized'}
+    return {'state': 'observed', 'release': int(match[1])}
+
+
 def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
     paths=[] if custom_paths is None else custom_paths
     scope=validate_custom_paths(paths)
@@ -4263,6 +4284,14 @@ def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False
     if persistence:report['persistence']=persistence_inventory(min(deadline,time.monotonic()+15),custom_paths,cron_jobs is True)
     incomplete=report['gaps'] or any(row['state']=='incomplete' for row in report['packages']) or (persistence and report['persistence']['state']=='incomplete')
     report['state']='incomplete' if incomplete else 'collected'
+    context = report['persistence']
+    if context is not None and cron_jobs is True and '/etc/systemd/system' in context['scope']:
+        context['systemctl_release'] = inspect_systemctl_release(bounded, deadline)
+        report['finished'] = time.time()
+        # Keep the same inspection receipt bound as the controller (app/incidents.py).
+        if len(json.dumps(report)) <= 2_000_000:
+            return report
+        del context['systemctl_release']
     report['finished']=time.time()
     inventory = report['persistence']
     if inventory is not None and 'runit_directories' in inventory and len(json.dumps(report)) > SECURITY_INSPECTION_REPORT_LIMIT:

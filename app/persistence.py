@@ -1294,6 +1294,19 @@ def metadata(row):
     return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','dkms','git_config')} if row is not None else None
 
 
+def validate_systemctl_release(report):
+    if not isinstance(report, dict):
+        raise ValueError('Invalid systemctl release report')
+    state = report.get('state')
+    if state == 'observed':
+        release = report.get('release')
+        if set(report) == {'state', 'release'} and type(release) is int and 1 <= release <= 9999:
+            return
+    elif state in ('unavailable', 'unrecognized') and set(report) == {'state'}:
+        return
+    raise ValueError('Invalid systemctl release report')
+
+
 # 50 built-in paths plus 16 custom paths exceeded 64 when pam_namespace joined built-in scope (#1564).
 MAX_SCOPE=128
 RUNIT_DIRECTORY_ROOTS = ('/etc/service', '/etc/runit', '/etc/sv')
@@ -1326,6 +1339,10 @@ def validate(inventory):
     # (target/agent.py validate_custom_paths), so the bound leaves room for both (#1666).
     if not isinstance(scope,list) or not 1<=len(scope)<=MAX_SCOPE or not all(path_ok(p) for p in scope) or len(set(scope))!=len(scope):
         raise ValueError('Invalid persistence scope')
+    if 'systemctl_release' in inventory:
+        if '/etc/systemd/system' not in scope:
+            raise ValueError('Unscoped systemctl release report')
+        validate_systemctl_release(inventory['systemctl_release'])
     if not isinstance(entries,list) or len(entries)>256 or not isinstance(gaps,list) or len(gaps)>50 or not all(isinstance(g,str) and len(g)<=8192 for g in gaps):
         raise ValueError('Invalid persistence coverage')
     if not isinstance(missing,list) or any(p not in scope for p in missing):raise ValueError('Invalid missing persistence roots')
