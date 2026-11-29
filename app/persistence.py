@@ -667,6 +667,9 @@ def validate_postgresql(report,path):
 # included, only inside execute(...), include, scope declarations and if/elsif/switch conditions.
 # Everything else is a valueless 'dropped' token.
 DHCPD_CONF='/etc/dhcp/dhcpd.conf'
+# /etc/ltsp/dhcpd.conf (#1593 increment 6): the Debian-family unit passes it with -cf when it exists; same reduction.
+DHCPD_LTSP_CONF='/etc/ltsp/dhcpd.conf'
+DHCPD_CONFS=(DHCPD_CONF,DHCPD_LTSP_CONF)
 DHCPD_KEYS={'parsed','tokens','lex_gaps','truncated','redacted'}
 DHCPD_TOKENS=20000
 DHCPD_VALUE=2048
@@ -738,7 +741,7 @@ def dhcpd_retained(tokens):
 
 def validate_dhcpd(report,path):
     """Strictly validate the dhcpd.conf token stream; no value outside the reported statements is accepted."""
-    if path!=DHCPD_CONF:raise ValueError('dhcpd tokens outside /etc/dhcp/dhcpd.conf')
+    if path not in DHCPD_CONFS:raise ValueError('dhcpd tokens outside /etc/dhcp/dhcpd.conf and /etc/ltsp/dhcpd.conf')
     if not isinstance(report,dict) or set(report)!=DHCPD_KEYS:raise ValueError('Invalid dhcpd tokens')
     if any(type(report[k]) is not bool for k in ('parsed','truncated','redacted')):raise ValueError('Invalid dhcpd tokens')
     tokens,gaps=report['tokens'],report['lex_gaps']
@@ -1422,7 +1425,8 @@ def validate(inventory):
 # through /bin/sh and loads preload libraries as postgres; /etc/postgresql/<version>/<cluster> on Debian.
 # ISC dhcpd configuration (#1593): dhcpd runs execute() programs on lease commit, release and expiry
 # as its process user, and global-scope ones as root at every start; /etc/dhcp/dhcpd.conf and
-# dhcpd6.conf, and the Debian-family /etc/default/isc-dhcp-server command-line defaults, only.
+# dhcpd6.conf, and the Debian-family /etc/default/isc-dhcp-server command-line defaults, only; and
+# /etc/ltsp/dhcpd.conf, which that unit prefers when present (increment 6).
 # syslog-ng configuration (#1570): syslog-ng runs program() sources and destinations, hook-commands()
 # and confgen exec() commands as its user (root unless --user is passed); /etc/syslog-ng on both
 # families, and the /etc/default/syslog-ng (Debian) or /etc/sysconfig/syslog-ng (RPM) option files only.
@@ -1452,7 +1456,7 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         '/etc/swanctl','/etc/strongswan','/etc/strongswan.conf','/etc/strongswan.d','/etc/service','/etc/runit','/etc/sv','/etc/lighttpd',
                         '/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf','/etc/lvm',
                         '/etc/postgresql','/var/lib/postgresql',
-                        '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server',
+                        '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
                         '/etc/syslog-ng','/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                         '/etc/collectd','/etc/collectd.conf','/etc/collectd.d',
                         '/etc/samba','/etc/sysconfig/samba',

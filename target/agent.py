@@ -1124,7 +1124,7 @@ PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/a
                      '/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
                      '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/freshclam.conf',
                      '/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf',
-                     '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server',
+                     '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
                      '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                      '/etc/collectd.conf',
                      '/etc/sysconfig/samba',
@@ -1139,6 +1139,8 @@ PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/a
 # The ISC dhcpd configuration files and the Debian-family command-line defaults file (#1593) are
 # built-in the same way: /etc/dhcp also holds dhclient hooks and leases, and /etc/default holds
 # every package's defaults, so neither directory is built-in and a saved custom one stays valid.
+# /etc/ltsp/dhcpd.conf (#1593 increment 6), which the Debian-family unit passes with -cf when it exists,
+# is built-in the same way: /etc/ltsp holds the rest of the LTSP configuration.
 # The syslog-ng command-line defaults files (#1570) are built-in the same way: /etc/default and
 # /etc/sysconfig hold every package's defaults.
 # The RPM-family Samba options file (#1580) is built-in the same way: /etc/sysconfig holds every
@@ -1146,7 +1148,7 @@ PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/a
 # The HAProxy unit environment files (#1555) are built-in the same way: the packaged units read
 # CONFIG and EXTRAOPTS (Debian family) or OPTIONS (RPM family) from them and pass those to haproxy.
 NESTED_PERSISTENCE_FILES = ('/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf',
-                            '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server',
+                            '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
                             '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                             '/etc/sysconfig/samba',
                             '/etc/default/haproxy','/etc/sysconfig/haproxy',
@@ -1163,7 +1165,7 @@ NESTED_PERSISTENCE_ROOTS = ('/etc/security/namespace.d',)
 PROMOTED_PERSISTENCE_FILES = ('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf',
                               '/etc/gitconfig','/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf',
                               '/etc/freshclam.conf','/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf',
-                              '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server',
+                              '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
                               '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                               '/etc/collectd.conf',
                               '/etc/sysconfig/samba',
@@ -3663,7 +3665,7 @@ def dhcpd_retained(tokens):
 
 
 def parse_dhcpd(data):
-    """Reduce /etc/dhcp/dhcpd.conf to app/dhcpd_execute tokens without other values. Nothing is executed."""
+    """Reduce /etc/dhcp/dhcpd.conf or /etc/ltsp/dhcpd.conf (#1593 increment 6) to app/dhcpd_execute tokens without other values. Nothing is executed."""
     result={'parsed':False,'tokens':[],'lex_gaps':[],'truncated':False,'redacted':False}
     if len(data)>DHCPD_TEXT_LIMIT or b'\x00' in data:return result
     try:text=data.decode('utf-8')
@@ -4021,7 +4023,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         if postgresql and content is None:content=bytearray()
         collectd=cron_jobs and collectd_reads(str(path))
         if collectd and content is None:content=bytearray()
-        dhcpd=cron_jobs and str(path)==DHCPD_CONF
+        dhcpd=cron_jobs and str(path) in (DHCPD_CONF,DHCPD_LTSP['4'])
         if dhcpd and content is None:content=bytearray()
         dhcpd_defaults=cron_jobs and str(path)==DHCPD_DEFAULTS
         if dhcpd_defaults and content is None:content=bytearray()
