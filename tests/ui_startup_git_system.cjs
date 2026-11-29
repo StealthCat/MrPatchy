@@ -19,7 +19,7 @@ module.exports=async(page,capture)=>{
   assert.match(table,/Shell alias\s+git fetch --all && git status\s+Through \/bin\/sh -c\s+git up\s+alias\.up\s+5/);
   assert.match(table,/Credential helper\s+git credential-cache --timeout=600\s+Through \/bin\/sh -c\s+git appends get, store, erase\s+credential lookup, storage or erasure for URLs matching https:\/\/git\.example\.com/);
   assert.match(await page.locator('.startup-git-transport').innerText(),/The ext:: transport is enabled \(protocol\.allow line 9\): a repository URL can make git run any command\./);
-  assert.match(await page.locator('.startup-git-refused').innerText(),/git refuses this file \(unterminated section, line 2\), so every git command on this server fails until it is fixed\./);
+  assert.match(await page.locator('.startup-git-refused').innerText(),/git refuses this file \(invalid section, line 2\), so every git command on this server fails until it is fixed\./);
   await page.locator('.startup-git-includes summary').first().click();await page.getByText('/etc/gitconfig.d/site',{exact:true}).first().waitFor();
   await page.locator('.startup-git-gaps summary').first().click();await page.getByText('include not captured',{exact:false}).first().waitFor();
   await page.getByText('System git commands: not reported by this agent version.',{exact:false}).waitFor();
