@@ -1,5 +1,5 @@
 """Read-only review of bounded stored startup metadata and parsed cron jobs, never job/default attestation."""
-from . import autofs_program_maps, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_execute, dovecot_services, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, runit_services, samba_commands, squid_helpers, strongswan_updown
+from . import autofs_program_maps, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_execute, dovecot_services, git_system_config, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, runit_services, samba_commands, squid_helpers, strongswan_updown
 from .db import Host
 from .incidents import digest
 import fnmatch
@@ -64,7 +64,7 @@ GAPS=[
     'TCP wrappers: /etc/hosts.allow and /etc/hosts.deny are hashed as startup files, and agents that report them parse their spawn, twist and aclexec commands from the hashed bytes with the libwrap 7.6.q (Debian patch set) rules: backslash continuations, the 2048-byte line limit, first-match order and option errors. Each command runs through /bin/sh -c as the daemon process user, often root, because the patched user and group options change no identity. A command after an entry that matches every daemon and client is shown as shadowed; weaker patterns are never treated as shadowing. Commands use the same best-effort redaction, are bounded to 64 per file and other option values are not stored. Whether any running daemon is linked against libwrap, which daemon and client names match a request, and what the commands do are not evaluated.',
     'rsnapshot: /etc/rsnapshot.conf is hashed as a startup file, and agents that report it split it, from the hashed bytes, into the logical lines rsnapshot 1.4.5 reads (comments, continuation lines, tab-separated fields and the final-0 stop). This view shows the cmd_preexec and cmd_postexec hooks, backup_script and backup_exec commands and backtick include_conf commands rsnapshot runs, with argv or /bin/sh -c, when each runs, what a failure does and the configured program paths (cmd_rsync, cmd_ssh, cmd_cp, cmd_rm, cmd_logger, cmd_du, cmd_rsnapshot_diff and linux_lvm_cmd_*), and says when rsnapshot rejects the configuration so no backup command runs. Only those directives, snapshot_root and backup sources keep their values; every other directive keeps only its name. Commands use the same best-effort redaction as cron commands and values are bounded to 512 characters; either makes the view incomplete. Files named by include_conf are not collected, so each include is a blocking gap, and backtick include output is not modelled. Program existence, alternate configurations passed with -c and which cron entry or timer invokes rsnapshot (and as which account) are not evaluated.',
     'autofs: /etc/auto.master is hashed as a startup file, and agents that report it also send its text (up to 64 KiB). This view lists its entries (mount point and map) with the autofs 5.1.9 master-map rules, but the agent never looks up the map paths they name, because a lookup at or below an automount point can mount a map or run a program map. Which maps are program maps that automount runs as root on each key lookup is therefore not resolved, and every entry stays unknown. Also not evaluated: the map files and their + includes and sub-maps, the /etc/auto.master.d directory, master-map + includes, the /etc/auto_master fallback, an alternate master map set in autofs.conf or on the command line, autofs.conf amd sections, nsswitch automount sources, remote (LDAP, NIS, SSS) maps and whether automount runs. The result is never complete.',
-    'System git configuration: /etc/gitconfig is hashed as a startup file by agents that report it, but the shell aliases, pagers, editors, credential helpers, hook paths, fsmonitor hooks and diff, filter and merge drivers it can make git run are not yet parsed in this view. Files it includes, per-user, XDG and repository configuration, GIT_CONFIG_* environment overrides and which accounts or jobs run git are not evaluated.',
+    'System git configuration: /etc/gitconfig is hashed as a startup file, and agents that report it parse it, from the hashed bytes, with git 2.43 config.c rules. This view shows the shell aliases, pagers, editors, ssh/proxy/askpass commands, fsmonitor hooks, hook paths, credential helpers, gpg programs and diff, filter, merge, difftool, mergetool and browser drivers it can make every git invocation run, and says when git refuses the file so every git command fails. Only those entries, include paths and protocol.allow keep their values; every other entry is only counted. Values use the same best-effort redaction as cron commands, URL userinfo is withheld and values are bounded to 512 characters; either makes the view incomplete. Files it includes are not collected, so each include is a blocking gap. Per-user, XDG and repository configuration, GIT_CONFIG_* and GIT_PAGER-style environment overrides, gitattributes driver activation, whether an includeIf condition matches, inner-whitespace handling of other git versions and which accounts or jobs run git are not evaluated.',
     'kdump: /etc/kdump.conf is hashed as a startup file, and agents that report it parse its kdump_pre, kdump_post and kdump_emergency programs and core_collector argv from the hashed bytes with the kdump-utils 7bf4714 rules, in capture order. Each runs as root in the crash-capture environment after a kernel crash. Options kdumpctl rejects (unknown, deprecated, empty, repeated, a second dump target or a second --mount) are listed with their line, and such a configuration loads no capture kernel, so nothing runs. Programs use the same best-effort redaction, other option values are never stored, and text over 64 KiB, with 2048 or more lines, not UTF-8 or with NUL bytes is shown as unparsed. The /etc/kdump/pre.d, post.d and emergency.d directories are not yet listed, so their programs are missing from the sequence. The hook programs themselves, other kdumpctl checks, whether the loaded crash-capture initramfs matches the current files and the Debian kdump-tools configuration are not evaluated.',
     'keyutils request-key: /etc/request-key.conf and the /etc/request-key.d drop-in directory are hashed as startup files, and agents that report them parse each file /sbin/request-key reads (drop-ins named *.conf, not starting with a dot, that are regular files) from the hashed bytes with the keyutils 1.6.3 rules. Each rule shows its operation, key type, description and callout patterns, whether the kernel upcall (create) reaches it, the pipe mode and the command it runs as root, with requester-controlled inputs (%d, %c, %{type:description} and piped callout information) named. Lines that abort lookups (4096 bytes or more, or ending before the program) are listed with the patterns a request must match first; one that matches every kernel lookup in any read file makes every lookup abort. Commands use the same best-effort redaction, patterns are bounded to 256 characters, rules and aborts to 64 per file, and text over 64 KiB, not UTF-8 or with NUL bytes is shown as unparsed. The readdir() order of drop-ins is not captured, so which of two equally specific rules in different files wins is not shown. The programs themselves, which key types an unprivileged requester may ask for, whether the kernel has key support and /sbin/request-key installed, and which processes request keys are not evaluated.',
     'ClamAV: the Debian-family /etc/clamav directory (clamd.conf, freshclam.conf and the onupdateexecute.d and onerrorexecute.d directories), the RPM-family /etc/clamd.d directory and /etc/freshclam.conf are hashed as startup files, and agents that report them parse /etc/clamav/clamd.conf and /etc/clamav/freshclam.conf from the hashed bytes with the ClamAV 1.5.4 option-parser rules. This view shows the VirusEvent command clamd runs through /bin/sh on every detection, waiting under a lock shared by every scan, and the OnUpdateExecute, OnErrorExecute and OnOutdatedExecute commands freshclam runs through system(), with their line and account. A file the parser rejects (unknown option, Example line, bad value or quoting) loads nothing, and its reason and line are shown. Commands use the same best-effort redaction and are bounded to 512 characters; the User, DatabaseOwner and daemon values are kept and every other value, including proxy passwords, is dropped. Accounts assume clamd and freshclam start as root, as the packaged units do. Whether freshclam runs in daemon mode is not observed, so which text OnOutdatedExecute runs and whether an EXIT_<n> command exits instead of running are shown as conditional. The RPM-family files are hashed but not yet parsed. Options given on the command line, alternate files passed with --config-file, the onupdateexecute.d and onerrorexecute.d scripts, whether either daemon runs, and the commands themselves are not evaluated.',
@@ -388,6 +388,40 @@ def rsnapshot_view(entry):
             'files':[{'path':f['path'],'state':f['state']} for f in result['files'][:64]],'run_as':result['run_as'],
             'complete':result['complete'] and not gaps,'gaps':gaps[:100],'not_modelled':result['not_modelled'],
             'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
+
+
+def git_system_state(entry):
+    """Whether /etc/gitconfig entries were parsed, were over the size limit or undecodable, are not reported (older agent) or sit behind a symlink."""
+    if entry['path']!=persistence.GIT_SYSTEM_CONFIG:return None
+    if 'git_config' in entry:
+        report=entry['git_config']
+        if report['parsed']:return 'parsed'
+        return 'over_limit' if report['error']=='over_limit' else 'undecodable'
+    return 'not_reported' if entry['kind']=='regular' else 'not_followed'
+
+
+def git_system_view(entry):
+    """Evaluate app/git_system_config over the agent-reported /etc/gitconfig entries. Included files are not
+    collected, so every include stays a blocking gap. Never a safety verdict and never authorizes a response."""
+    report=entry['git_config'];syntax=report['syntax_error']
+    parsed={'syntax_error':(syntax['line'],syntax['reason'])} if syntax else {'entries':report['entries']}
+    result=git_system_config.assess_system_gitconfig({persistence.GIT_SYSTEM_CONFIG:parsed})
+    gaps=[{**_rsnapshot_bounded(g),'blocking':True} for g in result['gaps']]
+    if report['truncated']:gaps.append({'reason':'entry_limit_reached','limit':persistence.GIT_CONFIG_REPORTED,'blocking':True})
+    gaps+=[{'reason':'agent_value_inexact','line':line,'blocking':True} for line in report['inexact'][:64]]
+    warnings=[_rsnapshot_bounded(w) for w in result['warnings'][:64]]
+    warnings+=[{'reason':'inner_whitespace_git_version_dependent','line':line} for line in report['whitespace_dependent'][:64]]
+    return {'executions':[_rsnapshot_bounded(e) for e in result['executions'][:256]],
+            'includes':[_rsnapshot_bounded(i) for i in result['includes'][:64]],
+            'transport_risks':[_rsnapshot_bounded(t) for t in result['transport_risks'][:64]],
+            'syntax_error':syntax,'git_refuses_file':syntax is not None,'withheld_entries':report['withheld'],
+            'complete':result['complete'] and not gaps,'gaps':gaps[:100],'warnings':warnings,
+            'inner_whitespace':result['inner_whitespace'],'source_versions':result['source_versions'],
+            'run_as':'invoking_user','origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
+
+
+def git_system_text_search(entry):
+    return ' '.join(' '.join(p for p in (e['subsection'],e['key'],e['value']) if p) for e in entry.get('git_config',{}).get('entries',()))
 
 
 def rsnapshot_text_search(entry):
@@ -1485,6 +1519,13 @@ def catalog_rows(inventory):
             commands=sum(len(rsnapshot_view(e)['commands']) for e in found if rsnapshot_state(e)=='parsed')
             label+=f' · {commands} parsed command{"" if commands==1 else "s"}' if any(rsnapshot_state(e)=='parsed' for e in found) else ''
             label+=(' · not UTF-8 or contains NUL bytes' if any(rsnapshot_state(e)=='undecodable' for e in found) else '')+(' · not reported by this agent version' if any(rsnapshot_state(e)=='not_reported' for e in found) else '')
+        if key=='git_system':
+            found=[e for e in inventory['entries'] if e['path']==persistence.GIT_SYSTEM_CONFIG]
+            views=[git_system_view(e) for e in found if git_system_state(e)=='parsed']
+            commands=sum(len(v['executions']) for v in views)
+            label+=f' · {commands} parsed command{"" if commands==1 else "s"}' if views else ''
+            label+=(' · git refuses this file' if any(v['git_refuses_file'] for v in views) else '')+(' · over the 256 KiB parse limit' if any(git_system_state(e)=='over_limit' for e in found) else '')
+            label+=(' · not UTF-8 or contains NUL bytes' if any(git_system_state(e)=='undecodable' for e in found) else '')+(' · not reported by this agent version' if any(git_system_state(e)=='not_reported' for e in found) else '')
         if key=='squid':
             found=[e for e in inventory['entries'] if e['path']==persistence.SQUID_CONF]
             helpers=sum(squid_view(e)['helper_count'] for e in found if squid_state(e)=='parsed')
@@ -1590,6 +1631,9 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         state=rsnapshot_state(entry)
         if state:row['rsnapshot_state']=state
         if state=='parsed':row['rsnapshot']=rsnapshot_view(entry)
+        state=git_system_state(entry)
+        if state:row['git_system_state']=state
+        if state=='parsed':row['git_system']=git_system_view(entry)
         state=squid_state(entry)
         if state:row['squid_state']=state
         if state=='parsed':row['squid']=squid_view(entry)
@@ -1628,7 +1672,7 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         jobs=' '.join(str(j['account'] or '')+' '+j['command'] for j in entry.get('cron',{}).get('jobs',()))
         # Built-in paths added after the baseline was collected were never compared, so they are not "unchanged".
         if changes is not None and within(entry['path'],newly) and not within(entry['path'],earlier):row['change']='not_in_baseline'
-        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+samba_text_search(entry)+' '+collectd_text_search(entry)+' '+cups_text_search(entry)+' '+pam_namespace_text_search(entry)+' '+squid_text_search(entry)+' '+dkms_text_search(entry)).casefold():rows.append(row)
+        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+git_system_text_search(entry)+' '+samba_text_search(entry)+' '+collectd_text_search(entry)+' '+cups_text_search(entry)+' '+pam_namespace_text_search(entry)+' '+squid_text_search(entry)+' '+dkms_text_search(entry)).casefold():rows.append(row)
     rows.sort(key=lambda r:r['path'])
     rows=with_at_jobs(rows,inventory,q,changes)
     # One runit evaluation (#1628), on the first matching runit row: /etc/service itself when it was recorded.
