@@ -1057,7 +1057,8 @@ def samba_view(inventory):
                          'detail':'this agent version drops printing, printable and print ok lines, so print commands are not evaluated'})
         if state=='parsed':
             if entry['samba'].get('format')==persistence.SAMBA_FORMAT:
-                for name,uid in entry['samba']['accounts'].items():uids.setdefault(name,uid)
+                # Bound to this file and this exact value: a lookup reported by another file never resolves it.
+                for name,uid in entry['samba']['accounts'].items():uids[(path,name)]=uid
             else:older=True
     def absent(path):
         # smbd opens the include value literally, so //, /./, x/.. and a trailing / reach files recorded under another
@@ -1069,8 +1070,7 @@ def samba_view(inventory):
     observed=_SambaObserved(files,absent)
     main=files.get(config)
     if main is None and absent(config):result=None
-    # Validated names carry no ':' or newline, so each becomes one passwd row the contract reads exactly.
-    else:result=samba_commands.analyze(main,observed,config_path=config,passwd_text=''.join(f'{n}:x:{u}:\n' for n,u in uids.items()))
+    else:result=samba_commands.analyze(main,observed,config_path=config,force_user_uids=uids)
     if result is None:
         return {'config_file':config,'state':'absent','commands':[],'shares':[],'loads':None,'reject_reason':None,'notes':[],
                 'configured_not_evaluated':[],'redacted':False,'complete':False,'gaps':[{'code':'config_absent','path':config,'blocking':True}],

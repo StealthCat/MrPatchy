@@ -164,3 +164,45 @@ def test_older_agents_keep_force_user_unresolved(accounts):
     gaps = {g['code']: g['blocking'] for g in view['gaps']}
     assert gaps['unresolved_force_user'] is True and gaps['passwd_not_collected'] is False
     assert view['complete'] is False
+
+
+def _hand(lines, accounts):
+    """A validated format 3 report built directly (agents report only names their own file sets)."""
+    report = {'parsed': True, 'error': None, 'dropped': 0, 'truncated': False, 'format': 3,
+              'lines': [{'line': n, 'op': 'section', 'name': v[1:-1]} if v.startswith('[') else
+                        {'line': n, 'op': 'set', 'name': v.split('=', 1)[0], 'value': v.split('=', 1)[1], 'redacted': False}
+                        for n, v in enumerate(lines, 1)],
+              'accounts': accounts}
+    return report
+
+
+@pytest.mark.parametrize('order', [0, 1])
+def test_view_binds_uids_to_the_file_that_sets_force_user(order):
+    """Review of 5f93d78: another file's lookup of the same name must not decide the account, in either order."""
+    main = _entry(CONF, _hand(['[data]', 'force user=svc', 'preexec=/bin/log'], {'svc': 1200}))
+    other = _entry('/etc/samba/other.conf', _hand(['[unused]', 'force user=svc'], {'svc': 0}))
+    view = _view(*([main, other] if order == 0 else [other, main]))
+    assert _accounts(view)[('data', 'preexec')] == ('forced_user', 'svc')
+
+
+def test_view_does_not_resolve_from_a_lookup_in_another_file():
+    main = _entry(CONF, _hand(['[data]', 'force user=svc', 'preexec=/bin/log'], {}))
+    other = _entry('/etc/samba/other.conf', _hand(['[unused]', 'force user=svc'], {'svc': 0}))
+    view = _view(main, other)
+    assert _accounts(view)[('data', 'preexec')] == ('not_assessed', 'svc')
+    assert any(g['code'] == 'unresolved_force_user' and g['blocking'] for g in view['gaps'])
+
+
+def test_view_does_not_resolve_a_differently_cased_value_from_another_lookup():
+    """The legacy passwd fallback tried name.lower(); per-directive observations only match the exact value."""
+    main = _entry(CONF, _hand(['[data]', 'force user=SVC', 'preexec=/bin/log'], {}))
+    other = _entry('/etc/samba/other.conf', _hand(['[unused]', 'force user=svc'], {'svc': 0}))
+    view = _view(main, other)
+    assert _accounts(view)[('data', 'preexec')] == ('not_assessed', 'SVC')
+    assert view['complete'] is False
+
+
+def test_contract_passwd_fallback_still_resolves_for_callers_with_passwd_text():
+    from app import samba_commands
+    result = samba_commands.analyze('[data]\nforce user = SVC\npreexec = /bin/log\n', {}, passwd_text='svc:x:0:0::/:/bin/sh\n')
+    assert [c['account'] for c in result['commands'] if c['parameter'] == 'preexec'] == ['root']
