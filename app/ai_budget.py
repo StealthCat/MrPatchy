@@ -1,9 +1,11 @@
 """Durable shared daily AI spend reservations, independent of diagnostic pruning."""
+from contextlib import contextmanager
 from datetime import datetime, time as day_time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 import hashlib
 import time
 import uuid
+from time import perf_counter
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import String, Text, Double, LargeBinary, Numeric, and_, case, cast, func, or_, select, update
@@ -123,6 +125,29 @@ def waiting(session,now,payload=None,*,settings=None,quote=None):
     return 0
 
 
+@contextmanager
+def _timed_budget_lock(operation):
+    from . import ai_runs
+
+    started = perf_counter()
+    acquired = None
+    outcome = 'error'
+    try:
+        with Lock('ai-shared-budget'):
+            acquired = perf_counter()
+            yield
+        outcome = 'complete'
+    finally:
+        finished = perf_counter()
+        wait_stage = f'budget_{operation}_lock_wait'
+        # Timing may flush a diagnostic batch. Keep that write outside the ledger lock.
+        if acquired is None:
+            ai_runs.timing(wait_stage, finished - started, 'error')
+        else:
+            ai_runs.timing(wait_stage, acquired - started)
+            ai_runs.timing(f'budget_{operation}_lock_hold', finished - acquired, outcome)
+
+
 def reserve(payload):
     """Atomically retain a conservative per-call amount before rate admission."""
     from .ai import AIError
@@ -130,7 +155,7 @@ def reserve(payload):
         if config(session)['ai_control_mode'] not in ai_pricing.CAP_MODES:
             return None
 
-    with Lock('ai-shared-budget'):
+    with _timed_budget_lock('reserve'):
         # Read again after waiting: the preflight does not authorize a capped reservation.
         with Session() as session:
             cfg=config(session)
@@ -222,7 +247,7 @@ def reconcile(identifier,values):
         settlement = dict(status='uncertain',
             reason=str(values.get('reason') or 'Provider usage or pricing was unavailable; the full reservation remains counted.')[:500])
     ledger = BudgetEntry.__table__
-    with Lock('ai-shared-budget'):
+    with _timed_budget_lock('reconcile'):
         with Session() as session:
             # Match the stored state exactly, including on MySQL's default collation.
             state = ledger.c.status
