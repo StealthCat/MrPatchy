@@ -93,6 +93,24 @@ def test_non_ascii_or_control_character_ends_the_command_line_before_the_vg_name
     assert _kill('"/usr/sbin/k\x01x"')['argv'] == ['/usr/sbin/k']
 
 
+def test_configured_private_use_character_is_not_taken_for_the_appended_vg_name():
+    # The appended VG name is tracked by position, so U+E000 in the configured
+    # text stops splitting like any other non-ASCII character.
+    kill = _kill('"/bin/true a\ue000b"')
+    assert kill['argv'] == ['/bin/true', 'a'] and kill['vg_name_appended'] is False
+    assert kill['split_stopped'] == 'control_or_non_ascii_character'
+    trailing = _kill('"/bin/true a\ue000"')
+    assert trailing['argv'] == ['/bin/true', 'a'] and trailing['vg_name_appended'] is False
+    assert lc._split_command_line('/a \ue000') == (['/a'], 'control_or_non_ascii_character')
+
+
+def test_trailing_backslash_still_escapes_the_separator_before_the_vg_name():
+    # Positional marker tracking keeps the escaped separator joining the VG name.
+    line = '/usr/bin/k\\' + ' ' + lc._VG
+    argv, stop = lc._split_command_line(line, vg_at=len(line) - 1)
+    assert argv == ['/usr/bin/k ' + lc._VG] and stop is None
+
+
 def test_thirty_two_argument_limit_includes_the_vg_name():
     fits = _kill('"/k%s"' % (' a' * 30))
     assert fits['mode'] == 'argv_no_shell' and len(fits['argv']) == lc.KILL_MAX_ARGS

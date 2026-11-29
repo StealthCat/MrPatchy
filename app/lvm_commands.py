@@ -606,8 +606,12 @@ def assess(files: list[dict[str, Any]] | None, *, hostname: str | None = None,
     return result
 
 
-def _split_command_line(line: str) -> tuple[list[str] | None, str | None]:
+def _split_command_line(line: str, vg_at: int | None = None) -> tuple[list[str] | None, str | None]:
     """``_run_command_pipe()`` argument splitting (lvmlockctl.c, C locale).
+
+    ``vg_at`` is the index of the appended VG marker. The marker is accepted
+    only at that position; the same character anywhere else is configuration
+    text and stops splitting like any other non-ASCII character.
 
     Returns ``(argv, stop)``. ``argv`` is None when the 32-argument limit means
     nothing is run. ``stop`` names why splitting ended early, if it did.
@@ -633,7 +637,7 @@ def _split_command_line(line: str) -> tuple[list[str] | None, str | None]:
                 continue
             stop = 'backslash_sequence'
             break
-        if ch == _VG or '!' <= ch <= '~':
+        if i == vg_at or '!' <= ch <= '~':
             arg.append(ch)
         elif ch in _C_SPACE:
             if arg:
@@ -683,7 +687,7 @@ def _kill_command(entry: dict[str, Any], raw: list[tuple[str, Any]] | None) -> N
     if value[0] != '/':
         return not_run('not_an_absolute_path')
     entry['disabled'] = False
-    argv, stop = _split_command_line(value + ' ' + _VG)
+    argv, stop = _split_command_line(value + ' ' + _VG, vg_at=len(value) + 1)
     if argv is None:
         entry['mode'] = 'not_run_argument_limit_kill_fails'
         entry['argument_limit'] = KILL_MAX_ARGS
