@@ -1114,7 +1114,7 @@ PERSISTENCE_ROOTS = ('/etc/systemd/system','/etc/cron.d','/etc/cron.daily',
                      '/etc/clamav','/etc/clamd.d','/etc/dovecot','/etc/swanctl','/etc/strongswan',
                      '/etc/strongswan.d',
                      '/etc/sv','/etc/runit','/etc/service','/etc/lighttpd','/etc/postgresql',
-                     '/var/lib/postgresql',
+                     '/var/lib/postgresql','/var/lib/pgsql',
                      '/etc/syslog-ng',
                      '/etc/collectd','/etc/collectd.d',
                      '/etc/samba',
@@ -1211,8 +1211,10 @@ def validate_custom_paths(paths):
     # The PostgreSQL data root (#1597) is built-in only while no custom path overlaps it: a saved custom
     # /var/lib/postgresql, a path inside it or an ancestor such as /var/lib is walked as before (its
     # postgresql.auto.conf files are parsed there), so stored policies stay valid and nothing is listed twice.
-    root=POSTGRESQL_DATA_ROOT
-    selected=[p for p in PERSISTENCE_ROOTS if p!=root]+list(PERSISTENCE_FILES)
+    # The RPM-family /var/lib/pgsql (increment 5) steps aside the same way, so a saved custom
+    # /var/lib/pgsql/data or /var/lib/pgsql/data/postgresql.conf keeps its own walk.
+    step_aside=(POSTGRESQL_DATA_ROOT,POSTGRESQL_RPM_ROOT)
+    selected=[p for p in PERSISTENCE_ROOTS if p not in step_aside]+list(PERSISTENCE_FILES)
     for value in paths:
         if promoted_custom_path(value):
             if paths.count(value)>1:raise ValueError('Custom paths must not overlap each other or built-in startup scope')
@@ -1221,11 +1223,16 @@ def validate_custom_paths(paths):
         if scan_excluded(Path(value)):raise ValueError('Custom path is in an excluded filesystem or quarantine directory')
         if any(value==root or value.startswith(root+'/') or (root.startswith(value+'/') and root not in NESTED_PERSISTENCE_FILES and root not in NESTED_PERSISTENCE_ROOTS) for root in selected):raise ValueError('Custom paths must not overlap each other or built-in startup scope')
         selected.append(value)
-    if root in PERSISTENCE_ROOTS and not any(v==root or v.startswith(root+'/') or root.startswith(v+'/') for v in paths if not promoted_custom_path(v)):
-        selected.insert(PERSISTENCE_ROOTS.index(root),root)
+    for root in step_aside:
+        if root in PERSISTENCE_ROOTS and not any(v==root or v.startswith(root+'/') or root.startswith(v+'/') for v in paths if not promoted_custom_path(v)):
+            after=[p for p in PERSISTENCE_ROOTS[:PERSISTENCE_ROOTS.index(root)] if p in selected]
+            selected.insert(selected.index(after[-1])+1 if after else 0,root)
     # The LVM host-tag listing (#1599) joins scope the same way, right after the two cascade files.
     if lvm_tag_listing(paths):
         selected.insert(selected.index(LVM_FILES[-1])+1,LVM_TAG_ROOT)
+    # The /usr/src listing for module dkms.conf files (#1524 increment 4) joins right after /etc/dkms.
+    if dkms_source_listing(paths) and DKMS_DIR in selected:
+        selected.insert(selected.index(DKMS_DIR)+1,DKMS_SOURCE_ROOT)
     return selected
 
 
@@ -2725,8 +2732,25 @@ def postgresql_auto_conf(path):
     return re.fullmatch(re.escape(POSTGRESQL_DATA_ROOT)+'/'+POSTGRESQL_DATA_NAME+'/'+POSTGRESQL_DATA_NAME+'/'+re.escape(POSTGRESQL_AUTO_CONF),path) is not None
 
 
+# RPM-family data directories (#1597 increment 5): distribution packages use /var/lib/pgsql/data and
+# PGDG packages /var/lib/pgsql/<version>/data. There the data directory also holds postgresql.conf
+# (the unit passes -D, and config_file defaults to <data>/postgresql.conf), so exactly two files are
+# read from it: postgresql.conf and postgresql.auto.conf. The rest of the cluster (base, pg_wal,
+# pg_hba.conf and the postgres account's home files beside it) is never opened or listed beyond the
+# names needed to find the data directory; symlinked version or data directories are gaps.
+POSTGRESQL_RPM_ROOT = '/var/lib/pgsql'
+POSTGRESQL_RPM_DATA = 'data'
+POSTGRESQL_RPM_VERSION = r'[0-9]{1,3}(?:\.[0-9]{1,2})?'
+POSTGRESQL_RPM_FILES = ('postgresql.conf',POSTGRESQL_AUTO_CONF)
+
+
+def postgresql_rpm_file(path):
+    return re.fullmatch(re.escape(POSTGRESQL_RPM_ROOT)+'/(?:'+POSTGRESQL_RPM_VERSION+'/)?'+POSTGRESQL_RPM_DATA
+                        +'/(?:postgresql\\.conf|postgresql\\.auto\\.conf)',path) is not None
+
+
 def postgresql_reads(path):
-    return path.startswith(POSTGRESQL_DIR+'/') or postgresql_auto_conf(path)
+    return path.startswith(POSTGRESQL_DIR+'/') or postgresql_auto_conf(path) or postgresql_rpm_file(path)
 
 
 def _pg_run(buf,i,allowed):
@@ -2946,8 +2970,29 @@ DKMS_TEXT_LIMIT = 4096
 DKMS_SIGNING_SECRET = re.compile(r'(?i)(?<![a-z0-9])pin(?:code)?(?![a-z])')
 
 
+# Module dkms.conf files (#1524 increment 4): dkms add -m <module> -v <version> uses /usr/src/<module>-<version>
+# as the source tree, and dkms sources its dkms.conf with bash as root on every add, build, install, status and
+# remove. Only that one file per top-level /usr/src directory is captured: /usr/src is listed once (names and
+# lstat kinds, read-only), each non-symlinked directory is opened with O_NOFOLLOW and checked against its lstat
+# identity, and nothing else in the source trees is read. The listing is built-in only while no saved custom
+# path equals, contains or is inside /usr/src, so stored policies keep their own traversal.
+DKMS_SOURCE_ROOT = '/usr/src'
+DKMS_MODULE_CONF = 'dkms.conf'
+DKMS_SOURCE_NAME = r'[A-Za-z0-9][A-Za-z0-9_.+:~-]{0,199}'
+DKMS_SOURCE_LIMIT = 64
+
+
+def dkms_module_conf(path):
+    return re.fullmatch(re.escape(DKMS_SOURCE_ROOT)+'/'+DKMS_SOURCE_NAME+'/'+re.escape(DKMS_MODULE_CONF),path) is not None
+
+
+def dkms_source_listing(paths):
+    root=DKMS_SOURCE_ROOT
+    return not any(v==root or v.startswith(root+'/') or root.startswith(v+'/') for v in paths if not promoted_custom_path(v))
+
+
 def dkms_reads(path):
-    if path==DKMS_FRAMEWORK:return True
+    if path==DKMS_FRAMEWORK or dkms_module_conf(path):return True
     for root in (DKMS_FRAMEWORK_D,DKMS_DIR):
         name=path[len(root)+1:]
         if path.startswith(root+'/') and name and '/' not in name:
@@ -3988,6 +4033,62 @@ def postgresql_clusters(report,deadline,gap,capture):
     except OSError:gap(root,'PostgreSQL data root inaccessible or symlinked')
 
 
+def postgresql_rpm_clusters(report,deadline,gap,capture):
+    """Capture postgresql.conf and postgresql.auto.conf from /var/lib/pgsql/data and
+    /var/lib/pgsql/<version>/data only (#1597 increment 5). Read-only; every directory is opened with
+    O_NOFOLLOW and verified against its lstat identity, and nothing else in a data directory is read."""
+    root=Path(POSTGRESQL_RPM_ROOT)
+    def opened(fd,name,info):
+        child=os.open(name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+        now=os.fstat(child)
+        if (now.st_dev,now.st_ino)!=(info.st_dev,info.st_ino):os.close(child);raise ValueError('Directory changed')
+        return child
+    def cluster(fd,path,info):
+        try:
+            cfd=opened(fd,POSTGRESQL_RPM_DATA,info)
+            try:
+                for name in POSTGRESQL_RPM_FILES:
+                    try:os.stat(name,dir_fd=cfd,follow_symlinks=False)
+                    except FileNotFoundError:continue
+                    capture(cfd,path,name)
+            finally:os.close(cfd)
+        except TimeoutError:raise
+        except (OSError,ValueError):gap(path,'PostgreSQL data directory inaccessible or changed')
+    def data_entry(fd,parent):
+        # The data directory itself, by lstat: absent is no cluster, a symlink is disclosed and not followed.
+        try:info=os.stat(POSTGRESQL_RPM_DATA,dir_fd=fd,follow_symlinks=False)
+        except FileNotFoundError:return None
+        if stat.S_ISLNK(info.st_mode):gap(parent/POSTGRESQL_RPM_DATA,'Symlinked PostgreSQL directory not followed');return None
+        return info if stat.S_ISDIR(info.st_mode) else None
+    try:
+        with scan_root(root) as fd:
+            versions=[]
+            with os.scandir(fd) as entries:
+                for entry in entries:
+                    report['entries_examined']+=1
+                    if report['entries_examined']>SCAN_MAX_ENTRIES or time.monotonic()>deadline:raise TimeoutError('Traversal budget exhausted')
+                    if not re.fullmatch(POSTGRESQL_RPM_VERSION,entry.name):continue
+                    info=entry.stat(follow_symlinks=False)
+                    if stat.S_ISLNK(info.st_mode):gap(root/entry.name,'Symlinked PostgreSQL directory not followed');continue
+                    if not stat.S_ISDIR(info.st_mode):continue
+                    if len(versions)>=POSTGRESQL_DATA_LIMIT:gap(root,'PostgreSQL directory limit reached');break
+                    versions.append((entry.name,info))
+            info=data_entry(fd,root)
+            if info is not None:cluster(fd,root/POSTGRESQL_RPM_DATA,info)
+            for version,vinfo in sorted(versions):
+                try:
+                    vfd=opened(fd,version,vinfo)
+                    try:
+                        info=data_entry(vfd,root/version)
+                        if info is not None:cluster(vfd,root/version/POSTGRESQL_RPM_DATA,info)
+                    finally:os.close(vfd)
+                except TimeoutError:raise
+                except (OSError,ValueError):gap(root/version,'PostgreSQL version directory inaccessible or changed')
+    except FileNotFoundError:report['missing_roots'].append(POSTGRESQL_RPM_ROOT)
+    except TimeoutError:raise
+    except OSError:gap(root,'PostgreSQL data root inaccessible or symlinked')
+
+
 def lvm_host_tag_files(report,deadline,gap,capture):
     """Capture /etc/lvm/lvm_<tag>.conf only (#1599): one directory listing, never a walk. Read-only; the
     directory is opened with O_NOFOLLOW, and capture() records a symlinked name without following it."""
@@ -4006,6 +4107,44 @@ def lvm_host_tag_files(report,deadline,gap,capture):
     except FileNotFoundError:report['missing_roots'].append(LVM_TAG_ROOT)
     except TimeoutError:raise
     except OSError:gap(root,'LVM configuration directory inaccessible or symlinked')
+
+
+def dkms_module_confs(report,deadline,gap,capture):
+    """Capture /usr/src/<module>-<version>/dkms.conf only (#1524): one listing of /usr/src, never a walk of
+    the source trees. Read-only; each directory is opened with O_NOFOLLOW and verified against its lstat identity,
+    and capture() records a symlinked dkms.conf without following it."""
+    root=Path(DKMS_SOURCE_ROOT)
+    try:
+        with scan_root(root) as fd:
+            found=[]
+            with os.scandir(fd) as entries:
+                for entry in entries:
+                    report['entries_examined']+=1
+                    if report['entries_examined']>SCAN_MAX_ENTRIES or time.monotonic()>deadline:raise TimeoutError('Traversal budget exhausted')
+                    if entry.name.startswith('.') or not re.fullmatch(DKMS_SOURCE_NAME,entry.name):continue
+                    info=entry.stat(follow_symlinks=False)
+                    if stat.S_ISLNK(info.st_mode):gap(root/entry.name,'Symlinked DKMS source directory not followed');continue
+                    if stat.S_ISDIR(info.st_mode):found.append((entry.name,info))
+            found.sort(key=lambda item:item[0].encode('utf-8','surrogateescape'))
+            captured=0
+            for name,info in found:
+                path=root/name
+                try:
+                    child=os.open(name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+                    try:
+                        now=os.fstat(child)
+                        if (now.st_dev,now.st_ino)!=(info.st_dev,info.st_ino):raise ValueError('Directory changed')
+                        try:os.stat(DKMS_MODULE_CONF,dir_fd=child,follow_symlinks=False)
+                        except FileNotFoundError:continue
+                        if captured>=DKMS_SOURCE_LIMIT:gap(root,'DKMS module configuration limit reached');break
+                        captured+=1
+                        capture(child,path,DKMS_MODULE_CONF)
+                    finally:os.close(child)
+                except TimeoutError:raise
+                except (OSError,ValueError):gap(path,'DKMS source directory inaccessible or changed')
+    except FileNotFoundError:report['missing_roots'].append(DKMS_SOURCE_ROOT)
+    except TimeoutError:raise
+    except OSError:gap(root,'DKMS source root inaccessible or symlinked')
 
 
 def inspect_systemctl_release(bounded, deadline):
@@ -4165,9 +4304,15 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
     try:
         for value in PERSISTENCE_ROOTS:
             path=Path(value)
+            # A data root is built in only when no saved custom path equals it: an exact custom root stays in
+            # scope as custom and is walked once by the custom-path loop below (#1835 review).
             if value==POSTGRESQL_DATA_ROOT:
                 # Only cluster postgresql.auto.conf files, never a walk of the data directories (#1597).
-                if value in scope:postgresql_clusters(report,deadline,gap,capture)
+                if value in scope and value not in paths:postgresql_clusters(report,deadline,gap,capture)
+                continue
+            if value==POSTGRESQL_RPM_ROOT:
+                # Only RPM-family data-directory postgresql.conf and postgresql.auto.conf (#1597 increment 5).
+                if value in scope and value not in paths:postgresql_rpm_clusters(report,deadline,gap,capture)
                 continue
             # Saved custom paths this root now covers keep their own traversal depth.
             anchors=tuple(p for p in paths if promoted_custom_path(p) and p.startswith(value+'/'))
@@ -4197,6 +4342,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
             except FileNotFoundError:report['missing_roots'].append(value)
             except OSError:gap(path,'Persistence file parent inaccessible')
         if lvm_tag_listing(paths):lvm_host_tag_files(report,deadline,gap,capture)
+        # Only the built-in listing: a saved custom /usr/src keeps its own walk, which already captures the files.
+        if dkms_source_listing(paths) and DKMS_SOURCE_ROOT in scope:dkms_module_confs(report,deadline,gap,capture)
         for value in paths:
             if promoted_custom_path(value):continue
             path=Path(value);selected=False

@@ -42,8 +42,9 @@ def test_data_root_is_built_in_scope_only_without_an_overlapping_custom_path():
     for custom in (DATA, DATA + '/16/main', '/var/lib'):
         scope = agent.validate_custom_paths([custom])
         assert custom in scope and DATA not in scope or custom == DATA and scope.count(DATA) == 1
+    # The RPM-family /var/lib/pgsql root (increment 5) steps aside independently of this one.
     assert DATA in agent.validate_custom_paths(['/var/lib/pgsql'])
-    assert not any(p.startswith('/var/lib/pgsql') for p in default)
+    assert '/var/lib/pgsql' in default and not any(p.startswith('/var/lib/pgsql/') for p in default)
     assert len(agent.validate_custom_paths([f'/opt/app{i}' for i in range(16)])) <= persistence.MAX_SCOPE
 
 

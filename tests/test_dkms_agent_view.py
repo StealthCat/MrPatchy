@@ -204,10 +204,13 @@ def test_validator_rejects_reports_agents_never_produce(mutate):
 def test_validator_rejects_paths_the_agent_never_reduces():
     good = report('a=1\n')
     for path in ('/etc/dkms/sign_helper.sh', '/etc/dkms/framework.conf.d/.hidden.conf', '/etc/dkms/sub/x.conf',
-                 '/etc/dkms/framework.conf.d/a.txt', '/etc/dkmsx.conf', '/usr/src/zfs-2.2/dkms.conf'):
+                 '/etc/dkms/framework.conf.d/a.txt', '/etc/dkmsx.conf', '/usr/src/zfs-2.2/sub/dkms.conf',
+                 '/usr/src/dkms.conf', '/usr/src/.zfs-2.2/dkms.conf', '/usr/src/zfs-2.2/Makefile',
+                 '/var/lib/dkms/zfs/2.2/source/dkms.conf'):
         with pytest.raises(ValueError):
             persistence.validate_dkms(good, path)
-    for path in (FRAMEWORK, D + '/a.conf', ROOT + '/zfs.conf', ROOT + '/zfs-2.2.2-6.8.0-1-generic.conf', ROOT + '/.x.conf'):
+    for path in (FRAMEWORK, D + '/a.conf', ROOT + '/zfs.conf', ROOT + '/zfs-2.2.2-6.8.0-1-generic.conf', ROOT + '/.x.conf',
+                 '/usr/src/zfs-2.2.2/dkms.conf'):
         persistence.validate_dkms(good, path)
     entry = row(FRAMEWORK, 'a=1\n')
     entry.update(kind='symlink', target='/x')

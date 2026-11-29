@@ -38,6 +38,22 @@ Semantics follow lvm2 2.03.16 (Ubuntu 24.04 package ``2.03.16-3ubuntu3.2``):
   order and a later value replaces an earlier one. A top-level section whose
   ``tags`` value names no active host tag is skipped. Subsections of a section
   already present are ignored.
+* ``daemons/lvmlockd/lvmlockctl.c``. ``lvmlockctl --kill <vg>`` does not read
+  the tree itself: it runs ``lvm config --typeconfig full
+  global/lvmlockctl_kill_command`` and reads the first output line with
+  ``sscanf("lvmlockctl_kill_command=\"%256[^\n\"]\"")``. ``lvmconfig``
+  prints the raw merged value, so only a single string works. The printed
+  form escapes ``"`` and ``\\`` with a backslash, the read stops at the first
+  ``"`` or newline and keeps at most 256 characters, and the result must
+  start with ``/``. The VG name is appended after a space and
+  ``_run_command_pipe()`` splits the line without a shell: C-locale
+  whitespace separates arguments, ``\\\\`` and backslash-whitespace are
+  literal, and any other backslash pair, control or non-ASCII byte ends the
+  command line. More than 32 arguments runs nothing and counts as a failed
+  kill command. The first argument is ``execvp()``'d. Without a usable
+  command lvmlockctl only logs that the VG's LVs must be deactivated. A
+  command that fails leaves the VG's locks held; one that exits 0 makes
+  lvmlockctl drop them.
 * ``daemons/dmeventd/plugins/thin/dmeventd_thin.c``. A command starting
   ``lvm `` runs inside dmeventd as an lvm command with ``vg/lv`` appended. A
   command starting ``/`` is ``execvp()``'d with the *whole value* as
@@ -116,8 +132,16 @@ NOT_MODELLED = (
     'global_library_dir_library_resolution',
     'program_existence_and_executable_bits',
     'which_lvs_are_thin_cache_vdo_or_monitored',
-    'lvmlockctl_kill_command_shell_or_argv_execution',
+    'lvmlockctl_kill_invoker_and_lvm_path',
 )
+
+KILL_VALUE_MAX = 256
+KILL_MAX_ARGS = 32
+VG_PLACEHOLDER = '<vg>'
+# Stand-in for the appended VG name while splitting. VG names use only
+# [A-Za-z0-9+_.-], which _run_command_pipe() keeps as one argument.
+_VG = '\ue000'
+_C_SPACE = ' \t\n\v\f\r'
 
 _SPACE = ' \t\n\v\f\r'
 _TAG_RE = re.compile(r'[A-Za-z0-9._+-]+')
@@ -528,6 +552,15 @@ def assess(files: list[dict[str, Any]] | None, *, hostname: str | None = None,
         if found is not None:
             raw, path = found
             entry['configured_in'] = path
+        if found is not None and kind == 'command':
+            # lvmlockctl reads lvmconfig's printed raw value, not _find_config_str().
+            if len(raw) == 1 and raw[0][0] == 'string':
+                value = raw[0][1]
+                source = path
+            else:
+                result['warnings'].append({'reason': 'kill_command_not_a_single_string_not_run',
+                                           'setting': setting, 'path': path})
+        elif found is not None:
             # _find_config_str() reads only the first value of an array.
             if len(raw) > 1 and raw[0][0] == 'string':
                 result['warnings'].append({'reason': 'array_first_value_used',
@@ -558,9 +591,8 @@ def assess(files: list[dict[str, Any]] | None, *, hostname: str | None = None,
                                                'setting': setting})
             else:
                 entry['mode'] = 'invalid_monitoring_fails'
-        elif kind == 'command' and value:
-            entry['program'] = value.split()[0] if value.split() else value
-            entry['argv'] = [*value.split(), '<vg>']
+        elif kind == 'command':
+            _kill_command(entry, found[0] if found is not None else None)
         elif kind == 'executable' and value:
             entry['program'] = value
         elif kind == 'library':
@@ -572,3 +604,97 @@ def assess(files: list[dict[str, Any]] | None, *, hostname: str | None = None,
         for entry in result['settings']:
             entry['runs_only_if_config_loads'] = True
     return result
+
+
+def _split_command_line(line: str, vg_at: int | None = None) -> tuple[list[str] | None, str | None]:
+    """``_run_command_pipe()`` argument splitting (lvmlockctl.c, C locale).
+
+    ``vg_at`` is the index of the appended VG marker. The marker is accepted
+    only at that position; the same character anywhere else is configuration
+    text and stops splitting like any other non-ASCII character.
+
+    Returns ``(argv, stop)``. ``argv`` is None when the 32-argument limit means
+    nothing is run. ``stop`` names why splitting ended early, if it did.
+    """
+    argv: list[str] = []
+    arg: list[str] = []
+    stop = None
+    i = 0
+    n = len(line)
+    while i < n:
+        if len(argv) == KILL_MAX_ARGS:
+            return None, None
+        ch = line[i]
+        if ch == '\\':
+            if i == n - 1:
+                stop = 'trailing_backslash'
+                break
+            i += 1
+            ch = line[i]
+            if ch == '\\' or ch in _C_SPACE:
+                arg.append(ch)
+                i += 1
+                continue
+            stop = 'backslash_sequence'
+            break
+        if i == vg_at or '!' <= ch <= '~':
+            arg.append(ch)
+        elif ch in _C_SPACE:
+            if arg:
+                argv.append(''.join(arg))
+            arg = []
+        else:
+            stop = 'control_or_non_ascii_character'
+            break
+        i += 1
+    if arg:
+        if len(argv) >= KILL_MAX_ARGS:
+            return None, None
+        argv.append(''.join(arg))
+    return argv, stop
+
+
+def _kill_command(entry: dict[str, Any], raw: list[tuple[str, Any]] | None) -> None:
+    """How ``lvmlockctl --kill <vg>`` runs ``global/lvmlockctl_kill_command``."""
+    entry['shell'] = False
+    entry['on_success'] = 'lvmlockctl_drops_the_vg_locks'
+    entry['on_failure'] = 'vg_locks_stay_held_deactivate_lvs_manually'
+
+    def not_run(reason: str) -> None:
+        entry['mode'] = 'not_run_no_usable_command'
+        entry['not_run_reason'] = reason
+        entry['disabled'] = True
+
+    if raw is None:
+        return not_run('empty_value')
+    if len(raw) != 1 or raw[0][0] != 'string':
+        return not_run('not_a_single_string')
+    printed = raw[0][1].replace('\\', '\\\\').replace('"', '\\"')
+    end = len(printed)
+    for stop in ('"', '\n'):
+        if stop in printed:
+            end = min(end, printed.index(stop))
+    value = printed[:min(end, KILL_VALUE_MAX)]
+    if end > KILL_VALUE_MAX:
+        entry['read_truncated'] = 'value_over_256_characters'
+    elif end < len(printed):
+        entry['read_truncated'] = 'quote_or_newline_in_value'
+    entry['read_value'] = value
+    if not value:
+        return not_run('empty_value')
+    if value[0] == ' ':
+        return not_run('leading_space')
+    if value[0] != '/':
+        return not_run('not_an_absolute_path')
+    entry['disabled'] = False
+    argv, stop = _split_command_line(value + ' ' + _VG, vg_at=len(value) + 1)
+    if argv is None:
+        entry['mode'] = 'not_run_argument_limit_kill_fails'
+        entry['argument_limit'] = KILL_MAX_ARGS
+        return
+    entry['mode'] = 'argv_no_shell'
+    entry['argv'] = [a.replace(_VG, VG_PLACEHOLDER) for a in argv]
+    entry['program'] = entry['argv'][0]
+    entry['vg_name_appended'] = any(_VG in a for a in argv)
+    if stop:
+        entry['split_stopped'] = stop
