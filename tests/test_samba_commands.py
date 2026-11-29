@@ -170,7 +170,9 @@ def test_unobserved_config_and_not_evaluated_parameters():
     assert sc.analyze(None)['gaps'][0]['code'] == 'unobserved_config'
     r = sc.analyze('[global]\nconfig backend = file\nmessage command = /bin/msg %s\ndns update command = /bin/dns\n'
                    '[p]\npath=/p\nprint command = lpr %s\n')
-    assert r['complete'] and r['configured_not_evaluated'] == ['dns update command', 'print command']
+    assert r['complete'] and r['configured_not_evaluated'] == ['dns update command']
+    # #1580 increment 6: a print command on a share that is not printable never runs.
+    assert not [c for c in r['commands'] if c['parameter'] == 'print command']
     msg = r['commands'][0]
     assert msg['parameter'] == 'message command' and msg['account'] == 'guest'
 

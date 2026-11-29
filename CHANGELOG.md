@@ -1,3 +1,16 @@
+## 1.153.0 — 2026-11-29
+
+1. [PR #1795](https://github.com/StealthCat/MrPatchy/pull/1795): Startup Files lists the commands that `/etc/gitconfig` can make every git call run: aliases, pagers, editors, `core.sshCommand`/`gitProxy`/`askPass`/`fsmonitor`/`hooksPath`, credential helpers, drivers, gpg programs, `uploadPack.packObjectsHook` and `hook.*.command`. It shows each command's kind, shell use, trigger, key and line. Agents parse the hashed file with git 2.43 rules, run nothing and open no includes. Security: they report only the entries the contract reads; URL userinfo (including malformed userinfo) and credential-like values are redacted, values are bounded to 512 characters, each changed line is marked inexact, and other entries such as `http.extraHeader` are only counted. Includes, oversized, NUL-containing and non-UTF-8 files are shown as blocking gaps or explicit states. Compatibility: an additive optional inventory key excluded from `metadata()` comparisons; older agents keep showing hash-only rows. Includes the commits of #1789, which it replaces. Increment 3 of #1535, which stays open.
+2. [PR #1797](https://github.com/StealthCat/MrPatchy/pull/1797): Samba evaluation in Startup Files now shows the generic print backend's `print`, `lpq`, `lprm`, `lppause`, `lpresume`, `queuepause` and `queueresume` commands on printable shares. It follows smbd's `printing` type resets, `[printers]` rules and the cups/iprint exclusions, and gives each entry's effective type and value source. These commands were previously listed only as "configured but not evaluated". Agents now also keep the `printing`, `printable` and `print ok` lines (report format 2). Compatibility: reports from older agents are still accepted and show a blocking `printing_not_reported` gap. No schema, authentication, scheduling or response-authorization change. Increment 6 of #1580, which stays open.
+
+Integrated together through batch [PR #1801](https://github.com/StealthCat/MrPatchy/pull/1801). This source update does not publish a Docker image.
+
+## 1.152.3 — 2026-11-29
+
+1. [PR #1793](https://github.com/StealthCat/MrPatchy/pull/1793): Authlib is updated from 1.9.9 to 1.9.10, and its hashed runtime lock entry is regenerated so container builds install the declared version. This includes the Dependabot bump from #1787. Both lock hashes match PyPI's published sums; 1.9.10 has the same Python floor and dependency requirements, so no other lock entries change. Compatibility: no application code, settings, schema or supported runtime change; deployments receive Authlib 1.9.10 when built from the updated lock. Fixes #1791.
+
+Integrated through [PR #1798](https://github.com/StealthCat/MrPatchy/pull/1798). This source update does not publish a Docker image.
+
 ## 1.152.2 — 2026-11-29
 
 1. [PR #1790](https://github.com/StealthCat/MrPatchy/pull/1790): CodeQL initialization and analysis now both use `github/codeql-action` v4.39.5 (pinned to `915412f`), and Dependabot groups future `github/codeql-action/*` updates into one pull request so the two actions cannot drift apart. This includes the split bumps from #1783 and #1784. Regression tests check pin parity and the Dependabot group. Compatibility: no runtime, schema or deployment configuration change. Fixes #1788.

@@ -1,5 +1,5 @@
 """Compare bounded, immutable startup inventories; differences are not malware verdicts."""
-from . import host_lifecycle, samba_commands
+from . import git_system_config, host_lifecycle, samba_commands
 import re
 from pathlib import PurePosixPath
 
@@ -731,6 +731,7 @@ def validate_dhcpd(report,path):
 # app/samba_commands reads: section headers, tracked parameters and the line Samba rejects the file at.
 SAMBA_DIR='/etc/samba'
 SAMBA_KEYS={'parsed','error','lines','dropped','truncated'}
+SAMBA_FORMAT=2
 SAMBA_LINE_KEYS={'section':{'line','op','name'},'set':{'line','op','name','value','redacted'},'reject':{'line','op','reason'}}
 SAMBA_REJECTS=('section_without_bracket','empty_parameter_name')
 SAMBA_ERRORS=('nul_byte','invalid_utf8')
@@ -747,8 +748,10 @@ def _samba_text(value,limit):
 def validate_samba(report,path):
     """Strictly validate one file's reduced Samba logical lines (#1580)."""
     if not path.startswith(SAMBA_DIR+'/'):raise ValueError('Samba lines outside /etc/samba')
-    if not isinstance(report,dict) or set(report)!=SAMBA_KEYS or type(report['parsed']) is not bool or type(report['truncated']) is not bool:
+    if not isinstance(report,dict) or set(report)-{'format'}!=SAMBA_KEYS or type(report['parsed']) is not bool or type(report['truncated']) is not bool:
         raise ValueError('Invalid Samba lines')
+    # Format 2 agents (#1580 increment 6) also keep printing/printable lines; older reports have no format key.
+    if 'format' in report and (type(report['format']) is not int or report['format']!=SAMBA_FORMAT):raise ValueError('Invalid Samba format')
     if type(report['dropped']) is not int or not 0<=report['dropped']<=SAMBA_LINE_NUMBER:raise ValueError('Invalid Samba lines')
     items=report['lines']
     if not isinstance(items,list) or len(items)>SAMBA_LINES:raise ValueError('Invalid Samba lines')
@@ -1022,6 +1025,53 @@ def validate_rsnapshot(report,path):
     return len(statements)
 
 
+# System git configuration (#1535): the agent parses /etc/gitconfig with git 2.43's config.c rules (target/agent.py
+# parse_git_system_config) and reports only the entries app/git_system_config reads; every other entry is counted.
+GIT_SYSTEM_CONFIG=git_system_config.SYSTEM_PATH
+GIT_CONFIG_KEYS={'parsed','error','syntax_error','entries','withheld','inexact','whitespace_dependent','truncated'}
+GIT_CONFIG_ERRORS=('over_limit','nul_byte','invalid_utf8')
+GIT_CONFIG_SYNTAX=('unterminated_quote','invalid_escape','unterminated_section','invalid_section','invalid_subsection',
+                   'invalid_key','invalid_key_line','too_many_entries')
+GIT_CONFIG_REPORTED=1024
+GIT_CONFIG_LINES=git_system_config.MAX_TEXT+1
+GIT_CONFIG_SECTION=re.compile(r'[a-z0-9.-]+')
+GIT_CONFIG_KEY=re.compile(r'[a-z][a-z0-9-]*')
+
+
+def validate_git_config(report,path):
+    """Strictly validate the /etc/gitconfig entries reported by newer agents (#1535)."""
+    if path!=GIT_SYSTEM_CONFIG:raise ValueError('git configuration entries outside /etc/gitconfig')
+    if not isinstance(report,dict) or set(report)!=GIT_CONFIG_KEYS or any(type(report[k]) is not bool for k in ('parsed','truncated')):
+        raise ValueError('Invalid git configuration report')
+    entries,inexact,spaced,withheld,syntax=report['entries'],report['inexact'],report['whitespace_dependent'],report['withheld'],report['syntax_error']
+    if not isinstance(entries,list) or len(entries)>GIT_CONFIG_REPORTED:raise ValueError('Invalid git configuration entries')
+    for lines in (inexact,spaced):
+        if not isinstance(lines,list) or len(lines)>GIT_CONFIG_REPORTED or len(set(lines))!=len(lines):raise ValueError('Invalid git configuration lines')
+    if type(withheld) is not int or not 0<=withheld<=git_system_config.MAX_ENTRIES:raise ValueError('Invalid git configuration withheld count')
+    empty=not entries and not inexact and not spaced and not withheld and not report['truncated']
+    if not report['parsed']:
+        if report['error'] not in GIT_CONFIG_ERRORS or syntax is not None or not empty:raise ValueError('Invalid git configuration error')
+        return 0
+    if report['error'] is not None:raise ValueError('Invalid git configuration error')
+    if syntax is not None:
+        if not isinstance(syntax,dict) or set(syntax)!={'line','reason'} or type(syntax['line']) is not int or not 1<=syntax['line']<=GIT_CONFIG_LINES or syntax['reason'] not in GIT_CONFIG_SYNTAX or not empty:
+            raise ValueError('Invalid git configuration syntax error')
+        return 0
+    previous=1;lines=set()
+    for item in entries:
+        if not isinstance(item,dict) or set(item)!={'line','section','subsection','key','value'}:raise ValueError('Invalid git configuration entry')
+        line,section,sub,key,value=(item[k] for k in ('line','section','subsection','key','value'))
+        if type(line) is not int or not previous<=line<=GIT_CONFIG_LINES:raise ValueError('Invalid git configuration entry line')
+        if not isinstance(section,str) or not GIT_CONFIG_SECTION.fullmatch(section) or (sub is None and '.' in section):raise ValueError('Invalid git configuration section')
+        if sub is not None and (not isinstance(sub,str) or len(sub)>CRON_COMMAND_LIMIT or any(c in sub for c in '\n\x00')):raise ValueError('Invalid git configuration subsection')
+        if not isinstance(key,str) or not GIT_CONFIG_KEY.fullmatch(key):raise ValueError('Invalid git configuration key')
+        if value is not None and (not isinstance(value,str) or len(value)>CRON_COMMAND_LIMIT or '\x00' in value):raise ValueError('Invalid git configuration value')
+        if not git_system_config.retained(section,sub,key):raise ValueError('git configuration entry not retained by agents')
+        lines.add(line);previous=line
+    if not all(type(i) is int and i in lines for i in inexact+spaced):raise ValueError('Invalid git configuration lines')
+    return len(entries)
+
+
 # collectd (#1551): agents reduce each file under /etc/collectd, /etc/collectd.conf and /etc/collectd.d to the
 # items app/collectd_exec reads (target/agent.py parse_collectd). Only top-level Include (with Filter),
 # LoadPlugin, AutoLoadPlugin and PluginDir items and <Plugin exec> blocks keep values; other <Plugin exec>
@@ -1189,8 +1239,8 @@ def validate_squid(report,path):
 
 
 def metadata(row):
-    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/DKMS detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','lighttpd','lvm','postgresql','dhcpd','rsnapshot','samba','collectd','cups','pam_namespace','squid','dkms')} if row is not None else None
+    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/DKMS/git detail, for comparisons and incident evidence."""
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','lighttpd','lvm','postgresql','dhcpd','rsnapshot','samba','collectd','cups','pam_namespace','squid','dkms','git_config')} if row is not None else None
 
 
 # 50 built-in paths plus 16 custom paths exceeded 64 when pam_namespace joined built-in scope (#1564).
@@ -1271,6 +1321,9 @@ def validate(inventory):
         if 'rsnapshot' in row:
             if row['kind']!='regular':raise ValueError('rsnapshot statements require a regular file')
             validate_rsnapshot(row['rsnapshot'],path)
+        if 'git_config' in row:
+            if row['kind']!='regular':raise ValueError('git configuration entries require a regular file')
+            validate_git_config(row['git_config'],path)
         if 'collectd' in row:
             if row['kind']!='regular':raise ValueError('collectd items require a regular file')
             validate_collectd(row['collectd'],path)
