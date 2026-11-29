@@ -120,8 +120,9 @@ def test_catalogs_label_conf_and_state_the_gap():
     mechanism = next(m for m in startup_catalog._MECHANISMS if m['id'] == 'git_system')
     assert mechanism['parse'] == 'metadata' and mechanism['trigger'] == 'event' and mechanism['scope'] == 'system'
     assert [loc['path'] for loc in mechanism['locations']] == [CONF]
-    assert any(CONF in gap and 'not yet parsed' in gap and 'aliases' in gap and 'includes' in gap
-               for gap in startup_inventory.GAPS)
+    # Increment 3 parses the file; the gap now names what stays unevaluated (#1535).
+    assert any(CONF in gap and 'aliases' in gap and 'Files it includes are not collected' in gap
+               and 'not yet parsed' not in gap for gap in startup_inventory.GAPS)
 
 
 def test_saved_monitor_policy_with_promoted_conf_path_is_accepted(admin):

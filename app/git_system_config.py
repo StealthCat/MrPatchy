@@ -132,6 +132,32 @@ EXECUTION_KINDS = tuple(sorted({v[0] for v in _SIMPLE_KEYS.values()} | {v[0] for
                                | {'alias', 'credential_helper', 'pager', 'hooks_path'}))
 
 
+# Names whose values the derivation below reads. Agents report only these entries with values
+# (target/agent.py parse_git_system_config); every other entry is counted, never transmitted.
+RETAINED_NAMES = frozenset(_SIMPLE_KEYS) | {'core.hookspath', 'include.path', 'protocol.allow',
+                                            'protocol.ext.allow'}
+
+
+def entry_name(section: str | None, subsection: str | None, key: str) -> str:
+    """The canonical ``git config --list`` name of one entry."""
+    return '.'.join(p for p in (section, subsection, key) if p is not None)
+
+
+def retained(section: str | None, subsection: str | None, key: str) -> bool:
+    """Whether the execution derivation reads this entry's value (or presence)."""
+    if entry_name(section, subsection, key) in RETAINED_NAMES:
+        return True
+    if section == 'includeif':
+        return key == 'path' and subsection is not None
+    if section in ('alias', 'credential'):
+        return section == 'alias' or key == 'helper'
+    if section == 'pager':
+        return subsection is None
+    if section == 'hook':
+        return key == 'command'
+    return (section, key) in _DRIVER_KEYS and subsection is not None
+
+
 class _SyntaxError(Exception):
     def __init__(self, line: int, reason: str) -> None:
         super().__init__(reason)
@@ -289,7 +315,7 @@ def parse_config(text: str, *, inner_whitespace: str = 'space') -> list[dict[str
                     raise _SyntaxError(line, 'invalid_key_line')
                 value = _parse_value(r, verbatim)
             k = ''.join(key)
-            name = '.'.join(p for p in (section, subsection, k) if p is not None)
+            name = entry_name(section, subsection, k)
             entries.append({'line': line, 'name': name, 'section': section,
                             'subsection': subsection, 'key': k, 'value': value})
             if len(entries) > MAX_ENTRIES:
@@ -329,7 +355,11 @@ def assess_system_gitconfig(files: Mapping[str, str | None] | None, *,
     ``files`` maps absolute paths to captured text. A value of None records
     that the file was observed to be absent or unreadable; a path missing from
     the mapping was not captured. ``inner_whitespace`` is passed to
-    ``parse_config``.
+    ``parse_config``. A value may instead be an already-parsed file:
+    ``{'entries': [...]}`` with the ``line``, ``section``, ``subsection``,
+    ``key`` and ``value`` of each entry ``parse_config`` returns (an agent
+    report may omit entries that ``retained`` rejects), or
+    ``{'syntax_error': (line, reason)}``.
     """
     if inner_whitespace not in WHITESPACE_MODES:
         raise ValueError(f'inner_whitespace must be one of {WHITESPACE_MODES}')
@@ -360,17 +390,27 @@ def assess_system_gitconfig(files: Mapping[str, str | None] | None, *,
         text = files.get(file)  # type: ignore[union-attr]
         if text is None:
             return
-        total += len(text)
-        if len(text) > MAX_TEXT or total > MAX_TEXT * 4:
-            gap('text_too_large', file=file, limit=MAX_TEXT)
-            return
-        result['files'].append({'path': file, 'present': True, 'depth': depth, 'condition': condition})
-        try:
-            parsed = parse_config(text, inner_whitespace=inner_whitespace)
-        except ValueError as exc:
-            line, reason = exc.args
-            gap('syntax_error', file=file, line=line, detail=reason)
-            return
+        if isinstance(text, Mapping):
+            result['files'].append({'path': file, 'present': True, 'depth': depth, 'condition': condition})
+            if text.get('syntax_error') is not None:
+                line, reason = text['syntax_error']
+                gap('syntax_error', file=file, line=line, detail=reason)
+                return
+            parsed = [{'line': e['line'], 'name': entry_name(e['section'], e['subsection'], e['key']),
+                       'section': e['section'], 'subsection': e['subsection'], 'key': e['key'],
+                       'value': e['value']} for e in text['entries']]
+        else:
+            total += len(text)
+            if len(text) > MAX_TEXT or total > MAX_TEXT * 4:
+                gap('text_too_large', file=file, limit=MAX_TEXT)
+                return
+            result['files'].append({'path': file, 'present': True, 'depth': depth, 'condition': condition})
+            try:
+                parsed = parse_config(text, inner_whitespace=inner_whitespace)
+            except ValueError as exc:
+                line, reason = exc.args
+                gap('syntax_error', file=file, line=line, detail=reason)
+                return
         for entry in parsed:
             entry = {**entry, 'file': file, 'condition': condition, 'include_chain': list(chain)}
             entries.append(entry)
