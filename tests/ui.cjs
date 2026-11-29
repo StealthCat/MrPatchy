@@ -259,6 +259,7 @@ const assert=require('assert/strict');
     await require('./ui_startup_clamav.cjs')(page,capture);
     await require('./ui_startup_lvm.cjs')(page,capture);
     await require('./ui_startup_rsnapshot.cjs')(page,capture);
+    await require('./ui_startup_rsnapshot_levels.cjs')(page,capture);
     await require('./ui_startup_git_system.cjs')(page,capture);
     await require('./ui_startup_squid.cjs')(page,capture);
     await require('./ui_startup_collectd.cjs')(page,capture);

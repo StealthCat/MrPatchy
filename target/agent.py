@@ -2282,14 +2282,15 @@ def parse_lvm_conf(data):
 # rsnapshot configuration (#1530): /etc/rsnapshot.conf is split, from the hashed bytes, into the logical lines
 # rsnapshot 1.4.5 parse_config_file() reads (comments, blank lines, continuation joining, tab-separated fields and
 # the final-"0" stop), exactly as app/rsnapshot_commands does. Nothing is run and no include_conf file is opened.
-# Only the directives that make rsnapshot run programs, plus snapshot_root and backup sources the contract checks,
-# keep their values; every other directive keeps its name and whether it had a value. Command fields get the cron
+# Only the directives that make rsnapshot run programs, plus snapshot_root and backup sources the contract checks and
+# the retain/interval/sync_first lines that decide which level a cron job runs, keep their values; every other directive keeps its name and whether it had a value. Command fields get the cron
 # best-effort redaction and fields are cut to 512 characters; both are flagged as inexact by line number.
 RSNAPSHOT_CONF = '/etc/rsnapshot.conf'
 RSNAPSHOT_COMMANDS = frozenset(('include_conf','cmd_preexec','cmd_postexec','backup_script','backup_exec'))
 RSNAPSHOT_KEPT = RSNAPSHOT_COMMANDS|frozenset(('cmd_rsync','cmd_ssh','cmd_cp','cmd_rm','cmd_logger','cmd_du',
                                               'cmd_rsnapshot_diff','linux_lvm_cmd_lvcreate','linux_lvm_cmd_lvremove',
-                                              'linux_lvm_cmd_mount','linux_lvm_cmd_umount','snapshot_root','backup'))
+                                              'linux_lvm_cmd_mount','linux_lvm_cmd_umount','snapshot_root','backup',
+                                              'retain','interval','sync_first'))
 RSNAPSHOT_STATEMENTS = 1024
 RSNAPSHOT_NAME_LIMIT = 120
 RSNAPSHOT_SPACE = ' \t\n\r\f\v'
@@ -4069,6 +4070,27 @@ def dkms_module_confs(report,deadline,gap,capture):
     except OSError:gap(root,'DKMS source root inaccessible or symlinked')
 
 
+def inspect_systemctl_release(bounded, deadline):
+    """Read the local systemctl binary's release with a bounded version probe."""
+    remaining = min(2, deadline - time.monotonic())
+    if remaining <= 0:
+        return {'state': 'unavailable'}
+    try:
+        output, _ = bounded(
+            ['systemctl', '--version'], timeout=remaining, limit=4096,
+            env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C', 'SYSTEMD_COLORS': '0'},
+        )
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+        return {'state': 'unavailable'}
+    if len(output) > 4096 or '\x00' in output:
+        return {'state': 'unrecognized'}
+    first = output.partition('\n')[0].rstrip(' \t\r')
+    match = re.fullmatch(r'systemd ([1-9][0-9]{0,3})(?: \([\x21-\x7e][\x20-\x7e]{0,127}\))?', first)
+    if not match:
+        return {'state': 'unrecognized'}
+    return {'state': 'observed', 'release': int(match[1])}
+
+
 def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
     paths=[] if custom_paths is None else custom_paths
     scope=validate_custom_paths(paths)
@@ -4325,6 +4347,14 @@ def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False
     if persistence:report['persistence']=persistence_inventory(min(deadline,time.monotonic()+15),custom_paths,cron_jobs is True)
     incomplete=report['gaps'] or any(row['state']=='incomplete' for row in report['packages']) or (persistence and report['persistence']['state']=='incomplete')
     report['state']='incomplete' if incomplete else 'collected'
+    context = report['persistence']
+    if context is not None and cron_jobs is True and '/etc/systemd/system' in context['scope']:
+        context['systemctl_release'] = inspect_systemctl_release(bounded, deadline)
+        report['finished'] = time.time()
+        # Keep the same inspection receipt bound as the controller (app/incidents.py).
+        if len(json.dumps(report)) <= 2_000_000:
+            return report
+        del context['systemctl_release']
     report['finished']=time.time()
     inventory = report['persistence']
     if inventory is not None and 'runit_directories' in inventory and len(json.dumps(report)) > SECURITY_INSPECTION_REPORT_LIMIT:
