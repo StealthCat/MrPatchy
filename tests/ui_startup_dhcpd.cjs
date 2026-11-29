@@ -38,6 +38,31 @@ module.exports=async(page,capture)=>{
   await open();
   await page.locator('.startup-dhcpd-refused').waitFor();await page.getByText('No execute() statements found in this file.',{exact:true}).waitFor();
   await page.locator('.startup-dhcpd-errors summary').click();assert.match(await page.locator('.startup-dhcpd-errors').innerText(),/expecting_quoted_string line 3/);
+  await page.locator('.startup-dhcpd-command').getByText('was not reported by this agent version',{exact:false}).waitFor();
+  // A reported defaults file: the command line, the account it sets, another configuration file and a test run.
+  const cl=extra=>({unit:'isc-dhcp-server.service',unit_starts:true,reads_config:true,serves_packets:true,stop_reason:null,stop_detail:'',argv:['dhcpd','-user','dhcpd','-group','dhcpd','-f','-4','-pf','/run/dhcp-server/dhcpd.pid','-cf','/etc/dhcp/dhcpd.conf','eth0','-user','<b id=dhInj>root</b>'],config_path:'/etc/dhcp/dhcpd.conf',config_test:false,interfaces:['eth0'],chroot:null,variables:['INTERFACESv4'],ignored_variables:[],complete:true,not_modelled:[],gaps:[],source:'reported',contract_version:1,origin:'not_assessed',authorizes_response:false,...extra});
+  const user={user:'<b id=dhInj>root</b>',group:'dhcpd',source:'packaged_unit_and_defaults',runs_only_if_accounts_exist:true};
+  body=respond([row('/etc/dhcp/dhcpd.conf',{dhcpd_state:'parsed',dhcpd:view({process_user:user,gaps:[],command_line:cl(),reads_this_file:true})}),
+   row('/etc/default/isc-dhcp-server',{mechanism:'dhcpd_defaults',mechanism_label:'ISC DHCP server defaults',dhcpd_defaults_state:'parsed'})]);
+  await open();
+  assert.match(await page.locator('.startup-dhcpd-command').innerText(),/dhcpd command line built by isc-dhcp-server\.service from \/etc\/default\/isc-dhcp-server: dhcpd -user dhcpd .* -cf \/etc\/dhcp\/dhcpd\.conf eth0 -user <b id=dhInj>root<\/b>\. Unit drop-ins/);
+  await page.getByText('before dhcpd drops to <b id=dhInj>root</b> (from the packaged unit and the defaults file; dhcpd stops if the account does not exist)',{exact:false}).waitFor();
+  await page.getByText('dhcpd command-line defaults: variable names and the INTERFACESv4/INTERFACESv6 values were reported',{exact:false}).waitFor();
+  assert.equal(await page.locator('#dhInj').count(),0);
+  assert.equal(await page.locator('.startup-dhcpd-other-config, .startup-dhcpd-not-read, .startup-dhcpd-config-test').count(),0);
+  body=respond([row('/etc/dhcp/dhcpd.conf',{dhcpd_state:'parsed',dhcpd:view({process_user:user,command_line:cl({config_path:'/etc/ltsp/dhcpd.conf',config_test:true,serves_packets:false}),reads_this_file:false,gaps:[{code:'config_path_differs',line:null,detail:'/etc/ltsp/dhcpd.conf',blocking:true}]})})]);
+  await open();
+  assert.match(await page.locator('.startup-dhcpd-other-config').innerText(),/dhcpd reads \/etc\/ltsp\/dhcpd\.conf, not this file\./);
+  await page.locator('.startup-dhcpd-config-test').waitFor();
+  await page.locator('.startup-dhcpd-gaps summary').click();assert.match(await page.locator('.startup-dhcpd-gaps').innerText(),/Blocking: dhcpd reads another configuration file \/etc\/ltsp\/dhcpd\.conf/);
+  for(const width of [320,768,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await capture('startup-dhcpd-command-'+width);}
+  await page.setViewportSize({width:1440,height:1000});
+  body=respond([row('/etc/dhcp/dhcpd.conf',{dhcpd_state:'parsed',dhcpd:view({process_user:user,command_line:cl({reads_config:false,serves_packets:false,stop_reason:'version_or_help',stop_detail:'--version'}),reads_this_file:false})}),
+   row('/etc/default/isc-dhcp-server',{mechanism:'dhcpd_defaults',mechanism_label:'ISC DHCP server defaults',dhcpd_defaults_state:'unparsed'})]);
+  await open();
+  assert.match(await page.locator('.startup-dhcpd-not-read').innerText(),/a --version or help argument makes dhcpd exit \(--version\)\. No execute\(\) program below runs/);
+  assert.equal(await page.locator('.startup-dhcpd-other-config').count(),0);
+  await page.getByText('dhcpd command-line defaults: a line is not a plain NAME=value assignment',{exact:false}).waitFor();
   body=respond([row('/etc/dhcp/dhcpd.conf',{dhcpd_state:'not_reported'})]);await open();
   await page.getByText('dhcpd execute() programs: not reported by this agent version.',{exact:false}).waitFor();
   body=respond([row('/etc/dhcp/dhcpd.conf',{dhcpd_state:'unparsed'})]);await open();
