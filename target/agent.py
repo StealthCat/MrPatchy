@@ -1211,7 +1211,7 @@ def validate_custom_paths(paths):
         selected.insert(PERSISTENCE_ROOTS.index(root),root)
     # The LVM host-tag listing (#1599) joins scope the same way, right after the two cascade files.
     if lvm_tag_listing(paths):
-        selected.insert(selected.index(LVM_FILES[-1])+1 if LVM_FILES[-1] in selected else len(selected)-sum(not promoted_custom_path(v) for v in paths),LVM_TAG_ROOT)
+        selected.insert(selected.index(LVM_FILES[-1])+1,LVM_TAG_ROOT)
     return selected
 
 
@@ -2080,8 +2080,10 @@ def lvm_reads(path):
 
 
 def lvm_tag_listing(paths):
-    """Whether built-in scope lists /etc/lvm: only while no saved custom path equals, contains or is inside it."""
+    """Whether built-in scope lists /etc/lvm: only alongside the built-in cascade files, and only while no
+    saved custom path equals, contains or is inside it."""
     root=LVM_TAG_ROOT
+    if not all(p in PERSISTENCE_FILES for p in LVM_FILES):return False
     return not any(v==root or v.startswith(root+'/') or root.startswith(v+'/') for v in paths if not promoted_custom_path(v))
 
 

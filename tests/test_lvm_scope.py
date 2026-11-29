@@ -46,7 +46,6 @@ def test_agent_hashes_cascade_files_without_walking_backups_or_running_commands(
     (lvm / 'archive' / 'vg0_00001.vg').write_text('contents = "Text Format Volume Group"\n')
     (lvm / 'backup' / 'vg0').write_text('contents = "Text Format Volume Group"\n')
     files = (str(lvm / 'lvm.conf'), str(lvm / 'lvmlocal.conf'))
-    monkeypatch.setattr(agent, 'LVM_TAG_ROOT', str(lvm))
     monkeypatch.setattr(agent, 'PERSISTENCE_ROOTS', (str(tmp_path / 'absent.d'),))
     monkeypatch.setattr(agent, 'PERSISTENCE_FILES', files)
     result = agent.persistence_inventory(time.monotonic() + 5, cron_jobs=True)
@@ -63,6 +62,7 @@ def test_agent_hashes_cascade_files_without_walking_backups_or_running_commands(
 def test_absent_cascade_files_are_missing_not_gaps(tmp_path, monkeypatch):
     files = (str(tmp_path / 'lvm' / 'lvm.conf'), str(tmp_path / 'lvm' / 'lvmlocal.conf'))
     monkeypatch.setattr(agent, 'LVM_TAG_ROOT', str(tmp_path / 'lvm'))
+    monkeypatch.setattr(agent, 'LVM_FILES', files)
     monkeypatch.setattr(agent, 'PERSISTENCE_ROOTS', ())
     monkeypatch.setattr(agent, 'PERSISTENCE_FILES', files)
     result = agent.persistence_inventory(time.monotonic() + 5)
@@ -94,6 +94,7 @@ def test_custom_lvm_directory_leaves_cascade_files_to_built_in_scope(tmp_path, m
     monkeypatch.setattr(agent, 'PERSISTENCE_FILES', files)
     monkeypatch.setattr(agent, 'NESTED_PERSISTENCE_FILES', files)
     monkeypatch.setattr(agent, 'LVM_TAG_ROOT', str(lvm))
+    monkeypatch.setattr(agent, 'LVM_FILES', files)
     # The custom directory overlaps the host-tag listing root, so its own walk replaces the listing.
     assert agent.validate_custom_paths([str(lvm)]) == [*files, str(lvm)]
     result = agent.persistence_inventory(time.monotonic() + 5, custom_paths=[str(lvm)])
