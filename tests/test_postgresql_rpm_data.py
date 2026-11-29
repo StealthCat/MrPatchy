@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import os
+import re
 import time
 
 import pytest
@@ -266,3 +267,28 @@ def test_native_rpm_layout_cluster_is_collected_and_evaluated():
     assert view['data_directory'] == DATA and view['files'][0] == CONF
     if os.access(AUTO, os.R_OK):
         assert view['auto_conf'] in view['files'] and 'auto_conf_not_observed' not in [g['code'] for g in view['gaps']]
+
+
+@pytest.mark.parametrize('layout', ['rpm', 'debian'])
+def test_saved_custom_path_equal_to_a_data_root_is_walked_once_and_the_receipt_validates(tmp_path, monkeypatch, layout):
+    """#1835 review: an exact custom data root stays custom scope, so the built-in collector must not also run."""
+    root = tmp_path.resolve() / layout
+    if layout == 'rpm':
+        conf = root / 'data' / 'postgresql.conf'
+        monkeypatch.setattr(agent, 'POSTGRESQL_RPM_ROOT', str(root))
+    else:
+        conf = root / '16' / 'main' / 'postgresql.auto.conf'
+        monkeypatch.setattr(agent, 'POSTGRESQL_DATA_ROOT', str(root))
+    conf.parent.mkdir(parents=True)
+    conf.write_text(MAIN)
+    monkeypatch.setattr(agent, 'PERSISTENCE_ROOTS', (str(root),))
+    monkeypatch.setattr(agent, 'PERSISTENCE_FILES', ())
+    assert agent.validate_custom_paths([str(root)]) == [str(root)]
+    result = agent.persistence_inventory(time.monotonic() + 5, custom_paths=[str(root)], cron_jobs=True)
+    paths = [e['path'] for e in result['entries']]
+    assert paths == [str(conf)] and result['scope'] == [str(root)]
+    if layout == 'rpm':
+        monkeypatch.setattr(persistence, 'POSTGRESQL_RPM_FILE', re.compile(re.escape(str(conf))))
+    else:
+        monkeypatch.setattr(persistence, 'POSTGRESQL_AUTO_CONF', re.compile(re.escape(str(conf))))
+    persistence.validate(result)

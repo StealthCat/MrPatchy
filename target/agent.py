@@ -4204,13 +4204,15 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
     try:
         for value in PERSISTENCE_ROOTS:
             path=Path(value)
+            # A data root is built in only when no saved custom path equals it: an exact custom root stays in
+            # scope as custom and is walked once by the custom-path loop below (#1835 review).
             if value==POSTGRESQL_DATA_ROOT:
                 # Only cluster postgresql.auto.conf files, never a walk of the data directories (#1597).
-                if value in scope:postgresql_clusters(report,deadline,gap,capture)
+                if value in scope and value not in paths:postgresql_clusters(report,deadline,gap,capture)
                 continue
             if value==POSTGRESQL_RPM_ROOT:
                 # Only RPM-family data-directory postgresql.conf and postgresql.auto.conf (#1597 increment 5).
-                if value in scope:postgresql_rpm_clusters(report,deadline,gap,capture)
+                if value in scope and value not in paths:postgresql_rpm_clusters(report,deadline,gap,capture)
                 continue
             # Saved custom paths this root now covers keep their own traversal depth.
             anchors=tuple(p for p in paths if promoted_custom_path(p) and p.startswith(value+'/'))
