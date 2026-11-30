@@ -59,8 +59,8 @@ def test_admission_timing_tracks_batch_selection_and_commit_before_provider(admi
 
     def write_batch(session, context, instances):
         nonlocal elapsed
-        if any(isinstance(row, update_scores.UpdateScore) and row.state == 'running'
-               for row in session.new):
+        # Charge the initial score inserts. The worker links them to a run later.
+        if any(isinstance(row, update_scores.UpdateScore) for row in session.new):
             elapsed += 0.025
 
     def delayed_provider(payload, key):

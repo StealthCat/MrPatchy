@@ -366,7 +366,9 @@ def run_one():
                 if not row:
                     row=UpdateScore(id=key,host_id=host.id,name=package.name,installed=package.installed,candidate=package.candidate);s.add(row)
                 host_ids.add(host.id)
-                row.state='running';row.attempted=now;row.next_at=0;row.model=cfg['ai_model'];row.score=None;row.configuration=''
+                # A stopped worker may leave this attempt without a run link.
+                # It is eligible at the normal retry time and only runs after linkage.
+                row.state='pending';row.attempted=now;row.next_at=0;row.model=cfg['ai_model'];row.score=None;row.configuration=''
                 batch.append({'id':key,**evidence(host,package)})
                 availability.append(package.available_since)
                 if len(batch)>=5:break
@@ -390,7 +392,9 @@ def run_one():
                         ai_runs.timing('oldest_update_age', now - min(availability))
                     key=unseal(encrypted)
                     with Session() as s:
-                        linked = s.execute(update(UpdateScore).where(UpdateScore.id.in_(ids)).values(run_id=run_id))
+                        linked = s.execute(
+                            update(UpdateScore).where(UpdateScore.id.in_(ids)).values(state='running', run_id=run_id)
+                        )
                         if linked.rowcount != len(ids):
                             raise RuntimeError('Could not link every admitted package score to its run.')
                         s.commit()
