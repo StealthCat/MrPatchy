@@ -54,13 +54,16 @@ input, a fatal macro definition, unbalanced conditionals and over-deep
 includes are blocking gaps, and ``complete`` is false whenever one is
 present.
 
-Preprocessing is bounded before it allocates: a logical line (after
-continuation joining or macro substitution) is capped at ``MAX_LINE``,
-the cumulative text produced by macro substitution at ``MAX_EXPANDED`` and
-conditional nesting at ``MAX_NESTING``; each expansion site keeps at most
-``MAX_SITE_TEXT`` characters of its value (with the full length and a
-SHA-256) and all sites together at most ``MAX_EVIDENCE``. Exceeding any of
-these stops the read with a blocking gap.
+Preprocessing is bounded before it allocates: every logical line (a
+standalone line, a joined continuation and the result of macro
+substitution) is capped at ``MAX_LINE``, the cumulative text produced by
+macro substitution at ``MAX_EXPANDED``, conditional nesting at
+``MAX_NESTING`` and the retained site evidence at ``MAX_EVIDENCE``.
+Exceeding any of these stops the read with a blocking gap. The per-site
+``MAX_SITE_TEXT`` cap is different: a longer value is not an error, so the
+site keeps an excerpt of at most that many characters, is flagged
+``text_truncated`` with the full length and a SHA-256, and the read
+continues without a gap.
 """
 from __future__ import annotations
 
@@ -230,6 +233,10 @@ class _Reader:
                 if len(line) + len(nxt) > MAX_LINE:
                     self.fatal('line_over_limit', path=path, line=start, limit=MAX_LINE)
                 line += nxt
+            # A standalone line never passes the join check above, and expand()
+            # only measures lines a macro matches, so bound every line here.
+            if len(line) > MAX_LINE:
+                self.fatal('line_over_limit', path=path, line=start, limit=MAX_LINE)
             yield start, line.lstrip(' \t')
 
     def run(self, path: str, depth: int) -> None:

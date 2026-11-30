@@ -280,6 +280,18 @@ class BoundTests(unittest.TestCase):
         over = f'begin transports\np:\n  driver = pipe\n  command = {half}\\\n  {half}\\\n  {half}\n'
         self.incomplete(run(over), 'line_over_limit')
 
+    def test_standalone_line_at_and_over_limit(self):
+        # No continuation and no matching macro: only the logical-line cap applies.
+        prefix = 'perl_startup = '
+        exact = prefix + 'x' * (ec.MAX_LINE - len(prefix))
+        self.assertEqual(len(exact), ec.MAX_LINE)
+        result = run(exact + '\n')
+        self.assertTrue(result['complete'], result['gaps'])
+        self.assertEqual(len(result['perl_startup']['value']), ec.MAX_LINE - len(prefix))
+        over = run(exact + 'x\n')
+        self.incomplete(over, 'line_over_limit')
+        self.assertEqual(over['gaps'][0]['line'], 1)
+
     def test_macro_expansion_is_bounded_per_line_before_substitution(self):
         big = 'v' * 1000
         ok = f'M = {big}\nperl_startup = ' + 'M' * 60 + '\n'
