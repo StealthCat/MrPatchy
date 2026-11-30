@@ -3,12 +3,13 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from email.utils import formatdate
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 from app import ai, ai_provider_backoff, ai_retry, ai_runs, worker
-from app.db import Session, Setting, Behavior, Host, Audit
+from app.db import Session, Setting, Behavior, Host, Audit, engine
 from app.identity import User
 from app.security import seal
 
@@ -118,12 +119,64 @@ def test_durable_deferral_restart_manual_floor_receipts_and_success(admin,monkey
         r=s.get(ai_retry.TriageRetry,'subject');r.next_at=0;r.provider_until=0
         s.get(ai_provider_backoff.ProviderBackoff,'global').blocked_until=0;s.commit()
     monkeypatch.setattr(ai.transport,'post',lambda *a,**k:calls.append(1) or success())
+    retry_statements = []
+    original_measure = ai_runs.measure
+
+    def capture_retry_io(_connection, _cursor, statement, _parameters, _context, _many):
+        if 'ai_triage_retries' in statement.lower():
+            retry_statements.append(statement.split()[0])
+
+    @contextmanager
+    def measure(stage):
+        with original_measure(stage):
+            if stage != 'result_persistence':
+                yield
+                return
+            event.listen(engine, 'before_cursor_execute', capture_retry_io)
+            try:
+                yield
+            finally:
+                event.remove(engine, 'before_cursor_execute', capture_retry_io)
+
+    monkeypatch.setattr(ai_runs, 'measure', measure)
     worker.investigate_one()
     assert len(calls)==2
+    assert retry_statements == ['DELETE']
     with Session() as s:
         assert s.get(Behavior,'subject').verdict=='low' and not s.get(Behavior,'subject').approved
         assert s.get(ai_retry.TriageRetry,'subject') is None
         assert len(list(s.scalars(select(ai_runs.AICall))))==2
+
+
+def test_result_cleanup_rolls_back_and_leaves_other_retry_state(admin):
+    setup()
+    with Session() as s:
+        s.add_all([
+            ai_retry.TriageRetry(subject='subject', configuration='fixture', attempts=1),
+            ai_retry.TriageRetry(subject='other', configuration='fixture', attempts=2),
+        ])
+        s.commit()
+
+    with Session() as s:
+        row = s.get(Behavior, 'subject')
+        retry = s.get(ai_retry.TriageRetry, row.id)
+        row.verdict = 'low'
+        ai_retry.clear(s, row)
+        s.flush()
+        assert s.get(ai_retry.TriageRetry, row.id) is None
+        s.rollback()
+        assert s.get(ai_retry.TriageRetry, row.id) is retry
+        assert retry.attempts == 1
+        assert row.verdict == 'pending'
+
+        ai_retry.clear(s, row)
+        s.flush()
+        ai_retry.clear(s, row)
+        s.commit()
+
+    with Session() as s:
+        assert s.get(ai_retry.TriageRetry, 'subject') is None
+        assert s.get(ai_retry.TriageRetry, 'other').attempts == 2
 
 
 def test_local_pool_timeout_keeps_triage_in_its_bounded_retry_schedule(admin, monkeypatch):
