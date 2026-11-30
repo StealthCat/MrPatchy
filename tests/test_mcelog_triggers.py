@@ -306,6 +306,21 @@ class ArgumentTests(unittest.TestCase):
         result = run('', ['--daemon', '--', '--config-file=/etc/other.conf'])
         self.assertEqual(result['config_path'], mt.CONFIG_PATH)
 
+    def test_option_after_double_dash_is_not_interpreted(self):
+        config = '[dimm]\nce-error-trigger = /opt/dimm\n'
+        before = run(config, ['--daemon', '--'])
+        self.assertTrue(before['daemon_mode'])
+        self.assertTrue(by_key(before)['ce-error-trigger']['applies'])
+        after = run(config, ['--', '--daemon'])
+        self.assertFalse(after['daemon_mode'])
+        self.assertFalse(by_key(after)['ce-error-trigger']['applies'])
+        # The operands after the marker stay disclosed as unverified.
+        self.assertIn('arguments_unverified', codes(after))
+        self.assertFalse(after['complete'])
+        # A valued option takes '--' as its value, so the marker is not reached.
+        valued = run(config, ['--logfile', '--', '--daemon'])
+        self.assertTrue(valued['daemon_mode'])
+
     def test_naming_the_default_config_is_not_an_override(self):
         result = run(SHIPPED, ['--daemon', '--config-file', mt.CONFIG_PATH])
         self.assertTrue(result['complete'], result['gaps'])

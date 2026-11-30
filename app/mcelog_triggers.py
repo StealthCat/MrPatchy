@@ -27,7 +27,8 @@ Semantics come from mcelog source (``config.c``, ``trigger.c``, ``memdb.c``,
   other match, ``--config-file=path`` included, takes the next argument (or,
   as the last argument, prints usage and keeps the default file). A missing default file is ignored; a
   missing named file is fatal. ``daemon = <bool>`` in the global section turns
-  on daemon mode just like ``--daemon``.
+  on daemon mode just like ``--daemon``. The ``getopt_long`` option loop also
+  stops at ``--``; what follows is an operand (the log file), never an option.
 * ``general_setup`` runs in every mode: ``trigger_setup`` reads
   ``[trigger] directory`` and ``children-max``, then the cache, bus, IOMCA and
   unknown-error triggers are checked. Only daemon mode configures the DIMM and
@@ -204,6 +205,10 @@ def parse_arguments(arguments: list[str]) -> dict[str, Any]:
     while index < len(arguments):
         arg = arguments[index]
         name = arg.split('=', 1)[0]
+        if arg == '--':
+            # getopt_long stops at the marker: what follows are operands, never options.
+            unverified.extend(arguments[index:])
+            break
         if arg in _FLAGS:
             daemon = daemon or arg == '--daemon'
         elif name in _VALUED:
