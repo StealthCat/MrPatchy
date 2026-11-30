@@ -63,12 +63,14 @@ def defer_until(error, now=None):
     """
     if not isinstance(error,AIError) or not (error.policy_wait or error.transient):return None
     if hasattr(error,'defer_until'):return error.defer_until
-    # Budget admission records the absolute window reset it observed (#1859).
-    # Re-deriving it from the relative delay would add refusal-handling time.
-    reset=getattr(error,'budget_wait_until',None) if error.policy_wait else None
-    if type(reset) in (int,float) and math.isfinite(reset) and reset>0:
-        error.defer_until=reset
-        return reset
+    # Admission can report the absolute instant it observed. Adding the
+    # relative delay to the handling time would extend the shared wait.
+    if error.policy_wait:
+        for field in ('budget_wait_until', 'provider_wait_until', 'rate_wait_until'):
+            deadline = getattr(error, field, None)
+            if type(deadline) in (int, float) and math.isfinite(deadline) and deadline > 0:
+                error.defer_until = deadline
+                return deadline
     delay=error.retry_after
     if not isinstance(delay,(int,float)) or not math.isfinite(delay) or delay<=0:eligible=0
     else:eligible=(time.time() if now is None else now)+delay

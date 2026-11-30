@@ -477,14 +477,7 @@ def run_one():
             delay=getattr(error,'retry_after',0) if isinstance(error,ai.AIError) else 0
             deferred=(isinstance(delay,(int,float)) and math.isfinite(delay) and delay>0 and
                 (error.policy_wait or error.transient))
-            next_at = 0
-            if deferred:
-                # Admission can capture a deadline before the refusal is handled.
-                next_at = getattr(error, 'budget_wait_until', None)
-                if next_at is None:
-                    next_at = getattr(error, 'provider_wait_until', None)
-                if next_at is None:
-                    next_at = time.time() + delay
+            next_at = ai.defer_until(error) if deferred else 0
             blocked=not deferred and blocked_by(error)
             with Session() as s:
                 scores=_batch_scores(s,ids)

@@ -45,6 +45,11 @@ and ``source3/param/loadparm.c`` section/parameter handling, checked against
 * ``preexec``/``postexec`` run as the ``force user`` account when one is set (``root``
   or a name resolving to uid 0 in captured ``/etc/passwd`` is root), and as root for
   ``admin users``; an unresolvable ``force user`` is a blocking gap.
+* Printing commands (#1580 increment 8, ``PRINT_ACCOUNTS``): ``print command`` runs as that
+  same share account; ``lpq command`` as root from samba-bgqd and also as the share account;
+  ``lprm``/``lppause``/``lpresume command`` as the account the client authenticated as on
+  the SPOOLSS pipe, which ``force user`` and ``admin users`` do not change; and
+  ``queuepause``/``queueresume command`` as root.
 """
 from __future__ import annotations
 
@@ -129,6 +134,27 @@ PRINT_COMMANDS: dict[str, str] = {
     'lpresume command': 'print_job_resume',
     'queuepause command': 'print_queue_pause',
     'queueresume command': 'print_queue_resume',
+}
+# The account each printing command runs as (#1580 increment 8). Native Ubuntu 24.04 smbd 4.19.5
+# with ``printing = bsd`` and recording programs showed:
+# * ``print command`` runs (from rpcd_spoolss, on the spooled file's close) as the account the
+#   client's tree connect to the printer share runs as: the connecting user, the ``force user``
+#   account, or uid 0 for ``admin users`` (with the user's own group, as ``preexec``).
+# * ``lpq command`` runs as root from samba-bgqd on every background queue update, and also as
+#   that share account from rpcd_spoolss after a job is submitted.
+# * ``lprm``/``lppause``/``lpresume command`` run from rpcd_spoolss as the account the client
+#   authenticated as on the SPOOLSS pipe (SetJob). ``force user`` and ``admin users`` on the share
+#   did not change it.
+# * ``queuepause``/``queueresume command`` run as root from rpcd_spoolss (SetPrinter control by a
+#   print operator).
+PRINT_ACCOUNTS: dict[str, str] = {
+    'print command': 'share_account',
+    'lpq command': 'root_and_share_account',
+    'lprm command': 'authenticated_client',
+    'lppause command': 'authenticated_client',
+    'lpresume command': 'authenticated_client',
+    'queuepause command': 'root',
+    'queueresume command': 'root',
 }
 _LIBRARY_BACKENDS = ('cups', 'iprint')
 # ``init_printer_values``: the command values ``printing = <type>`` in a share section resets that
@@ -597,14 +623,21 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
                     source = 'printing_default'
                 else:
                     source = 'configured'
+                kind = PRINT_ACCOUNTS[name]
+                share_account = kind in ('share_account', 'root_and_share_account')
+                if share_account and user_account not in ('connecting_user', 'root', 'forced_user'):
+                    gap('unresolved_force_user', f'[{share["name"]}] force user = {forced[0]} ({forced[1]}:{forced[2]}) '
+                        f'could not be resolved to a uid, so the account of {name} is not known')
+                account = {'share_account': user_account, 'root_and_share_account': 'root'}.get(kind, kind)
                 commands.append({
                     'parameter': name, 'share': share['name'], 'template': template, 'command': value,
                     'implicit_share': share['implicit'],
                     'copied_from': share['copied'].get(name),
-                    'account': 'not_assessed', 'trigger': trigger,
+                    'account': account, 'trigger': trigger,
+                    'also_account': user_account if kind == 'root_and_share_account' else None,
                     'file': path or None, 'line': line or None,
-                    'forced_user': forced[0] or None,
-                    'root_for_admin_users': None,
+                    'forced_user': forced[0] if share_account and forced[0] else None,
+                    'root_for_admin_users': admins if share_account else None,
                     'share_available': available,
                     'refuses_connection_on_failure': False,
                     'primary_group': None, 'client_supplied_program': False,
