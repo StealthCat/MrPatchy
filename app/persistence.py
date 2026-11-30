@@ -449,6 +449,65 @@ def validate_swanctl(report,path):
     return len(items)
 
 
+# Legacy strongSwan ipsec.conf (#1624 increment 8): the agent reduces /etc/ipsec.conf, /etc/strongswan/ipsec.conf
+# and every regular *.conf file under /etc/ipsec.d and /etc/strongswan/ipsec.d (never private/) to the statement
+# stream app/strongswan_ipsec_conf reads. Section keywords and names, include patterns and setting keys are kept;
+# only auto, also, left, right, leftfirewall, rightfirewall, leftupdown and rightupdown values keep their text.
+IPSEC_CONF_FILES=('/etc/ipsec.conf','/etc/strongswan/ipsec.conf')
+IPSEC_CONF_DIRS=('/etc/ipsec.d','/etc/strongswan/ipsec.d')
+IPSEC_CONF_KEPT=frozenset({'auto','also','left','right','leftfirewall','rightfirewall'})
+IPSEC_CONF_COMMANDS=frozenset({'leftupdown','rightupdown'})
+IPSEC_CONF_STATEMENT_KEYS={'error':{'line','op','code','indented','at'},'set':{'line','op','key','value','redacted'},
+                           **{op:{'line','op','args'} for op in ('include','conn','ca','config')}}
+IPSEC_CONF_ERRORS=('syntax','unterminated_quote')
+IPSEC_CONF_WORD=re.compile('[^ \t\r\n#="]+')
+
+
+def ipsec_conf_reads(path):
+    if path in IPSEC_CONF_FILES:return True
+    return any(path.startswith(d+'/') and path.endswith('.conf') and not path.startswith(d+'/private/') for d in IPSEC_CONF_DIRS)
+
+
+def validate_ipsec_conf(report,path):
+    """Strictly validate one legacy ipsec.conf file's statement stream."""
+    if not ipsec_conf_reads(path):raise ValueError('ipsec.conf statements outside the legacy IPsec configuration')
+    if not isinstance(report,dict) or set(report)!=SWANCTL_KEYS:raise ValueError('Invalid ipsec.conf statements')
+    if type(report['parsed']) is not bool or type(report['truncated']) is not bool or type(report['dropped']) is not int or not 0<=report['dropped']<=SWANCTL_STATEMENTS:
+        raise ValueError('Invalid ipsec.conf statements')
+    items=report['statements']
+    if not isinstance(items,list) or len(items)>SWANCTL_STATEMENTS or (not report['parsed'] and (items or report['truncated'] or report['dropped'])):
+        raise ValueError('Invalid ipsec.conf statements')
+    last=0
+    for index,item in enumerate(items):
+        if not isinstance(item,dict) or item.get('op') not in IPSEC_CONF_STATEMENT_KEYS or set(item)!=IPSEC_CONF_STATEMENT_KEYS[item['op']]:
+            raise ValueError('Invalid ipsec.conf statement')
+        # Statements are separated by newlines, so each starts on a later line than the one before.
+        if type(item['line']) is not int or not last<item['line']<=SWANCTL_LINES:raise ValueError('Invalid ipsec.conf statement')
+        last=item['line']
+        op=item['op']
+        if op=='error':
+            # starter rejects the configuration at the first error, so it ends the file; a lexing gap is the whole file.
+            if item['code'] not in IPSEC_CONF_ERRORS or index!=len(items)-1 or (item['code']!='syntax' and len(items)!=1) or report['truncated']:
+                raise ValueError('Invalid ipsec.conf error')
+            # 'at' is the line starter reports: a stray '=' in an indented value can follow a multi-line string.
+            if type(item['indented']) is not bool or type(item['at']) is not int or not item['line']<=item['at']<=SWANCTL_LINES or \
+                    ((item['code']!='syntax' or not item['indented']) and item['at']!=item['line']):
+                raise ValueError('Invalid ipsec.conf error')
+        elif op=='set':
+            # A key is one unquoted word, as starter reads it.
+            if not _swanctl_text(item['key']) or not IPSEC_CONF_WORD.fullmatch(item['key']) or type(item['redacted']) is not bool:raise ValueError('Invalid ipsec.conf setting')
+            if item['key'] in IPSEC_CONF_COMMANDS:
+                if not _swanctl_text(item['value'],CRON_COMMAND_LIMIT):raise ValueError('Invalid ipsec.conf value')
+            elif item['key'] in IPSEC_CONF_KEPT:
+                if not _swanctl_text(item['value']) or item['redacted']:raise ValueError('Invalid ipsec.conf value')
+            elif item['value'] is not None or item['redacted']:raise ValueError('ipsec.conf value not retained by agents')
+        else:
+            args=item['args']
+            if not isinstance(args,list) or not args or not all(_swanctl_text(a) for a in args):raise ValueError('Invalid ipsec.conf section')
+            if (op in ('conn','ca') and len(args)!=1) or (op=='config' and args!=['setup']):raise ValueError('Invalid ipsec.conf section')
+    return len(items)
+
+
 # lighttpd (#1603): the agent reduces every regular *.conf file under /etc/lighttpd to the token stream
 # app/lighttpd_commands reads. Keys, references, operators, conditionals and integers are kept; strings only
 # where the contract reads them, every other string is a 'drop' marker carrying no value.
@@ -1479,7 +1538,7 @@ def validate_haproxy(report,path):
 
 def metadata(row):
     """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git/D-Bus service detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service')} if row is not None else None
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service')} if row is not None else None
 
 
 def validate_systemctl_release(report):
@@ -1582,6 +1641,9 @@ def validate(inventory):
         if 'strongswan' in row:
             if row['kind']!='regular':raise ValueError('strongSwan statements require a regular file')
             validate_swanctl(row['strongswan'],path)
+        if 'ipsec_conf' in row:
+            if row['kind']!='regular':raise ValueError('ipsec.conf statements require a regular file')
+            validate_ipsec_conf(row['ipsec_conf'],path)
         if 'lighttpd' in row:
             if row['kind']!='regular':raise ValueError('lighttpd tokens require a regular file')
             validate_lighttpd(row['lighttpd'],path)

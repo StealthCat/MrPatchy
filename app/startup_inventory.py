@@ -1,5 +1,5 @@
 """Read-only review of bounded stored startup metadata and parsed cron jobs, never job/default attestation."""
-from . import autofs_program_maps, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_command_line, dhcpd_execute, dovecot_services, git_system_config, haproxy_programs, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_updown
+from . import autofs_program_maps, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_command_line, dhcpd_execute, dovecot_services, git_system_config, haproxy_programs, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_ipsec_conf, strongswan_updown
 from .db import Host
 from .incidents import digest
 import fnmatch
@@ -82,7 +82,7 @@ GAPS=[
     'keyutils request-key: /etc/request-key.conf and the /etc/request-key.d drop-in directory are hashed as startup files, and agents that report them parse each file /sbin/request-key reads (drop-ins named *.conf, not starting with a dot, that are regular files) from the hashed bytes with the keyutils 1.6.3 rules. Each rule shows its operation, key type, description and callout patterns, whether the kernel upcall (create) reaches it, the pipe mode and the command it runs as root, with requester-controlled inputs (%d, %c, %{type:description} and piped callout information) named. Lines that abort lookups (4096 bytes or more, or ending before the program) are listed with the patterns a request must match first; one that matches every kernel lookup in any read file makes every lookup abort. Commands use the same best-effort redaction, patterns are bounded to 256 characters, rules and aborts to 64 per file, and text over 64 KiB, not UTF-8 or with NUL bytes is shown as unparsed. Agents that report it give the readdir() order their walk met each drop-in in; files are shown with their read position (drop-ins first, then request-key.conf) when the inventory is complete, or with only the observed relative order when it is incomplete, because uncaptured drop-ins may be read before or between them; and a rule whose four patterns repeat a rule read earlier is marked as never running, because request-key keeps the first line read on a tie (patterns at the 256-character limit are not compared). Older agents do not report the order, so with two or more drop-ins only rules within one file are compared. Rules with different patterns that still tie for a particular request are not identified. The programs themselves, which key types an unprivileged requester may ask for, whether the kernel has key support and /sbin/request-key installed, and which processes request keys are not evaluated.',
     'ClamAV: the Debian-family /etc/clamav directory (clamd.conf, freshclam.conf and the onupdateexecute.d and onerrorexecute.d directories), the RPM-family /etc/clamd.d directory and /etc/freshclam.conf are hashed as startup files, and agents that report them parse /etc/clamav/clamd.conf and /etc/clamav/freshclam.conf from the hashed bytes with the ClamAV 1.5.4 option-parser rules. This view shows the VirusEvent command clamd runs through /bin/sh on every detection, waiting under a lock shared by every scan, and the OnUpdateExecute, OnErrorExecute and OnOutdatedExecute commands freshclam runs through system(), with their line and account. A file the parser rejects (unknown option, Example line, bad value or quoting) loads nothing, and its reason and line are shown. Commands use the same best-effort redaction and are bounded to 512 characters; the User, DatabaseOwner and daemon values are kept and every other value, including proxy passwords, is dropped. Accounts assume clamd and freshclam start as root, as the packaged units do. Whether freshclam runs in daemon mode is not observed, so which text OnOutdatedExecute runs and whether an EXIT_<n> command exits instead of running are shown as conditional. The RPM-family files are hashed but not yet parsed. Options given on the command line, alternate files passed with --config-file, the onupdateexecute.d and onerrorexecute.d scripts, whether either daemon runs, and the commands themselves are not evaluated.',
     'Dovecot: the /etc/dovecot directory (dovecot.conf, conf.d and any other files it holds, including passdb/userdb and key files, as metadata and SHA-256 only) is hashed as startup files by agents that report it, and agents that report parsed statements let this view evaluate the non-default service executables the root master process execs from dovecot.conf, as root unless drop_priv_before_exec is set. Only section headers, include patterns and the service and global settings the evaluation reads are stored; every other value is dropped. Included files outside /etc/dovecot (such as /usr/share/dovecot/protocols.d) and symlinked files are not observed, so an evaluation that reaches them stops with a blocking gap. /etc/passwd and /etc/group are not captured, so accounts are shown by name only. Configuration passed with -c, whether dovecot runs, the programs themselves, checkpassword passdb/userdb programs, quota_warning and sieve extprograms are not evaluated.',
-    'strongSwan: the Debian-family /etc/swanctl directory (swanctl.conf, conf.d and the x509, private and other credential directories, as metadata and SHA-256 only) and the RPM-family /etc/strongswan directory (swanctl/, strongswan.conf and strongswan.d) are hashed as startup files, and agents that report them parse every *.conf file under /etc/swanctl and /etc/strongswan/swanctl from the hashed bytes with the strongSwan 5.9.13 settings rules. This view evaluates swanctl.conf and its includes and shows the updown command charon runs through /bin/sh for each connection child on CHILD_SA up and down, with its source line, shell syntax and whether swanctl discards the connection. Only section names, include patterns, setting names and updown commands are stored; every other value, including secrets, is dropped, and commands use the same best-effort redaction. Included files that are not *.conf files under those directories, symlinked files and files over 1 MiB, not UTF-8 or with NUL bytes are not observed, so an evaluation that reaches them reports a blocking gap. charon is assumed to run as root, as the packaged service does. Agents that report them also parse the Debian-family /etc/strongswan.conf and /etc/strongswan.d, and the RPM-family /etc/strongswan/strongswan.conf and strongswan.d, keeping only load and load_modular values, and this view shows whether charon loads the updown plugin; a command does not run when the plugin is not loaded, and older agents leave that question not assessed. The legacy /etc/ipsec.conf and /etc/ipsec.d (credentials included) are hashed as metadata and SHA-256 only and are not parsed: strongSwan starter, on the Debian family, sends the leftupdown command of each loaded conn, or the ipsec _updown iptables command for leftfirewall=yes, to charon, and on hosts where Libreswan owns these paths it reads them instead; the RPM-family strongSwan /etc/strongswan/ipsec.conf is hashed with /etc/strongswan. Whether the other settings of each connection load, the leftupdown and leftfirewall commands in ipsec.conf, files ipsec.conf includes from outside /etc/ipsec.conf and /etc/ipsec.d (such as /var/lib/strongswan/ipsec.conf.inc), /etc/ipsec.secrets, configuration passed with swanctl --file, connections loaded over vici by other clients, whether charon runs and the commands themselves are not evaluated.',
+    'strongSwan: the Debian-family /etc/swanctl directory (swanctl.conf, conf.d and the x509, private and other credential directories, as metadata and SHA-256 only) and the RPM-family /etc/strongswan directory (swanctl/, strongswan.conf and strongswan.d) are hashed as startup files, and agents that report them parse every *.conf file under /etc/swanctl and /etc/strongswan/swanctl from the hashed bytes with the strongSwan 5.9.13 settings rules. This view evaluates swanctl.conf and its includes and shows the updown command charon runs through /bin/sh for each connection child on CHILD_SA up and down, with its source line, shell syntax and whether swanctl discards the connection. Only section names, include patterns, setting names and updown commands are stored; every other value, including secrets, is dropped, and commands use the same best-effort redaction. Included files that are not *.conf files under those directories, symlinked files and files over 1 MiB, not UTF-8 or with NUL bytes are not observed, so an evaluation that reaches them reports a blocking gap. charon is assumed to run as root, as the packaged service does. Agents that report them also parse the Debian-family /etc/strongswan.conf and /etc/strongswan.d, and the RPM-family /etc/strongswan/strongswan.conf and strongswan.d, keeping only load and load_modular values, and this view shows whether charon loads the updown plugin; a command does not run when the plugin is not loaded, and older agents leave that question not assessed. The legacy /etc/ipsec.conf and /etc/ipsec.d (credentials included) are hashed as metadata and SHA-256 only. Agents that report them also reduce /etc/ipsec.conf, /etc/strongswan/ipsec.conf and the *.conf files under /etc/ipsec.d and /etc/strongswan/ipsec.d (never private/) to section names, include patterns, setting names and only the auto, also, left, right, leftfirewall, rightfirewall, leftupdown and rightupdown values, but this view does not evaluate them yet: strongSwan starter, on the Debian family, sends the leftupdown command of each loaded conn, or the ipsec _updown iptables command for leftfirewall=yes, to charon, and on hosts where Libreswan owns these paths it reads them instead; the RPM-family strongSwan /etc/strongswan/ipsec.conf is hashed with /etc/strongswan. Whether the other settings of each connection load, the leftupdown and leftfirewall commands in ipsec.conf, files ipsec.conf includes from outside /etc/ipsec.conf and /etc/ipsec.d (such as /var/lib/strongswan/ipsec.conf.inc), /etc/ipsec.secrets, configuration passed with swanctl --file, connections loaded over vici by other clients, whether charon runs and the commands themselves are not evaluated.',
     'runit: /etc/service (on Debian and Ubuntu a symlink to runit/runsvdir/current, recorded, not followed), the /etc/runit directory (the 1, 2 and 3 stage scripts, ctrlaltdel and the runsvdir run-level directories of service links) and the /etc/sv service definitions (run, finish, log/run, down and control files) are hashed as startup files, as metadata and SHA-256 only, by agents that report them. Startup Files evaluates which run, finish, log/run and control programs runsv runs for each service in /etc/service, from this recorded metadata only: symlinks are resolved through recorded entries inside these paths, never on the host, and a link leading elsewhere stays unobserved. Newer agents record directory paths and permission bits within these roots. Older reports infer directories from descendant files, so an empty down, log or control directory may appear absent. Service directories outside these paths (such as /usr/share/runit/sv or a runsvdir started with another directory), the supervise state under /run/runit, the contents of run scripts (including any chpst privilege drop), whether runsvdir runs (and so whether programs start automatically and as which account), noexec mounts and the programs themselves are not evaluated.',
     'lighttpd: the /etc/lighttpd directory (lighttpd.conf, conf-available, conf-enabled and any other files it holds, including certificates and keys, as metadata and SHA-256 only) is hashed as startup files, and agents that report them reduce every *.conf file under it, from the hashed bytes, to lighttpd 1.4.74 configuration tokens. This view evaluates /etc/lighttpd/lighttpd.conf and its includes and shows the include_shell commands lighttpd runs through $SHELL -c as root while it parses the configuration, the piped loggers (server.errorlog, server.breakagelog and accesslog.filename starting with |) and the FastCGI/SCGI bin-path backends it starts as server.username, each with its source line and enclosing conditional. Keys, references and integers are kept; strings are kept only for include targets, conditional selector fields and patterns, var.* values, the account, logger and syslog settings, keys the same file references (except credential-named keys such as passwords, secrets, tokens, keys and auth.*, mysql-vhost.*, secdownload.* and ssl.* settings and the names their values are built from, whose values are dropped and make a command built from them a blocking gap), and backend extension and option names with bin-path and max-procs values. Every other string, including socket paths, bin-environment names and values and any bare string outside those positions (also in files lighttpd would reject), is dropped, and kept strings use the same best-effort redaction. include_shell output, /etc/passwd and /etc/group are not captured, so a configuration that uses include_shell or sets server.username reports a blocking gap; symlinks are followed only to a reported file under /etc/lighttpd, and included files outside it (such as /usr/share/lighttpd helper scripts), files over 1 MiB, not UTF-8 or with NUL bytes are not observed. The service is assumed to start as root with SHELL unset in /. Configuration passed with -f, cgi.assign interpreters, mod_magnet scripts, module load success, whether lighttpd runs and the commands themselves are not evaluated.',
     'LVM2: /etc/lvm/lvm.conf and /etc/lvm/lvmlocal.conf are hashed as startup files, and agents that report them parse both from the hashed bytes with the lvm2 2.03.16 libdm-config rules. This view shows the thin/cache check, dump and repair executables, vdoformat and fsadm programs lvm commands run as root, the lvmlockctl kill command with the argv lvmlockctl --kill runs (read back through lvm config, at most 256 characters, absolute path only, the VG name appended, split without a shell, at most 32 arguments), and the dmeventd executable, plugin libraries and thin/vdo commands, with each value\'s source after the lvm.conf, lvmlocal.conf and host-tag merge. Agents keep only those settings, section tags filters and the tags section; every other value is dropped, command settings use best-effort redaction and values are bounded to 512 characters. A file LVM would reject is shown with its reason and line, because every LVM command then fails. Newer agents also list /etc/lvm one level deep and reduce each host-tag file (/etc/lvm/lvm_<tag>.conf) the same way, so the cascade follows every host tag; a tag file an agent did not report, or one behind a symlink, stays a blocking gap. A custom path inside /etc/lvm, or /etc/lvm itself, keeps its own walk instead of the listing. Profiles, the archive, backup, cache and devices directories, configuration passed with --config or LVM_SYSTEM_DIR, copies in the initramfs, whether dmeventd runs, which volumes are thin, cache, VDO or monitored, and the programs themselves are not observed or evaluated. A custom /etc/lvm path saved earlier keeps its own scope and leaves the two files to built-in scope.',
@@ -1701,6 +1701,92 @@ def swanctl_text(report):
         else:text=_SWANCTL_ERROR_TEXT[item['code']]
         lines[item['line']]=lines[item['line']]+' '+text if item['line'] in lines else text
     return '\n'.join(lines.get(n,'') for n in range(1,max(lines,default=0)+1))+'\n'
+
+
+_IPSEC_CONF_WORD=re.compile('[^ \t\r\n#="]+')
+
+
+def _ipsec_conf_quote(value):
+    # Inside starter quotes only a backslash and a double quote need escaping; a newline, tab or carriage
+    # return stays literal here, and ipsec_conf_text escapes the newlines its line budget cannot absorb.
+    return '"'+value.replace('\\','\\\\').replace('"','\\"')+'"'
+
+
+def _ipsec_conf_join(segments):
+    # starter joins words and strings with single spaces however they were separated, and only two bare
+    # words need a space between them to stay apart.
+    out='';bare=False
+    for text in segments:
+        word=not text.startswith('"')
+        out+=(' ' if bare and word else '')+text;bare=word
+    return out
+
+
+def _ipsec_conf_value(value):
+    """The shortest starter text whose words and strings, joined by single spaces, read back as value.
+    Each space-separated part is a bare word or belongs to a quoted run of consecutive parts, so the
+    original file's own tokens are always one candidate and the result is never longer than they were."""
+    if not value:return ''
+    parts=value.split(' ');inf=float('inf')
+    # For parts[:i+1]: the cheapest cost ending with part i bare, or inside a quoted run, and how it got there.
+    bare=[];quoted=[];bare_from=[];quoted_from=[]
+    for i,part in enumerate(parts):
+        escaped=len(part)+part.count('\\')+part.count('"')
+        if i:
+            after_bare,after_quote=bare[-1]+1,quoted[-1]
+            bare.append(min(after_bare,after_quote)+len(part) if _IPSEC_CONF_WORD.fullmatch(part) else inf)
+            bare_from.append(0 if after_bare<=after_quote else 1)
+            previous=0 if bare[-2]<=quoted[-1] else 1
+            opened,extended=min(bare[-2],quoted[-1])+2+escaped,quoted[-1]+1+escaped
+            quoted.append(min(opened,extended));quoted_from.append('run' if extended<opened else previous)
+        else:
+            bare.append(len(part) if _IPSEC_CONF_WORD.fullmatch(part) else inf);bare_from.append(None)
+            quoted.append(2+escaped);quoted_from.append(None)
+    out=[];run=[];state=0 if bare[-1]<=quoted[-1] else 1
+    for i in range(len(parts)-1,-1,-1):
+        if state==0:out.append(parts[i]);state=bare_from[i];continue
+        run.append(parts[i])
+        if quoted_from[i]=='run':continue
+        out.append(_ipsec_conf_quote(' '.join(reversed(run))));run=[];state=quoted_from[i]
+    return _ipsec_conf_join(reversed(out))
+
+
+def _ipsec_conf_arg(arg):
+    return arg if _IPSEC_CONF_WORD.fullmatch(arg) else _ipsec_conf_quote(arg)
+
+
+def ipsec_conf_text(report):
+    """Rebuild legacy ipsec.conf text app/strongswan_ipsec_conf reads identically (#1624 increment 8):
+    each statement starts on its original line, and a syntax error is reported at its original line.
+
+    The text is never longer than the file the agent reduced unless a command was redacted: bare words
+    stay bare, quotes and escapes are only added where the original needed them too, and a newline inside
+    a value stays literal while the lines before the next statement can absorb it. A rebuilt text that
+    still exceeds the contract's file-size limit, which only a redacted command or a report not reduced
+    from a bounded file can cause, is returned as None so a caller reports a gap instead of an evaluation."""
+    items=report['statements'];out=[];line=1
+    for index,item in enumerate(items):
+        out.append('\n'*(item['line']-line));line=item['line']
+        op=item['op']
+        if op=='set':text=' '+item['key']+'='+_ipsec_conf_value(item['value'])
+        elif op=='error' and item['code']=='unterminated_quote':text='"'
+        elif op=='error' and item['indented'] and item['at']>item['line']:
+            # A quoted value spanning the same lines puts the stray '=' on the line starter reported.
+            text=' x="'+'\n'*(item['at']-item['line'])+'"='
+        elif op=='error':
+            # An indented line without key= fails at its own line, as an unindented '=' does.
+            text=' x' if item['indented'] else '='
+        else:text=_ipsec_conf_join([op]+[_ipsec_conf_arg(a) for a in item['args']])
+        # Newlines inside quotes advance starter's line count, so keep only as many literal as the
+        # lines before the next statement allow and escape the rest.
+        room=items[index+1]['line']-line-1 if index+1<len(items) else len(text)
+        if text.count('\n')>room:
+            pieces=text.split('\n')
+            text='\n'.join(pieces[:room+1])+'\\n'.join(['']+pieces[room+1:])
+        line+=text.count('\n')
+        out.append(text)
+    text=''.join(out)
+    return None if len(text)>strongswan_ipsec_conf.MAX_TEXT else text
 
 
 def strongswan_state(entry):
