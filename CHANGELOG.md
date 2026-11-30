@@ -1,3 +1,16 @@
+## 1.164.3 — 2026-11-29
+
+1. [PR #1885](https://github.com/StealthCat/MrPatchy/pull/1885): New acceptance coverage drives the real worker and shared daily-cap admission across a UTC budget reset. A source result published before midnight is reused on a new server after the reset with no provider call or reservation. A changed context on a third server makes one paid call and settles in the new window. The original candidate and the old window's ledger stay intact. Compatibility: tests and checkpoint only; no runtime change. Fixes #1884.
+
+Integrated through [PR #1889](https://github.com/StealthCat/MrPatchy/pull/1889). This source update does not publish a Docker image.
+
+## 1.164.2 — 2026-11-29
+
+1. [PR #1876](https://github.com/StealthCat/MrPatchy/pull/1876): A new pure contract, `app/dbus_system_activation.py`, reports what `dbus-daemon --system` does when a client requests an unowned well-known system-bus name, from captured service-directory listings and file bytes. For each activatable name it reports the route (systemd hand-off or the setuid-root `dbus-daemon-launch-helper`), the helper's own file, the exact argv and account, refusal reasons and blocking gaps. Line parsing is linear in file length. Compatibility: no I/O, safety verdict or response authorization, and no consumer yet. Increment 1 of #1874, which stays open.
+2. [PR #1882](https://github.com/StealthCat/MrPatchy/pull/1882): Update-scoring candidate pages and the queue summary now read the existing package projection as value rows, instead of materializing a tracked `Package` object per candidate. Filters, keyset ordering, index use, projected values and package identities are unchanged, and the worker still refreshes package evidence after a provider result. Compatibility: no schema, policy, settings or response-authorization change. Fixes #1881.
+
+Integrated together through batch [PR #1886](https://github.com/StealthCat/MrPatchy/pull/1886). This source update does not publish a Docker image.
+
 ## 1.164.1 — 2026-11-29
 
 1. [PR #1878](https://github.com/StealthCat/MrPatchy/pull/1878): Agents now hash the legacy strongSwan `/etc/ipsec.conf` and `/etc/ipsec.d` as built-in startup scope, recording metadata and SHA-256 only. strongSwan starter sends each loaded connection's `leftupdown` command to charon, which runs it as root, and these files were previously not collected. Nothing is parsed or run, symlinks are not followed, and `/etc/ipsec.secrets` stays out of scope. Compatibility: both paths are additive for earlier baselines, which list them as newly covered. Saved custom paths at or inside them stay valid and are inventoried once. Increment 7 of #1624, which stays open.

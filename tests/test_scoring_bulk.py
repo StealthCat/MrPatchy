@@ -336,7 +336,9 @@ def test_scoring_and_queue_status_omit_unused_package_columns_across_pages(admin
     assert candidate_order == status_order == [(identifier, keys[identifier]) for identifier in expected_order]
     columns = ('id', 'host_id', 'name', 'installed', 'candidate', 'priority',
                'priority_manual', 'available_since', 'held', 'dpkg_state')
-    assert package_reads == ['select ' + ', '.join('packages.' + field for field in columns)] * 8
+    expected_columns = sorted('packages.' + field for field in columns)
+    selected_columns = [sorted(read.removeprefix('select ').split(', ')) for read in package_reads]
+    assert selected_columns == [expected_columns] * 8
 
 
 @pytest.mark.parametrize('count,completed',[(513,505),(1000,0)])
