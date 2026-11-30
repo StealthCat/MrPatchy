@@ -39,7 +39,10 @@ def run_series(pairs, *options):
 
 
 def test_series_reports_paired_medians_and_ranges(tmp_path):
-    result = run_series(make_pairs(tmp_path))
+    def latency(index, _baseline, candidate):
+        candidate['stages']['provider']['p95_ms'] = (35, 14, 20)[index - 1]
+
+    result = run_series(make_pairs(tmp_path, latency))
     assert result.returncode == 0, result.stderr
     output = json.loads(result.stdout)
     assert output['capability_equivalent'] and output['fixture_only']
@@ -52,6 +55,7 @@ def test_series_reports_paired_medians_and_ranges(tmp_path):
     assert output['paired_differences']['elapsed_seconds']['percent']['median'] == -50
     assert output['paired_differences']['runs_per_second']['absolute'] == {'median': 4, 'min': 2, 'max': 7}
     assert output['stage_p50_ms_differences']['provider'] == {'median': -6, 'min': -8, 'max': -4}
+    assert output['stage_p95_ms_differences']['provider'] == {'median': 0, 'min': -6, 'max': 15}
     assert [pair['elapsed_seconds']['absolute'] for pair in output['pairs']] == [-1, -2, -7]
     if 'serial_peak_provider_requests' in output['pairs'][0]:
         assert all(pair['serial_peak_provider_requests'] is None for pair in output['pairs'])
@@ -201,8 +205,10 @@ def test_series_omits_stages_without_samples(tmp_path):
 
     result = run_series(make_pairs(tmp_path, mutate))
     assert result.returncode == 0, result.stderr
-    stages = json.loads(result.stdout)['stage_p50_ms_differences']
-    assert 'two_stage' not in stages and 'ssh_evidence' not in stages
+    output = json.loads(result.stdout)
+    for percentile in ('p50', 'p95'):
+        stages = output[f'stage_{percentile}_ms_differences']
+        assert 'two_stage' not in stages and 'ssh_evidence' not in stages
 
 
 def test_series_preserves_observed_provider_overlap_without_requiring_it_to_match(tmp_path, monkeypatch):
@@ -228,31 +234,31 @@ def test_series_preserves_observed_provider_overlap_without_requiring_it_to_matc
     assert [pair['parallel_peak_provider_requests'] for pair in output['pairs']] == [2, 4, 3]
 
 
-def test_series_summarizes_measured_queue_timing_pairs(tmp_path, monkeypatch):
-    monkeypatch.syspath_prepend(str(TOOL.parent))
-    import compare_ai_benchmark_series as series
-
-    compare_pair = series.compare
-
-    def compare_with_queue_timing(serial, parallel, serial_name, parallel_name, **options):
-        comparison = compare_pair(serial, parallel, serial_name, parallel_name, **options)
-        comparison['queue_timing'] = serial['fixture_queue_timing']
-        return comparison
-
-    def observed(index, serial, _parallel):
-        serial['fixture_queue_timing'] = {
-            'executor_wait': {'p50_ms': {'absolute': [-10, 0, 30][index - 1]} if index != 2 else None},
-            'claim_lock': {'p50_ms': {'absolute': 2 * index}},
-            'claim_lock_hold': {'p50_ms': None},
+def test_series_summarizes_measured_queue_timing_pairs(tmp_path):
+    def observed(index, serial, parallel):
+        serial['persisted_stages'] = {
+            'claim_lock': {'count': 8, 'p50_ms': 10, 'p95_ms': 20},
+            'claim_lock_hold': {'count': 8, 'p50_ms': 5, 'p95_ms': 10},
         }
+        parallel['persisted_stages'] = {
+            'claim_lock': {'count': 8, 'p50_ms': 10 + 2 * index, 'p95_ms': 20 + 3 * index},
+        }
+        serial['stages']['executor_wait'] = {'count': 8, 'p50_ms': 20, 'p95_ms': 80}
+        if index != 2:
+            parallel['stages']['executor_wait'] = {
+                'count': 8, 'p50_ms': 10 if index == 1 else 50, 'p95_ms': 60 if index == 1 else 120,
+            }
 
-    monkeypatch.setattr(series, 'compare', compare_with_queue_timing)
-    output = series.compare_series(make_pairs(tmp_path, observed))
-    stages = output['stage_p50_ms_differences']
-    assert stages['executor_wait'] == {'pair_count': 2, 'median': 10, 'min': -10, 'max': 30}
-    assert stages['claim_lock'] == {'pair_count': 3, 'median': 4, 'min': 2, 'max': 6}
-    assert 'claim_lock_hold' not in stages
-    assert stages['provider'] == {'median': -6, 'min': -8, 'max': -4}
+    result = run_series(make_pairs(tmp_path, observed))
+    assert result.returncode == 0, result.stderr
+    output = json.loads(result.stdout)
+    typical = output['stage_p50_ms_differences']
+    assert typical['executor_wait'] == {'pair_count': 2, 'median': 10, 'min': -10, 'max': 30}
+    assert typical['claim_lock'] == {'pair_count': 3, 'median': 4, 'min': 2, 'max': 6}
+    tail = output['stage_p95_ms_differences']
+    assert tail['executor_wait'] == {'pair_count': 2, 'median': 10, 'min': -20, 'max': 40}
+    assert tail['claim_lock'] == {'pair_count': 3, 'median': 6, 'min': 3, 'max': 9}
+    assert 'claim_lock_hold' not in typical and 'claim_lock_hold' not in tail
 
 
 def test_series_summarizes_verified_budget_timings_from_both_sides(tmp_path):

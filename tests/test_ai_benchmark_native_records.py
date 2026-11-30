@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from statistics import median
 
 import pytest
 
@@ -64,6 +65,22 @@ def test_retained_native_pairs_replay(archive, pairs):
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
     expected = json.loads((archive[0] / 'series.json').read_text(encoding='utf-8'))
+    # Retain the historical summaries and independently check the new field against the source measurements.
+    tail = report.pop('stage_p95_ms_differences')
+    measurements = [
+        (json.loads(baseline.read_text(encoding='utf-8')), json.loads(candidate.read_text(encoding='utf-8')))
+        for baseline, candidate in pairs
+    ]
+    for stage, count in expected['capability']['stage_samples'].items():
+        if not count:
+            assert stage not in tail
+            continue
+        differences = [
+            round(candidate['stages'][stage]['p95_ms'] - baseline['stages'][stage]['p95_ms'], 6)
+            for baseline, candidate in measurements
+        ]
+        assert tail[stage] == {'median': round(median(differences), 6),
+                               'min': min(differences), 'max': max(differences)}
     # The original SQLite series predates the optional budget timing summary.
     if 'budget_timing_differences' not in expected:
         report.pop('budget_timing_differences', None)
