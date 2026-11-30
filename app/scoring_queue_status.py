@@ -24,7 +24,6 @@ request and changes no schema, admission, reservation, retry or authorization.
 import time
 
 from sqlalchemy import and_, func, select
-from sqlalchemy.orm import load_only
 
 from . import ai_policy, ai_retry, host_lifecycle, update_scores
 from .ai_runs import AIRun
@@ -109,22 +108,21 @@ def status(session, cfg, now=None):
     next_eligible_at = None
     # A new attempt can still reference a previous run while the worker links its new run.
     state = (
-        select(UpdateScore, AIRun.id.is_not(None))
+        select(UpdateScore.id, UpdateScore.state, UpdateScore.attempted, UpdateScore.next_at,
+               UpdateScore.configuration, AIRun.id.is_not(None).label('interrupted'))
         .outerjoin(AIRun, and_(AIRun.id == UpdateScore.run_id, AIRun.purpose == 'update_scoring',
                               AIRun.state == 'interrupted', AIRun.started >= UpdateScore.attempted,
                               UpdateScore.state == 'running'))
-        .options(load_only(UpdateScore.id, UpdateScore.state, UpdateScore.attempted,
-                           UpdateScore.next_at, UpdateScore.configuration, raiseload=True))
     )
     batch = []
 
     def flush():
         nonlocal oldest_waiting, next_eligible_at
-        rows = {row.id: (row, interrupted) for row, interrupted in
+        rows = {row.id: row for row in
                 session.execute(state.where(UpdateScore.id.in_([key for _, key in batch])))}
         for package, key in batch:
-            row, interrupted = rows.get(key, (None, False))
-            name, wait = classify(row, signature, now, interrupted=interrupted)
+            row = rows.get(key)
+            name, wait = classify(row, signature, now, interrupted=row is not None and row.interrupted)
             counts[name] += 1
             if name != 'complete' and (oldest_waiting is None or package.available_since < oldest_waiting):
                 oldest_waiting = package.available_since
