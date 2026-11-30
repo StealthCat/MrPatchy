@@ -1128,6 +1128,81 @@ def dbus_service_file(path):
     return False
 
 
+# D-Bus service file reduction (#1874 increment 3): each captured top-level *.service regular file is reduced, from
+# the exact hashed bytes, to what app/dbus_system_activation reads: whether bus_desktop_file_load accepts it (and
+# the refusal code), plus the first [D-BUS Service] section's first value of each key below. Nothing is executed.
+# Exec is best-effort redacted (flagged); a value longer than DBUS_VALUE_LIMIT is cut and flagged truncated, and
+# the controller then treats the file as unobserved. Ports dbus 1.14.10 bus/desktop-file.c like the contract.
+DBUS_KEYS = ('Name','Exec','User','SystemdService','AssumedAppArmorLabel')
+DBUS_VALUE_LIMIT = 4096
+DBUS_FILE_LIMIT = 128*1024
+_DBUS_LINE_END = re.compile(r'\r\n|\r|\n')
+_DBUS_NOT_BLANK = re.compile(r'[^ \t\r\f]')
+_DBUS_KEY = re.compile(r'[A-Za-z0-9-]+')
+_DBUS_ESCAPES = {'s':' ','t':'\t','n':'\n','r':'\r','\\':'\\'}
+
+
+def _dbus_load(data):
+    """Return the ordered (section, [(key, value)]) list, or the refusal code as a string."""
+    if len(data)>DBUS_FILE_LIMIT:return 'too_large'
+    if b'\x00' in data:return 'invalid_utf8'
+    try:text=data.decode('utf-8')
+    except UnicodeDecodeError:return 'invalid_utf8'
+    sections=[];stop=-1;pos=0;n=len(text);bounds=[]
+    for m in _DBUS_LINE_END.finditer(text):bounds.append((pos,m.start()));pos=m.end()
+    if pos<n:bounds.append((pos,n))
+    for start,end in bounds:
+        if text.startswith('[',start):
+            if end-start<=2 or text[end-1]!=']':return 'invalid_section_header'
+            name=text[start+1:end-1]
+            if any(ord(c)<=0x1f or ord(c)>=0x7f or c in '[]' for c in name):return 'invalid_section_name'
+            sections.append((name,[]));continue
+        # is_blank_line scans to the next LF, not CR (cached so CR-only files stay linear).
+        if stop<start:
+            found=_DBUS_NOT_BLANK.search(text,start);stop=found.start() if found else n
+        if stop>=n or text[stop]=='\n' or text.startswith('#',start):continue
+        if not sections:return 'key_before_section'
+        m=_DBUS_KEY.match(text,start,end)
+        if not m:return 'empty_key'
+        p=m.end()
+        if p<end and text[p]=='[':continue
+        while p<end and text[p]==' ':p+=1
+        if p<end and text[p]!='=':return 'invalid_key'
+        if p==end:return 'no_equals'
+        p+=1
+        while p<end and text[p]==' ':p+=1
+        out=[];i=p
+        while i<end:
+            c=text[i]
+            if c=='\\':
+                i+=1
+                if i>=end:return 'escape_at_end'
+                if text[i] not in _DBUS_ESCAPES:return 'invalid_escape'
+                out.append(_DBUS_ESCAPES[text[i]])
+            else:out.append(c)
+            i+=1
+        sections[-1][1].append((m.group(0),''.join(out)))
+    return sections
+
+
+def parse_dbus_service(data):
+    """Reduce one D-Bus system *.service file to its load outcome and the contract's keys, as data."""
+    result={'loaded':False,'error':None,'keys':None,'truncated':False,'redacted':False}
+    sections=_dbus_load(data)
+    if isinstance(sections,str):result['error']=sections;return result
+    keys=dict.fromkeys(DBUS_KEYS)
+    lines=next((lines for name,lines in sections if name=='D-BUS Service'),[])
+    for key,value in lines:
+        if key in keys and keys[key] is None:
+            if key=='Exec':
+                value,redacted=redact_cron_command(value)
+                result['redacted']=redacted
+            if len(value)>DBUS_VALUE_LIMIT:result['truncated']=True;value=value[:DBUS_VALUE_LIMIT]
+            keys[key]=value
+    result.update(loaded=True,keys=keys)
+    return result
+
+
 # Explicit scope only: this inventory is not a complete enumeration of persistence.
 PERSISTENCE_ROOTS = ('/etc/systemd/system','/etc/cron.d','/etc/cron.daily',
                      '/etc/cron.hourly','/etc/cron.weekly','/etc/cron.monthly',
@@ -4470,18 +4545,23 @@ def dkms_module_confs(report,deadline,gap,capture):
     except OSError:gap(root,'DKMS source root inaccessible or symlinked')
 
 
-def dbus_service_files(report,deadline,gap,capture,value):
+def dbus_service_files(report,deadline,gap,capture,value,ordered=False):
     """Capture the top-level *.service files of one D-Bus system service directory (#1874): one listing, never a
     walk. Read-only; scan_root opens every ancestor with O_NOFOLLOW and capture() records a symlinked file
     without following it."""
     root=Path(value)
+    order=report.get('dbus_service_order') if ordered else None
+    def missing():
+        report['missing_roots'].append(value)
+        # dbus-daemon finds no files in a directory that does not exist.
+        if order is not None:order[value]=[]
     if value==DBUS_LIB_DIR:
         alias,canonical=(Path(p) for p in DBUS_LIB_ALIAS)
         try:
             with scan_root(alias.parent) as top:
                 info=os.stat(alias.name,dir_fd=top,follow_symlinks=False)
                 link=os.readlink(alias.name,dir_fd=top) if stat.S_ISLNK(info.st_mode) else None
-        except FileNotFoundError:report['missing_roots'].append(value);return
+        except FileNotFoundError:missing();return
         except OSError:gap(root,'D-Bus service directory parent inaccessible');return
         if link is not None:
             # Never followed: the merged-usr alias is resolved lexically and its canonical directory only probed.
@@ -4489,7 +4569,7 @@ def dbus_service_files(report,deadline,gap,capture,value):
                 gap(root,'Symlinked /lib not followed');return
             try:
                 with scan_root(canonical/root.relative_to(alias)):pass
-            except FileNotFoundError:report['missing_roots'].append(value);return
+            except FileNotFoundError:missing();return
             except OSError:pass
             gap(root,'Merged-usr /lib alias of /usr/lib/dbus-1/system-services not followed');return
     try:
@@ -4503,10 +4583,15 @@ def dbus_service_files(report,deadline,gap,capture,value):
                     info=entry.stat(follow_symlinks=False)
                     if stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):names.append(entry.name)
             # Kept in readdir() order, the order dbus-daemon loads them in (the first loaded entry for a name wins).
-            if len(names)>DBUS_SERVICE_LIMIT:
+            complete=len(names)<=DBUS_SERVICE_LIMIT
+            if not complete:
                 gap(root,'D-Bus service file limit reached');names=names[:DBUS_SERVICE_LIMIT]
             for name in names:capture(fd,root,name)
-    except FileNotFoundError:report['missing_roots'].append(value)
+            # The order is reported only when every listed file was captured: a partial listing would hide entries
+            # dbus-daemon loads, so the controller treats an unreported directory as unobserved.
+            captured={row['path'] for row in report['entries']}
+            if order is not None and complete and all(value+'/'+name in captured for name in names):order[value]=names
+    except FileNotFoundError:missing()
     except TimeoutError:raise
     except OSError:gap(root,'D-Bus service directory inaccessible or symlinked')
 
@@ -4540,6 +4625,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
     # The order the walk met each request-key drop-in it captured (#1632). scan_entries keeps the
     # unsorted scandir() stream, which is the readdir() order /sbin/request-key reads them in.
     if cron_jobs:report['request_key_order']=[]
+    # Each fully listed D-Bus service directory's captured *.service names, in readdir() order (#1874 increment 3).
+    if cron_jobs:report['dbus_service_order']={}
     def gap(path,reason):
         report['skipped']+=1
         if len(report['gaps'])<50:report['gaps'].append(str(path)+': '+reason)
@@ -4587,6 +4674,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         if git_system and content is None:content=bytearray()
         dkms=cron_jobs and dkms_reads(str(path))
         if dkms and content is None:content=bytearray()
+        dbus=cron_jobs and dbus_service_file(str(path))
+        if dbus and content is None:content=bytearray()
         if len(report['entries'])>=256 or time.monotonic()>deadline:
             raise TimeoutError('Persistence inventory budget exhausted')
         try:
@@ -4672,6 +4761,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 row['haproxy']=parse_haproxy_conf(bytes(content),str(path))
             if dkms and row['kind']=='regular':
                 row['dkms']=parse_dkms_conf(bytes(content))
+            if dbus and row['kind']=='regular':
+                row['dbus_service']=parse_dbus_service(bytes(content))
             report['entries'].append(row)
             if request_key and row['kind']=='regular' and str(directory)==REQUEST_KEY_DIR:
                 report['request_key_order'].append(str(path))
@@ -4693,7 +4784,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 continue
             if value in DBUS_SERVICE_DIRS:
                 # Only top-level *.service files, never a walk of /usr or /lib (#1874 increment 2).
-                if value in scope and value not in paths:dbus_service_files(report,deadline,gap,capture,value)
+                if value in scope and value not in paths:dbus_service_files(report,deadline,gap,capture,value,cron_jobs)
                 continue
             # Saved custom paths this root now covers keep their own traversal depth.
             anchors=tuple(p for p in paths if promoted_custom_path(p) and p.startswith(value+'/'))

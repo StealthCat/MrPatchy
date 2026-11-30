@@ -1103,6 +1103,51 @@ def dbus_service_file(path):
     return name.endswith('.service') and len(name)>len('.service') and '/' not in name
 
 
+DBUS_SERVICE_KEYS={'loaded','error','keys','truncated','redacted'}
+DBUS_REDUCED_KEYS=('Name','Exec','User','SystemdService','AssumedAppArmorLabel')
+DBUS_LOAD_ERRORS=('too_large','invalid_utf8','invalid_section_header','invalid_section_name','key_before_section',
+                  'empty_key','invalid_key','no_equals','escape_at_end','invalid_escape')
+DBUS_VALUE_LIMIT=4096
+DBUS_LISTING_LIMIT=128
+
+
+def validate_dbus_service(report,path):
+    """Strictly validate a reduced D-Bus system *.service file reported by newer agents (#1874 increment 3)."""
+    if not dbus_service_file(path):raise ValueError('D-Bus service keys outside D-Bus service files')
+    if not isinstance(report,dict) or set(report)!=DBUS_SERVICE_KEYS:raise ValueError('Invalid D-Bus service keys')
+    if any(type(report[k]) is not bool for k in ('loaded','truncated','redacted')):raise ValueError('Invalid D-Bus service keys')
+    if not report['loaded']:
+        if report['error'] not in DBUS_LOAD_ERRORS or report['keys'] is not None or report['truncated'] or report['redacted']:
+            raise ValueError('Invalid D-Bus service keys')
+        return
+    keys=report['keys']
+    if report['error'] is not None or not isinstance(keys,dict) or set(keys)!=set(DBUS_REDUCED_KEYS):raise ValueError('Invalid D-Bus service keys')
+    for key,value in keys.items():
+        if value is None:continue
+        if not isinstance(value,str) or len(value)>DBUS_VALUE_LIMIT or '\x00' in value:raise ValueError('Invalid D-Bus service keys')
+    if report['truncated'] and not any(isinstance(v,str) and len(v)==DBUS_VALUE_LIMIT for v in keys.values()):
+        raise ValueError('Invalid D-Bus service keys')
+    if report['redacted'] and keys['Exec'] is None:raise ValueError('Invalid D-Bus service keys')
+
+
+def validate_dbus_service_order(order,entries,missing,scope):
+    """Newer agents report each fully listed D-Bus service directory's captured *.service names in readdir() order.
+
+    A listed directory must name every captured top-level *.service entry under it exactly once, and nothing else;
+    a missing directory has an empty listing, and every captured regular file in a listed directory is reduced.
+    Agents list only directories that are roots of the inventory scope, so an order for any other directory (which
+    would read as observed, possibly empty) is rejected and that directory stays unobserved."""
+    if not isinstance(order,dict) or any(d not in DBUS_SERVICE_DIRS or d not in scope for d in order):raise ValueError('Invalid D-Bus service order')
+    for directory,names in order.items():
+        if not isinstance(names,list) or len(names)>DBUS_LISTING_LIMIT or not all(isinstance(n,str) for n in names) or len(set(names))!=len(names):
+            raise ValueError('Invalid D-Bus service order')
+        if not all(dbus_service_file(directory+'/'+n) for n in names):raise ValueError('Invalid D-Bus service order')
+        captured={e['path']:e for e in entries if dbus_service_file(e['path']) and dbus_service_root(e['path'])==directory}
+        if {directory+'/'+n for n in names}!=set(captured):raise ValueError('Invalid D-Bus service order')
+        if directory in missing and names:raise ValueError('Invalid D-Bus service order')
+        if any(e['kind']=='regular' and 'dbus_service' not in e for e in captured.values()):raise ValueError('Unreduced D-Bus service file')
+
+
 def dkms_reads(path):
     if path==DKMS_FRAMEWORK or dkms_module_conf(path):return True
     for root in (DKMS_FRAMEWORK_D,DKMS_DIR):
@@ -1492,8 +1537,8 @@ def validate_haproxy(report,path):
 
 
 def metadata(row):
-    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config')} if row is not None else None
+    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git/D-Bus service detail, for comparisons and incident evidence."""
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service')} if row is not None else None
 
 
 def validate_systemctl_release(report):
@@ -1638,10 +1683,14 @@ def validate(inventory):
         if 'dkms' in row:
             if row['kind']!='regular':raise ValueError('DKMS lines require a regular file')
             validate_dkms(row['dkms'],path)
+        if 'dbus_service' in row:
+            if row['kind']!='regular':raise ValueError('D-Bus service keys require a regular file')
+            validate_dbus_service(row['dbus_service'],path)
     if 'runit_directories' in inventory:
         validate_runit_directories(inventory['runit_directories'], scope, missing, seen)
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
     if 'request_key_order' in inventory:validate_request_key_order(inventory['request_key_order'],entries)
+    if 'dbus_service_order' in inventory:validate_dbus_service_order(inventory['dbus_service_order'],entries,missing,scope)
     if inventory['state']=='collected' and (gaps or inventory['skipped']):raise ValueError('Persistence coverage contradicts collected state')
 
 
