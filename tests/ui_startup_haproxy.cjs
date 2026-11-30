@@ -16,7 +16,7 @@ module.exports=async(page,capture)=>{
   const programs=await page.locator('.startup-haproxy-programs').first().innerText();
   assert.match(programs,/<img src=x onerror=window\.__hpInjected=true>\s+"\/usr\/local\/bin\/sidecar" "--port" "9000"\s+user nobody\s+Kept running\s+10/);
   const checks=await page.locator('.startup-haproxy-checks').first().innerText();
-  assert.match(checks,/app backend\s+\/usr\/local\/bin\/check\s+inside chroot \/var\/lib\/haproxy\s+user haproxy\s+web1/);
+  assert.match(checks,/app\s+backend\s+\/usr\/local\/bin\/check\s+inside chroot \/var\/lib\/haproxy\s+user haproxy\s+web1/);
   const lua=await page.locator('.startup-haproxy-lua').first().innerText();
   assert.match(lua,/lua-load\s+\/etc\/haproxy\/<img\.lua\s+"a"\s+5/);
   await page.getByText('complete for this file',{exact:false}).first().waitFor();
