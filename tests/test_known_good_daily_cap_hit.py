@@ -11,7 +11,6 @@ import time
 import uuid
 from decimal import Decimal
 
-import httpx
 import pytest
 from sqlalchemy import event, select
 
@@ -19,6 +18,7 @@ from app import (ai, ai_admission, ai_assessments, ai_budget, ai_claims,
                  ai_provider_backoff, ai_retry, ai_runs, known_good, worker)
 from app.db import Audit, Behavior, Host, Session, Setting
 from app.security import seal
+from tests import test_known_good_cross_server_acceptance as cross_server
 from tests.test_known_good import complete, retained
 
 MODEL = 'gpt-6-astra'
@@ -50,12 +50,13 @@ def configure(**changes):
         s.commit()
 
 
-def exhaust(amount='5'):
+def exhaust(amount='5', *, reset_at=None):
     """Record settled spend that uses the whole cap in the current window."""
     now = time.time()
+    reset = now + 86400 if reset_at is None else reset_at
     with Session() as s:
         s.add(ai_budget.BudgetEntry(id=str(uuid.uuid4()), run_id='', created=now, updated=now,
-            reset_at=now + 86400, timezone='UTC', model=MODEL, status='settled',
+            reset_at=reset, timezone='UTC', model=MODEL, status='settled',
             reservation_usd=Decimal(amount), actual_usd=Decimal(amount),
             pricing_version='fixture', pricing_source='fixture'))
         s.commit()
@@ -137,6 +138,51 @@ def test_exhausted_cap_still_reuses_an_exact_hit_with_zero_calls_and_no_new_rese
     assert ledger() == before
     with Session() as s:
         assert s.scalar(select(Audit).where(Audit.action == 'reuse known-good candidate')) is not None
+
+
+def test_unchanged_cross_server_context_stays_free_after_daily_rollover(client, monkeypatch):
+    configure()
+    real_time = time.time
+    seconds_per_day = 86400
+    rollover = (int(real_time()) // seconds_per_day + 1) * seconds_per_day
+    offset = rollover - 120 - real_time()
+    monkeypatch.setattr(time, 'time', lambda: real_time() + offset)
+    provider = cross_server.Provider()
+    monkeypatch.setattr(ai.transport, 'post', provider)
+
+    fingerprint = cross_server.publish_from_server_a(provider)
+    with Session() as s:
+        origin = s.scalar(select(ai_budget.BudgetEntry))
+        assert origin.status == 'settled' and origin.reset_at == rollover
+    exhaust(reset_at=rollover)
+    with Session() as s:
+        assert ai_budget.waiting(s, time.time())
+    old_ledger = ledger()
+
+    offset += 240
+    with Session() as s:
+        assert not ai_budget.waiting(s, time.time())
+    cross_server.observe('host-b', 'behavior-b', cross_server.evidence('host-b', pid=77))
+    cross_server.drain()
+
+    hit = cross_server.outcome('behavior-b')
+    assert hit['sources'] == ['known_good'] and hit['reused'] == [fingerprint]
+    assert hit['calls'] == [0] and hit['observations'] == ['host-a', 'host-b']
+    assert len(provider.inputs) == 1 and ledger() == old_ledger
+
+    # The opened window still admits changed context under the normal accounting path.
+    changed = cross_server.evidence('host-c', pid=88, network=cross_server.sha('0'))
+    cross_server.observe('host-c', 'behavior-c', changed)
+    cross_server.drain()
+    miss = cross_server.outcome('behavior-c')
+    assert len(provider.inputs) == 2
+    assert miss['sources'] == ['ai'] and miss['calls'] == [1]
+    assert (fingerprint, True) in miss['entries'] and len(miss['entries']) == 2
+    assert ledger()[:-1] == old_ledger
+    with Session() as s:
+        fresh = list(s.scalars(select(ai_budget.BudgetEntry).where(ai_budget.BudgetEntry.created >= rollover)))
+        assert len(fresh) == 1 and fresh[0].status == 'settled'
+        assert fresh[0].reset_at == rollover + seconds_per_day and fresh[0].actual_usd > 0
 
 
 def test_cap_below_one_reservation_still_reuses_an_exact_hit(client, provider):
