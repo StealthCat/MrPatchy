@@ -1,5 +1,5 @@
 """Compare bounded, immutable startup inventories; differences are not malware verdicts."""
-from . import git_system_config, host_lifecycle, samba_commands
+from . import git_system_config, haproxy_programs, host_lifecycle, samba_commands
 import re
 from pathlib import PurePosixPath
 
@@ -1337,9 +1337,75 @@ def validate_squid(report,path):
     return len(statements)
 
 
+# HAProxy (#1555): the agent tokenizes /etc/haproxy/haproxy.cfg with the parse_line() rules (target/agent.py
+# parse_haproxy_conf) and re-serializes each statement with only the words app/haproxy_programs acts on. A
+# statement without text is a line that did not tokenize, reported with its error code.
+HAPROXY_CONF='/etc/haproxy/haproxy.cfg'
+HAPROXY_CONF_DIR='/etc/haproxy/conf.d'
+HAPROXY_KEYS={'parsed','error','statements','lines','final_lf','nul_line','inexact','truncated'}
+HAPROXY_ERRORS=('invalid_utf8','too_many_lines')
+HAPROXY_STATEMENTS=2048
+HAPROXY_LINES=1024*1024
+HAPROXY_LINE_ERRORS=frozenset(('environment_variable','quote_unmatched','brace_unmatched','variable_name_invalid',
+                               'hex_escape_invalid','word_expand_invalid','too_many_words','agent_line_withheld'))
+
+
+def haproxy_kept_words(words):
+    """The words of one statement agents keep (same rule as target/agent.py haproxy_kept_words)."""
+    prefix=words[:1] if words[0] in ('no','default') else []
+    rest=words[len(prefix):]
+    if not rest:return prefix
+    head,args=rest[0],rest[1:]
+    if head.startswith('.') or head in haproxy_programs.SECTIONS or head in ('external-check','master-worker','insecure-fork-wanted','lua-prepend-path','default-path','lua-load','lua-load-per-thread','command'):
+        return prefix+rest
+    if head=='option':
+        if args and args[0] in ('external-check','start-on-reload'):return prefix+rest
+        return prefix+[head]+(args[:1] if args and args[0] in haproxy_programs.CHECK_TYPE_OPTIONS else [])
+    if head in ('server','server-template','chroot'):return prefix+[head]+args[:1]
+    if head in ('user','uid','group','gid'):return prefix+[head]+args[:1]+(['-'] if len(args)>1 else [])
+    return prefix+[head]
+
+
+def validate_haproxy(report,path):
+    """Strictly validate the haproxy.cfg statements reported by newer agents (#1555)."""
+    if path!=HAPROXY_CONF:raise ValueError('HAProxy statements outside /etc/haproxy/haproxy.cfg')
+    if not isinstance(report,dict) or set(report)!=HAPROXY_KEYS or any(type(report[k]) is not bool for k in ('parsed','final_lf','truncated')):
+        raise ValueError('Invalid HAProxy statements')
+    statements,inexact,lines=report['statements'],report['inexact'],report['lines']
+    if not isinstance(statements,list) or len(statements)>HAPROXY_STATEMENTS or type(lines) is not int or not 0<=lines<=HAPROXY_LINES:
+        raise ValueError('Invalid HAProxy statements')
+    if not isinstance(inexact,list) or any(type(v) is not int for v in inexact) or inexact!=sorted(set(inexact)):raise ValueError('Invalid HAProxy inexact lines')
+    nul=report['nul_line']
+    if nul is not None and (type(nul) is not int or not 0<nul<=lines):raise ValueError('Invalid HAProxy NUL line')
+    if not report['parsed']:
+        if report['error'] not in HAPROXY_ERRORS or statements or inexact or lines or nul is not None or report['truncated'] or not report['final_lf']:
+            raise ValueError('Invalid HAProxy error')
+        return 0
+    if report['error'] is not None or (not lines and not report['final_lf']):raise ValueError('Invalid HAProxy error')
+    previous=0;texts=set()
+    for item in statements:
+        if not isinstance(item,dict) or set(item)!={'line','text','error'}:raise ValueError('Invalid HAProxy statement')
+        line,text,error=item['line'],item['text'],item['error']
+        if type(line) is not int or not previous<line<=lines or (nul is not None and line>=nul):raise ValueError('Invalid HAProxy statement lines')
+        previous=line
+        if text is None:
+            if not isinstance(error,str) or error not in HAPROXY_LINE_ERRORS:raise ValueError('Invalid HAProxy line error')
+            continue
+        if error is not None or not isinstance(text,str) or not 0<len(text)<=CRON_COMMAND_LIMIT or any(c in text for c in '\n\r\x00') \
+                or text[0] in haproxy_programs.C_SPACE+'#':raise ValueError('Invalid HAProxy statement text')
+        texts.add(line)
+        if line in inexact or text=='[':continue
+        # The text must read back as the same statement and hold no value agents do not keep.
+        try:words=haproxy_programs.parse_line(text,{'.LINE':str(line),'.FILE':path,'.SECTION':None})
+        except haproxy_programs._TokenError:raise ValueError('Invalid HAProxy statement text') from None
+        if not words or haproxy_kept_words(words)!=words:raise ValueError('HAProxy value not retained by agents')
+    if not set(inexact)<=texts:raise ValueError('Invalid HAProxy inexact lines')
+    return len(statements)
+
+
 def metadata(row):
-    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/DKMS/git detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','dkms','git_config')} if row is not None else None
+    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git detail, for comparisons and incident evidence."""
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config')} if row is not None else None
 
 
 def validate_systemctl_release(report):
@@ -1475,6 +1541,9 @@ def validate(inventory):
         if 'squid' in row:
             if row['kind']!='regular':raise ValueError('Squid statements require a regular file')
             validate_squid(row['squid'],path)
+        if 'haproxy' in row:
+            if row['kind']!='regular':raise ValueError('HAProxy statements require a regular file')
+            validate_haproxy(row['haproxy'],path)
         if 'dkms' in row:
             if row['kind']!='regular':raise ValueError('DKMS lines require a regular file')
             validate_dkms(row['dkms'],path)
