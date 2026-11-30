@@ -7,7 +7,7 @@ import uuid
 from decimal import Decimal
 from contextvars import ContextVar
 from contextlib import contextmanager
-from sqlalchemy import String, Text, Double, Integer, JSON, Index, select, delete, func, and_, case, union_all
+from sqlalchemy import String, Text, Double, Integer, JSON, Index, select, delete, func, and_, case, union_all, update
 from sqlalchemy.orm import Mapped, mapped_column
 from .db import Base, Session, Setting, Behavior, Package, Job, config
 from . import ai_pricing
@@ -242,11 +242,13 @@ def request_started(model):
 
 def record_usage(call_id, values):
     """Persist the computed usage estimate in the diagnostic receipt."""
-    if not call_id: return
+    if not call_id or not values:
+        return
     with Session() as s:
-        row = s.get(AICall, call_id)
-        if not row: return
-        for key, value in values.items(): setattr(row, key, value)
+        s.execute(
+            update(AICall).where(AICall.id == call_id).values(values)
+            .execution_options(synchronize_session=False)
+        )
         s.commit()
 
 
