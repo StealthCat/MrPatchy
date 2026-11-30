@@ -90,20 +90,21 @@ def compare_series(pairs, *, fixed_concurrency=False):
         comparisons.append(result)
 
     baseline, candidate, capability = first_signature
-    budget_groups = {
+    timing_groups = {
         'budget_timings': 'budget_timing_differences',
         'budget_lock_timings': 'budget_lock_timing_differences',
+        'persistence_timings': 'persistence_timing_differences',
     }
-    budget_differences = {name: {} for name in budget_groups.values()}
+    timing_differences = {name: {} for name in timing_groups.values()}
     for result in comparisons:
         # The pair comparator supplies deltas only when both reports have measurements.
-        for evidence, name in budget_groups.items():
+        for evidence, name in timing_groups.items():
             deltas = result.get(evidence, {}).get('deltas')
             for stage, timings in (deltas or {}).items():
-                paired = budget_differences[name].setdefault(stage, {})
+                paired = timing_differences[name].setdefault(stage, {})
                 for percentile, delta in timings.items():
                     paired.setdefault(percentile, []).append(delta['absolute'])
-    budget_summaries = {
+    timing_summaries = {
         name: {
             stage: {
                 percentile: {'pair_count': len(differences), **_summary(differences)}
@@ -111,7 +112,7 @@ def compare_series(pairs, *, fixed_concurrency=False):
             }
             for stage, timings in stages.items()
         }
-        for name, stages in budget_differences.items() if stages
+        for name, stages in timing_differences.items() if stages
     }
     baseline_label, candidate_label = ('baseline', 'candidate') if fixed_concurrency else ('serial', 'parallel')
     return {
@@ -145,7 +146,7 @@ def compare_series(pairs, *, fixed_concurrency=False):
         },
         'stage_p50_ms_differences': _stage_summaries(comparisons, capability['stage_samples'], 'p50_ms'),
         'stage_p95_ms_differences': _stage_summaries(comparisons, capability['stage_samples'], 'p95_ms'),
-        **budget_summaries,
+        **timing_summaries,
         'interpretation': (
             f'Each difference is {candidate_label} minus {baseline_label} within one pair. Median and range '
             'describe the spread in these disposable, synthetic fixture runs.'

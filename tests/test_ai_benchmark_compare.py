@@ -51,6 +51,56 @@ def test_comparison_reports_equivalent_deltas_and_zero_percent():
     assert 'never treated as zero' in result['interpretation']['cost']
 
 
+def test_comparison_reports_retained_persistence_and_missing_samples():
+    baseline = report()
+    candidate = report('parallel', 4)
+    baseline['persisted_stages'] = {'result_persistence': {'count': 8, 'p50_ms': 4, 'p95_ms': 8}}
+    candidate['persisted_stages'] = {
+        'result_persistence': {'count': 8, 'p50_ms': 2, 'p95_ms': 10},
+        'evidence_persistence': {'count': 4, 'p50_ms': 3, 'p95_ms': 7},
+    }
+    timings = compare_ai_benchmarks.compare(baseline, candidate)['persistence_timings']
+    assert timings['baseline'] == baseline['persisted_stages']
+    assert timings['candidate'] == candidate['persisted_stages']
+    assert timings['deltas'] == {'result_persistence': {
+        'p50_ms': {'baseline': 4, 'candidate': 2, 'absolute': -2, 'percent': -50,
+                   'percent_unavailable': None},
+        'p95_ms': {'baseline': 8, 'candidate': 10, 'absolute': 2, 'percent': 25,
+                   'percent_unavailable': None},
+    }}
+    del baseline['persisted_stages']
+    one_side = compare_ai_benchmarks.compare(baseline, candidate)['persistence_timings']
+    assert one_side['baseline'] is None and one_side['deltas'] is None
+
+
+@pytest.mark.parametrize('stage,count', [('result_persistence', 7), ('evidence_persistence', 8)])
+def test_comparison_rejects_persistence_count_mismatch(stage, count):
+    candidate = report('parallel', 4)
+    candidate['persisted_stages'] = {stage: {'count': count, 'p50_ms': 3, 'p95_ms': 7}}
+    with pytest.raises(compare_ai_benchmarks.ComparisonError, match=rf'{stage}\.count must match'):
+        compare_ai_benchmarks.compare(report(), candidate)
+
+
+def test_comparison_keeps_unsampled_evidence_without_a_delta():
+    baseline, candidate = report(), report('parallel', 4)
+    for data in (baseline, candidate):
+        data.update(provider_calls=8, input_tokens=800, output_tokens=160)
+        for stage in ('provider', 'one_stage', 'receipt_persistence', 'usage_persistence'):
+            data['stages'][stage]['count'] = 8
+        empty = {'count': 0, 'p50_ms': None, 'p95_ms': None}
+        for stage in ('two_stage', 'ssh_evidence'):
+            data['stages'][stage] = empty.copy()
+        data['persisted_stages'] = {'evidence_persistence': empty.copy()}
+    persistence = compare_ai_benchmarks.compare(baseline, candidate)['persistence_timings']
+    assert persistence['baseline']['evidence_persistence'] == empty
+    assert persistence['candidate']['evidence_persistence'] == empty
+    assert persistence['deltas'] is None
+
+    candidate['persisted_stages']['evidence_persistence'].update(p50_ms=0, p95_ms=0)
+    with pytest.raises(compare_ai_benchmarks.ComparisonError, match='percentiles must be null'):
+        compare_ai_benchmarks.compare(baseline, candidate)
+
+
 def test_comparison_accepts_matching_slow_provider_delays_within_the_fixture_bound():
     baseline = {**report(), 'provider_delay_ms': 5000}
     candidate = {**report('parallel', 4), 'provider_delay_ms': 5000}

@@ -261,6 +261,35 @@ def test_series_summarizes_measured_queue_timing_pairs(tmp_path):
     assert 'claim_lock_hold' not in typical and 'claim_lock_hold' not in tail
 
 
+def test_series_summarizes_only_pairs_with_both_persistence_measurements(tmp_path):
+    def observed(index, baseline, candidate):
+        baseline['persisted_stages'] = {
+            'result_persistence': {'count': 8, 'p50_ms': 10, 'p95_ms': 20},
+            'evidence_persistence': {'count': 4, 'p50_ms': 3, 'p95_ms': 8},
+        }
+        candidate['persisted_stages'] = {
+            'result_persistence': {'count': 8, 'p50_ms': 10 - index, 'p95_ms': 20 + 2 * index},
+        }
+        if index == 2:
+            candidate['persisted_stages']['evidence_persistence'] = {
+                'count': 4, 'p50_ms': 2, 'p95_ms': 5,
+            }
+
+    result = run_series(make_pairs(tmp_path, observed))
+    assert result.returncode == 0, result.stderr
+    output = json.loads(result.stdout)
+    assert output['persistence_timing_differences'] == {
+        'result_persistence': {
+            'p50_ms': {'pair_count': 3, 'median': -2, 'min': -3, 'max': -1},
+            'p95_ms': {'pair_count': 3, 'median': 4, 'min': 2, 'max': 6},
+        },
+        'evidence_persistence': {
+            'p50_ms': {'pair_count': 1, 'median': -1, 'min': -1, 'max': -1},
+            'p95_ms': {'pair_count': 1, 'median': -3, 'min': -3, 'max': -3},
+        },
+    }
+
+
 def test_series_summarizes_verified_budget_timings_from_both_sides(tmp_path):
     def capped(index, baseline, candidate):
         for data in (baseline, candidate):

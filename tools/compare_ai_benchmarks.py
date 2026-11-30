@@ -432,6 +432,7 @@ def compare(baseline, candidate, baseline_name='baseline', candidate_name='candi
     for stage in STAGES:
         if base['stages'][stage]['count'] != current['stages'][stage]['count']:
             raise ComparisonError(f'capability mismatch: stages.{stage}.count differs')
+    persistence_timings = _compare_persistence_timings(baseline, candidate, base)
     budget_evidence = {}
     for key, group, names, description in (
         ('budget_timings', 'stages', BUDGET_TIMING_STAGES, 'budget timings'),
@@ -454,6 +455,7 @@ def compare(baseline, candidate, baseline_name='baseline', candidate_name='candi
         **budget_evidence,
         'fixture_only': True,
         **({'queue_timing': queue_timing} if queue_timing else {}),
+        **({'persistence_timings': persistence_timings} if persistence_timings else {}),
         'capability_equivalent': True,
         'baseline': {
             'name': baseline_name, 'execution': base['execution'],
@@ -537,6 +539,41 @@ QUEUE_TIMING_GROUPS = {
     'claim_lock': 'persisted_stages',
     'claim_lock_hold': 'persisted_stages',
 }
+
+
+def _persistence_timings(report, label, expected_counts):
+    values = report.get('persisted_stages', {})
+    if not isinstance(values, dict):
+        raise ComparisonError(f'{label}.persisted_stages must be an object')
+    timings = {}
+    for stage, expected in expected_counts.items():
+        if stage not in values:
+            continue
+        field = f'{label}.persisted_stages.{stage}'
+        summary = _summary(values[stage], field)
+        if summary['count'] != expected:
+            raise ComparisonError(f'{field}.count must match the fixture workload ({expected})')
+        if not expected and summary['p50_ms'] is not None:
+            raise ComparisonError(f'{field} percentiles must be null without samples')
+        timings[stage] = summary
+    return timings
+
+
+def _compare_persistence_timings(baseline, candidate, normalized):
+    expected = {
+        'result_persistence': normalized['runs'],
+        'evidence_persistence': normalized['stages']['two_stage']['count'],
+    }
+    before = _persistence_timings(baseline, 'baseline', expected)
+    after = _persistence_timings(candidate, 'candidate', expected)
+    if not before and not after:
+        return None
+    deltas = {
+        stage: {percentile: _delta(before[stage][percentile], after[stage][percentile])
+                for percentile in ('p50_ms', 'p95_ms')}
+        for stage, count in expected.items() if count and stage in before and stage in after
+    }
+    return {'baseline': before or None, 'candidate': after or None, 'deltas': deltas or None}
 
 
 def _has_new_queue_timing(report):
