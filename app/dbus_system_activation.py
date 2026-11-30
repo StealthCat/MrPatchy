@@ -101,30 +101,50 @@ class ArgvError(ValueError):
     """``_dbus_shell_parse_argv`` refuses the command line."""
 
 
+_LINE_END = re.compile(r'\r\n|\r|\n')
+_NOT_BLANK = re.compile(r'[^ \t\r\f]')
+
+
 def _lines(text: str) -> Iterable[tuple[int, int, int]]:
-    """Yield ``(start, end, next)`` per line, ending at LF, CR or CRLF."""
+    """Yield ``(start, end, next)`` per line, ending at LF, CR or CRLF.
+
+    One forward pass: each character is examined once, so the cost is
+    linear in the file length whatever mix of line ends it uses.
+    """
     pos = 0
     n = len(text)
-    while pos < n:
-        cr = text.find('\r', pos)
-        lf = text.find('\n', pos)
-        ends = [i for i in (cr, lf) if i >= 0]
-        if not ends:
-            yield pos, n, n
-            return
-        end = min(ends)
-        step = 2 if text.startswith('\r\n', end) else 1
-        yield pos, end, end + step
-        pos = end + step
+    for m in _LINE_END.finditer(text):
+        yield pos, m.start(), m.end()
+        pos = m.end()
+    if pos < n:
+        yield pos, n, n
+
+
+class _BlankScanner:
+    """Port of ``is_blank_line``: it scans to the next LF, not CR.
+
+    Queries arrive at increasing positions (line starts), so the first
+    character outside ``' \\t\\r\\f'`` at or after the last query is cached
+    and only searched again once a query passes it.  The total scan is
+    therefore linear in the file length, even for CR-only files whose
+    LF-scoped span covers every following line.
+    """
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+        self._stop = -1  # first non-blank-set index >= last query, or len
+
+    def __call__(self, pos: int) -> bool:
+        if self._stop < pos:
+            m = _NOT_BLANK.search(self._text, pos)
+            self._stop = m.start() if m else len(self._text)
+        stop = self._stop
+        return stop >= len(self._text) or self._text[stop] == '\n'
 
 
 def _is_blank(text: str, pos: int) -> bool:
-    """Port of ``is_blank_line``: it scans to the next LF, not CR."""
-    while pos < len(text) and text[pos] != '\n':
-        if text[pos] not in ' \t\r\f':
-            return False
-        pos += 1
-    return True
+    """Single-query form of :class:`_BlankScanner`."""
+    return _BlankScanner(text)(pos)
 
 
 def _unescape(value: str) -> str:
@@ -156,6 +176,7 @@ def load(data: bytes) -> list[tuple[str, list[tuple[str, str]]]]:
     except UnicodeDecodeError as exc:
         raise LoadError('invalid_utf8') from exc
     sections: list[tuple[str, list[tuple[str, str]]]] = []
+    is_blank = _BlankScanner(text)
     for start, end, _next in _lines(text):
         if text.startswith('[', start):
             if end - start <= 2 or text[end - 1] != ']':
@@ -165,7 +186,7 @@ def load(data: bytes) -> list[tuple[str, list[tuple[str, str]]]]:
                 raise LoadError('invalid_section_name')
             sections.append((name, []))
             continue
-        if _is_blank(text, start) or text.startswith('#', start):
+        if is_blank(start) or text.startswith('#', start):
             continue
         if not sections:
             raise LoadError('key_before_section')

@@ -158,3 +158,61 @@ def test_fingerprint_is_deterministic_and_dirs_deduplicated():
     a = run(layout, service_dirs=[LOCAL, USR, USR, LIB])
     assert a['service_dirs'] == [LOCAL, USR, LIB]
     assert a['fingerprint'] == run(layout)['fingerprint']
+
+
+def _reference_lines(text):
+    """The original per-line ``find`` splitter, kept as a semantics oracle."""
+    pos, n = 0, len(text)
+    while pos < n:
+        ends = [i for i in (text.find('\r', pos), text.find('\n', pos)) if i >= 0]
+        if not ends:
+            yield pos, n, n
+            return
+        end = min(ends)
+        step = 2 if text.startswith('\r\n', end) else 1
+        yield pos, end, end + step
+        pos = end + step
+
+
+def _reference_is_blank(text, pos):
+    """Direct port of ``is_blank_line``: scan to the next LF, not CR."""
+    while pos < len(text) and text[pos] != '\n':
+        if text[pos] not in ' \t\r\f':
+            return False
+        pos += 1
+    return True
+
+
+def test_line_split_and_blank_scan_match_reference_semantics():
+    import random
+    rng = random.Random(1876)
+    alphabet = ['\r', '\n', '\r\n', ' ', '\t', '\f', 'a', '#', '[', ']', '=']
+    for _ in range(2000):
+        text = ''.join(rng.choice(alphabet) for _ in range(rng.randrange(0, 40)))
+        lines = list(m._lines(text))
+        assert lines == list(_reference_lines(text))
+        scan = m._BlankScanner(text)
+        for start, _end, _next in lines:
+            assert scan(start) == _reference_is_blank(text, start) == m._is_blank(text, start)
+
+
+def test_cr_only_blank_lines_are_scanned_in_linear_time(monkeypatch):
+    # A CR-only file has a single LF-scoped span, so is_blank_line from every
+    # line start used to rescan the rest of the file (quadratic). Count the
+    # characters the blank scanner examines instead of timing it.
+    scanned = []
+    real = m._NOT_BLANK
+
+    class Counting:
+        def search(self, text, pos):
+            found = real.search(text, pos)
+            scanned.append((found.start() if found else len(text)) - pos)
+            return found
+
+    monkeypatch.setattr(m, '_NOT_BLANK', Counting())
+    body = ' \r' * (m.MAX_FILE_BYTES // 2 - 64)
+    data = ('[D-BUS Service]\nName=a\nExec=p\nUser=root\n' + body).encode()
+    secs = m.load(data)
+    assert m.get(secs, 'User') == 'root'
+    assert sum(scanned) <= len(data)
+    assert len(scanned) <= 4
