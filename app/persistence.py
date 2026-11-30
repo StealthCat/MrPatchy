@@ -1389,7 +1389,7 @@ def validate_haproxy(report,path):
         if type(line) is not int or not previous<line<=lines or (nul is not None and line>=nul):raise ValueError('Invalid HAProxy statement lines')
         previous=line
         if text is None:
-            if error not in HAPROXY_LINE_ERRORS:raise ValueError('Invalid HAProxy line error')
+            if not isinstance(error,str) or error not in HAPROXY_LINE_ERRORS:raise ValueError('Invalid HAProxy line error')
             continue
         if error is not None or not isinstance(text,str) or not 0<len(text)<=CRON_COMMAND_LIMIT or any(c in text for c in '\n\r\x00') \
                 or text[0] in haproxy_programs.C_SPACE+'#':raise ValueError('Invalid HAProxy statement text')
