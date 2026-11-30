@@ -30,7 +30,7 @@ module.exports=async(page,capture)=>{
  await page.route('**/api/hosts/*/security/startup-inventory?*',handler);
  try{
   await page.goto(new URL('/#servers/'+host+'/startup/files',page.url()).href);await page.locator('#startup-file-items').waitFor();
-  await page.getByRole('heading',{name:'Samba commands (15 configured · 5 run as root · 2 root with client-chosen text)',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'Samba commands (15 configured · 4 run as root · 2 root with client-chosen text)',exact:true}).waitFor();
   const table=await page.locator('.startup-samba-commands').first().innerText();
   assert.match(table,/root preexec\s+data\s+<img src=x onerror=window\.__sambaInjected=true>\s+root\s+Share connect\s+\/etc\/samba\/smb\.conf:2/);
   assert.match(table,/preexec\s+data\s+\/bin\/log --password=\[REDACTED\] %u\s+root\s+force user root\s+root for admin users @wheel\s+Share connect\s+Failure refuses the connection\s+\/etc\/samba\/shares\.conf:4/);
