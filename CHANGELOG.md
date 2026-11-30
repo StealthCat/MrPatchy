@@ -1,3 +1,9 @@
+## 1.162.2 — 2026-11-29
+
+1. [PR #1856](https://github.com/StealthCat/MrPatchy/pull/1856): Update scores refused by the daily AI spending cap now resume on the first eligible worker tick at the budget reset. Previously the scoring handler added the remaining delay to a later timestamp, so eligibility drifted later each time handling the refusal took time. Scoring now stores the exact reset that budget admission returned, even when the deferral is recorded after the reset. The refused run still sends no provider call and adds no charge. The retry uses fresh admission and settles against the new window. Provider and rate deferrals keep their relative delays. Compatibility: uses the existing schema and records, and previously saved deadlines remain valid. Fixes #1855.
+
+Integrated through [PR #1861](https://github.com/StealthCat/MrPatchy/pull/1861). This source update does not publish a Docker image.
+
 ## 1.162.1 — 2026-11-29
 
 1. [PR #1851](https://github.com/StealthCat/MrPatchy/pull/1851): New acceptance coverage terminates the previous scoring worker after its request is transmitted, while the fixture provider holds the response. The real replacement scheduler takes the lock, interrupts the old run and recovers its linked score. The original call ID, estimate and budget reset stay counted as uncertain in the shared daily budget. With headroom the replacement scores another server and settles a second charge against its own receipt. With a tight cap it sends nothing and writes no new reservation or receipt. Compatibility: tests and checkpoint only; no runtime change. Fixes #1849.
