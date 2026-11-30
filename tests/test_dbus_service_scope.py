@@ -193,3 +193,27 @@ def test_startup_files_label_the_directories_and_state_the_gap():
     assert [loc['path'] for loc in mechanism['locations']] == list(DIRS)
     assert any(gap.startswith('D-Bus system bus:') and 'not yet parsed' in gap and 'merged-usr' in gap
                for gap in startup_inventory.GAPS)
+
+
+def test_controller_mirrors_the_agent_service_file_predicate():
+    assert persistence.DBUS_SERVICE_DIRS == agent.DBUS_SERVICE_DIRS
+    for root in DIRS:
+        for path in (root + '/org.x.service', root + '/README', root + '/sub/a.service', root + '/.service',
+                     root + '/org.x.service.bak', root, root + 'x/org.x.service'):
+            assert persistence.dbus_service_file(path) is agent.dbus_service_file(path), path
+
+
+def test_custom_walk_labels_only_top_level_service_files_as_d_bus(tmp_path, monkeypatch):
+    # A saved custom /usr/share walk (kept valid by the step-aside) captures every file under the directory;
+    # only the top-level *.service files are D-Bus services and count as found for the coverage row.
+    share = DIRS[1]
+    service, readme, nested = share + '/org.x.service', share + '/README', share + '/sub/a.service'
+    for path in (service,):
+        assert startup_inventory.mechanism(path) == ('dbus_system', 'D-Bus system services')
+    for path in (readme, nested, share, '/usr/local/share/dbus-1/system-services/notes.txt',
+                 '/lib/dbus-1/system-services/x/y.service'):
+        assert startup_inventory.mechanism(path) == ('additional', 'Additional inventory scope'), path
+    rows = {r['id']: r['observed_files'] for r in startup_inventory.catalog_rows(
+        _inventory(['/usr/share', *DIRS[::2]], [service, readme, nested]))}
+    assert rows['dbus_system'] == 1
+    assert rows['dbus_system_local'] == 0 and rows['dbus_system_lib'] == 0

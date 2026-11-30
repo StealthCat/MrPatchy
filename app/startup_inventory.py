@@ -117,6 +117,10 @@ def mechanism(path):
         return 'additional','Additional inventory scope'
     # Module dkms.conf files are the only /usr/src names the built-in listing captures (#1524 increment 4).
     if persistence.dkms_module_conf(path):return 'dkms_modules','DKMS module configuration'
+    # Top-level *.service files are the only D-Bus service directory names the built-in listing captures
+    # (#1874 increment 2); the rest of a custom walk over those directories stays additional scope.
+    if persistence.dbus_service_root(path) and not persistence.dbus_service_file(path):
+        return 'additional','Additional inventory scope'
     for key,label,prefix in CATALOG:
         if path==prefix or path.startswith(prefix+'/') or (prefix=='/etc/cron' and (path.startswith('/etc/cron.') or path=='/etc/crontab')):
             return key,label
