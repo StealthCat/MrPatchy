@@ -243,14 +243,14 @@ _SCORING_PACKAGE_FIELDS = (
 
 
 def scoring_package_page(session, cursor, limit):
-    """Read the ordered scoring inputs shared by scheduling and queue status."""
-    query = select(Package).options(load_only(
-        *_SCORING_PACKAGE_FIELDS, Package.host_id, Package.available_since, raiseload=True,
-    )).where(*_scoring_package_filters())
+    """Read ordered scoring inputs as values for scheduling and queue status."""
+    query = select(
+        *_SCORING_PACKAGE_FIELDS, Package.host_id, Package.available_since,
+    ).where(*_scoring_package_filters())
     if cursor is not None:
         query = query.where(or_(Package.available_since > cursor[0],
                                and_(Package.available_since == cursor[0], Package.id > cursor[1])))
-    return list(session.scalars(query.order_by(Package.available_since, Package.id).limit(limit)))
+    return list(session.execute(query.order_by(Package.available_since, Package.id).limit(limit)))
 
 
 def scoring_candidates(s):
