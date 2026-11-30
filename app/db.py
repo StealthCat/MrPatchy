@@ -168,9 +168,11 @@ def init():
                 index.create(connection,checkfirst=True)
         ACTIVE_RUN_INDEX.create(connection,checkfirst=True)
         RECENT_RUN_INDEX.create(connection,checkfirst=True)
-        from .update_scores import SCORE_HISTORY_INDEX, SCORE_RUN_HOST_INDEX
+        from .update_scores import SCORE_HISTORY_INDEX, SCORE_RUN_HOST_INDEX, create_scoring_candidate_index
         SCORE_HISTORY_INDEX.create(connection,checkfirst=True)
         SCORE_RUN_HOST_INDEX.create(connection,checkfirst=True)
+        # After create_all(), so the general packages host index already exists.
+        create_scoring_candidate_index(connection)
         # MySQL FLOAT is single precision: epoch seconds lose tens of seconds.
         # SQLite already stores these values as 64-bit REAL.
         if connection.dialect.name in ('mysql', 'mariadb'):
