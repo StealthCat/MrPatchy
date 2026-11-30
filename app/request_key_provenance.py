@@ -57,7 +57,21 @@ _HEX32 = re.compile(r'[0-9a-f]{32}')
 # package (``keyutils:amd64``) is reduced to its name for matching.
 _PACKAGE = re.compile(r'[a-z0-9][a-z0-9+.-]+(?::[a-z0-9-]+)?')
 _VERSION = re.compile(r'[A-Za-z0-9][A-Za-z0-9+.~:_-]*')
-_CONTROL = re.compile('[\x00-\x08\x0b-\x1f\x7f-\x9f  ]')
+# Code points that never belong in a path or in dpkg-query report text: C0 controls, DEL, C1 controls
+# and the Unicode line/paragraph separators. Tab and LF are report separators, so _lines() allows
+# them in report text, but no individual path may contain them.
+_REPORT_SEPARATORS = frozenset('\t\n')
+
+
+def _is_control(char: str) -> bool:
+    code = ord(char)
+    return code <= 0x1F or 0x7F <= code <= 0x9F or code in (0x2028, 0x2029)
+
+
+def _has_control(text: str, allowed: frozenset[str] = frozenset()) -> bool:
+    return any(_is_control(char) and char not in allowed for char in text)
+
+
 _DROPIN = re.compile(r'/etc/request-key\.d/[^/\x00]+')
 _NO_PATH = 'dpkg-query: no path found matching pattern '
 _CONFFILE_FLAGS = frozenset({'obsolete', 'remove-on-upgrade'})
@@ -77,7 +91,7 @@ def _gap(gaps: list[dict[str, Any]], code: str, detail: str, path: str | None = 
 def request_key_path(path: Any) -> bool:
     """True for ``/etc/request-key.conf`` and direct ``/etc/request-key.d`` drop-ins that
     request-key reads: names ending in ``.conf`` that do not start with a dot."""
-    if not isinstance(path, str) or len(path) > 4096 or _CONTROL.search(path):
+    if not isinstance(path, str) or len(path) > 4096 or _has_control(path):
         return False
     if path == CONFIG:
         return True
@@ -88,7 +102,7 @@ def request_key_path(path: Any) -> bool:
 
 
 def _lines(text: Any) -> list[str] | None:
-    if not isinstance(text, str) or len(text) > MAX_OUTPUT or '\x00' in text or _CONTROL.search(text):
+    if not isinstance(text, str) or len(text) > MAX_OUTPUT or _has_control(text, _REPORT_SEPARATORS):
         return None
     lines = text.split('\n')
     if lines and lines[-1] == '':

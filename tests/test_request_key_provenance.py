@@ -199,6 +199,30 @@ def test_files_outside_request_key_scope_or_malformed_are_refused():
         assert result['gaps'][0]['code'] == 'malformed_files'
 
 
+def test_path_controls_are_refused_even_where_report_text_allows_them():
+    # Tab and LF separate fields and lines in dpkg-query report text, but never belong in a path.
+    for name in ('a\tb.conf', 'a\nb.conf', 'a\rb.conf', 'a\x00b.conf', 'a\x1bb.conf', 'a\x7fb.conf',
+                 'a\x85b.conf', 'a\x9fb.conf', 'a\u2028b.conf', 'a\u2029b.conf'):
+        path = '/etc/request-key.d/' + name
+        assert rkp.request_key_path(path) is False, repr(path)
+        result = rkp.evaluate([{'path': path, 'sha256': '0' * 64, 'md5': '0' * 32}], SEARCH, PACKAGES)
+        assert result['records'] == [] and result['gaps'][0]['code'] == 'malformed_files'
+    for path in (CONF, IDMAP, '/etc/request-key.d/caf\u00e9.conf', '/etc/request-key.d/a b.conf'):
+        assert rkp.request_key_path(path) is True, repr(path)
+
+
+def test_report_text_keeps_tab_and_newline_separators_but_rejects_other_controls():
+    assert rkp.evaluate(STOCK, SEARCH, PACKAGES)['complete'] is True
+    for char in ('\r', '\x00', '\x0b', '\x0c', '\x7f', '\x85', '\u2028', '\u2029'):
+        packages = {'stdout': PACKAGES['stdout'].replace('keyutils\t', 'keyutils' + char + '\t'), 'returncode': 0}
+        result = rkp.evaluate(STOCK, SEARCH, packages)
+        assert result['complete'] is False, repr(char)
+        assert by_path(result)[CONF]['provenance'] == 'unknown', repr(char)
+        search = {'stdout': OWNED.replace('keyutils:', 'keyutils' + char + ':'), 'stderr': '', 'returncode': 0}
+        result = rkp.evaluate(STOCK, search, PACKAGES)
+        assert result['complete'] is False and result['gaps'][0]['code'] == 'malformed_search_output', repr(char)
+
+
 def test_over_limit_output_is_refused():
     huge = {'stdout': OWNED + 'x' * rkp.MAX_OUTPUT, 'stderr': '', 'returncode': 0}
     result = rkp.evaluate(STOCK, huge, PACKAGES)
