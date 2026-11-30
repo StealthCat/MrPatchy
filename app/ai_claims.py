@@ -380,6 +380,14 @@ def acquire(owner=None):
 _UNFUNDED=object()
 
 
+def _subject_with_lifecycle(s, subject, host_id):
+    return s.execute(
+        select(Behavior, Host.id.label('managed_host_id'), Host.enabled, Host.deleted_at)
+        .outerjoin(Host, Host.id == Behavior.host_id)
+        .where(Behavior.id == subject, Behavior.host_id == host_id)
+    ).one_or_none()
+
+
 def _admit(s,subject,host_id,cfg,secret,owner,signature,now,free_only,claim_lock_wait):
     from . import ai_budget,ai_pricing,known_good
     # Approval writes use this host queue gate. Re-read after acquiring
@@ -388,11 +396,7 @@ def _admit(s,subject,host_id,cfg,secret,owner,signature,now,free_only,claim_lock
         with host_lifecycle.activity([host_id],'queue'):
             s.rollback()
             # The candidate must still belong to the server whose queue we locked.
-            selected = s.execute(
-                select(Behavior, Host.id.label('managed_host_id'), Host.enabled, Host.deleted_at)
-                .outerjoin(Host, Host.id == Behavior.host_id)
-                .where(Behavior.id == subject, Behavior.host_id == host_id)
-            ).one_or_none()
+            selected = _subject_with_lifecycle(s, subject, host_id)
             if selected is None:return None
             row = selected.Behavior
             if row.approved or row.verdict not in ('pending','error'):return None
@@ -456,13 +460,13 @@ class Lease:
         claim=s.get(Claim,self.subject)
         if not claim or claim.token!=self.token or claim.expires<=time.time():
             self.lost.set();raise Lost()
-        row=s.get(Behavior,self.subject)
-        host=s.execute(select(Host.enabled,Host.deleted_at).where(Host.id==self.host_id)).one_or_none()
+        selected = _subject_with_lifecycle(s, self.subject, self.host_id)
+        row = selected.Behavior if selected is not None else None
         # Recheck expiry and the heartbeat fence after database I/O.
         if (self.lost.is_set() or claim.expires<=time.time() or
             not row or row.host_id!=self.host_id or ai_assessments.lease_revision(row)!=claim.revision or
             ai_retry.configuration(s)!=claim.configuration or not owner_valid(s,self.owner) or
-            (host is not None and not host_lifecycle.active(host))):
+            (selected.managed_host_id is not None and not host_lifecycle.active(selected))):
             self.lost.set();raise Lost()
         return claim,row
 
