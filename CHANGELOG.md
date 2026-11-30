@@ -1,3 +1,9 @@
+## 1.165.0 — 2026-11-29
+
+1. [PR #1890](https://github.com/StealthCat/MrPatchy/pull/1890): Startup Files now evaluates the `.cfg` files that the RPM-family HAProxy unit loads from `/etc/haproxy/conf.d`, together with `haproxy.cfg` and in HAProxy's own C-locale load order. Program sections, external-check commands and `lua-load` files defined in conf.d appear with their file and line. An external-check command inherited from `defaults` shows its own declaration. This removes the former `config_directory_not_evaluated` blocking gap. Agents reduce only the files HAProxy 2.8 loads, with the existing tokenizer and redaction, and the controller accepts statements only for those paths. Unreported, undecodable or symlinked conf.d files and a symlinked directory are blocking gaps. Compatibility: a non-blocking note says the Debian-family unit loads `haproxy.cfg` only. No schema, authentication, scheduling or response-authorization change. Increment 6 of #1555, which stays open.
+
+Integrated through [PR #1892](https://github.com/StealthCat/MrPatchy/pull/1892). This source update does not publish a Docker image.
+
 ## 1.164.3 — 2026-11-29
 
 1. [PR #1885](https://github.com/StealthCat/MrPatchy/pull/1885): New acceptance coverage drives the real worker and shared daily-cap admission across a UTC budget reset. A source result published before midnight is reused on a new server after the reset with no provider call or reservation. A changed context on a third server makes one paid call and settles in the new window. The original candidate and the old window's ledger stay intact. Compatibility: tests and checkpoint only; no runtime change. Fixes #1884.
