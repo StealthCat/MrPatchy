@@ -23,9 +23,10 @@ The preprocessing rules follow Exim 4.97 and were checked natively with
 ``exim -C <file> -bP`` on Ubuntu 24.04 ``exim4-daemon-light 4.97-4ubuntu4.8``:
 
 - Blank lines and lines whose first non-blank character is ``#`` are
-  ignored, also inside a continuation. ``#`` later in a line is data.
-  Trailing blanks are removed. A trailing ``\\`` joins the next line with
-  its leading blanks removed.
+  ignored. Inside a continuation a comment line is skipped, but a blank
+  line ends the continuation. ``#`` later in a line is data. Trailing
+  blanks are removed. A trailing ``\\`` joins the next line with its
+  leading blanks removed.
 - A logical line that starts with an upper-case letter defines a macro
   (``NAME = value``; ``NAME == value`` redefines it). Defining a macro whose
   name contains the name of an earlier macro is fatal. Every later line,
@@ -52,6 +53,14 @@ report a command it has not read. Unobserved files, NUL bytes, over-limit
 input, a fatal macro definition, unbalanced conditionals and over-deep
 includes are blocking gaps, and ``complete`` is false whenever one is
 present.
+
+Preprocessing is bounded before it allocates: a logical line (after
+continuation joining or macro substitution) is capped at ``MAX_LINE``,
+the cumulative text produced by macro substitution at ``MAX_EXPANDED`` and
+conditional nesting at ``MAX_NESTING``; each expansion site keeps at most
+``MAX_SITE_TEXT`` characters of its value (with the full length and a
+SHA-256) and all sites together at most ``MAX_EVIDENCE``. Exceeding any of
+these stops the read with a blocking gap.
 """
 from __future__ import annotations
 
@@ -71,6 +80,11 @@ MAX_FILES = 64
 MAX_DEPTH = 8
 MAX_MACROS = 2000
 MAX_SITES = 2000
+MAX_LINE = 64 * 1024
+MAX_EXPANDED = 4 * 1024 * 1024
+MAX_NESTING = 20
+MAX_SITE_TEXT = 1024
+MAX_EVIDENCE = 256 * 1024
 SECTIONS = ('acl', 'authenticators', 'local_scan', 'retry', 'rewrite', 'routers', 'transports')
 PIPE_OPTIONS = ('command', 'user', 'group', 'use_shell', 'force_command', 'allow_commands',
                 'restrict_to_path', 'path', 'environment')
@@ -143,6 +157,8 @@ class _Reader:
         self.instances: dict[str, list[dict[str, Any]]] = {'routers': [], 'transports': []}
         self.main: dict[str, dict[str, Any]] = {}
         self.sites: list[dict[str, Any]] = []
+        self.expanded = 0
+        self.evidence = 0
 
     def gap(self, code: str, **detail: Any) -> None:
         self.gaps.append({'code': code, 'blocking': True, **detail})
@@ -164,14 +180,20 @@ class _Reader:
             self.fatal('input_over_limit', path=path, limit=MAX_TEXT)
         return raw
 
-    def expand(self, text: str) -> str:
-        for name, value in self.macros.items():
-            if name in text:
+    def expand(self, text: str, path: str, line: int) -> str:
+        """Substitute macros in definition order, checking each result size before building it."""
+        for table in (self.macros, self.builtin or {}):
+            for name, value in table.items():
+                count = text.count(name)
+                if not count:
+                    continue
+                size = len(text) + count * (len(value) - len(name))
+                if size > MAX_LINE:
+                    self.fatal('line_over_limit', path=path, line=line, limit=MAX_LINE)
+                if self.expanded + size > MAX_EXPANDED:
+                    self.fatal('expansion_over_limit', path=path, line=line, limit=MAX_EXPANDED)
+                self.expanded += size
                 text = text.replace(name, value)
-        if self.builtin:
-            for name, value in self.builtin.items():
-                if name in text:
-                    text = text.replace(name, value)
         return text
 
     def defined(self, name: str, path: str, line: int) -> bool:
@@ -182,7 +204,7 @@ class _Reader:
             return name in self.builtin
         return name in self.macros
 
-    def logical_lines(self, text: str):
+    def logical_lines(self, text: str, path: str):
         """Yield ``(line_number, raw_logical_line)`` after comment and continuation handling."""
         physical = text.split('\n')
         i = 0
@@ -205,6 +227,8 @@ class _Reader:
                     break
                 if not nxt:
                     break
+                if len(line) + len(nxt) > MAX_LINE:
+                    self.fatal('line_over_limit', path=path, line=start, limit=MAX_LINE)
                 line += nxt
             yield start, line.lstrip(' \t')
 
@@ -215,22 +239,26 @@ class _Reader:
             self.fatal('too_many_files', path=path, limit=MAX_FILES)
         text = self.text(path)
         self.read.append({'path': path, 'sha256': hashlib.sha256(text.encode('utf-8', 'surrogatepass')).hexdigest()})
-        # Each entry: (taking_branch, any_branch_taken, parent_active)
+        # Each entry: [taking_branch, any_branch_taken, parent_active]. A level's
+        # taking_branch already includes its parent, so the current line is
+        # active exactly when the innermost level is taking its branch.
         stack: list[list[bool]] = []
-        for number, line in self.logical_lines(text):
-            active = all(entry[0] for entry in stack)
+        for number, line in self.logical_lines(text, path):
+            active = stack[-1][0] if stack else True
             directive = _DIRECTIVE.match(line)
             if directive:
                 word, arg = directive.group(1), directive.group(2).strip()
                 if word in ('ifdef', 'ifndef'):
+                    if len(stack) >= MAX_NESTING:
+                        self.fatal('conditional_too_deep', path=path, line=number, limit=MAX_NESTING)
                     test = self.defined(arg, path, number) if active else False
                     take = active and (test if word == 'ifdef' else not test)
-                    stack.append([take, take])
+                    stack.append([take, take, active])
                 elif word in ('elifdef', 'elifndef', 'else'):
                     if not stack:
                         self.fatal('unbalanced_conditional', path=path, line=number, directive=word)
                     entry = stack[-1]
-                    parent = all(e[0] for e in stack[:-1])
+                    parent = entry[2]
                     if entry[1] or not parent:
                         entry[0] = False
                     elif word == 'else':
@@ -252,7 +280,7 @@ class _Reader:
             if definition and self.section in ('main',) + SECTIONS:
                 self.define(definition.group(1), definition.group(2), definition.group(3), path, number)
                 continue
-            self.statement(self.expand(line), path, number)
+            self.statement(self.expand(line, path, number), path, number)
         if stack:
             self.fatal('unbalanced_conditional', path=path, line=None, directive='missing .endif')
 
@@ -268,7 +296,7 @@ class _Reader:
         self.run(target, depth + 1)
 
     def define(self, name: str, op: str, value: str, path: str, line: int) -> None:
-        value = self.expand(value.strip(' \t'))
+        value = self.expand(value.strip(' \t'), path, line)
         if op == '==' and name in self.macros:
             self.macros[name] = value
             return
@@ -311,13 +339,25 @@ class _Reader:
         self.scan(line, None, source)
 
     def scan(self, value: str, option: str | None, source: dict[str, Any]) -> None:
+        digest = None
         for match in _EXPANSION_RUN.finditer(value):
+            if digest is None:
+                digest = hashlib.sha256(value.encode('utf-8', 'surrogatepass')).hexdigest()
             if len(self.sites) >= MAX_SITES:
                 self.fatal('too_many_sites', limit=MAX_SITES, **source)
+            # Keep a bounded excerpt that starts at this site; the full value is
+            # identified by its length and digest rather than retained per site.
+            excerpt = value if len(value) <= MAX_SITE_TEXT else value[match.start():match.start() + MAX_SITE_TEXT]
+            if self.evidence + len(excerpt) > MAX_EVIDENCE:
+                self.fatal('evidence_over_limit', limit=MAX_EVIDENCE, **source)
+            self.evidence += len(excerpt)
             self.sites.append({
                 'kind': match.group(1), 'section': self.section,
                 'instance': self.instance['name'] if self.instance and self.section in self.instances else None,
-                'option': option, 'text': value, 'source': dict(source),
+                'option': option, 'text': excerpt, 'text_truncated': len(excerpt) < len(value),
+                'text_length': len(value), 'offset': match.start(),
+                'text_sha256': digest,
+                'source': dict(source),
             })
 
 

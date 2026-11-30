@@ -258,6 +258,84 @@ class InputTests(unittest.TestCase):
         text = 'begin transports\r\np:\r\n  driver = pipe\r\n  command = /bin/a \\\r\n    b\r\n'
         self.assertEqual(pipe(run(text), 'p')['command']['value'], '/bin/a b')
 
+    def test_blank_line_ends_continuation(self):
+        text = 'begin transports\np:\n  driver = pipe\n  command = /bin/a \\\n\n  b\n'
+        p = pipe(run(text), 'p')
+        self.assertEqual(p['command']['value'], '/bin/a')
+
+
+class BoundTests(unittest.TestCase):
+    """Normal input under each preprocessing bound parses; each excess is a blocking gap."""
+
+    def incomplete(self, result, code):
+        self.assertFalse(result['complete'])
+        self.assertEqual(codes(result), [code])
+
+    def test_continued_line_at_and_over_limit(self):
+        half = 'x' * (ec.MAX_LINE // 2 - 8)
+        ok = f'begin transports\np:\n  driver = pipe\n  command = {half}\\\n  {half}\n'
+        result = run(ok)
+        self.assertTrue(result['complete'], result['gaps'])
+        self.assertEqual(pipe(result, 'p')['command']['value'], half + half)
+        over = f'begin transports\np:\n  driver = pipe\n  command = {half}\\\n  {half}\\\n  {half}\n'
+        self.incomplete(run(over), 'line_over_limit')
+
+    def test_macro_expansion_is_bounded_per_line_before_substitution(self):
+        big = 'v' * 1000
+        ok = f'M = {big}\nperl_startup = ' + 'M' * 60 + '\n'
+        result = run(ok)
+        self.assertTrue(result['complete'], result['gaps'])
+        self.assertEqual(len(result['perl_startup']['value']), 60_000)
+        self.incomplete(run(f'M = {big}\nperl_startup = ' + 'M' * 70 + '\n'), 'line_over_limit')
+
+    def test_cumulative_macro_expansion_is_bounded(self):
+        big = 'v' * 60_000
+        lines = ''.join('system_filter_user = M\n' for _ in range(ec.MAX_EXPANDED // 60_000 + 1))
+        result = run(f'M = {big}\n{lines}')
+        self.incomplete(result, 'expansion_over_limit')
+        few = ''.join('system_filter_user = M\n' for _ in range(3))
+        self.assertTrue(run(f'M = {big}\n{few}')['complete'])
+
+    def test_conditional_nesting_is_bounded(self):
+        def nested(depth):
+            return '.ifndef NOPE\n' * depth + 'system_filter = /deep\n' + '.endif\n' * depth
+        result = run(nested(ec.MAX_NESTING))
+        self.assertTrue(result['complete'], result['gaps'])
+        self.assertEqual(result['system_filter']['file']['value'], '/deep')
+        self.incomplete(run(nested(ec.MAX_NESTING + 1)), 'conditional_too_deep')
+
+    def test_inactive_parent_keeps_every_inner_branch_inactive(self):
+        text = ('.ifdef NOPE\n.ifdef NOPE2\n.elifndef NOPE3\nperl_startup = /a\n.else\n'
+                'perl_startup = /b\n.endif\n.else\nsystem_filter = /c\n.endif\n')
+        result = run(text)
+        self.assertIsNone(result['perl_startup'])
+        self.assertEqual(result['system_filter']['file']['value'], '/c')
+
+    def test_site_evidence_is_bounded_per_site(self):
+        value = 'a' * 3000 + '${run{/bin/one}}' + 'b' * 3000 + '${perl{two}}' + 'c' * 3000
+        result = run(f'perl_startup = {value}\nbegin routers\nr:\n  driver = accept\n  condition = {value}\n')
+        self.assertTrue(result['complete'], result['gaps'])
+        sites = result['expansion_sites']
+        self.assertEqual([s['kind'] for s in sites], ['run', 'perl', 'run', 'perl'])
+        for site in sites:
+            self.assertTrue(site['text_truncated'])
+            self.assertLessEqual(len(site['text']), ec.MAX_SITE_TEXT)
+            self.assertEqual(site['text_length'], len(value))
+            self.assertTrue(site['text'].startswith('${' + site['kind']))
+            self.assertEqual(value[site['offset']:site['offset'] + 5], '${' + site['kind'][:3])
+        self.assertEqual(len({s['text_sha256'] for s in sites}), 1)
+        short = run('begin acl\nx:\n  accept condition = ${run{/bin/x}{y}{n}}\n')['expansion_sites'][0]
+        self.assertFalse(short['text_truncated'])
+        self.assertEqual(short['text'], 'accept condition = ${run{/bin/x}{y}{n}}')
+
+    def test_total_site_evidence_is_bounded(self):
+        line = ('${run{/x}}' + 'a' * (ec.MAX_SITE_TEXT - 10)) * 60
+        per_line = 60 * ec.MAX_SITE_TEXT
+        count = ec.MAX_EVIDENCE // per_line + 1
+        text = 'begin acl\nx:\n' + ''.join(f'  accept condition = {line}\n' for _ in range(count))
+        self.incomplete(run(text), 'evidence_over_limit')
+        self.assertTrue(run('begin acl\nx:\n' + f'  accept condition = {line}\n')['complete'])
+
 
 if __name__ == '__main__':
     unittest.main()
