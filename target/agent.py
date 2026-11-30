@@ -1112,7 +1112,7 @@ PERSISTENCE_ROOTS = ('/etc/systemd/system','/etc/cron.d','/etc/cron.daily',
                      '/etc/cron.hourly','/etc/cron.weekly','/etc/cron.monthly',
                      '/var/spool/cron','/etc/init.d','/etc/profile.d','/etc/request-key.d',
                      '/etc/clamav','/etc/clamd.d','/etc/dovecot','/etc/swanctl','/etc/strongswan',
-                     '/etc/strongswan.d',
+                     '/etc/strongswan.d','/etc/ipsec.d',
                      '/etc/sv','/etc/runit','/etc/service','/etc/lighttpd','/etc/postgresql',
                      '/var/lib/postgresql','/var/lib/pgsql',
                      '/etc/syslog-ng',
@@ -1133,7 +1133,7 @@ PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/a
                      '/etc/sysconfig/samba',
                      '/etc/default/haproxy','/etc/sysconfig/haproxy',
                      '/etc/security/namespace.conf','/etc/security/namespace.init',
-                     '/etc/strongswan.conf')
+                     '/etc/strongswan.conf','/etc/ipsec.conf')
 # Built-in files inside a directory an administrator could previously select as a custom path
 # (#1599). Only these two LVM cascade files are built-in: the rest of /etc/lvm (archive/, backup/,
 # cache/) holds metadata backups that would consume the entry budget. A saved custom ancestor such
@@ -1174,12 +1174,12 @@ PROMOTED_PERSISTENCE_FILES = ('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.d
                               '/etc/sysconfig/samba',
                               '/etc/default/haproxy','/etc/sysconfig/haproxy',
                               '/etc/security/namespace.conf','/etc/security/namespace.init',
-                              '/etc/strongswan.conf')
+                              '/etc/strongswan.conf','/etc/ipsec.conf')
 # Built-in directories that administrators could previously select, or select files inside,
 # as custom paths. Such a stored path is covered by the built-in directory, so it is
 # accepted and inventoried once instead of failing saved policies after an upgrade.
 PROMOTED_PERSISTENCE_ROOTS = ('/etc/request-key.d','/etc/clamav','/etc/clamd.d','/etc/dovecot','/etc/swanctl',
-                              '/etc/strongswan','/etc/strongswan.d','/etc/sv','/etc/runit','/etc/service','/etc/lighttpd','/etc/postgresql',
+                              '/etc/strongswan','/etc/strongswan.d','/etc/ipsec.d','/etc/sv','/etc/runit','/etc/service','/etc/lighttpd','/etc/postgresql',
                               '/etc/syslog-ng',
                               '/etc/collectd','/etc/collectd.d',
                               '/etc/samba',

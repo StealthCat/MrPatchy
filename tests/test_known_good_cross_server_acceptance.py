@@ -8,6 +8,7 @@ The canonical fingerprint contract itself is unit-tested in
 ``tests/test_known_good.py``.
 """
 import copy
+import hashlib
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -125,9 +126,9 @@ def outcome(subject):
         }
 
 
-def publish_from_server_a(provider):
+def publish_from_server_a(provider, snapshot=None):
     """Server A's fresh low result publishes exactly one active fleet candidate."""
-    observe('host-a', 'behavior-a', evidence('host-a'))
+    observe('host-a', 'behavior-a', evidence('host-a') if snapshot is None else snapshot)
     drain()
     first = outcome('behavior-a')
     assert len(provider.inputs) == 1
@@ -178,6 +179,67 @@ def test_contextual_difference_on_another_server_is_a_miss(client, monkeypatch, 
     # The fresh safe result publishes its own distinct candidate; A's entry is untouched.
     assert (fingerprint, True) in missed['entries'] and len(missed['entries']) == 2
 
+
+def script_snapshot(host, pid=10, script=sha('a'), interpreter=sha('b')):
+    snapshot = evidence(host, pid=pid)
+    contract = snapshot['investigation']['details']['known_good_context']
+    files = {'script_sha256': script, 'interpreter_sha256': interpreter}
+    manifest = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+    contract['artifact'].update(kind='script', manifest_sha256=manifest, **files)
+    return snapshot
+
+
+def test_exact_script_context_reuses_without_spend_on_another_server(client, monkeypatch):
+    configure(capped=True)
+    provider = Provider()
+    monkeypatch.setattr(ai.transport, 'post', provider)
+    fingerprint = publish_from_server_a(provider, script_snapshot('host-a'))
+
+    observe('host-b', 'behavior-b', script_snapshot('host-b', pid=77))
+    drain()
+
+    hit = outcome('behavior-b')
+    assert len(provider.inputs) == 1
+    assert hit['sources'] == ['known_good'] and hit['reused'] == [fingerprint]
+    assert hit['calls'] == [0] and hit['ledger'] == 1
+    assert hit['entries'] == [(fingerprint, True)] and hit['observations'] == ['host-a', 'host-b']
+
+
+@pytest.mark.parametrize(('component', 'field', 'value', 'publishes'), [
+    pytest.param('artifact', 'script_sha256', sha('0'), True, id='changed-script'),
+    pytest.param('artifact', 'interpreter_sha256', sha('0'), True, id='changed-interpreter'),
+    pytest.param('configuration', 'manifest_sha256', sha('0'), True, id='changed-configuration'),
+    pytest.param('provenance', 'proof_sha256', sha('0'), True, id='changed-authentication-proof'),
+    pytest.param('provenance', 'verified', False, False, id='unverified-provenance'),
+    pytest.param('followup', 'complete', False, False, id='incomplete-followup'),
+])
+def test_script_context_miss_preserves_original_candidate_and_accounts_for_call(
+        client, monkeypatch, component, field, value, publishes):
+    configure(capped=True)
+    provider = Provider()
+    monkeypatch.setattr(ai.transport, 'post', provider)
+    fingerprint = publish_from_server_a(provider, script_snapshot('host-a'))
+
+    # The executable hash is fixed. Change only the requested context binding
+    # and the manifest that binds it, leaving other evidence unchanged.
+    if component == 'artifact':
+        snapshot = script_snapshot('host-b', pid=77, **{field.removesuffix('_sha256'): value})
+    else:
+        snapshot = script_snapshot('host-b', pid=77)
+        snapshot['investigation']['details']['known_good_context'][component][field] = value
+    observe('host-b', 'behavior-b', snapshot)
+    drain()
+
+    missed = outcome('behavior-b')
+    assert len(provider.inputs) == 2
+    assert missed['verdict'] == 'low' and missed['sources'] == ['ai']
+    assert missed['reused'] == [None] and missed['calls'] == [1]
+    assert (fingerprint, True) in missed['entries']
+    assert len(missed['entries']) == (2 if publishes else 1)
+    with Session() as s:
+        entries = list(s.scalars(select(ai_budget.BudgetEntry)))
+        assert len(entries) == 2
+        assert all(entry.status == 'settled' and entry.actual_usd > 0 for entry in entries)
 
 @pytest.mark.parametrize('risk', ['medium', 'unknown'])
 def test_non_safe_result_publishes_nothing_so_the_next_server_still_calls(client, monkeypatch, risk):
