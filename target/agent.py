@@ -3603,6 +3603,112 @@ def reduce_strongswan(path,data):
     return parse_swanctl(data,STRONGSWAN_CONF_KEPT if strongswan_conf_reads(path) else SWANCTL_KEPT)
 
 
+# Legacy strongSwan ipsec.conf (#1624 increment 8): /etc/ipsec.conf, the RPM-family /etc/strongswan/ipsec.conf
+# and every regular *.conf file under /etc/ipsec.d and /etc/strongswan/ipsec.d (never private/) are reduced,
+# from the exact hashed bytes, to the statement stream app/strongswan_ipsec_conf reads (strongSwan 5.9.13
+# starter lexing). Nothing is run. Section keywords and names, include patterns and setting keys are kept;
+# only the values that decide which updown command charon runs keep their text (leftupdown/rightupdown with
+# the best-effort credential redaction used for cron commands). Every other value is dropped.
+IPSEC_CONF_FILES = ('/etc/ipsec.conf','/etc/strongswan/ipsec.conf')
+IPSEC_CONF_DIRS = ('/etc/ipsec.d','/etc/strongswan/ipsec.d')
+IPSEC_CONF_KEPT = ('auto','also','left','right','leftfirewall','rightfirewall')
+IPSEC_CONF_COMMANDS = ('leftupdown','rightupdown')
+IPSEC_CONF_SECTIONS = ('include','conn','ca','config')
+IPSEC_CONF_SPACE = ' \t\r'
+IPSEC_CONF_ESCAPES = {'n':'\n','t':'\t'}
+
+
+def ipsec_conf_reads(path):
+    if path in IPSEC_CONF_FILES:return True
+    for d in IPSEC_CONF_DIRS:
+        if path.startswith(d+'/') and path.endswith('.conf') and not path.startswith(d+'/private/'):return True
+    return False
+
+
+def _ipsec_conf_tokens(text):
+    """Tokens exactly as app/strongswan_ipsec_conf.tokenize, or ('error', code, line) on a lexing gap."""
+    out=[];i=0;line=1;n=len(text);bol=True
+    while i<n:
+        ch=text[i]
+        if ch=='\n':out.append(('nl',None,line));line+=1;i+=1;bol=True;continue
+        if ch in IPSEC_CONF_SPACE:
+            if bol:out.append(('indent',None,line))
+            while i<n and text[i] in IPSEC_CONF_SPACE:i+=1
+            bol=False;continue
+        bol=False
+        if ch=='#':
+            while i<n and text[i]!='\n':i+=1
+        elif ch=='=':out.append(('=',None,line));i+=1
+        elif ch=='"':
+            start=line;i+=1;buf=[]
+            while True:
+                if i>=n:return ('error','unterminated_quote',start)
+                ch=text[i]
+                if ch=='"':i+=1;break
+                if ch=='\\' and i+1<n:
+                    nxt=text[i+1];buf.append(IPSEC_CONF_ESCAPES.get(nxt,nxt));line+=nxt=='\n';i+=2;continue
+                if ch=='\n':line+=1
+                buf.append(ch);i+=1
+            out.append(('string',''.join(buf),start))
+        else:
+            start=i
+            while i<n and text[i] not in '\n#="' and text[i] not in IPSEC_CONF_SPACE:i+=1
+            out.append(('word',text[start:i],line))
+    return out
+
+
+def parse_ipsec_conf(data):
+    """Reduce one ipsec.conf file to app/strongswan_ipsec_conf statements. Nothing is executed."""
+    result={'parsed':False,'statements':[],'truncated':False,'dropped':0}
+    if len(data)>SWANCTL_TEXT_LIMIT or b'\x00' in data:return result
+    try:text=data.decode('utf-8')
+    except UnicodeDecodeError:return result
+    result['parsed']=True
+    statements=result['statements']
+    tokens=_ipsec_conf_tokens(text)
+    if isinstance(tokens,tuple):
+        statements.append({'line':tokens[2],'op':'error','code':tokens[1],'indented':False,'at':tokens[2]});return result
+    def add(item):
+        if len(statements)>=SWANCTL_STATEMENT_LIMIT:result['truncated']=True;return False
+        statements.append(item);return True
+    def error(line,indented,at):
+        # starter reports a stray '=' in a value at its own line, after any multi-line string before it.
+        add({'line':line,'op':'error','code':'syntax','indented':indented,'at':at})
+    i=0;n=len(tokens)
+    while i<n:
+        if tokens[i][0]=='nl':i+=1;continue
+        j=i
+        while j<n and tokens[j][0]!='nl':j+=1
+        stmt=tokens[i:j];i=j;line=stmt[0][2]
+        if stmt[0][0]=='indent':
+            stmt=stmt[1:]
+            if not stmt:continue
+            # starter rejects the whole configuration at the first syntax error, so it ends the stream.
+            if len(stmt)<2 or stmt[0][0]!='word' or stmt[1][0]!='=':error(line,True,line);break
+            values=stmt[2:]
+            bad=[t for t in values if t[0] not in ('word','string')]
+            if bad:error(line,True,bad[0][2]);break
+            key=stmt[0][1]
+            if len(key)>SWANCTL_NAME_LIMIT:result['truncated']=True;break
+            joined=' '.join(t[1] for t in values);value=None;redacted=False
+            if key in IPSEC_CONF_COMMANDS:
+                value,redacted=redact_cron_command(joined)
+                if len(value)>CRON_COMMAND_LIMIT:result['truncated']=True;break
+            elif key in IPSEC_CONF_KEPT:
+                value=joined
+                if len(value)>SWANCTL_NAME_LIMIT:result['truncated']=True;break
+            if not add({'line':line,'op':'set','key':key,'value':value,'redacted':redacted}):break
+            if value is None and joined:result['dropped']+=1
+            continue
+        if any(t[0] not in ('word','string') for t in stmt) or stmt[0][0]!='word':error(line,False,line);break
+        keyword=stmt[0][1];args=[t[1] for t in stmt[1:]]
+        valid=(keyword=='include' and args) or (keyword in ('conn','ca') and len(args)==1) or (keyword=='config' and args==['setup'])
+        if not valid:error(line,False,line);break
+        if any(len(a)>SWANCTL_NAME_LIMIT for a in args):result['truncated']=True;break
+        if not add({'line':line,'op':keyword,'args':args}):break
+    return result
+
+
 # collectd (#1551): every regular file under the Debian-family /etc/collectd, the RPM-family /etc/collectd.conf
 # and /etc/collectd.d is reduced, from the exact hashed bytes, to the configuration items app/collectd_exec
 # reads, with a port of its liboconfig scanner and parser (collectd 5.12.0). Nothing is run and no Include is
@@ -4455,6 +4561,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         if dovecot and content is None:content=bytearray()
         swanctl=cron_jobs and swanctl_reads(str(path))
         if swanctl and content is None:content=bytearray()
+        ipsec_conf=cron_jobs and ipsec_conf_reads(str(path))
+        if ipsec_conf and content is None:content=bytearray()
         lighttpd=cron_jobs and lighttpd_reads(str(path))
         if lighttpd and content is None:content=bytearray()
         postgresql=cron_jobs and postgresql_reads(str(path))
@@ -4540,6 +4648,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 row['dovecot']=parse_dovecot(bytes(content))
             if swanctl and row['kind']=='regular':
                 row['strongswan']=reduce_strongswan(str(path),bytes(content))
+            if ipsec_conf and row['kind']=='regular':
+                row['ipsec_conf']=parse_ipsec_conf(bytes(content))
             if lighttpd and row['kind']=='regular':
                 row['lighttpd']=parse_lighttpd(bytes(content))
             if postgresql and row['kind']=='regular':
