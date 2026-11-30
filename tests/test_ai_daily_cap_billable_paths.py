@@ -153,6 +153,53 @@ def test_update_scoring_defers_to_reset_without_send_or_ledger_and_resumes(admin
     assert len(rows)==1 and rows[0].status=='settled' and rows[0].reset_at==pytest.approx(RESET+86400)
 
 
+@pytest.mark.parametrize('persist_at', [RESET - 1, RESET + 1], ids=['before-reset', 'after-reset'])
+def test_scoring_cap_wait_keeps_admission_reset_when_persistence_is_delayed(admin, clock, monkeypatch, persist_at):
+    configure(Decimal('1'))
+    spend('0.999999')
+    seed_scoring()
+    refuse_transport(monkeypatch)
+    clock.value = RESET - 3
+    reserve = ai_budget.reserve
+
+    def delay_refusal(payload):
+        try:
+            return reserve(payload)
+        except ai.AIError as error:
+            assert error.budget_wait_until == RESET
+            clock.value = persist_at
+            raise
+
+    with monkeypatch.context() as delayed:
+        delayed.setattr(ai_budget, 'reserve', delay_refusal)
+        update_scores.run_one()
+    with Session() as session:
+        row = session.scalar(select(update_scores.UpdateScore))
+        assert row.state == 'deferred' and row.score is None
+        assert row.next_at == RESET
+        prior_run = session.get(ai_runs.AIRun, row.run_id)
+        assert prior_run.state == 'deferred' and prior_run.calls == 0
+        prior_run_id = prior_run.id
+    assert ledger_rows() == []
+
+    if clock.value < RESET:
+        update_scores.run_one()
+        assert ledger_rows() == []
+        clock.value = RESET
+    monkeypatch.setattr(ai.transport, 'post', respond(scores))
+    update_scores.run_one()
+    with Session() as session:
+        row = session.scalar(select(update_scores.UpdateScore))
+        assert row.state == 'complete' and row.score == 40 and row.next_at == 0
+        retry_run_id = row.run_id
+        assert retry_run_id != prior_run_id
+        assert session.get(ai_runs.AIRun, retry_run_id).calls == 1
+        assert session.get(ai_runs.AIRun, prior_run_id).calls == 0
+    [entry] = ledger_rows()
+    assert entry.run_id == retry_run_id and entry.call_id
+    assert entry.status == 'settled' and entry.reset_at == RESET + 86400
+
+
 def test_security_plan_job_stays_queued_until_reset_and_then_completes(admin, clock, monkeypatch):
     configure(Decimal(1));spend('0.999999')
     job_id,incident_id=seed_security_plan()
