@@ -60,13 +60,19 @@ class Lost(ai.AIError):
         super().__init__('Investigation ownership, evidence, approval or configuration changed; no stale result was accepted. A sent request may still be billable.')
 
 
-def owner_valid(s,owner,admitting=False):
+def owner_valid(s, owner, *, admission_settings=None):
     if owner is None:return True
-    from .worker_registry import record_key,control_value,report_state
-    row=s.get(Setting,record_key(owner[0]));value=row.value if row else {}
-    if value.get('boot_id')!=owner[1] or report_state(value,time.time())[0] not in ('reporting','draining','drained'):return False
-    if admitting and (value.get('state')!='reporting' or control_value(s,*owner)['action']=='drain'):return False
-    return True
+    from .worker_registry import record_key, control_key, control_from_setting, report_state
+    key = record_key(owner[0])
+    row = s.get(Setting, key) if admission_settings is None else admission_settings.get(key)
+    value = row.value if row else {}
+    if value.get('boot_id') != owner[1]:
+        return False
+    state = report_state(value, time.time())[0]
+    if admission_settings is None:
+        return state in ('reporting', 'draining', 'drained')
+    return (state == 'reporting' and
+            control_from_setting(admission_settings.get(control_key(owner[0])), owner[1])['action'] != 'drain')
 
 
 def _recovery_query():
@@ -315,11 +321,18 @@ def acquire(owner=None):
     try:
         with Session() as s:
             now=time.time();reconcile(s,now);s.commit()
-            rows = s.scalars(select(Setting).where(Setting.key.in_(('config', 'openai_key'))))
+            keys = ('config', 'openai_key')
+            if owner is not None:
+                from .worker_registry import control_key, record_key
+                keys += (record_key(owner[0]), control_key(owner[0]))
+            rows = s.scalars(select(Setting).where(Setting.key.in_(keys)))
             settings = {row.key: row for row in rows}
             cfg = config_from_setting(settings.get('config'))
             secret = settings.get('openai_key')
-            if not cfg['ai_enabled'] or not cfg['ai_model'] or not secret or not owner_valid(s,owner,True):return None
+            if not cfg['ai_enabled'] or not cfg['ai_model'] or not secret:
+                return None
+            if not owner_valid(s, owner, admission_settings=settings):
+                return None
             if cfg['ai_control_mode']=='legacy' and _legacy_allowance_reached(s,cfg['ai_hourly_limit'],now):
                 return None
             from . import ai_admission,ai_budget,known_good

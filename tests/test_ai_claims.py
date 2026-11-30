@@ -673,6 +673,67 @@ def test_drain_blocks_new_claims_but_keeps_existing_owner_valid(admin):
         with lease:lease.renew();lease.check()
 
 
+def test_registered_claim_reads_admission_settings_together(admin):
+    seed(count=1)
+    with worker_registry.Registration() as node:
+        keys = {'config', 'openai_key', worker_registry.record_key(node.id),
+                worker_registry.control_key(node.id)}
+        reads = []
+
+        def capture(_connection, _cursor, statement, parameters, *_args):
+            if statement.lstrip().lower().startswith('select settings.'):
+                bound = set(parameters.values() if isinstance(parameters, dict) else parameters)
+                if bound & keys:
+                    reads.append(bound)
+
+        event.listen(engine, 'before_cursor_execute', capture)
+        try:
+            lease = ai_claims.acquire((node.id, node.boot))
+        finally:
+            event.remove(engine, 'before_cursor_execute', capture)
+        assert lease
+        with lease:
+            assert lease.subject == 'subject-0'
+            # The credential still reloads later, after entering the host queue gate.
+            assert reads == [keys, {'openai_key'}]
+
+
+@pytest.mark.parametrize('state', ['stale', 'replaced-boot', 'previous-drain', 'invalid-control'])
+def test_registered_claim_fences_worker_and_control_snapshot(admin, state):
+    seed(count=1)
+    with worker_registry.Registration() as node:
+        with Session() as s:
+            registration = s.get(Setting, worker_registry.record_key(node.id))
+            if state == 'stale':
+                registration.value = {**registration.value, 'heartbeat': time.time() - 600}
+            elif state == 'replaced-boot':
+                registration.value = {**registration.value, 'boot_id': 'new-boot'}
+            else:
+                current = state == 'invalid-control'
+                s.add(Setting(key=worker_registry.control_key(node.id), value={
+                    'boot_id': node.boot if current else 'old-boot',
+                    'revision': 0 if current else 1,
+                    'action': 'drain',
+                }))
+            s.commit()
+
+        owner = (node.id, node.boot)
+        if state == 'invalid-control':
+            with pytest.raises(ValueError, match='Worker control record is invalid'):
+                ai_claims.acquire(owner)
+        elif state == 'previous-drain':
+            lease = ai_claims.acquire(owner)
+            assert lease
+            with lease:
+                assert lease.subject == 'subject-0'
+        else:
+            assert ai_claims.acquire(owner) is None
+        with Session() as s:
+            assert s.get(ai_claims.Claim, 'subject-0') is None
+            if state != 'previous-drain':
+                assert s.get(ai_retry.TriageRetry, 'subject-0') is None
+
+
 def test_live_background_renewal(admin,monkeypatch):
     seed(count=1);monkeypatch.setattr(ai_claims,'RENEW_SECONDS',.02)
     lease=ai_claims.acquire();renewed=threading.Event();original=lease.renew
