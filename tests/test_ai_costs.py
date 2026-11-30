@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import httpx
 import pytest
-from sqlalchemy import inspect
+from sqlalchemy import event, inspect, select
 from app import ai, ai_runs, ai_pricing, db, releases
 from app.identity import User
 from app.security import seal
@@ -107,8 +107,22 @@ def test_long_context_and_tool_prices_are_not_guessed():
 def test_multicall_run_cost_snapshot_is_immutable_and_redacted(admin, monkeypatch):
     body = response_body(); body['usage']['private'] = 'secret-key-and-prompt'
     post_response(monkeypatch, body)
-    with ai_runs.track('triage', 'gpt-6-luna') as identifier:
-        for _ in range(2): ai.investigate({'private': 'host-evidence'}, 'gpt-6-luna', 'secret-key')
+    statements = []
+
+    def record_receipt_io(_connection, _cursor, statement, _params, _context, _many):
+        sql = ' '.join(statement.lower().split())
+        if sql.startswith('select ') and ' from ai_calls ' in sql:
+            statements.append('select')
+        elif sql.startswith('update ai_calls set '):
+            statements.append('update')
+
+    event.listen(db.engine, 'before_cursor_execute', record_receipt_io)
+    try:
+        with ai_runs.track('triage', 'gpt-6-luna') as identifier:
+            for _ in range(2): ai.investigate({'private': 'host-evidence'}, 'gpt-6-luna', 'secret-key')
+    finally:
+        event.remove(db.engine, 'before_cursor_execute', record_receipt_io)
+    assert statements == ['update', 'update']
     result = detail(admin, identifier)
     assert result['calls'] == 2 and result['cost']['priced_calls'] == 2
     assert Decimal(result['cost']['estimated_usd']) == Decimal('0.000333')
@@ -118,6 +132,16 @@ def test_multicall_run_cost_snapshot_is_immutable_and_redacted(admin, monkeypatc
     monkeypatch.setitem(ai_pricing.RATES, 'gpt-6-luna', ('100', '10', '500', '125'))
     assert detail(admin, identifier)['cost'] == result['cost']
     assert admin.get('/api/ai/runs').json()['items'][0]['cost'] == result['cost']
+
+
+def test_record_usage_for_missing_receipt_does_not_recreate_it():
+    with ai_runs.track('connection_test', 'gpt-6-luna'):
+        existing_id = ai_runs.request_started('gpt-6-luna')
+        ai_runs.record_usage('missing-call-id', ai_pricing.estimate(response_body(), {}))
+
+    with db.Session() as session:
+        receipt = session.scalars(select(ai_runs.AICall)).one()
+        assert receipt.id == existing_id and receipt.status == 'unavailable'
 
 
 @pytest.mark.parametrize('changes,status', [
