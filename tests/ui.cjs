@@ -262,6 +262,7 @@ const assert=require('assert/strict');
     await require('./ui_startup_rsnapshot_levels.cjs')(page,capture);
     await require('./ui_startup_git_system.cjs')(page,capture);
     await require('./ui_startup_squid.cjs')(page,capture);
+    await require('./ui_startup_haproxy.cjs')(page,capture);
     await require('./ui_startup_collectd.cjs')(page,capture);
     await require('./ui_startup_dovecot.cjs')(page,capture);
     await require('./ui_startup_postgresql.cjs')(page,capture);

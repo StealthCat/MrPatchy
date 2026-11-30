@@ -2586,6 +2586,162 @@ def parse_squid_conf(data):
         result['statements'].append({'line':start,'end':end,'text':kept})
     return result
 
+# HAProxy configuration (#1555): /etc/haproxy/haproxy.cfg is split, from the hashed bytes, into the physical
+# lines HAProxy 2.8 readcfgfile() reads, and each line is tokenized with the parse_line() rules
+# app/haproxy_programs uses (quotes, backslash escapes, # comments, "$VAR" expansion inside double quotes and the
+# 64-word limit). Nothing is run and no other file is opened. Each statement is re-serialized from its words with
+# only the words app/haproxy_programs acts on: every directive keeps its keyword (and any no/default prefix), so
+# section, program-section and out-of-section handling are unchanged, but only section headers, dot directives,
+# check-type options, external-check, master-worker, insecure-fork-wanted, chroot, lua-load, lua-prepend-path,
+# default-path and program "command" lines keep their values. server and user/group lines keep their first value
+# only (userlist password hashes stay on the host). A line that would not tokenize is reported with its error
+# code and no text. "command" and lua-load values get the cron best-effort redaction; that, a kept text over 512
+# characters, a word that cannot be quoted back and a line using $.SECTION are flagged and make the view incomplete.
+HAPROXY_CONF = '/etc/haproxy/haproxy.cfg'
+HAPROXY_STATEMENTS = 2048
+HAPROXY_LINES = 1024*1024+1
+HAPROXY_C_SPACE = ' \t\n\v\f\r'
+HAPROXY_HEX = '0123456789abcdefABCDEF'
+HAPROXY_MAX_WORDS = 64
+HAPROXY_SECTIONS = frozenset(('cache','listen','frontend','backend','defaults','global','userlist','peers','mailers',
+                              'namespace_list','fcgi-app','http-errors','log-forward','program','resolvers','ring'))
+HAPROXY_CHECK_TYPES = frozenset(('httpchk','ssl-hello-chk','smtpchk','pgsql-check','redis-check','mysql-check',
+                                 'ldap-check','spop-check','tcp-check','external-check'))
+HAPROXY_ALL_WORDS = frozenset(('external-check','master-worker','insecure-fork-wanted','lua-prepend-path',
+                               'default-path','lua-load','lua-load-per-thread','command'))
+HAPROXY_FIRST_WORD = frozenset(('server','server-template','chroot'))
+HAPROXY_IDENTITY = frozenset(('user','uid','group','gid'))
+_HAPROXY_PLAIN = re.compile(r'[A-Za-z0-9_./:@%+=,-]+')
+
+
+class HaproxyTokenError(Exception):
+    pass
+
+
+def haproxy_words(line,number):
+    """parse_line() for one readcfgfile line, as app/haproxy_programs.parse_line. Returns the words and whether
+    $.SECTION was used (its value depends on condition evaluation, which the agent does not perform)."""
+    out=[[]];squote=dquote=quote=False;section_used=False;i=0;n=len(line)
+    at=lambda k:line[k] if k<n else '\0'
+    def separate():
+        out.append([])
+        if len(out)-1>=HAPROXY_MAX_WORDS:raise HaproxyTokenError('too_many_words')
+    while True:
+        c=at(i)
+        if c>='-' and c!='\\':out[-1].append(c);i+=1
+        elif c in '\0\n\r' or (c=='#' and not squote and not dquote):break
+        elif c=='"' and not squote:dquote=not dquote;quote=dquote;i+=1
+        elif c=="'" and not dquote:squote=not squote;quote=squote;i+=1
+        elif c=='\\' and not squote:
+            nxt=at(i+1);send=c
+            if nxt in ' \\':send,i=nxt,i+1
+            elif nxt in 'tnr':send,i={'t':'\t','n':'\n','r':'\r'}[nxt],i+1
+            elif nxt in '#\'"' or (nxt=='$' and dquote):send,i=nxt,i+1
+            elif nxt=='x':
+                if at(i+2) not in HAPROXY_HEX or at(i+3) not in HAPROXY_HEX:raise HaproxyTokenError('hex_escape_invalid')
+                send,i=chr(int(line[i+2:i+4],16)),i+3
+            i+=1;out[-1].append(send)
+        elif c in HAPROXY_C_SPACE and not squote and not dquote:
+            while at(i) in HAPROXY_C_SPACE and at(i)!='\0':i+=1
+            separate()
+        elif c=='$' and dquote:
+            i+=1;brace=at(i)=='{'
+            if brace:i+=1
+            if not (at(i).isascii() and (at(i).isalpha() or at(i) in '_.')) or at(i)=='\0':raise HaproxyTokenError('variable_name_invalid')
+            start=i
+            if at(i)=='.':i+=1
+            while at(i)!='\0' and at(i).isascii() and (at(i).isalnum() or at(i)=='_'):i+=1
+            name=line[start:i]
+            if not name.startswith('.'):raise HaproxyTokenError('environment_variable')
+            if name not in ('.LINE','.FILE','.SECTION'):raise HaproxyTokenError('variable_name_invalid')
+            if name=='.SECTION':section_used=True
+            value={'.LINE':str(number),'.FILE':HAPROXY_CONF,'.SECTION':None}[name];expand=False
+            if at(i)=='[' and brace:
+                if at(i+1)!='*' or at(i+2)!=']':raise HaproxyTokenError('word_expand_invalid')
+                expand,i=True,i+3
+            if brace:
+                if at(i)=='-':
+                    end=line.find('}',i)
+                    if end<0:raise HaproxyTokenError('brace_unmatched')
+                    if value is None:value=line[i+1:end]
+                    i=end
+                elif at(i)!='}':raise HaproxyTokenError('brace_unmatched')
+                i+=1
+            k=0;text=value or ''
+            while k<len(text):
+                if expand and text[k] in HAPROXY_C_SPACE:
+                    separate();k+=1
+                    while k<len(text) and text[k] in HAPROXY_C_SPACE:k+=1
+                else:out[-1].append(text[k]);k+=1
+        else:out[-1].append(c);i+=1
+    if quote:raise HaproxyTokenError('quote_unmatched')
+    words=[''.join(w).split('\0',1)[0] for w in out]
+    if words and words[-1]=='':words.pop()
+    return words,section_used
+
+
+def haproxy_quote(word):
+    """A word that parse_line reads back unchanged, or None when it cannot be written that way."""
+    if _HAPROXY_PLAIN.fullmatch(word) and not word.startswith('#'):return word
+    if "'" in word or any(c in word for c in '\0\n\r'):return None
+    return "'"+word+"'"
+
+
+def haproxy_kept_words(words):
+    """The words app/haproxy_programs needs from one statement, with any no/default prefix, and whether its values
+    get the cron redaction."""
+    prefix=words[:1] if words[0] in ('no','default') else []
+    rest=words[len(prefix):]
+    if not rest:return prefix,False
+    head,args=rest[0],rest[1:]
+    if head.startswith('.') or head in HAPROXY_SECTIONS or head in HAPROXY_ALL_WORDS:
+        return prefix+rest,head in ('command','lua-load','lua-load-per-thread')
+    if head=='option':
+        if args and (args[0] in ('external-check','start-on-reload')):return prefix+rest,False
+        return prefix+[head]+(args[:1] if args and args[0] in HAPROXY_CHECK_TYPES else []),False
+    if head in HAPROXY_FIRST_WORD:return prefix+[head]+args[:1],False
+    if head in HAPROXY_IDENTITY:
+        # The first value, and a marker when more follow: a program section rejects a second value.
+        return prefix+[head]+args[:1]+(['-'] if len(args)>1 else []),False
+    return prefix+[head],False
+
+
+def parse_haproxy_conf(data):
+    """Reduce the hashed haproxy.cfg to the statements app/haproxy_programs evaluates."""
+    result={'parsed':False,'error':None,'statements':[],'lines':0,'final_lf':True,'nul_line':None,'inexact':[],'truncated':False}
+    try:text=data.decode('utf-8')
+    except UnicodeDecodeError:result['error']='invalid_utf8';return result
+    result['parsed']=True
+    physical=text.split('\n')
+    if physical and physical[-1]=='':physical.pop()
+    elif physical:result['final_lf']=False
+    if len(physical)>=HAPROXY_LINES:result.update(parsed=False,error='too_many_lines',final_lf=True);return result
+    result['lines']=len(physical)
+    for number,raw in enumerate(physical,start=1):
+        if '\0' in raw:result['nul_line']=number;break
+        line=raw.lstrip(HAPROXY_C_SPACE)
+        if line.startswith('['):item={'line':number,'text':'[','error':None}
+        else:
+            try:words,section_used=haproxy_words(line,number)
+            except HaproxyTokenError as error:item={'line':number,'text':None,'error':str(error)}
+            else:
+                if not words:continue
+                kept,redact=haproxy_kept_words(words)
+                quoted=[haproxy_quote(w) for w in kept]
+                if section_used or None in quoted:item={'line':number,'text':None,'error':'agent_line_withheld'}
+                else:
+                    kept_text=' '.join(quoted);changed=False
+                    if redact:kept_text,changed=redact_cron_command(kept_text)
+                    if len(kept_text)>CRON_COMMAND_LIMIT:kept_text=kept_text[:CRON_COMMAND_LIMIT].rstrip(HAPROXY_C_SPACE+'\\');changed=True
+                    if changed:result['inexact'].append(number)
+                    item={'line':number,'text':kept_text,'error':None}
+        if len(result['statements'])>=HAPROXY_STATEMENTS:
+            result['truncated']=True
+            if number in result['inexact']:result['inexact'].remove(number)
+            break
+        result['statements'].append(item)
+    return result
+
 # autofs master map (#1375): the hashed /etc/auto.master bytes are reported as bounded latin-1 text and
 # nothing else. No map path the text names is stat-ed, opened or run: the agent cannot establish a
 # non-triggering lookup boundary (symlinks, nested automount points and the live mount topology), and a
@@ -4240,6 +4396,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         if cups and content is None:content=bytearray()
         pam_namespace=cron_jobs and pam_namespace_reads(str(path))
         squid=cron_jobs and str(path).startswith(SQUID_DIR+'/')
+        haproxy=cron_jobs and str(path)==HAPROXY_CONF
+        if haproxy and content is None:content=bytearray()
         if squid and content is None:content=bytearray()
         if pam_namespace and content is None:content=bytearray()
         git_system=cron_jobs and str(path)==GIT_SYSTEM_CONFIG
@@ -4325,6 +4483,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 row['pam_namespace']=parse_pam_namespace(bytes(content))
             if squid and row['kind']=='regular':
                 row['squid']=parse_squid_conf(bytes(content))
+            if haproxy and row['kind']=='regular':
+                row['haproxy']=parse_haproxy_conf(bytes(content))
             if dkms and row['kind']=='regular':
                 row['dkms']=parse_dkms_conf(bytes(content))
             report['entries'].append(row)
