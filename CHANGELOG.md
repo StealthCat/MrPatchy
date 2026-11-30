@@ -1,3 +1,9 @@
+## 1.162.3 — 2026-11-29
+
+1. [PR #1857](https://github.com/StealthCat/MrPatchy/pull/1857): Update scoring, its queue summary and the cold-start work check now reach pending package updates through an index. Before, they read every installed package on each eligible server. Startup adds `ix_packages_scoring_candidate` idempotently. On SQLite it is a small partial `packages(host_id) WHERE candidate != ''` index. On MySQL it is a secondary `packages(candidate)` index. In a 60,000-package fixture with 1,140 scoreable updates, the candidate page went from 82.59 to 22.83 ms on SQLite and from 682.67 to 44.80 ms on MySQL 8.4.13, with identical ordered output. Compatibility: query filters, order and keyset paging are unchanged. The first startup after upgrade builds the index, and on MySQL this covers the whole `packages` table. Connections pooled before startup may keep their earlier plan until recycled. No table, column, authentication or response-authorization change. Fixes #1853.
+
+Integrated through [PR #1863](https://github.com/StealthCat/MrPatchy/pull/1863). This source update does not publish a Docker image.
+
 ## 1.162.2 — 2026-11-29
 
 1. [PR #1856](https://github.com/StealthCat/MrPatchy/pull/1856): Update scores refused by the daily AI spending cap now resume on the first eligible worker tick at the budget reset. Previously the scoring handler added the remaining delay to a later timestamp, so eligibility drifted later each time handling the refusal took time. Scoring now stores the exact reset that budget admission returned, even when the deferral is recorded after the reset. The refused run still sends no provider call and adds no charge. The retry uses fresh admission and settles against the new window. Provider and rate deferrals keep their relative delays. Compatibility: uses the existing schema and records, and previously saved deadlines remain valid. Fixes #1855.
