@@ -114,7 +114,7 @@ def test_scoring_memo_survives_unrelated_inventory_refresh(admin, monkeypatch):
         rpm_host.inventory = {
             'package_manager': 'rpm',
             'os': 'ID=almalinux\nVERSION_ID=9',
-            'rpm_packages': [{'name': 'pkg0000', 'arch': 'x86_64', 'evr': '0:1-1'}],
+            'rpm_packages': [{'name': 'pkg0000', 'arch': 'x86_64', 'evr': '0:1-1', 'held': False}],
             'files': {'/etc/yum.repos.d/example.repo': '[example]\n'},
             'collected': 1,
         }
@@ -146,6 +146,7 @@ def test_scoring_memo_survives_unrelated_inventory_refresh(admin, monkeypatch):
             **rpm_host.inventory,
             'files': {'/etc/yum.repos.d/example.repo': '[example]\n# refreshed\n'},
             'os': rpm_host.inventory['os'] + '\nUNUSED_FIELD=ignored',
+            'rpm_packages': [{**rpm_host.inventory['rpm_packages'][0], 'held': True}],
             'collected': 2,
         }
         apt_host = session.get(Host, 'bulk-0')
@@ -162,6 +163,8 @@ def test_scoring_memo_survives_unrelated_inventory_refresh(admin, monkeypatch):
         assert all(update_scores._MEMO[host_id] is entry for host_id, entry in memo.items())
 
     for changes in (
+        {'rpm_packages': [{'name': 'different', 'arch': 'x86_64', 'evr': '0:1-1'}]},
+        {'rpm_packages': [{'name': 'pkg0000', 'arch': 'aarch64', 'evr': '0:1-1'}]},
         {'rpm_packages': [{'name': 'pkg0000', 'arch': 'x86_64', 'evr': '0:1-2'}]},
         {'os': 'ID=almalinux\nVERSION_ID=10'},
         {'package_manager': 'apt'},
@@ -179,6 +182,16 @@ def test_scoring_memo_survives_unrelated_inventory_refresh(admin, monkeypatch):
             session.get(Host, 'bulk-1').inventory = before
             session.commit()
         assert candidates() == original
+
+    rpm_memo = update_scores._MEMO['bulk-1']
+    with Session() as session:
+        package = session.get(Package, 'bulk-1:pkg0000:x86_64')
+        package.held = True
+        expected = update_scores.identity(session.get(Host, 'bulk-1'), package)
+        session.commit()
+    assert expected != original['bulk-1'][0]
+    assert candidates() == {**original, 'bulk-1': (expected, None)}
+    assert update_scores._MEMO['bulk-1'] is rpm_memo
 
 
 def test_scoring_memo_retains_warm_hosts_above_capacity(admin, monkeypatch):

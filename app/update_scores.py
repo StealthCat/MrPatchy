@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 import time
+from operator import itemgetter
 from time import perf_counter
 from typing import NamedTuple
 from sqlalchemy import String, Text, Integer, Double, Index, select, tuple_, and_, or_, update
@@ -114,6 +115,7 @@ def identity(host,package,index=None):
 
 _MEMO = {}
 _MEMO_HOSTS = 256  # Warm entries stay resident; overflow uses pass-local indexes
+_RPM_VERSION_FIELDS = itemgetter('name', 'arch', 'evr')
 
 
 def _memo(host_id, inventory, context=None):
@@ -125,11 +127,13 @@ def _memo(host_id, inventory, context=None):
 
     if context is None:
         context = _inventory_scoring_context(inventory)
-    # RPM versions come from installed records. APT uses the package-row
-    # fallback, which is already part of the per-package memo key.
+    # The index uses the installed name, architecture and version. The
+    # package row supplies the fallback version and held status for scoring.
     if context['package_manager'] == 'rpm':
-        context = {**context, 'rpm_packages': inventory.get('rpm_packages', [])}
-    fp = hashlib.sha256(json.dumps(context, sort_keys=True, default=str).encode()).hexdigest()
+        rpm_versions = list(map(_RPM_VERSION_FIELDS, inventory.get('rpm_packages', [])))
+        context = {**context, 'rpm_packages': rpm_versions}
+    encoded = json.dumps(context, sort_keys=True, separators=(',', ':'), default=str)
+    fp = hashlib.sha256(encoded.encode()).hexdigest()
     if entry is None or entry[0] != fp:
         entry = _MEMO[host_id] = (fp, version_index(inventory), {})
     return entry
