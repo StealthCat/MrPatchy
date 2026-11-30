@@ -1366,9 +1366,20 @@ def haproxy_kept_words(words):
     return prefix+[head]
 
 
+def haproxy_loads(path):
+    """A /etc/haproxy/conf.d entry the RPM-family unit's "-f /etc/haproxy/conf.d" loads (HAProxy 2.8 haproxy.c):
+    a direct child whose name does not start with "." and whose first ".cfg" ends the name. HAProxy stat()s it,
+    so a symlink is followed and a directory or other non-regular file is skipped."""
+    if not isinstance(path,str) or not path.startswith(HAPROXY_CONF_DIR+'/'):return False
+    name=path[len(HAPROXY_CONF_DIR)+1:]
+    if not name or '/' in name or name.startswith('.'):return False
+    cut=name.find('.cfg')
+    return cut>=0 and cut+4==len(name)
+
+
 def validate_haproxy(report,path):
-    """Strictly validate the haproxy.cfg statements reported by newer agents (#1555)."""
-    if path!=HAPROXY_CONF:raise ValueError('HAProxy statements outside /etc/haproxy/haproxy.cfg')
+    """Strictly validate the haproxy.cfg and conf.d statements reported by newer agents (#1555)."""
+    if path!=HAPROXY_CONF and not haproxy_loads(path):raise ValueError('HAProxy statements outside haproxy.cfg and loaded conf.d files')
     if not isinstance(report,dict) or set(report)!=HAPROXY_KEYS or any(type(report[k]) is not bool for k in ('parsed','final_lf','truncated')):
         raise ValueError('Invalid HAProxy statements')
     statements,inexact,lines=report['statements'],report['inexact'],report['lines']

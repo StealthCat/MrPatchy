@@ -2586,7 +2586,8 @@ def parse_squid_conf(data):
         result['statements'].append({'line':start,'end':end,'text':kept})
     return result
 
-# HAProxy configuration (#1555): /etc/haproxy/haproxy.cfg is split, from the hashed bytes, into the physical
+# HAProxy configuration (#1555): /etc/haproxy/haproxy.cfg, and each .cfg file the RPM-family unit loads from
+# /etc/haproxy/conf.d, is split, from the hashed bytes, into the physical
 # lines HAProxy 2.8 readcfgfile() reads, and each line is tokenized with the parse_line() rules
 # app/haproxy_programs uses (quotes, backslash escapes, # comments, "$VAR" expansion inside double quotes and the
 # 64-word limit). Nothing is run and no other file is opened. Each statement is re-serialized from its words with
@@ -2618,7 +2619,17 @@ class HaproxyTokenError(Exception):
     pass
 
 
-def haproxy_words(line,number):
+def haproxy_reads(path):
+    """haproxy.cfg, or a file the RPM-family unit's "-f /etc/haproxy/conf.d" loads: HAProxy 2.8 takes a directory
+    entry whose name does not start with "." and whose first ".cfg" ends the name (so "a.cfg.cfg" is skipped)."""
+    if path==HAPROXY_CONF:return True
+    directory,_,name=path.rpartition('/')
+    if directory!=HAPROXY_CONF.rpartition('/')[0]+'/conf.d' or not name or name.startswith('.'):return False
+    cut=name.find('.cfg')
+    return cut>=0 and cut+4==len(name)
+
+
+def haproxy_words(line,number,path=None):
     """parse_line() for one readcfgfile line, as app/haproxy_programs.parse_line. Returns the words and whether
     $.SECTION was used (its value depends on condition evaluation, which the agent does not perform)."""
     out=[[]];squote=dquote=quote=False;section_used=False;i=0;n=len(line)
@@ -2655,7 +2666,7 @@ def haproxy_words(line,number):
             if not name.startswith('.'):raise HaproxyTokenError('environment_variable')
             if name not in ('.LINE','.FILE','.SECTION'):raise HaproxyTokenError('variable_name_invalid')
             if name=='.SECTION':section_used=True
-            value={'.LINE':str(number),'.FILE':HAPROXY_CONF,'.SECTION':None}[name];expand=False
+            value={'.LINE':str(number),'.FILE':path or HAPROXY_CONF,'.SECTION':None}[name];expand=False
             if at(i)=='[' and brace:
                 if at(i+1)!='*' or at(i+2)!=']':raise HaproxyTokenError('word_expand_invalid')
                 expand,i=True,i+3
@@ -2706,8 +2717,8 @@ def haproxy_kept_words(words):
     return prefix+[head],False
 
 
-def parse_haproxy_conf(data):
-    """Reduce the hashed haproxy.cfg to the statements app/haproxy_programs evaluates."""
+def parse_haproxy_conf(data,path=None):
+    """Reduce a hashed haproxy.cfg or conf.d file to the statements app/haproxy_programs evaluates."""
     result={'parsed':False,'error':None,'statements':[],'lines':0,'final_lf':True,'nul_line':None,'inexact':[],'truncated':False}
     try:text=data.decode('utf-8')
     except UnicodeDecodeError:result['error']='invalid_utf8';return result
@@ -2722,7 +2733,7 @@ def parse_haproxy_conf(data):
         line=raw.lstrip(HAPROXY_C_SPACE)
         if line.startswith('['):item={'line':number,'text':'[','error':None}
         else:
-            try:words,section_used=haproxy_words(line,number)
+            try:words,section_used=haproxy_words(line,number,path)
             except HaproxyTokenError as error:item={'line':number,'text':None,'error':str(error)}
             else:
                 if not words:continue
@@ -4396,7 +4407,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         if cups and content is None:content=bytearray()
         pam_namespace=cron_jobs and pam_namespace_reads(str(path))
         squid=cron_jobs and str(path).startswith(SQUID_DIR+'/')
-        haproxy=cron_jobs and str(path)==HAPROXY_CONF
+        haproxy=cron_jobs and haproxy_reads(str(path))
         if haproxy and content is None:content=bytearray()
         if squid and content is None:content=bytearray()
         if pam_namespace and content is None:content=bytearray()
@@ -4484,7 +4495,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
             if squid and row['kind']=='regular':
                 row['squid']=parse_squid_conf(bytes(content))
             if haproxy and row['kind']=='regular':
-                row['haproxy']=parse_haproxy_conf(bytes(content))
+                row['haproxy']=parse_haproxy_conf(bytes(content),str(path))
             if dkms and row['kind']=='regular':
                 row['dkms']=parse_dkms_conf(bytes(content))
             report['entries'].append(row)

@@ -162,15 +162,18 @@ def test_missing_final_lf_nul_bytes_and_undecodable_files():
     assert si.haproxy_state({'path': '/etc/haproxy/errors/400.http', 'kind': 'regular'}) is None
 
 
-def test_statement_limit_and_conf_d_files_are_blocking_gaps():
+def test_statement_limit_and_unreported_conf_d_files_are_blocking_gaps():
     report = _report('global\n' + ' user x\n' * 3000)
     assert report['truncated'] is True and len(report['statements']) == agent.HAPROXY_STATEMENTS
     view = si.haproxy_view(_entry('', report))
     assert 'statement_limit_reached' in [g['code'] for g in view['gaps']] and view['complete'] is False
-    inventory = {'entries': [{'path': '/etc/haproxy/conf.d/10-app.cfg'}, {'path': '/etc/haproxy/conf.d/README'}]}
+    # A conf.d .cfg file from an agent that does not report its statements (#1555 increment 6).
+    inventory = {'state': 'collected', 'gaps': [], 'entries': [
+        {'path': '/etc/haproxy/conf.d/10-app.cfg', 'kind': 'regular'}, {'path': '/etc/haproxy/conf.d/README', 'kind': 'regular'}]}
     view = si.haproxy_view(_entry('global\n'), inventory)
-    gap = next(g for g in view['gaps'] if g['code'] == 'config_directory_not_evaluated')
-    assert gap['blocking'] is True and gap['detail'].startswith('1 .cfg file here') and view['complete'] is False
+    gap = next(g for g in view['gaps'] if g['code'] == 'config_directory_file_not_reported')
+    assert gap['blocking'] is True and gap['path'] == '/etc/haproxy/conf.d/10-app.cfg' and view['complete'] is False
+    assert len(view['gaps']) == 1 and view['evaluated_files'] == [CONF]
 
 
 def _mutations():
@@ -213,8 +216,10 @@ def test_validator_rejects_reports_agents_never_produce(mutated):
 
 
 def test_validator_rejects_other_paths():
-    with pytest.raises(ValueError):
-        persistence.validate_haproxy(_report('global\n'), '/etc/haproxy/conf.d/a.cfg')
+    for path in ('/etc/haproxy/other.cfg', '/etc/haproxy/conf.d/a.cfg.cfg', '/etc/haproxy/conf.d/.a.cfg',
+                 '/etc/haproxy/conf.d/sub/a.cfg', '/etc/haproxy/conf.d/a.conf'):
+        with pytest.raises(ValueError):
+            persistence.validate_haproxy(_report('global\n'), path)
 
 
 def test_whole_inventory_validation_accepts_the_report_and_metadata_drops_it():
@@ -251,11 +256,12 @@ def test_agent_tokenizer_matches_the_contract():
         assert got == expected or section, line
 
 
-def test_agent_walk_attaches_statements_to_haproxy_cfg_only(tmp_path, monkeypatch):
+def test_agent_walk_attaches_statements_to_haproxy_cfg_and_loaded_conf_d_files(tmp_path, monkeypatch):
     root = tmp_path / 'haproxy'
     (root / 'conf.d').mkdir(parents=True)
     (root / 'haproxy.cfg').write_text(PACKAGED)
     (root / 'conf.d' / 'a.cfg').write_text('program x\n command /bin/x\n')
+    (root / 'conf.d' / 'a.cfg.cfg').write_text('program y\n command /bin/y\n')
     roots = (str(root),)
     for name, value in (('PERSISTENCE_ROOTS', roots), ('PERSISTENCE_FILES', ()), ('NESTED_PERSISTENCE_FILES', ()),
                         ('NESTED_PERSISTENCE_ROOTS', roots), ('HAPROXY_CONF', str(root / 'haproxy.cfg'))):
@@ -263,7 +269,8 @@ def test_agent_walk_attaches_statements_to_haproxy_cfg_only(tmp_path, monkeypatc
     result = agent.persistence_inventory(time.monotonic() + 5, cron_jobs=True)
     rows = {r['path']: r for r in result['entries']}
     assert rows[str(root / 'haproxy.cfg')]['haproxy'] == agent.parse_haproxy_conf(PACKAGED.encode())
-    assert 'haproxy' not in rows[str(root / 'conf.d' / 'a.cfg')]
+    assert rows[str(root / 'conf.d' / 'a.cfg')]['haproxy'] == agent.parse_haproxy_conf(b'program x\n command /bin/x\n')
+    assert 'haproxy' not in rows[str(root / 'conf.d' / 'a.cfg.cfg')]
     assert 's3cr3t-stats' not in repr(result) and '$6$saltsalt' not in repr(result)
     plain = agent.persistence_inventory(time.monotonic() + 5)
     assert all('haproxy' not in r for r in plain['entries'])
@@ -283,8 +290,8 @@ def test_startup_page_attaches_the_evaluation_and_catalog_counts(admin):
     data = admin.get('/api/hosts/one/security/startup-inventory').json()
     rows = {r['path']: r for r in data['items']}
     assert rows[CONF]['haproxy_state'] == 'parsed' and rows[CONF]['haproxy']['program_count'] == 1
-    assert [g['code'] for g in rows[CONF]['haproxy']['gaps']] == ['config_directory_not_evaluated']
-    assert 'haproxy_state' not in rows['/etc/haproxy/conf.d/10-app.cfg']
+    assert [g['code'] for g in rows[CONF]['haproxy']['gaps']] == ['config_directory_file_not_reported']
+    assert rows['/etc/haproxy/conf.d/10-app.cfg']['haproxy_state'] == 'not_reported'
     labels = {c['id']: c['label'] for c in data['catalog']}
     assert labels['haproxy'].endswith('· 1 program section, 1 external check, 1 Lua file')
     found = admin.get('/api/hosts/one/security/startup-inventory', params={'q': 'check-app'}).json()['items']
