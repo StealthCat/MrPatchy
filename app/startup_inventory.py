@@ -1916,7 +1916,8 @@ def ipsec_conf_view(inventory,config_path):
     links=[p for p,e in entries.items() if e['kind']=='symlink']
     def behind_link(path):return any(path==link or path.startswith(link+'/') for link in links)
     for path,entry in entries.items():
-        if ipsec_conf_state(entry)!='parsed':continue
+        # A row at or below a recorded symlink contradicts that link, so its rebuilt text stays unobserved.
+        if ipsec_conf_state(entry)!='parsed' or behind_link(path):continue
         if entry['ipsec_conf']['truncated']:
             gaps.append({'code':'statements_truncated','file':path,'blocking':True});continue
         text=ipsec_conf_text(entry['ipsec_conf'])

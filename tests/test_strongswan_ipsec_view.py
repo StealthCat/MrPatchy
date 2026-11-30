@@ -122,6 +122,21 @@ def test_unreported_unparsed_and_symlinked_includes_are_blocking_gaps(site):
     assert any(g['code'] == 'file_not_observed' and g['file'] == SITE and g['blocking'] for g in view['gaps'])
 
 
+def test_direct_include_below_a_recorded_ancestor_link_stays_unobserved():
+    # A direct include under /etc/ipsec.d/sub, recorded as a symlink: a retained parsed row below the link is
+    # contradictory path evidence, so the include stays a blocking gap whether or not that row is present.
+    sub = '/etc/ipsec.d/sub'
+    nested = f'{sub}/site.conf'
+    main = MAIN.replace('include ipsec.d/*.conf', f'include {nested}')
+    for rows in ([_row(CONF, main), _row(sub, kind='symlink')],
+                 [_row(CONF, main), _row(sub, kind='symlink'), _row(nested, SITE_TEXT)]):
+        view = _view(_inventory(rows))
+        assert 'remote' not in _by_name(view)
+        assert nested not in view['files']
+        assert any(g['code'] == 'file_not_observed' and g['file'] == nested and g['blocking'] for g in view['gaps'])
+        assert view['config_complete'] is False
+
+
 def test_truncated_and_over_limit_rebuilt_files_are_not_evaluated(monkeypatch):
     truncated = _row(SITE, SITE_TEXT)
     truncated['ipsec_conf']['truncated'] = True
