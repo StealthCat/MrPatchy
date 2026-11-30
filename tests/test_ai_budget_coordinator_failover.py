@@ -220,6 +220,16 @@ def test_replacement_coordinator_keeps_shared_budget(admin, monkeypatch, clock, 
             assert counted == triage.reservation_usd
 
 
+def seed_replacement_score():
+    with Session() as session:
+        session.get(Host, 'cap-score').last_repo = NOW
+        session.add(Host(id='cap-score-later', name='Later score', address='192.0.2.11',
+                         fingerprint='', state='online', last_repo=NOW, inventory={'os': 'ID=debian'}))
+        session.add(Package(id='cap-score-later:later', host_id='cap-score-later', name='later',
+                            installed='1', candidate='2', available_since=NOW - 30))
+        session.commit()
+
+
 def test_replacement_waits_for_the_predecessors_in_flight_score(admin, monkeypatch, clock, tmp_path):
     configure(Decimal('10'))
     seed_scoring()
@@ -251,13 +261,7 @@ def test_replacement_waits_for_the_predecessors_in_flight_score(admin, monkeypat
     with former_coordinator(ready, HOLD_SCORING, str(NOW)) as former:
         [held_charge] = ledger_rows()
         assert held_charge.status == 'sent' and held_charge.call_id
-        with Session() as session:
-            session.get(Host, 'cap-score').last_repo = NOW
-            session.add(Host(id='cap-score-later', name='Later score', address='192.0.2.11',
-                             fingerprint='', state='online', last_repo=NOW, inventory={'os': 'ID=debian'}))
-            session.add(Package(id='cap-score-later:later', host_id='cap-score-later', name='later',
-                                installed='1', candidate='2', available_since=NOW - 30))
-            session.commit()
+        seed_replacement_score()
         former.stdin.write(b'r')
         former.stdin.flush()
         wait_for_marker(former, ready.with_suffix('.released'))
@@ -300,3 +304,93 @@ def test_replacement_waits_for_the_predecessors_in_flight_score(admin, monkeypat
     assert {row.run_id for row in charges} == {run.id for run in runs} == {row.run_id for row in score_rows}
     assert held_charge.id in {row.id for row in charges}
     assert all(row.status == 'settled' and row.actual_usd > 0 and row.reset_at == RESET for row in charges)
+
+
+@pytest.mark.parametrize('has_headroom', [True, False], ids=['score-fits', 'score-deferred'])
+def test_replacement_keeps_the_budget_charge_from_a_crashed_scorer(admin, monkeypatch, clock, tmp_path, has_headroom):
+    cap = Decimal('10') if has_headroom else scoring_quote() * Decimal('1.75')
+    configure(cap)
+    seed_scoring()
+
+    sent = []
+    quotes = []
+    leadership = []
+    score_response = respond(scores)
+    reserve = ai_budget.reserve
+
+    def post(*args, **kwargs):
+        sent.extend(item['package'] for item in json.loads(kwargs['json']['input']))
+        return score_response(*args, **kwargs)
+
+    def reserve_score(payload):
+        quotes.append(ai_pricing.reservation(payload)['amount_usd'])
+        return reserve(payload)
+
+    monkeypatch.setattr(ai.transport, 'post', post)
+    monkeypatch.setattr(ai_budget, 'reserve', reserve_score)
+    monkeypatch.setattr(update_scores, '_MEMO', {})
+    monkeypatch.setattr(worker.concurrent.futures, 'ThreadPoolExecutor', InlinePool)
+    monkeypatch.setattr(worker, 'periodic_ticks', lambda now, _: leadership.append(now))
+    monkeypatch.setattr(worker, 'reconcile_interrupted_advisory_jobs', lambda: None)
+    monkeypatch.setattr(worker.operations, 'collect_alerts', lambda **_: None)
+    monkeypatch.setenv('MRPATCHY_AI_CONCURRENCY', '1')
+
+    with former_coordinator(tmp_path / 'outbound', HOLD_SCORING, str(NOW)) as former:
+        [transmitted] = ledger_rows()
+        assert transmitted.status == 'sent' and transmitted.call_id and transmitted.reset_at == RESET
+        with Session() as session:
+            first = session.scalars(select(update_scores.UpdateScore)).one()
+            assert first.state == 'running' and first.run_id == transmitted.run_id
+        seed_replacement_score()
+        former.kill()
+        assert former.wait(timeout=15) != 0
+
+    clock.value = NOW + 6
+    ticks = 0
+
+    def step(_):
+        nonlocal ticks
+        ticks += 1
+        assert ticks < 5, 'Replacement worker did not drain'
+        return ticks >= 2
+
+    monkeypatch.setattr(worker.stop, 'wait', step)
+    with worker_registry.Registration() as node:
+        worker._loop(node)
+
+    assert set(leadership) == {NOW + 6}
+    [quote] = quotes
+    with Session() as session:
+        results = {row.name: row for row in session.scalars(select(update_scores.UpdateScore))}
+        first, later = results['fixture'], results['later']
+        stopped_run = session.get(ai_runs.AIRun, first.run_id)
+        previous_call = session.get(ai_runs.AICall, transmitted.call_id)
+        assert (first.state, first.score, first.attempted) == ('error', None, NOW)
+        assert (stopped_run.id, stopped_run.state, stopped_run.calls) == (transmitted.run_id, 'interrupted', 1)
+        assert previous_call.run_id == stopped_run.id and previous_call.status == 'unavailable'
+        retained = session.get(ai_budget.BudgetEntry, transmitted.id)
+        assert (retained.status, retained.reservation_usd, retained.call_id, retained.reset_at) == (
+            'sent', transmitted.reservation_usd, transmitted.call_id, RESET,
+        )
+        budget = ai_budget.status(session)
+        assert budget['unreconciled_call_count'] == 1
+        assert Decimal(budget['uncertain_usd']) == transmitted.reservation_usd
+        restarted_run = session.get(ai_runs.AIRun, later.run_id)
+        new_receipts = session.scalars(select(ai_runs.AICall).where(ai_runs.AICall.run_id == restarted_run.id)).all()
+    charges = ledger_rows()
+
+    if has_headroom:
+        assert sent == ['later']
+        assert (later.state, later.score, restarted_run.state, restarted_run.calls) == ('complete', 40, 'complete', 1)
+        [new_charge] = [row for row in charges if row.run_id == restarted_run.id]
+        [new_receipt] = new_receipts
+        assert new_receipt.id == new_charge.call_id and new_receipt.status == 'estimated'
+        assert new_charge.status == 'settled' and new_charge.actual_usd > 0 and new_charge.reset_at == RESET
+        assert Decimal(budget['counted_usd']) == transmitted.reservation_usd + new_charge.actual_usd
+    else:
+        assert quote <= cap < transmitted.reservation_usd + quote
+        assert sent == [] and new_receipts == []
+        assert [row.id for row in charges] == [transmitted.id]
+        assert (later.state, later.score, restarted_run.state, restarted_run.calls) == ('deferred', None, 'deferred', 0)
+        assert later.next_at == pytest.approx(RESET, abs=1)
+        assert Decimal(budget['counted_usd']) == transmitted.reservation_usd
