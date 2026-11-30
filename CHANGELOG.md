@@ -1,3 +1,9 @@
+## 1.164.3 — 2026-11-29
+
+1. [PR #1885](https://github.com/StealthCat/MrPatchy/pull/1885): New acceptance coverage drives the real worker and shared daily-cap admission across a UTC budget reset. A source result published before midnight is reused on a new server after the reset with no provider call or reservation. A changed context on a third server makes one paid call and settles in the new window. The original candidate and the old window's ledger stay intact. Compatibility: tests and checkpoint only; no runtime change. Fixes #1884.
+
+Integrated through [PR #1889](https://github.com/StealthCat/MrPatchy/pull/1889). This source update does not publish a Docker image.
+
 ## 1.164.2 — 2026-11-29
 
 1. [PR #1876](https://github.com/StealthCat/MrPatchy/pull/1876): A new pure contract, `app/dbus_system_activation.py`, reports what `dbus-daemon --system` does when a client requests an unowned well-known system-bus name, from captured service-directory listings and file bytes. For each activatable name it reports the route (systemd hand-off or the setuid-root `dbus-daemon-launch-helper`), the helper's own file, the exact argv and account, refusal reasons and blocking gaps. Line parsing is linear in file length. Compatibility: no I/O, safety verdict or response authorization, and no consumer yet. Increment 1 of #1874, which stays open.
