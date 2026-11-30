@@ -101,18 +101,18 @@ def test_triage_timing_summary_uses_retained_samples_without_exposing_details(ad
         ):
             s.add(ai_runs.AIRun(id=identifier, purpose=purpose, state=state,
                                 finished=finished, subject='/private/evidence'))
-        for identifier, message in (
-            ('good', 'provider: 0.000 ms; outcome=complete'),
-            ('good', 'provider: 10.000 ms; outcome=complete'),
-            ('failed', 'provider: 20.000 ms; outcome=error'),
-            ('failed', 'provider: 30.000 ms; outcome=error'),
-            ('failed', 'provider: 40.000 ms; outcome=complete private-key'),
-            ('failed', 'queue age: 99.000 ms; outcome=complete'),
-            ('failed', 'private-key' * 100),
-            ('running', 'provider: 999.000 ms; outcome=complete'),
-            ('test-call', 'provider: 999.000 ms; outcome=complete'),
+        for identifier, created, message in (
+            ('good', 80, 'provider: 0.000 ms; outcome=complete'),
+            ('good', 60, 'provider: 10.000 ms; outcome=complete'),
+            ('failed', 90, 'provider: 20.000 ms; outcome=error'),
+            ('failed', 70, 'provider: 30.000 ms; outcome=error'),
+            ('failed', 100, 'provider: 40.000 ms; outcome=complete private-key'),
+            ('failed', 200, 'queue age: 99.000 ms; outcome=complete'),
+            ('failed', 400, 'private-key' * 100),
+            ('running', 500, 'provider: 999.000 ms; outcome=complete'),
+            ('test-call', 600, 'provider: 999.000 ms; outcome=complete'),
         ):
-            s.add(ai_runs.AIEvent(run_id=identifier, stage='timing_provider', message=message))
+            s.add(ai_runs.AIEvent(run_id=identifier, stage='timing_provider', created=created, message=message))
         s.commit()
 
     response = admin.get('/api/ai/triage/timings')
@@ -122,6 +122,7 @@ def test_triage_timing_summary_uses_retained_samples_without_exposing_details(ad
     assert data['runs_without_samples'] == 1
     assert data['discarded_events'] == 3
     assert not data['events_truncated']
+    assert data['first_sample_at'] == 60 and data['last_sample_at'] == 90
     assert data['stages']['provider'] == {
         'samples': 4, 'errors': 2, 'p50_ms': 10.0, 'p95_ms': 30.0,
     }
@@ -140,7 +141,7 @@ def test_triage_timing_summary_bounds_runs_and_events(admin, monkeypatch):
             s.add(ai_runs.AIRun(id=identifier, purpose='triage', state='complete',
                                 started=finished, finished=finished))
         for identifier, ms in (('earlier', 999), ('latest', 10), ('latest', 20), ('latest', 30)):
-            s.add(ai_runs.AIEvent(run_id=identifier, stage='timing_queue_age',
+            s.add(ai_runs.AIEvent(run_id=identifier, stage='timing_queue_age', created=ms,
                                   message=f'queue age: {ms}.000 ms; outcome=complete'))
         s.commit()
 
@@ -148,6 +149,7 @@ def test_triage_timing_summary_bounds_runs_and_events(admin, monkeypatch):
     assert response.status_code == 200
     data = response.json()
     assert data['sampled_runs'] == 1 and data['events_truncated']
+    assert data['first_sample_at'] == 20 and data['last_sample_at'] == 30
     assert data['stages']['queue_age'] == {
         'samples': 2, 'errors': 0, 'p50_ms': 20.0, 'p95_ms': 30.0,
     }
@@ -166,15 +168,16 @@ def test_timing_summary_samples_only_the_selected_activity(admin):
             s.add(ai_runs.AIRun(id=identifier, purpose=purpose,
                                 state='running' if not finished else ('error' if 'failed' in identifier else 'complete'),
                                 started=finished, finished=finished, subject='/private/evidence'))
-        for identifier, stage, message in (
-            ('triage-run', 'provider', 'provider: 900.000 ms; outcome=complete'),
-            ('triage-run', 'ssh_evidence', 'ssh evidence: 50.000 ms; outcome=complete'),
-            ('scoring-run', 'provider', 'provider: 10.000 ms; outcome=complete'),
-            ('scoring-run', 'result_persistence', 'result persistence: 2.000 ms; outcome=complete'),
-            ('scoring-failed', 'provider', 'provider: 30.000 ms; outcome=error'),
-            ('scoring-running', 'provider', 'provider: 999.000 ms; outcome=complete'),
+        for identifier, stage, created, message in (
+            ('triage-run', 'provider', 1, 'provider: 900.000 ms; outcome=complete'),
+            ('triage-run', 'ssh_evidence', 2, 'ssh evidence: 50.000 ms; outcome=complete'),
+            ('scoring-run', 'provider', 4, 'provider: 10.000 ms; outcome=complete'),
+            ('scoring-run', 'result_persistence', 5, 'result persistence: 2.000 ms; outcome=complete'),
+            ('scoring-failed', 'provider', 6, 'provider: 30.000 ms; outcome=error'),
+            ('scoring-running', 'provider', 9, 'provider: 999.000 ms; outcome=complete'),
         ):
-            s.add(ai_runs.AIEvent(run_id=identifier, stage='timing_' + stage, message=message))
+            s.add(ai_runs.AIEvent(run_id=identifier, stage='timing_' + stage,
+                                created=created, message=message))
         s.commit()
 
     default = admin.get('/api/ai/triage/timings')
@@ -191,6 +194,7 @@ def test_timing_summary_samples_only_the_selected_activity(admin):
     data = response.json()
     assert data['purpose'] == 'update_scoring'
     assert data['sampled_runs'] == 2 and data['runs_without_samples'] == 0
+    assert data['first_sample_at'] == 4 and data['last_sample_at'] == 6
     assert data['stages']['provider'] == {
         'samples': 2, 'errors': 1, 'p50_ms': 10.0, 'p95_ms': 30.0,
     }
@@ -244,6 +248,7 @@ def test_timing_summary_keeps_selected_runs_and_events_on_one_snapshot(admin, pu
     if sqlite:
         later = admin.get('/api/ai/triage/timings', params={'purpose': purpose}).json()
         assert later['sampled_runs'] == 0
+        assert later['first_sample_at'] is None and later['last_sample_at'] is None
 
 
 def test_timing_summary_rejects_unknown_purpose():

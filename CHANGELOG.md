@@ -1,3 +1,9 @@
+## 1.165.4 — 2026-11-29
+
+1. [PR #1905](https://github.com/StealthCat/MrPatchy/pull/1905): AI Logs now shows administrators when the retained measurements behind the process-triage and update-scoring percentiles were recorded. It shows one date when the samples share a displayed timestamp, a range otherwise, and nothing for an empty sample. The earliest and latest valid timestamps come from the same bounded query as the percentiles, so malformed, ineligible or out-of-sample events cannot widen the window. Compatibility: the administrator JSON fields are additive. Ordering, limits, percentile calculations and retention are unchanged, and there is no migration. Fixes #1904.
+
+Integrated through [PR #1909](https://github.com/StealthCat/MrPatchy/pull/1909). This source update does not publish a Docker image.
+
 ## 1.165.3 — 2026-11-29
 
 1. [PR #1896](https://github.com/StealthCat/MrPatchy/pull/1896): Agents now hash the D-Bus system service files as built-in startup scope. `dbus-daemon --system` starts these on demand, either through systemd or as a root-launched helper. The scope covers the top-level `*.service` files in `/usr/local/share`, `/usr/share` and `/lib` `dbus-1/system-services`, recorded as metadata and SHA-256 in readdir order. Nothing is parsed or run, each directory is listed once and never walked, and symlinks are not followed. More than 128 files in a directory is an explicit gap, and the merged-usr `/lib` is never followed. Compatibility: additive built-in scope, and earlier baselines list the directories as newly covered. Saved custom paths overlapping them keep their own walk. Increment 2 of #1874, which stays open.
