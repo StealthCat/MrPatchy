@@ -1573,6 +1573,8 @@ def validate(inventory):
 # strongSwan swanctl configuration (#1624): charon runs each child's updown command as root through /bin/sh
 # on CHILD_SA up/down; /etc/swanctl on Debian, /etc/strongswan (swanctl/ and strongswan.conf) on RPM.
 # The Debian-family /etc/strongswan.conf and /etc/strongswan.d decide whether charon loads the updown plugin.
+# Legacy /etc/ipsec.conf and /etc/ipsec.d (#1624 increment 7): strongSwan starter (Debian family) sends each
+# conn's leftupdown/leftfirewall command to charon; Libreswan reads the same paths. Hashed only, not parsed.
 # runit service directories (#1628): runsvdir (as root) makes runsv exec each service's run, finish,
 # log/run and control programs; /etc/service (a symlink on Debian), /etc/runit and /etc/sv.
 # lighttpd configuration (#1603): include_shell commands run as root while the configuration is parsed,
@@ -1616,7 +1618,7 @@ def validate(inventory):
 ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
                         '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/request-key.d',
                         '/etc/clamav','/etc/clamd.d','/etc/freshclam.conf','/etc/dovecot',
-                        '/etc/swanctl','/etc/strongswan','/etc/strongswan.conf','/etc/strongswan.d','/etc/service','/etc/runit','/etc/sv','/etc/lighttpd',
+                        '/etc/swanctl','/etc/strongswan','/etc/strongswan.conf','/etc/strongswan.d','/etc/ipsec.conf','/etc/ipsec.d','/etc/service','/etc/runit','/etc/sv','/etc/lighttpd',
                         '/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf','/etc/lvm',
                         '/etc/postgresql','/var/lib/postgresql','/var/lib/pgsql',
                         '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
