@@ -233,7 +233,8 @@ def test_catalogs_label_paths_and_state_the_gap():
     assert DEFAULTS in startup_catalog._all_locations('debian') and DEFAULTS not in startup_catalog._all_locations('rpm')
     assert SYSCONFIG in startup_catalog._all_locations('rpm') and SYSCONFIG not in startup_catalog._all_locations('debian')
     gap = next(g for g in startup_inventory.GAPS if g.startswith('HAProxy:'))
-    assert 'not yet evaluated' in gap and 'program sections' in gap and 'external-check' in gap and 'lua-load' in gap
+    assert 'conf.d, which the RPM-family unit also loads, are not evaluated yet' in gap and 'stay on the host' in gap
+    assert 'program sections' in gap and 'external-check' in gap and 'lua-load' in gap
     assert 'as root' in gap and '-f arguments' in gap and DEFAULTS in gap and SYSCONFIG in gap
 
 

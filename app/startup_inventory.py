@@ -1,5 +1,5 @@
 """Read-only review of bounded stored startup metadata and parsed cron jobs, never job/default attestation."""
-from . import autofs_program_maps, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_command_line, dhcpd_execute, dovecot_services, git_system_config, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_updown
+from . import autofs_program_maps, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_command_line, dhcpd_execute, dovecot_services, git_system_config, haproxy_programs, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_updown
 from .db import Host
 from .incidents import digest
 import fnmatch
@@ -90,7 +90,7 @@ GAPS=[
     'Squid: the /etc/squid directory (squid.conf, conf.d and any other files it holds, such as cachemgr.conf, mime.conf or errorpage.css, as metadata and SHA-256 only; helper credentials, cachemgr passwords and other values are never stored) is hashed as startup files. Agents that report it split /etc/squid/squid.conf and every other regular file under /etc/squid, from the hashed bytes, into the logical lines Squid 6.10 reads (first-CR cut, # comments, backslash continuation and the 8 KiB line limit), and this view shows the url_rewrite_program, store_id_program, auth_param program and external_acl_type helpers squid starts for proxied requests, with their executable, argv and whether they run as cache_effective_user or the compiled-in default account. Only helper, include, if/else/endif, cache_effective_user/group and configuration_includes_quoted_values lines keep their text, and other helper directives keep only their name; every other value, including cachemgr passwords, stays on the host. Helper lines use the same best-effort redaction as cron commands and kept text is bounded to 512 characters; either makes the view incomplete. Absolute include paths below /etc/squid are resolved from a complete inventory with the glob(3) rules squid uses (the matches of each word sorted, * and ? never matching a leading dot, no match being fatal) and the matched files are evaluated; includes outside /etc/squid or relative to the squid working directory, bracket expressions and wildcards in directory names, symlinks, matched directories, files from older agents or not UTF-8, an incomplete inventory and several matches whose order would depend on the squid locale are blocking gaps. Empty directories are not recorded by the inventory. Per-process macros, the RPM-family /etc/sysconfig/squid options file, configuration passed with squid -f or set in the service unit, the compiled-default helpers (unlinkd, pinger, logfile daemon) and SSL helper programs, whether squid runs and the helper programs themselves are not observed or evaluated.',
     'DKMS: the /etc/dkms directory (framework.conf, the framework.conf.d drop-ins, per-module overrides such as <module>.conf or <module>-<version>.conf, and any other files it holds, such as signing helpers or packaging templates) is hashed as startup files by agents that report it. dkms sources framework.conf, every framework.conf.d/*.conf file and each matching per-module override with bash as root on every add, build, install, status and remove, including when a kernel package or module package triggers it, so any line in them runs as root. Agents that report them also reduce framework.conf, each non-hidden framework.conf.d/*.conf drop-in and each top-level /etc/dkms/*.conf override, from the hashed bytes, to their non-comment lines (a line the best-effort credential redaction would change or over 4096 characters is withheld by number, and more than 1024 lines truncate; either makes the view incomplete). This view evaluates them with the dkms 3.0.11 rules: the framework files in source order, whether each holds only literal assignments, the dkms_tree and sign_file they set, and each override\'s POST_ADD, PRE_BUILD, POST_BUILD, PRE_INSTALL, POST_INSTALL and POST_REMOVE hook and MAKE, MAKE_MATCH and CLEAN values, including values dkms re-parses and command substitutions that run when it sources them. Agents that report it also list /usr/src once (never walking the source trees) and reduce each /usr/src/<module>-<version>/dkms.conf the same way; when the file\'s literal PACKAGE_NAME and PACKAGE_VERSION name its directory, this view evaluates that module\'s chain (dkms.conf, then its /etc/dkms overrides) and shows where each hook program would run from. Modules whose source tree is elsewhere, which modules are actually added to the dkms tree (/var/lib/dkms) and for which kernels, the hook scripts and their executable bits, which MAKE a kernel selects, the kernel postinst.d hooks that start dkms, whether dkms is installed and the programs themselves are not observed or evaluated, so the result is never complete.',
     'pam_namespace: /etc/security/namespace.conf, the /etc/security/namespace.d drop-in directory and the default init script /etc/security/namespace.init are hashed as startup files, as metadata and SHA-256 only, by agents that report them. The mode shows whether namespace.init is executable. Agents that report them also reduce namespace.conf and each non-hidden namespace.d/*.conf drop-in, from the hashed bytes, to the lines pam_namespace reads (comments and blank lines dropped; a line over 8192 characters is withheld and more than 1024 lines truncate, either making the view incomplete). This view evaluates which polyinstantiated directories they configure, which init script (namespace.init or a per-directory iscript=) runs as root on every session open with which argv, whether the script state from the recorded mode makes the session fail, and whether a configuration error fails every session. The Linux-PAM version that decides the argv form is not verified. Which PAM services load pam_namespace.so and with which arguments, iscript= programs outside /etc/security/namespace.d, the rest of /etc/security, the polyinstantiated instance directories, whether any session uses pam_namespace and the scripts\' behaviour are not observed or evaluated. A custom /etc/security path saved earlier keeps its own scope and leaves these three paths to built-in scope.',
-    'HAProxy: the /etc/haproxy directory (haproxy.cfg, the RPM-family conf.d directory, error pages, Lua files and any other files it holds, including certificates and keys, as metadata and SHA-256 only) and the Debian-family /etc/default/haproxy or RPM-family /etc/sysconfig/haproxy unit environment files (which supply CONFIG, EXTRAOPTS and OPTIONS) are hashed as startup files by agents that report them, but which program sections the master process starts with which argv and as which user, which external-check commands workers fork for health checks, and which lua-load and lua-load-per-thread files run as root while the configuration is parsed, are not yet evaluated in this view. Configuration files and Lua files outside /etc/haproxy, the -f arguments set in the service unit or a drop-in, the startup working directory, whether haproxy runs and the programs, check commands and Lua code themselves are not observed or evaluated. A custom /etc/default or /etc/sysconfig path saved earlier keeps its own scope and leaves these files to built-in scope.',
+    'HAProxy: the /etc/haproxy directory (haproxy.cfg, the RPM-family conf.d directory, error pages, Lua files and any other files it holds, including certificates and keys, as metadata and SHA-256 only) and the Debian-family /etc/default/haproxy or RPM-family /etc/sysconfig/haproxy unit environment files (which supply CONFIG, EXTRAOPTS and OPTIONS) are hashed as startup files. Agents that report it tokenize /etc/haproxy/haproxy.cfg, from the hashed bytes, with the HAProxy 2.8 parse_line rules and keep only the words the evaluation reads (section headers, dot directives, check-type options, external-check, master-worker, chroot, lua-load, default-path and program command lines in full; server, user and group lines with their first value; every other line as its keyword alone, so userlist passwords and stats credentials stay on the host). This view shows which program sections the master process starts with which argv and as which user, which external-check commands workers fork for health checks, and which lua-load and lua-load-per-thread files run as root while the configuration is parsed. command and lua-load values use the same best-effort redaction as cron commands, and kept text is bounded to 512 characters; either makes the view incomplete, as does a line using $.SECTION. The .cfg files in /etc/haproxy/conf.d, which the RPM-family unit also loads, are not evaluated yet and are a blocking gap. Configuration files and Lua files outside /etc/haproxy, the -f arguments set in the service unit or a drop-in, the startup working directory, whether haproxy runs and the programs, check commands and Lua code themselves are not observed or evaluated. A custom /etc/default or /etc/sysconfig path saved earlier keeps its own scope and leaves these files to built-in scope.',
     'Symlink targets are recorded, not followed. Custom scope does not imply individual jobs or referenced scripts were inspected.',
     'Package ownership/default authenticity and custom-versus-vendor origin are not assessed; no AI classification is made.',
     'Exception for at queues: Debian-family at job files in /var/spool/cron/atjobs are parsed into a queue, job number, scheduled time, owner and up to 32 command lines from the hashed bytes by agents that report them. Exported environment values are counted, never stored; commands use the same best-effort redaction; unrecognized layouts are shown as unparsed. Whether atd runs is not evaluated, and the RHEL-family /var/spool/at queue is outside built-in scope.',
@@ -711,6 +711,73 @@ def squid_view(entry,inventory=None):
 
 def squid_text_search(entry):
     return ' '.join(i['text'] for i in entry.get('squid',{}).get('statements',()) if i['text'])
+
+
+def haproxy_state(entry):
+    """Whether /etc/haproxy/haproxy.cfg statements were parsed, could not be decoded, are not reported (older agent)
+    or sit behind a symlink."""
+    if entry['path']!=persistence.HAPROXY_CONF:return None
+    if 'haproxy' in entry:return 'parsed' if entry['haproxy']['parsed'] else 'undecodable'
+    return 'not_reported' if entry['kind']=='regular' else 'not_followed'
+
+
+# A line the agent could not tokenize is rebuilt as the shortest text parse_line rejects with the same error, so
+# app/haproxy_programs reports the same gap at the same place and stops where it would have stopped.
+HAPROXY_ERROR_TEXT={'environment_variable':'"$X"','quote_unmatched':'"','brace_unmatched':'"${.LINE"',
+                    'variable_name_invalid':'"$1"','hex_escape_invalid':'\\x','word_expand_invalid':'"${.LINE[x]}"',
+                    'too_many_words':' '.join(['x']*65)}
+
+
+def haproxy_text(report):
+    """Rebuild configuration text app/haproxy_programs reads identically: each kept statement at its own line number,
+    every other line empty, and the missing final LF reproduced on the last line."""
+    lines=['']*(report['nul_line']-1 if report['nul_line'] else report['lines'])
+    for item in report['statements']:
+        if item['text'] is not None:lines[item['line']-1]=item['text']
+        else:lines[item['line']-1]=HAPROXY_ERROR_TEXT.get(item['error'],'')
+    if not report['final_lf'] and not report['nul_line']:
+        if lines and not lines[-1]:lines[-1]='#'
+        return '\n'.join(lines)
+    return ''.join(line+'\n' for line in lines)
+
+
+def _haproxy_bounded(value,depth=0):
+    if isinstance(value,str):return value[:300]
+    if isinstance(value,list):return [_haproxy_bounded(v,depth+1) for v in value[:64]]
+    if isinstance(value,dict) and depth<4:return {k:_haproxy_bounded(v,depth+1) for k,v in value.items()}
+    return value
+
+
+def haproxy_view(entry,inventory=None):
+    """Evaluate app/haproxy_programs over the agent-reported haproxy.cfg statements. Files in /etc/haproxy/conf.d,
+    which the RPM-family unit also loads, are not evaluated yet and are a blocking gap. Never a safety verdict and
+    never authorizes a response."""
+    report=entry['haproxy'];path=persistence.HAPROXY_CONF
+    result=haproxy_programs.evaluate([{'path':path,'text':haproxy_text(report)}])
+    gaps=[{**g,'blocking':g['code'] in haproxy_programs.BLOCKING} for g in result['gaps']]
+    gaps+=[{'code':'agent_line_withheld','path':path,'line':item['line'],'blocking':True,
+            'detail':'The agent withheld this line ($.SECTION or a word it cannot quote back), so it is not evaluated.'}
+           for item in report['statements'] if item['error']=='agent_line_withheld'][:64]
+    if report['nul_line'] and not report['final_lf']:gaps.append({'code':'missing_final_lf','path':path,'line':report['lines'],'blocking':True,'detail':'HAProxy 2.8 rejects a configuration whose last line has no LF.'})
+    if report['nul_line']:gaps.append({'code':'nul_byte','path':path,'line':report['nul_line'],'blocking':True,'detail':'HAProxy stops reading the file at a NUL byte and refuses to start.'})
+    if report['truncated']:gaps.append({'code':'statement_limit_reached','path':path,'blocking':True,'detail':'The agent stopped at its statement limit; later lines are not evaluated.'})
+    gaps+=[{'code':'agent_value_inexact','path':path,'line':line,'blocking':True,
+            'detail':'The agent redacted or shortened this line, so its command or file may differ.'} for line in report['inexact'][:64]]
+    extra=sorted(e['path'] for e in (inventory or {}).get('entries',()) if e['path'].startswith(persistence.HAPROXY_CONF_DIR+'/') and e['path'].endswith('.cfg'))
+    if extra:gaps.append({'code':'config_directory_not_evaluated','path':persistence.HAPROXY_CONF_DIR,'blocking':True,
+                          'detail':f'{len(extra)} .cfg file{"" if len(extra)==1 else "s"} here, which the RPM-family unit loads after haproxy.cfg, are not evaluated yet.'})
+    return {'programs':_haproxy_bounded(result['programs'][:64]),'program_count':len(result['programs']),
+            'external_checks':_haproxy_bounded(result['external_checks'][:64]),'external_check_count':len(result['external_checks']),
+            'lua_loads':_haproxy_bounded(result['lua_loads'][:64]),'lua_load_count':len(result['lua_loads']),
+            'lua_prepend_paths':_haproxy_bounded(result['lua_prepend_paths'][:64]),
+            'master_worker_in_config':result['master_worker_in_config'],
+            'complete':result['complete'] and not any(g['blocking'] for g in gaps),'gaps':_haproxy_bounded(gaps[:100]),
+            'unobserved':result['unobserved'],'origin':'not_assessed','authorizes_response':False,
+            'contract_version':result['contract_version'],'reference':result['reference']}
+
+
+def haproxy_text_search(entry):
+    return ' '.join(i['text'] for i in entry.get('haproxy',{}).get('statements',()) if i['text'])
 
 
 def _dovecot_quote(value):
@@ -1987,6 +2054,13 @@ def catalog_rows(inventory):
             label+=f' · {commands} parsed command{"" if commands==1 else "s"}' if views else ''
             label+=(' · git refuses this file' if any(v['git_refuses_file'] for v in views) else '')+(' · over the 256 KiB parse limit' if any(git_system_state(e)=='over_limit' for e in found) else '')
             label+=(' · not UTF-8 or contains NUL bytes' if any(git_system_state(e)=='undecodable' for e in found) else '')+(' · not reported by this agent version' if any(git_system_state(e)=='not_reported' for e in found) else '')
+        if key=='haproxy':
+            found=[e for e in inventory['entries'] if e['path']==persistence.HAPROXY_CONF]
+            views=[haproxy_view(e,inventory) for e in found if haproxy_state(e)=='parsed']
+            if views:
+                programs=sum(v['program_count'] for v in views);checks=sum(v['external_check_count'] for v in views);lua=sum(v['lua_load_count'] for v in views)
+                label+=f' · {programs} program section{"" if programs==1 else "s"}, {checks} external check{"" if checks==1 else "s"}, {lua} Lua file{"" if lua==1 else "s"}'
+            label+=(' · not UTF-8 or too many lines' if any(haproxy_state(e)=='undecodable' for e in found) else '')+(' · not reported by this agent version' if any(haproxy_state(e)=='not_reported' for e in found) else '')
         if key=='squid':
             found=[e for e in inventory['entries'] if e['path']==persistence.SQUID_CONF]
             helpers=sum(squid_view(e,inventory)['helper_count'] for e in found if squid_state(e)=='parsed')
@@ -2096,6 +2170,9 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         state=git_system_state(entry)
         if state:row['git_system_state']=state
         if state=='parsed':row['git_system']=git_system_view(entry)
+        state=haproxy_state(entry)
+        if state:row['haproxy_state']=state
+        if state=='parsed':row['haproxy']=haproxy_view(entry,inventory)
         state=squid_state(entry)
         if state:row['squid_state']=state
         if state=='parsed':row['squid']=squid_view(entry,inventory)
@@ -2137,7 +2214,7 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         jobs=' '.join(str(j['account'] or '')+' '+j['command'] for j in entry.get('cron',{}).get('jobs',()))
         # Built-in paths added after the baseline was collected were never compared, so they are not "unchanged".
         if changes is not None and within(entry['path'],newly) and not within(entry['path'],earlier):row['change']='not_in_baseline'
-        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+git_system_text_search(entry)+' '+samba_text_search(entry)+' '+collectd_text_search(entry)+' '+cups_text_search(entry)+' '+pam_namespace_text_search(entry)+' '+squid_text_search(entry)+' '+dkms_text_search(entry)).casefold():rows.append(row)
+        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+git_system_text_search(entry)+' '+samba_text_search(entry)+' '+collectd_text_search(entry)+' '+cups_text_search(entry)+' '+pam_namespace_text_search(entry)+' '+squid_text_search(entry)+' '+haproxy_text_search(entry)+' '+dkms_text_search(entry)).casefold():rows.append(row)
     rows.sort(key=lambda r:r['path'])
     rows=with_at_jobs(rows,inventory,q,changes)
     # One runit evaluation (#1628), on the first matching runit row: /etc/service itself when it was recorded.
