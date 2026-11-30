@@ -1626,6 +1626,10 @@ def validate(inventory):
 # /var/lib/pgsql/<version>/data postgresql.conf and postgresql.auto.conf only (increment 5).
 # pam_namespace (#1564): every login session that polyinstantiates a directory runs namespace.init or a
 # per-directory iscript= as root; /etc/security/namespace.conf, namespace.d and namespace.init only.
+# D-Bus system service directories (#1874 increment 2): on demand, dbus-daemon --system asks systemd to start a
+# *.service file's SystemdService= unit or has the setuid-root launch helper run its Exec= as User=;
+# /usr/local/share, /usr/share and the pre-usrmerge /lib dbus-1/system-services, top-level *.service files only,
+# each listed only while no saved custom path overlaps it.
 ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
                         '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/request-key.d',
                         '/etc/clamav','/etc/clamd.d','/etc/freshclam.conf','/etc/dovecot',
@@ -1640,7 +1644,9 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         '/etc/squid',
                         '/etc/haproxy','/etc/default/haproxy','/etc/sysconfig/haproxy',
                         '/etc/dkms','/usr/src',
-                        '/etc/security/namespace.conf','/etc/security/namespace.d','/etc/security/namespace.init')
+                        '/etc/security/namespace.conf','/etc/security/namespace.d','/etc/security/namespace.init',
+                        '/usr/local/share/dbus-1/system-services','/usr/share/dbus-1/system-services',
+                        '/lib/dbus-1/system-services')
 NEWLY_IN_SCOPE_NOTE=(' Newly covered built-in paths are not in the earlier inventory, so they are listed separately '
                      'and not reported as added; collect a new baseline to include them in future comparisons.')
 
