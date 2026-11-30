@@ -1,3 +1,10 @@
+## 1.165.3 — 2026-11-29
+
+1. [PR #1896](https://github.com/StealthCat/MrPatchy/pull/1896): Agents now hash the D-Bus system service files as built-in startup scope. `dbus-daemon --system` starts these on demand, either through systemd or as a root-launched helper. The scope covers the top-level `*.service` files in `/usr/local/share`, `/usr/share` and `/lib` `dbus-1/system-services`, recorded as metadata and SHA-256 in readdir order. Nothing is parsed or run, each directory is listed once and never walked, and symlinks are not followed. More than 128 files in a directory is an explicit gap, and the merged-usr `/lib` is never followed. Compatibility: additive built-in scope, and earlier baselines list the directories as newly covered. Saved custom paths overlapping them keep their own walk. Increment 2 of #1874, which stays open.
+2. [PR #1901](https://github.com/StealthCat/MrPatchy/pull/1901): Hosted CI's Ubuntu package setup now skips optional translated package-description indexes (`Acquire::Languages "none"`), which reduces work during archive slowdowns. Repository signing, required release and package indexes, bounded retries and strict failure handling are unchanged. Compatibility: CI only; no runtime change. Part of P2 #1899, which stays open for required-metadata availability.
+
+Integrated together through batch [PR #1906](https://github.com/StealthCat/MrPatchy/pull/1906). This source update does not publish a Docker image.
+
 ## 1.165.2 — 2026-11-29
 
 1. [PR #1898](https://github.com/StealthCat/MrPatchy/pull/1898): The repeated-run AI benchmark comparator adds `stage_p95_ms_differences` beside the existing p50 field. It reports the median, minimum and maximum candidate-minus-baseline p95 difference per stage. Optional claim and executor timings count only when both sides of a pair measured them, with an explicit pair count. The existing workload and measurement checks still run before any stage comparison. Compatibility: the JSON change is additive, and archived measurements and earlier fields are unchanged. Benchmark tools only. Fixes #1897.
