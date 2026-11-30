@@ -7,7 +7,7 @@ import uuid
 from decimal import Decimal
 from contextvars import ContextVar
 from contextlib import contextmanager
-from sqlalchemy import String, Text, Double, Integer, JSON, Index, select, delete, func, and_, case, literal, union_all
+from sqlalchemy import String, Text, Double, Integer, JSON, Index, select, delete, func, and_, case, union_all
 from sqlalchemy.orm import Mapped, mapped_column
 from .db import Base, Session, Setting, Behavior, Package, Job, config
 from . import ai_pricing
@@ -364,7 +364,9 @@ def task_failure(error):
     log.error('AI worker task failed: %s',message)
 
 
-def _status_run_details(s):
+def _status_run_details(s, now):
+    from .ai_claims import Claim
+
     # Each fixed purpose can seek its newest run using the purpose/start index.
     candidates = []
     for purpose in ('triage', 'worker'):
@@ -379,16 +381,22 @@ def _status_run_details(s):
         .order_by(latest_candidates.c.started.desc(), latest_candidates.c.id.desc())
         .limit(1).scalar_subquery()
     )
-    latest = select(literal('latest').label('kind'), AIRun.id,
-        case((AIRun.state.in_(('error','interrupted')), AIRun.message), else_='').label('detail')).where(
-        AIRun.id == newest)
-    running = select(literal('running').label('kind'), literal(None).label('id'), AIRun.stage.label('detail')).where(
-        AIRun.purpose=='triage', AIRun.state=='running').order_by(AIRun.started.desc()).limit(1).subquery()
-    rows = s.execute(latest.union_all(select(running)))
-    details = {kind:(identifier,detail) for kind,identifier,detail in rows}
-    _,running_stage = details.get('running',(None,None))
-    last_run,last_error = details.get('latest',(None,''))
-    return running_stage,last_run,last_error
+    active_claim = Claim.expires > now
+    leased_run = select(Claim.run_id).where(Claim.run_id == AIRun.id, active_claim).exists()
+    running_stage = (
+        select(AIRun.stage).where(AIRun.purpose == 'triage', AIRun.state == 'running', leased_run)
+        .order_by(AIRun.started.desc(), AIRun.id.desc()).limit(1).scalar_subquery()
+    )
+    # Occupancy and stage use the same statement snapshot during lease recovery.
+    occupancy = (
+        select(func.count().label('active'), func.min(Claim.expires).label('earliest'))
+        .where(active_claim).subquery()
+    )
+    last_error = case((AIRun.state.in_(('error', 'interrupted')), AIRun.message), else_='')
+    return s.execute(
+        select(running_stage, AIRun.id, last_error, occupancy.c.active, occupancy.c.earliest)
+        .select_from(occupancy).outerjoin(AIRun, AIRun.id == newest)
+    ).one()
 
 
 def _pending_behavior_scope():
@@ -427,10 +435,7 @@ def status(s):
         .outerjoin(claim,and_(claim.subject==Behavior.id,claim.expires>now)).where(*pending_where)).one()
     paused=pending_count-unpaused_count
     heartbeat_row=s.get(Setting,'worker:heartbeat'); seen=heartbeat_row.value.get('seen',0) if heartbeat_row else 0
-    running_stage,last_run,last_error=_status_run_details(s)
-    active_count,active_lease_expires=s.execute(select(
-        func.count(),func.min(ai_claims.Claim.expires),
-    ).select_from(ai_claims.Claim).where(ai_claims.Claim.expires>now)).one()
+    running_stage,last_run,last_error,active_count,active_lease_expires=_status_run_details(s, now)
     reports=[r.value for r in s.scalars(select(Setting).where(Setting.key.startswith(worker_registry.PREFIX)))]
     capacity=sum(v['ai_capacity'] for v in reports if isinstance(v,dict) and worker_registry.report_state(v,now)[0] in ('reporting','draining','drained') and type(v.get('ai_capacity')) is int and 1<=v['ai_capacity']<=8)
     admission=ai_admission.status(s, settings=cfg)
@@ -489,7 +494,11 @@ def status(s):
     if not cfg['ai_enabled']: reason='disabled'; message='Automatic AI triage is disabled in Settings.'
     elif not cfg['ai_model'] or not s.get(Setting,'openai_key'): reason='configuration'; message='Save a model ID and API key in Settings.'
     elif not seen or now-seen>90: reason='worker_unavailable'; message='No recent scheduler heartbeat. Check app/worker container logs and DISABLE_SCHEDULER.'
-    elif running_stage is not None: reason='running'; message=str(active_count)+' process investigation(s) hold current leases. Latest stage: '+running_stage
+    elif active_count:
+        reason='running'
+        message=f'{active_count} process investigation(s) hold current leases.'
+        if running_stage:
+            message+=f' Latest stage: {running_stage}'
     elif provider_backoff['blocked']:reason='backoff';message='Shared provider backoff is waiting for retry eligibility after a transient failure.'
     elif legacy_blocked:
         reason='rate_limited'; message='Legacy hourly investigation limit reached.'; retry=legacy_next
