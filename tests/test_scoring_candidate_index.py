@@ -103,6 +103,10 @@ def test_candidate_page_uses_index_and_keeps_order_filters_and_keyset(admin):
         before_plan = _plan(connection, *queries[-1])
 
     db.init()
+    # Plan on a connection opened after startup, as production connections
+    # are. A SQLite connection pooled by an earlier test can keep a plan from
+    # before the index existed, which made this assertion depend on test order.
+    db.engine.dispose()
     with db.engine.connect() as connection:
         if connection.dialect.name != 'sqlite':
             connection.execute(text('ANALYZE TABLE packages')).all()
