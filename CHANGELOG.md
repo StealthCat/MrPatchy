@@ -1,3 +1,9 @@
+## 1.161.3 — 2026-11-29
+
+1. [PR #1847](https://github.com/StealthCat/MrPatchy/pull/1847): Update scoring now prepares selected package scores as `pending`. They switch to `running` only in the same indexed update that links them to their AI run, before the provider call. Previously, a scoring worker that stopped after preparing candidates or after creating the run left the package labeled running in AI Activity, with no run link or provider request. Such a score now shows the existing retry wait and retries at its normal one-hour eligibility. A stop after linkage keeps the existing exact-run recovery. Scoring and lifecycle locks, AI pause, shared admission, package evidence and completion outcomes are unchanged. Compatibility: no schema or API change, and existing unlinked rows keep their historical recovery behavior. Fixes #1846.
+
+Integrated through [PR #1850](https://github.com/StealthCat/MrPatchy/pull/1850). This source update does not publish a Docker image.
+
 ## 1.161.2 — 2026-11-29
 
 1. [PR #1844](https://github.com/StealthCat/MrPatchy/pull/1844): New acceptance coverage moves scheduler ownership between two Python processes while the predecessor still holds the update-scoring lock. The replacement coordinator gains leadership and calls the real scoring entry point. It sends no provider request while the predecessor is still scoring, and keeps the running score and its sent reservation. Once the predecessor's response is released, the replacement scores the other host's update. Both scores persist, with two matching receipts and two settled charges in the same budget window. Compatibility: tests and checkpoint only; no runtime change. Deployed multi-controller failover and abrupt loss during a call remain open. Fixes #1843.
