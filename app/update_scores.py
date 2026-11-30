@@ -479,8 +479,10 @@ def run_one():
                 (error.policy_wait or error.transient))
             next_at = 0
             if deferred:
-                # Budget admission captures the reset before handling the refusal.
+                # Admission can capture a deadline before the refusal is handled.
                 next_at = getattr(error, 'budget_wait_until', None)
+                if next_at is None:
+                    next_at = getattr(error, 'provider_wait_until', None)
                 if next_at is None:
                     next_at = time.time() + delay
             blocked=not deferred and blocked_by(error)
