@@ -1102,22 +1102,28 @@ class _SambaObserved:
 
 def samba_view(inventory):
     """Evaluate app/samba_commands for /etc/samba/smb.conf over the agents' reduced files. Unreported, truncated
-    and symlinked files and includes outside /etc/samba stay unobserved. /etc/passwd is not collected, so a
-    force user other than root is not resolved. Never a safety verdict and never authorizes a response."""
+    and symlinked files and includes outside /etc/samba stay unobserved. A force user resolves only to the uid
+    a format 3 agent looked up for that exact value (#1580 increment 7); any other force user stays a blocking
+    gap. Never a safety verdict and never authorizes a response."""
     root=persistence.SAMBA_DIR;config=samba_commands.DEFAULT_CONFIG_PATH
     entries={e['path']:e for e in inventory['entries'] if e['path'].startswith(root+'/')}
     complete=inventory['state']=='collected' and root not in inventory['missing_roots']
     links=[p for p,e in entries.items() if e['kind']=='symlink']
-    files={};gaps=[]
+    files={};gaps=[];uids={};older=False
     for path,entry in entries.items():
         state=samba_state(entry)
         if state in ('parsed','unparsed') and not entry['samba']['truncated']:files[path]=samba_lines(entry['samba'])
         elif state=='parsed':gaps.append({'code':'lines_truncated','path':path,'blocking':True})
         elif state=='not_reported':gaps.append({'code':'not_reported_by_agent','path':path,'blocking':True})
         elif entry['kind']=='symlink':gaps.append({'code':'symlink_not_followed','path':path,'blocking':True})
-        if state=='parsed' and entry['samba'].get('format')!=persistence.SAMBA_FORMAT:
+        if state=='parsed' and entry['samba'].get('format') not in persistence.SAMBA_PRINTING_FORMATS:
             gaps.append({'code':'printing_not_reported','path':path,'blocking':True,
                          'detail':'this agent version drops printing, printable and print ok lines, so print commands are not evaluated'})
+        if state=='parsed':
+            if entry['samba'].get('format')==persistence.SAMBA_FORMAT:
+                # Bound to this file and this exact value: a lookup reported by another file never resolves it.
+                for name,uid in entry['samba']['accounts'].items():uids[(path,name)]=uid
+            else:older=True
     def absent(path):
         # smbd opens the include value literally, so //, /./, x/.. and a trailing / reach files recorded under another
         # spelling (or leave /etc/samba). Only an already-canonical path can be proven absent; '..' is never resolved
@@ -1128,13 +1134,13 @@ def samba_view(inventory):
     observed=_SambaObserved(files,absent)
     main=files.get(config)
     if main is None and absent(config):result=None
-    else:result=samba_commands.analyze(main,observed,config_path=config)
+    else:result=samba_commands.analyze(main,observed,config_path=config,force_user_uids=uids)
     if result is None:
         return {'config_file':config,'state':'absent','commands':[],'shares':[],'loads':None,'reject_reason':None,'notes':[],
                 'configured_not_evaluated':[],'redacted':False,'complete':False,'gaps':[{'code':'config_absent','path':config,'blocking':True}],
                 'origin':'not_assessed','authorizes_response':False,'schema':samba_commands.SCHEMA}
     gaps+=[{'code':g['code'],'detail':g['detail'][:300],'blocking':True} for g in result['gaps']]
-    gaps.append({'code':'passwd_not_collected','detail':'force user accounts other than root are not resolved to a uid','blocking':False})
+    if older:gaps.append({'code':'passwd_not_collected','detail':'this agent version does not look up force user accounts, so accounts other than root are not resolved to a uid','blocking':False})
     gaps.append({'code':'service_options_not_evaluated','detail':'smbd -s/--configfile options in the service unit or /etc/sysconfig/samba are not evaluated','blocking':False})
     redacted=any(i['op']=='set' and i['redacted'] for e in entries.values() for i in e.get('samba',{}).get('lines',()))
     keep=('parameter','share','template','command','account','trigger','file','line','implicit_share','copied_from','forced_user','root_for_admin_users',

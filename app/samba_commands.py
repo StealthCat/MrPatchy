@@ -274,6 +274,11 @@ def _reject_reason(code: str, path: str | None, line: int | None, parameter: str
     return text if path is None else f'{path}:{line}: {text}'
 
 
+def force_user_parameter(name: str) -> bool:
+    """Whether a trimmed parameter name is ``force user`` (agents report the uid of its value, #1580)."""
+    return _CANONICAL.get(_key(name)) == 'force user'
+
+
 def tracked(name: str) -> bool:
     """Whether a trimmed parameter name is one this contract reads (agents drop every other line)."""
     return _key(name) in TRACKED_NAMES
@@ -287,13 +292,17 @@ def command_parameter(name: str) -> bool:
 
 
 def analyze(config_text: str | None, includes: Mapping[str, str | None] | None = None,
-            config_path: str = DEFAULT_CONFIG_PATH, passwd_text: str | None = None) -> dict[str, Any]:
+            config_path: str = DEFAULT_CONFIG_PATH, passwd_text: str | None = None,
+            force_user_uids: Mapping[tuple[str, str], int] | None = None) -> dict[str, Any]:
     """Report the commands configured by ``config_text``.
 
     ``includes`` maps absolute include paths to their captured text, or to ``None`` when
     the file was observed to be absent. A path missing from the mapping is unobserved.
     ``passwd_text`` is captured ``/etc/passwd`` text, used only to resolve ``force user``
-    accounts other than ``root`` to a uid.
+    accounts other than ``root`` to a uid. ``force_user_uids`` instead maps
+    ``(file, value)`` for each ``force user`` directive to the uid observed for that
+    exact value in that file; when it is given, ``passwd_text`` is not used and a
+    ``force user`` without an observation for its own file and value stays unresolved.
     """
     includes = includes if includes is not None else {}
     gaps: list[dict[str, str]] = []
@@ -522,7 +531,11 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
             admins = params.get('admin users', ('', '', 0))[0] or None
             user_account = 'connecting_user'
             if forced[0]:
-                user_account = _forced_account(forced[0], uids)
+                if force_user_uids is not None:
+                    observed = force_user_uids.get((forced[1], forced[0]))
+                    user_account = _forced_account(forced[0], None if observed is None else {forced[0]: observed})
+                else:
+                    user_account = _forced_account(forced[0], uids)
             for name, (account, trigger) in SHARE_COMMANDS.items():
                 value, path, line = params.get(name, ('', '', 0))
                 if not value:
