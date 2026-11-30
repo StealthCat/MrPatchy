@@ -16,6 +16,10 @@ VIEWS.ok.commands.push({"parameter":"root preexec","share":"audit","template":nu
  "macros":[{"macro":"%U","source":"client_user_name","client_chosen":true,"filter":"lowercase_letters_digits_dot_dash_underscore_space"},{"macro":"%I","source":"client_address","client_chosen":false},{"macro":"<b>%Z</b>","source":"<i>odd</i>","client_chosen":false}],"macros_truncated":true,"client_chosen_text":true},
  {"parameter":"dfree command","share":"audit","template":null,"command":"/bin/df %U","account":"connecting_user","trigger":"disk_free_query","file":"/etc/samba/smb.conf","line":12,"implicit_share":false,"copied_from":null,"forced_user":null,"root_for_admin_users":null,"share_available":true,"refuses_connection_on_failure":false,"primary_group":"root","client_supplied_program":false,"printing":null,"value_source":null,"also_account":null,
  "macros":[{"macro":"%U","source":"not_assessed","client_chosen":null}],"client_chosen_text":null});
+// Review of 569ba45: the only client-chosen substitution lies past the 32-entry display bound, so the row still says client-chosen text exists.
+VIEWS.ok.client_text_root_commands=2;
+VIEWS.ok.commands.push({"parameter":"root postexec","share":"audit","template":null,"command":"/bin/late %I %U","account":"root","trigger":"share_disconnect","file":"/etc/samba/smb.conf","line":13,"implicit_share":false,"copied_from":null,"forced_user":null,"root_for_admin_users":null,"share_available":true,"refuses_connection_on_failure":false,"primary_group":null,"client_supplied_program":false,"printing":null,"value_source":null,"also_account":null,
+ "macros":[{"macro":"%I","source":"client_address","client_chosen":false}],"macros_truncated":true,"client_chosen_text":true});
 module.exports=async(page,capture)=>{
  const host=await page.evaluate(async()=>(await(await fetch('/api/hosts')).json())[0].id);
  const row=(path,extra)=>({path,mechanism:'samba',mechanism_label:'Samba configuration',kind:'regular',uid:0,gid:0,mode:420,sha256:'e'.repeat(64),change:'not_compared',jobs_state:'not_crontab',...extra});
@@ -26,7 +30,7 @@ module.exports=async(page,capture)=>{
  await page.route('**/api/hosts/*/security/startup-inventory?*',handler);
  try{
   await page.goto(new URL('/#servers/'+host+'/startup/files',page.url()).href);await page.locator('#startup-file-items').waitFor();
-  await page.getByRole('heading',{name:'Samba commands (14 configured · 4 run as root · 1 root with client-chosen text)',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'Samba commands (15 configured · 5 run as root · 2 root with client-chosen text)',exact:true}).waitFor();
   const table=await page.locator('.startup-samba-commands').first().innerText();
   assert.match(table,/root preexec\s+data\s+<img src=x onerror=window\.__sambaInjected=true>\s+root\s+Share connect\s+\/etc\/samba\/smb\.conf:2/);
   assert.match(table,/preexec\s+data\s+\/bin\/log --password=\[REDACTED\] %u\s+root\s+force user root\s+root for admin users @wheel\s+Share connect\s+Failure refuses the connection\s+\/etc\/samba\/shares\.conf:4/);
@@ -43,6 +47,8 @@ module.exports=async(page,capture)=>{
   assert.match(table,/root preexec\s+audit\s+\/bin\/audit %U %I <i>x<\/i>\s+Substitutions: %U user name the client sent, %I client address, <b>%Z<\/b> <i>odd<\/i> \(more not shown\)\s+Client-chosen text: %U\. smbd keeps lowercase letters, digits, \., -, _ and spaces, and \/bin\/sh splits the text at spaces into more arguments\.\s+root\s+Share connect/);
   assert.match(table,/dfree command\s+audit\s+\/bin\/df %U\s+Substitutions: %U not assessed\s+Whether a client chooses this text is not assessed for this parameter\./);
   assert.equal(await page.locator('.startup-samba-client-text').count(),1);
+  assert.match(table,/root postexec\s+audit\s+\/bin\/late %I %U\s+Substitutions: %I client address \(more not shown\)\s+Client-chosen text: in a substitution not shown\. \/bin\/sh splits the text at spaces into more arguments\.\s+root\s+Share disconnect/);
+  assert.equal(await page.locator('.startup-samba-client-text-hidden').count(),1);
   assert.equal(await page.locator('.startup-samba-commands b, .startup-samba-commands i').count(),0);
   await page.getByText('and some commands were redacted',{exact:false}).first().waitFor();
   await page.getByText('Configured but not evaluated: print command.',{exact:false}).first().waitFor();
