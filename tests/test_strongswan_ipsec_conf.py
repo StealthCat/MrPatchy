@@ -239,6 +239,25 @@ class AccountAndSafetyTest(unittest.TestCase):
         self.assertEqual(a['command_sha256'], b['command_sha256'])
         self.assertNotEqual(a['command_sha256'], c['command_sha256'])
 
+    def test_long_acyclic_also_chain_is_bounded(self):
+        # Review of 8f3d201: 1,100 chained sections raised RecursionError instead of returning a result.
+        sections = ['conn c0\n\tauto=add\n\tleftupdown=/x.sh\n'] + [
+            f'conn c{i}\n\talso=c{i - 1}\n' for i in range(1, 1100)]
+        for order, parts in (('forward', sections), ('reverse', sections[::-1])):
+            with self.subTest(order=order):
+                result = run(''.join(parts))
+                deep = sorted(int(g['connection'][1:]) for g in result['gaps'] if g['code'] == 'also_depth')
+                # c0..c32 have chains of at most MAX_ALSO_DEPTH also= links, whatever the section order.
+                self.assertEqual(deep, list(range(sic.MAX_ALSO_DEPTH + 1, 1100)))
+                self.assertIsNone(result['config_rejected'])
+                self.assertFalse(result['complete'])
+                self.assertEqual(sorted(commands(result), key=lambda n: int(n[1:])),
+                                 [f'c{i}' for i in range(sic.MAX_ALSO_DEPTH + 1)])
+                self.assertEqual(set(commands(result).values()), {'/x.sh'})
+        shallow = run(''.join(sections[:sic.MAX_ALSO_DEPTH + 1][::-1]))
+        self.assertTrue(shallow['complete'])
+        self.assertEqual(len(commands(shallow)), sic.MAX_ALSO_DEPTH + 1)
+
     def test_multi_name_also_is_blocking(self):
         result = run('conn a\n\tauto=add\n\talso=b c\nconn b\n\tleftupdown=/b.sh\nconn c\n\tleftupdown=/c.sh\n')
         self.assertIn('also_value_unverified', codes(result))

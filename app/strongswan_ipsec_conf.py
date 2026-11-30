@@ -57,7 +57,8 @@ Which end is local is decided only from ``local_addresses`` (IP literals the
 caller observed on the host). Without them, or with a hostname end, a
 connection whose ``left`` is a specific address has an unresolved end, a
 blocking gap. Unobserved files or listings, unsupported include patterns,
-NUL bytes, over-limit input, a fatal parse, a multi-name ``also`` and a non-root or invalid daemon
+NUL bytes, over-limit input (including an ``also=`` chain deeper than
+``MAX_ALSO_DEPTH``), a fatal parse, a multi-name ``also`` and a non-root or invalid daemon
 uid are blocking gaps. Whether charon loads the updown plugin, whether the
 connection's other settings are accepted and whether tunnels ever come up are
 not assessed. ``origin`` is always ``not_assessed`` and
@@ -82,6 +83,7 @@ LOADING_AUTO = frozenset({'add', 'route', 'start'})
 AUTO_VALUES = LOADING_AUTO | {'ignore'}
 FIREWALL_VALUES = {'yes': True, 'no': False}
 MAX_DEPTH = 10
+MAX_ALSO_DEPTH = 32
 MAX_TEXT = 1024 * 1024
 MAX_FILES = 512
 MAX_CONNECTIONS = 2000
@@ -276,26 +278,59 @@ class _Reader:
                 raise _Fatal('syntax', file=path, line=line)
 
 
-def _effective(name: str, conns: Mapping[str, Mapping[str, Any]], log: _Log,
-               stack: tuple[str, ...] = ()) -> dict[str, Any]:
-    """Own keys, then also= sections (recursively); raise _Fatal for a missing section or a loop."""
-    own = conns[name]
+def _also_targets(name: str, conns: Mapping[str, Mapping[str, Any]], log: _Log) -> list[str]:
+    also = conns[name].get('also')
+    if also is None:
+        return []
+    targets = also['value'].split()
+    if len(targets) != 1:
+        log.gap('also_value_unverified', connection=name, value=also['value'], file=also['file'],
+                line=also['line'])
+    for target in targets:
+        if target not in conns:
+            raise _Fatal('also_missing', connection=name, section=target, file=also['file'], line=also['line'])
+    return targets
+
+
+def _also_depths(conns: Mapping[str, Mapping[str, Any]], log: _Log) -> dict[str, int]:
+    """Longest also= chain below every section, without recursion; raise _Fatal for a missing section or a loop."""
+    depth: dict[str, int] = {}
+    for start in conns:
+        if start in depth:
+            continue
+        active: set[str] = {start}
+        stack: list[tuple[str, list[str]]] = [(start, _also_targets(start, conns, log))]
+        while stack:
+            name, pending = stack[-1]
+            if pending:
+                target = pending.pop()
+                if target in active:
+                    also = conns[name]['also']
+                    raise _Fatal('also_loop', connection=name, section=target, file=also['file'],
+                                 line=also['line'])
+                if target not in depth:
+                    active.add(target)
+                    stack.append((target, _also_targets(target, conns, log)))
+                continue
+            stack.pop()
+            active.discard(name)
+            depth[name] = max((depth[t] + 1 for t in conns[name]['also']['value'].split()), default=0) \
+                if 'also' in conns[name] else 0
+    return depth
+
+
+def _effective(name: str, conns: Mapping[str, Mapping[str, Any]], cache: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Own keys, then also= sections (recursively). Callers pass only sections whose chain is within
+    MAX_ALSO_DEPTH, so recursion stays shallow; resolved sections are cached."""
+    if name in cache:
+        return cache[name]
     merged: dict[str, Any] = {}
-    also = own.get('also')
-    if also is not None:
-        targets = also['value'].split()
-        if len(targets) != 1:
-            log.gap('also_value_unverified', connection=name, value=also['value'], file=also['file'],
-                    line=also['line'])
-        for target in targets:
-            if target in stack or target == name:
-                raise _Fatal('also_loop', connection=name, section=target, file=also['file'], line=also['line'])
-            if target not in conns:
-                raise _Fatal('also_missing', connection=name, section=target, file=also['file'],
-                             line=also['line'])
-            for key, entry in _effective(target, conns, log, stack + (name,)).items():
-                merged.setdefault(key, entry)
-    return {**merged, **{k: v for k, v in own.items() if k != 'also'}}
+    also = conns[name].get('also')
+    for target in also['value'].split() if also is not None else []:
+        for key, entry in _effective(target, conns, cache).items():
+            merged.setdefault(key, entry)
+    cache[name] = {**merged, **{k: v for k, v in conns[name].items() if k != 'also'}}
+    return cache[name]
 
 
 def _is_ip(value: str) -> bool:
@@ -390,7 +425,16 @@ def evaluate(*, files: Mapping[str, str | bytes | None], directories: Mapping[st
         conns = {name: keys for (kind, name), keys in reader.sections.items() if kind == 'conn'}
         defaults = conns.pop('%default', {})
         names = [name for name in reader.order if name != '%default']
-        effective = {name: _effective(name, conns, log) for name in names}
+        depths = _also_depths(conns, log)
+        cache: dict[str, dict[str, Any]] = {}
+        effective: dict[str, dict[str, Any] | None] = {}
+        for name in names:
+            if depths[name] > MAX_ALSO_DEPTH:
+                # Not a native limit: this contract stops resolving and reports the connection as unassessed.
+                log.gap('also_depth', connection=name, depth=depths[name], limit=MAX_ALSO_DEPTH)
+                effective[name] = None
+            else:
+                effective[name] = _effective(name, conns, cache)
     except _Fatal as exc:
         fatal = exc.detail
         # Native 5.9.13: a fatal error makes starter load no connection at all. This lexer is an approximation
@@ -402,6 +446,8 @@ def evaluate(*, files: Mapping[str, str | bytes | None], directories: Mapping[st
         if len(rows) >= MAX_CONNECTIONS:
             log.gap('too_many_connections', limit=MAX_CONNECTIONS)
             break
+        if effective[name] is None:
+            continue
         settings = {**defaults, **effective[name]}
         auto_entry = settings.get('auto')
         auto = 'ignore' if auto_entry is None else auto_entry['value']
