@@ -327,6 +327,14 @@ def _read(path: str, files: Mapping[str, bytes | str], absent: set[str],
         gaps.append({'code': 'unobserved_file', 'path': path})
         return 'unobserved', None
     raw = files[path]
+    if isinstance(raw, Mapping):
+        # A reduced record from an agent (see ``inputs_from_inventory``).
+        if not raw['loaded']:
+            return 'error', raw['error']
+        if raw['redacted']:
+            gaps.append({'code': 'exec_redacted', 'path': path})
+        keys = raw['keys']
+        return 'loaded', [(SECTION, [(k, keys[k]) for k in REDUCED_KEYS if keys.get(k) is not None])]
     data = raw.encode('utf-8', 'surrogateescape') if isinstance(raw, str) else bytes(raw)
     try:
         return 'loaded', load(data)
@@ -334,7 +342,38 @@ def _read(path: str, files: Mapping[str, bytes | str], absent: set[str],
         return 'error', str(exc)
 
 
-def assess(files: Mapping[str, bytes | str],
+REDUCED_KEYS = ('Name', 'Exec', 'User', 'SystemdService', 'AssumedAppArmorLabel')
+
+
+def inputs_from_inventory(inventory: Mapping[str, Any]) -> dict[str, Any]:
+    """Build ``assess`` inputs from a validated agent startup inventory (#1874 increment 3).
+
+    Newer agents reduce each captured top-level ``*.service`` regular file to
+    its load outcome and the first ``[D-BUS Service]`` value of each of
+    ``REDUCED_KEYS`` (the only keys this contract reads), and report
+    ``dbus_service_order``: each fully listed default directory's captured
+    names in ``readdir`` order, ``[]`` when it does not exist. A directory
+    without an order is unobserved. A captured symlink, a file without a
+    reduction, or a truncated reduction stays out of ``files`` and so is an
+    ``unobserved_file`` gap. A redacted ``Exec`` is a non-blocking
+    ``exec_redacted`` gap, because the reported argv is then not exact.
+    """
+    order = inventory.get('dbus_service_order')
+    directories: dict[str, list[str] | None] = {}
+    files: dict[str, Mapping[str, Any]] = {}
+    rows = {row['path']: row for row in inventory.get('entries', ())}
+    for directory in DEFAULT_SERVICE_DIRS:
+        names = order.get(directory) if isinstance(order, Mapping) else None
+        directories[directory] = None if names is None else list(names)
+        for name in names or ():
+            row = rows.get(_join(directory, name))
+            record = row.get('dbus_service') if row and row.get('kind') == 'regular' else None
+            if record is not None and not record['truncated']:
+                files[_join(directory, name)] = record
+    return {'files': files, 'directories': directories, 'absent': []}
+
+
+def assess(files: Mapping[str, Any],
            directories: Mapping[str, Sequence[str] | None],
            absent: Iterable[str] = (),
            service_dirs: Sequence[str] = DEFAULT_SERVICE_DIRS,

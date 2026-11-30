@@ -1,3 +1,10 @@
+## 1.165.8 — 2026-11-29
+
+1. [PR #1913](https://github.com/StealthCat/MrPatchy/pull/1913): Agents now reduce each captured D-Bus system `*.service` file to its dbus 1.14.10 load outcome and activation keys (`Name`, `Exec`, `User`, `SystemdService`, `AssumedAppArmorLabel`), working from the hashed bytes. They also report each fully listed directory's `readdir` order. `Exec` gets best-effort credential redaction and a 4096-character cap, both flagged, and every other key is dropped. The controller validates both fields strictly, and evaluating the reduced inventory matches the raw-bytes result. Compatibility: drift comparisons stay metadata-only, and Startup Files does not display the result yet. No schema, authentication, scheduling or response-authorization change. Increment 3 of #1874, which stays open.
+2. [PR #1917](https://github.com/StealthCat/MrPatchy/pull/1917): A successful investigation now clears only its own retry state with one keyed DELETE inside the existing result transaction, instead of a SELECT then DELETE. A rollback keeps the retry row and previous verdict, a missing row is harmless, and the manual retry path still enforces a live provider Retry-After deadline. Compatibility: no schema, configuration or deployment change. Fixes #1916.
+
+Integrated together through batch [PR #1924](https://github.com/StealthCat/MrPatchy/pull/1924). This source update does not publish a Docker image.
+
 ## 1.165.7 — 2026-11-29
 
 1. [PR #1912](https://github.com/StealthCat/MrPatchy/pull/1912): A valid process-investigation lease now reads the behavior evidence and its server's lifecycle state in one database query, using the same projection as admission. Ordinary validation uses four SELECTs instead of five on SQLite and MySQL. The claim token and expiry are still checked first. The evidence, configuration, owner heartbeat, post-read expiry, provider and SSH gates are unchanged, and missing historical hosts keep their existing behavior. Compatibility: no schema, API or deployment change. Fixes #1910.

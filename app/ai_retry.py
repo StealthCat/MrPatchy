@@ -8,7 +8,7 @@ import json
 import math
 import random
 import time
-from sqlalchemy import String, Double, Integer, Text, and_, case, or_, func, select
+from sqlalchemy import String, Double, Integer, Text, and_, case, or_, delete, func, select
 from sqlalchemy.orm import Mapped, mapped_column
 from . import ai_provider_backoff
 from .db import Base, Behavior, Setting, config
@@ -163,15 +163,18 @@ def over_cap(s,row,signature,quote,cap):
 
 
 def clear(s,row):
-    retry=s.get(TriageRetry,row.id)
-    if retry:s.delete(retry)
+    """Remove completed retry state in the caller's result transaction."""
+    s.execute(
+        delete(TriageRetry).where(TriageRetry.subject == row.id)
+        .execution_options(synchronize_session='evaluate')
+    )
 
 
 def manual(s,row,now=None):
     now=time.time() if now is None else now
     retry=s.get(TriageRetry,row.id)
     if retry and retry.provider_until>now:raise ValueError('Provider Retry-After is still active; retry after the displayed eligibility time.')
-    clear(s,row)
+    if retry:s.delete(retry)
 
 
 def summary(retry,signature,now,attempted=0):
