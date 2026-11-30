@@ -136,7 +136,8 @@ def test_other_lines_are_dropped_and_commands_redacted():
 @pytest.mark.parametrize('data, error', [(b'[s]\nroot preexec = /x\x00\n', 'nul_byte'), (b'[s]\n\xff\n', 'invalid_utf8')])
 def test_nul_and_non_utf8_files_are_not_parsed(data, error):
     report = _report(data)
-    assert report == {'parsed': False, 'error': error, 'lines': [], 'dropped': 0, 'truncated': False, 'format': 2}
+    assert report == {'parsed': False, 'error': error, 'lines': [], 'dropped': 0, 'truncated': False, 'format': 3,
+                      'accounts': {}}
     assert [g['code'] for g in sc.analyze(si.samba_lines(report))['gaps']] == [error]
 
 

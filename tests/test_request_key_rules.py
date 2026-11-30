@@ -286,7 +286,9 @@ def test_startup_view_shows_rules_lookups_counts_and_search(admin):
     assert conf['request_key_state'] == 'parsed'
     assert [(r['command'], r['requester_controlled'], r['code_runs']) for r in conf['request_key']['rules']] == [
         ('/bin/x %k %d', ['description'], 'on_matching_request')]
-    assert conf['request_key']['lookups'] == {'universal_aborts': [], 'complete': True}
+    assert conf['request_key']['lookups'] == {'universal_aborts': [], 'complete': True, 'read_order': [DROPIN, CONF],
+                                                  'read_order_complete': True}
+    assert conf['request_key']['read_position'] == 2 and conf['request_key']['rules'][0]['shadowed_by'] is None
     assert rows[DROPIN]['request_key']['rules'][0]['pipe'] is True
     assert rows['/etc/request-key.d/notes.txt']['request_key_state'] == 'skipped_name'
     assert rows['/etc/request-key.d/linked.conf']['request_key_state'] == 'skipped_kind'
@@ -302,7 +304,8 @@ def test_universal_abort_in_one_file_is_shown_on_every_parsed_file(admin):
     view = admin.get('/api/hosts/one/security/startup-inventory').json()
     rows = {r['path']: r for r in view['items']}
     for path in (CONF, DROPIN):
-        assert rows[path]['request_key']['lookups'] == {'universal_aborts': [DROPIN + ':1'], 'complete': True}
+        assert rows[path]['request_key']['lookups'] == {'universal_aborts': [DROPIN + ':1'], 'complete': True,
+                                                        'read_order': [DROPIN, CONF], 'read_order_complete': True}
     labels = {c['id']: c['label'] for c in view['catalog']}
     assert labels['request_key_d'].endswith('· 0 parsed rules · every lookup aborts')
     assert not labels['request_key'].endswith('aborts')
