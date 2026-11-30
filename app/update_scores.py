@@ -8,6 +8,7 @@ from typing import NamedTuple
 from sqlalchemy import String, Text, Integer, Double, Index, select, tuple_, and_, or_, update
 from sqlalchemy.orm import Mapped, load_only, mapped_column
 from sqlalchemy import Boolean, column, func, literal, true
+from sqlalchemy import inspect, text
 from . import host_lifecycle
 from .db import Base, Session, Host, Package, Setting, config_from_setting
 from . import ai, ai_runs, ai_policy, ai_retry
@@ -73,6 +74,37 @@ def blocked_by(error):
 SCORE_HISTORY_INDEX = Index('ix_update_scores_host_name_state_candidate',
     UpdateScore.host_id, UpdateScore.name, UpdateScore.state, UpdateScore.candidate)
 SCORE_RUN_HOST_INDEX = Index('ix_update_scores_run_id_host_id', UpdateScore.run_id, UpdateScore.host_id)
+
+SCORING_CANDIDATE_INDEX = 'ix_packages_scoring_candidate'
+
+
+def create_scoring_candidate_index(connection):
+    """Index the sparse pending-update rows that scoring pages through (#1853).
+
+    Most package rows have no candidate. SQLite keeps a partial host index
+    over pending updates only, so it matches `candidate != ''` and stays small.
+    MySQL has no partial indexes, so it builds a secondary index on
+    `candidate` across the whole packages table and uses a range scan.
+    The query's filters, order and keyset paging stay unchanged.
+
+    Without statistics, SQLite's planner breaks the tie between this index
+    and the full `ix_packages_host_id` in favor of the newer one. Startup
+    therefore runs after the general package indexes and rebuilds this small
+    index when another packages index was created after it.
+    """
+    if connection.dialect.name == 'sqlite':
+        names = connection.execute(text(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'packages' "
+            "AND sql IS NOT NULL ORDER BY rowid")).scalars().all()
+        if names and names[-1] == SCORING_CANDIDATE_INDEX:
+            return
+        if SCORING_CANDIDATE_INDEX in names:
+            connection.execute(text(f'DROP INDEX {SCORING_CANDIDATE_INDEX}'))
+        connection.execute(text(
+            f"CREATE INDEX {SCORING_CANDIDATE_INDEX} ON packages (host_id) WHERE candidate != ''"))
+        return
+    if SCORING_CANDIDATE_INDEX not in {index['name'] for index in inspect(connection).get_indexes('packages')}:
+        connection.execute(text(f'CREATE INDEX {SCORING_CANDIDATE_INDEX} ON packages (candidate)'))
 
 
 def _inventory_scoring_context(inventory):
