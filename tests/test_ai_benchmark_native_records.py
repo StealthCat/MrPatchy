@@ -81,6 +81,19 @@ def test_retained_native_pairs_replay(archive, pairs):
         ]
         assert tail[stage] == {'median': round(median(differences), 6),
                                'min': min(differences), 'max': max(differences)}
+    persistence = report.pop('persistence_timing_differences')
+    assert set(persistence) == {'result_persistence', 'evidence_persistence'}
+    for stage, comparisons in persistence.items():
+        for percentile in ('p50_ms', 'p95_ms'):
+            differences = [
+                round(candidate['persisted_stages'][stage][percentile]
+                      - baseline['persisted_stages'][stage][percentile], 6)
+                for baseline, candidate in measurements
+            ]
+            assert comparisons[percentile] == {
+                'pair_count': len(measurements), 'median': round(median(differences), 6),
+                'min': min(differences), 'max': max(differences),
+            }
     # The original SQLite series predates the optional budget timing summary.
     if 'budget_timing_differences' not in expected:
         report.pop('budget_timing_differences', None)
