@@ -40,7 +40,10 @@ def capacities():
 def control_key(identity):return CONTROL_PREFIX+hashlib.sha256(identity.encode()).hexdigest()
 
 def control_value(s,identity,boot):
-    row=s.get(Setting,control_key(identity))
+    return control_from_setting(s.get(Setting, control_key(identity)), boot)
+
+def control_from_setting(row, boot):
+    """Interpret a control read alone or in the caller's admission snapshot."""
     if not row:return {'revision':0,'action':'resume'}
     data=row.value
     if not isinstance(data,dict):raise ValueError('Worker control record is invalid; admission blocked')

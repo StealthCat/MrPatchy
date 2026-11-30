@@ -1,3 +1,9 @@
+## 1.165.10 — 2026-11-29
+
+1. [PR #1925](https://github.com/StealthCat/MrPatchy/pull/1925): Registered triage workers now read AI configuration, the saved credential, their registration and their boot-specific drain control in one settings query during admission, instead of three. The later credential refresh under the server queue gate and the active-lease registration recheck are unchanged. Current drain, stale or replaced registrations, previous-boot controls and malformed controls keep their earlier decisions. Compatibility: no schema, API or configuration change. Fixes #1922.
+
+Integrated through [PR #1930](https://github.com/StealthCat/MrPatchy/pull/1930). This source update does not publish a Docker image.
+
 ## 1.165.9 — 2026-11-29
 
 1. [PR #1920](https://github.com/StealthCat/MrPatchy/pull/1920): The AI benchmark pair and series comparison tools now report retained result and SSH evidence persistence timings. Pair output includes each side's sample count, p50 and p95, plus candidate-minus-baseline differences when both sides have samples. It validates the counts against completed and follow-up investigations. Series output adds the median, range and contributing pair count per persistence stage and percentile. Compatibility: the fields are additive, and older reports with missing measurements still compare without fabricated deltas. Benchmark tools only. Fixes #1919.
