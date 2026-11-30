@@ -1,3 +1,10 @@
+## 1.164.1 — 2026-11-29
+
+1. [PR #1878](https://github.com/StealthCat/MrPatchy/pull/1878): Agents now hash the legacy strongSwan `/etc/ipsec.conf` and `/etc/ipsec.d` as built-in startup scope, recording metadata and SHA-256 only. strongSwan starter sends each loaded connection's `leftupdown` command to charon, which runs it as root, and these files were previously not collected. Nothing is parsed or run, symlinks are not followed, and `/etc/ipsec.secrets` stays out of scope. Compatibility: both paths are additive for earlier baselines, which list them as newly covered. Saved custom paths at or inside them stay valid and are inventoried once. Increment 7 of #1624, which stays open.
+2. [PR #1879](https://github.com/StealthCat/MrPatchy/pull/1879): New acceptance coverage runs the real investigation worker and shared daily-cap admission on two simulated servers. An exact script and interpreter match on the second server reuses the first result with no provider call or charge. A changed script, interpreter, configuration manifest or verified authentication proof sends one fresh request and publishes a separate candidate. Unverified provenance and incomplete follow-up send one request without publishing another candidate. Compatibility: tests and checkpoint only; no runtime change. Refs #1877.
+
+Integrated together through batch [PR #1883](https://github.com/StealthCat/MrPatchy/pull/1883). This source update does not publish a Docker image.
+
 ## 1.164.0 — 2026-11-29
 
 1. [PR #1871](https://github.com/StealthCat/MrPatchy/pull/1871): Startup Files now shows which account each Samba printing command runs as, based on native smbd 4.19.5 runs, instead of "Not assessed":
