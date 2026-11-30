@@ -1026,6 +1026,24 @@ def dkms_module_conf(path):
     return isinstance(path,str) and _DKMS_MODULE_CONF.fullmatch(path) is not None
 
 
+# D-Bus system service directories (#1874 increment 2), in dbus order. The built-in listing captures only their
+# top-level *.service files; this mirrors target/agent.py dbus_service_file so a saved custom walk over one of
+# these directories labels its other files as additional scope.
+DBUS_SERVICE_DIRS=('/usr/local/share/dbus-1/system-services','/usr/share/dbus-1/system-services',
+                   '/lib/dbus-1/system-services')
+
+
+def dbus_service_root(path):
+    if not isinstance(path,str):return None
+    return next((root for root in DBUS_SERVICE_DIRS if path==root or path.startswith(root+'/')),None)
+
+
+def dbus_service_file(path):
+    root=dbus_service_root(path)
+    name=path[len(root)+1:] if root else ''
+    return name.endswith('.service') and len(name)>len('.service') and '/' not in name
+
+
 def dkms_reads(path):
     if path==DKMS_FRAMEWORK or dkms_module_conf(path):return True
     for root in (DKMS_FRAMEWORK_D,DKMS_DIR):
@@ -1626,6 +1644,10 @@ def validate(inventory):
 # /var/lib/pgsql/<version>/data postgresql.conf and postgresql.auto.conf only (increment 5).
 # pam_namespace (#1564): every login session that polyinstantiates a directory runs namespace.init or a
 # per-directory iscript= as root; /etc/security/namespace.conf, namespace.d and namespace.init only.
+# D-Bus system service directories (#1874 increment 2): on demand, dbus-daemon --system asks systemd to start a
+# *.service file's SystemdService= unit or has the setuid-root launch helper run its Exec= as User=;
+# /usr/local/share, /usr/share and the pre-usrmerge /lib dbus-1/system-services, top-level *.service files only,
+# each listed only while no saved custom path overlaps it.
 ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
                         '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/request-key.d',
                         '/etc/clamav','/etc/clamd.d','/etc/freshclam.conf','/etc/dovecot',
@@ -1640,7 +1662,7 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         '/etc/squid',
                         '/etc/haproxy','/etc/default/haproxy','/etc/sysconfig/haproxy',
                         '/etc/dkms','/usr/src',
-                        '/etc/security/namespace.conf','/etc/security/namespace.d','/etc/security/namespace.init')
+                        '/etc/security/namespace.conf','/etc/security/namespace.d','/etc/security/namespace.init')+DBUS_SERVICE_DIRS
 NEWLY_IN_SCOPE_NOTE=(' Newly covered built-in paths are not in the earlier inventory, so they are listed separately '
                      'and not reported as added; collect a new baseline to include them in future comparisons.')
 

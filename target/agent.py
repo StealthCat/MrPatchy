@@ -1107,6 +1107,27 @@ def security_scan(paths,yara_rules=None):
     return finish()
 
 
+# D-Bus system service directories (#1874 increment 2): dbus-daemon --system reads every *.service file in
+# these directories, in this order, and on demand either asks systemd to start the file's SystemdService= unit
+# or has the setuid-root dbus-daemon-launch-helper run Exec= as User=. Each directory is listed once (names and
+# lstat kinds, read-only) and only its top-level *.service names are captured, as metadata and SHA-256; nothing
+# else under /usr or /lib is read. The /lib directory is the pre-usrmerge path: when /lib is the merged-usr
+# symlink to usr/lib it is never followed. If /usr/lib/dbus-1/system-services is also absent, dbus finds
+# nothing there and the root is reported missing; otherwise it stays an explicit coverage gap.
+DBUS_SERVICE_DIRS = ('/usr/local/share/dbus-1/system-services','/usr/share/dbus-1/system-services',
+                     '/lib/dbus-1/system-services')
+DBUS_LIB_DIR = '/lib/dbus-1/system-services'
+DBUS_LIB_ALIAS = ('/lib','/usr/lib')
+DBUS_SERVICE_LIMIT = 128
+
+
+def dbus_service_file(path):
+    for root in DBUS_SERVICE_DIRS:
+        name=path[len(root)+1:]
+        if path.startswith(root+'/') and name.endswith('.service') and len(name)>len('.service') and '/' not in name:return True
+    return False
+
+
 # Explicit scope only: this inventory is not a complete enumeration of persistence.
 PERSISTENCE_ROOTS = ('/etc/systemd/system','/etc/cron.d','/etc/cron.daily',
                      '/etc/cron.hourly','/etc/cron.weekly','/etc/cron.monthly',
@@ -1122,7 +1143,7 @@ PERSISTENCE_ROOTS = ('/etc/systemd/system','/etc/cron.d','/etc/cron.daily',
                      '/etc/squid',
                      '/etc/haproxy',
                      '/etc/dkms',
-                     '/etc/security/namespace.d')
+                     '/etc/security/namespace.d')+DBUS_SERVICE_DIRS
 PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/anacrontab',
                      '/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
                      '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/freshclam.conf',
@@ -1213,7 +1234,9 @@ def validate_custom_paths(paths):
     # postgresql.auto.conf files are parsed there), so stored policies stay valid and nothing is listed twice.
     # The RPM-family /var/lib/pgsql (increment 5) steps aside the same way, so a saved custom
     # /var/lib/pgsql/data or /var/lib/pgsql/data/postgresql.conf keeps its own walk.
-    step_aside=(POSTGRESQL_DATA_ROOT,POSTGRESQL_RPM_ROOT)
+    # The D-Bus system service directories (#1874 increment 2) step aside the same way, so a saved custom
+    # /usr, /usr/share or /usr/local keeps its own walk.
+    step_aside=(POSTGRESQL_DATA_ROOT,POSTGRESQL_RPM_ROOT)+DBUS_SERVICE_DIRS
     selected=[p for p in PERSISTENCE_ROOTS if p not in step_aside]+list(PERSISTENCE_FILES)
     for value in paths:
         if promoted_custom_path(value):
@@ -4341,6 +4364,47 @@ def dkms_module_confs(report,deadline,gap,capture):
     except OSError:gap(root,'DKMS source root inaccessible or symlinked')
 
 
+def dbus_service_files(report,deadline,gap,capture,value):
+    """Capture the top-level *.service files of one D-Bus system service directory (#1874): one listing, never a
+    walk. Read-only; scan_root opens every ancestor with O_NOFOLLOW and capture() records a symlinked file
+    without following it."""
+    root=Path(value)
+    if value==DBUS_LIB_DIR:
+        alias,canonical=(Path(p) for p in DBUS_LIB_ALIAS)
+        try:
+            with scan_root(alias.parent) as top:
+                info=os.stat(alias.name,dir_fd=top,follow_symlinks=False)
+                link=os.readlink(alias.name,dir_fd=top) if stat.S_ISLNK(info.st_mode) else None
+        except FileNotFoundError:report['missing_roots'].append(value);return
+        except OSError:gap(root,'D-Bus service directory parent inaccessible');return
+        if link is not None:
+            # Never followed: the merged-usr alias is resolved lexically and its canonical directory only probed.
+            if os.path.normpath(os.path.join(str(alias.parent),link))!=str(canonical):
+                gap(root,'Symlinked /lib not followed');return
+            try:
+                with scan_root(canonical/root.relative_to(alias)):pass
+            except FileNotFoundError:report['missing_roots'].append(value);return
+            except OSError:pass
+            gap(root,'Merged-usr /lib alias of /usr/lib/dbus-1/system-services not followed');return
+    try:
+        with scan_root(root) as fd:
+            names=[]
+            with os.scandir(fd) as entries:
+                for entry in entries:
+                    report['entries_examined']+=1
+                    if report['entries_examined']>SCAN_MAX_ENTRIES or time.monotonic()>deadline:raise TimeoutError('Traversal budget exhausted')
+                    if not dbus_service_file(value+'/'+entry.name):continue
+                    info=entry.stat(follow_symlinks=False)
+                    if stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):names.append(entry.name)
+            # Kept in readdir() order, the order dbus-daemon loads them in (the first loaded entry for a name wins).
+            if len(names)>DBUS_SERVICE_LIMIT:
+                gap(root,'D-Bus service file limit reached');names=names[:DBUS_SERVICE_LIMIT]
+            for name in names:capture(fd,root,name)
+    except FileNotFoundError:report['missing_roots'].append(value)
+    except TimeoutError:raise
+    except OSError:gap(root,'D-Bus service directory inaccessible or symlinked')
+
+
 def inspect_systemctl_release(bounded, deadline):
     """Read the local systemctl binary's release with a bounded version probe."""
     remaining = min(2, deadline - time.monotonic())
@@ -4516,6 +4580,10 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
             if value==POSTGRESQL_RPM_ROOT:
                 # Only RPM-family data-directory postgresql.conf and postgresql.auto.conf (#1597 increment 5).
                 if value in scope and value not in paths:postgresql_rpm_clusters(report,deadline,gap,capture)
+                continue
+            if value in DBUS_SERVICE_DIRS:
+                # Only top-level *.service files, never a walk of /usr or /lib (#1874 increment 2).
+                if value in scope and value not in paths:dbus_service_files(report,deadline,gap,capture,value)
                 continue
             # Saved custom paths this root now covers keep their own traversal depth.
             anchors=tuple(p for p in paths if promoted_custom_path(p) and p.startswith(value+'/'))
