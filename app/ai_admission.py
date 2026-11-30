@@ -68,8 +68,10 @@ def _reserve_start(model):
             if mode not in _PACED_MODES:return mode,None
             now=time.time()
             if row and row.next_at>now:
-                raise AIError('Shared AI rate throttle is waiting for the next start. No provider request was sent.',
-                    policy_wait=True,retry_after=row.next_at-now)
+                error = AIError('Shared AI rate throttle is waiting for the next start. No provider request was sent.',
+                                policy_wait=True, retry_after=row.next_at - now)
+                error.rate_wait_until = row.next_at
+                raise error
             interval=3600.0/settings['ai_rate_per_hour']
             if not row:
                 row=Admission(id='global');session.add(row)
