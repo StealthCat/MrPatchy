@@ -1,3 +1,9 @@
+## 1.163.1 — 2026-11-29
+
+1. [PR #1866](https://github.com/StealthCat/MrPatchy/pull/1866): Update scoring refused by the shared provider backoff now becomes eligible exactly when the observed provider deadline expires. Previously the queue added the relative delay to the later error-handling time, which shifted eligibility past the deadline. The daily-budget reset keeps precedence, and relative rate and transient delays are unchanged. A refused run still sends no call and adds no ledger entry. If another worker extends the provider floor, the next eligible tick defers again to the newer deadline. Compatibility: uses the existing queue and budget fields, and existing deferred scores keep their saved deadlines. Fixes #1865.
+
+Integrated through [PR #1869](https://github.com/StealthCat/MrPatchy/pull/1869). This source update does not publish a Docker image.
+
 ## 1.163.0 — 2026-11-29
 
 1. [PR #1860](https://github.com/StealthCat/MrPatchy/pull/1860): For `/etc/haproxy/haproxy.cfg`, Startup Files now shows the `program` sections the HAProxy master starts, with argv and run-as account, and the `external-check` commands workers fork, with PATH, chroot, account and servers. It also shows the `lua-load` and `lua-load-per-thread` files that run as root while the configuration is parsed, and coverage gaps. Agents tokenize the hashed file with HAProxy 2.8 `parse_line()` rules and keep only the words the evaluation reads. Other lines keep only their keyword, so credentials such as `stats auth`, userlist passwords and header values never leave the host. The controller validates the reduced statements strictly. Compatibility: older agents keep hash-only rows, and the view is never a safety verdict or response authorization. No schema, authentication, scheduling or response-authorization change. Increment 5 of #1555, which stays open.
