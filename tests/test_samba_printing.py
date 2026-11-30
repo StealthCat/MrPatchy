@@ -30,7 +30,7 @@ def test_share_printing_resets_its_type_commands_and_later_values_win():
         'print command': "lpr -r -P'%p' %s", 'lpq command': "lpq -P'%p'", 'lprm command': "lprm -P'%p' %j"}
     c = got[('p', 'print command')]
     assert c['printing'] == 'bsd' and c['value_source'] == 'printing_default' and c['line'] == 4
-    assert c['account'] == 'not_assessed' and c['trigger'] == 'print_job_submit'
+    assert c['account'] == 'connecting_user' and c['trigger'] == 'print_job_submit'
     got = printing('[p]\nprintable = yes\nprinting = bsd\nprint command = /x %s\n')
     assert got[('p', 'print command')]['command'] == '/x %s' and got[('p', 'print command')]['value_source'] == 'configured'
 

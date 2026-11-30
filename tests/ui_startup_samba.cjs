@@ -5,8 +5,9 @@ const VIEWS={"ok":{"config_file":"/etc/samba/smb.conf","state":"evaluated","load
 // #1580 increment 5: file-request commands, with a client-supplied magic script name and the root group kept by dfree command.
 VIEWS.ok.commands.push({"parameter":"dfree command","share":"data","template":null,"command":"/usr/local/bin/<i>df</i>","account":"connecting_user","trigger":"disk_free_query","file":"/etc/samba/smb.conf","line":7,"implicit_share":false,"copied_from":null,"forced_user":null,"root_for_admin_users":null,"share_available":true,"refuses_connection_on_failure":false,"primary_group":"root","client_supplied_program":false},
  {"parameter":"magic script","share":"data","template":null,"command":"run<i>me</i>.sh","account":"connecting_user","trigger":"client_file_close","file":"/etc/samba/smb.conf","line":8,"implicit_share":false,"copied_from":null,"forced_user":null,"root_for_admin_users":null,"share_available":true,"refuses_connection_on_failure":false,"primary_group":null,"client_supplied_program":true},
- {"parameter":"print command","share":"<b>printers</b>","template":"printers","command":"lpr -r -P'%p' %s","account":"not_assessed","trigger":"print_job_submit","file":"/etc/samba/smb.conf","line":9,"implicit_share":false,"copied_from":null,"forced_user":null,"root_for_admin_users":null,"share_available":true,"refuses_connection_on_failure":false,"primary_group":null,"client_supplied_program":false,"printing":"<i>bsd</i>","value_source":"printing_default"},
- {"parameter":"lpq command","share":"p2","template":null,"command":"%p","account":"not_assessed","trigger":"print_queue_status","file":null,"line":null,"implicit_share":false,"copied_from":null,"forced_user":null,"root_for_admin_users":null,"share_available":true,"refuses_connection_on_failure":false,"primary_group":null,"client_supplied_program":false,"printing":"bsd","value_source":"built_in_default"});
+ {"parameter":"print command","share":"<b>printers</b>","template":"printers","command":"lpr -r -P'%p' %s","account":"connecting_user","trigger":"print_job_submit","file":"/etc/samba/smb.conf","line":9,"implicit_share":false,"copied_from":null,"forced_user":null,"root_for_admin_users":null,"share_available":true,"refuses_connection_on_failure":false,"primary_group":null,"client_supplied_program":false,"printing":"<i>bsd</i>","value_source":"printing_default"},
+ {"parameter":"lpq command","share":"p2","template":null,"command":"%p","account":"root","also_account":"<b>forced_user</b>","trigger":"print_queue_status","file":null,"line":null,"implicit_share":false,"copied_from":null,"forced_user":null,"root_for_admin_users":null,"share_available":true,"refuses_connection_on_failure":false,"primary_group":null,"client_supplied_program":false,"printing":"bsd","value_source":"built_in_default"},
+ {"parameter":"lprm command","share":"p2","template":null,"command":"/bin/rm-job %j","account":"authenticated_client","trigger":"print_job_delete","file":"/etc/samba/smb.conf","line":12,"implicit_share":false,"copied_from":null,"forced_user":null,"root_for_admin_users":null,"share_available":true,"refuses_connection_on_failure":false,"primary_group":null,"client_supplied_program":false,"printing":"bsd","value_source":"configured","also_account":null});
 // #1580 increment 7: a force user a format 3 agent resolved to a non-root uid.
 VIEWS.ok.commands.push({"parameter":"preexec","share":"home","template":null,"command":"/bin/log %u","account":"forced_user","trigger":"share_connect","file":"/etc/samba/smb.conf","line":10,"implicit_share":false,"copied_from":null,"forced_user":"<i>bob</i>","root_for_admin_users":null,"share_available":true,"refuses_connection_on_failure":false,"primary_group":null,"client_supplied_program":false,"printing":null,"value_source":null});
 module.exports=async(page,capture)=>{
@@ -19,7 +20,7 @@ module.exports=async(page,capture)=>{
  await page.route('**/api/hosts/*/security/startup-inventory?*',handler);
  try{
   await page.goto(new URL('/#servers/'+host+'/startup/files',page.url()).href);await page.locator('#startup-file-items').waitFor();
-  await page.getByRole('heading',{name:'Samba commands (11 configured · 4 run as root)',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'Samba commands (12 configured · 4 run as root)',exact:true}).waitFor();
   const table=await page.locator('.startup-samba-commands').first().innerText();
   assert.match(table,/root preexec\s+data\s+<img src=x onerror=window\.__sambaInjected=true>\s+root\s+Share connect\s+\/etc\/samba\/smb\.conf:2/);
   assert.match(table,/preexec\s+data\s+\/bin\/log --password=\[REDACTED\] %u\s+root\s+force user root\s+root for admin users @wheel\s+Share connect\s+Failure refuses the connection\s+\/etc\/samba\/shares\.conf:4/);
@@ -29,8 +30,9 @@ module.exports=async(page,capture)=>{
   assert.match(table,/command copied from <b>tmpl<\/b>/);
   assert.match(table,/dfree command\s+data\s+\/usr\/local\/bin\/<i>df<\/i>\s+Connecting user\s+keeps the root group \(gid 0\)\s+Free-space query\s+\/etc\/samba\/smb\.conf:7/);
   assert.match(table,/magic script\s+data\s+run<i>me<\/i>\.sh\s+File name only: the program is whatever a client writes there\s+Connecting user\s+Client closes a file with this name\s+\/etc\/samba\/smb\.conf:8/);
-  assert.match(table,/print command\s+<b>printers<\/b>\s+\(template\)\s+lpr -r -P'%p' %s\s+Not assessed\s+Print job submitted\s+\/etc\/samba\/smb\.conf:9\s+Default set by printing\s+printing = <i>bsd<\/i>/);
-  assert.match(table,/lpq command\s+p2\s+%p\s+Not assessed\s+Print queue listed\s+Built-in default\s+printing = bsd/);
+  assert.match(table,/print command\s+<b>printers<\/b>\s+\(template\)\s+lpr -r -P'%p' %s\s+Connecting user\s+Print job submitted\s+\/etc\/samba\/smb\.conf:9\s+Default set by printing\s+printing = <i>bsd<\/i>/);
+  assert.match(table,/lpq command\s+p2\s+%p\s+root\s+from samba-bgqd; also as <b>forced_user<\/b> after a job is submitted\s+Print queue listed\s+Built-in default\s+printing = bsd/);
+  assert.match(table,/lprm command\s+p2\s+\/bin\/rm-job %j\s+Client account authenticated on the SPOOLSS pipe\s+force user and admin users do not apply\s+Print job deleted\s+\/etc\/samba\/smb\.conf:12/);
   assert.match(table,/preexec\s+home\s+\/bin\/log %u\s+force user account\s+force user <i>bob<\/i>\s+Share connect\s+\/etc\/samba\/smb\.conf:10/);
   assert.equal(await page.locator('.startup-samba-commands b, .startup-samba-commands i').count(),0);
   await page.getByText('and some commands were redacted',{exact:false}).first().waitFor();
