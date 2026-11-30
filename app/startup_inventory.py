@@ -92,7 +92,7 @@ GAPS=[
     'Squid: the /etc/squid directory (squid.conf, conf.d and any other files it holds, such as cachemgr.conf, mime.conf or errorpage.css, as metadata and SHA-256 only; helper credentials, cachemgr passwords and other values are never stored) is hashed as startup files. Agents that report it split /etc/squid/squid.conf and every other regular file under /etc/squid, from the hashed bytes, into the logical lines Squid 6.10 reads (first-CR cut, # comments, backslash continuation and the 8 KiB line limit), and this view shows the url_rewrite_program, store_id_program, auth_param program and external_acl_type helpers squid starts for proxied requests, with their executable, argv and whether they run as cache_effective_user or the compiled-in default account. Only helper, include, if/else/endif, cache_effective_user/group and configuration_includes_quoted_values lines keep their text, and other helper directives keep only their name; every other value, including cachemgr passwords, stays on the host. Helper lines use the same best-effort redaction as cron commands and kept text is bounded to 512 characters; either makes the view incomplete. Absolute include paths below /etc/squid are resolved from a complete inventory with the glob(3) rules squid uses (the matches of each word sorted, * and ? never matching a leading dot, no match being fatal) and the matched files are evaluated; includes outside /etc/squid or relative to the squid working directory, bracket expressions and wildcards in directory names, symlinks, matched directories, files from older agents or not UTF-8, an incomplete inventory and several matches whose order would depend on the squid locale are blocking gaps. Empty directories are not recorded by the inventory. Per-process macros, the RPM-family /etc/sysconfig/squid options file, configuration passed with squid -f or set in the service unit, the compiled-default helpers (unlinkd, pinger, logfile daemon) and SSL helper programs, whether squid runs and the helper programs themselves are not observed or evaluated.',
     'DKMS: the /etc/dkms directory (framework.conf, the framework.conf.d drop-ins, per-module overrides such as <module>.conf or <module>-<version>.conf, and any other files it holds, such as signing helpers or packaging templates) is hashed as startup files by agents that report it. dkms sources framework.conf, every framework.conf.d/*.conf file and each matching per-module override with bash as root on every add, build, install, status and remove, including when a kernel package or module package triggers it, so any line in them runs as root. Agents that report them also reduce framework.conf, each non-hidden framework.conf.d/*.conf drop-in and each top-level /etc/dkms/*.conf override, from the hashed bytes, to their non-comment lines (a line the best-effort credential redaction would change or over 4096 characters is withheld by number, and more than 1024 lines truncate; either makes the view incomplete). This view evaluates them with the dkms 3.0.11 rules: the framework files in source order, whether each holds only literal assignments, the dkms_tree and sign_file they set, and each override\'s POST_ADD, PRE_BUILD, POST_BUILD, PRE_INSTALL, POST_INSTALL and POST_REMOVE hook and MAKE, MAKE_MATCH and CLEAN values, including values dkms re-parses and command substitutions that run when it sources them. Agents that report it also list /usr/src once (never walking the source trees) and reduce each /usr/src/<module>-<version>/dkms.conf the same way; when the file\'s literal PACKAGE_NAME and PACKAGE_VERSION name its directory, this view evaluates that module\'s chain (dkms.conf, then its /etc/dkms overrides) and shows where each hook program would run from. Modules whose source tree is elsewhere, which modules are actually added to the dkms tree (/var/lib/dkms) and for which kernels, the hook scripts and their executable bits, which MAKE a kernel selects, the kernel postinst.d hooks that start dkms, whether dkms is installed and the programs themselves are not observed or evaluated, so the result is never complete.',
     'pam_namespace: /etc/security/namespace.conf, the /etc/security/namespace.d drop-in directory and the default init script /etc/security/namespace.init are hashed as startup files, as metadata and SHA-256 only, by agents that report them. The mode shows whether namespace.init is executable. Agents that report them also reduce namespace.conf and each non-hidden namespace.d/*.conf drop-in, from the hashed bytes, to the lines pam_namespace reads (comments and blank lines dropped; a line over 8192 characters is withheld and more than 1024 lines truncate, either making the view incomplete). This view evaluates which polyinstantiated directories they configure, which init script (namespace.init or a per-directory iscript=) runs as root on every session open with which argv, whether the script state from the recorded mode makes the session fail, and whether a configuration error fails every session. The Linux-PAM version that decides the argv form is not verified. Which PAM services load pam_namespace.so and with which arguments, iscript= programs outside /etc/security/namespace.d, the rest of /etc/security, the polyinstantiated instance directories, whether any session uses pam_namespace and the scripts\' behaviour are not observed or evaluated. A custom /etc/security path saved earlier keeps its own scope and leaves these three paths to built-in scope.',
-    'HAProxy: the /etc/haproxy directory (haproxy.cfg, the RPM-family conf.d directory, error pages, Lua files and any other files it holds, including certificates and keys, as metadata and SHA-256 only) and the Debian-family /etc/default/haproxy or RPM-family /etc/sysconfig/haproxy unit environment files (which supply CONFIG, EXTRAOPTS and OPTIONS) are hashed as startup files. Agents that report it tokenize /etc/haproxy/haproxy.cfg, from the hashed bytes, with the HAProxy 2.8 parse_line rules and keep only the words the evaluation reads (section headers, dot directives, check-type options, external-check, master-worker, chroot, lua-load, default-path and program command lines in full; server, user and group lines with their first value; every other line as its keyword alone, so userlist passwords and stats credentials stay on the host). This view shows which program sections the master process starts with which argv and as which user, which external-check commands workers fork for health checks, and which lua-load and lua-load-per-thread files run as root while the configuration is parsed. command and lua-load values use the same best-effort redaction as cron commands, and kept text is bounded to 512 characters; either makes the view incomplete, as does a line using $.SECTION. The .cfg files in /etc/haproxy/conf.d, which the RPM-family unit also loads, are not evaluated yet and are a blocking gap. Configuration files and Lua files outside /etc/haproxy, the -f arguments set in the service unit or a drop-in, the startup working directory, whether haproxy runs and the programs, check commands and Lua code themselves are not observed or evaluated. A custom /etc/default or /etc/sysconfig path saved earlier keeps its own scope and leaves these files to built-in scope.',
+    'HAProxy: the /etc/haproxy directory (haproxy.cfg, the RPM-family conf.d directory, error pages, Lua files and any other files it holds, including certificates and keys, as metadata and SHA-256 only) and the Debian-family /etc/default/haproxy or RPM-family /etc/sysconfig/haproxy unit environment files (which supply CONFIG, EXTRAOPTS and OPTIONS) are hashed as startup files. Agents that report it tokenize /etc/haproxy/haproxy.cfg and each .cfg file the RPM-family unit loads from /etc/haproxy/conf.d, from the hashed bytes, with the HAProxy 2.8 parse_line rules and keep only the words the evaluation reads (section headers, dot directives, check-type options, external-check, master-worker, chroot, lua-load, default-path and program command lines in full; server, user and group lines with their first value; every other line as its keyword alone, so userlist passwords and stats credentials stay on the host). This view shows which program sections the master process starts with which argv and as which user, which external-check commands workers fork for health checks, and which lua-load and lua-load-per-thread files run as root while the configuration is parsed. command and lua-load values use the same best-effort redaction as cron commands, and kept text is bounded to 512 characters; either makes the view incomplete, as does a line using $.SECTION. The conf.d files are evaluated after haproxy.cfg as one configuration, in the order HAProxy loads them: entries whose name does not start with a dot and whose first .cfg ends the name, sorted by byte value (HAProxy does not set a locale); directories and other non-regular entries are skipped, as HAProxy skips them. The Debian-family unit loads haproxy.cfg only, so entries from conf.d run there only when the unit is changed. A conf.d file from an older agent, not UTF-8 or behind a symlink, a symlinked conf.d directory and an incomplete /etc/haproxy inventory are blocking gaps. Configuration files and Lua files outside /etc/haproxy, the -f arguments set in the service unit or a drop-in, the startup working directory, whether haproxy runs and the programs, check commands and Lua code themselves are not observed or evaluated. A custom /etc/default or /etc/sysconfig path saved earlier keeps its own scope and leaves these files to built-in scope.',
     'Symlink targets are recorded, not followed. Custom scope does not imply individual jobs or referenced scripts were inspected.',
     'Package ownership/default authenticity and custom-versus-vendor origin are not assessed; no AI classification is made.',
     'Exception for at queues: Debian-family at job files in /var/spool/cron/atjobs are parsed into a queue, job number, scheduled time, owner and up to 32 command lines from the hashed bytes by agents that report them. Exported environment values are counted, never stored; commands use the same best-effort redaction; unrecognized layouts are shown as unparsed. Whether atd runs is not evaluated, and the RHEL-family /var/spool/at queue is outside built-in scope.',
@@ -716,11 +716,14 @@ def squid_text_search(entry):
 
 
 def haproxy_state(entry):
-    """Whether /etc/haproxy/haproxy.cfg statements were parsed, could not be decoded, are not reported (older agent)
-    or sit behind a symlink."""
-    if entry['path']!=persistence.HAPROXY_CONF:return None
+    """Whether the statements of /etc/haproxy/haproxy.cfg, or of a conf.d file the RPM-family unit loads, were
+    parsed, could not be decoded, are not reported (older agent) or sit behind a symlink. HAProxy skips a conf.d
+    directory or other non-regular entry, so it has no state."""
+    path=entry['path']
+    if path!=persistence.HAPROXY_CONF and not persistence.haproxy_loads(path):return None
     if 'haproxy' in entry:return 'parsed' if entry['haproxy']['parsed'] else 'undecodable'
-    return 'not_reported' if entry['kind']=='regular' else 'not_followed'
+    if entry['kind']=='regular':return 'not_reported'
+    return 'not_followed' if path==persistence.HAPROXY_CONF or entry['kind']=='symlink' else None
 
 
 # A line the agent could not tokenize is rebuilt as the shortest text parse_line rejects with the same error, so
@@ -750,29 +753,75 @@ def _haproxy_bounded(value,depth=0):
     return value
 
 
-def haproxy_view(entry,inventory=None):
-    """Evaluate app/haproxy_programs over the agent-reported haproxy.cfg statements. Files in /etc/haproxy/conf.d,
-    which the RPM-family unit also loads, are not evaluated yet and are a blocking gap. Never a safety verdict and
-    never authorizes a response."""
-    report=entry['haproxy'];path=persistence.HAPROXY_CONF
-    result=haproxy_programs.evaluate([{'path':path,'text':haproxy_text(report)}])
-    gaps=[{**g,'blocking':g['code'] in haproxy_programs.BLOCKING} for g in result['gaps']]
-    gaps+=[{'code':'agent_line_withheld','path':path,'line':item['line'],'blocking':True,
-            'detail':'The agent withheld this line ($.SECTION or a word it cannot quote back), so it is not evaluated.'}
-           for item in report['statements'] if item['error']=='agent_line_withheld'][:64]
+def _haproxy_report_gaps(report,path):
+    gaps=[{'code':'agent_line_withheld','path':path,'line':item['line'],'blocking':True,
+           'detail':'The agent withheld this line ($.SECTION or a word it cannot quote back), so it is not evaluated.'}
+          for item in report['statements'] if item['error']=='agent_line_withheld'][:64]
     if report['nul_line'] and not report['final_lf']:gaps.append({'code':'missing_final_lf','path':path,'line':report['lines'],'blocking':True,'detail':'HAProxy 2.8 rejects a configuration whose last line has no LF.'})
     if report['nul_line']:gaps.append({'code':'nul_byte','path':path,'line':report['nul_line'],'blocking':True,'detail':'HAProxy stops reading the file at a NUL byte and refuses to start.'})
     if report['truncated']:gaps.append({'code':'statement_limit_reached','path':path,'blocking':True,'detail':'The agent stopped at its statement limit; later lines are not evaluated.'})
     gaps+=[{'code':'agent_value_inexact','path':path,'line':line,'blocking':True,
             'detail':'The agent redacted or shortened this line, so its command or file may differ.'} for line in report['inexact'][:64]]
-    extra=sorted(e['path'] for e in (inventory or {}).get('entries',()) if e['path'].startswith(persistence.HAPROXY_CONF_DIR+'/') and e['path'].endswith('.cfg'))
-    if extra:gaps.append({'code':'config_directory_not_evaluated','path':persistence.HAPROXY_CONF_DIR,'blocking':True,
-                          'detail':f'{len(extra)} .cfg file{"" if len(extra)==1 else "s"} here, which the RPM-family unit loads after haproxy.cfg, are not evaluated yet.'})
+    return gaps
+
+
+HAPROXY_DIRECTORY_GAPS={
+    'undecodable':('config_directory_file_undecodable','HAProxy loads this file, but it was not UTF-8 or had too many lines, so nothing from it is evaluated.'),
+    'not_reported':('config_directory_file_not_reported','HAProxy loads this file, but this agent version does not report its statements.'),
+    'not_followed':('config_directory_symlink_not_followed','HAProxy follows this symlink and loads its target (or refuses to start when the target is missing), but the inventory does not follow it.')}
+
+
+def _haproxy_directory(inventory):
+    """The conf.d entries the RPM-family unit's "-f /etc/haproxy/conf.d" loads, in HAProxy's scandir(alphasort)
+    order. HAProxy never calls setlocale(), so alphasort compares bytes as in the C locale. Returns the entries and
+    the gaps that stop the listing from being complete."""
+    entries=inventory.get('entries',())
+    loaded=sorted((e for e in entries if persistence.haproxy_loads(e['path'])),key=lambda e:e['path'].encode('utf-8','surrogatepass'))
+    gaps=[]
+    directory=persistence.HAPROXY_CONF_DIR
+    if any(e['path']==directory and e['kind']=='symlink' for e in entries):
+        gaps.append({'code':'config_directory_not_followed','path':directory,'blocking':True,
+                     'detail':'conf.d is a symlink. HAProxy loads the .cfg files in its target, which the inventory does not follow.'})
+    # Agent gaps are "<path>: <reason>" strings. A gap inside /etc/haproxy, or the inventory budget running out,
+    # can hide a loaded file. A non-regular, non-symlink entry is skipped by HAProxy too, so it hides nothing.
+    root=persistence.HAPROXY_CONF.rpartition('/')[0]
+    def hides(gap):
+        if not isinstance(gap,str) or gap.endswith(': Non-regular entry excluded'):return False
+        return gap.startswith((root+':',root+'/','Inventory:'))
+    if any(hides(g) for g in inventory.get('gaps',())):
+        gaps.append({'code':'config_directory_listing_incomplete','path':directory,'blocking':True,
+                     'detail':'The inventory of /etc/haproxy is incomplete, so conf.d may hold .cfg files that were not observed.'})
+    return loaded,gaps
+
+
+def haproxy_view(entry,inventory=None):
+    """Evaluate app/haproxy_programs over the agent-reported haproxy.cfg statements, followed by the .cfg files the
+    RPM-family unit loads from /etc/haproxy/conf.d, in HAProxy's load order, as one configuration. Never a safety
+    verdict and never authorizes a response."""
+    report=entry['haproxy'];path=persistence.HAPROXY_CONF
+    files=[{'path':path,'text':haproxy_text(report)}]
+    gaps=_haproxy_report_gaps(report,path)
+    loaded,directory_gaps=_haproxy_directory(inventory) if inventory is not None else ([],[])
+    evaluated=[]
+    for other in loaded:
+        state=haproxy_state(other)
+        if state=='parsed':
+            files.append({'path':other['path'],'text':haproxy_text(other['haproxy'])});evaluated.append(other['path'])
+            gaps+=_haproxy_report_gaps(other['haproxy'],other['path'])
+        elif state in HAPROXY_DIRECTORY_GAPS:
+            code,detail=HAPROXY_DIRECTORY_GAPS[state]
+            gaps.append({'code':code,'path':other['path'],'blocking':True,'detail':detail})
+    result=haproxy_programs.evaluate(files)
+    gaps=[{**g,'blocking':g['code'] in haproxy_programs.BLOCKING} for g in result['gaps']]+gaps+directory_gaps
+    if evaluated:
+        gaps.append({'code':'config_directory_rpm_unit','path':persistence.HAPROXY_CONF_DIR,'blocking':False,
+                     'detail':f'The RPM-family unit loads {len(evaluated)} .cfg file{"" if len(evaluated)==1 else "s"} here after haproxy.cfg (-f /etc/haproxy/conf.d), and they are evaluated with it. The Debian-family unit loads haproxy.cfg only, so entries from these files run there only when the unit or its -f options are changed.'})
     return {'programs':_haproxy_bounded(result['programs'][:64]),'program_count':len(result['programs']),
             'external_checks':_haproxy_bounded(result['external_checks'][:64]),'external_check_count':len(result['external_checks']),
             'lua_loads':_haproxy_bounded(result['lua_loads'][:64]),'lua_load_count':len(result['lua_loads']),
             'lua_prepend_paths':_haproxy_bounded(result['lua_prepend_paths'][:64]),
             'master_worker_in_config':result['master_worker_in_config'],
+            'evaluated_files':[path]+evaluated[:63],'evaluated_file_count':1+len(evaluated),
             'complete':result['complete'] and not any(g['blocking'] for g in gaps),'gaps':_haproxy_bounded(gaps[:100]),
             'unobserved':result['unobserved'],'origin':'not_assessed','authorizes_response':False,
             'contract_version':result['contract_version'],'reference':result['reference']}
@@ -2174,7 +2223,11 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         if state=='parsed':row['git_system']=git_system_view(entry)
         state=haproxy_state(entry)
         if state:row['haproxy_state']=state
-        if state=='parsed':row['haproxy']=haproxy_view(entry,inventory)
+        if state=='parsed' and entry['path']==persistence.HAPROXY_CONF:row['haproxy']=haproxy_view(entry,inventory)
+        elif state=='parsed':
+            # A conf.d file is evaluated after haproxy.cfg, in the haproxy.cfg row, as HAProxy reads them together.
+            main=next((e for e in inventory['entries'] if e['path']==persistence.HAPROXY_CONF),None)
+            row['haproxy_evaluated_with']=persistence.HAPROXY_CONF if main is not None and haproxy_state(main)=='parsed' else None
         state=squid_state(entry)
         if state:row['squid_state']=state
         if state=='parsed':row['squid']=squid_view(entry,inventory)
