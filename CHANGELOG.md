@@ -1,3 +1,9 @@
+## 1.163.2 — 2026-11-29
+
+1. [PR #1864](https://github.com/StealthCat/MrPatchy/pull/1864): A new pure contract, `app/strongswan_ipsec_conf.py`, evaluates the legacy `ipsec.conf` path that `strongswan-starter.service` uses. For each connection starter sends to charon, it reports the command the updown plugin runs as root on CHILD_SA up and down: the local `leftupdown`/`rightupdown`, or `ipsec _updown iptables` for `*firewall=yes`. It also reports the exact `/bin/sh -c` argv and account, the source line, shell metacharacters, and whether and why starter ignores the connection. It follows strongSwan 5.9.13 inheritance (`also=`, `conn %default`), value grammar, includes and fatal-rejection rules. Inheritance chains deeper than 32 report a blocking gap. Validated against native strongswan-starter 5.9.13. Compatibility: no agent, schema, route, UI, authentication, scheduling or response-authorization change, and no consumer yet. Increment 6 of #1624, which stays open.
+
+Integrated through [PR #1870](https://github.com/StealthCat/MrPatchy/pull/1870). This source update does not publish a Docker image.
+
 ## 1.163.1 — 2026-11-29
 
 1. [PR #1866](https://github.com/StealthCat/MrPatchy/pull/1866): Update scoring refused by the shared provider backoff now becomes eligible exactly when the observed provider deadline expires. Previously the queue added the relative delay to the later error-handling time, which shifted eligibility past the deadline. The daily-budget reset keeps precedence, and relative rate and transient delays are unchanged. A refused run still sends no call and adds no ledger entry. If another worker extends the provider floor, the next eligible tick defers again to the newer deadline. Compatibility: uses the existing queue and budget fields, and existing deferred scores keep their saved deadlines. Fixes #1865.
