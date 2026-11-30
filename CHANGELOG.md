@@ -1,3 +1,16 @@
+## 1.164.0 — 2026-11-29
+
+1. [PR #1871](https://github.com/StealthCat/MrPatchy/pull/1871): Startup Files now shows which account each Samba printing command runs as, based on native smbd 4.19.5 runs, instead of "Not assessed":
+   - `print command`: the share account (the connecting user, the `force user` account, or uid 0 for `admin users`).
+   - `lpq command`: root from samba-bgqd, plus the share account after a job is submitted.
+   - `lprm`, `lppause` and `lpresume`: the authenticated client.
+   - `queuepause` and `queueresume`: root.
+
+   An unresolved `force user` is a blocking gap only for the commands it affects. Compatibility: controller-only; no agent, schema, authentication, scheduling or response-authorization change. Increment 8 of #1580, which stays open.
+2. [PR #1873](https://github.com/StealthCat/MrPatchy/pull/1873): When the shared AI rate gate refuses update scoring or a queued AI plan, the work now resumes at the exact start time admission recorded under its lock. Previously the relative delay was added to the later error-handling time. Scoring and planning now share one deadline helper covering the budget reset, provider backoff and rate gate. A retry still rechecks admission, and a capped job held by the rate gate sends no call and releases its reservation. Process-triage retry spacing, administrative pause and relative waits are unchanged. Compatibility: no schema or response-authorization change, and saved deadlines expire normally. Fixes #1872.
+
+Integrated together through batch [PR #1880](https://github.com/StealthCat/MrPatchy/pull/1880). This source update does not publish a Docker image.
+
 ## 1.163.3 — 2026-11-29
 
 1. [PR #1868](https://github.com/StealthCat/MrPatchy/pull/1868): A new pure contract, `app/request_key_provenance.py`, classifies where each file `/sbin/request-key` reads came from: `/etc/request-key.conf` and the `/etc/request-key.d/*.conf` drop-ins. It works from captured `dpkg-query -S` and `dpkg-query -W` outputs. A file with no owning package is `custom`, and a conffile whose recorded md5 differs from the observed bytes is `modified`. A matching md5 is only `unverifiable`, because the target's own package database is unauthenticated. Diversions, multiple owners, obsolete conffiles, mismatched exit status, forged or over-limit output, and paths outside request-key's read set give `unknown` with a gap, or are refused. Validated against native dpkg 1.22.6 on Ubuntu 24.04. Compatibility: no agent, schema, authentication, scheduling or response-authorization change, and no consumer yet. Increment 5 of #1632, which stays open.
