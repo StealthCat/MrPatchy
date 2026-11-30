@@ -25,8 +25,8 @@ def validation_reads(lease, rejected=False):
     statements = []
 
     def capture(conn, cursor, statement, parameters, context, executemany):
-        if statement.startswith(('SELECT hosts.', 'SELECT behaviors.')):
-            statements.append(statement.partition('\n')[0].strip())
+        if statement.lstrip().startswith('SELECT'):
+            statements.append(' '.join(statement.split()))
 
     event.listen(engine, 'before_cursor_execute', capture)
     try:
@@ -42,9 +42,15 @@ def validation_reads(lease, rejected=False):
 
 def test_live_lease_reads_only_host_lifecycle_fields(lease):
     statements = validation_reads(lease)
-    assert [sql for sql in statements if sql.startswith('SELECT hosts.')] == [
-        'SELECT hosts.enabled, hosts.deleted_at']
-    assert any(sql.startswith('SELECT behaviors.') for sql in statements)
+    assert len(statements) == 4
+    assert statements[0].startswith('SELECT ai_triage_claims.')
+    evidence_reads = [sql for sql in statements if 'FROM behaviors' in sql or 'FROM hosts' in sql]
+    assert len(evidence_reads) == 1
+    sql = evidence_reads[0]
+    projection = sql.partition('FROM behaviors')[0]
+    assert projection.endswith('hosts.id AS managed_host_id, hosts.enabled, hosts.deleted_at ')
+    assert 'LEFT OUTER JOIN hosts' in sql
+    assert 'hosts.inventory' not in projection and 'hosts.telemetry' not in projection
 
 
 @pytest.mark.parametrize('state', ['expired', 'replaced', 'lost'])
@@ -59,11 +65,15 @@ def test_fenced_lease_does_not_read_host_or_behavior(lease, state):
             else:
                 claim.token = 'replacement'
             s.commit()
-    assert validation_reads(lease, rejected=True) == []
+    statements = validation_reads(lease, rejected=True)
+    if state == 'lost':
+        assert statements == []
+    else:
+        assert len(statements) == 1 and statements[0].startswith('SELECT ai_triage_claims.')
     assert lease.lost.is_set()
 
 
-@pytest.mark.parametrize('change', ['disabled', 'deleted', 'evidence', 'missing'])
+@pytest.mark.parametrize('change', ['disabled', 'deleted', 'evidence', 'missing', 'missing_behavior'])
 def test_live_lease_keeps_existing_lifecycle_and_evidence_rules(lease, change):
     with Session() as s:
         host = s.get(Host, lease.host_id)
@@ -73,6 +83,8 @@ def test_live_lease_keeps_existing_lifecycle_and_evidence_rules(lease, change):
             host.deleted_at = 1
         elif change == 'evidence':
             s.get(Behavior, lease.subject).evidence = {'executable': '/srv/replacement'}
+        elif change == 'missing_behavior':
+            s.delete(s.get(Behavior, lease.subject))
         else:
             s.delete(host)
         s.commit()

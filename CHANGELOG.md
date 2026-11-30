@@ -1,3 +1,9 @@
+## 1.165.7 — 2026-11-29
+
+1. [PR #1912](https://github.com/StealthCat/MrPatchy/pull/1912): A valid process-investigation lease now reads the behavior evidence and its server's lifecycle state in one database query, using the same projection as admission. Ordinary validation uses four SELECTs instead of five on SQLite and MySQL. The claim token and expiry are still checked first. The evidence, configuration, owner heartbeat, post-read expiry, provider and SSH gates are unchanged, and missing historical hosts keep their existing behavior. Compatibility: no schema, API or deployment change. Fixes #1910.
+
+Integrated through [PR #1921](https://github.com/StealthCat/MrPatchy/pull/1921). This source update does not publish a Docker image.
+
 ## 1.165.6 — 2026-11-29
 
 1. [PR #1888](https://github.com/StealthCat/MrPatchy/pull/1888): A new pure contract, `app/exim_commands.py`, reports which commands Exim 4.97 runs from captured configuration text. It covers:
