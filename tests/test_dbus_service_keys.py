@@ -260,3 +260,34 @@ def test_controller_accepts_consistent_orders_and_symlinks():
     inventory = _inventory({LOCAL: [], USR: ['b.service', 'a.service']},
                            [_entry(USR + '/a.service', dbus_service=good()), link], (LOCAL,))
     persistence.validate(inventory)
+
+
+def test_order_for_a_directory_outside_the_inventory_scope_is_rejected():
+    # Review of 2b08c31: an empty order for an unscoped default directory would read as observed and empty.
+    inventory = _inventory({LOCAL: [], USR: []}, [])
+    inventory['scope'] = [USR]
+    with pytest.raises(ValueError):
+        persistence.validate(inventory)
+    inventory['dbus_service_order'] = {USR: []}
+    persistence.validate(inventory)
+    directories = contract.inputs_from_inventory(inventory)['directories']
+    assert directories == {LOCAL: None, USR: [], LIB: None}
+
+
+def test_drift_evidence_stays_metadata_only_and_the_admin_view_keeps_the_keys():
+    # Review of 2b08c31: parsed activation keys must not appear in ordinary change evidence.
+    record = good()
+    before = _inventory({USR: ['a.service']}, [_entry(USR + '/a.service', dbus_service=record)])
+    after = copy.deepcopy(before)
+    after['entries'][0]['sha256'] = 'b' * 64
+    after['entries'][0]['dbus_service']['keys']['Exec'] = '/bin/true'
+    compared = persistence.compare(before, after)
+    assert compared['state'] == 'compared'
+    [change] = compared['changes']
+    assert change['fields'] == ['sha256']
+    assert 'dbus_service' not in change['before'] and 'dbus_service' not in change['after']
+    assert '/bin/true' not in repr(compared)
+    assert persistence.metadata(after['entries'][0]) == {k: v for k, v in after['entries'][0].items() if k != 'dbus_service'}
+    # The administrator view still reads the reduced record from the inventory.
+    files = contract.inputs_from_inventory(after)['files']
+    assert files[USR + '/a.service']['keys']['Exec'] == '/bin/true'

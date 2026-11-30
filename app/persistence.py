@@ -1071,12 +1071,14 @@ def validate_dbus_service(report,path):
     if report['redacted'] and keys['Exec'] is None:raise ValueError('Invalid D-Bus service keys')
 
 
-def validate_dbus_service_order(order,entries,missing):
+def validate_dbus_service_order(order,entries,missing,scope):
     """Newer agents report each fully listed D-Bus service directory's captured *.service names in readdir() order.
 
     A listed directory must name every captured top-level *.service entry under it exactly once, and nothing else;
-    a missing directory has an empty listing, and every captured regular file in a listed directory is reduced."""
-    if not isinstance(order,dict) or any(d not in DBUS_SERVICE_DIRS for d in order):raise ValueError('Invalid D-Bus service order')
+    a missing directory has an empty listing, and every captured regular file in a listed directory is reduced.
+    Agents list only directories that are roots of the inventory scope, so an order for any other directory (which
+    would read as observed, possibly empty) is rejected and that directory stays unobserved."""
+    if not isinstance(order,dict) or any(d not in DBUS_SERVICE_DIRS or d not in scope for d in order):raise ValueError('Invalid D-Bus service order')
     for directory,names in order.items():
         if not isinstance(names,list) or len(names)>DBUS_LISTING_LIMIT or not all(isinstance(n,str) for n in names) or len(set(names))!=len(names):
             raise ValueError('Invalid D-Bus service order')
@@ -1476,8 +1478,8 @@ def validate_haproxy(report,path):
 
 
 def metadata(row):
-    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config')} if row is not None else None
+    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git/D-Bus service detail, for comparisons and incident evidence."""
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service')} if row is not None else None
 
 
 def validate_systemctl_release(report):
@@ -1626,7 +1628,7 @@ def validate(inventory):
         validate_runit_directories(inventory['runit_directories'], scope, missing, seen)
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
     if 'request_key_order' in inventory:validate_request_key_order(inventory['request_key_order'],entries)
-    if 'dbus_service_order' in inventory:validate_dbus_service_order(inventory['dbus_service_order'],entries,missing)
+    if 'dbus_service_order' in inventory:validate_dbus_service_order(inventory['dbus_service_order'],entries,missing,scope)
     if inventory['state']=='collected' and (gaps or inventory['skipped']):raise ValueError('Persistence coverage contradicts collected state')
 
 
