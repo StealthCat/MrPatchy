@@ -1,3 +1,9 @@
+## 1.165.2 — 2026-11-29
+
+1. [PR #1898](https://github.com/StealthCat/MrPatchy/pull/1898): The repeated-run AI benchmark comparator adds `stage_p95_ms_differences` beside the existing p50 field. It reports the median, minimum and maximum candidate-minus-baseline p95 difference per stage. Optional claim and executor timings count only when both sides of a pair measured them, with an explicit pair count. The existing workload and measurement checks still run before any stage comparison. Compatibility: the JSON change is additive, and archived measurements and earlier fields are unchanged. Benchmark tools only. Fixes #1897.
+
+Integrated through [PR #1902](https://github.com/StealthCat/MrPatchy/pull/1902). This source update does not publish a Docker image.
+
 ## 1.165.1 — 2026-11-29
 
 1. [PR #1893](https://github.com/StealthCat/MrPatchy/pull/1893): The administrator's update-scoring queue summary reads the score columns and interrupted-run indicator it needs per bounded page, instead of building a tracked score object for every matched update. Exact identity, missing-score handling, interrupted attempts, counts, retry and deferral times, and the administrator-only response are unchanged. In a 6,000-score fixture, score objects per pass fell from 6,000 to zero with identical summaries. Compatibility: no migration or deployment change. Fixes #1891.

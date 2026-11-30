@@ -41,6 +41,26 @@ def _summary(values):
     return {'median': round(median(values), 6), 'min': min(values), 'max': max(values)}
 
 
+def _stage_summaries(comparisons, stage_samples, percentile):
+    summaries = {
+        stage: _summary([
+            result['deltas']['stages'][stage][percentile]['absolute'] for result in comparisons
+        ])
+        for stage, count in stage_samples.items() if count
+    }
+    queue_differences = {}
+    for result in comparisons:
+        for stage, timing in result.get('queue_timing', {}).items():
+            delta = timing[percentile]
+            if delta is not None:
+                queue_differences.setdefault(stage, []).append(delta['absolute'])
+    summaries.update({
+        stage: {'pair_count': len(differences), **_summary(differences)}
+        for stage, differences in queue_differences.items()
+    })
+    return summaries
+
+
 def compare_series(pairs, *, fixed_concurrency=False):
     if not MIN_PAIRS <= len(pairs) <= MAX_PAIRS:
         raise ComparisonError(f'provide {MIN_PAIRS} to {MAX_PAIRS} matched pairs')
@@ -70,23 +90,12 @@ def compare_series(pairs, *, fixed_concurrency=False):
         comparisons.append(result)
 
     baseline, candidate, capability = first_signature
-    stage_summaries = {
-        stage: _summary([
-            result['deltas']['stages'][stage]['p50_ms']['absolute'] for result in comparisons
-        ])
-        for stage, count in capability['stage_samples'].items() if count
-    }
-    queue_differences = {}
     budget_groups = {
         'budget_timings': 'budget_timing_differences',
         'budget_lock_timings': 'budget_lock_timing_differences',
     }
     budget_differences = {name: {} for name in budget_groups.values()}
     for result in comparisons:
-        for stage, timing in result.get('queue_timing', {}).items():
-            delta = timing['p50_ms']
-            if delta is not None:
-                queue_differences.setdefault(stage, []).append(delta['absolute'])
         # The pair comparator supplies deltas only when both reports have measurements.
         for evidence, name in budget_groups.items():
             deltas = result.get(evidence, {}).get('deltas')
@@ -94,10 +103,6 @@ def compare_series(pairs, *, fixed_concurrency=False):
                 paired = budget_differences[name].setdefault(stage, {})
                 for percentile, delta in timings.items():
                     paired.setdefault(percentile, []).append(delta['absolute'])
-    stage_summaries.update({
-        stage: {'pair_count': len(differences), **_summary(differences)}
-        for stage, differences in queue_differences.items()
-    })
     budget_summaries = {
         name: {
             stage: {
@@ -138,7 +143,8 @@ def compare_series(pairs, *, fixed_concurrency=False):
             }
             for metric in ('elapsed_seconds', 'runs_per_second')
         },
-        'stage_p50_ms_differences': stage_summaries,
+        'stage_p50_ms_differences': _stage_summaries(comparisons, capability['stage_samples'], 'p50_ms'),
+        'stage_p95_ms_differences': _stage_summaries(comparisons, capability['stage_samples'], 'p95_ms'),
         **budget_summaries,
         'interpretation': (
             f'Each difference is {candidate_label} minus {baseline_label} within one pair. Median and range '
