@@ -130,6 +130,84 @@ def test_seeded_differential_against_the_contract(seed):
         rebuilt_files = {p: (None if r is None else startup_inventory.ipsec_conf_text(r)) for p, r in reports.items()}
         actual = sic.evaluate(files=rebuilt_files, directories=directories, local_addresses=local)
         assert comparable(actual) == comparable(expected), raw
+        # Without a redacted command, the rebuilt text is never longer than the file it came from.
+        for path, report in reports.items():
+            if report is not None and not any(s.get('redacted') for s in report['statements']):
+                assert len(rebuilt_files[path]) <= len(raw[path]), raw[path]
+
+
+def _near_limit(filler, tail='\tleft=192.0.2.1\n'):
+    head = 'conn a\n\tright=198.51.100.7\n\tleftupdown=/bin/up\n\tauto=add\n'
+    text = head + filler * ((sic.MAX_TEXT - len(head) - len(tail)) // len(filler)) + tail
+    return text + '#' * (sic.MAX_TEXT - len(text) - 1) + '\n'
+
+
+@pytest.mark.parametrize('filler', [
+    '\tleft=' + 'h' * 1000 + '\n',                       # bare values the old rebuild quoted
+    '\tleft=' + ' '.join(['ab'] * 330) + '\n',            # space-separated words
+    '\tleft="' + 'a\n' * 500 + '"\n',                     # literal newlines inside quotes
+    '\tleft=' + '"q\\"x" \\y "z w" ' * 60 + '\n',           # escapes and mixed words and strings
+])
+def test_a_file_at_the_size_limit_rebuilds_within_it_and_evaluates_identically(filler):
+    # Review of 91f97b8: quoting every value grew a valid 1 MiB file past the contract's limit, so the
+    # rebuilt text lost its connection behind text_too_large while the original evaluated normally.
+    text = _near_limit(filler, '\tleftupdown=/bin/up\n\tleft=192.0.2.1\n')
+    assert len(text) == sic.MAX_TEXT
+    report = reduce(text)
+    assert report['parsed'] and not report['truncated']
+    persistence.validate_ipsec_conf(report, CONF)
+    rebuilt_text = startup_inventory.ipsec_conf_text(report)
+    assert rebuilt_text is not None and len(rebuilt_text) <= len(text)
+    expected = sic.evaluate(files={CONF: text}, local_addresses=LOCAL)
+    actual = sic.evaluate(files={CONF: rebuilt_text}, local_addresses=LOCAL)
+    assert comparable(actual) == comparable(expected)
+    assert [r['command'] for r in actual['commands']] == ['/bin/up'] and not actual['gaps']
+
+
+def test_values_need_quotes_only_where_starter_would():
+    def value(v):
+        return startup_inventory.ipsec_conf_text({'statements': [{'line': 1, 'op': 'conn', 'args': ['a']},
+                                                                {'line': 2, 'op': 'set', 'key': 'leftupdown', 'value': v,
+                                                                 'redacted': False}]}).split('\n', 1)[1]
+    assert value('/bin/up a;b $V') == ' leftupdown=/bin/up a;b $V'
+    assert value('a\\b x=y') == ' leftupdown=a\\b"x=y"'
+    assert value('a  b') == ' leftupdown=a""b'
+    assert value('"q" r # s') == ' leftupdown="\\"q\\""r"#"s'
+    assert value('') == value(None) == ' leftupdown='
+    # A newline the next statement's line leaves no room for is escaped instead of moving that statement.
+    assert startup_inventory.ipsec_conf_text({'statements': [
+        {'line': 1, 'op': 'conn', 'args': ['a']}, {'line': 2, 'op': 'set', 'key': 'leftupdown', 'value': 'x\ny\nz', 'redacted': False},
+        {'line': 4, 'op': 'set', 'key': 'auto', 'value': 'add', 'redacted': False}]}) == 'conn a\n leftupdown="x\ny\\nz"\n auto=add'
+
+
+@pytest.mark.parametrize('seed', range(3))
+def test_any_value_reads_back_exactly_from_its_rebuilt_text(seed):
+    rng = random.Random(seed)
+    for _ in range(2000):
+        value = ''.join(rng.choice(' ab"\\=#\t\r\n') for _ in range(rng.randint(0, 12)))
+        text = startup_inventory.ipsec_conf_text({'statements': [
+            {'line': 1, 'op': 'conn', 'args': [value or 'x']},
+            {'line': 2, 'op': 'set', 'key': 'leftupdown', 'value': value, 'redacted': False}]})
+        tokens = [t for t in sic.tokenize(text, CONF) if t[0] != 'nl']
+        assert tokens[0] == ('word', 'conn', 1) and len(tokens[1:2]) == 1 and tokens[1][1] == (value or 'x')
+        assert tokens[2][0] == 'indent' and tokens[3][1] == 'leftupdown' and tokens[4][0] == '='
+        assert ' '.join(t[1] for t in tokens[5:]) == value and tokens[1][0] in ('word', 'string')
+        assert all(t[0] in ('word', 'string') for t in tokens[5:])
+
+
+def test_a_rebuilt_text_over_the_limit_is_none_instead_of_an_evaluation():
+    # Redaction lengthens a command, so a 1 MiB file of commands with many short credentials may not fit.
+    text = 'conn a\n' + ('\tleft=' + 'h' * 1024 + '\n') * 600 + ('\tleftupdown=' + '--password x ' * 22 + '\n') * 1399
+    text += '#' * (sic.MAX_TEXT - len(text) - 1) + '\n'
+    report = reduce(text)
+    assert report['parsed'] and not report['truncated'] and all(s['redacted'] for s in report['statements'][601:])
+    persistence.validate_ipsec_conf(report, CONF)
+    assert startup_inventory.ipsec_conf_text(report) is None
+    # So does a report that was not reduced from a bounded file.
+    forged = {'parsed': True, 'truncated': False, 'dropped': 0, 'statements': [
+        {'line': 1, 'op': 'conn', 'args': ['a']}, {'line': persistence.SWANCTL_LINES, 'op': 'conn', 'args': ['b']}]}
+    persistence.validate_ipsec_conf(forged, CONF)
+    assert startup_inventory.ipsec_conf_text(forged) is None
 
 
 def test_values_outside_the_updown_decision_are_dropped_and_commands_redacted():

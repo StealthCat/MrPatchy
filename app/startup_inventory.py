@@ -1,5 +1,5 @@
 """Read-only review of bounded stored startup metadata and parsed cron jobs, never job/default attestation."""
-from . import autofs_program_maps, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_command_line, dhcpd_execute, dovecot_services, git_system_config, haproxy_programs, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_updown
+from . import autofs_program_maps, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_command_line, dhcpd_execute, dovecot_services, git_system_config, haproxy_programs, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_ipsec_conf, strongswan_updown
 from .db import Host
 from .incidents import digest
 import fnmatch
@@ -1695,29 +1695,91 @@ def swanctl_text(report):
     return '\n'.join(lines.get(n,'') for n in range(1,max(lines,default=0)+1))+'\n'
 
 
+_IPSEC_CONF_WORD=re.compile('[^ \t\r\n#="]+')
+
+
 def _ipsec_conf_quote(value):
-    # Inside starter quotes only \" \\ \n and \t are special, so a literal tab or carriage return stays as-is.
-    return '"'+value.replace('\\','\\\\').replace('"','\\"').replace('\n','\\n')+'"'
+    # Inside starter quotes only a backslash and a double quote need escaping; a newline, tab or carriage
+    # return stays literal here, and ipsec_conf_text escapes the newlines its line budget cannot absorb.
+    return '"'+value.replace('\\','\\\\').replace('"','\\"')+'"'
+
+
+def _ipsec_conf_join(segments):
+    # starter joins words and strings with single spaces however they were separated, and only two bare
+    # words need a space between them to stay apart.
+    out='';bare=False
+    for text in segments:
+        word=not text.startswith('"')
+        out+=(' ' if bare and word else '')+text;bare=word
+    return out
+
+
+def _ipsec_conf_value(value):
+    """The shortest starter text whose words and strings, joined by single spaces, read back as value.
+    Each space-separated part is a bare word or belongs to a quoted run of consecutive parts, so the
+    original file's own tokens are always one candidate and the result is never longer than they were."""
+    if not value:return ''
+    parts=value.split(' ');inf=float('inf')
+    # For parts[:i+1]: the cheapest cost ending with part i bare, or inside a quoted run, and how it got there.
+    bare=[];quoted=[];bare_from=[];quoted_from=[]
+    for i,part in enumerate(parts):
+        escaped=len(part)+part.count('\\')+part.count('"')
+        if i:
+            after_bare,after_quote=bare[-1]+1,quoted[-1]
+            bare.append(min(after_bare,after_quote)+len(part) if _IPSEC_CONF_WORD.fullmatch(part) else inf)
+            bare_from.append(0 if after_bare<=after_quote else 1)
+            previous=0 if bare[-2]<=quoted[-1] else 1
+            opened,extended=min(bare[-2],quoted[-1])+2+escaped,quoted[-1]+1+escaped
+            quoted.append(min(opened,extended));quoted_from.append('run' if extended<opened else previous)
+        else:
+            bare.append(len(part) if _IPSEC_CONF_WORD.fullmatch(part) else inf);bare_from.append(None)
+            quoted.append(2+escaped);quoted_from.append(None)
+    out=[];run=[];state=0 if bare[-1]<=quoted[-1] else 1
+    for i in range(len(parts)-1,-1,-1):
+        if state==0:out.append(parts[i]);state=bare_from[i];continue
+        run.append(parts[i])
+        if quoted_from[i]=='run':continue
+        out.append(_ipsec_conf_quote(' '.join(reversed(run))));run=[];state=quoted_from[i]
+    return _ipsec_conf_join(reversed(out))
+
+
+def _ipsec_conf_arg(arg):
+    return arg if _IPSEC_CONF_WORD.fullmatch(arg) else _ipsec_conf_quote(arg)
 
 
 def ipsec_conf_text(report):
     """Rebuild legacy ipsec.conf text app/strongswan_ipsec_conf reads identically (#1624 increment 8):
-    each statement starts on its original line, and a syntax error is reported at its original line."""
-    out=[];line=1
-    for item in report['statements']:
+    each statement starts on its original line, and a syntax error is reported at its original line.
+
+    The text is never longer than the file the agent reduced unless a command was redacted: bare words
+    stay bare, quotes and escapes are only added where the original needed them too, and a newline inside
+    a value stays literal while the lines before the next statement can absorb it. A rebuilt text that
+    still exceeds the contract's file-size limit, which only a redacted command or a report not reduced
+    from a bounded file can cause, is returned as None so a caller reports a gap instead of an evaluation."""
+    items=report['statements'];out=[];line=1
+    for index,item in enumerate(items):
         out.append('\n'*(item['line']-line));line=item['line']
         op=item['op']
-        if op=='set':
-            text=' '+item['key']+'='+('' if item['value'] is None else _ipsec_conf_quote(item['value']))
+        if op=='set':text=' '+item['key']+'='+_ipsec_conf_value(item['value'])
         elif op=='error' and item['code']=='unterminated_quote':text='"'
-        elif op=='error' and item['indented']:
+        elif op=='error' and item['indented'] and item['at']>item['line']:
             # A quoted value spanning the same lines puts the stray '=' on the line starter reported.
-            text=' x="'+'\n'*(item['at']-item['line'])+'" ='
-            line=item['at']
-        elif op=='error':text='='
-        else:text=op+' '+' '.join(_ipsec_conf_quote(a) for a in item['args'])
+            text=' x="'+'\n'*(item['at']-item['line'])+'"='
+        elif op=='error':
+            # An indented line without key= fails at its own line, as an unindented '=' does.
+            text=' x' if item['indented'] else '='
+        else:text=_ipsec_conf_join([op]+[_ipsec_conf_arg(a) for a in item['args']])
+        # Newlines inside quotes advance starter's line count, so keep only as many literal as the
+        # lines before the next statement allow and escape the rest.
+        room=items[index+1]['line']-line-1 if index+1<len(items) else len(text)
+        if text.count('\n')>room:
+            pieces=text.split('\n')
+            text='\n'.join(pieces[:room+1])+'\\n'.join(['']+pieces[room+1:])
+        line+=text.count('\n')
         out.append(text)
-    return ''.join(out)+'\n'
+    text=''.join(out)
+    return None if len(text)>strongswan_ipsec_conf.MAX_TEXT else text
+
 
 def strongswan_state(entry):
     """Whether swanctl statements were reported, refused or not reported (older agent) for this file."""
