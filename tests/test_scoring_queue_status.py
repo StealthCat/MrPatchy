@@ -121,6 +121,35 @@ def test_queue_summary_projects_inventory_across_pages(admin, monkeypatch):
     assert result['next_eligible_at'] == pytest.approx(now + 900)
 
 
+def test_queue_summary_reads_score_values_without_loading_score_objects(admin, monkeypatch):
+    monkeypatch.setattr(scoring_queue_status, 'CHUNK', 2)
+    monkeypatch.setattr(ai.transport, 'post', no_provider)
+    now = seed()
+    score_reads = []
+    loaded_scores = []
+
+    def observe_query(_connection, _cursor, statement, _parameters, _context, _many):
+        if 'FROM update_scores' in statement:
+            score_reads.append(statement)
+
+    def observe_load(_session, instance):
+        if isinstance(instance, update_scores.UpdateScore):
+            loaded_scores.append(instance.id)
+
+    event.listen(engine, 'before_cursor_execute', observe_query)
+    event.listen(Session, 'loaded_as_persistent', observe_load)
+    try:
+        result = summary(now)
+    finally:
+        event.remove(Session, 'loaded_as_persistent', observe_load)
+        event.remove(engine, 'before_cursor_execute', observe_query)
+
+    assert result['current_updates'] == 10
+    assert result['counts']['complete'] == 1
+    assert len(score_reads) == 5
+    assert not loaded_scores
+
+
 def test_retry_wait_reports_the_hourly_retry_boundary(admin):
     now = seed()
     with Session() as s:
