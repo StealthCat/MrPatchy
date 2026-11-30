@@ -1,0 +1,170 @@
+{
+ "source": "Ubuntu 24.04 strongswan-starter/strongswan-charon 5.9.13-2ubuntu4.24.04.5; leftupdown=/rightupdown= values charon logged (charondebug cfg 2) for each received stroke add connection, captured 2026-11-30. An empty native map means starter loaded no connection.",
+ "local_addresses": [
+  "127.0.0.1"
+ ],
+ "includes": {
+  "/etc/ipsec.d/inc/.h.conf": "conn i3\n\tright=192.0.2.33\n\tauto=add\n\tleftupdown=/opt/hidden.sh\n",
+  "/etc/ipsec.d/inc/a.conf": "conn i2\n\tright=192.0.2.32\n\tauto=add\n\tleftupdown=/opt/i2.sh\n",
+  "/etc/ipsec.d/inc/b.conf": "conn i1\n\tright=192.0.2.31\n\tauto=add\n\tleftupdown=/opt/i1.sh\n",
+  "/etc/rel/r.conf": "conn r1\n\tright=192.0.2.51\n\tauto=add\n\tleftupdown=/opt/r1.sh\n"
+ },
+ "cases": [
+  {
+   "name": "t1",
+   "conf": "conn a\n\tright=192.0.2.10\n\tauto=add\n\nconn %default\n\tleftupdown=/opt/def.sh\n\nconn b\n\tright=192.0.2.11\n\tauto=add\n\tleftupdown=/opt/b1.sh  # trailing comment\n\tleftfirewall=yes\n\nconn c\n\tright=192.0.2.12\n\nconn d\n\tright=192.0.2.13\n\tauto=route\n\tleftupdown=/opt/d.sh x y   z\n\nconn e\n\tright=192.0.2.14\n\tauto=start\n\trightupdown=/opt/e-right.sh\n\tleftupdown=\"a \\\"q\\\" \\\\ b\"\n",
+   "native": {
+    "a": {
+     "left": "/opt/def.sh",
+     "right": null
+    },
+    "d": {
+     "left": "/opt/d.sh x y z",
+     "right": null
+    },
+    "e": {
+     "left": "a \"q\" \\ b",
+     "right": "/opt/e-right.sh"
+    }
+   }
+  },
+  {
+   "name": "t2",
+   "conf": "conn %default\n\tleftfirewall=yes\n\tauto=add\n\nconn a\n\tright=192.0.2.10\n\nconn b\n\tright=192.0.2.11\n\tleftupdown=/opt/b.sh\n\nconn c\n\tright=192.0.2.12\n\tleftfirewall=no\n\tleftupdown=\n\nconn d\n\talso=base\n\tleftupdown=/opt/d-own.sh\n\tright=192.0.2.13\n\nconn base\n\tleftfirewall=no\n\tleftupdown=/opt/base.sh\n\tauto=ignore\n\nconn e\n\tright=192.0.2.14\n\tleftupdown=/opt/e1.sh\n\tleftupdown=/opt/e2.sh\n\tleftfirewall=no\n\nconn f\n\tright=192.0.2.15\n\talso=missing\n\tleftfirewall=no\n\nconn g\n\tleft=192.0.2.200\n\tright=127.0.0.1\n\tleftfirewall=no\n\tleftupdown=/opt/g-left.sh\n\trightupdown=/opt/g-right.sh\n\nconn h\n\tleft=192.0.2.201\n\tright=192.0.2.202\n\tleftfirewall=no\n\tleftupdown=/opt/h-left.sh\n\trightupdown=/opt/h-right.sh\n\trightfirewall=yes\n",
+   "native": {}
+  },
+  {
+   "name": "t3",
+   "conf": "conn %default\n\tleftfirewall=yes\n\tauto=add\n\nconn a\n\tright=192.0.2.10\n\nconn b\n\tright=192.0.2.11\n\tleftupdown=/opt/b.sh\n\nconn c\n\tright=192.0.2.12\n\tleftfirewall=no\n\tleftupdown=\n\nconn d\n\talso=base\n\tleftupdown=/opt/d-own.sh\n\tright=192.0.2.13\n\nconn base\n\tleftfirewall=no\n\tleftupdown=/opt/base.sh\n\tauto=ignore\n\nconn e\n\tright=192.0.2.14\n\tleftupdown=/opt/e1.sh\n\tleftupdown=/opt/e2.sh\n\tleftfirewall=no\n\nconn g\n\tleft=192.0.2.200\n\tright=127.0.0.1\n\tleftfirewall=no\n\tleftupdown=/opt/g-left.sh\n\trightupdown=/opt/g-right.sh\n\nconn h\n\tleft=192.0.2.201\n\tright=192.0.2.202\n\tleftfirewall=no\n\tleftupdown=/opt/h-left.sh\n\trightupdown=/opt/h-right.sh\n\trightfirewall=yes\n",
+   "native": {
+    "a": {
+     "left": "ipsec _updown iptables",
+     "right": null
+    },
+    "c": {
+     "left": null,
+     "right": null
+    },
+    "e": {
+     "left": "/opt/e2.sh",
+     "right": null
+    },
+    "g": {
+     "left": "/opt/g-left.sh",
+     "right": "/opt/g-right.sh"
+    }
+   }
+  },
+  {
+   "name": "t4",
+   "conf": "conn d\n\talso=base\n\tauto=add\n\tright=192.0.2.13\n\nconn base\n\tleftupdown=/opt/base.sh\n\talso=base2\n\tauto=ignore\n\nconn base2\n\tleftupdown=/opt/base2.sh\n\trightupdown=/opt/base2-right.sh\n\nconn k\n\tleftupdown=/opt/k.sh#notcomment # comment\n\tright=192.0.2.40\n\tauto=add\n\nconn m\n\tleftupdown=\"/opt/m.sh # inside\"\n\tright=192.0.2.41\n\tauto=add\n\nconn n\n\tauto=add\n\tright=192.0.2.42\n\talso=base\n\tleftupdown=/opt/n-own-after-also.sh\n\ninclude /etc/ipsec.d/inc/*.conf\ninclude /etc/ipsec.d/nomatch/*.conf\n",
+   "native": {
+    "d": {
+     "left": "/opt/base.sh",
+     "right": "/opt/base2-right.sh"
+    },
+    "k": {
+     "left": "/opt/k.sh",
+     "right": null
+    },
+    "m": {
+     "left": "/opt/m.sh # inside",
+     "right": null
+    },
+    "n": {
+     "left": "/opt/n-own-after-also.sh",
+     "right": "/opt/base2-right.sh"
+    },
+    "i2": {
+     "left": "/opt/i2.sh",
+     "right": null
+    },
+    "i1": {
+     "left": "/opt/i1.sh",
+     "right": null
+    }
+   }
+  },
+  {
+   "name": "t5",
+   "conf": "conn %default\n\tleftupdown=/opt/def.sh\n\nconn p\n\tright=192.0.2.60\n\tauto=add\n\tleftfirewall=yes\n\nconn q\n\tright=192.0.2.61\n\tauto=add\n\tbogus=1\n\nconn s\n\tright=192.0.2.62\n\tauto=add\n\tleftupdown=/opt/s.sh \"a=b\"\n\nconn s\n\tleftupdown=/opt/s2.sh\n\nconn u\n\tright=192.0.2.63\n\tauto=add\n\tleftupdown=\"x \\q y\"\n\ninclude rel/*.conf\n",
+   "native": {
+    "q": {
+     "left": "/opt/def.sh",
+     "right": null
+    },
+    "s": {
+     "left": "/opt/s2.sh",
+     "right": null
+    },
+    "u": {
+     "left": "x q y",
+     "right": null
+    },
+    "r1": {
+     "left": "/opt/r1.sh",
+     "right": null
+    }
+   }
+  },
+  {
+   "name": "t6",
+   "conf": "conn v\n\tright=192.0.2.64\n\tauto=add\n\tleftupdown=\"/opt/v.sh\n",
+   "native": {}
+  },
+  {
+   "name": "t7",
+   "conf": "conn w\n\tright=192.0.2.65\n\tauto=add\n\tleftupdown=\"/opt/w.sh\nline2\"\nconn w2\n\tright=192.0.2.66\n\tauto=add\nleftupdown=/x\n",
+   "native": {}
+  },
+  {
+   "name": "t8",
+   "conf": "conn w\n\tright=192.0.2.65\n\tauto=add\n\tleftupdown=\"/opt/w.sh\nline2\"\n\tleftfirewall=no\n",
+   "native": {
+    "w": {
+     "left": "/opt/w.sh\nline2",
+     "right": null
+    }
+   }
+  },
+  {
+   "name": "t9",
+   "conf": "conn x\n\tright=192.0.2.70\n\tauto=add\n\tleftupdown=\"a\\nb\\tc\\$d\" word\n\nconn y\n\talso=z\n\tauto=add\n\tright=192.0.2.71\nconn z\n\talso=y\n\tleftupdown=/opt/z.sh\n  \nconn %default\n\tauto=ignore\n",
+   "native": {}
+  },
+  {
+   "name": "t10",
+   "conf": "conn x\n\tright=192.0.2.70\n\tauto=add\n\tleftupdown=\"a\\nb\\tc\\$d\" word\n\nconn %default\n\tauto=ignore\n",
+   "native": {
+    "x": {
+     "left": "a\nb\tc$d word",
+     "right": null
+    }
+   }
+  },
+  {
+   "name": "t11",
+   "conf": "conn a\n\tright=192.0.2.80\n\tauto=add\ninclude /etc/rel/*.conf\n\tleftupdown=/opt/after-include.sh\n",
+   "native": {
+    "a": {
+     "left": null,
+     "right": null
+    },
+    "r1": {
+     "left": "/opt/after-include.sh",
+     "right": null
+    }
+   }
+  },
+  {
+   "name": "t12",
+   "conf": "conn b\n\tright=192.0.2.81\n\tauto=add\n\tleftfirewall=YES\nca x\n\tauto=ignore\nconfig setup\n\tcharondebug=\"\"\n",
+   "native": {}
+  },
+  {
+   "name": "t13",
+   "conf": "conn b\n\tright=192.0.2.81\n\tauto=bogus\n\tleftupdown=/opt/b.sh\nconn c\n\tright=192.0.2.82\n\tauto=add\n\tleftfirewall=1\n",
+   "native": {}
+  }
+ ]
+}
