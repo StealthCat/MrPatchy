@@ -1,3 +1,9 @@
+## 1.165.9 — 2026-11-29
+
+1. [PR #1920](https://github.com/StealthCat/MrPatchy/pull/1920): The AI benchmark pair and series comparison tools now report retained result and SSH evidence persistence timings. Pair output includes each side's sample count, p50 and p95, plus candidate-minus-baseline differences when both sides have samples. It validates the counts against completed and follow-up investigations. Series output adds the median, range and contributing pair count per persistence stage and percentile. Compatibility: the fields are additive, and older reports with missing measurements still compare without fabricated deltas. Benchmark tools only. Fixes #1919.
+
+Integrated through [PR #1926](https://github.com/StealthCat/MrPatchy/pull/1926). This source update does not publish a Docker image.
+
 ## 1.165.8 — 2026-11-29
 
 1. [PR #1913](https://github.com/StealthCat/MrPatchy/pull/1913): Agents now reduce each captured D-Bus system `*.service` file to its dbus 1.14.10 load outcome and activation keys (`Name`, `Exec`, `User`, `SystemdService`, `AssumedAppArmorLabel`), working from the hashed bytes. They also report each fully listed directory's `readdir` order. `Exec` gets best-effort credential redaction and a 4096-character cap, both flagged, and every other key is dropped. The controller validates both fields strictly, and evaluating the reduced inventory matches the raw-bytes result. Compatibility: drift comparisons stay metadata-only, and Startup Files does not display the result yet. No schema, authentication, scheduling or response-authorization change. Increment 3 of #1874, which stays open.
