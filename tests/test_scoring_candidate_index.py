@@ -126,6 +126,23 @@ def test_candidate_page_uses_index_and_keeps_order_filters_and_keyset(admin):
     assert len(indexed) == 37 * 6
 
 
+def test_candidate_page_reads_values_without_loading_package_entities(admin):
+    with db.Session() as session:
+        _fixture(session, hosts=5, per_host=50, pending_every=10)
+
+    with db.Session() as session:
+        loaded = []
+
+        def remember_package(_session, instance):
+            if isinstance(instance, db.Package):
+                loaded.append(instance.id)
+
+        event.listen(session, 'loaded_as_persistent', remember_package)
+        indexed = _walk(session, limit=4)
+
+    assert len(indexed) == 15
+    assert not loaded
+
 def test_sqlite_startup_rebuilds_candidate_index_after_a_newer_host_index(admin):
     with db.engine.begin() as connection:
         if connection.dialect.name != 'sqlite':
