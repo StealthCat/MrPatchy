@@ -132,7 +132,8 @@ def triage_timing_summary(s, limit, purpose='triage'):
     timing_stages = TIMING_STAGES if purpose == 'update_scoring' else TIMING_STAGES - {'oldest_update_age'}
     stage_names = {'timing_' + stage: stage for stage in sorted(timing_stages)}
     sampled_events = (
-        select(AIEvent.id, AIEvent.run_id, AIEvent.stage, func.substr(AIEvent.message, 1, 96).label('message'))
+        select(AIEvent.id, AIEvent.run_id, AIEvent.stage, AIEvent.created,
+               func.substr(AIEvent.message, 1, 96).label('message'))
         .where(AIEvent.run_id.in_(select(sampled_runs.c.id)), AIEvent.stage.in_(tuple(stage_names)))
         .order_by(AIEvent.id.desc())
         .limit(TIMING_SUMMARY_EVENT_LIMIT + 1)
@@ -141,22 +142,24 @@ def triage_timing_summary(s, limit, purpose='triage'):
     # Keep the run and event selections on one snapshot during retention.
     # The event limit applies before keeping runs without any sampled event.
     result = s.execute(
-        select(sampled_runs.c.id, sampled_events.c.id, sampled_events.c.stage, sampled_events.c.message)
+        select(sampled_runs.c.id, sampled_events.c.id, sampled_events.c.stage,
+               sampled_events.c.message, sampled_events.c.created)
         .select_from(sampled_runs.outerjoin(sampled_events, sampled_events.c.run_id == sampled_runs.c.id))
         .order_by(sampled_events.c.id.desc())
     )
     run_ids = set()
     rows = []
-    for run_id, event_id, stage, message in result:
+    for run_id, event_id, stage, message, created in result:
         run_ids.add(run_id)
         if event_id is not None:
-            rows.append((run_id, stage, message))
+            rows.append((run_id, stage, message, created))
 
     timings = {stage: [] for stage in stage_names.values()}
     errors = dict.fromkeys(timings, 0)
     covered_runs = set()
     discarded = 0
-    for run_id, event_stage, message in rows[:TIMING_SUMMARY_EVENT_LIMIT]:
+    sample_times = []
+    for run_id, event_stage, message, created in rows[:TIMING_SUMMARY_EVENT_LIMIT]:
         stage = stage_names.get(event_stage)
         match = _TIMING_MESSAGE.fullmatch(message) if isinstance(message, str) else None
         if stage is None or not match or match[1] != stage.replace('_', ' '):
@@ -165,6 +168,8 @@ def triage_timing_summary(s, limit, purpose='triage'):
         timings[stage].append(float(match[2]))
         errors[stage] += match[3] == 'error'
         covered_runs.add(run_id)
+        if math.isfinite(created) and created > 0:
+            sample_times.append(created)
 
     stages = {}
     for stage, samples in timings.items():
@@ -180,6 +185,8 @@ def triage_timing_summary(s, limit, purpose='triage'):
         'run_limit': limit, 'event_limit': TIMING_SUMMARY_EVENT_LIMIT,
         'sampled_runs': len(run_ids), 'runs_without_samples': len(run_ids) - len(covered_runs),
         'discarded_events': discarded, 'events_truncated': len(rows) > TIMING_SUMMARY_EVENT_LIMIT,
+        'first_sample_at': min(sample_times, default=None),
+        'last_sample_at': max(sample_times, default=None),
         'stages': stages,
     }
 

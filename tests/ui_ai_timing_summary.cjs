@@ -5,13 +5,13 @@ module.exports=async(page,capture)=>{
   const originalViewport=page.viewportSize();
   let calls=0,release,requestStarted;const purposes=[];
   const held=new Promise(resolve=>release=resolve),started=new Promise(resolve=>requestStarted=resolve);
-  const populated={purpose:'triage',sampled_runs:3,runs_without_samples:1,discarded_events:2,events_truncated:true,event_limit:2048,stages:{
+  const populated={purpose:'triage',sampled_runs:3,runs_without_samples:1,discarded_events:2,events_truncated:true,event_limit:2048,first_sample_at:1780300800,last_sample_at:1780387200,stages:{
     claim_lock:{samples:2,errors:0,p50_ms:1,p95_ms:2},
     claim_lock_hold:{samples:2,errors:0,p50_ms:3,p95_ms:4},
     provider:{samples:3,errors:1,p50_ms:0,p95_ms:12.345},
     ssh_evidence:{samples:0,errors:0,p50_ms:null,p95_ms:null}
   }};
-  const scoring={...populated,purpose:'update_scoring',sampled_runs:2,runs_without_samples:0,discarded_events:0,events_truncated:false,stages:{
+  const scoring={...populated,purpose:'update_scoring',sampled_runs:2,runs_without_samples:0,discarded_events:0,events_truncated:false,first_sample_at:1780473600,last_sample_at:1780473600,stages:{
     provider:{samples:2,errors:0,p50_ms:4,p95_ms:9},
     result_persistence:{samples:2,errors:0,p50_ms:1.5,p95_ms:2},
     oldest_update_age:{samples:1,errors:0,p50_ms:42,p95_ms:42}
@@ -21,7 +21,7 @@ module.exports=async(page,capture)=>{
     if(purpose==='update_scoring')return route.fulfill({json:scoring});
     switch(++calls){
       case 1:return route.fulfill({status:503,json:{detail:'Internal fixture details'}});
-      case 2:return route.fulfill({json:{...populated,sampled_runs:0,runs_without_samples:0,discarded_events:0,events_truncated:false,stages:{}}});
+      case 2:return route.fulfill({json:{...populated,sampled_runs:0,runs_without_samples:0,discarded_events:0,events_truncated:false,first_sample_at:null,last_sample_at:null,stages:{}}});
       case 3:case 4:return route.fulfill({json:populated});
       default:requestStarted();await held;return route.fulfill({json:populated});
     }
@@ -39,6 +39,7 @@ module.exports=async(page,capture)=>{
     await panel.getByRole('button',{name:'Retry timing summary'}).click();
     await panel.getByRole('status').filter({hasText:'No retained timing samples'}).waitFor();
     assert.equal(await panel.getByRole('table').isVisible(),false);
+    assert.doesNotMatch(await panel.getByRole('status').textContent(),/Timing samples recorded/);
     await panel.getByRole('button',{name:'Refresh timing summary'}).click();
     await panel.getByRole('row',{name:/provider/}).waitFor();
     for(const [name,expected] of [['claim lock',['2','0','1','2']],['claim lock hold',['2','0','3','4']]]){
@@ -48,6 +49,8 @@ module.exports=async(page,capture)=>{
     assert.deepEqual(await panel.getByRole('row',{name:/provider/}).getByRole('cell').allTextContents(),['3','1','0','12.345']);
     assert.deepEqual(await panel.getByRole('row',{name:/ssh evidence/}).getByRole('cell').allTextContents(),['0','0','—','—']);
     assert.match(await panel.getByRole('status').textContent(),/3 runs sampled.*1 without valid samples.*2 malformed events discarded.*2,048 timing events/);
+    const dates=await page.evaluate(times=>times.map(time=>new Date(time*1000).toLocaleString()),[1780300800,1780387200,1780473600]);
+    assert.ok((await panel.getByRole('status').textContent()).includes(`Timing samples recorded from ${dates[0]} to ${dates[1]}.`));
     await activity.selectOption('update_scoring');
     assert.equal(await panel.getByRole('table').count(),0);
     assert.equal(await panel.getByRole('status').textContent(),'');
@@ -55,6 +58,7 @@ module.exports=async(page,capture)=>{
     await panel.getByRole('row',{name:/result persistence/}).waitFor();
     assert.deepEqual(await panel.getByRole('row',{name:/provider/}).getByRole('cell').allTextContents(),['2','0','4','9']);
     assert.match(await panel.getByRole('status').textContent(),/^Update importance: 2 runs sampled/);
+    assert.ok((await panel.getByRole('status').textContent()).includes(`Timing samples recorded at ${dates[2]}.`));
     assert.match(await panel.getByRole('status').textContent(),/from first observed pending availability to batch selection/);
     assert.deepEqual(await panel.getByRole('row',{name:/oldest update age/}).getByRole('cell').allTextContents(),['1','0','42','42']);
     assert.equal(await panel.getByRole('table').getByText('Update importance').count(),1);
