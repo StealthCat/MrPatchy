@@ -137,3 +137,25 @@ def test_macro_list_is_bounded():
     value = '/bin/x ' + ' '.join(f'%$(V{i})' for i in range(100))
     cmd = _command(_cfg(f'[s]\n  path = /srv\n  root preexec = {value}\n'), 'root preexec')
     assert len(cmd['macros']) == sc.MAX_MACROS
+
+
+def test_classification_uses_every_macro_not_the_displayed_ones():
+    # Review of 0df4b598: with 32 distinct server-environment macros, a client-chosen %U placed
+    # after them must still classify the command, exactly as when %U comes first.
+    env = ' '.join(f'%$(V{i})' for i in range(sc.MAX_MACROS))
+    results = {}
+    for order, value in (('first', f'/bin/x %U {env}'), ('last', f'/bin/x {env} %U')):
+        result = _cfg(f'[s]\n  path = /srv\n  root preexec = {value}\n')
+        cmd = _command(result, 'root preexec')
+        assert len(cmd['macros']) == sc.MAX_MACROS, order
+        assert cmd['macros_truncated'] is True, order
+        assert cmd['client_chosen_text'] is True, order
+        results[order] = [c['parameter'] for c in result['client_text_root_commands']]
+    assert results['first'] == results['last'] == ['root preexec']
+    assert [m['macro'] for m in _command(_cfg(f'[s]\n  path = /srv\n  root preexec = /bin/x {env} %U\n'),
+                                         'root preexec')['macros']][-1] == f'%$(V{sc.MAX_MACROS - 1})'
+
+
+def test_macros_within_the_display_bound_are_not_truncated():
+    cmd = _command(_cfg('[s]\n  path = /srv\n  root preexec = /bin/x %U %I\n'), 'root preexec')
+    assert cmd['macros_truncated'] is False and len(cmd['macros']) == 2

@@ -1271,7 +1271,7 @@ def samba_view(inventory):
     redacted=any(i['op']=='set' and i['redacted'] for e in entries.values() for i in e.get('samba',{}).get('lines',()))
     keep=('parameter','share','template','command','account','trigger','file','line','implicit_share','copied_from','forced_user','root_for_admin_users',
           'share_available','refuses_connection_on_failure','primary_group','client_supplied_program','printing','value_source','also_account',
-          'macros','client_chosen_text')
+          'macros','macros_truncated','client_chosen_text')
     return {'config_file':config,'state':'evaluated','loads':result['loads'],'reject_reason':(result['reject_reason'] or '')[:300] or None,
             'commands':[{k:c.get(k) for k in keep} for c in result['commands'][:512]],'root_commands':len(result['root_commands']),
             'client_text_root_commands':len(result['client_text_root_commands']),

@@ -201,7 +201,16 @@ def macros(parameter: str, value: str) -> list[dict[str, Any]]:
 
     Like smbd, every ``%`` is examined, so ``%%U`` holds ``%U``. For the connect/disconnect
     commands each macro has its ``source`` and ``client_chosen``; for other commands smbd's
-    substitution was not observed and both are ``not_assessed``/``None``.
+    substitution was not observed and both are ``not_assessed``/``None``. The list is bounded
+    to ``MAX_MACROS`` entries for display; ``all_macros`` returns every macro for classification.
+    """
+    return all_macros(parameter, value)[:MAX_MACROS]
+
+
+def all_macros(parameter: str, value: str) -> list[dict[str, Any]]:
+    """Every ``%`` macro in a command value (see ``macros``), with no display bound.
+
+    The number of entries is bounded by the length of the value, which the parser limits.
     """
     assessed = parameter in _MACRO_ASSESSED
     found: list[dict[str, Any]] = []
@@ -230,8 +239,6 @@ def macros(parameter: str, value: str) -> list[dict[str, Any]]:
         if source[1] and token != '%M':
             entry['filter'] = CLIENT_NAME_FILTER
         found.append(entry)
-        if len(found) >= MAX_MACROS:
-            break
     return found
 
 
@@ -730,8 +737,12 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
                     'printing': printing[0], 'value_source': source,
                 })
     for command in commands:
-        command['macros'] = macros(command['parameter'], command['command'])
-        command['client_chosen_text'] = client_chosen_text(command['macros'])
+        # Classify from every macro in the accepted command; only the displayed list is bounded,
+        # so where a client-chosen macro appears cannot change the result.
+        found = all_macros(command['parameter'], command['command'])
+        command['macros'] = found[:MAX_MACROS]
+        command['macros_truncated'] = len(found) > MAX_MACROS
+        command['client_chosen_text'] = client_chosen_text(found)
     if len(commands) > MAX_COMMANDS:
         gap('too_many_commands', f'more than {MAX_COMMANDS} commands')
         commands = commands[:MAX_COMMANDS]

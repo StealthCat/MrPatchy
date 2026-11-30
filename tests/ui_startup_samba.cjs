@@ -13,7 +13,7 @@ VIEWS.ok.commands.push({"parameter":"preexec","share":"home","template":null,"co
 // #1580 increment 9: % substitutions, with client-chosen text in a root command and an unassessed parameter.
 VIEWS.ok.client_text_root_commands=1;
 VIEWS.ok.commands.push({"parameter":"root preexec","share":"audit","template":null,"command":"/bin/audit %U %I <i>x</i>","account":"root","trigger":"share_connect","file":"/etc/samba/smb.conf","line":11,"implicit_share":false,"copied_from":null,"forced_user":null,"root_for_admin_users":null,"share_available":true,"refuses_connection_on_failure":false,"primary_group":null,"client_supplied_program":false,"printing":null,"value_source":null,"also_account":null,
- "macros":[{"macro":"%U","source":"client_user_name","client_chosen":true,"filter":"lowercase_letters_digits_dot_dash_underscore_space"},{"macro":"%I","source":"client_address","client_chosen":false},{"macro":"<b>%Z</b>","source":"<i>odd</i>","client_chosen":false}],"client_chosen_text":true},
+ "macros":[{"macro":"%U","source":"client_user_name","client_chosen":true,"filter":"lowercase_letters_digits_dot_dash_underscore_space"},{"macro":"%I","source":"client_address","client_chosen":false},{"macro":"<b>%Z</b>","source":"<i>odd</i>","client_chosen":false}],"macros_truncated":true,"client_chosen_text":true},
  {"parameter":"dfree command","share":"audit","template":null,"command":"/bin/df %U","account":"connecting_user","trigger":"disk_free_query","file":"/etc/samba/smb.conf","line":12,"implicit_share":false,"copied_from":null,"forced_user":null,"root_for_admin_users":null,"share_available":true,"refuses_connection_on_failure":false,"primary_group":"root","client_supplied_program":false,"printing":null,"value_source":null,"also_account":null,
  "macros":[{"macro":"%U","source":"not_assessed","client_chosen":null}],"client_chosen_text":null});
 module.exports=async(page,capture)=>{
@@ -40,7 +40,7 @@ module.exports=async(page,capture)=>{
   assert.match(table,/lpq command\s+p2\s+%p\s+root\s+from samba-bgqd; also as <b>forced_user<\/b> after a job is submitted\s+Print queue listed\s+Built-in default\s+printing = bsd/);
   assert.match(table,/lprm command\s+p2\s+\/bin\/rm-job %j\s+Client account authenticated on the SPOOLSS pipe\s+force user and admin users do not apply\s+Print job deleted\s+\/etc\/samba\/smb\.conf:12/);
   assert.match(table,/preexec\s+home\s+\/bin\/log %u\s+force user account\s+force user <i>bob<\/i>\s+Share connect\s+\/etc\/samba\/smb\.conf:10/);
-  assert.match(table,/root preexec\s+audit\s+\/bin\/audit %U %I <i>x<\/i>\s+Substitutions: %U user name the client sent, %I client address, <b>%Z<\/b> <i>odd<\/i>\s+Client-chosen text: %U\. smbd keeps lowercase letters, digits, \., -, _ and spaces, and \/bin\/sh splits the text at spaces into more arguments\.\s+root\s+Share connect/);
+  assert.match(table,/root preexec\s+audit\s+\/bin\/audit %U %I <i>x<\/i>\s+Substitutions: %U user name the client sent, %I client address, <b>%Z<\/b> <i>odd<\/i> \(more not shown\)\s+Client-chosen text: %U\. smbd keeps lowercase letters, digits, \., -, _ and spaces, and \/bin\/sh splits the text at spaces into more arguments\.\s+root\s+Share connect/);
   assert.match(table,/dfree command\s+audit\s+\/bin\/df %U\s+Substitutions: %U not assessed\s+Whether a client chooses this text is not assessed for this parameter\./);
   assert.equal(await page.locator('.startup-samba-client-text').count(),1);
   assert.equal(await page.locator('.startup-samba-commands b, .startup-samba-commands i').count(),0);
