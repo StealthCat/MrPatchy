@@ -1,3 +1,16 @@
+## 1.165.6 — 2026-11-29
+
+1. [PR #1888](https://github.com/StealthCat/MrPatchy/pull/1888): A new pure contract, `app/exim_commands.py`, reports which commands Exim 4.97 runs from captured configuration text. It covers:
+   - every `driver = pipe` transport's command, account options, `use_shell` and `force_command`, and which routers or `system_filter_pipe_transport` route to it;
+   - every `queryprogram` router's command and `command_user`;
+   - every `${run` and `${perl` expansion site;
+   - `perl_startup` and the `system_filter` options.
+
+   It ports Exim's comment, continuation, macro and conditional preprocessing, with explicit bounds on logical-line size, cumulative expansion and nesting depth that report blocking gaps. Compatibility: no I/O, safety verdict or response authorization, and no consumer yet. Increment 1 of #1887, which stays open.
+2. [PR #1915](https://github.com/StealthCat/MrPatchy/pull/1915): Each AI provider response now writes its sanitized diagnostic usage to the existing receipt in one SQL UPDATE by call ID, instead of loading the row first. A missing receipt stays absent, returned estimates are unchanged, and the provider budget ledger remains authoritative and still reconciles if a diagnostic write fails. Compatibility: no schema, configuration, provider or client change. Fixes #1914.
+
+Integrated together through batch [PR #1918](https://github.com/StealthCat/MrPatchy/pull/1918). This source update does not publish a Docker image.
+
 ## 1.165.5 — 2026-11-29
 
 1. [PR #1903](https://github.com/StealthCat/MrPatchy/pull/1903): Agents now reduce the legacy strongSwan `ipsec.conf` files to a validated starter statement stream for the `app/strongswan_ipsec_conf.py` contract, working from the exact bytes they hash. The files covered are `/etc/ipsec.conf`, `/etc/strongswan/ipsec.conf`, and regular `*.conf` files under the `ipsec.d` directories, never `private/` or `ipsec.secrets`. Only `auto`, `also`, `left`, `right` and the `*firewall` values keep their text. `*updown` commands keep theirs with best-effort credential redaction, and every other value (such as `psk` and `leftcert`) is dropped. The controller validates the stream strictly and rebuilds text that the contract evaluates exactly like the raw file, including near the size limit. Compatibility: Startup Files does not display the result yet. No schema, authentication, scheduling or response-authorization change. Increment 8 of #1624, which stays open.
