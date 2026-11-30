@@ -166,7 +166,7 @@ def test_catalogs_label_paths_count_files_and_state_the_gap():
     assert CONF in startup_catalog._all_locations('debian') and DIR in startup_catalog._all_locations('debian')
     assert CONF not in startup_catalog._all_locations('rpm')
     gap = next(g for g in startup_inventory.GAPS if g.startswith('strongSwan:'))
-    assert CONF in gap and DIR in gap and 'not parsed' in gap and 'Libreswan' in gap and 'leftfirewall' in gap
+    assert CONF in gap and DIR in gap and 'does not evaluate them yet' in gap and 'never private/' in gap and 'Libreswan' in gap and 'leftfirewall' in gap
     assert '/var/lib/strongswan/ipsec.conf.inc' in gap and '/etc/ipsec.secrets' in gap
 
 
