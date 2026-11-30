@@ -46,7 +46,7 @@ def test_retained_pair_is_capability_equivalent_and_matches_recorded_comparison(
     serial, parallel = _pair(workload)
     result = compare_ai_benchmarks.compare(
         serial, parallel, f'{workload}-serial.json', f'{workload}-parallel.json')
-    # The original comparison predates this metric. Validate the added output
+    # The original comparison predates these metrics. Validate the added output
     # against the unmodified source reports, then compare the historical fields.
     reuse = result.pop('connection_reuse')
     for name, report in (('baseline', serial), ('candidate', parallel)):
@@ -55,6 +55,19 @@ def test_retained_pair_is_capability_equivalent_and_matches_recorded_comparison(
             'requests_on_reused_connections': report['provider_calls'] - report['connections'],
         }
     assert reuse['connection_delta']['absolute'] == parallel['connections'] - serial['connections']
+    stages = ('result_persistence', 'evidence_persistence')
+    persistence = result.pop('persistence_timings')
+    for name, report in (('baseline', serial), ('candidate', parallel)):
+        assert persistence[name] == {stage: report['persisted_stages'][stage] for stage in stages}
+    assert set(persistence['deltas']) == set(stages)
+    for stage in stages:
+        for percentile in ('p50_ms', 'p95_ms'):
+            before = serial['persisted_stages'][stage][percentile]
+            after = parallel['persisted_stages'][stage][percentile]
+            delta = persistence['deltas'][stage][percentile]
+            assert (delta['baseline'], delta['candidate'], delta['absolute']) == (
+                before, after, round(after - before, 6),
+            )
     assert result == _load(f'{workload}-comparison.json')
     assert result['capability_equivalent'] is True
     assert result['fixture_only'] is True
