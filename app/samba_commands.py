@@ -50,6 +50,12 @@ and ``source3/param/loadparm.c`` section/parameter handling, checked against
   ``lprm``/``lppause``/``lpresume command`` as the account the client authenticated as on
   the SPOOLSS pipe, which ``force user`` and ``admin users`` do not change; and
   ``queuepause``/``queueresume command`` as root.
+* ``%`` substitutions (#1580 increment 9, ``MACRO_SOURCES``): every command reports the ``%``
+  macros its value contains. For the connect/disconnect commands (``root preexec``,
+  ``preexec``, ``postexec``, ``root postexec``) each macro also says what smbd substitutes and
+  whether the connecting client chooses that text. ``%U``, ``%m`` and ``%L`` are client-chosen
+  names, reduced to lowercase letters, digits, ``.``, ``-``, ``_`` and spaces. smbd then hands
+  the command to ``/bin/sh``, so a space splits the client's text into more arguments.
 """
 from __future__ import annotations
 
@@ -156,6 +162,93 @@ PRINT_ACCOUNTS: dict[str, str] = {
     'queuepause command': 'root',
     'queueresume command': 'root',
 }
+# ``%`` substitutions smbd makes in the connect/disconnect commands (#1580 increment 9), as
+# (source, client_chosen). Native Ubuntu 24.04 smbd 4.19.5 ran a ``root preexec``, ``preexec``,
+# ``postexec`` and ``root postexec`` holding every ``%`` + letter and recorded each argv:
+# * ``%U`` (the user name the client sent), ``%m`` (the client's machine name, from NTLMSSP on
+#   port 445 or the NetBIOS calling name on 139) and ``%L`` (the server name the client called in
+#   the NetBIOS session request on port 139; smbd's own name on 445) are chosen by the client.
+#   smbd lowercases them and replaces every character except letters, digits, ``.``, ``-``, ``_``
+#   and space with ``_``: ``a;b|c`` gave ``a_b_c`` and ``q$(id)r`` gave ``q__id_r``. A space is
+#   kept, and because the command runs through ``/bin/sh`` it splits the text into separate
+#   arguments (``Ev il;x`` gave the two words ``ev`` and ``il_x``), and a leading ``-`` is kept.
+# * ``%M`` is the client's reverse-DNS name (whoever controls that PTR record chooses it); how
+#   smbd filters it was not observed.
+# * ``%a``/``%R`` come from the client's protocol negotiation but only take fixed values
+#   (``Vista``, ``SMB3_11``); ``%I``/``%J`` are the client address.
+# * The rest come from the server or the account: ``%u``/``%g``/``%G``/``%H`` the Unix account and
+#   its group and home, ``%S``/``%P`` the share name and path (``[homes]`` makes ``%S`` an account
+#   name), ``%$(NAME)`` an smbd environment variable, and the others server facts.
+# Every other ``%`` + character, ``%$(NAME)`` with a space in NAME and an unset variable stay
+# literal. ``%%U`` gives ``%`` followed by the user name.
+MACRO_SOURCES: dict[str, tuple[str, bool]] = {
+    'U': ('client_user_name', True), 'm': ('client_machine_name', True), 'L': ('called_server_name', True),
+    'M': ('client_reverse_dns', True),
+    'a': ('client_negotiation', False), 'R': ('client_negotiation', False),
+    'I': ('client_address', False), 'J': ('client_address', False),
+    'u': ('account', False), 'g': ('account', False), 'G': ('account', False), 'H': ('account', False),
+    'S': ('share', False), 'P': ('share', False),
+    **{c: ('server', False) for c in 'dhijtvwDNTV'},
+}
+# The characters smbd keeps in a client-chosen name; every other character becomes ``_``.
+CLIENT_NAME_FILTER = 'lowercase_letters_digits_dot_dash_underscore_space'
+_MACRO_ASSESSED = frozenset(SHARE_COMMANDS)
+MAX_MACROS = 32
+
+
+def macros(parameter: str, value: str) -> list[dict[str, Any]]:
+    """The ``%`` macros in a command value, each once, in order of first appearance.
+
+    Like smbd, every ``%`` is examined, so ``%%U`` holds ``%U``. For the connect/disconnect
+    commands each macro has its ``source`` and ``client_chosen``; for other commands smbd's
+    substitution was not observed and both are ``not_assessed``/``None``. The list is bounded
+    to ``MAX_MACROS`` entries for display; ``all_macros`` returns every macro for classification.
+    """
+    return all_macros(parameter, value)[:MAX_MACROS]
+
+
+def all_macros(parameter: str, value: str) -> list[dict[str, Any]]:
+    """Every ``%`` macro in a command value (see ``macros``), with no display bound.
+
+    The number of entries is bounded by the length of the value, which the parser limits.
+    """
+    assessed = parameter in _MACRO_ASSESSED
+    found: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for i, ch in enumerate(value):
+        if ch != '%' or i + 1 >= len(value):
+            continue
+        nxt = value[i + 1]
+        token = None
+        source: tuple[str, Any] = ('not_assessed', None)
+        if nxt == '$' and value[i + 2:i + 3] == '(':
+            end = value.find(')', i + 3)
+            name = value[i + 3:end] if end > 0 else ''
+            if name and not any(c in _WS for c in name):
+                token, source = f'%$({name})', ('server_environment', False)
+        elif nxt in MACRO_SOURCES:
+            token, source = '%' + nxt, MACRO_SOURCES[nxt]
+        elif not assessed and nxt.isalpha():
+            token = '%' + nxt
+        if token is None or token in seen:
+            continue
+        seen.add(token)
+        if not assessed:
+            source = ('not_assessed', None)
+        entry: dict[str, Any] = {'macro': token, 'source': source[0], 'client_chosen': source[1]}
+        if source[1] and token != '%M':
+            entry['filter'] = CLIENT_NAME_FILTER
+        found.append(entry)
+    return found
+
+
+def client_chosen_text(found: list[dict[str, Any]]) -> bool | None:
+    """True when a macro puts client-chosen text in the command, None when that is not assessed."""
+    if any(m['client_chosen'] for m in found):
+        return True
+    return None if any(m['client_chosen'] is None for m in found) else False
+
+
 _LIBRARY_BACKENDS = ('cups', 'iprint')
 # ``init_printer_values``: the command values ``printing = <type>`` in a share section resets that
 # share to (Samba 4.19 loadparm.c). In ``[global]`` it changes only the type: native ``testparm``
@@ -643,6 +736,13 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
                     'primary_group': None, 'client_supplied_program': False,
                     'printing': printing[0], 'value_source': source,
                 })
+    for command in commands:
+        # Classify from every macro in the accepted command; only the displayed list is bounded,
+        # so where a client-chosen macro appears cannot change the result.
+        found = all_macros(command['parameter'], command['command'])
+        command['macros'] = found[:MAX_MACROS]
+        command['macros_truncated'] = len(found) > MAX_MACROS
+        command['client_chosen_text'] = client_chosen_text(found)
     if len(commands) > MAX_COMMANDS:
         gap('too_many_commands', f'more than {MAX_COMMANDS} commands')
         commands = commands[:MAX_COMMANDS]
@@ -657,6 +757,9 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
         'commands': commands,
         'root_commands': [c for c in commands if (c['account'] == 'root' or c.get('root_for_admin_users'))
                           and c['share_available'] is not False],
+        'client_text_root_commands': [c for c in commands if c['client_chosen_text']
+                                      and (c['account'] == 'root' or c.get('root_for_admin_users'))
+                                      and c['share_available'] is not False],
         'shares': sorted(s['name'] for s in shares.values()) if loads else [],
         'configured_not_evaluated': sorted(configured_not_evaluated),
         'notes': notes[:64],
