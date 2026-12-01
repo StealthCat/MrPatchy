@@ -14,13 +14,70 @@ function settingsMatches(query,sections=SETTINGS_SECTIONS){
  const terms=String(query||'').toLowerCase().split(/\s+/).filter(Boolean);
  return Object.entries(sections).filter(([,[name,detail,keywords='']])=>{const text=(name+' '+detail+' '+keywords).toLowerCase();return terms.every(t=>text.includes(t));}).map(([key])=>key);
 }
+/* Settings are grouped by task (#513). Routes stay #settings/<key>; groups only
+ organize the index and the persistent section navigation. */
+const SETTINGS_GROUPS=[
+ {title:'Patching & fleet',detail:'When updates are due and how agents and history are kept.',ids:['patching','agents','history']},
+ {title:'AI & security',detail:'AI investigations, spend limits and malware response policy.',ids:['ai','malware']},
+ {title:'Platform',detail:'Database, HTTPS and recovery readiness for this deployment.',ids:['database','https','recovery']},
+ {title:'Alerts & access',detail:'Alert delivery, SMTP, single sign-on and staged rollouts.',ids:['integrations']}
+];
+// Related configuration that lives outside Settings, cross-linked so it can be found from here.
+const SETTINGS_RELATED=[
+ ['#users','Users & roles','Accounts, roles, MFA resets and SSO identities.','user users role roles account password mfa sso oidc identity viewer operator administrator'],
+ ['account','Your account','Your password, authenticator app and sign-in sessions.','password mfa authenticator otp sessions account change password'],
+ ['#servers','Per-server settings','Open a server, then Settings, Connection, Maintenance or Agent health.','server ssh connection fingerprint maintenance window reboot rollback probe agent spool pause']
+];
+function settingsRelatedMatches(query){
+ const terms=String(query||'').toLowerCase().split(/\s+/).filter(Boolean);
+ return SETTINGS_RELATED.filter(([,name,detail,keywords])=>{const text=(name+' '+detail+' '+keywords).toLowerCase();return terms.every(t=>text.includes(t));});
+}
+const settingsRelatedLink=([target,name,detail],withDetail)=>{
+ const inner=`<span class="settings-row-name">${esc(name)}</span>${withDetail?`<span class="settings-row-detail">${esc(detail)}</span>`:''}`;
+ return target==='account'?`<button type="button" class="settings-row" data-open-account>${inner}</button>`:`<a class="settings-row" href="${target}">${inner}</a>`;
+};
+// The Settings index: one grouped list of destinations, filtered by familiar terms.
 function settingsHubCards(query){
- const keys=settingsMatches(query);
- return keys.map(key=>{const [name,detail]=SETTINGS_SECTIONS[key];return `<a class="card settings-link" href="#settings/${key}"><h2>${esc(name)} <span aria-hidden="true">↗</span></h2><p class="help">${esc(detail)}</p></a>`;}).join('')||'<p class="help">No settings match. Try “API key”, “certificate”, “MySQL” or “retention”.</p>';
+ const keys=new Set(settingsMatches(query)),related=settingsRelatedMatches(query);
+ const row=key=>{const [name,detail]=SETTINGS_SECTIONS[key];return `<a class="settings-row" href="#settings/${key}"><span class="settings-row-name">${esc(name)}</span><span class="settings-row-detail">${esc(detail)}</span></a>`;};
+ const groups=SETTINGS_GROUPS.map(group=>{const ids=group.ids.filter(id=>keys.has(id));return ids.length?`<section class="settings-group"><h2>${esc(group.title)}</h2><p class="help">${esc(group.detail)}</p>${ids.map(row).join('')}</section>`:'';}).join('');
+ const elsewhere=related.length?`<section class="settings-group settings-group-related"><h2>Elsewhere in Mr Patchy</h2><p class="help">Related settings that live with users, your account or each server.</p>${related.map(item=>settingsRelatedLink(item,true)).join('')}</section>`:'';
+ return groups+elsewhere||'<p class="help">No settings match. Try “API key”, “certificate”, “MySQL”, “retention” or “password”.</p>';
 }
+// Persistent section navigation on every section page: grouped links, a filter and the page outline.
 function settingsNav(section){
- return `<div class="settings-nav" role="navigation" aria-label="Settings sections">${[['','All settings'],...Object.entries(SETTINGS_SECTIONS).map(([key,value])=>[key,value[0]])].map(([key,label])=>`<a href="#settings${key?'/'+key:''}" ${key===section?'aria-current="page" class="active"':''}>${esc(label)}</a>`).join('')}</div>`;
+ const link=key=>`<a href="#settings/${key}" ${key===section?'aria-current="page" class="active"':''}>${esc(SETTINGS_SECTIONS[key][0])}</a>`;
+ return `<nav class="settings-nav" aria-label="Settings sections"><a href="#settings" class="settings-nav-home">← All settings</a>
+  <label class="settings-nav-filter"><span class="sr-only">Filter settings sections</span><input type="search" id="settings-nav-filter" placeholder="Filter sections…" autocomplete="off"></label>
+  ${SETTINGS_GROUPS.map(group=>`<section class="settings-nav-group" data-group><h2>${esc(group.title)}</h2>${group.ids.map(link).join('')}</section>`).join('')}
+  <div class="settings-outline" id="settings-outline" hidden></div>
+  <section class="settings-nav-group settings-nav-related" data-group><h2>Elsewhere</h2>${SETTINGS_RELATED.map(item=>settingsRelatedLink(item,false)).join('')}</section>
+  <p class="help settings-nav-empty" hidden>No sections match.</p></nav>`;
 }
+function bindSettingsNav(nav,section){
+ const filter=nav.querySelector('#settings-nav-filter'),empty=nav.querySelector('.settings-nav-empty');
+ filter.oninput=()=>{
+  const keys=new Set(settingsMatches(filter.value)),related=new Set(settingsRelatedMatches(filter.value).map(item=>item[1]));let shown=0;
+  nav.querySelectorAll('[data-group] a[href^="#settings/"]').forEach(a=>{const visible=keys.has(a.getAttribute('href').split('/')[1]);a.hidden=!visible;shown+=visible;});
+  nav.querySelectorAll('.settings-nav-related .settings-row').forEach(item=>{const visible=related.has(item.textContent.trim());item.hidden=!visible;shown+=visible;});
+  nav.querySelectorAll('[data-group]').forEach(group=>{group.hidden=![...group.querySelectorAll('a,button')].some(item=>!item.hidden);});
+  empty.hidden=shown>0;
+ };
+ filter.onkeydown=event=>{if(event.key!=='Enter')return;const first=[...nav.querySelectorAll('[data-group] a,[data-group] button')].find(item=>!item.hidden);if(first){event.preventDefault();first.click();}};
+ // On narrow screens the navigation is one scrolling row: keep the current section in view without moving the page.
+ const current=nav.querySelector('[aria-current=page]');
+ if(current&&nav.scrollWidth>nav.clientWidth)nav.scrollLeft=Math.max(0,current.offsetLeft-nav.clientWidth/2+current.offsetWidth/2);
+}
+// "On this page" jump list for long sections. Buttons, not links: the address hash is the route.
+function settingsOutline(container){
+ const outline=$('#settings-outline');if(!outline)return;
+ const headings=[...container.children].map(card=>card.querySelector('h2')).filter(Boolean);
+ if(headings.length<3){outline.hidden=true;return;}
+ outline.innerHTML='<h2>On this page</h2>'+headings.map((h,i)=>`<button type="button" data-outline="${i}">${esc(h.textContent.replace(/^\d+\.\s*/,''))}</button>`).join('');
+ outline.hidden=false;
+ outline.querySelectorAll('[data-outline]').forEach(button=>button.onclick=()=>{const h=headings[+button.dataset.outline];if(!h.isConnected)return;h.setAttribute('tabindex','-1');h.closest('.card,section,form')?.scrollIntoView({block:'start'});h.focus({preventScroll:true});});
+}
+document.addEventListener('click',event=>{if(event.target.closest('[data-open-account]'))$('#account-button')?.click();});
 /* Unsaved-change guard. Each Settings form keeps a snapshot of the values it
  loaded or last saved successfully; leaving with a different value asks first.
  View filters (Settings search, spend-history period) are not tracked. */
@@ -149,10 +206,13 @@ async function settings(revision=renderRevision){
  let section=location.hash.split('/')[1]||'';
  if(!SETTINGS_SECTIONS[section])section='';
  const title=section?SETTINGS_SECTIONS[section][0]:'Set your own rhythm.';
- $('#content').innerHTML=heading(title,section?SETTINGS_SECTIONS[section][1]:'Choose a settings section. Each has its own controls and save action.')+settingsNav(section)+'<section id="settings-section" class="settings-section"></section>';
+ const label=section?SETTINGS_SECTIONS[section][0]:'';
+ $('#breadcrumb').textContent='Workspace / Settings'+(label?' / '+label:'');document.title=(label?label+' · ':'')+'Settings · Mr Patchy';
+ $('#content').innerHTML=heading(title,section?SETTINGS_SECTIONS[section][1]:'Find a setting by name, or browse by task. Each section saves on its own.')+(section?`<div class="settings-layout">${settingsNav(section)}<section id="settings-section" class="settings-section" aria-label="${esc(label)}"></section></div>`:'<section id="settings-section" class="settings-section settings-index"></section>');
  const container=$('#settings-section');
+ if(section){bindSettingsNav($('.settings-nav'),section);let pending=0;const observer=new MutationObserver(()=>{if(!container.isConnected){observer.disconnect();return;}cancelAnimationFrame(pending);pending=requestAnimationFrame(()=>settingsOutline(container));});observer.observe(container,{childList:true,subtree:true});}
  if(!section){
-  container.innerHTML='<label class="settings-search">Find a setting<input type="search" id="settings-search" placeholder="API key, certificate, MySQL, retention…" autocomplete="off"></label><div class="settings-hub" id="settings-hub" role="region" aria-label="Settings sections" aria-live="polite"></div>';
+  container.innerHTML='<label class="settings-search">Find a setting<input type="search" id="settings-search" placeholder="API key, certificate, MySQL, retention, password…" autocomplete="off"></label><div class="settings-hub" id="settings-hub" role="region" aria-label="Settings sections" aria-live="polite"></div>';
   const hub=$('#settings-hub'),input=$('#settings-search');
   const draw=()=>{hub.innerHTML=settingsHubCards(input.value);};
   input.oninput=draw;draw();return;
