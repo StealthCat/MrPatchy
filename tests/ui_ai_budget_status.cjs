@@ -61,7 +61,7 @@ module.exports=async(page,capture)=>{
  };
  await page.route('**/api/settings',settings);
  try{
-  await page.goto(new URL('/#settings/ai',page.url()).href);await page.reload();
+  await page.goto(new URL('/#settings/ai/limits',page.url()).href);await page.reload();
   const card=page.locator('#ai-settings-form .notice').filter({hasText:'Current budget window'});
   await card.waitFor();
   assert.match(await card.innerText(),/remaining \$5\.750000 · resets /);

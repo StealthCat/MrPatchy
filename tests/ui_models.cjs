@@ -31,12 +31,12 @@ module.exports=async(page,capture)=>{
   assert.equal(await page.locator('#ai-key-form [name=api_key]').inputValue(),'');
   await page.locator('#ai-model').selectOption('__manual__');
   await page.locator('#ai-model-manual').fill('missing-model');
-  await page.getByRole('button',{name:'Save AI settings',exact:true}).click();
-  await page.locator('#ai-save-result').filter({hasText:'AI settings saved. Model: missing-model'}).waitFor();
+  await page.getByRole('button',{name:'Save model',exact:true}).click();
+  await page.locator('#ai-save-result').filter({hasText:'Model saved: missing-model.'}).waitFor();
   assert.equal(testCalls,0);
   await page.locator('#ai-test').click();
   await page.locator('#ai-test-result').filter({hasText:'req_test_fixture'}).waitFor();
-  assert.match(await page.locator('#ai-save-result').textContent(),/AI settings saved/);
+  assert.match(await page.locator('#ai-save-result').textContent(),/Model saved/);
   let state=await (await page.request.get(new URL('/api/settings',page.url()).href)).json();
   assert.equal(state.ai_model,'missing-model');
   // Select a replacement: Save and test must send the replacement, not the old model.
@@ -62,5 +62,5 @@ module.exports=async(page,capture)=>{
   assert.equal(await page.getByText('late-model').count(),0);
  }finally{releaseList();await page.unroute('**/api/settings/ai-models',listHandler);await page.unroute('**/api/settings/ai-test',testHandler);}
  await page.locator('[href="#settings/ai"]').first().click();
- await page.locator('#ai-settings-form').waitFor();
+ await page.locator('#ai-model-form').waitFor();
 };

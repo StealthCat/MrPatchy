@@ -9,7 +9,7 @@ module.exports=async(page,capture)=>{
  const keys=['ai_control_mode','ai_rate_per_hour','ai_hourly_limit','ai_update_hourly_limit','ai_updates_enabled'];
  try{
   await put({ai_control_mode:'legacy',ai_hourly_limit:20,ai_update_hourly_limit:20,ai_updates_enabled:true});
-  await page.goto(new URL('/#settings/ai',page.url()).href);await page.reload();
+  await page.goto(new URL('/#settings/ai/limits',page.url()).href);await page.reload();
   const form=page.locator('#ai-settings-form'),notice=page.locator('#ai-migration'),panel=page.locator('#ai-control-effects');
   await notice.waitFor();
   const text=await notice.innerText();
@@ -25,8 +25,8 @@ module.exports=async(page,capture)=>{
   // Filling the form saved nothing: the installation stays on legacy until the administrator saves.
   assert.equal((await saved()).ai_control_mode,'legacy');
   // Saving the proposal needs no expansion confirmation and leaves legacy mode.
-  await form.getByRole('button',{name:'Save AI settings'}).click();
-  await page.locator('#ai-save-result').getByText('AI settings saved.',{exact:false}).waitFor();
+  await form.getByRole('button',{name:'Save usage limits'}).click();
+  await page.locator('#ai-save-result').getByText('Usage limits saved.',{exact:false}).waitFor();
   assert.equal(await page.locator('#modal').evaluate(d=>d.open),false);
   const after=await saved();
   assert.equal(after.ai_control_mode,'rate');assert.equal(after.ai_rate_per_hour,10);

@@ -1,6 +1,6 @@
 /* Separate settings routes. Persistence never depends on a provider test. */
 const SETTINGS_SECTIONS={
- ai:['AI & models','Save your API key, choose a model, and test it.','openai api key model investigations budget spend rate limit scoring'],
+ ai:['AI & models','Connection, usage limits, spend reports and where AI is used.','openai api key model investigations budget spend rate limit scoring'],
  patching:['Patch policy','Repository checks and priority deadlines.','repository checks interval deadlines critical high normal low priority overdue telemetry lost offline notification low-resource disk space inodes memory threshold integrity hash sweep stalled file'],
  database:['Database','MySQL connection details and offline migrations.','mysql sqlite connection migration host port password'],
  https:['HTTPS & certificates','Internal and external TLS profiles.','tls ssl certificate acme lets encrypt local ca domain port'],
@@ -28,6 +28,10 @@ const SETTINGS_RELATED=[
  ['account','Your account','Your password, authenticator app and sign-in sessions.','password mfa authenticator otp sessions account change password'],
  ['#servers','Per-server settings','Open a server, then Settings, Connection, Maintenance or Agent health.','server ssh connection fingerprint maintenance window reboot rollback probe agent spool pause']
 ];
+function aiSettingsPageMatches(query){
+ const terms=String(query||'').toLowerCase().split(/\s+/).filter(Boolean);
+ return Object.entries(AI_SETTINGS_PAGES).filter(([,[name,detail,keywords]])=>{const text=(name+' '+detail+' '+keywords).toLowerCase();return terms.every(t=>text.includes(t));}).map(([page])=>page);
+}
 function settingsRelatedMatches(query){
  const terms=String(query||'').toLowerCase().split(/\s+/).filter(Boolean);
  return SETTINGS_RELATED.filter(([,name,detail,keywords])=>{const text=(name+' '+detail+' '+keywords).toLowerCase();return terms.every(t=>text.includes(t));});
@@ -40,17 +44,21 @@ const settingsRelatedLink=([target,name,detail],withDetail)=>{
 function settingsHubCards(query){
  const keys=new Set(settingsMatches(query)),related=settingsRelatedMatches(query);
  const row=key=>{const [name,detail]=SETTINGS_SECTIONS[key];return `<a class="settings-row" href="#settings/${key}"><span class="settings-row-name">${esc(name)}</span><span class="settings-row-detail">${esc(detail)}</span></a>`;};
- const groups=SETTINGS_GROUPS.map(group=>{const ids=group.ids.filter(id=>keys.has(id));return ids.length?`<section class="settings-group"><h2>${esc(group.title)}</h2><p class="help">${esc(group.detail)}</p>${ids.map(row).join('')}</section>`:'';}).join('');
+ const aiPages=String(query||'').trim()?aiSettingsPageMatches(query).filter(page=>page):[];
+ const aiRow=page=>{const [name,detail]=AI_SETTINGS_PAGES[page];return `<a class="settings-row settings-row-sub" href="#settings/ai/${page}"><span class="settings-row-name">AI &amp; models › ${esc(name)}</span><span class="settings-row-detail">${esc(detail)}</span></a>`;};
+ const groups=SETTINGS_GROUPS.map(group=>{const ids=group.ids.filter(id=>keys.has(id)),pages=group.ids.includes('ai')?aiPages:[];return ids.length||pages.length?`<section class="settings-group"><h2>${esc(group.title)}</h2><p class="help">${esc(group.detail)}</p>${ids.map(row).join('')}${pages.map(aiRow).join('')}</section>`:'';}).join('');
  const elsewhere=related.length?`<section class="settings-group settings-group-related"><h2>Elsewhere in Mr Patchy</h2><p class="help">Related settings that live with users, your account or each server.</p>${related.map(item=>settingsRelatedLink(item,true)).join('')}</section>`:'';
  return groups+elsewhere||'<p class="help">No settings match. Try “API key”, “certificate”, “MySQL”, “retention” or “password”.</p>';
 }
 // Persistent section navigation on every section page: grouped links, a filter and the page outline.
-function settingsNav(section){
- const link=key=>`<a href="#settings/${key}" ${key===section?'aria-current="page" class="active"':''}>${esc(SETTINGS_SECTIONS[key][0])}</a>`;
+function settingsNav(section,page=''){
+ // AI & models has sub-pages. Its first page shares the section's address, so the section link carries
+ // aria-current there (and stays the entry point in the narrow scrolling row); deeper pages mark their sub-link.
+ const sub=key=>key==='ai'&&section==='ai'?`<div class="settings-subnav">${Object.entries(AI_SETTINGS_PAGES).map(([id,[name]])=>`<a href="#settings/ai${id?'/'+id:''}" ${id?'':'data-section-home'} ${id===page?(id?'aria-current="page" class="active"':'class="active"'):''}>${esc(name)}</a>`).join('')}</div>`:'';
+ const link=key=>{const current=key===section&&!(key==='ai'&&page);return `<a href="#settings/${key}" ${key==='ai'&&section==='ai'?'data-has-pages':''} ${current?'aria-current="page" class="active"':key===section?'class="active-parent"':''}>${esc(SETTINGS_SECTIONS[key][0])}</a>${sub(key)}`;};
  return `<nav class="settings-nav" aria-label="Settings sections"><a href="#settings" class="settings-nav-home">← All settings</a>
   <label class="settings-nav-filter"><span class="sr-only">Filter settings sections</span><input type="search" id="settings-nav-filter" placeholder="Filter sections…" autocomplete="off"></label>
   ${SETTINGS_GROUPS.map(group=>`<section class="settings-nav-group" data-group><h2>${esc(group.title)}</h2>${group.ids.map(link).join('')}</section>`).join('')}
-  <div class="settings-outline" id="settings-outline" hidden></div>
   <section class="settings-nav-group settings-nav-related" data-group><h2>Elsewhere</h2>${SETTINGS_RELATED.map(item=>settingsRelatedLink(item,false)).join('')}</section>
   <p class="help settings-nav-empty" hidden>No sections match.</p></nav>`;
 }
@@ -67,15 +75,6 @@ function bindSettingsNav(nav,section){
  // On narrow screens the navigation is one scrolling row: keep the current section in view without moving the page.
  const current=nav.querySelector('[aria-current=page]');
  if(current&&nav.scrollWidth>nav.clientWidth)nav.scrollLeft=Math.max(0,current.offsetLeft-nav.clientWidth/2+current.offsetWidth/2);
-}
-// "On this page" jump list for long sections. Buttons, not links: the address hash is the route.
-function settingsOutline(container){
- const outline=$('#settings-outline');if(!outline)return;
- const headings=[...container.children].map(card=>card.querySelector('h2')).filter(Boolean);
- if(headings.length<3){outline.hidden=true;return;}
- outline.innerHTML='<h2>On this page</h2>'+headings.map((h,i)=>`<button type="button" data-outline="${i}">${esc(h.textContent.replace(/^\d+\.\s*/,''))}</button>`).join('');
- outline.hidden=false;
- outline.querySelectorAll('[data-outline]').forEach(button=>button.onclick=()=>{const h=headings[+button.dataset.outline];if(!h.isConnected)return;h.setAttribute('tabindex','-1');h.closest('.card,section,form')?.scrollIntoView({block:'start'});h.focus({preventScroll:true});});
 }
 document.addEventListener('click',event=>{if(event.target.closest('[data-open-account]'))$('#account-button')?.click();});
 /* Unsaved-change guard. Each Settings form keeps a snapshot of the values it
@@ -203,21 +202,23 @@ window.addEventListener('beforeunload',event=>{if(unsavedSettingsPending()){even
 async function settings(revision=renderRevision){
  const data=await api('/settings');
  if(!currentView(revision,'settings'))return;
- let section=location.hash.split('/')[1]||'';
+ const parts=location.hash.slice(1).split('/');
+ let section=parts[1]||'',aiPage=section==='ai'?parts[2]||'':'';
  if(!SETTINGS_SECTIONS[section])section='';
- const title=section?SETTINGS_SECTIONS[section][0]:'Set your own rhythm.';
- const label=section?SETTINGS_SECTIONS[section][0]:'';
- $('#breadcrumb').textContent='Workspace / Settings'+(label?' / '+label:'');document.title=(label?label+' · ':'')+'Settings · Mr Patchy';
- $('#content').innerHTML=heading(title,section?SETTINGS_SECTIONS[section][1]:'Find a setting by name, or browse by task. Each section saves on its own.')+(section?`<div class="settings-layout">${settingsNav(section)}<section id="settings-section" class="settings-section" aria-label="${esc(label)}"></section></div>`:'<section id="settings-section" class="settings-section settings-index"></section>');
+ if(section==='ai'&&!AI_SETTINGS_PAGES[aiPage]){aiPage='';history.replaceState(null,'','#settings/ai');}
+ const label=section?SETTINGS_SECTIONS[section][0]:'',pageLabel=aiPage?AI_SETTINGS_PAGES[aiPage][0]:'';
+ const title=pageLabel||label||'Set your own rhythm.',subtitle=aiPage?AI_SETTINGS_PAGES[aiPage][1]:section?SETTINGS_SECTIONS[section][1]:'Find a setting by name, or browse by task. Each section saves on its own.';
+ $('#breadcrumb').textContent='Workspace / Settings'+(label?' / '+label:'')+(pageLabel?' / '+pageLabel:'');document.title=[pageLabel,label,'Settings','Mr Patchy'].filter(Boolean).join(' · ');
+ $('#content').innerHTML=heading(esc(title),esc(subtitle))+(section?`<div class="settings-layout">${settingsNav(section,aiPage)}<section id="settings-section" class="settings-section" aria-label="${esc(pageLabel||label)}"></section></div>`:'<section id="settings-section" class="settings-section settings-index"></section>');
  const container=$('#settings-section');
- if(section){bindSettingsNav($('.settings-nav'),section);let pending=0;const observer=new MutationObserver(()=>{if(!container.isConnected){observer.disconnect();return;}cancelAnimationFrame(pending);pending=requestAnimationFrame(()=>settingsOutline(container));});observer.observe(container,{childList:true,subtree:true});}
+ if(section)bindSettingsNav($('.settings-nav'),section);
  if(!section){
   container.innerHTML='<label class="settings-search">Find a setting<input type="search" id="settings-search" placeholder="API key, certificate, MySQL, retention, password…" autocomplete="off"></label><div class="settings-hub" id="settings-hub" role="region" aria-label="Settings sections" aria-live="polite"></div>';
   const hub=$('#settings-hub'),input=$('#settings-search');
   const draw=()=>{hub.innerHTML=settingsHubCards(input.value);};
   input.oninput=draw;draw();return;
  }
- if(section==='ai'){renderAISettings(data,revision,container);const usage=document.createElement('section');usage.className='card';usage.id='ai-connection-inventory';container.append(usage);AdminTools.aiConnections(usage);return;}
+ if(section==='ai'){renderAISettings(data,revision,container,aiPage);return;}
  if(section==='recovery'){await AdminTools.recoveryReadiness(container,revision);return;}
  if(section==='integrations'){AdminTools.integrations(container);return;}
  if(section==='agents'){container.innerHTML='<div class="card" id="agent-defaults"><p class="help">Loading agent maintenance defaults…</p></div>';await agentMaintenanceDefaults(revision);return;}
@@ -247,15 +248,93 @@ function migrationNotice(m){
  const rate=n=>n?`${esc(n)}/hour`:'off',legacy=m.legacy_hourly_starts||{};
  return `<div class="notice ai-migration" id="ai-migration"><strong>Admission migration review required.</strong> Existing separate limits remain active until saved. Suggested shared rate: ${esc(m.suggested_rate_per_hour)} work starts/hour, no accumulated burst.<br><small>Current hidden allowances: process triage ${rate(legacy.triage)} · update scoring ${rate(legacy.update_scoring)} · automatic incident/startup plans ${rate(legacy.automatic_plans)}. ${m.proposal_expands?'This suggestion would raise an allowance; review the effects before saving.':'The suggested rate is the lowest enabled allowance, so no purpose can start more work per hour than it does now. All purposes then share it.'}</small><br><button type="button" id="ai-migration-apply">Use suggested shared rate</button> <small>Fills the form only. Review “Effects of this change”, then save.</small></div>`;
 }
-function renderAISettings(data,revision,container){
+// The AI section is split into focused pages (#513). Routes are #settings/ai[/<page>].
+const AI_SETTINGS_PAGES={
+ '':['Connection & model','API key, model choice and connection test.','openai api key model test connection provider'],
+ limits:['Usage limits','Turn AI work on and set admission, rate and daily spend limits.','enable investigations scoring admission mode rate throttle daily cap budget timezone warning backoff legacy hourly price catalog'],
+ spend:['Spend reports','Retained spend history and current-window spend by activity.','spend history csv download cost activity purpose budget window invoice'],
+ usage:['Where AI is used','Which features use the AI connection and whether each is ready.','inventory features feature model ready billable routing']
+};
+const AI_CONTROL_MODES={legacy:'Legacy separate hourly limits',rate:'Shared smooth rate throttle',daily_cap:'Daily spend cap',rate_and_daily:'Rate throttle + daily spend cap',unthrottled:'Unthrottled by Mr Patchy'};
+function renderAISettings(data,revision,container,page=''){
+ if(page==='limits')return aiLimitsPage(data,revision,container);
+ if(page==='spend')return aiSpendPage(revision,container);
+ if(page==='usage'){container.innerHTML='<section class="card" id="ai-connection-inventory"></section>';AdminTools.aiConnections($('#ai-connection-inventory'));return;}
+ return aiConnectionPage(data,revision,container);
+}
+// Connection & model: the API key and the model, each saved on its own; plus what AI currently does.
+function aiConnectionPage(data,revision,container){
+ const budget=data.ai_budget||{},capped=['daily_cap','rate_and_daily'].includes(data.ai_control_mode);
+ const fact=(label,value)=>`<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`;
+ container.innerHTML=`<form class="card" id="ai-key-form"><h2>API key</h2><p class="help">Save your key independently—even if the old model is invalid. Saving does not call OpenAI.</p><fieldset><label>OpenAI API key <span id="ai-key-state">${data.api_key_configured?'· saved':'· not configured'}</span><input name="api_key" type="password" autocomplete="new-password" placeholder="Enter a new key to replace the saved key" required maxlength="1000"></label><button class="primary" type="submit">Save API key</button></fieldset><p id="ai-key-result" class="help" role="status"></p></form> <form class="card" id="ai-model-form"><h2>Model</h2><p id="ai-saved-model" class="settings-saved">Saved model: ${esc(data.ai_model||'None')}</p><fieldset>${modelPicker(data)}<div class="actions ai-save-actions"><button type="submit" class="primary">Save model</button><button type="submit" id="ai-test">Save and test selected model</button></div><p id="ai-save-result" class="help" role="status"></p><p id="ai-test-result" class="help" role="status"></p><p class="help">Save and test first saves the selected model, then sends one small structured-output request. No server evidence is included. The result identifies the exact model tested. An accessible model may still lack Responses API or JSON-schema support.</p></fieldset></form><section class="card" id="ai-status-summary"><h2>Current AI use</h2><dl class="server-facts">${fact('Investigations',data.ai_enabled?'On':'Off')}${fact('Update scoring',data.ai_updates_enabled?'On':'Off')}${fact('Admission mode',esc(AI_CONTROL_MODES[data.ai_control_mode]||data.ai_control_mode))}${capped?fact('Daily cap remaining','$'+esc(budget.remaining_usd||data.ai_daily_cap_usd)+' of $'+esc(data.ai_daily_cap_usd)):''}</dl><div class="actions"><a class="button" href="#settings/ai/limits">Change usage limits</a><a class="button" href="#settings/ai/spend">Spend reports</a><a class="button" href="#settings/ai/usage">Where AI is used</a><a class="button" href="#ai-logs">AI run logs</a></div></section>`;
+ const keyForm=$('#ai-key-form'),form=$('#ai-model-form'),select=$('#ai-model'),manual=$('#ai-model-manual');
+ const keyResult=$('#ai-key-result'),saveResult=$('#ai-save-result'),testResult=$('#ai-test-result'),status=$('#ai-model-status'),refresh=$('#ai-model-refresh');
+ const alive=()=>currentView(revision,'settings')&&container.isConnected;
+ let keyRevision=data.api_key_revision||'',listGeneration=0,busy=false;
+ const chosen=()=>select.value==='__manual__'?manual.value.trim():select.value;
+ const toggleManual=()=>{const enabled=select.value==='__manual__';$('#ai-manual-label').hidden=!enabled;manual.required=enabled;manual.disabled=!enabled;};
+ const markChanged=()=>{saveResult.textContent='Unsaved changes.';testResult.textContent='';toggleManual();};
+ form.addEventListener('input',markChanged);form.addEventListener('change',markChanged);toggleManual();trackSettingsForm(keyForm);trackSettingsForm(form);
+ const setBusy=value=>{busy=value;keyForm.querySelector('fieldset').disabled=value;form.querySelector('fieldset').disabled=value;};
+ const load=async()=>{
+  if(busy)return;const ticket=++listGeneration,version=keyRevision;
+  refresh.disabled=true;status.textContent='Loading models using the saved API key…';
+  try{
+   const response=await api('/settings/ai-models');
+   if(!alive()||ticket!==listGeneration||version!==keyRevision)return;
+   const selected=select.value,models=response.models;
+   select.replaceChildren(new Option('Choose an available model',''));
+   if(selected&&selected!=='__manual__'&&!models.includes(selected))select.add(new Option(selected+' · not listed for this key',selected));
+   for(const id of models)select.add(new Option(id,id));
+   select.add(new Option('Enter a model ID manually…','__manual__'));select.value=selected;toggleManual();
+   status.textContent=(selected&&selected!=='__manual__'&&!models.includes(selected)?'The selected model is not listed for this key. Choose another model. ':models.length+' available model IDs loaded. ')+'Listing does not confirm Responses API / structured-output support. Saving is separate from testing.';
+  }catch(error){if(alive()&&ticket===listGeneration&&version===keyRevision)status.textContent=error.message+' Your selection is preserved. You can enter a model ID manually and save it.';}
+  finally{if(alive()&&ticket===listGeneration)refresh.disabled=false;}
+ };
+ refresh.onclick=load;
+  keyForm.onsubmit=async event=>{
+  event.preventDefault();if(busy)return;
+  const input=keyForm.elements.api_key,secret=input.value;let saved=false;
+  ++listGeneration;refresh.disabled=false;setBusy(true);keyResult.textContent='Saving API key…';testResult.textContent='';
+  try{
+   const response=await api('/settings/ai-key','PUT',{api_key:secret});if(!alive())return;
+   keyRevision=response.api_key_revision;input.value='';$('#ai-key-state').textContent='· saved';
+   keyResult.textContent='API key saved. Your model selection is unchanged.';saved=true;settingsFormSaved(keyForm);
+  }catch(error){if(alive())keyResult.textContent='API key was not saved. '+error.message;}
+  finally{if(alive()){setBusy(false);if(saved)load();}}
+ };
+ form.onsubmit=async event=>{
+  event.preventDefault();if(busy)return;
+  if(keyForm.elements.api_key.value){saveResult.textContent='Save the new API key above first, or clear that field to keep using the saved key.';return;}
+  const test=event.submitter?.id==='ai-test',model=chosen();
+  if(test&&!model){saveResult.textContent='Select or enter a model to test.';return;}
+  ++listGeneration;refresh.disabled=false;setBusy(true);saveResult.textContent='Saving model…';testResult.textContent='';
+  try{
+   // Only the model is sent: usage limits keep their stored values and revision.
+   const response=await api('/settings/ai','PUT',{ai_model:model});if(!alive())return;
+   keyRevision=response.api_key_revision;
+   $('#ai-saved-model').textContent='Saved model: '+(response.ai_model||'None');
+   saveResult.textContent='Model saved: '+(response.ai_model||'None')+'.';settingsFormSaved(form);
+   if(test){
+    testResult.textContent='Testing saved model '+response.ai_model+'…';
+    try{
+     const result=await api('/settings/ai-test','POST',{expected_model:response.ai_model,expected_key_revision:keyRevision});
+     if(alive())testResult.textContent=result.detail;
+    }catch(error){if(alive())testResult.textContent='Connection test failed. '+error.message+' The model was saved.';}
+   }
+  }catch(error){if(alive())saveResult.textContent='The model was not saved. '+error.message;}
+  finally{if(alive())setBusy(false);}
+ };
+ if(data.api_key_configured)load();
+}
+// Usage limits: whether AI work starts, and how much. Saves only these controls, with revision and expansion confirmation.
+function aiLimitsPage(data,revision,container){
  const migration=data.ai_control_migration?.required;
  const budget=data.ai_budget||{},catalog=budget.pricing_catalog||{},providerBackoff=data.ai_provider_backoff||{};
  const budgetRecheck=budget.next_reset_authoritative===false;
  const budgetBoundary=budget.next_reset?` · ${budgetRecheck?'recheck at':'resets'} ${esc(date(budget.next_reset))}`:'';
  const budgetCarryover=budget.next_reset&&budgetRecheck?'<br>Spend from an earlier budget window may still count after this time.':'';
- container.innerHTML=`<form class="card" id="ai-key-form"><h2>1. API key</h2><p class="help">Save your key independently—even if the old model is invalid. Saving does not call OpenAI.</p><fieldset><label>OpenAI API key <span id="ai-key-state">${data.api_key_configured?'· saved':'· not configured'}</span><input name="api_key" type="password" autocomplete="new-password" placeholder="Enter a new key to replace the saved key" required maxlength="1000"></label><button class="primary" type="submit">Save API key</button></fieldset><p id="ai-key-result" class="help" role="status"></p></form><form class="card" id="ai-settings-form"><h2>2. Model &amp; investigations</h2><p id="ai-saved-model" class="settings-saved">Saved model: ${esc(data.ai_model||'None')}</p><fieldset>${modelPicker(data)}<div class="actions ai-save-actions"><button type="submit" class="primary">Save AI settings</button><button type="submit" id="ai-test">Save and test selected model</button></div><p id="ai-save-result" class="help" role="status"></p><p id="ai-test-result" class="help" role="status"></p><p class="help">Save and test first saves the selected model, then sends one small structured-output request. No server evidence is included. The result identifies the exact model tested. An accessible model may still lack Responses API or JSON-schema support.</p><label class="check"><input name="ai_enabled" type="checkbox" ${data.ai_enabled?'checked':''}>Enable central OpenAI API investigations</label><p class="help">Sends executable paths, SHA-256 hashes, UIDs, and network endpoint metadata. Investigations may request fixed read-only package, executable and service checks. Arguments, environment variables and arbitrary file contents are excluded. Each investigation uses up to two calls. Responses use store: false; your API organization’s data policies still apply.</p>${migration?migrationNotice(data.ai_control_migration):''}<label>Mr Patchy admission mode<select name="ai_control_mode"><option value="legacy" ${data.ai_control_mode==='legacy'?'selected':''}>Legacy separate hourly limits</option><option value="rate" ${data.ai_control_mode==='rate'?'selected':''}>Shared smooth rate throttle</option><option value="daily_cap" ${data.ai_control_mode==='daily_cap'?'selected':''}>Daily spend cap</option><option value="rate_and_daily" ${data.ai_control_mode==='rate_and_daily'?'selected':''}>Rate throttle + daily spend cap</option><option value="unthrottled" ${data.ai_control_mode==='unthrottled'?'selected':''}>Unthrottled by Mr Patchy</option></select></label><label>Shared AI work starts per hour<input name="ai_rate_per_hour" type="number" min="1" max="1000" value="${data.ai_rate_per_hour}" required></label><div class="form-grid"><label>Daily AI cap · USD<input name="ai_daily_cap_usd" type="number" min="0.01" max="1000000" step="0.01" value="${esc(data.ai_daily_cap_usd)}" required></label><label>Budget reset · IANA timezone<input name="ai_budget_timezone" maxlength="64" value="${esc(data.ai_budget_timezone)}" required placeholder="America/New_York"></label><label>Advance cap warning · % of cap<input name="ai_daily_cap_warning_percent" type="number" min="0" max="99" step="1" value="${esc(data.ai_daily_cap_warning_percent??80)}" required aria-describedby="ai-cap-warning-help"></label></div><p class="help" id="ai-cap-warning-help">Administrators get one in-app notification per budget day when counted spend reaches this share of the cap. Enter 0 to turn the advance warning off; the cap-reached notification and admission are unchanged.</p><div class="notice"><strong>Current budget window</strong><br>Counted $${esc(budget.counted_usd||'0')} · settled $${esc(budget.settled_usd||'0')} · reserved $${esc(budget.reserved_usd||'0')} · uncertain $${esc(budget.uncertain_usd||'0')} · remaining $${esc(budget.remaining_usd||data.ai_daily_cap_usd)}${budgetBoundary}${budgetCarryover}${providerBackoff.blocked?`<br><strong>Provider backoff active</strong> · ${esc(providerBackoff.failures)} consecutive transient failure(s) · recorded ${date(providerBackoff.updated_at)} · next eligible ${date(providerBackoff.next_at)}<br>${esc(providerBackoff.reason)}<br><button type="button" id="provider-backoff-clear">Review and clear provider backoff</button>`:''}</div><p class="help">Capped modes reserve a conservative ceiling before every provider call and reconcile valid usage receipts. Unknown model/tier pricing is blocked, never treated as free. Sent calls without reliable usage retain the full reservation after timeout or restart. Provider Retry-After and transient backoff are shared across workers and purposes. Clearing a reviewed provider floor sends no request and does not bypass rate, budget, retry, pause, lifecycle or concurrency controls. Estimates use a versioned public price catalog and are not provider invoices. Unthrottled removes Mr Patchy rate/spend controls only; finite concurrency, provider limits, global/per-server pause, roles and data sharing still apply.</p><label>Legacy maximum investigations per hour<input name="ai_hourly_limit" type="number" min="1" max="1000" value="${data.ai_hourly_limit}" required></label><label class="check"><input name="ai_updates_enabled" type="checkbox" ${data.ai_updates_enabled?'checked':''}>Automatically score pending updates</label><p class="help">Sends package names, versions, OS release and priority classification. Scores are advisory estimates, not verified CVSS ratings, and never authorize installation.</p><label>Legacy maximum scoring batches per hour · up to 5 updates each<input name="ai_update_hourly_limit" type="number" min="1" max="1000" value="${data.ai_update_hourly_limit}" required></label></fieldset><a class="mint" href="#ai-logs">Inspect AI run logs →</a></form>`;
- container.insertAdjacentHTML('beforeend',`<section class="card" id="ai-spend-history" aria-labelledby="ai-spend-history-title"><h2 id="ai-spend-history-title">3. Retained spend history</h2><form id="ai-spend-history-filter" class="form-grid"><label>Period<select id="ai-spend-history-days" aria-describedby="ai-spend-history-help"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select></label><label>Budget timezone<input id="ai-spend-history-timezone" maxlength="64" placeholder="America/New_York" aria-describedby="ai-spend-history-timezone-help"></label><div class="actions full"><button type="submit">Apply timezone filter</button><button type="button" id="ai-spend-history-download">Download CSV</button></div></form><p class="help" id="ai-spend-history-download-status" role="status"></p><p class="help" id="ai-spend-history-timezone-help">Use the recorded IANA timezone. Clear the field and apply to show all timezones.</p><p class="help" id="ai-spend-history-help">Settled amounts are local public-price estimates based on retained usage—not provider invoices. Transmitted, uncertain and unrecognized unreleased calls retain their conservative ceiling. The CSV download uses the selected period and applied timezone filter and contains only these window totals, for comparison with your provider’s billing records.</p><div id="ai-spend-history-results"><p class="help" role="status">Loading retained AI spend history…</p></div></section>`);
- container.insertAdjacentHTML('beforeend',`<section class="card" id="ai-spend-purpose" aria-labelledby="ai-spend-purpose-title"><h2 id="ai-spend-purpose-title">4. Current window spend by activity</h2><p class="help" id="ai-spend-purpose-help">Shows which AI activity the daily spend cap is currently counting. This is read-only: it does not change admission, reservations or the cap.</p><div id="ai-spend-purpose-results"><p class="help" role="status">Loading current-window AI spend by activity…</p></div><div class="actions"><button type="button" id="ai-spend-purpose-refresh" aria-describedby="ai-spend-purpose-help">Refresh</button></div></section>`);
+ container.innerHTML=`<form class="card" id="ai-settings-form"><h2>Usage limits</h2><p class="help">These controls decide whether Mr Patchy starts AI work and how much. They require a saved API key and model on <a href="#settings/ai">Connection &amp; model</a>.</p><fieldset><label class="check"><input name="ai_enabled" type="checkbox" ${data.ai_enabled?'checked':''}>Enable central OpenAI API investigations</label><p class="help">Sends executable paths, SHA-256 hashes, UIDs, and network endpoint metadata. Investigations may request fixed read-only package, executable and service checks. Arguments, environment variables and arbitrary file contents are excluded. Each investigation uses up to two calls. Responses use store: false; your API organization’s data policies still apply.</p>${migration?migrationNotice(data.ai_control_migration):''}<label>Mr Patchy admission mode<select name="ai_control_mode"><option value="legacy" ${data.ai_control_mode==='legacy'?'selected':''}>Legacy separate hourly limits</option><option value="rate" ${data.ai_control_mode==='rate'?'selected':''}>Shared smooth rate throttle</option><option value="daily_cap" ${data.ai_control_mode==='daily_cap'?'selected':''}>Daily spend cap</option><option value="rate_and_daily" ${data.ai_control_mode==='rate_and_daily'?'selected':''}>Rate throttle + daily spend cap</option><option value="unthrottled" ${data.ai_control_mode==='unthrottled'?'selected':''}>Unthrottled by Mr Patchy</option></select></label><label>Shared AI work starts per hour<input name="ai_rate_per_hour" type="number" min="1" max="1000" value="${data.ai_rate_per_hour}" required></label><div class="form-grid"><label>Daily AI cap · USD<input name="ai_daily_cap_usd" type="number" min="0.01" max="1000000" step="0.01" value="${esc(data.ai_daily_cap_usd)}" required></label><label>Budget reset · IANA timezone<input name="ai_budget_timezone" maxlength="64" value="${esc(data.ai_budget_timezone)}" required placeholder="America/New_York"></label><label>Advance cap warning · % of cap<input name="ai_daily_cap_warning_percent" type="number" min="0" max="99" step="1" value="${esc(data.ai_daily_cap_warning_percent??80)}" required aria-describedby="ai-cap-warning-help"></label></div><p class="help" id="ai-cap-warning-help">Administrators get one in-app notification per budget day when counted spend reaches this share of the cap. Enter 0 to turn the advance warning off; the cap-reached notification and admission are unchanged.</p><div class="notice"><strong>Current budget window</strong><br>Counted $${esc(budget.counted_usd||'0')} · settled $${esc(budget.settled_usd||'0')} · reserved $${esc(budget.reserved_usd||'0')} · uncertain $${esc(budget.uncertain_usd||'0')} · remaining $${esc(budget.remaining_usd||data.ai_daily_cap_usd)}${budgetBoundary}${budgetCarryover}${providerBackoff.blocked?`<br><strong>Provider backoff active</strong> · ${esc(providerBackoff.failures)} consecutive transient failure(s) · recorded ${date(providerBackoff.updated_at)} · next eligible ${date(providerBackoff.next_at)}<br>${esc(providerBackoff.reason)}<br><button type="button" id="provider-backoff-clear">Review and clear provider backoff</button>`:''}</div><p class="help">Capped modes reserve a conservative ceiling before every provider call and reconcile valid usage receipts. Unknown model/tier pricing is blocked, never treated as free. Sent calls without reliable usage retain the full reservation after timeout or restart. Provider Retry-After and transient backoff are shared across workers and purposes. Clearing a reviewed provider floor sends no request and does not bypass rate, budget, retry, pause, lifecycle or concurrency controls. Estimates use a versioned public price catalog and are not provider invoices. Unthrottled removes Mr Patchy rate/spend controls only; finite concurrency, provider limits, global/per-server pause, roles and data sharing still apply.</p><label>Legacy maximum investigations per hour<input name="ai_hourly_limit" type="number" min="1" max="1000" value="${data.ai_hourly_limit}" required></label><label class="check"><input name="ai_updates_enabled" type="checkbox" ${data.ai_updates_enabled?'checked':''}>Automatically score pending updates</label><p class="help">Sends package names, versions, OS release and priority classification. Scores are advisory estimates, not verified CVSS ratings, and never authorize installation.</p><label>Legacy maximum scoring batches per hour · up to 5 updates each<input name="ai_update_hourly_limit" type="number" min="1" max="1000" value="${data.ai_update_hourly_limit}" required></label><div class="actions ai-save-actions"><button type="submit" class="primary">Save usage limits</button></div><p id="ai-save-result" class="help" role="status"></p></fieldset><a class="mint" href="#ai-logs">Inspect AI run logs →</a></form>`;
  const notices=container.querySelectorAll('.notice'),budgetNotice=notices[notices.length-1];
  if(budget.enabled&&Number.isInteger(budget.unreconciled_call_count)){
   const count=budget.unreconciled_call_count;
@@ -275,8 +354,7 @@ function renderAISettings(data,revision,container){
  // Administrators reverify public token rates here instead of waiting for a release (#1487).
  budgetNotice.insertAdjacentHTML('beforeend',` · ${catalog.origin==='administrator'?'confirmed by '+esc(catalog.confirmed_by||'an administrator'):'bundled with this release'} <button type="button" id="price-catalog-review">Review and confirm prices</button>`);
  $('#price-catalog-review').onclick=()=>priceCatalogDialog(revision);
- const keyForm=$('#ai-key-form'),form=$('#ai-settings-form'),select=$('#ai-model'),manual=$('#ai-model-manual');
- const keyResult=$('#ai-key-result'),saveResult=$('#ai-save-result'),testResult=$('#ai-test-result'),status=$('#ai-model-status'),refresh=$('#ai-model-refresh');
+ const form=$('#ai-settings-form'),saveResult=$('#ai-save-result');
  const alive=()=>currentView(revision,'settings')&&container.isConnected;
  // Read-only scoring queue summary (#917), fetched separately so its exact-identity pass never delays Settings.
  // Counts and times only; never a promise that a batch starts now.
@@ -302,6 +380,72 @@ function renderAISettings(data,revision,container){
    finally{if(button.isConnected)button.disabled=false;}
   };
  };
+ let controlsRevision=data.ai_controls_revision||'',busy=false;
+ form.addEventListener('input',()=>{saveResult.textContent='Unsaved changes.';});trackSettingsForm(form);
+ const setBusy=value=>{busy=value;form.querySelector('fieldset').disabled=value;};
+ // Effects of this change (#871): read-only preview of admission/spend ceilings before save.
+ $('#ai-save-result').insertAdjacentHTML('afterend','<div class="notice ai-control-effects" id="ai-control-effects" role="status" aria-live="polite" hidden></div>');
+ const effectsPanel=$('#ai-control-effects'),CONTROL_KEYS=['ai_enabled','ai_control_mode','ai_rate_per_hour','ai_daily_cap_usd','ai_budget_timezone','ai_hourly_limit','ai_update_hourly_limit','ai_updates_enabled'];
+ const controlBody=()=>{const f=new FormData(form);return {ai_enabled:f.has('ai_enabled'),ai_control_mode:f.get('ai_control_mode'),ai_rate_per_hour:+f.get('ai_rate_per_hour'),ai_daily_cap_usd:+f.get('ai_daily_cap_usd'),ai_budget_timezone:String(f.get('ai_budget_timezone')||'').trim(),ai_hourly_limit:+f.get('ai_hourly_limit'),ai_update_hourly_limit:+f.get('ai_update_hourly_limit'),ai_updates_enabled:f.has('ai_updates_enabled')};};
+ const controlsValid=()=>CONTROL_KEYS.every(name=>{const field=form.elements[name];return !field||field.checkValidity();});
+ // Concrete budget-window boundaries before and after a capped timezone or mode change (#1267).
+ const resetHtml=result=>{const r=result.budget_reset;if(!r)return '';const hours=Math.floor(r.seconds_until_proposed_reset/3600),minutes=Math.floor(r.seconds_until_proposed_reset%3600/60);
+  const current=r.current?`<li>Current window · ${esc(r.current.timezone)} · started ${esc(date(r.current.window_start))} · resets ${esc(date(r.current.next_reset))}</li>`:'<li>Current window · no daily cap</li>';
+  return `<div class="ai-budget-reset" data-resets-sooner="${r.resets_sooner?'true':'false'}" data-starts-earlier="${r.starts_earlier?'true':'false'}" data-resets-later="${r.resets_later?'true':'false'}"><strong>Budget window after saving</strong><ul>${current}<li>Proposed window · ${esc(r.proposed.timezone)} · started ${esc(date(r.proposed.window_start))} · resets ${esc(date(r.proposed.next_reset))} · in ${hours} h ${minutes} min</li></ul>${r.resets_sooner?'<p><strong>The proposed window resets before the current one.</strong> Spend retained from the current window can still count after the proposed reset, so this boundary is a recheck, not a guaranteed refill.</p>':''}${r.starts_earlier?'<p><strong>The proposed window starts before the current one.</strong> Spend made since the proposed start counts as soon as you save, including spend from a window that has already reset, so remaining headroom can drop immediately.</p>':''}${r.resets_later?'<p><strong>The proposed window resets after the current one.</strong> Spend made inside the proposed window keeps counting until the proposed reset, past the current reset.</p>':''}<small>${esc(r.carryover)} Times are shown in this browser's local time.</small></div>`;};
+ const effectsHtml=result=>(result.changed?`<strong>Effects of this change</strong><ul class="ai-control-effects-list">${result.effects.map(item=>`<li${item.expands?' class="expands"':''}>${item.expands?'<strong>Expands:</strong> ':''}${esc(item.text)}</li>`).join('')}</ul><small>${esc(result.limitation)}</small>`:'<strong>Effects of this change</strong><br>No change to Mr Patchy admission or spend ceilings.')+resetHtml(result);
+ let effectsGeneration=0,effectsTimer=0;
+ const refreshEffects=()=>{
+  clearTimeout(effectsTimer);const ticket=++effectsGeneration;
+  if(!controlsValid()){effectsPanel.hidden=false;effectsPanel.textContent='Effects of this change: correct the highlighted control values to preview them.';return;}
+  effectsTimer=setTimeout(async()=>{
+   try{const result=await api('/settings/ai/preview','POST',controlBody());if(!alive()||ticket!==effectsGeneration)return;effectsPanel.hidden=false;effectsPanel.innerHTML=effectsHtml(result);}
+   catch(error){if(alive()&&ticket===effectsGeneration){effectsPanel.hidden=false;effectsPanel.textContent='Effects could not be previewed. '+error.message;}}
+  },250);
+ };
+ const onControlEdit=event=>{if(CONTROL_KEYS.includes(event.target?.name))refreshEffects();};
+ form.addEventListener('input',onControlEdit);form.addEventListener('change',onControlEdit);
+ $('#ai-migration-apply')?.addEventListener('click',()=>{const proposal=data.ai_control_migration?.proposal;if(!proposal)return;form.elements.ai_control_mode.value=proposal.ai_control_mode;form.elements.ai_rate_per_hour.value=proposal.ai_rate_per_hour;form.elements.ai_control_mode.dispatchEvent(new Event('change',{bubbles:true}));form.elements.ai_rate_per_hour.dispatchEvent(new Event('input',{bubbles:true}));form.elements.ai_rate_per_hour.focus();});
+ const confirmExpansion=async body=>{
+  const controls=Object.fromEntries(CONTROL_KEYS.map(key=>[key,body[key]]));
+  let result;
+  try{result=await api('/settings/ai/preview','POST',controls);}
+  catch(error){if(alive())saveResult.textContent='Usage limits were not saved. Effects could not be previewed: '+error.message;return false;}
+  if(!alive())return false;
+  if(!result.expands)return {};
+  // The server refuses an unconfirmed expansion (#881); send back the confirmation bound to what was shown.
+  const confirmation={confirm_ai_expansion:result.expansion_confirmation};
+  return new Promise(resolve=>{
+   modal('Confirm expanded AI admission or spend',`<p>Saving these AI settings lets Mr Patchy start more AI work or spend more than the saved controls allow:</p><ul id="ai-expansion-list">${result.expansions.map(text=>`<li>${esc(text)}</li>`).join('')}</ul>${resetHtml(result)}<p class="help">${esc(result.limitation)}</p><div class="actions"><button type="button" class="primary" id="ai-expansion-confirm">Save with these expansions</button><button type="button" id="ai-expansion-cancel">Cancel</button></div>`);
+   const dialog=$('#modal'),dialogRevision=modalRevision;let settled=false;
+   const finish=value=>{if(settled)return;settled=true;dialog.removeEventListener('close',onClose);if(dialog.open&&dialogRevision===modalRevision)dialog.close();resolve(value);};
+   const onClose=()=>finish(false);dialog.addEventListener('close',onClose);
+   $('#ai-expansion-confirm').onclick=()=>finish(confirmation);$('#ai-expansion-cancel').onclick=()=>finish(false);
+   $('#ai-expansion-cancel').focus();
+  });
+ };
+ form.onsubmit=async event=>{
+  event.preventDefault();if(busy)return;
+  const body={...controlBody(),ai_daily_cap_warning_percent:+new FormData(form).get('ai_daily_cap_warning_percent')};
+  if(controlsRevision)body.expected_ai_controls_revision=controlsRevision;
+  const confirmed=await confirmExpansion(body);
+  if(!confirmed){if(alive()&&!saveResult.textContent.startsWith('Usage limits were not saved'))saveResult.textContent='Save cancelled. Nothing was saved; your entries are still in the form.';return;}
+  Object.assign(body,confirmed);
+  setBusy(true);saveResult.textContent='Saving usage limits…';
+  try{
+   const response=await api('/settings/ai','PUT',body);if(!alive())return;
+   if(response.ai_controls_revision)controlsRevision=response.ai_controls_revision;
+   effectsPanel.hidden=true;effectsPanel.textContent='';
+   saveResult.textContent='Usage limits saved.';settingsFormSaved(form);
+  }catch(error){if(alive())saveResult.textContent='Usage limits were not saved. '+error.message+(error.status===409?' Your entries are still in the form; reload Settings to compare them with the current saved controls.':'');}
+  finally{if(alive())setBusy(false);}
+ };
+}
+// Spend reports: read-only retained history and the current budget window by activity.
+function aiSpendPage(revision,container){
+ container.innerHTML='';
+ container.insertAdjacentHTML('beforeend',`<section class="card" id="ai-spend-history" aria-labelledby="ai-spend-history-title"><h2 id="ai-spend-history-title">Retained spend history</h2><form id="ai-spend-history-filter" class="form-grid"><label>Period<select id="ai-spend-history-days" aria-describedby="ai-spend-history-help"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select></label><label>Budget timezone<input id="ai-spend-history-timezone" maxlength="64" placeholder="America/New_York" aria-describedby="ai-spend-history-timezone-help"></label><div class="actions full"><button type="submit">Apply timezone filter</button><button type="button" id="ai-spend-history-download">Download CSV</button></div></form><p class="help" id="ai-spend-history-download-status" role="status"></p><p class="help" id="ai-spend-history-timezone-help">Use the recorded IANA timezone. Clear the field and apply to show all timezones.</p><p class="help" id="ai-spend-history-help">Settled amounts are local public-price estimates based on retained usage—not provider invoices. Transmitted, uncertain and unrecognized unreleased calls retain their conservative ceiling. The CSV download uses the selected period and applied timezone filter and contains only these window totals, for comparison with your provider’s billing records.</p><div id="ai-spend-history-results"><p class="help" role="status">Loading retained AI spend history…</p></div></section>`);
+ container.insertAdjacentHTML('beforeend',`<section class="card" id="ai-spend-purpose" aria-labelledby="ai-spend-purpose-title"><h2 id="ai-spend-purpose-title">Current window spend by activity</h2><p class="help" id="ai-spend-purpose-help">Shows which AI activity the daily spend cap is currently counting. This is read-only: it does not change admission, reservations or the cap.</p><div id="ai-spend-purpose-results"><p class="help" role="status">Loading current-window AI spend by activity…</p></div><div class="actions"><button type="button" id="ai-spend-purpose-refresh" aria-describedby="ai-spend-purpose-help">Refresh</button></div></section>`);
+ const alive=()=>currentView(revision,'settings')&&container.isConnected;
  const historyDays=$('#ai-spend-history-days'),historyResults=$('#ai-spend-history-results');
  const historyTimezone=$('#ai-spend-history-timezone');let historyGeneration=0,appliedTimezone='';
  const loadHistory=async()=>{
@@ -373,107 +517,7 @@ function renderAISettings(data,revision,container){
   appliedTimezone=historyTimezone.value.trim();
   loadHistory();
  };
- let keyRevision=data.api_key_revision||'',controlsRevision=data.ai_controls_revision||'',listGeneration=0,busy=false;
- const chosen=()=>select.value==='__manual__'?manual.value.trim():select.value;
- const toggleManual=()=>{const enabled=select.value==='__manual__';$('#ai-manual-label').hidden=!enabled;manual.required=enabled;manual.disabled=!enabled;};
- const markChanged=()=>{saveResult.textContent='Unsaved changes.';testResult.textContent='';toggleManual();};
- form.addEventListener('input',markChanged);form.addEventListener('change',markChanged);toggleManual();trackSettingsForm(keyForm);trackSettingsForm(form);
- const setBusy=value=>{busy=value;keyForm.querySelector('fieldset').disabled=value;form.querySelector('fieldset').disabled=value;};
- // Effects of this change (#871): read-only preview of admission/spend ceilings before save.
- $('#ai-test-result').insertAdjacentHTML('afterend','<div class="notice ai-control-effects" id="ai-control-effects" role="status" aria-live="polite" hidden></div>');
- const effectsPanel=$('#ai-control-effects'),CONTROL_KEYS=['ai_enabled','ai_control_mode','ai_rate_per_hour','ai_daily_cap_usd','ai_budget_timezone','ai_hourly_limit','ai_update_hourly_limit','ai_updates_enabled'];
- const controlBody=()=>{const f=new FormData(form);return {ai_enabled:f.has('ai_enabled'),ai_control_mode:f.get('ai_control_mode'),ai_rate_per_hour:+f.get('ai_rate_per_hour'),ai_daily_cap_usd:+f.get('ai_daily_cap_usd'),ai_budget_timezone:String(f.get('ai_budget_timezone')||'').trim(),ai_hourly_limit:+f.get('ai_hourly_limit'),ai_update_hourly_limit:+f.get('ai_update_hourly_limit'),ai_updates_enabled:f.has('ai_updates_enabled')};};
- const controlsValid=()=>CONTROL_KEYS.every(name=>{const field=form.elements[name];return !field||field.checkValidity();});
- // Concrete budget-window boundaries before and after a capped timezone or mode change (#1267).
- const resetHtml=result=>{const r=result.budget_reset;if(!r)return '';const hours=Math.floor(r.seconds_until_proposed_reset/3600),minutes=Math.floor(r.seconds_until_proposed_reset%3600/60);
-  const current=r.current?`<li>Current window · ${esc(r.current.timezone)} · started ${esc(date(r.current.window_start))} · resets ${esc(date(r.current.next_reset))}</li>`:'<li>Current window · no daily cap</li>';
-  return `<div class="ai-budget-reset" data-resets-sooner="${r.resets_sooner?'true':'false'}" data-starts-earlier="${r.starts_earlier?'true':'false'}" data-resets-later="${r.resets_later?'true':'false'}"><strong>Budget window after saving</strong><ul>${current}<li>Proposed window · ${esc(r.proposed.timezone)} · started ${esc(date(r.proposed.window_start))} · resets ${esc(date(r.proposed.next_reset))} · in ${hours} h ${minutes} min</li></ul>${r.resets_sooner?'<p><strong>The proposed window resets before the current one.</strong> Spend retained from the current window can still count after the proposed reset, so this boundary is a recheck, not a guaranteed refill.</p>':''}${r.starts_earlier?'<p><strong>The proposed window starts before the current one.</strong> Spend made since the proposed start counts as soon as you save, including spend from a window that has already reset, so remaining headroom can drop immediately.</p>':''}${r.resets_later?'<p><strong>The proposed window resets after the current one.</strong> Spend made inside the proposed window keeps counting until the proposed reset, past the current reset.</p>':''}<small>${esc(r.carryover)} Times are shown in this browser's local time.</small></div>`;};
- const effectsHtml=result=>(result.changed?`<strong>Effects of this change</strong><ul class="ai-control-effects-list">${result.effects.map(item=>`<li${item.expands?' class="expands"':''}>${item.expands?'<strong>Expands:</strong> ':''}${esc(item.text)}</li>`).join('')}</ul><small>${esc(result.limitation)}</small>`:'<strong>Effects of this change</strong><br>No change to Mr Patchy admission or spend ceilings.')+resetHtml(result);
- let effectsGeneration=0,effectsTimer=0;
- const refreshEffects=()=>{
-  clearTimeout(effectsTimer);const ticket=++effectsGeneration;
-  if(!controlsValid()){effectsPanel.hidden=false;effectsPanel.textContent='Effects of this change: correct the highlighted control values to preview them.';return;}
-  effectsTimer=setTimeout(async()=>{
-   try{const result=await api('/settings/ai/preview','POST',controlBody());if(!alive()||ticket!==effectsGeneration)return;effectsPanel.hidden=false;effectsPanel.innerHTML=effectsHtml(result);}
-   catch(error){if(alive()&&ticket===effectsGeneration){effectsPanel.hidden=false;effectsPanel.textContent='Effects could not be previewed. '+error.message;}}
-  },250);
- };
- const onControlEdit=event=>{if(CONTROL_KEYS.includes(event.target?.name))refreshEffects();};
- form.addEventListener('input',onControlEdit);form.addEventListener('change',onControlEdit);
- $('#ai-migration-apply')?.addEventListener('click',()=>{const proposal=data.ai_control_migration?.proposal;if(!proposal)return;form.elements.ai_control_mode.value=proposal.ai_control_mode;form.elements.ai_rate_per_hour.value=proposal.ai_rate_per_hour;form.elements.ai_control_mode.dispatchEvent(new Event('change',{bubbles:true}));form.elements.ai_rate_per_hour.dispatchEvent(new Event('input',{bubbles:true}));form.elements.ai_rate_per_hour.focus();});
- const confirmExpansion=async body=>{
-  const controls=Object.fromEntries(CONTROL_KEYS.map(key=>[key,body[key]]));
-  let result;
-  try{result=await api('/settings/ai/preview','POST',controls);}
-  catch(error){if(alive())saveResult.textContent='AI settings were not saved. Effects could not be previewed: '+error.message;return false;}
-  if(!alive())return false;
-  if(!result.expands)return {};
-  // The server refuses an unconfirmed expansion (#881); send back the confirmation bound to what was shown.
-  const confirmation={confirm_ai_expansion:result.expansion_confirmation};
-  return new Promise(resolve=>{
-   modal('Confirm expanded AI admission or spend',`<p>Saving these AI settings lets Mr Patchy start more AI work or spend more than the saved controls allow:</p><ul id="ai-expansion-list">${result.expansions.map(text=>`<li>${esc(text)}</li>`).join('')}</ul>${resetHtml(result)}<p class="help">${esc(result.limitation)}</p><div class="actions"><button type="button" class="primary" id="ai-expansion-confirm">Save with these expansions</button><button type="button" id="ai-expansion-cancel">Cancel</button></div>`);
-   const dialog=$('#modal'),dialogRevision=modalRevision;let settled=false;
-   const finish=value=>{if(settled)return;settled=true;dialog.removeEventListener('close',onClose);if(dialog.open&&dialogRevision===modalRevision)dialog.close();resolve(value);};
-   const onClose=()=>finish(false);dialog.addEventListener('close',onClose);
-   $('#ai-expansion-confirm').onclick=()=>finish(confirmation);$('#ai-expansion-cancel').onclick=()=>finish(false);
-   $('#ai-expansion-cancel').focus();
-  });
- };
- const load=async()=>{
-  if(busy)return;const ticket=++listGeneration,version=keyRevision;
-  refresh.disabled=true;status.textContent='Loading models using the saved API key…';
-  try{
-   const response=await api('/settings/ai-models');
-   if(!alive()||ticket!==listGeneration||version!==keyRevision)return;
-   const selected=select.value,models=response.models;
-   select.replaceChildren(new Option('Choose an available model',''));
-   if(selected&&selected!=='__manual__'&&!models.includes(selected))select.add(new Option(selected+' · not listed for this key',selected));
-   for(const id of models)select.add(new Option(id,id));
-   select.add(new Option('Enter a model ID manually…','__manual__'));select.value=selected;toggleManual();
-   status.textContent=(selected&&selected!=='__manual__'&&!models.includes(selected)?'The selected model is not listed for this key. Choose another model. ':models.length+' available model IDs loaded. ')+'Listing does not confirm Responses API / structured-output support. Saving is separate from testing.';
-  }catch(error){if(alive()&&ticket===listGeneration&&version===keyRevision)status.textContent=error.message+' Your selection is preserved. You can enter a model ID manually and save it.';}
-  finally{if(alive()&&ticket===listGeneration)refresh.disabled=false;}
- };
- refresh.onclick=load;
- keyForm.onsubmit=async event=>{
-  event.preventDefault();if(busy)return;
-  const input=keyForm.elements.api_key,secret=input.value;let saved=false;
-  ++listGeneration;refresh.disabled=false;setBusy(true);keyResult.textContent='Saving API key…';testResult.textContent='';
-  try{
-   const response=await api('/settings/ai-key','PUT',{api_key:secret});if(!alive())return;
-   keyRevision=response.api_key_revision;input.value='';$('#ai-key-state').textContent='· saved';
-   keyResult.textContent='API key saved. Your model selection is unchanged.';saved=true;settingsFormSaved(keyForm);
-  }catch(error){if(alive())keyResult.textContent='API key was not saved. '+error.message;}
-  finally{if(alive()){setBusy(false);if(saved)load();}}
- };
- form.onsubmit=async event=>{
-  event.preventDefault();if(busy)return;
-  if(keyForm.elements.api_key.value){saveResult.textContent='Save the new API key above first, or clear that field to keep using the saved key.';return;}
-  const test=event.submitter?.id==='ai-test',f=new FormData(form),model=chosen();
-  if(test&&!model){saveResult.textContent='Select or enter a model to test.';return;}
-  const body={ai_model:model,ai_enabled:f.has('ai_enabled'),ai_hourly_limit:+f.get('ai_hourly_limit'),ai_updates_enabled:f.has('ai_updates_enabled'),ai_update_hourly_limit:+f.get('ai_update_hourly_limit'),ai_control_mode:f.get('ai_control_mode'),ai_rate_per_hour:+f.get('ai_rate_per_hour'),ai_daily_cap_usd:+f.get('ai_daily_cap_usd'),ai_budget_timezone:f.get('ai_budget_timezone').trim(),ai_daily_cap_warning_percent:+f.get('ai_daily_cap_warning_percent')};
-  if(controlsRevision)body.expected_ai_controls_revision=controlsRevision;
-  const confirmed=await confirmExpansion(body);
-  if(!confirmed){if(alive()&&!saveResult.textContent.startsWith('AI settings were not saved'))saveResult.textContent='Save cancelled. Nothing was saved; your entries are still in the form.';return;}
-  Object.assign(body,confirmed);
-  ++listGeneration;refresh.disabled=false;setBusy(true);saveResult.textContent='Saving AI settings…';testResult.textContent='';
-  try{
-   const response=await api('/settings/ai','PUT',body);if(!alive())return;
-   keyRevision=response.api_key_revision;if(response.ai_controls_revision)controlsRevision=response.ai_controls_revision;
-   effectsPanel.hidden=true;effectsPanel.textContent='';
-   $('#ai-saved-model').textContent='Saved model: '+(response.ai_model||'None');
-   saveResult.textContent='AI settings saved. Model: '+(response.ai_model||'None')+'.';settingsFormSaved(form);
-   if(test){
-    testResult.textContent='Testing saved model '+response.ai_model+'…';
-    try{
-     const result=await api('/settings/ai-test','POST',{expected_model:response.ai_model,expected_key_revision:keyRevision});
-     if(alive())testResult.textContent=result.detail;
-    }catch(error){if(alive())testResult.textContent='Connection test failed. '+error.message+' The AI settings save succeeded.';}
-   }
-  }catch(error){if(alive())saveResult.textContent='AI settings were not saved. '+error.message+(error.status===409?' Your entries are still in the form; reload Settings to compare them with the current saved controls.':'');}
-  finally{if(alive())setBusy(false);}
- };
- loadHistory();loadSpendByPurpose();if(data.api_key_configured)load();
+ loadHistory();loadSpendByPurpose();
 }
 async function databaseSettings(revision){
  const container=$('#database-settings');

@@ -1,7 +1,7 @@
 const assert=require('assert/strict');
 // Administrator-confirmed AI price catalog (#1487): review, stale-revision refusal and confirmation.
 module.exports=async(page,capture)=>{
- await page.locator('[href="#settings/ai"]').first().click();await page.locator('#ai-settings-form').waitFor();
+ await page.locator('[href="#settings/ai"]').first().click();await page.locator('[href="#settings/ai/limits"]').first().click();await page.locator('#ai-settings-form').waitFor();
  assert.match(await page.locator('#ai-settings-form').textContent(),/bundled with this release/);
  await page.getByRole('button',{name:'Review and confirm prices'}).click();
  const form=page.locator('#price-catalog-form');await form.waitFor();

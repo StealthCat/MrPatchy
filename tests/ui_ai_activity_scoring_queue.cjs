@@ -32,7 +32,7 @@ module.exports=async(page,capture)=>{
   await page.setViewportSize({width:1440,height:1000});
 
   // Same text as Settings → AI for the same reply (one shared renderer).
-  await page.goto(new URL('/#settings/ai',page.url()).href);await page.reload();
+  await page.goto(new URL('/#settings/ai/limits',page.url()).href);await page.reload();
   const settings=page.locator('#scoring-queue');
   await settings.getByText('current pending updates',{exact:false}).waitFor();
   assert.equal(await settings.innerText(),text);

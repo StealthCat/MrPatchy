@@ -1,6 +1,6 @@
 const assert=require('assert/strict');
 // Settings navigation (#513): one grouped index, persistent grouped section navigation,
-// search by familiar terms, cross-links outside Settings, an outline for long pages,
+// search by familiar terms, cross-links outside Settings, focused AI pages,
 // stable #settings/<section> deep links and Back/Forward.
 module.exports=async(page,capture)=>{
  const url=path=>new URL(path,page.url()).href;
@@ -51,19 +51,40 @@ module.exports=async(page,capture)=>{
  await page.locator('#tls-button').waitFor();
  assert.equal(await page.locator('.settings-nav [aria-current=page]').getAttribute('href'),'#settings/https');
 
- // Long pages get an outline; its buttons move focus without changing the route.
+ // AI settings are split into focused pages, nested under AI & models while it is open.
  await page.locator('.settings-nav a[href="#settings/ai"]').click();
- const outline=page.locator('#settings-outline');
- await outline.locator('button',{hasText:'Where AI is used'}).waitFor();
- assert.ok((await outline.locator('button').count())>=4,'the AI page lists its sections');
- assert.equal(await outline.locator('button').first().textContent(),'API key','step numbers are not repeated in the outline');
- await outline.locator('button',{hasText:'Where AI is used'}).click();
- assert.equal(await page.evaluate(()=>document.activeElement?.textContent),'Where AI is used');
+ await page.locator('#ai-model-form').waitFor();
+ const sub=nav.locator('.settings-subnav a');
+ assert.deepEqual(await sub.allTextContents(),['Connection & model','Usage limits','Spend reports','Where AI is used']);
+ assert.equal(await nav.locator('[aria-current=page]').getAttribute('href'),'#settings/ai');
+ assert.equal(await page.locator('#ai-settings-form').count(),0,'usage limits are on their own page');
+ assert.equal(await page.locator('#ai-spend-history').count(),0,'spend reports are on their own page');
+ await page.locator('#ai-status-summary').getByRole('link',{name:'Change usage limits'}).click();
+ await page.locator('#ai-settings-form').waitFor();
+ assert.equal(await nav.locator('[aria-current=page]').getAttribute('href'),'#settings/ai/limits');
+ assert.equal(await page.locator('#breadcrumb').textContent(),'Workspace / Settings / AI & models / Usage limits');
+ assert.equal(await page.title(),'Usage limits · AI & models · Settings · Mr Patchy');
+ assert.equal(await page.locator('#ai-model').count(),0,'the model picker stays on Connection & model');
+ await sub.filter({hasText:'Spend reports'}).click();
+ await page.locator('#ai-spend-purpose').waitFor();
+ await sub.filter({hasText:'Where AI is used'}).click();
+ await page.locator('#ai-connection-inventory h2').waitFor();
+ await page.goBack();await page.locator('#ai-spend-history').waitFor();
+ // An unknown AI page falls back to Connection & model without a dead end.
+ await page.goto(url('/#settings/ai/nope'));
+ await page.locator('#ai-model-form').waitFor();
  assert.equal(await page.evaluate(()=>location.hash),'#settings/ai');
- // Short pages have no outline.
+ // Searching the index finds AI pages by what they hold.
+ await page.goto(url('/#settings'));
+ await page.locator('#settings-search').fill('daily cap');
+ assert.deepEqual(await page.locator('#settings-hub .settings-row-name').allTextContents(),['AI & models › Usage limits']);
+ await page.locator('#settings-search').fill('csv');
+ await page.locator('#settings-hub a[href="#settings/ai/spend"]').click();
+ await page.locator('#ai-spend-history').waitFor();
+ // Other sections have no sub-pages.
  await page.locator('.settings-nav a[href="#settings/history"]').click();
  await page.locator('[name=history_days]').waitFor();
- assert.equal(await outline.isHidden(),true);
+ assert.equal(await nav.locator('.settings-subnav').count(),0);
 
  // Narrow screens: one scrolling row of sections, the current one in view, no page overflow.
  for(const width of [320,390,768]){
