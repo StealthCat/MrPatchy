@@ -410,9 +410,10 @@ function serverIncidentActions(root,hostId,rows,reload){
  });
  const records=(title,url,format,description)=>{
   modal(title,'<p class="help">'+esc(description)+'</p><div id="incident-records"></div><div class="actions"><button id="incident-records-prev">Previous</button><button id="incident-records-next">Next</button></div>');
-  const target=$('#incident-records'),previous=$('#incident-records-prev'),next=$('#incident-records-next'),revision=modalRevision;let offset=0,ticket=0;
-  const load=async()=>{const turn=++ticket;previous.disabled=true;next.disabled=true;try{const data=await api(url+'?offset='+offset);if(!root.isConnected||!target.isConnected||modalRevision!==revision||ticket!==turn)return;target.innerHTML=data.items.map(format).join('')||'<p>No recorded matches or events.</p>';previous.disabled=offset===0;next.disabled=!data.more;}catch(error){if(modalRevision===revision){target.textContent=error.message;previous.disabled=offset===0;}}};
-  previous.onclick=()=>{offset=Math.max(0,offset-50);load();};next.onclick=()=>{offset+=50;load();};load();
+  const target=$('#incident-records'),previous=$('#incident-records-prev'),next=$('#incident-records-next'),revision=modalRevision;
+  const pager=panelPager(()=>root.isConnected&&target.isConnected&&modalRevision===revision,50);
+  const load=async()=>{const request=pager.begin();previous.disabled=true;next.disabled=true;try{const data=await api(url+'?offset='+pager.offset);if(!pager.live(request))return;target.innerHTML=data.items.map(format).join('')||'<p>No recorded matches or events.</p>';previous.disabled=pager.offset===0;next.disabled=!data.more;}catch(error){if(pager.live(request)){target.textContent=error.message;previous.disabled=pager.offset===0;}}};
+  previous.onclick=()=>{pager.offset=Math.max(0,pager.offset-50);load();};next.onclick=()=>{pager.offset+=50;load();};load();
  };
  root.querySelectorAll('[data-incident-case]').forEach(button=>button.onclick=()=>AdminTools.incidentCase(hostId,byId.get(button.dataset.incidentCase),reload));
  root.querySelectorAll('[data-incident-related]').forEach(button=>button.onclick=()=>incidentRelatedEvidence(root,hostId,button.dataset.incidentRelated));
@@ -833,24 +834,24 @@ async function renderExecutionScans(root,hostId,current){
 function incidentRelatedEvidence(root,hostId,incidentId){
  modal('Related security evidence',`<p class="notice">Exact file hashes and paths connect stored records on this server. Matches do not establish causation or malicious intent. Different hashes at one path represent different recorded bytes.</p><div class="actions related-navigation"><button id="related-prev">Newer records</button><button id="related-next">Older records</button><button id="related-retry">Refresh page</button></div><div id="related-summary" role="status"></div><div id="related-items"></div><p class="help">Each page examines up to 50 receipts per source; empty pages do not prove absence. Historical collection gaps and normal observation retention apply. No target contact, AI upload or response authorization occurs.</p>`);
  const target=$('#related-items'),summary=$('#related-summary'),previous=$('#related-prev'),next=$('#related-next'),retry=$('#related-retry'),revision=modalRevision;
- let offset=0,ticket=0,boundary=null,digest='';
+ const pager=panelPager(()=>root.isConnected&&target.isConnected&&modalRevision===revision,50);let boundary=null,digest='';
  const labels={scans:'Scanner findings',executions:'Execution observations',inspections:'File integrity / startup'};
  const relations={path_and_hash:'Same path and SHA-256',hash:'Same SHA-256 at another path',path_different_hash:'Same path · different SHA-256',path_only:'Same path · hash unavailable'};
  const load=async()=>{
-  const turn=++ticket;previous.disabled=true;next.disabled=true;retry.disabled=true;summary.textContent='Searching stored evidence…';
+  const request=pager.begin(),offset=pager.offset;previous.disabled=true;next.disabled=true;retry.disabled=true;summary.textContent='Searching stored evidence…';
   try{
    const query=new URLSearchParams({offset:String(offset)});if(boundary!==null){query.set('as_of',boundary);query.set('expected_digest',digest);}
    const data=await api('/hosts/'+hostId+'/security/incidents/'+incidentId+'/related?'+query);
-   if(!root.isConnected||!target.isConnected||modalRevision!==revision||turn!==ticket)return;
+   if(!pager.live(request))return;
    boundary=data.as_of;digest=data.evidence_digest;
    summary.innerHTML=`<p class="related-identity"><strong>${esc(data.path)}</strong><code>${esc(data.sha256)}</code></p><p class="help">Records ${offset+1}–${offset+data.page_size} per source · Received by ${date(data.as_of)}</p><div class="related-sources">${Object.entries(data.sources).map(([name,source])=>`<span>${esc(labels[name]||name)}: ${source.examined} examined${source.more?' · older records available':''}${source.limited_receipts?' · '+source.limited_receipts+' receipts with gaps/incomplete metadata':''}${source.entries_omitted?' · '+source.entries_omitted+' entries or package groups outside search budget':''}</span>`).join('')}</div>`;
    target.innerHTML=data.items.map(row=>`<article class="card related-record"><h3>${esc(labels[row.source]||row.source)} · ${date(row.received)}</h3><p class="help">Receipt: ${esc(row.id)} · ${esc(row.state)}${row.observed?' · Target observation '+date(row.observed):''}</p>${row.matches.map(match=>`<section><p class="help">${esc(match.kind)}</p><strong>${esc(relations[match.relation]||match.relation)}</strong><p>${esc(match.path)}</p><code>${esc(match.sha256||'No recorded SHA-256')}</code>${row.source==='executions'?`<p class="help">${match.identity_verified?'Identity reported verified':'Identity not verified'} · Capture: ${esc(match.capture)}${match.uid!==undefined?' · UID '+match.uid:''}</p>`:''}</section>`).join('')}${row.matches_omitted?`<p class="help">${row.matches_omitted} additional matches in this receipt omitted.</p>`:''}${row.gaps.length?`<p class="notice">Receipt gaps: ${row.gaps.map(esc).join(' · ')+(row.gaps_omitted?' · '+row.gaps_omitted+' more gaps in receipt':'')}</p>`:''}<a class="button" href="${serverLink(hostId,row.source==='scans'?'security':row.source==='executions'?'history':'integrity')}" data-related-open>Open source history →</a></article>`).join('')||'<p class="notice">No matching records in this page. Review source coverage and search older pages where available.</p>';
    target.querySelectorAll('[data-related-open]').forEach(a=>a.onclick=()=>$('#modal').close());
    previous.disabled=offset===0;next.disabled=!data.more;
-  }catch(error){if(target.isConnected&&modalRevision===revision){summary.textContent=error.message;target.replaceChildren();previous.disabled=offset===0;}}
-  finally{if(retry.isConnected&&modalRevision===revision)retry.disabled=false;}
+  }catch(error){if(pager.live(request)){summary.textContent=error.message;target.replaceChildren();previous.disabled=offset===0;}}
+  finally{if(pager.live(request))retry.disabled=false;}
  };
- previous.onclick=()=>{offset=Math.max(0,offset-50);load();};next.onclick=()=>{offset+=50;load();};retry.onclick=load;load();
+ previous.onclick=()=>{pager.offset=Math.max(0,pager.offset-50);load();};next.onclick=()=>{pager.offset+=50;load();};retry.onclick=load;load();
 }
 
 
