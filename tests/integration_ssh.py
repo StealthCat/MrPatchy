@@ -660,11 +660,12 @@ print(json.dumps(matches))"""
             # target's own signed APT configuration with a real `apt-get download`.
             from app import repository_verification as trusted
             inv=ssh.call(host,{'action':'inventory'})
-            paths=['/usr/sbin/sshd','/usr/bin/dash',fixture_path]
+            # ca-certificates is Architecture: all, the common case for packaged scripts.
+            paths=['/usr/sbin/sshd','/usr/bin/dash','/usr/sbin/update-ca-certificates',fixture_path]
             hints=trusted.owners(host,paths,call=ssh.call)
-            for path in paths[:2]:
+            for path,package in zip(paths,('openssh-server','dash','ca-certificates')):
                 owner=hints[path]
-                assert owner and owner['package'] in ('openssh-server','dash'),(path,owner)
+                assert owner and owner['package']==package,(path,owner)
                 files,source=trusted.fetch_debian(host.id,inv,{},owner['package'],owner['version'],owner['architecture'])
                 assert source['artifact_sha256'] and source['method'].startswith('apt-get download'),source
                 assert files.get(owner['path'])==run('docker','exec',name,'sha256sum',path).split()[0],(path,owner,len(files))
@@ -674,7 +675,7 @@ print(json.dumps(matches))"""
             try:trusted.fetch_debian(host.id,inv,{},owner['package'],owner['version'],owner['architecture'])
             except Exception as error:print('Unserved local package refused for trusted verification:',type(error).__name__,str(error)[:200])
             else:raise AssertionError('A package no signed repository serves was authenticated')
-            print('Live trusted repository verification passed: package-owners hints and apt-get download from the target\'s signed repositories, merged-/usr ownership, unserved local package')
+            print('Live trusted repository verification passed: package-owners hints and apt-get download from the target\'s signed repositories, merged-/usr ownership, an Architecture: all package, unserved local package')
         key=next(iter(snapshot['inventory']['keys'].values()))
         ssh.call(host,{'action':'key','name':'review-fixture.gpg','data':key})
         source_path='/etc/yum.repos.d/review.repo' if rpm else '/etc/apt/sources.list.d/review.sources'
