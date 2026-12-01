@@ -94,9 +94,9 @@ def response_service_state(value):
     return 'healthy' if (value['LoadState']=='loaded' and value['ActiveState']=='active' and value['SubState'] in ('running','exited') and value['Result']=='success' and value['ExecMainCode'] in (0,1) and value['ExecMainStatus']==0 and (value['SubState']!='running' or value['MainPID']>0)) else 'problem'
 
 def response_service_boot():
-    value=Path('/proc/sys/kernel/random/boot_id').read_text()[:100].strip()
-    if not re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',value):raise ValueError('Boot identity unavailable')
-    return value
+    try:from bridge import boot_id
+    except ImportError:from target.bridge import boot_id
+    return boot_id()
 
 def response_service_query(unit,timeout):
     try:from bridge import bounded
@@ -158,10 +158,11 @@ def reboot_state(flag=Path('/var/run/reboot-required'),packages=Path('/var/run/r
     validated; nothing is executed."""
     required=flag.is_file();names=[];truncated=False
     if not required:
-        try:
-            current=boot.read_text()[:100].strip()
-            required=bool(current) and marker.is_file() and marker.stat().st_size<200 and marker.read_text().strip()==current
-        except OSError:required=False
+        try:from bridge import rpm_reboot_marker_current
+        except ImportError:from target.bridge import rpm_reboot_marker_current
+        # One bounded, no-follow marker read compared with the validated boot identity.
+        try:required=rpm_reboot_marker_current(marker,boot)
+        except (OSError,ValueError):required=False
     if required:
         try:
             if packages.is_file() and packages.stat().st_size<64_000:
