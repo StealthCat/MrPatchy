@@ -8,9 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from target import agent
+from target import agent, bridge
 
 AGENT_SOURCE=Path(agent.__file__).read_text()
+BRIDGE_SOURCE=Path(bridge.__file__).read_text()
+TARGET_SOURCES={path.name:path.read_text() for path in Path(agent.__file__).parent.glob('*.py')}
 
 
 def open_bytes(tmp_path,data):
@@ -79,16 +81,23 @@ def test_published_payload_check_still_accepts_the_approved_bytes(tmp_path):
 
 
 def test_verification_reads_are_not_hand_copied_again():
-    # The helper is now the only 64 KiB bounded read loop; the evidence copy goes through it with a sink.
-    assert len(re.findall(r'digest=hashlib\.sha256\(\);total=0',AGENT_SOURCE))==1
-    assert len(re.findall(r'os\.read\((?:fd|source),65536\)',AGENT_SOURCE))==1
+    # The bridge's helper is the target's only bounded hash loop; the agent delegates to it, and the
+    # evidence copy goes through it with a sink.
+    for name,source in TARGET_SOURCES.items():
+        expected=1 if name=='bridge.py' else 0
+        assert len(re.findall(r'hashlib\.sha256\(\)',source))==expected,name
+        assert len(re.findall(r'os\.read\((?:fd|file_fd|source),(?:65536|1024\*1024)\)',source))==expected,name
+        assert len(re.findall(r'\.read\(1024\*1024\)',source))==0,name
+    assert '_bridge().bounded_fd_sha256(' in AGENT_SOURCE
     for message in ('Vault verification budget exceeded','Evidence export exceeded its budget',
                     'Response verification budget exceeded','Published hash budget exceeded',
                     'Hash budget exhausted','Vendor hashing limit exceeded','Evidence read budget exceeded',
                     'Evidence copy budget exceeded'):
         assert AGENT_SOURCE.count(message)==1
     assert AGENT_SOURCE.count('Staging hash budget exceeded')==2
-    assert len(re.findall(r'=bounded_fd_sha256\(fd,',AGENT_SOURCE))==9
+    assert len(re.findall(r'=bounded_fd_sha256\(fd,',AGENT_SOURCE))==10
+    assert len(re.findall(r'=bounded_fd_sha256\(stream\.fileno\(\),',AGENT_SOURCE))==1
+    assert len(re.findall(r'=bounded_fd_sha256\(file_fd,',BRIDGE_SOURCE))==1
     assert len(re.findall(r'=bounded_fd_sha256\(source,[^\n]*\n[^\n]*sink=stream\.write\)',AGENT_SOURCE))==1
 
 
@@ -156,3 +165,66 @@ def test_vendor_inspect_charges_a_partly_read_file_to_the_cumulative_budget(tmp_
     assert limits==[32*1024*1024,6]
     assert result['gaps']==[str(path)+': TimeoutError' for path in paths] and result['skipped']==2
     assert result['examined']==0 and result['findings']==[]
+
+
+def test_budget_error_is_separate_from_the_growth_error(tmp_path,monkeypatch):
+    fd=open_bytes(tmp_path,b'x'*11)
+    try:
+        with pytest.raises(ValueError,match='^grew$'):
+            bridge.bounded_fd_sha256(fd,10,ValueError,'grew',deadline=float('inf'),budget=(TimeoutError,'late'))
+    finally:os.close(fd)
+    fd=open_bytes(tmp_path,b'abc')
+    try:
+        with pytest.raises(TimeoutError,match='^late$'):
+            bridge.bounded_fd_sha256(fd,10,ValueError,'grew',deadline=time.monotonic()-1,budget=(TimeoutError,'late'))
+    finally:os.close(fd)
+
+
+def test_agent_helper_delegates_to_the_bridge_with_its_own_default_budget(tmp_path,monkeypatch):
+    calls=[]
+    real=bridge.bounded_fd_sha256
+    def record(*args,**kwargs):
+        calls.append(kwargs);return real(*args,**kwargs)
+    monkeypatch.setattr(bridge,'bounded_fd_sha256',record)
+    monkeypatch.setattr(agent,'_bridge',lambda:bridge)
+    fd=open_bytes(tmp_path,b'abc')
+    try:
+        before=time.monotonic()
+        assert agent.bounded_fd_sha256(fd,10,ValueError,'over')==(hashlib.sha256(b'abc').hexdigest(),3)
+    finally:os.close(fd)
+    assert len(calls)==1
+    assert before+agent.EVIDENCE_HASH_SECONDS<=calls[0]['deadline']<=time.monotonic()+agent.EVIDENCE_HASH_SECONDS
+
+
+def test_hash_artifact_uses_the_shared_read_and_keeps_its_messages(tmp_path,monkeypatch):
+    path=tmp_path/'artifact';path.write_bytes(b'a'*200_000)
+    seen=[]
+    real=bridge.bounded_fd_sha256
+    def record(fd,limit,error,message,**kwargs):
+        seen.append((limit,message,kwargs.get('budget')));return real(fd,limit,error,message,**kwargs)
+    monkeypatch.setattr(bridge,'bounded_fd_sha256',record)
+    monkeypatch.setattr(agent,'_bridge',lambda:bridge)
+    assert agent.hash_artifact(path,{})==hashlib.sha256(b'a'*200_000).hexdigest()
+    assert seen==[(128*1024*1024,'File grew beyond the hash limit',(ValueError,'Hash time budget exceeded'))]
+    real_read=os.read
+    monkeypatch.setattr(os,'read',lambda fd,size:real_read(fd,size) or b'g'*size)
+    monkeypatch.setattr(bridge,'bounded_fd_sha256',lambda fd,limit,*args,**kwargs:real(fd,1024,*args,**kwargs))
+    path.write_bytes(b'b')
+    with pytest.raises(ValueError,match='^File grew beyond the hash limit$'):agent.hash_artifact(path,{})
+
+
+def test_agent_file_status_hashes_through_the_shared_read_and_rejects_growth(tmp_path,monkeypatch):
+    path=tmp_path/'managed';path.write_bytes(b'managed bytes')
+    monkeypatch.setattr(bridge.os,'fstat',lambda fd,real=os.fstat:_root_owned(real(fd)))
+    result=bridge.agent_file_status(str(path))
+    assert result['sha256']==hashlib.sha256(b'managed bytes').hexdigest()
+    real_read=os.read
+    monkeypatch.setattr(bridge.os,'read',lambda fd,size:real_read(fd,size) or b'g'*size)
+    assert bridge.agent_file_status(str(path))=={'unsafe':True}
+
+
+def _root_owned(info):
+    values={name:getattr(info,name) for name in dir(info) if name.startswith('st_')}
+    values['st_uid']=0;values['st_mode']=info.st_mode&~0o022
+    from types import SimpleNamespace
+    return SimpleNamespace(**values)
