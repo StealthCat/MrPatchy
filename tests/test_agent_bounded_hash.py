@@ -79,10 +79,80 @@ def test_published_payload_check_still_accepts_the_approved_bytes(tmp_path):
 
 
 def test_verification_reads_are_not_hand_copied_again():
-    # The helper plus the evidence copy, which also writes the partial file.
-    assert len(re.findall(r'sha256\(\);[^\n]*deadline=time\.monotonic\(\)\+',AGENT_SOURCE))==2
+    # The helper is now the only 64 KiB bounded read loop; the evidence copy goes through it with a sink.
+    assert len(re.findall(r'digest=hashlib\.sha256\(\);total=0',AGENT_SOURCE))==1
+    assert len(re.findall(r'os\.read\((?:fd|source),65536\)',AGENT_SOURCE))==1
     for message in ('Vault verification budget exceeded','Evidence export exceeded its budget',
-                    'Response verification budget exceeded','Published hash budget exceeded'):
+                    'Response verification budget exceeded','Published hash budget exceeded',
+                    'Hash budget exhausted','Vendor hashing limit exceeded','Evidence read budget exceeded',
+                    'Evidence copy budget exceeded'):
         assert AGENT_SOURCE.count(message)==1
     assert AGENT_SOURCE.count('Staging hash budget exceeded')==2
-    assert len(re.findall(r'=bounded_fd_sha256\(fd,',AGENT_SOURCE))==6
+    assert len(re.findall(r'=bounded_fd_sha256\(fd,',AGENT_SOURCE))==9
+    assert len(re.findall(r'=bounded_fd_sha256\(source,[^\n]*\n[^\n]*sink=stream\.write\)',AGENT_SOURCE))==1
+
+
+def test_caller_deadline_replaces_the_default_budget(tmp_path,monkeypatch):
+    # An absolute caller deadline is honoured even when the default 30-second budget would still allow the read.
+    monkeypatch.setattr(agent.time,'monotonic',lambda:100.0)
+    fd=open_bytes(tmp_path,b'abc')
+    try:
+        with pytest.raises(TimeoutError,match='^Evidence read budget exceeded$'):
+            agent.bounded_fd_sha256(fd,1024,TimeoutError,'Evidence read budget exceeded',deadline=99.0)
+    finally:os.close(fd)
+    fd=open_bytes(tmp_path,b'abc')
+    try:assert agent.bounded_fd_sha256(fd,1024,TimeoutError,'x',deadline=100.0)==(hashlib.sha256(b'abc').hexdigest(),3)
+    finally:os.close(fd)
+
+
+def test_sink_receives_every_byte_within_the_limit_and_nothing_past_it(tmp_path):
+    data=os.urandom(150_000);fd=open_bytes(tmp_path,data);received=bytearray()
+    try:assert agent.bounded_fd_sha256(fd,len(data),ValueError,'over',sink=received.extend)[1]==len(data)
+    finally:os.close(fd)
+    assert bytes(received)==data
+    fd=open_bytes(tmp_path,data);received=bytearray()
+    try:
+        with pytest.raises(ValueError,match='^over$'):
+            agent.bounded_fd_sha256(fd,100_000,ValueError,'over',sink=received.extend)
+    finally:os.close(fd)
+    # Only whole chunks that passed the limit check reached the sink.
+    assert len(received)<=100_000 and bytes(received)==data[:len(received)]
+
+
+def vendor_manifest(paths):
+    return {'package':'demo','architecture':'amd64','version':'1.0-1',
+            'entries':[{'path':str(path),'sha256':hashlib.sha256(path.read_bytes()).hexdigest(),
+                        'size':path.stat().st_size} for path in paths]}
+
+
+def test_vendor_inspect_matches_and_reports_changed_content_through_the_shared_read(tmp_path,monkeypatch):
+    monkeypatch.setattr(agent,'vendor_identity',lambda manifest:None)
+    same=tmp_path/'same';same.write_bytes(b'vendor default\n')
+    changed=tmp_path/'changed';changed.write_bytes(b'original\n')
+    manifest=vendor_manifest([same,changed]);changed.write_bytes(b'modified!\n')
+    result=agent.vendor_inspect(manifest)
+    assert result['examined']==2 and result['gaps']==[]
+    assert result['findings']==[{'path':str(changed),'status':'content_differs','expected_sha256':manifest['entries'][1]['sha256'],
+                                 'observed_sha256':hashlib.sha256(b'modified!\n').hexdigest()}]
+
+
+def test_vendor_inspect_charges_a_partly_read_file_to_the_cumulative_budget(tmp_path,monkeypatch):
+    """A file that fails part-way still spends the shared 128 MiB budget, as the hand-written loop did.
+
+    The first read stands in for a large file by leaving its offset 6 bytes short of the cumulative
+    ceiling, so only 6 bytes of budget remain for the 10-byte second file."""
+    monkeypatch.setattr(agent,'vendor_identity',lambda manifest:None)
+    paths=[]
+    for index in range(2):
+        path=tmp_path/f'file{index}';path.write_bytes(b'v'*10);paths.append(path)
+    limits=[];real=agent.bounded_fd_sha256
+    def first_fails_after_reading(fd,limit,error,message,**options):
+        limits.append(limit)
+        if len(limits)==1:
+            os.lseek(fd,128*1024*1024-6,os.SEEK_SET);raise error(message)
+        return real(fd,limit,error,message,**options)
+    monkeypatch.setattr(agent,'bounded_fd_sha256',first_fails_after_reading)
+    result=agent.vendor_inspect(vendor_manifest(paths))
+    assert limits==[32*1024*1024,6]
+    assert result['gaps']==[str(path)+': TimeoutError' for path in paths] and result['skipped']==2
+    assert result['examined']==0 and result['findings']==[]

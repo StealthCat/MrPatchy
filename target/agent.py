@@ -4699,15 +4699,9 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory_fd)
                 opened=os.fstat(fd)
                 if (opened.st_dev,opened.st_ino)!=(before.st_dev,before.st_ino):raise ValueError('File replaced')
-                digest=hashlib.sha256();total=0
-                while True:
-                    chunk=os.read(fd,65536)
-                    if not chunk:break
-                    total+=len(chunk)
-                    if total>1024*1024 or time.monotonic()>deadline:raise TimeoutError('Hash budget exhausted')
-                    digest.update(chunk)
-                    if content is not None:content.extend(chunk)
-                row.update(kind='regular',sha256=digest.hexdigest())
+                sha256,_=bounded_fd_sha256(fd,1024*1024,TimeoutError,'Hash budget exhausted',deadline=deadline,
+                                           sink=content.extend if content is not None else None)
+                row.update(kind='regular',sha256=sha256)
                 after=os.fstat(fd)
                 if (before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=(after.st_size,after.st_mtime_ns,after.st_ctime_ns):
                     raise ValueError('File changed')
@@ -4984,21 +4978,18 @@ def vendor_inspect(manifest):
                     fd=os.open(path.name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=parent)
                     opened=os.fstat(fd)
                     if (before.st_dev,before.st_ino)!=(opened.st_dev,opened.st_ino):raise ValueError('File replaced before read')
-                    digest=hashlib.sha256();size=0
-                    while True:
-                        chunk=os.read(fd,65536)
-                        if not chunk:break
-                        size+=len(chunk);total+=len(chunk)
-                        if size>32*1024*1024 or total>128*1024*1024 or time.monotonic()>deadline:raise TimeoutError('Vendor hashing limit exceeded')
-                        digest.update(chunk)
+                    # The per-file limit is also capped by what remains of the cumulative 128 MiB budget.
+                    # Every byte read counts toward that budget, including a file that failed part-way.
+                    try:observed,size=bounded_fd_sha256(fd,min(32*1024*1024,128*1024*1024-total),TimeoutError,'Vendor hashing limit exceeded',deadline=deadline)
+                    finally:total+=os.lseek(fd,0,os.SEEK_CUR)
                     after=os.fstat(fd);named=os.stat(path.name,dir_fd=parent,follow_symlinks=False)
                     if (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=(after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns,after.st_ctime_ns) or (named.st_dev,named.st_ino,named.st_ctime_ns)!=(before.st_dev,before.st_ino,before.st_ctime_ns):raise ValueError('File changed during read')
                     with scan_root(path.parent) as current:
                         a=os.fstat(current);b=os.fstat(parent)
                         if (a.st_dev,a.st_ino)!=(b.st_dev,b.st_ino):raise ValueError('Parent replaced during read')
                 result['examined']+=1
-                if digest.hexdigest()!=entry['sha256'] or size!=entry['size']:
-                    result['findings'].append({'path':str(path),'status':'content_differs','expected_sha256':entry['sha256'],'observed_sha256':digest.hexdigest()})
+                if observed!=entry['sha256'] or size!=entry['size']:
+                    result['findings'].append({'path':str(path),'status':'content_differs','expected_sha256':entry['sha256'],'observed_sha256':observed})
             except FileNotFoundError:
                 result['findings'].append({'path':str(path),'status':'missing'})
                 result['examined']+=1
@@ -5021,20 +5012,25 @@ EVIDENCE_ROOT=Path('/var/lib/mrpatchy-evidence')
 EVIDENCE_HASH_SECONDS=30
 
 
-def bounded_fd_sha256(fd,limit,error,message,chunks=None):
+def bounded_fd_sha256(fd,limit,error,message,chunks=None,deadline=None,sink=None):
     """Hash fd to EOF, failing closed past `limit` bytes or the time budget.
 
     One copy of the bounded verification read shared by vault, evidence,
-    response and repair checks. Returns (hexdigest, total bytes). When
-    `chunks` is a list, the bytes read are appended to it.
+    response, repair, inventory and vendor-default checks. Returns
+    (hexdigest, total bytes). `deadline` is an absolute time.monotonic()
+    value (default: EVIDENCE_HASH_SECONDS from now). When `chunks` is a list,
+    the bytes read are appended to it; `sink` is called with each chunk after
+    the limit check, so a caller never receives bytes past the limit.
     """
-    digest=hashlib.sha256();total=0;deadline=time.monotonic()+EVIDENCE_HASH_SECONDS
+    digest=hashlib.sha256();total=0
+    if deadline is None:deadline=time.monotonic()+EVIDENCE_HASH_SECONDS
     while True:
         chunk=os.read(fd,65536)
         if not chunk:break
         total+=len(chunk)
         if total>limit or time.monotonic()>deadline:raise error(message)
         if chunks is not None:chunks.append(chunk)
+        if sink is not None:sink(chunk)
         digest.update(chunk)
     return digest.hexdigest(),total
 
@@ -5055,18 +5051,12 @@ def evidence_prepare(expected):
             if not stat.S_ISREG(before.st_mode) or before.st_size>32*1024*1024 or (before.st_dev,before.st_ino)!=(expected['device'],expected['inode']):raise ValueError('Detected file changed or is outside regular-file limits')
             fd=os.open(path.name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=parent)
             if evidence_identity(os.fstat(fd))!=evidence_identity(before):raise ValueError('Evidence replaced before reading')
-            digest=hashlib.sha256();total=0
-            while True:
-                chunk=os.read(fd,65536)
-                if not chunk:break
-                total+=len(chunk)
-                if total>32*1024*1024 or time.monotonic()>deadline:raise TimeoutError('Evidence read budget exceeded')
-                digest.update(chunk)
+            observed,_=bounded_fd_sha256(fd,32*1024*1024,TimeoutError,'Evidence read budget exceeded',deadline=deadline)
             if evidence_identity(os.fstat(fd))!=evidence_identity(before) or evidence_identity(os.stat(path.name,dir_fd=parent,follow_symlinks=False))!=evidence_identity(before):raise ValueError('Evidence changed while reading')
             with scan_root(path.parent) as current:
                 a=os.fstat(current);b=os.fstat(parent)
                 if (a.st_dev,a.st_ino)!=(b.st_dev,b.st_ino):raise ValueError('Evidence parent replaced')
-            if digest.hexdigest()!=sha:raise ValueError('Evidence hash changed since detection')
+            if observed!=sha:raise ValueError('Evidence hash changed since detection')
             return {'path':str(path),'sha256':sha,'identity':evidence_identity(before),'parent':{'dev':b.st_dev,'ino':b.st_ino}}
     finally:
         if fd is not None:os.close(fd)
@@ -5157,16 +5147,11 @@ def evidence_preserve(identifier,snapshot=None,status_only=False):
                         source=os.open(path.name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=parent)
                         if evidence_identity(os.fstat(source))!=snapshot['identity']:raise ValueError('Evidence changed before copying')
                         output=os.open('partial',os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=directory)
-                        digest=hashlib.sha256();total=0;deadline=time.monotonic()+30
                         with os.fdopen(os.dup(output),'wb') as stream:
-                            while True:
-                                chunk=os.read(source,65536)
-                                if not chunk:break
-                                total+=len(chunk)
-                                if total>32*1024*1024 or time.monotonic()>deadline:raise TimeoutError('Evidence copy budget exceeded')
-                                digest.update(chunk);stream.write(chunk)
+                            copied,_=bounded_fd_sha256(source,32*1024*1024,TimeoutError,'Evidence copy budget exceeded',
+                                                       deadline=time.monotonic()+30,sink=stream.write)
                             stream.flush();os.fsync(stream.fileno())
-                        if digest.hexdigest()!=snapshot['sha256'] or evidence_identity(os.fstat(source))!=snapshot['identity']:raise ValueError('Evidence changed during copy')
+                        if copied!=snapshot['sha256'] or evidence_identity(os.fstat(source))!=snapshot['identity']:raise ValueError('Evidence changed during copy')
                         if evidence_prepare(expected)!=snapshot:raise ValueError('Evidence path changed during copy')
                         os.rename('partial','content',src_dir_fd=directory,dst_dir_fd=directory);os.fsync(directory)
                         receipt['state']='preserved';receipt['finished']=time.time();evidence_write(directory,'receipt.json',receipt)
