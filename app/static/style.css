@@ -127,6 +127,10 @@ main { margin-left: calc(var(--sidebar) + 32px); padding: 0 32px; max-width: 190
 .notification-toast { pointer-events:auto;padding:14px 16px;border:1px solid var(--line-bright);border-left:4px solid #f49a91;border-radius:16px;background:linear-gradient(var(--glass-strong),var(--glass-strong)),#0d1d24;backdrop-filter:blur(18px);box-shadow:0 18px 44px #020911aa;animation:notification-toast-in .18s ease-out; }
 .notification-toast[data-severity="critical"] { border-left-color:var(--red); }
 .notification-toast .notification-severity { color:var(--red);background:#ffb1a814; }
+.notification-toast[data-severity="medium"] { border-left-color:var(--amber); }
+.notification-toast[data-severity="medium"] .notification-severity { color:var(--amber);background:#f7cf8a14; }
+.notification-toast[data-severity="low"],.notification-toast[data-severity="info"] { border-left-color:var(--blue); }
+.notification-toast[data-severity="low"] .notification-severity,.notification-toast[data-severity="info"] .notification-severity { color:var(--muted);background:#a7bdc714; }
 .notification-toast .notification-reason { margin:8px 0 10px; }
 @keyframes notification-toast-in { from { opacity:0;transform:translateY(8px); } to { opacity:1;transform:none; } }
 .notification-center-controls { margin-bottom:14px; }

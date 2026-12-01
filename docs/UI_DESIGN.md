@@ -460,6 +460,23 @@ load are a baseline and never toast. Issue #729 shows each new revision's toast 
 only one open tab of the same account. A tab that catches up later skips toasts
 another tab already showed, while the bell and center still list the notification.
 
+Issue #1976 extends toasts to every severity the user can see. Info, low and medium
+toasts auto-hide after ten seconds, pausing on hover or focus. High and critical
+toasts carry no timer: they stay until Hide, until the notification is read,
+dismissed or resolved (seen in the bell's recent page or a newer arrival
+revision), or until logout. When more than three toasts would show, the oldest
+auto-hiding toast leaves first, and a burst summary lists counts per severity
+(for example `5 new notifications need attention: 1 critical, 2 high, 2 medium.`)
+and persists whenever it covers a high or critical item. A burst replaces only
+auto-hiding toasts: persistent high/critical toasts keep their card and Open action.
+Only when they would leave no room for the summary are the lowest-severity, oldest
+ones folded into it, with their severity (for example `4 new notifications: 2 low,
+2 info. 1 earlier toast still needs attention: 1 critical.`), and the summary then
+persists too. Persistent arrivals across several updates follow the same rule: when
+only persistent toasts remain over the limit, the lowest-severity, oldest ones (and
+any earlier summary) fold into one persistent summary such as `2 more notifications
+need attention: 2 high.`, so an unread critical toast is never evicted silently.
+
 
 ### v1.24.0 — Exact-match readiness on assessment detail
 
