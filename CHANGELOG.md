@@ -1,3 +1,11 @@
+## 1.165.11 — 2026-11-29
+
+1. [PR #1782](https://github.com/StealthCat/MrPatchy/pull/1782): Re-pin the `python:3.15-slim-bookworm` base image to digest `498829c` (same tag rebuilt upstream; Dependabot). Rebuilt images pick up upstream base-image updates.
+2. [PR #1785](https://github.com/StealthCat/MrPatchy/pull/1785): Update the ruff lint tool from 0.17.5 to 0.17.6 (Dependabot). CI linting only; no runtime change.
+3. [PR #1786](https://github.com/StealthCat/MrPatchy/pull/1786): Update PyYAML in `requirements-configure.txt` from 6.0.3 to 6.0.4 (Dependabot). It is used only by the configuration tooling, and the hashed runtime lock is unchanged.
+
+Integrated together through batch [PR #1931](https://github.com/StealthCat/MrPatchy/pull/1931). This source update does not publish a Docker image.
+
 ## 1.165.10 — 2026-11-29
 
 1. [PR #1925](https://github.com/StealthCat/MrPatchy/pull/1925): Registered triage workers now read AI configuration, the saved credential, their registration and their boot-specific drain control in one settings query during admission, instead of three. The later credential refresh under the server queue gate and the active-lease registration recheck are unchanged. Current drain, stale or replaced registrations, previous-boot controls and malformed controls keep their earlier decisions. Compatibility: no schema, API or configuration change. Fixes #1922.
