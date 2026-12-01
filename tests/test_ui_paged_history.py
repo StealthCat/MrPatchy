@@ -146,6 +146,7 @@ PANELS = {
     'publication': 20,
     'execution-scan': 20,
     'retained-security': 20,
+    'inspection': 6,
 }
 
 
@@ -160,7 +161,10 @@ def test_every_paged_panel_uses_the_shared_guarded_pager():
         assert sum(SERVER.count(f"pager.bind({scope},'{prefix}',load)") for scope in ('panel', 'container', 'root')) == 1, prefix
         for suffix in ('prev', 'next', 'refresh'):
             assert f'id="{prefix}-{suffix}"' in SERVER, (prefix, suffix)
-    assert SERVER.count('if(!pager.live(request))return;') == len(PANELS)
+    # serverSecurity pages incidents and scan history in one request with its own
+    # buttons, so it shares a guarded pager without bind() (tests/test_ui_paged_security_panels.py).
+    assert SERVER.count('if(!pager.live(request))return;') == len(PANELS) + 1
+    assert SERVER.count('const pager=panelPager(alive);') == 1
     assert "pager.run(load,error=>panelError(container,'Startup-change incidents',error,incidentsLoad))" in SERVER
 
 
