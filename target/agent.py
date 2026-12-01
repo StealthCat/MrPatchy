@@ -93,10 +93,21 @@ def response_service_properties(value):
 def response_service_state(value):
     return 'healthy' if (value['LoadState']=='loaded' and value['ActiveState']=='active' and value['SubState'] in ('running','exited') and value['Result']=='success' and value['ExecMainCode'] in (0,1) and value['ExecMainStatus']==0 and (value['SubState']!='running' or value['MainPID']>0)) else 'problem'
 
+AGENT_LIB='/usr/local/lib/mrpatchy'
+
+
+def _bridge():
+    """The deployed bridge module. The collector runs as python3 -I, which leaves the
+    script directory off sys.path, so add the managed library directory first."""
+    import sys
+    if AGENT_LIB not in sys.path:sys.path.insert(0,AGENT_LIB)
+    try:import bridge as module
+    except ImportError:from target import bridge as module
+    return module
+
+
 def response_service_boot():
-    value=Path('/proc/sys/kernel/random/boot_id').read_text()[:100].strip()
-    if not re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',value):raise ValueError('Boot identity unavailable')
-    return value
+    return _bridge().boot_id()
 
 def response_service_query(unit,timeout):
     try:from bridge import bounded
@@ -158,10 +169,9 @@ def reboot_state(flag=Path('/var/run/reboot-required'),packages=Path('/var/run/r
     validated; nothing is executed."""
     required=flag.is_file();names=[];truncated=False
     if not required:
-        try:
-            current=boot.read_text()[:100].strip()
-            required=bool(current) and marker.is_file() and marker.stat().st_size<200 and marker.read_text().strip()==current
-        except OSError:required=False
+        # One bounded, no-follow marker read compared with the validated boot identity.
+        try:required=_bridge().rpm_reboot_marker_current(marker,boot)
+        except (OSError,ValueError):required=False
     if required:
         try:
             if packages.is_file() and packages.stat().st_size<64_000:

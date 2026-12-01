@@ -256,10 +256,39 @@ def transaction_path(job):
     return directory/(job+'.json')
 
 
-def boot_id():
-    value=Path('/proc/sys/kernel/random/boot_id').read_text()[:100].strip()
-    if not re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',value):raise ValueError('Boot identity unavailable')
+BOOT_ID_PATH=Path('/proc/sys/kernel/random/boot_id')
+BOOT_ID_PATTERN=r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
+RPM_REBOOT_MARKER=ROOT/'rpm-reboot-required'
+
+
+def valid_boot_id(value):
+    """True only for the kernel's lowercase UUID boot identity; the one shared format check."""
+    return isinstance(value,str) and re.fullmatch(BOOT_ID_PATTERN,value) is not None
+
+
+def boot_id(path=BOOT_ID_PATH):
+    """The one validated boot-identity reader for the bridge, agent, release and RPM helpers."""
+    value=Path(path).read_text()[:100].strip()
+    if not valid_boot_id(value):raise ValueError('Boot identity unavailable')
     return value
+
+
+def rpm_reboot_marker_current(marker=RPM_REBOOT_MARKER,boot=BOOT_ID_PATH):
+    """True when the RPM reboot marker names the current validated boot.
+
+    The marker is opened without following symlinks and read only up to 200 bytes from a
+    regular file, so a replaced marker cannot point the root bridge at a device or a huge file.
+    A missing, irregular, oversized or unreadable marker is False. A malformed current boot
+    identity raises ValueError, as boot_id() does, so callers keep their fail-closed handling."""
+    try:fd=os.open(str(marker),os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|getattr(os,'O_CLOEXEC',0))
+    except OSError:return False
+    try:
+        info=os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size>=200:return False
+        recorded=os.read(fd,200).decode('ascii','replace').strip()
+    except OSError:return False
+    finally:os.close(fd)
+    return valid_boot_id(recorded) and recorded==boot_id(boot)
 
 
 def schedule_reboot(journal,state,rollback=False):
@@ -665,7 +694,7 @@ def handle(req):
                                    env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'},limit=1_000_000)
         if diagnostics.strip():raise RuntimeError('Unable to obtain an unambiguous failed-unit health snapshot')
         active_out,_active_err,active_code=bounded(['systemctl','is-active','mrpatchy-agent'],timeout=15,limit=32000,allowed_codes=(0,1,2,3,4),return_status=True)
-        return {'failed_units':failed.strip(),'reboot_required':Path('/var/run/reboot-required').exists() or (rpm_backend() and (ROOT/'rpm-reboot-required').is_file() and (ROOT/'rpm-reboot-required').read_text().strip()==boot_id()),
+        return {'failed_units':failed.strip(),'reboot_required':Path('/var/run/reboot-required').exists() or (rpm_backend() and rpm_reboot_marker_current()),
                 'collector_active':active_code==0 and active_out.strip()=='active'}
     if action == 'agent-status':return agent_status()
     if action == 'verify':return agent_status()  # legacy alias; never stats or follows unchecked paths
