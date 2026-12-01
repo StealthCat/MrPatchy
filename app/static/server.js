@@ -113,8 +113,14 @@ async function serverOverview(revision,{root,hostId,previous}){
     if(!current())return;
     let reason=error.name==='TimeoutError'?'The request timed out.':esc(error.message);
     if(panel.hasAttribute('data-loaded'))reason+=' Showing the previous result.';
-    panel.insertAdjacentHTML('beforeend',PatchyUI.error('Unable to load '+label,reason,`<button type="button" data-retry>Retry ${label}</button>`));
-    if(!panel.hasAttribute('data-loaded'))panel.querySelector('[role=status]')?.remove();
+    const retry=`<button type="button" data-retry>Retry ${label}</button>`;
+    if(key==='spool' && !panel.hasAttribute('data-loaded')){
+     panel.innerHTML=spoolCard(null,hostId);
+     panel.firstElementChild.insertAdjacentHTML('beforeend',`<p role="alert">${reason}</p>${retry}`);
+    }else{
+     if(!panel.hasAttribute('data-loaded'))panel.replaceChildren();
+     panel.insertAdjacentHTML('beforeend',PatchyUI.error('Unable to load '+label,reason,retry));
+    }
     panel.querySelector('[data-retry]').onclick=load;
    }finally{panel.removeAttribute('aria-busy');}
   }
