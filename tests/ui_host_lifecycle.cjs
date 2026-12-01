@@ -24,9 +24,11 @@ module.exports=async(page,capture)=>{
   await page.locator('#host-lifecycle-form [name=confirmation]').waitFor();assert.equal(writes.length,0);
   await page.locator('#close-modal').click();
 
+  await page.locator('.server-directory-card .lifecycle-actions:not([open]) > summary').click();
   await page.getByRole('button',{name:'Disable server',exact:true}).click();assert.equal(writes.length,0);
   await page.locator('#host-lifecycle-form [name=reason]').fill('Temporarily suspend management while reviewing the server.');
   await page.getByRole('button',{name:'Disable this server',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
+  await page.locator('.server-directory-card .lifecycle-actions:not([open]) > summary').click();
   await page.getByRole('button',{name:'Enable server',exact:true}).waitFor();assert.equal(enabled,false);
   await page.getByRole('link',{name:'Open server →',exact:true}).click();
   await page.locator('.server-tabs').getByRole('link',{name:'Settings',exact:true}).click();

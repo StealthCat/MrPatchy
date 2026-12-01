@@ -18,7 +18,7 @@ module.exports=async(page)=>{
     await page.locator('#ai-test').click();await start;
     assert.equal(await page.locator('#ai-test').isDisabled(),true);
     await page.locator('[data-nav=overview]').click();
-    await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+    await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
     release();await page.waitForTimeout(100);
     assert.equal(await page.getByText('Late response must not overwrite another page').count(),0);
     assert.equal(calls,3);

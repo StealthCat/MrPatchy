@@ -199,7 +199,7 @@ const assert=require('assert/strict');
       await page.route('**/api/hosts',route=>route.fulfill({json:demoHosts}));
       await page.route('**/api/dashboard',route=>route.fulfill({json:{servers:2,online:1,packages:874,updates:9,overdue:2,integrity_alerts:1,investigations:5,repo_minutes:60}}));
       await page.locator('[data-nav=overview]').click();
-      await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+      await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
       await page.getByText('Ubuntu services',{exact:true}).waitFor();
       await page.locator('#toast').waitFor({state:'hidden'});
       await capture('overview');
@@ -207,7 +207,7 @@ const assert=require('assert/strict');
     }
     await page.setViewportSize({width:390,height:844});
     await page.locator('[data-nav=overview]').click();
-    await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+    await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     await capture('mobile');
     await page.setViewportSize({width:1440,height:1000});

@@ -106,6 +106,6 @@ module.exports=async(page,capture)=>{
   if(release)release();
   await page.unroute('**/api/jobs?*',jobs);await page.unroute('**/api/**',handler);await page.setViewportSize(originalViewport);
   await page.goto(new URL('/#overview',page.url()).href);await page.reload();
-  await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+  await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
  }
 };

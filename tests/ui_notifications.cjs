@@ -72,7 +72,7 @@ module.exports=async(page,capture)=>{
   assert.deepEqual(mutations[1].body,{revision:1});
 
   await panel.getByRole('link',{name:'View notification center'}).click();
-  await page.getByRole('heading',{name:'Your notification history.'}).waitFor();
+  await page.getByRole('heading',{name:'Notification history'}).waitFor();
   assert.equal(await page.locator('#notification-center-list .notification-center-item').count(),1);
   await page.locator('#notification-filters [name=include_dismissed]').check();
   await page.locator('#notification-filters [name=source]').fill('scanner');
@@ -96,9 +96,14 @@ module.exports=async(page,capture)=>{
   const locationHash=await page.evaluate(()=>location.hash);
   assert.equal(locationHash,'#notifications?source=scanner&dismissed=1','applied filters are kept in the deep link (#1168)');
   await page.evaluate(()=>{location.hash='#overview';});
-  await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+  await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
 
   await bell.click();
+  await panel.waitFor();
+  // An outside click closes the open panel. The compact page header can place
+  // page actions under the panel, so close it before using one (#1981).
+  await page.getByRole('heading',{name:'Fleet overview'}).click();
+  await panel.waitFor({state:'hidden'});
   await page.getByRole('button',{name:'+ Add server',exact:true}).click();
   const name=page.locator('[name=name]');
   await name.fill('Form state survives notification refresh');

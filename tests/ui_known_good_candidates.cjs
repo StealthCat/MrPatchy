@@ -61,7 +61,7 @@ module.exports=async(page,capture)=>{
   let release;hold=new Promise(resolve=>release=resolve);const pending=reads.length;
   await section.getByRole('button',{name:'Refresh candidates'}).click();
   while(reads.length===pending)await page.waitForTimeout(20);
-  await page.locator('[data-nav=overview]').click();await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+  await page.locator('[data-nav=overview]').click();await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
   release();hold=null;await page.waitForTimeout(200);
   assert.equal(await page.locator('.known-good-candidates').count(),0);
   // Viewers never see or request the list.
@@ -70,7 +70,7 @@ module.exports=async(page,capture)=>{
   await page.route('**/api/identity',identity);
   try{
    await page.goto(new URL('/#ai-logs',page.url()).href);
-   await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+   await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
    assert.equal(await page.locator('.known-good-candidates').count(),0);
    assert.equal(reads.length,before,'viewers must not request candidates');
   }finally{await page.unroute('**/api/identity',identity);await page.goto(new URL('/#overview',page.url()).href);await page.reload();}

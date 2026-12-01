@@ -1,3 +1,21 @@
+## 1.166.0 — 2026-12-01
+
+1. [PR #1981](https://github.com/StealthCat/MrPatchy/pull/1981): The console has a redesigned workspace. Navigation is grouped into Fleet, Patch management, Security and Workspace, with a fixed desktop brand and an expandable mobile section index. Pages have task-specific titles and compact operational headers. The overview lists affected hosts with their review reasons and links. Routine server navigation is separated from lifecycle actions. Mr Patchy keeps the laptop pose on Overview and gains distinct, locally bundled inspector and planner illustrations for Investigations and Patch schedules. Redundant portraits are removed from dialogs, notifications, footers and loading feedback. Compatibility: frontend-only, with no schema, agent, configuration or API change. Deployment needs a controller build that includes this source. Fixes #1978.
+
+Integrated through [PR #1983](https://github.com/StealthCat/MrPatchy/pull/1983). This source update does not publish a Docker image.
+
+## 1.165.12 — 2026-12-01
+
+1. [PR #1934](https://github.com/StealthCat/MrPatchy/pull/1934): Development process (owner instruction, 2026-12-01).
+   - Workers write `Fixes #N` when a PR fully delivers an issue's own scope, and `Refs #N` with a remaining list otherwise.
+   - The coordinator copies those `Fixes` into integration PRs, verifies closure after merge, and audits delivered-but-open issues at least daily.
+   - Labelled bugs, including `P3`, now outrank new roadmap increments.
+   - Issues idle for 14 days are taken as a next slice, or split into scoped child issues. Questions only the owner can answer are recorded and labelled `needs-owner-decision`.
+
+   Updated `AGENTS.md` and `docs/DEVELOPMENT_COORDINATOR.md`; documentation only.
+
+Integrated through [PR #1934](https://github.com/StealthCat/MrPatchy/pull/1934). This source update does not publish a Docker image.
+
 ## 1.165.11 — 2026-11-29
 
 1. [PR #1782](https://github.com/StealthCat/MrPatchy/pull/1782): Re-pin the `python:3.15-slim-bookworm` base image to digest `498829c` (same tag rebuilt upstream; Dependabot). Rebuilt images pick up upstream base-image updates.

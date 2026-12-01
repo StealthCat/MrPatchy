@@ -17,6 +17,11 @@ All README/changelog notes and updates belong to the coordinator; workers includ
 proposed documentation text in their PR description. Workers do not merge, enable
 auto-merge or close implementation issues/PRs.
 
+Link issues by their own scope: `Fixes #N` when the PR delivers every acceptance
+criterion of issue #N, `Refs #N` with a "Remaining for #N" list otherwise (see
+AGENTS.md, Issue selection and closure). Labelled bugs, including P3, and
+stalled-issue slices come before new increments of an active roadmap series.
+
 Run relevant checks and:
 
 ```bash
@@ -83,9 +88,10 @@ python tools/check_version.py --base-ref <current-main-commit> --pr-number <PR-n
 Immediately before merging, confirm current main is included, the head and ready
 handoff are unchanged, and all applicable final-head checks/reviews are satisfied.
 Use an expected-head SHA for the merge. If main advances or the head changes,
-reconcile the integration/version and rerun affected checks. After merging,
+reconcile the integration/version and rerun affected checks. Copy each member's `Fixes #N` into the integration PR body so GitHub closes those issues
+on merge. After merging,
 verify the actual main commit, version, changelog and closure of fully resolved
-issues. Record the result before selecting the next PR. Leave incomplete issues
+issues, closing any that did not close automatically with a comment citing the PR and version. Record the result before selecting the next PR. Leave incomplete issues
 open. Never close blocked work merely to empty the queue.
 
 ## Existing PRs and transition
@@ -133,7 +139,10 @@ integration-version. Recheck main, head, readiness and reviews immediately befor
 merging, using an expected-head SHA. Reintegrate and rerun affected checks if
 anything changes. Never merge failed, pending, unversioned or incomplete work.
 
-After merging, verify main/version/changelog and closure of fully resolved issues.
+Copy each member's `Fixes #N` into the integration PR body. After merging, verify
+main/version/changelog and closure of fully resolved issues. At each checkpoint, and
+at least daily, audit open issues referenced by merged PRs and close those whose own
+acceptance is fully delivered, with evidence.
 Keep partially delivered issues open and document blockers. Close an unmerged PR
 only when demonstrably duplicate or superseded, with evidence and links. Report
 merged PRs/versions, validation and issue status, or a concise checkpoint when

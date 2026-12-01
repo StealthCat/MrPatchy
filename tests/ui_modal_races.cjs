@@ -79,7 +79,7 @@ module.exports=async function modalRaces(page){
     await page.getByRole('button',{name:'Open your workspace'}).click();
     await page.locator('#shell').waitFor({state:'visible'});
     await page.locator('[data-nav=overview]').click();
-    await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+    await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
   }finally{releaseSignedOut();await page.unroute('**/api/hosts/modal-signout/repositories',signedOut);}
 
   // Schedule deletion has the same close-after-await contract and keeps its
@@ -96,7 +96,7 @@ module.exports=async function modalRaces(page){
   await page.route('**/api/schedules/modal-race-schedule',scheduleDelete);
   try{
     await page.locator('[data-nav=schedules]').click();
-    await page.getByRole('heading',{name:'Patching, on your calendar.'}).waitFor();
+    await page.getByRole('heading',{name:'Patch schedules'}).waitFor();
     await page.locator('.schedule-item h3').filter({hasText:'Race schedule'}).waitFor();
     await page.locator('[data-delete-schedule]').click();
     await page.locator('#confirm-delete-schedule').evaluate(button=>{button.click();button.click();});
@@ -142,7 +142,7 @@ module.exports=async function modalRaces(page){
       assert.equal(patchPosts,1);
       await page.locator('#close-modal').click();
       await page.locator('[data-nav=overview]').click();
-      await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+      await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
     }finally{releasePatch();await page.unroute('**/api/hosts/*/patch',patchWrite);await page.unroute('**/api/hosts/*/patch-policy',patchPolicy);await page.unroute('**/api/hosts/*/packages?*',patchList);}
   }
 
@@ -165,11 +165,11 @@ module.exports=async function modalRaces(page){
       await page.locator('#confirm-patch').click();
       await patchStart;
       await page.evaluate(()=>document.querySelector('[data-nav=overview]').click());
-      await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+      await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
       releasePatch();
       await page.locator('#toast').filter({hasText:outcome==='success'?'Installation queued':'Patch request became stale'}).waitFor({state:'visible'});
       assert.equal(await page.locator('#modal').evaluate(dialog=>dialog.open),false);
-      assert.equal(await page.getByRole('heading',{name:'A healthier fleet starts here.'}).isVisible(),true);
+      assert.equal(await page.getByRole('heading',{name:'Fleet overview'}).isVisible(),true);
       assert.equal(patchPosts,1);
     }finally{releasePatch();await page.unroute('**/api/hosts/*/patch',patchWrite);await page.unroute('**/api/hosts/*/patch-policy',patchPolicy);await page.unroute('**/api/hosts/*/packages?*',patchList);}
   }
@@ -210,7 +210,7 @@ module.exports=async function modalRaces(page){
       assert.equal((await loginResponse).status(),200);
       await page.locator('#shell').waitFor({state:'visible'});
       await page.locator('[data-nav=overview]').click();
-      await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+      await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
     }finally{releasePatch();await page.unroute('**/api/hosts/*/patch',patchWrite);await page.unroute('**/api/hosts/*/patch-policy',patchPolicy);await page.unroute('**/api/hosts/*/packages?*',patchList);}
   }
 };
