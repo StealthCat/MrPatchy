@@ -82,7 +82,7 @@ GAPS=[
     'keyutils request-key: /etc/request-key.conf and the /etc/request-key.d drop-in directory are hashed as startup files, and agents that report them parse each file /sbin/request-key reads (drop-ins named *.conf, not starting with a dot, that are regular files) from the hashed bytes with the keyutils 1.6.3 rules. Each rule shows its operation, key type, description and callout patterns, whether the kernel upcall (create) reaches it, the pipe mode and the command it runs as root, with requester-controlled inputs (%d, %c, %{type:description} and piped callout information) named. Lines that abort lookups (4096 bytes or more, or ending before the program) are listed with the patterns a request must match first; one that matches every kernel lookup in any read file makes every lookup abort. Commands use the same best-effort redaction, patterns are bounded to 256 characters, rules and aborts to 64 per file, and text over 64 KiB, not UTF-8 or with NUL bytes is shown as unparsed. Agents that report it give the readdir() order their walk met each drop-in in; files are shown with their read position (drop-ins first, then request-key.conf) when the inventory is complete, or with only the observed relative order when it is incomplete, because uncaptured drop-ins may be read before or between them; and a rule whose four patterns repeat a rule read earlier is marked as never running, because request-key keeps the first line read on a tie (patterns at the 256-character limit are not compared). Older agents do not report the order, so with two or more drop-ins only rules within one file are compared. Rules with different patterns that still tie for a particular request are not identified. The programs themselves, which key types an unprivileged requester may ask for, whether the kernel has key support and /sbin/request-key installed, and which processes request keys are not evaluated.',
     'ClamAV: the Debian-family /etc/clamav directory (clamd.conf, freshclam.conf and the onupdateexecute.d and onerrorexecute.d directories), the RPM-family /etc/clamd.d directory and /etc/freshclam.conf are hashed as startup files, and agents that report them parse /etc/clamav/clamd.conf and /etc/clamav/freshclam.conf from the hashed bytes with the ClamAV 1.5.4 option-parser rules. This view shows the VirusEvent command clamd runs through /bin/sh on every detection, waiting under a lock shared by every scan, and the OnUpdateExecute, OnErrorExecute and OnOutdatedExecute commands freshclam runs through system(), with their line and account. A file the parser rejects (unknown option, Example line, bad value or quoting) loads nothing, and its reason and line are shown. Commands use the same best-effort redaction and are bounded to 512 characters; the User, DatabaseOwner and daemon values are kept and every other value, including proxy passwords, is dropped. Accounts assume clamd and freshclam start as root, as the packaged units do. Whether freshclam runs in daemon mode is not observed, so which text OnOutdatedExecute runs and whether an EXIT_<n> command exits instead of running are shown as conditional. The RPM-family files are hashed but not yet parsed. Options given on the command line, alternate files passed with --config-file, the onupdateexecute.d and onerrorexecute.d scripts, whether either daemon runs, and the commands themselves are not evaluated.',
     'Dovecot: the /etc/dovecot directory (dovecot.conf, conf.d and any other files it holds, including passdb/userdb and key files, as metadata and SHA-256 only) is hashed as startup files by agents that report it, and agents that report parsed statements let this view evaluate the non-default service executables the root master process execs from dovecot.conf, as root unless drop_priv_before_exec is set. Only section headers, include patterns and the service and global settings the evaluation reads are stored; every other value is dropped. Included files outside /etc/dovecot (such as /usr/share/dovecot/protocols.d) and symlinked files are not observed, so an evaluation that reaches them stops with a blocking gap. /etc/passwd and /etc/group are not captured, so accounts are shown by name only. Configuration passed with -c, whether dovecot runs, the programs themselves, checkpassword passdb/userdb programs, quota_warning and sieve extprograms are not evaluated.',
-    'strongSwan: the Debian-family /etc/swanctl directory (swanctl.conf, conf.d and the x509, private and other credential directories, as metadata and SHA-256 only) and the RPM-family /etc/strongswan directory (swanctl/, strongswan.conf and strongswan.d) are hashed as startup files, and agents that report them parse every *.conf file under /etc/swanctl and /etc/strongswan/swanctl from the hashed bytes with the strongSwan 5.9.13 settings rules. This view evaluates swanctl.conf and its includes and shows the updown command charon runs through /bin/sh for each connection child on CHILD_SA up and down, with its source line, shell syntax and whether swanctl discards the connection. Only section names, include patterns, setting names and updown commands are stored; every other value, including secrets, is dropped, and commands use the same best-effort redaction. Included files that are not *.conf files under those directories, symlinked files and files over 1 MiB, not UTF-8 or with NUL bytes are not observed, so an evaluation that reaches them reports a blocking gap. charon is assumed to run as root, as the packaged service does. Agents that report them also parse the Debian-family /etc/strongswan.conf and /etc/strongswan.d, and the RPM-family /etc/strongswan/strongswan.conf and strongswan.d, keeping only load and load_modular values, and this view shows whether charon loads the updown plugin; a command does not run when the plugin is not loaded, and older agents leave that question not assessed. The legacy /etc/ipsec.conf and /etc/ipsec.d (credentials included) are hashed as metadata and SHA-256 only. Agents that report them also reduce /etc/ipsec.conf, /etc/strongswan/ipsec.conf and the *.conf files under /etc/ipsec.d and /etc/strongswan/ipsec.d (never private/) to section names, include patterns, setting names and only the auto, also, left, right, leftfirewall, rightfirewall, leftupdown and rightupdown values, but this view does not evaluate them yet: strongSwan starter, on the Debian family, sends the leftupdown command of each loaded conn, or the ipsec _updown iptables command for leftfirewall=yes, to charon, and on hosts where Libreswan owns these paths it reads them instead; the RPM-family strongSwan /etc/strongswan/ipsec.conf is hashed with /etc/strongswan. Whether the other settings of each connection load, the leftupdown and leftfirewall commands in ipsec.conf, files ipsec.conf includes from outside /etc/ipsec.conf and /etc/ipsec.d (such as /var/lib/strongswan/ipsec.conf.inc), /etc/ipsec.secrets, configuration passed with swanctl --file, connections loaded over vici by other clients, whether charon runs and the commands themselves are not evaluated.',
+    'strongSwan: the Debian-family /etc/swanctl directory (swanctl.conf, conf.d and the x509, private and other credential directories, as metadata and SHA-256 only) and the RPM-family /etc/strongswan directory (swanctl/, strongswan.conf and strongswan.d) are hashed as startup files, and agents that report them parse every *.conf file under /etc/swanctl and /etc/strongswan/swanctl from the hashed bytes with the strongSwan 5.9.13 settings rules. This view evaluates swanctl.conf and its includes and shows the updown command charon runs through /bin/sh for each connection child on CHILD_SA up and down, with its source line, shell syntax and whether swanctl discards the connection. Only section names, include patterns, setting names and updown commands are stored; every other value, including secrets, is dropped, and commands use the same best-effort redaction. Included files that are not *.conf files under those directories, symlinked files and files over 1 MiB, not UTF-8 or with NUL bytes are not observed, so an evaluation that reaches them reports a blocking gap. charon is assumed to run as root, as the packaged service does. Agents that report them also parse the Debian-family /etc/strongswan.conf and /etc/strongswan.d, and the RPM-family /etc/strongswan/strongswan.conf and strongswan.d, keeping only load and load_modular values, and this view shows whether charon loads the updown plugin; a command does not run when the plugin is not loaded, and older agents leave that question not assessed. The legacy /etc/ipsec.conf and /etc/ipsec.d (credentials included) are hashed as metadata and SHA-256 only. Agents that report them also reduce /etc/ipsec.conf, /etc/strongswan/ipsec.conf and the *.conf files under /etc/ipsec.d and /etc/strongswan/ipsec.d (never private/) to section names, include patterns, setting names and only the auto, also, left, right, leftfirewall, rightfirewall, leftupdown and rightupdown values, and this view evaluates /etc/ipsec.conf and the RPM-family strongSwan /etc/strongswan/ipsec.conf with their includes: strongSwan starter sends the leftupdown (or, for the local right end, rightupdown) command of each conn loaded with auto=add, route or start, or the ipsec _updown iptables command for leftfirewall=yes, to charon, which runs it through /bin/sh as root on CHILD_SA up and down. Libreswan reads /etc/ipsec.conf too, and which implementation reads it is not observed, so that evaluation always has a blocking gap. Local addresses of the host are not observed, so a connection whose left end is a specific address has an unresolved local end, and whether charon loads the updown plugin for these connections is not assessed. Whether the other settings of each connection load, files ipsec.conf includes from outside /etc/ipsec.conf and /etc/ipsec.d (such as /var/lib/strongswan/ipsec.conf.inc), /etc/ipsec.secrets, configuration passed with swanctl --file, connections loaded over vici by other clients, whether charon runs and the commands themselves are not evaluated.',
     'runit: /etc/service (on Debian and Ubuntu a symlink to runit/runsvdir/current, recorded, not followed), the /etc/runit directory (the 1, 2 and 3 stage scripts, ctrlaltdel and the runsvdir run-level directories of service links) and the /etc/sv service definitions (run, finish, log/run, down and control files) are hashed as startup files, as metadata and SHA-256 only, by agents that report them. Startup Files evaluates which run, finish, log/run and control programs runsv runs for each service in /etc/service, from this recorded metadata only: symlinks are resolved through recorded entries inside these paths, never on the host, and a link leading elsewhere stays unobserved. Newer agents record directory paths and permission bits within these roots. Older reports infer directories from descendant files, so an empty down, log or control directory may appear absent. Service directories outside these paths (such as /usr/share/runit/sv or a runsvdir started with another directory), the supervise state under /run/runit, the contents of run scripts (including any chpst privilege drop), whether runsvdir runs (and so whether programs start automatically and as which account), noexec mounts and the programs themselves are not evaluated.',
     'lighttpd: the /etc/lighttpd directory (lighttpd.conf, conf-available, conf-enabled and any other files it holds, including certificates and keys, as metadata and SHA-256 only) is hashed as startup files, and agents that report them reduce every *.conf file under it, from the hashed bytes, to lighttpd 1.4.74 configuration tokens. This view evaluates /etc/lighttpd/lighttpd.conf and its includes and shows the include_shell commands lighttpd runs through $SHELL -c as root while it parses the configuration, the piped loggers (server.errorlog, server.breakagelog and accesslog.filename starting with |) and the FastCGI/SCGI bin-path backends it starts as server.username, each with its source line and enclosing conditional. Keys, references and integers are kept; strings are kept only for include targets, conditional selector fields and patterns, var.* values, the account, logger and syslog settings, keys the same file references (except credential-named keys such as passwords, secrets, tokens, keys and auth.*, mysql-vhost.*, secdownload.* and ssl.* settings and the names their values are built from, whose values are dropped and make a command built from them a blocking gap), and backend extension and option names with bin-path and max-procs values. Every other string, including socket paths, bin-environment names and values and any bare string outside those positions (also in files lighttpd would reject), is dropped, and kept strings use the same best-effort redaction. include_shell output, /etc/passwd and /etc/group are not captured, so a configuration that uses include_shell or sets server.username reports a blocking gap; symlinks are followed only to a reported file under /etc/lighttpd, and included files outside it (such as /usr/share/lighttpd helper scripts), files over 1 MiB, not UTF-8 or with NUL bytes are not observed. The service is assumed to start as root with SHELL unset in /. Configuration passed with -f, cgi.assign interpreters, mod_magnet scripts, module load success, whether lighttpd runs and the commands themselves are not evaluated.',
     'LVM2: /etc/lvm/lvm.conf and /etc/lvm/lvmlocal.conf are hashed as startup files, and agents that report them parse both from the hashed bytes with the lvm2 2.03.16 libdm-config rules. This view shows the thin/cache check, dump and repair executables, vdoformat and fsadm programs lvm commands run as root, the lvmlockctl kill command with the argv lvmlockctl --kill runs (read back through lvm config, at most 256 characters, absolute path only, the VG name appended, split without a shell, at most 32 arguments), and the dmeventd executable, plugin libraries and thin/vdo commands, with each value\'s source after the lvm.conf, lvmlocal.conf and host-tag merge. Agents keep only those settings, section tags filters and the tags section; every other value is dropped, command settings use best-effort redaction and values are bounded to 512 characters. A file LVM would reject is shown with its reason and line, because every LVM command then fails. Newer agents also list /etc/lvm one level deep and reduce each host-tag file (/etc/lvm/lvm_<tag>.conf) the same way, so the cascade follows every host tag; a tag file an agent did not report, or one behind a symlink, stays a blocking gap. A custom path inside /etc/lvm, or /etc/lvm itself, keeps its own walk instead of the listing. Profiles, the archive, backup, cache and devices directories, configuration passed with --config or LVM_SYSTEM_DIR, copies in the initramfs, whether dmeventd runs, which volumes are thin, cache, VDO or monitored, and the programs themselves are not observed or evaluated. A custom /etc/lvm path saved earlier keeps its own scope and leaves the two files to built-in scope.',
@@ -1886,6 +1886,96 @@ def strongswan_view(inventory,config_path):
             'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
 
 
+# Legacy ipsec.conf (#1624 increment 9): each configuration file and the inventory roots its includes are observed from.
+IPSEC_CONF_ROOTS={'/etc/ipsec.conf':('/etc/ipsec.conf','/etc/ipsec.d'),'/etc/strongswan/ipsec.conf':('/etc/strongswan',)}
+IPSEC_CONF_LIMIT=200
+
+
+def ipsec_conf_state(entry):
+    """Whether legacy ipsec.conf statements were reported, refused or not reported (older agent) for this file."""
+    if 'ipsec_conf' in entry:return 'parsed' if entry['ipsec_conf']['parsed'] else 'unparsed'
+    return 'not_reported' if entry['kind']=='regular' and persistence.ipsec_conf_reads(entry['path']) else None
+
+
+def ipsec_conf_view(inventory,config_path):
+    """Evaluate app/strongswan_ipsec_conf over the reduced legacy ipsec.conf statements (#1624 increment 9).
+
+    Text is rebuilt with ipsec_conf_text. Unreported, unparsed, truncated, symlinked and over-limit rebuilt files
+    stay unobserved, so an evaluation that reaches them has a blocking gap; absent paths and include-directory
+    listings are observed only from a complete collection of their root. Which daemon reads /etc/ipsec.conf
+    (strongSwan starter or Libreswan), charon's account, the host's local addresses and whether charon loads the
+    updown plugin are not observed. Nothing is read from or run on the host. Never a safety verdict."""
+    roots=IPSEC_CONF_ROOTS[config_path]
+    def root_of(path):return next((r for r in roots if path==r or path.startswith(r+'/')),None)
+    entries={e['path']:e for e in inventory['entries'] if root_of(e['path'])}
+    collected=inventory['state']=='collected'
+    scope=set(inventory['scope']);missing=set(inventory['missing_roots'])
+    def complete(root):return collected and root in scope and root not in missing
+    def gone(root):return collected and root in scope and root in missing
+    files={};gaps=[]
+    links=[p for p,e in entries.items() if e['kind']=='symlink']
+    def behind_link(path):return any(path==link or path.startswith(link+'/') for link in links)
+    for path,entry in entries.items():
+        # A row at or below a recorded symlink contradicts that link, so its rebuilt text stays unobserved.
+        if ipsec_conf_state(entry)!='parsed' or behind_link(path):continue
+        if entry['ipsec_conf']['truncated']:
+            gaps.append({'code':'statements_truncated','file':path,'blocking':True});continue
+        text=ipsec_conf_text(entry['ipsec_conf'])
+        if text is None:
+            gaps.append({'code':'rebuilt_text_too_large','file':path,'blocking':True,
+                         'detail':'The text rebuilt from the reported statements is over the 1 MiB contract limit, so this file is not evaluated.'})
+            continue
+        files[path]=text
+    def absent(path):
+        root=root_of(path)
+        if root is None:return False
+        if gone(root):return True
+        return complete(root) and path not in entries and not behind_link(path) and not any(p.startswith(path+'/') for p in entries)
+    class Observed(dict):
+        def __contains__(self,path):return dict.__contains__(self,path) or absent(path)
+        def __getitem__(self,path):
+            if dict.__contains__(self,path):return dict.__getitem__(self,path)
+            if absent(path):return None
+            raise KeyError(path)
+        def get(self,path,default=None):return self[path] if path in self else default
+    directories={}
+    for entry in entries.values():
+        for item in entry.get('ipsec_conf',{}).get('statements',()):
+            if item['op']!='include':continue
+            pattern=item['args'][0]
+            pattern=pattern if pattern.startswith('/') else posixpath.join(posixpath.dirname(entry['path']),pattern)
+            directory=posixpath.dirname(posixpath.normpath(pattern))
+            root=root_of(directory)
+            if root is None or behind_link(directory):continue
+            if gone(root):directories[directory]=None;continue
+            # Agents record files, not directories: a recorded path here is a file or symlink, never listed.
+            if not complete(root) or directory in entries:continue
+            directories[directory]=sorted({p[len(directory)+1:].split('/')[0] for p in entries if p.startswith(directory+'/')})
+    result=strongswan_ipsec_conf.evaluate(files=Observed(files),directories=directories,config_path=config_path,charon_uid=0)
+    if config_path=='/etc/ipsec.conf':
+        gaps.append({'code':'ipsec_implementation_not_observed','blocking':True,
+                     'detail':'Libreswan reads /etc/ipsec.conf too. Which IPsec implementation, if any, reads this file is not observed; these rows apply only when strongSwan starter does.'})
+    gaps+=[{'code':'charon_uid_assumed','blocking':False,'detail':'charon is assumed to run as root, as the packaged strongswan service does; its account is not observed.'},
+           {'code':'local_addresses_not_observed','blocking':False,'detail':'Local addresses of the host are not observed, so a connection whose left end is a specific address has an unresolved local end.'}]
+    keep=('code','blocking','file','directory','line','pattern','limit','uid','connection','reason','value','depth','section')
+    gaps+=[{k:(str(g[k])[:300] if isinstance(g[k],str) else g[k]) for k in keep if k in g} for g in result['gaps']]
+    notes=[{k:(str(n[k])[:300] if isinstance(n[k],str) else n[k]) for k in ('code','file','connection','line','reason','setting','value','pattern') if k in n} for n in result['notes']]
+    rejected=result['config_rejected']
+    return {'commands':[{k:r[k] for k in ('connection','auto','side','side_reason','command','argv','program','shell_metacharacters','source','uid','file','line','connection_ignored','ignored_reason','runs')}|
+                        # Both ends' commands, so an unresolved local end still shows what charon would run for each.
+                        {'ends':{s:{k:r['ends'][s][k] for k in ('command','source','file','line','firewall','conflict')} for s in ('left','right')}}
+                        for r in result['commands'][:IPSEC_CONF_LIMIT]],
+            'root_commands':[i for i in result['root_commands'] if i<IPSEC_CONF_LIMIT],'omitted_commands':max(0,len(result['commands'])-IPSEC_CONF_LIMIT),
+            'files':result['files'][:100],'config_path':config_path,
+            'config_rejected':{k:(str(v)[:300] if isinstance(v,str) else v) for k,v in rejected.items() if k in ('code','file','line','connection','section')} if rejected else None,
+            'config_complete':result['complete'],'complete':False,'gaps':gaps[:100],'notes':notes[:100],
+            'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
+
+
+def ipsec_conf_text_search(entry):
+    return ' '.join(' '.join(i.get('args') or ())+' '+(i.get('value') or '') for i in entry.get('ipsec_conf',{}).get('statements',()))
+
+
 def strongswan_text_search(entry):
     return ' '.join(i.get('pattern') or i.get('name') or i.get('value') or '' for i in entry.get('strongswan',{}).get('statements',()))
 
@@ -2251,6 +2341,11 @@ def catalog_rows(inventory):
             states=[strongswan_state(e) for e in found]
             parsed=states.count('parsed')
             label+=f' · {parsed} parsed file{"" if parsed==1 else "s"}'+(' · not reported by this agent version' if 'not_reported' in states else '')
+        if key in ('ipsec_conf','ipsec_d'):
+            # Only ipsec.conf and *.conf files outside ipsec.d/private are reduced; credentials are hashed only.
+            states=[s for s in (ipsec_conf_state(e) for e in inventory['entries'] if mechanism(e['path'])[0]==key) if s]
+            parsed=states.count('parsed')
+            label+=f' · {parsed} parsed file{"" if parsed==1 else "s"}'+(' · not reported by this agent version' if 'not_reported' in states else '')
         if key=='lighttpd':
             found=[e for e in inventory['entries'] if mechanism(e['path'])[0]==key and e['kind']=='regular']
             states=[lighttpd_state(e) for e in found]
@@ -2330,6 +2425,10 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         if state:row['strongswan_state']=state
         if state=='parsed':row['strongswan_statements']=len(entry['strongswan']['statements'])
         if entry['path'] in SWANCTL_CONFIG_PATHS and state=='parsed':row['strongswan']=strongswan_view(inventory,entry['path'])
+        state=ipsec_conf_state(entry)
+        if state:row['ipsec_conf_state']=state
+        if state=='parsed':row['ipsec_conf_statements']=len(entry['ipsec_conf']['statements'])
+        if entry['path'] in IPSEC_CONF_ROOTS and state=='parsed':row['ipsec_conf']=ipsec_conf_view(inventory,entry['path'])
         state=lighttpd_state(entry)
         if state:row['lighttpd_state']=state
         if state=='parsed':row['lighttpd_tokens']=len(entry['lighttpd']['tokens'])
@@ -2363,7 +2462,7 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         jobs=' '.join(str(j['account'] or '')+' '+j['command'] for j in entry.get('cron',{}).get('jobs',()))
         # Built-in paths added after the baseline was collected were never compared, so they are not "unchanged".
         if changes is not None and within(entry['path'],newly) and not within(entry['path'],earlier):row['change']='not_in_baseline'
-        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+git_system_text_search(entry)+' '+samba_text_search(entry)+' '+collectd_text_search(entry)+' '+cups_text_search(entry)+' '+pam_namespace_text_search(entry)+' '+squid_text_search(entry)+' '+haproxy_text_search(entry)+' '+dkms_text_search(entry)).casefold():rows.append(row)
+        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+ipsec_conf_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+git_system_text_search(entry)+' '+samba_text_search(entry)+' '+collectd_text_search(entry)+' '+cups_text_search(entry)+' '+pam_namespace_text_search(entry)+' '+squid_text_search(entry)+' '+haproxy_text_search(entry)+' '+dkms_text_search(entry)).casefold():rows.append(row)
     rows.sort(key=lambda r:r['path'])
     rows=with_at_jobs(rows,inventory,q,changes)
     # One runit evaluation (#1628), on the first matching runit row: /etc/service itself when it was recorded.
