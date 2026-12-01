@@ -62,3 +62,76 @@ def test_committed_exceptions_file_is_valid_and_ci_runs_gate():
     assert policy.load_exceptions(data, dt.datetime.now(dt.timezone.utc).date())[0] == []
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
     assert "pip-audit" in ci and "tools/dependency_policy.py" in ci and "--require-hashes" in ci
+
+
+def npm_report(*entries, total=None):
+    vulns = {e["name"]: e for e in entries}
+    return {"auditReportVersion": 2, "vulnerabilities": vulns,
+            "metadata": {"vulnerabilities": {"total": len(vulns) if total is None else total}}}
+
+
+NPM_ROOT = {
+    "name": "minimist", "severity": "critical", "range": "<0.2.4", "fixAvailable": True,
+    "via": [{"source": 1096466, "name": "minimist", "title": "Prototype pollution",
+             "url": "https://github.com/advisories/GHSA-aaaa", "severity": "critical", "range": "<0.2.4"}],
+}
+# A package that depends on a vulnerable one lists that package's name in via.
+NPM_PARENT = {"name": "mkdirp", "severity": "critical", "range": "0.4.1 - 0.5.1",
+              "via": ["minimist"], "fixAvailable": {"name": "mkdirp", "version": "0.5.6"}}
+
+
+def test_clean_npm_report_passes():
+    assert policy.evaluate(npm_report(), {"exceptions": []}, TODAY) == ([], [])
+
+
+def test_npm_advisory_without_exception_fails_once():
+    problems, accepted = policy.evaluate(npm_report(NPM_ROOT, NPM_PARENT), {"exceptions": []}, TODAY)
+    assert accepted == [] and len(problems) == 1
+    assert "minimist" in problems[0] and "GHSA-aaaa" in problems[0] and "npm audit fix" in problems[0]
+
+
+def test_npm_advisory_accepted_by_ghsa_exception():
+    problems, accepted = policy.evaluate(npm_report(NPM_ROOT, NPM_PARENT), exc(), TODAY)
+    assert problems == [] and len(accepted) == 1 and "GHSA-aaaa" in accepted[0]
+
+
+def test_npm_advisory_without_url_uses_source_id():
+    entry = dict(NPM_ROOT, via=[{"source": 42, "name": "minimist", "title": "x"}])
+    problems, _ = policy.evaluate(npm_report(entry), {"exceptions": []}, TODAY)
+    assert problems and "npm:42" in problems[0]
+    assert policy.evaluate(npm_report(entry), exc(id="npm:42"), TODAY)[0] == []
+
+
+def test_npm_error_and_inconsistent_reports_fail():
+    error = {"error": {"code": "ENOAUDIT", "summary": "audit endpoint returned an error"}}
+    assert any("not a pip-audit or npm audit" in p for p in policy.evaluate(error, {"exceptions": []}, TODAY)[0])
+    assert policy.evaluate({"auditReportVersion": 1, "advisories": {}}, {"exceptions": []}, TODAY)[0]
+    assert any("no advisories" in p for p in policy.evaluate(npm_report(NPM_PARENT), {"exceptions": []}, TODAY)[0])
+    bad = dict(NPM_ROOT, via="minimist")
+    assert any("not recognisable" in p for p in policy.evaluate(npm_report(bad), {"exceptions": []}, TODAY)[0])
+
+
+def test_exception_used_by_either_report_is_not_unused():
+    problems, accepted = policy.evaluate([report(), npm_report(NPM_ROOT)], exc(), TODAY)
+    assert problems == [] and len(accepted) == 1
+    problems, _ = policy.evaluate([report(VULN), npm_report()], exc(), TODAY)
+    assert problems == []
+    problems, _ = policy.evaluate([report(), npm_report()], exc(), TODAY)
+    assert any("matches no finding" in p for p in problems)
+
+
+def test_cli_reads_pip_and_npm_reports(tmp_path, capsys):
+    pip_file, npm_file, exc_file = tmp_path / "pip.json", tmp_path / "npm.json", tmp_path / "exc.json"
+    pip_file.write_text(json.dumps(report()))
+    npm_file.write_text(json.dumps(npm_report(NPM_ROOT)))
+    exc_file.write_text(json.dumps({"exceptions": []}))
+    assert policy.main([str(pip_file), str(npm_file), "--exceptions", str(exc_file)]) == 1
+    assert "GHSA-aaaa" in capsys.readouterr().err
+    npm_file.write_text(json.dumps(npm_report()))
+    assert policy.main([str(pip_file), str(npm_file), "--exceptions", str(exc_file)]) == 0
+
+
+def test_ci_audits_npm_lockfile_through_the_policy():
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    assert "npm audit --package-lock-only --json > npm-audit.json" in ci
+    assert "tools/dependency_policy.py pip-audit.json npm-audit.json" in ci
