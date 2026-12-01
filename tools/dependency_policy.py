@@ -24,6 +24,10 @@ MAX_EXCEPTION_DAYS = 90
 REQUIRED = ("id", "owner", "reason", "expires")
 # OS-package findings at these severities fail the gate once a fixed version exists.
 OS_GATED_SEVERITIES = frozenset({"HIGH", "CRITICAL"})
+# Each exception applies to one scope. CI evaluates the scopes in separate jobs, so an
+# exception is checked for use only by a run that evaluates a report of its scope.
+DEPENDENCY_SCOPE, IMAGE_OS_SCOPE = "dependencies", "image-os"
+SCOPES = (DEPENDENCY_SCOPE, IMAGE_OS_SCOPE)
 
 
 def load_exceptions(data, today):
@@ -40,6 +44,10 @@ def load_exceptions(data, today):
             problems.append(f"{label} is missing {', '.join(missing)}")
             continue
         label = f"exception {item['id']}"
+        scope = item.get("scope", DEPENDENCY_SCOPE)
+        if scope not in SCOPES:
+            problems.append(f"{label} has an unknown scope {scope!r}; use one of {', '.join(SCOPES)}")
+            continue
         try:
             expires = dt.date.fromisoformat(item["expires"])
         except ValueError:
@@ -172,6 +180,13 @@ def report_findings(report):
     return findings, problems
 
 
+def _scope(report):
+    """Return the exception scope a recognised report belongs to."""
+    if isinstance(report, dict) and report.get("SchemaVersion") == 2:
+        return IMAGE_OS_SCOPE
+    return DEPENDENCY_SCOPE
+
+
 def _classify(report):
     """Return (gated findings, ungated findings, problems) for one report."""
     if isinstance(report, dict) and isinstance(report.get("dependencies"), list):
@@ -191,14 +206,20 @@ def _classify(report):
 def evaluate(reports, exceptions, today):
     """Return (problems, accepted) for audit report(s) and the exceptions document.
 
-    ``reports`` is one report or a list of pip-audit and npm audit reports; an
-    exception counts as used when it matches a finding in any of them.
+    ``reports`` is one report or a list of pip-audit, npm audit and Trivy reports.
+    An exception (``scope`` ``dependencies`` by default, or ``image-os``) matches only
+    findings of its own scope. It must match a finding in some report of that scope
+    when this run evaluates one; an exception of a scope this run did not evaluate is
+    still validated but left for the run that does.
     """
-    problems, active = load_exceptions(exceptions, today)
-    accepted, used = [], set()
+    problems, valid = load_exceptions(exceptions, today)
+    accepted, used, evaluated = [], set(), set()
     for report in reports if isinstance(reports, list) else [reports]:
         findings, ungated, report_problems = _classify(report)
         problems.extend(report_problems)
+        scope = _scope(report)
+        evaluated.add(scope)
+        active = {k: v for k, v in valid.items() if v.get("scope", DEPENDENCY_SCOPE) == scope}
         for name, primary, ids, fixes in findings:
             hit = next((i for i in ids if i in active), None)
             if hit:
@@ -216,8 +237,9 @@ def evaluate(reports, exceptions, today):
                             f"{report.get('ArtifactName') or 'image'} ({unfixed} with no published fix, "
                             f"{len(ungated) - unfixed} fixed at a severity below "
                             f"{'/'.join(sorted(OS_GATED_SEVERITIES))})")
-    for ident in sorted(set(active) - used):
-        problems.append(f"exception {ident} matches no finding; remove it")
+    for ident in sorted(set(valid) - used):
+        if valid[ident].get("scope", DEPENDENCY_SCOPE) in evaluated:
+            problems.append(f"exception {ident} matches no finding; remove it")
     return problems, accepted
 
 

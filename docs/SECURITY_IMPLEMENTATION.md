@@ -71,7 +71,12 @@ base-image digest. Other OS
 findings are counted in a `not gated` summary line and do not fail: those with no fix
 published by the distribution, and those fixed at a lower severity. Debian leaves many
 CVEs unfixed in stable, and failing on them would leave the gate red with no remedy. An
-exception that names an ungated finding counts as used. A Trivy report that detected no
+exception that names an ungated finding counts as used. OS exceptions carry
+`"scope": "image-os"`; entries without a scope are `dependencies` exceptions for the
+pip-audit and npm reports. An exception matches only findings of its own scope, and
+because CI evaluates the two scopes in separate jobs, each run reports as unused only
+the exceptions of a scope it evaluated. Every run still rejects malformed, expired and
+unknown-scope entries. A Trivy report that detected no
 OS, has no OS-package result or marks the OS end of support fails. The image's Python
 packages are not read from this report, because pip-audit already gates the lock they
 come from. The Caddy image and live GitHub alert state are not covered, and a

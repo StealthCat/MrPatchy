@@ -191,13 +191,45 @@ def test_unfixed_or_low_os_findings_are_summarised_not_gated():
     assert "CVE-2099-0009" not in accepted[0]
 
 
+def os_exc(**kw):
+    return exc(scope="image-os", **kw)
+
+
 def test_os_exception_accepts_gated_and_counts_ungated_use():
-    problems, accepted = policy.evaluate(trivy_report(OS_FIXED_HIGH), exc(id="CVE-2026-0001"), TODAY)
+    problems, accepted = policy.evaluate(trivy_report(OS_FIXED_HIGH), os_exc(id="CVE-2026-0001"), TODAY)
     assert problems == [] and "CVE-2026-0001 accepted" in accepted[0]
-    problems, _ = policy.evaluate(trivy_report(OS_UNFIXED_CRITICAL), exc(id="CVE-2026-0002"), TODAY)
+    problems, _ = policy.evaluate(trivy_report(OS_UNFIXED_CRITICAL), os_exc(id="CVE-2026-0002"), TODAY)
     assert problems == []
-    problems, _ = policy.evaluate(trivy_report(), exc(id="CVE-2026-0001"), TODAY)
+    problems, _ = policy.evaluate(trivy_report(), os_exc(id="CVE-2026-0001"), TODAY)
     assert any("matches no finding" in p for p in problems)
+
+
+def test_exceptions_apply_only_within_their_scope():
+    # A dependency-scoped exception never accepts an OS finding with the same id, and vice versa.
+    problems, accepted = policy.evaluate(trivy_report(OS_FIXED_HIGH), exc(id="CVE-2026-0001"), TODAY)
+    assert accepted == [] and any("CVE-2026-0001 is unresolved" in p for p in problems)
+    problems, accepted = policy.evaluate(report(VULN), os_exc(), TODAY)
+    assert accepted == [] and any("PYSEC-1 is unresolved" in p for p in problems)
+    assert any("unknown scope" in p for p in policy.evaluate(report(), exc(scope="os"), TODAY)[0])
+
+
+def test_ci_jobs_each_validate_only_their_own_scope():
+    # Mirrors CI: `static` evaluates pip-audit and npm audit; `smoke` evaluates Trivy alone.
+    both = {"exceptions": exc()["exceptions"] + os_exc(id="CVE-2026-0001")["exceptions"]}
+    static = policy.evaluate([report(VULN), npm_report()], both, TODAY)
+    smoke = policy.evaluate([trivy_report(OS_FIXED_HIGH)], both, TODAY)
+    assert static[0] == [] and smoke[0] == []
+    # A clean image does not report the dependency-only exception as unused, and the
+    # dependency job does not report the OS-only exception as unused.
+    assert policy.evaluate([trivy_report()], exc(), TODAY)[0] == []
+    assert policy.evaluate([report(), npm_report()], os_exc(id="CVE-2026-0001"), TODAY)[0] == []
+    # Each run still rejects its own scope's unused, expired and malformed exceptions.
+    assert any("CVE-2026-0001 matches no finding" in p
+               for p in policy.evaluate([trivy_report()], both, TODAY)[0])
+    assert any("GHSA-aaaa matches no finding" in p
+               for p in policy.evaluate([report(), npm_report()], both, TODAY)[0])
+    assert any("expired" in p for p in policy.evaluate([trivy_report()], exc(expires="2026-11-03"), TODAY)[0])
+    assert any("owner" in p for p in policy.evaluate([report()], os_exc(owner=" "), TODAY)[0])
 
 
 def test_trivy_report_without_os_coverage_fails():
