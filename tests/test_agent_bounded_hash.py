@@ -223,6 +223,17 @@ def test_agent_file_status_hashes_through_the_shared_read_and_rejects_growth(tmp
     assert bridge.agent_file_status(str(path))=={'unsafe':True}
 
 
+def test_agent_file_status_keeps_a_distinct_budget_message(tmp_path,monkeypatch):
+    path=tmp_path/'managed';path.write_bytes(b'managed bytes')
+    monkeypatch.setattr(bridge.os,'fstat',lambda fd,real=os.fstat:_root_owned(real(fd)))
+    seen=[];real=bridge.bounded_fd_sha256
+    def record(fd,limit,error,message,**kwargs):
+        seen.append((limit,message,kwargs.get('budget')));return real(fd,limit,error,message,**kwargs)
+    monkeypatch.setattr(bridge,'bounded_fd_sha256',record)
+    assert 'sha256' in bridge.agent_file_status(str(path))
+    assert seen==[(1_000_000,'Managed file grew',(ValueError,'Managed file read budget exceeded'))]
+
+
 def _root_owned(info):
     values={name:getattr(info,name) for name in dir(info) if name.startswith('st_')}
     values['st_uid']=0;values['st_mode']=info.st_mode&~0o022

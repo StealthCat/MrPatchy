@@ -510,7 +510,8 @@ def agent_file_status(path):
         file_fd=os.open(parts[-1],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
         before=os.fstat(file_fd)
         if not stat.S_ISREG(before.st_mode) or before.st_size>1_000_000:raise ValueError('Invalid managed file')
-        sha256,_=bounded_fd_sha256(file_fd,1_000_000,ValueError,'Managed file grew')
+        sha256,_=bounded_fd_sha256(file_fd,1_000_000,ValueError,'Managed file grew',
+                                     budget=(ValueError,'Managed file read budget exceeded'))
         after=os.fstat(file_fd);named=os.stat(parts[-1],dir_fd=fd,follow_symlinks=False)
         if (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=(after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns,after.st_ctime_ns) or (named.st_dev,named.st_ino)!=(before.st_dev,before.st_ino):raise ValueError('Managed file changed')
         return {'sha256':sha256,'uid':before.st_uid,'gid':before.st_gid,'mode':stat.S_IMODE(before.st_mode)}
