@@ -92,7 +92,10 @@ jobs:
         run: |
           python -m pip install --quiet -r requirements-audit.txt
           pip-audit --require-hashes --disable-pip --no-deps -r requirements.lock -r requirements-build.lock --format json --output pip-audit.json || test -s pip-audit.json
-          python tools/dependency_policy.py pip-audit.json
+          # npm audit reads only package-lock.json (no install) and exits non-zero on
+          # findings; the policy tool decides, and fails on an error or empty report.
+          npm audit --package-lock-only --json > npm-audit.json || test -s npm-audit.json
+          python tools/dependency_policy.py pip-audit.json npm-audit.json
       - name: Python byte-compilation
         run: python -m compileall -q app target scripts tools tests
       - name: Shell syntax
