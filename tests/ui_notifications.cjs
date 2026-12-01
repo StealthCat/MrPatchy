@@ -300,13 +300,13 @@ module.exports=async(page,capture)=>{
   assert.equal(await toasts.filter({hasText:'Saturation high q'}).count(),0);
   assert.equal(await toasts.filter({hasText:'Saturation high r'}).count(),0);
   // A later critical merges the earlier summary instead of stacking a second one.
-  items.unshift(urgentArrival('t',1700000810,'Second saturation critical'));
+  items.unshift(urgentArrival('t',1700000810,'Later critical arrival'));
   await page.evaluate(()=>window.NotificationShell.refresh());
   const mergedSummary=toasts.filter({hasText:'3 more notifications need attention: 3 high.'});
   await mergedSummary.waitFor();
   assert.equal(await toasts.count(),3);
   assert.equal(await saturationCritical.count(),1,'both criticals keep their own cards');
-  assert.equal(await toasts.filter({hasText:'Second saturation critical'}).count(),1);
+  assert.equal(await toasts.filter({hasText:'Later critical arrival'}).count(),1);
   assert.equal(await saturationSummary.count(),0,'the earlier summary is merged, not duplicated');
   await page.evaluate(()=>window.NotificationShell.reset());
 
