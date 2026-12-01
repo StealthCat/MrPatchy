@@ -57,12 +57,19 @@ def test_supported_interpreter_options(exe,args,expected):
     assert agent.script_operand(exe,[os.fsencode(x) for x in args])==expected
 
 
-def test_hash_rejects_sparse_oversize_and_fifo_without_reading(tmp_path):
+def test_hash_rejects_sparse_oversize_without_reading(tmp_path):
     large=tmp_path/'large'
     with large.open('wb') as stream:stream.truncate(129*1024*1024)
-    fifo=tmp_path/'fifo';os.mkfifo(fifo)
-    for path in (large,fifo):
-        with pytest.raises(ValueError,match='128 MiB'):agent.hash_artifact(path,{})
+    with pytest.raises(ValueError,match='^File exceeds the 128 MiB hash limit$'):
+        agent.hash_artifact(large,{})
+
+
+@pytest.mark.skipif(not hasattr(os,'mkfifo'), reason='POSIX FIFO required')
+def test_hash_rejects_fifo_without_reading(tmp_path):
+    fifo=tmp_path/'fifo'
+    os.mkfifo(fifo)
+    with pytest.raises(ValueError,match='^Not a regular file$'):
+        agent.hash_artifact(fifo,{})
 
 
 def test_hash_rejects_inode_change_and_elapsed_budget(tmp_path,monkeypatch):
