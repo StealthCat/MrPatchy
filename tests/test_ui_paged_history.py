@@ -163,7 +163,9 @@ def test_every_paged_panel_uses_the_shared_guarded_pager():
             assert f'id="{prefix}-{suffix}"' in SERVER, (prefix, suffix)
     # serverSecurity pages incidents and scan history in one request with its own
     # buttons, so it shares a guarded pager without bind() (tests/test_ui_paged_security_panels.py).
-    assert SERVER.count('if(!pager.live(request))return;') == len(PANELS) + 1
+    # The incident records() and related-evidence dialogs also share it without bind()
+    # (tests/test_ui_paged_incident_dialogs.py).
+    assert SERVER.count('if(!pager.live(request))return;') == len(PANELS) + 3
     assert SERVER.count('const pager=panelPager(alive);') == 1
     assert "pager.run(load,error=>panelError(container,'Startup-change incidents',error,incidentsLoad))" in SERVER
 
