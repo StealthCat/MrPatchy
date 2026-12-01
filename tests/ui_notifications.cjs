@@ -250,7 +250,7 @@ module.exports=async(page,capture)=>{
   await afterCritical.waitFor();
   assert.equal(await keptCritical.count(),1,'a quiet burst keeps the persistent critical toast');
   assert.equal(await keptCritical.getAttribute('data-event-id'),'j'.repeat(64));
-  assert.equal(await keptCritical.getByRole('link',{name:'Open'}).getAttribute('href'),'#activity','the critical toast keeps its direct action');
+  assert.equal(await keptCritical.getByRole('link',{name:'Open'}).getAttribute('href'),'/#activity','the critical toast keeps its direct action');
   assert.equal(await afterCritical.getAttribute('data-persistent'),null,'the quiet summary still auto-hides');
   assert.equal(await afterCritical.getAttribute('data-severity'),'low');
   // With no room left, the oldest persistent toast folds into the summary with its severity.
