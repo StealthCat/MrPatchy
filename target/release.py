@@ -22,7 +22,7 @@ PATHS=('/etc/nginx/','/etc/apache2/','/etc/postfix/','/etc/dovecot/','/etc/chron
 FORBIDDEN=('/etc/apt/','/etc/sudoers','/etc/pam.d/','/etc/systemd/','/etc/init','/etc/cron','/etc/mrpatchy/','/etc/ld.so','/etc/profile','/etc/bash','/etc/ssh/ssh_host_')
 TRANSITIONS={'debian':{'11':('12','bullseye','bookworm'),'12':('13','bookworm','trixie')},'ubuntu':{'22.04':('24.04','jammy','noble'),'24.04':('26.04','noble','resolute')}}
 
-def bridge():
+def _bridge_module():
     # Imported as the target package (controller, tests): never widen sys.path.
     if __package__=='target':
         from target import bridge as module
@@ -32,9 +32,12 @@ def bridge():
     except ImportError:from target import bridge as module
     return module
 
+def bridge():return _bridge_module()
+
 def digest(value):return hashlib.sha256(value).hexdigest()
 def canonical(value):return json.dumps(value,sort_keys=True,separators=(',',':')).encode()
-def os_info(text):return bridge().os_release(text)
+# Parsing is pure, so it never goes through the bridge() seam that tests replace with stubs.
+def os_info(text):return _bridge_module().os_release(text)
 def is_raspberry_pi(inv,kind):
     # 64-bit Pi OS also reports ID=debian. Detect its vendor packages/sources.
     return kind=='raspbian' or any(x in inv.get('status','') for x in ('Package: raspberrypi-sys-mods\n','Package: raspi-config\n')) or any('raspberrypi.' in x or 'raspbian.' in x for x in inv.get('files',{}).values())

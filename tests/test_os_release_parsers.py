@@ -71,7 +71,7 @@ def test_target_helpers_define_no_private_os_release_parser():
 def test_package_import_does_not_widen_sys_path():
     # The controller imports target.release / target.rpm_support; it must not gain /usr/local/lib/mrpatchy.
     before = list(sys.path)
-    assert release.bridge() is bridge and rpm_support._bridge() is bridge
+    assert release.bridge() is bridge and release._bridge_module() is bridge and rpm_support._bridge() is bridge
     assert sys.path == before
 
 
