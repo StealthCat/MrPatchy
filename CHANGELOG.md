@@ -1,3 +1,15 @@
+## 1.165.12 — 2026-11-29
+
+1. [PR #1934](https://github.com/StealthCat/MrPatchy/pull/1934): Development process (owner instruction, 2026-12-01).
+   - Workers write `Fixes #N` when a PR fully delivers an issue's own scope, and `Refs #N` with a remaining list otherwise.
+   - The coordinator copies those `Fixes` into integration PRs, verifies closure after merge, and audits delivered-but-open issues at least daily.
+   - Labelled bugs, including `P3`, now outrank new roadmap increments.
+   - Issues idle for 14 days are taken as a next slice, or split into scoped child issues. Questions only the owner can answer are recorded and labelled `needs-owner-decision`.
+
+   Updated `AGENTS.md` and `docs/DEVELOPMENT_COORDINATOR.md`; documentation only.
+
+Integrated through [PR #1934](https://github.com/StealthCat/MrPatchy/pull/1934). This source update does not publish a Docker image.
+
 ## 1.165.11 — 2026-11-29
 
 1. [PR #1782](https://github.com/StealthCat/MrPatchy/pull/1782): Re-pin the `python:3.15-slim-bookworm` base image to digest `498829c` (same tag rebuilt upstream; Dependabot). Rebuilt images pick up upstream base-image updates.
