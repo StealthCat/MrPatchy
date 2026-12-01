@@ -86,7 +86,13 @@ def _npm_findings(report):
         else:
             fixes = "npm audit fix" if fix is True else "none published"
         for advisory in entry["via"]:
+            if isinstance(advisory, str):
+                if advisory not in report["vulnerabilities"]:
+                    problems.append(f"npm audit entry {key!r} depends on {advisory!r}, "
+                                    "which is missing from the report")
+                continue
             if not isinstance(advisory, dict):
+                problems.append(f"npm audit entry {key!r} has an unrecognisable via item")
                 continue
             ident = _advisory_id(advisory)
             if not ident:
@@ -99,8 +105,12 @@ def _npm_findings(report):
             findings.append((f"{name} (npm {advisory.get('range') or entry.get('range') or 'any'})",
                              ident, [ident], fixes))
     total = ((report.get("metadata") or {}).get("vulnerabilities") or {}).get("total")
-    if isinstance(total, int) and total and not findings and not problems:
-        problems.append(f"npm audit reports {total} vulnerable packages but no advisories")
+    if not findings and not problems:
+        if report["vulnerabilities"]:
+            problems.append(f"npm audit lists {len(report['vulnerabilities'])} vulnerable "
+                            "packages but no advisories")
+        elif isinstance(total, int) and total:
+            problems.append(f"npm audit reports {total} vulnerable packages but no advisories")
     return findings, problems
 
 

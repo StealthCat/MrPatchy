@@ -106,9 +106,26 @@ def test_npm_error_and_inconsistent_reports_fail():
     error = {"error": {"code": "ENOAUDIT", "summary": "audit endpoint returned an error"}}
     assert any("not a pip-audit or npm audit" in p for p in policy.evaluate(error, {"exceptions": []}, TODAY)[0])
     assert policy.evaluate({"auditReportVersion": 1, "advisories": {}}, {"exceptions": []}, TODAY)[0]
-    assert any("no advisories" in p for p in policy.evaluate(npm_report(NPM_PARENT), {"exceptions": []}, TODAY)[0])
+    assert any("missing from the report" in p
+               for p in policy.evaluate(npm_report(NPM_PARENT), {"exceptions": []}, TODAY)[0])
+    assert any("no advisories" in p for p in policy.evaluate(npm_report(total=2), {"exceptions": []}, TODAY)[0])
     bad = dict(NPM_ROOT, via="minimist")
     assert any("not recognisable" in p for p in policy.evaluate(npm_report(bad), {"exceptions": []}, TODAY)[0])
+
+
+def test_npm_report_without_metadata_cannot_hide_vulnerable_packages():
+    # A truncated report: a vulnerable package whose advisory entry is missing, and no metadata.
+    truncated = {"auditReportVersion": 2, "vulnerabilities": {"a": {"name": "a", "via": ["b"]}}}
+    problems, accepted = policy.evaluate(truncated, {"exceptions": []}, TODAY)
+    assert accepted == [] and any("'b'" in p and "missing from the report" in p for p in problems)
+    # Entries with no usable via items fail even when metadata is absent.
+    hollow = {"auditReportVersion": 2, "vulnerabilities": {"a": {"name": "a", "via": []}}}
+    assert any("no advisories" in p for p in policy.evaluate(hollow, {"exceptions": []}, TODAY)[0])
+    odd = {"auditReportVersion": 2, "vulnerabilities": {"a": {"name": "a", "via": [7]}}}
+    assert any("unrecognisable via" in p for p in policy.evaluate(odd, {"exceptions": []}, TODAY)[0])
+    # A partial report still fails when another listed parent names a missing package.
+    problems, _ = policy.evaluate(npm_report(NPM_ROOT, dict(NPM_PARENT, via=["absent"])), exc(), TODAY)
+    assert any("'absent'" in p for p in problems)
 
 
 def test_exception_used_by_either_report_is_not_unused():
