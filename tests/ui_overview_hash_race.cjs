@@ -19,6 +19,6 @@ module.exports=async page=>{
  }finally{release();await page.unroute('**/api/dashboard',hold);}
  // Without a competing navigation, unknown Overview sections are still normalized to #overview.
  await page.goto(base+'#overview/unknown-section');
- await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+ await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
  await page.waitForFunction(()=>location.hash==='#overview',null,{timeout:3000});
 };

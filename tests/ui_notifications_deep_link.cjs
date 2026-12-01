@@ -22,7 +22,7 @@ module.exports=async(page,capture)=>{
   };
   const last=()=>Object.fromEntries([...requests.at(-1).entries()].filter(([key])=>key!=='limit'));
   const hash=()=>page.evaluate(()=>location.hash);
-  const heading=()=>page.getByRole('heading',{name:'Your notification history.'}).waitFor();
+  const heading=()=>page.getByRole('heading',{name:'Notification history'}).waitFor();
   const range=async text=>page.waitForFunction(value=>document.querySelector('#notification-center-range')?.textContent===value,text);
   await page.route('**/api/notifications/unread-count',count);
   await page.route('**/api/hosts',hosts);
@@ -131,7 +131,7 @@ module.exports=async(page,capture)=>{
     await capture('notification-center-deep-link',false);
     await page.evaluate(()=>window.NotificationShell.reset());
     await page.evaluate(()=>{location.hash='#overview';});
-    await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+    await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
   }finally{
     await page.unroute('**/api/notifications/unread-count',count);
     await page.unroute('**/api/hosts',hosts);

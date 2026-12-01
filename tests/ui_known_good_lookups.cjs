@@ -40,20 +40,20 @@ module.exports=async(page,capture)=>{
       await capture('ai-known-good-lookups-'+width);
     }
     await page.locator('[data-nav=overview]').click();
-    await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+    await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
     assert.equal(await panel.count(),0);
     const before=calls;
     const identity=async route=>{const response=await route.fetch();route.fulfill({response,json:{...await response.json(),role:'viewer'}});};
     await page.route('**/api/identity',identity);
     try{
       await page.goto(new URL('/#ai-logs',page.url()).href);
-      await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+      await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
       assert.equal(await page.getByRole('region',{name:'Cache lookup outcomes',exact:true}).count(),0);
       assert.equal(calls,before,'viewers must not request lookup outcomes');
     }finally{
       await page.unroute('**/api/identity',identity);
       await page.goto(new URL('/#overview',page.url()).href);
-      await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+      await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
     }
   }finally{
     await page.unroute(pattern,routeHandler);await page.setViewportSize(originalViewport);

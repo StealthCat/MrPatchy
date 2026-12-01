@@ -614,4 +614,114 @@ button.danger { border-color: var(--red); color: var(--red); }
 #ai-connection-inventory table td:first-child { font-weight:600; }
 #saved-fleet-queries .card-head { flex-wrap:wrap; align-items:flex-start; }#saved-fleet-queries .card-head p { margin-bottom:0; }
 .recovery-receipt summary { cursor:pointer; list-style-position:inside; }.recovery-receipt summary h2 { display:inline; }.recovery-receipt[open] summary { margin-bottom:12px; }
+
+/* Operator workspace */
+:root {
+  --bg: #0e1921;
+  --panel: #182934;
+  --glass: #172832;
+  --glass-strong: #1b2d38;
+  --line: #334752;
+  --muted: #b0c1ca;
+  --radius: 14px;
+  --shadow: 0 2px 5px #050e141a;
+}
+#shell { background: var(--bg); min-height: 100dvh; }
+.sidebar, .card, .stat, .heading-overview { backdrop-filter: none; -webkit-backdrop-filter: none; }
+#expand-navigation { display: none; }
+.brand small { font-size: 8px; letter-spacing: .11em; }
+.nav-label { text-transform: uppercase; }
+.topbar { min-height: 62px; }
+#content { padding-top: 20px; }
+.heading, .server-workbench-heading {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px;
+  min-height: 0; margin: 0 0 20px; padding: 8px 0 16px;
+}
+.heading-copy { flex: 1 1 240px; }
+.heading h1 { margin: 0 0 5px; font-size: clamp(26px, 2.4vw, 36px); letter-spacing: -.035em; }
+.heading p { font-size: 14px; max-width: 72ch; }
+.heading .heading-actions { margin: 0; align-items: center; max-width: 100%; }
+.heading .heading-mascot, .heading-overview .heading-mascot {
+  position: static; min-width: 0; width: auto; height: auto;
+  flex: 0 0 96px; align-self: center;
+}
+.heading .heading-mascot > .mascot { width: 96px; height: 86px; filter: none; }
+.heading-overview {
+  padding: 16px 22px; border-radius: var(--radius); border: 1px solid #345857;
+  background: linear-gradient(105deg, #1c3838, #192d37 78%);
+}
+.heading-overview .heading-copy { flex: 1 1 240px; }
+.heading-overview .heading-mascot { flex-basis: 135px; }
+.heading-overview .heading-mascot > .mascot { width: 135px; height: 86px; }
+.heading-overview h1, .heading-overview p { max-width: none; }
+.card, .stat { box-shadow: none; }
+.card { padding: clamp(16px, 1.7vw, 24px); }
+.stat { border-radius: var(--radius); }
+a.stat:hover { border-color: var(--mint); background-color: #203940; }
+.stat strong, .fleet-review-facts dd, .server-card-facts dd, td time { font-variant-numeric: tabular-nums; }
+button, .button, input, select, textarea { border-radius: 8px; }
+th { color: #b8cbd2; }
+tbody tr:hover { background-color: #a2c8d309; }
+.server-back { margin-bottom: 12px; }
+.lifecycle-actions { align-self: center; min-width: 0; }
+.lifecycle-actions > summary { color: var(--muted); cursor: pointer; padding: 8px 2px; font-size: 13px; }
+.lifecycle-actions[open] > summary { color: var(--text); }
+.lifecycle-actions .actions { margin: 4px 0 8px; }
+.lifecycle-actions [data-host-delete] { color: var(--red); }
+.server-directory-card .lifecycle-actions { margin-top: 10px; border-top: 1px solid var(--line); }
+.server-card-management { border: 0; }
+.fleet-guide { flex-direction: column; align-items: flex-start; justify-content: center; min-height: 0; gap: 10px; }
+.fleet-guide .button { margin: 0; }
+.fleet-guide:has(> .mascot) { flex-direction: row; align-items: center; }
+.fleet-guide > .mascot { position: static; }
+#toast { padding: 14px 20px; border-left: 3px solid var(--mint); }
+#toast::before { content: none; }
+.login-card > small:last-child { display: block; margin-top: 22px; color: var(--muted); text-align: center; }
+.login-card > small a { text-decoration: underline; text-underline-offset: 3px; }
+.login-story .brand { margin-bottom: 36px; }
+.login-illustration { max-width: 300px; margin: 12px 0; }
+@media (min-width: 761px) {
+  :root { --sidebar: 216px; }
+  .sidebar {
+    inset: 0 auto 0 0; border: 0; border-right: 1px solid var(--line); border-radius: 0;
+    background: #111f29; overflow: hidden; padding: 20px 12px 12px;
+  }
+  .sidebar .brand { flex: 0 0 auto; padding: 0 4px 16px; border-bottom: 1px solid var(--line); }
+  .sidebar nav { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; scrollbar-width: thin; }
+  .sidebar nav a { padding: 6px 10px; border-radius: 7px; min-height: 34px; }
+  .sidebar nav a.active::after { display: none; }
+  .sidebar .nav-label { padding: 15px 10px 4px; font-size: 10px; letter-spacing: .09em; }
+  .aside-bottom { margin: 10px 0 0; padding: 8px 4px 0; border-top: 1px solid var(--line); }
+  .aside-bottom > small { margin: 0; }
+  main { margin-left: var(--sidebar); padding-inline: clamp(20px, 2.5vw, 48px); }
+  .login { grid-template-columns: minmax(0,1fr) minmax(320px,440px); max-width: 1100px; }
+}
+@media (max-width: 760px) {
+  .sidebar { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; }
+  .sidebar .brand { min-width: 0; }
+  #expand-navigation { display: inline-flex; align-items: center; padding: 7px 10px; border-color: var(--line); font-size: 12px; }
+  #workspace-navigation { grid-column: 1/-1; min-width: 0; }
+  #workspace-navigation.expanded { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); overflow: visible; }
+  #workspace-navigation.expanded .nav-label { display: block; grid-column: 1/-1; padding: 12px 4px 2px; }
+  #workspace-navigation.expanded a { white-space: normal; }
+  .topbar { min-height: 52px; }
+  .heading .heading-mascot { display: none; }
+  .heading-overview { padding: 16px; }
+  .heading-overview .heading-copy { flex-basis: 200px; }
+  .heading-actions { justify-content: flex-start; }
+  .login-story .brand { margin-bottom: 0; }
+  .login { align-content: center; }
+  .fleet-guide:has(> .mascot) { display: flex; }
+}
+@media (max-width: 480px) {
+  .heading .heading-copy { flex-basis: 100%; }
+  .heading-overview .heading-actions { max-width: 100%; }
+  footer { flex-wrap: wrap; gap: 6px; }
+  footer > span:last-child { display: inline; }
+}
 .inline-form label { margin-bottom:0; }
+
+.attention-preview { list-style: none; padding: 0; margin: 0 0 12px; }
+.attention-preview li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.attention-preview a { color: var(--mint); font-weight: 650; overflow-wrap: anywhere; }
+.attention-preview span { color: var(--muted); font-size: 12px; }

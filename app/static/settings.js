@@ -19,6 +19,7 @@ function settingsHubCards(query){
  return keys.map(key=>{const [name,detail]=SETTINGS_SECTIONS[key];return `<a class="card settings-link" href="#settings/${key}"><h2>${esc(name)} <span aria-hidden="true">↗</span></h2><p class="help">${esc(detail)}</p></a>`;}).join('')||'<p class="help">No settings match. Try “API key”, “certificate”, “MySQL” or “retention”.</p>';
 }
 function settingsNav(section){
+ if(!section)return '';
  return `<div class="settings-nav" role="navigation" aria-label="Settings sections">${[['','All settings'],...Object.entries(SETTINGS_SECTIONS).map(([key,value])=>[key,value[0]])].map(([key,label])=>`<a href="#settings${key?'/'+key:''}" ${key===section?'aria-current="page" class="active"':''}>${esc(label)}</a>`).join('')}</div>`;
 }
 /* Unsaved-change guard. Each Settings form keeps a snapshot of the values it
@@ -148,7 +149,7 @@ async function settings(revision=renderRevision){
  if(!currentView(revision,'settings'))return;
  let section=location.hash.split('/')[1]||'';
  if(!SETTINGS_SECTIONS[section])section='';
- const title=section?SETTINGS_SECTIONS[section][0]:'Set your own rhythm.';
+ const title=section?SETTINGS_SECTIONS[section][0]:'Workspace settings';
  $('#content').innerHTML=heading(title,section?SETTINGS_SECTIONS[section][1]:'Choose a settings section. Each has its own controls and save action.')+settingsNav(section)+'<section id="settings-section" class="settings-section"></section>';
  const container=$('#settings-section');
  if(!section){

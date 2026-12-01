@@ -3,7 +3,7 @@ const assert=require('assert/strict');
 module.exports=async(page,capture)=>{
  const settings=async()=>(await page.request.get(new URL('/api/settings',page.url()).href)).json();
  await page.locator('[data-nav=settings]').click();
- await page.getByRole('heading',{name:'Set your own rhythm.'}).waitFor();
+ await page.getByRole('heading',{name:'Workspace settings'}).waitFor();
  // The settings finder lists Patch policy for the new control.
  await page.locator('#settings-search').fill('hash sweep');
  await page.locator('#settings-hub [href="#settings/patching"]').waitFor();
