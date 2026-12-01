@@ -1,3 +1,10 @@
+## 1.168.11 — 2026-12-01
+
+1. [PR #2015](https://github.com/StealthCat/MrPatchy/pull/2015): CI's APT setup now keeps the runner's regional Azure/EC2 archive mirrors as last-priority fallbacks, instead of dropping them, so an archive.ubuntu.com or security.ubuntu.com outage no longer fails every required index. The primary archive stays first. Entries that omit a priority get explicit priorities ahead of the fallbacks, so a regional mirror is never preferred. Duplicate hosts are removed, and the list is regenerated from the runner's saved original on every run. Every mirror is still verified against the unchanged archive keyring. Compatibility: CI only. Refs #1899, which stays open until a hosted recurrence shows outage and recovery.
+2. [PR #2018](https://github.com/StealthCat/MrPatchy/pull/2018): The last hand-written request counters in `server.js` now use the shared guarded pager. These are the calendar, CVE exposure history, snapshot list, baseline review history, startup-files search and both policy loads. The calendar's error path now applies the same view check as its success path. A test keeps `panelPager` as the only request counter. Compatibility: UI only; no API, schema or authorization change. This completes the consolidation of the paged-history dialogs and panel pagers. Fixes #192.
+
+Integrated together through batch [PR #2021](https://github.com/StealthCat/MrPatchy/pull/2021). This source update does not publish a Docker image.
+
 ## 1.168.10 — 2026-12-01
 
 1. [PR #2014](https://github.com/StealthCat/MrPatchy/pull/2014): The target agent's `inventory()` now uses the bridge's single rpm/dpkg detection and RPM helper loader instead of its own copy. The managed systemd drop-in path is named once and shared with the managed-file checks. Compatibility: target agent only. Detection is unchanged: no `/var/lib/dpkg/status` means RPM. Takes effect when the agent is next updated. P3 slice of #190, which stays open.
