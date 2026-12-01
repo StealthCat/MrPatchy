@@ -231,3 +231,10 @@ def test_ci_scans_built_image_os_packages_through_the_policy():
     assert "image --scanners vuln --pkg-types os --format json" in smoke and "mrpatchy:test" in smoke
     assert "tools/dependency_policy.py trivy-image.json" in smoke
     assert smoke.index("docker build -t mrpatchy:test .") < smoke.index("tools/dependency_policy.py trivy-image.json")
+
+
+def test_runtime_image_installs_published_base_package_updates():
+    lines = (ROOT / "Dockerfile").read_text().split("\nFROM runtime-base\n", 1)[1]
+    run = next(line for line in lines.splitlines() if line.startswith("RUN apt-get update"))
+    assert "apt-get upgrade -y --no-install-recommends" in run
+    assert run.index("apt-get upgrade") < run.index("apt-get install") < run.index("rm -rf /var/lib/apt/lists/*")

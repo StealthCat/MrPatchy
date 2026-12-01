@@ -63,8 +63,11 @@ An npm error report or an unrecognised report fails the gate.
 Base-image OS packages: the CI `smoke` job scans the OS packages of the image it builds
 (`mrpatchy:test`) with a digest-pinned Trivy, `--scanners vuln --pkg-types os`, and runs
 the same policy tool on the JSON report. A HIGH or CRITICAL OS finding with a published
-fixed version fails unless an exception names its CVE id. The fix is to refresh the
-base-image digest or rebuild so the distribution's update is installed. Other OS
+fixed version fails unless an exception names its CVE id. The runtime stage runs
+`apt-get upgrade` before installing its packages, so the distribution's published updates
+reach base-image packages even when the pinned base digest lags. A failure therefore
+means a fix the build could not install, or a newly published one; rebuild or refresh the
+base-image digest. Other OS
 findings are counted in a `not gated` summary line and do not fail: those with no fix
 published by the distribution, and those fixed at a lower severity. Debian leaves many
 CVEs unfixed in stable, and failing on them would leave the gate red with no remedy. An
