@@ -8,7 +8,7 @@ module.exports=async(page,capture)=>{
  const restore=()=>confirmedSave({ai_control_mode:original.ai_control_mode,ai_rate_per_hour:original.ai_rate_per_hour,ai_budget_timezone:original.ai_budget_timezone});
  try{
   await confirmedSave({ai_control_mode:'rate',ai_rate_per_hour:20,ai_budget_timezone:'UTC'});
-  await page.goto(new URL('/#settings/ai',page.url()).href);await page.reload();
+  await page.goto(new URL('/#settings/ai/limits',page.url()).href);await page.reload();
   const form=page.locator('#ai-settings-form'),panel=page.locator('#ai-control-effects');
   const mode=form.locator('[name=ai_control_mode]'),zone=form.locator('[name=ai_budget_timezone]');
   await mode.waitFor();
@@ -47,7 +47,7 @@ module.exports=async(page,capture)=>{
   assert.equal(/resets after the current one/.test(movingText),server.resets_later);
   await capture('settings-ai-budget-reset');
   // The expansion dialog repeats the disclosure; cancelling saves nothing.
-  await form.getByRole('button',{name:'Save AI settings'}).click();
+  await form.getByRole('button',{name:'Save usage limits'}).click();
   const dialog=page.locator('#modal');
   await dialog.getByRole('heading',{name:'Confirm expanded AI admission or spend'}).waitFor();
   assert.match(await page.locator('#ai-expansion-list').innerText(),/reset timezone changes from UTC to Pacific\/Kiritimati/);

@@ -162,7 +162,7 @@ def test_blocked_scoring_publishes_one_safe_admin_event_without_flooding(blocked
     assert len(items) == 1
     item = items[0]
     assert item['kind'] == 'configuration-blocked' and item['lifecycle'] == 'active'
-    assert item['deep_link'] == '#settings/ai' and item['host_id'] == ''
+    assert item['deep_link'] == '#settings/ai/limits' and item['host_id'] == ''
     with Session() as s:
         signature = s.scalar(select(update_scores.UpdateScore)).configuration
     for text in ('sk-leaked', 'private-key', signature):

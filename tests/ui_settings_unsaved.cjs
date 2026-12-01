@@ -113,6 +113,7 @@ module.exports=async page=>{
  await page.locator('#settings-hub [href="#settings/history"]').click();
  await history.waitFor();await noPrompt();
  await page.locator('.settings-nav [href="#settings/ai"]').click();
+ await page.locator('.settings-nav [href="#settings/ai/spend"]').click();
  await page.locator('#ai-spend-history-days').selectOption('7');
  await page.locator('.settings-nav [href="#settings/patching"]').click();
  await repo.waitFor();await noPrompt();

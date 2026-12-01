@@ -13,7 +13,7 @@ module.exports=async(page,capture)=>{
   const refused=await page.evaluate(async()=>{const r=await fetch('/api/settings/ai',{method:'PUT',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({ai_rate_per_hour:60})});return {status:r.status,detail:(await r.json()).detail};});
   assert.equal(refused.status,409);assert.match(refused.detail,/were not confirmed: .*20\/hour to 60\/hour/);
   assert.equal((await saved()).ai_rate_per_hour,20);
-  await page.goto(new URL('/#settings/ai',page.url()).href);await page.reload();
+  await page.goto(new URL('/#settings/ai/limits',page.url()).href);await page.reload();
   const form=page.locator('#ai-settings-form'),panel=page.locator('#ai-control-effects'),rate=form.locator('[name=ai_rate_per_hour]');
   await rate.waitFor();assert.equal(await panel.isHidden(),true);
   // Turning AI on starts paid provider calls, so the live panel flags it as an expansion too; unticking clears it.
@@ -34,7 +34,7 @@ module.exports=async(page,capture)=>{
   assert.ok(await panel.locator('li.expands').count()>=1);
   await capture('settings-ai-effects');
   // Save asks for confirmation; Cancel saves nothing and keeps the entry.
-  await form.getByRole('button',{name:'Save AI settings'}).click();
+  await form.getByRole('button',{name:'Save usage limits'}).click();
   const dialog=page.locator('#modal');
   await dialog.getByRole('heading',{name:'Confirm expanded AI admission or spend'}).waitFor();
   assert.match(await page.locator('#ai-expansion-list').innerText(),/20\/hour to 60\/hour/);
@@ -45,15 +45,15 @@ module.exports=async(page,capture)=>{
   assert.equal(await rate.inputValue(),'60');
   assert.equal((await saved()).ai_rate_per_hour,20);
   // Escape/close also cancels.
-  await form.getByRole('button',{name:'Save AI settings'}).click();
+  await form.getByRole('button',{name:'Save usage limits'}).click();
   await page.locator('#ai-expansion-confirm').waitFor();
   await page.keyboard.press('Escape');
   await page.locator('#ai-save-result').getByText('Save cancelled',{exact:false}).waitFor();
   assert.equal((await saved()).ai_rate_per_hour,20);
   // Confirming saves, and the audit names the expansion.
-  await form.getByRole('button',{name:'Save AI settings'}).click();
+  await form.getByRole('button',{name:'Save usage limits'}).click();
   await page.locator('#ai-expansion-confirm').click();
-  await page.locator('#ai-save-result').getByText('AI settings saved.',{exact:false}).waitFor();
+  await page.locator('#ai-save-result').getByText('Usage limits saved.',{exact:false}).waitFor();
   assert.equal((await saved()).ai_rate_per_hour,60);
   assert.equal(await panel.isHidden(),true);
   const audit=await page.evaluate(async()=>(await api('/audit?limit=20')).find(row=>row.action==='update ai settings'));
@@ -61,8 +61,8 @@ module.exports=async(page,capture)=>{
   // A restriction saves immediately without a dialog.
   await rate.fill('10');
   await panel.getByText('from 60/hour to 10/hour',{exact:false}).first().waitFor();
-  await form.getByRole('button',{name:'Save AI settings'}).click();
-  await page.locator('#ai-save-result').getByText('AI settings saved.',{exact:false}).waitFor();
+  await form.getByRole('button',{name:'Save usage limits'}).click();
+  await page.locator('#ai-save-result').getByText('Usage limits saved.',{exact:false}).waitFor();
   assert.equal(await dialog.evaluate(d=>d.open),false);
   assert.equal((await saved()).ai_rate_per_hour,10);
  }finally{await restore();}
