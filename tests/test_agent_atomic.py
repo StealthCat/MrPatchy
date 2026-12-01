@@ -72,3 +72,24 @@ def test_atomic_removes_temp_file_when_replace_fails(tmp_path,monkeypatch):
     with pytest.raises(OSError,match='replace failed'):agent.atomic(target,{'new':True})
     assert json.loads(target.read_text())=={'old':True}
     assert [p.name for p in tmp_path.iterdir()]==['inventory.json']
+
+
+def test_main_loads_the_bridge_before_any_thread_or_write(tmp_path,monkeypatch):
+    started=[]
+    monkeypatch.setattr(agent,'ROOT',tmp_path/'agent-root')
+    monkeypatch.setattr(agent.threading,'Thread',lambda *a,**k:started.append(k) or pytest.fail('thread started'))
+    def unavailable():raise SyntaxError('bridge truncated')
+    monkeypatch.setattr(agent,'_bridge',unavailable)
+    with pytest.raises(SystemExit,match='cannot load the bridge module: SyntaxError: bridge truncated'):agent.main()
+    assert started==[] and not (tmp_path/'agent-root').exists()
+
+
+def test_error_reports_use_the_bridge_module_loaded_at_startup(tmp_path,monkeypatch):
+    import sys
+    bridge=agent._bridge()
+    # After startup the bridge comes from the module cache, so a damaged file on
+    # disk cannot stop collector-error.json from being written.
+    monkeypatch.setattr(sys,'path',[])
+    assert agent._bridge() is bridge
+    agent.atomic(tmp_path/'collector-error.json',{'error':'x'})
+    assert json.loads((tmp_path/'collector-error.json').read_text())=={'error':'x'}

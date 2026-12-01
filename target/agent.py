@@ -757,6 +757,12 @@ def ebpf_loop():
         time.sleep(5)
 
 def main():
+    # Load the bridge once, before any thread starts. atomic() writes through it,
+    # including the collector-error.json and eBPF status reports, and the cached
+    # module keeps those error paths free of a later import failure (#2017 review).
+    try:_bridge()
+    except Exception as error:
+        raise SystemExit('Mr Patchy collector cannot load the bridge module: %s: %s'%(type(error).__name__,error))
     ROOT.mkdir(exist_ok=True)
     import threading
     threading.Thread(target=ebpf_loop,daemon=True).start()
