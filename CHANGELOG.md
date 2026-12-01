@@ -1,3 +1,18 @@
+## 1.168.6 — 2026-12-01
+
+1. [PR #2004](https://github.com/StealthCat/MrPatchy/pull/2004): The target agent now loads the bridge through one loader at every call site. Before, six call sites imported it directly, so they missed the managed library directory that the `python3 -I` collector needs on its module search path. Compatibility: target agent only; no controller, API, schema or authorization change. Takes effect when the agent is next updated. P3 slice of #190, which stays open.
+
+Integrated through [PR #2007](https://github.com/StealthCat/MrPatchy/pull/2007). This source update does not publish a Docker image.
+
+## 1.168.5 — 2026-12-01
+
+1. [PR #1999](https://github.com/StealthCat/MrPatchy/pull/1999): The target release and RPM helpers now share one os-release reader. It removes only a matching quote pair and undoes escaped characters, so a malformed `VERSION_ID` no longer reads as a valid release. Importing these helpers on the controller no longer widens its module search path. Compatibility: no API, schema or UI change. Well-formed Debian, Ubuntu, Fedora and EL files parse the same, and malformed os-release values now fail closed instead of being normalized. P3 slice of #190, which stays open.
+2. [PR #2001](https://github.com/StealthCat/MrPatchy/pull/2001): The CI dependency-vulnerability check now also audits the npm browser-check tooling (`package-lock.json`) under the same expiring-exception policy. It fails closed on an npm error, an old-format report or a truncated report. A vulnerable package whose advisory chain names a package missing from the report also fails. Compatibility: CI and tooling only. The `static` job now also needs the npm registry advisory endpoint. The policy tool's single-report form still works. Part of #201, which stays open.
+3. [PR #2002](https://github.com/StealthCat/MrPatchy/pull/2002): The execution-scan and retained-security-record panels now use the shared guarded pager. A failure from a superseded page request no longer shows over the newer page. Compatibility: UI only. A failed page change or refresh after the execution-scan panel has loaded now shows a toast and keeps the panel, instead of replacing the panel and its policy form with an error that had no retry. A failed first load still shows the panel error. Retained security records gain a **Refresh records** button. P3 slice of #192.
+4. [PR #2003](https://github.com/StealthCat/MrPatchy/pull/2003): The Security tab's incident and scan-history pager and the Integrity tab's inspections pager now use the shared guarded pager. A failure from a superseded request no longer shows an error. Compatibility: UI only. P3 slice of #192, which stays open.
+
+Integrated together through batch [PR #2005](https://github.com/StealthCat/MrPatchy/pull/2005). This source update does not publish a Docker image.
+
 ## 1.168.4 — 2026-12-01
 
 1. [PR #1997](https://github.com/StealthCat/MrPatchy/pull/1997): The paged server security panels now share one guarded pager. The latest page request wins: a failure from a superseded request no longer shows an error over the newer page. Compatibility: frontend-only; no API, schema, settings or authorization change. P3 slice of #192 (the panel-pager half, following #1992's history dialogs). #192 stays open.

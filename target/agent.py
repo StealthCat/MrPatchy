@@ -110,8 +110,7 @@ def response_service_boot():
     return _bridge().boot_id()
 
 def response_service_query(unit,timeout):
-    try:from bridge import bounded
-    except ImportError:from target.bridge import bounded
+    bounded=_bridge().bounded
     output,errors,status=bounded(['/usr/bin/systemctl','show','--no-pager','--no-ask-password','--property='+','.join(SERVICE_PROPERTIES),'--',unit],timeout=timeout,limit=8192,allowed_codes=tuple(range(256)),return_status=True,
         env={'PATH':'/usr/bin:/bin','LC_ALL':'C','TZ':'UTC','SYSTEMD_COLORS':'0'})
     if status!=0 or errors.strip():raise RuntimeError('Service query failed')
@@ -949,8 +948,7 @@ def security_scan(paths,yara_rules=None):
             if version.returncode:raise ValueError('Engine version check failed')
             version_text=version.stdout[:500]
             if yara_rules is not None:
-                try:from bridge import bounded
-                except ImportError:from target.bridge import bounded
+                bounded=_bridge().bounded
                 empty=stack.enter_context(tempfile.TemporaryFile())
                 os.lseek(rules_file.fileno(),0,0)
                 _,errors,_=bounded([engine,'-a','10',f'/proc/self/fd/{rules_file.fileno()}',f'/proc/self/fd/{empty.fileno()}'],pass_fds=(rules_file.fileno(),empty.fileno()),timeout=15,limit=64000,return_status=True,memory_limit=512*1024*1024)
@@ -1078,8 +1076,7 @@ def security_scan(paths,yara_rules=None):
                             'directory_fd':os.dup(directory_fd),'before':before,'digest':digest}
                     fd=None
                     if yara_rules is not None:
-                        try:from bridge import bounded
-                        except ImportError:from target.bridge import bounded
+                        bounded=_bridge().bounded
                         os.lseek(rules_file.fileno(),0,0)
                         output,errors,status=bounded([engine,'-a','10',f'/proc/self/fd/{rules_file.fileno()}',f"/proc/self/fd/{record['fd']}"],pass_fds=(rules_file.fileno(),record['fd']),timeout=min(15,max(1,deadline-time.monotonic())),limit=64000,return_status=True,memory_limit=512*1024*1024,env={'PATH':'/usr/bin:/bin','LC_ALL':'C','TZ':'UTC'})
                         if errors:raise ValueError('YARA diagnostics prevented complete inspection')
@@ -4865,8 +4862,7 @@ SECURITY_INSPECTION_REPORT_LIMIT = 2_000_000
 def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False):
     """Local database comparison and metadata-only startup inventory; no remediation."""
     validate_inspection(packages,persistence,custom_paths)
-    try:from bridge import bounded,rpm_backend
-    except ImportError:from target.bridge import bounded,rpm_backend
+    bridge=_bridge();bounded,rpm_backend=bridge.bounded,bridge.rpm_backend
     report={'version':1,'started':time.time(),'state':'incomplete','trust_basis':'target_local_package_database',
             'packages':[],'gaps':[],'persistence':None,
             'limitations':['Local package metadata is not an independent trusted vendor baseline.',
@@ -4937,8 +4933,7 @@ def vendor_identity(manifest):
     name=manifest.get('package','');version=manifest.get('version','');arch=manifest.get('architecture','')
     if manager not in ('dpkg','rpm') or not isinstance(version,str) or not 1<=len(version)<=200 or any(c.isspace() for c in version):raise ValueError('Invalid vendor package identity')
     if not isinstance(name,str) or not re.fullmatch('[A-Za-z0-9][A-Za-z0-9+_.-]{0,199}' if manager=='rpm' else '[a-z0-9][a-z0-9+.-]{0,199}',name) or not isinstance(arch,str) or not re.fullmatch('[A-Za-z0-9_]{1,64}' if manager=='rpm' else '[a-z0-9][a-z0-9-]{0,63}',arch):raise ValueError('Invalid vendor package identity')
-    try:from bridge import bounded
-    except ImportError:from target.bridge import bounded
+    bounded=_bridge().bounded
     if manager=='rpm':
         query=['rpm','--noplugins','-q','--qf','%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE} %{ARCH}\n','--',name+'.'+arch]
         expected=name+' '+version+' '+arch
@@ -5775,8 +5770,7 @@ def process_response(identifier,plan,approval=None,status_only=False,resume=Fals
 
 
 def vendor_owner(manifest,path):
-    try:from bridge import bounded
-    except ImportError:from target.bridge import bounded
+    bounded=_bridge().bounded
     if manifest.get('package_manager','dpkg')=='rpm':
         query=['rpm','--noplugins','-q','--whatprovides','--qf','%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE} %{ARCH}\n','--',path]
         expected=manifest['package']+' '+manifest['version']+' '+manifest['architecture']

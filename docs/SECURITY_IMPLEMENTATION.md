@@ -48,15 +48,20 @@ production throughput acceptance remain open.
 ## Dependency vulnerability gate (partial #201)
 
 The CI `static` job runs `pip-audit` (pinned in `requirements-audit.txt`) against the
-hash-locked `requirements.lock` and then `tools/dependency_policy.py`, which fails the
-job for any finding without an active exception. Policy: fix by upgrading the
+hash-locked `requirements.lock` and `requirements-build.lock`, and `npm audit
+--package-lock-only` against `package-lock.json` (the browser-check tooling). It then runs
+`tools/dependency_policy.py` on both reports, which fails the job for any finding without
+an active exception. Policy: fix by upgrading the
 dependency where a fixed version exists. If no fix is available, record an entry in
 `docs/dependency-exceptions.json` with `id` (the advisory id or alias), `owner`,
 `reason` and an ISO `expires` date at most 90 days ahead. Expired, malformed or
-unused exceptions also fail, so exceptions cannot linger silently. The gate covers
-Python runtime dependencies only; npm dev tooling, base-image packages and live
-GitHub alert state are not covered, and a successful scan is not evidence of the
-latter. The scan needs network access to the PyPI advisory service.
+unused exceptions also fail, so exceptions cannot linger silently. One exceptions file
+serves both ecosystems: an npm advisory is matched by its GHSA id (or `npm:<source>`
+when npm gives no advisory URL), and an exception used by either report is not unused.
+An npm error report or an unrecognised report fails the gate. The gate covers the locked
+Python dependencies and the locked npm tooling; base-image OS packages and live GitHub
+alert state are not covered, and a successful scan is not evidence of the latter. The
+scans need network access to the PyPI and npm advisory services.
 
 ## Dependency update coverage (partial #201)
 
