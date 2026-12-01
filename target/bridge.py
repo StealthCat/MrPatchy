@@ -5,6 +5,7 @@ import fcntl
 import hashlib
 import json
 import os
+from contextlib import ExitStack,contextmanager
 from pathlib import Path
 import re
 import subprocess
@@ -466,16 +467,40 @@ AGENT_FILES=('/usr/local/lib/mrpatchy/rpm_support.py','/usr/local/lib/mrpatchy/r
              '/opt/drpatch/.ssh/authorized_keys')
 AGENT_DROPIN='/etc/systemd/system/mrpatchy-agent.service.d/observability.conf'
 
+@contextmanager
+def nofollow_directory(parts,check=None,create=None):
+    """The target's one ancestor walk (#190). Open '/' and then each name in ``parts``
+    relative to its parent fd with O_DIRECTORY|O_NOFOLLOW, so no ancestor symlink is ever
+    resolved. ``check(fd)`` runs on every opened component below '/' and may raise to
+    reject it. ``create`` is the mode for a missing component, made with mkdir relative to
+    the parent fd, which is then fsynced. Yields the final fd; every handle is closed on
+    exit or error."""
+    fd=os.open('/',os.O_RDONLY|os.O_DIRECTORY)
+    try:
+        for part in parts:
+            try:child=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+            except FileNotFoundError:
+                if create is None:raise
+                os.mkdir(part,create,dir_fd=fd);os.fsync(fd)
+                child=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+            try:
+                if check is not None:check(child)
+            except BaseException:
+                os.close(child);raise
+            os.close(fd);fd=child
+        yield fd
+    finally:os.close(fd)
+
+def _root_parent(fd):
+    info=os.fstat(fd)
+    if info.st_uid!=0 or info.st_mode & 0o022:raise ValueError('Unsafe parent')
+
 def agent_file_status(path):
     """No imports from inspected helpers; reject symlinks and writable parents."""
-    fd=os.open('/',os.O_RDONLY|os.O_DIRECTORY);file_fd=None
+    stack=ExitStack();file_fd=None
     try:
         parts=Path(path).parts[1:]
-        for part in parts[:-1]:
-            child=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
-            os.close(fd);fd=child
-            info=os.fstat(fd)
-            if info.st_uid!=0 or info.st_mode & 0o022:raise ValueError('Unsafe parent')
+        fd=stack.enter_context(nofollow_directory(parts[:-1],check=_root_parent))
         file_fd=os.open(parts[-1],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
         before=os.fstat(file_fd)
         if not stat.S_ISREG(before.st_mode) or before.st_size>1_000_000:raise ValueError('Invalid managed file')
@@ -493,7 +518,7 @@ def agent_file_status(path):
     except (OSError,ValueError):return {'unsafe':True}
     finally:
         if file_fd is not None:os.close(file_fd)
-        os.close(fd)
+        stack.close()
 
 def app_probe(probes):
     """Fixed loopback HTTP/TCP adapter: no commands, no redirects, no response bodies."""
