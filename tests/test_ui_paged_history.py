@@ -144,6 +144,8 @@ PANELS = {
     'repair-preparation': 20,
     'repair-stage': 20,
     'publication': 20,
+    'execution-scan': 20,
+    'retained-security': 20,
 }
 
 
@@ -155,7 +157,7 @@ def test_every_paged_panel_uses_the_shared_guarded_pager():
     assert SERVER.count('=panelPager(current') == len(PANELS)
     assert SERVER.count('const pager=panelPager(current,10);') == 1
     for prefix in PANELS:
-        assert SERVER.count(f"pager.bind(panel,'{prefix}',load);") + SERVER.count(f"pager.bind(container,'{prefix}',load);") == 1, prefix
+        assert sum(SERVER.count(f"pager.bind({scope},'{prefix}',load)") for scope in ('panel', 'container', 'root')) == 1, prefix
         for suffix in ('prev', 'next', 'refresh'):
             assert f'id="{prefix}-{suffix}"' in SERVER, (prefix, suffix)
     assert SERVER.count('if(!pager.live(request))return;') == len(PANELS)
@@ -258,3 +260,131 @@ def test_departed_panel_ignores_results_and_failures():
 """)
     assert result['messages'] == []
     assert result['renders'] == [[1]]
+
+
+def _panel(function, steps, setup=''):
+    # Drive a real panel renderer against a minimal DOM so paging, refresh and
+    # failure handling run through its own markup and handlers.
+    script = r"""
+let alive=true;
+const requests=[],messages=[],errors=[];
+function toast(message){messages.push(message);}
+function api(url,method){if(method)return Promise.resolve({});return new Promise((resolve,reject)=>requests.push({url,resolve,reject}));}
+function esc(value){return String(value).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');}
+function currentView(){return alive;}
+function badge(value){return esc(value);}
+function date(value){return esc(value);}
+function scannerRecordControls(){return '<button id="scanner-record-export"></button>';}
+function exportResponseRecord(){}
+const PatchyUI={error:(title,detail)=>{errors.push(title+': '+detail);return '<p>'+title+'</p>';}};
+function node(){
+ const nodes={};let html='';
+ const make=()=>({onclick:null,onchange:null,onsubmit:null,disabled:false,value:'history',checked:false,innerHTML:'',elements:new Proxy({},{get:(t,k)=>t[k]||(t[k]={value:'',checked:false})}),
+  querySelector:()=>make(),querySelectorAll:()=>[]});
+ const self={isConnected:true,
+  get innerHTML(){return html;},
+  set innerHTML(value){html=value;for(const key of Object.keys(nodes))delete nodes[key];
+   for(const [,tag,id,attrs] of value.matchAll(/<(\w+) id="([^"]+)"([^>]*)>/g)){const item=make();item.tag=tag;item.disabled=/ disabled/.test(attrs);nodes['#'+id]=item;}},
+  querySelector:selector=>{if(selector==='select')return nodes['#retained-security-kind'];if(selector==='form')return nodes['#execution-scan-form'];return nodes[selector]||null;},
+  querySelectorAll:()=>[]};
+ return self;
+}
+%s
+%s
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+(async()=>{
+ const root=node(),panel=node();
+ root.querySelector=(base=>selector=>selector==='#execution-scan-panel'?panel:base(selector))(root.querySelector);
+ %s
+ const scope=typeof retainedSecurity==='function'&&FUNCTION==='retainedSecurity'?root:panel;
+ const click=id=>scope.querySelector('#'+id).onclick();
+ %s
+ await settle();
+ console.log(JSON.stringify({urls:requests.map(r=>r.url),messages,errors,html:scope.innerHTML}));
+})();
+""" % (_function(SERVER, 'panelPager'), 'async ' + _function(SERVER, function), f"const FUNCTION='{function}';" + setup, steps)
+    result = subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True)
+    return json.loads(result.stdout)
+
+
+RETAINED = "const done=retainedSecurity(1,{root,hostId:'h1'});"
+
+
+def _records(ids):
+    return {'items': [{'id': value, 'state': 'kept'} for value in ids], 'more': True}
+
+
+@needs_node
+def test_retained_records_page_refresh_and_reset_on_category_change():
+    result = _panel('retainedSecurity', f"""
+ requests[0].resolve({json.dumps(_records(['a']))});await settle();await done;
+ click('retained-security-next');requests[1].resolve({json.dumps(_records(['b']))});await settle();
+ click('retained-security-refresh');requests[2].resolve({json.dumps(_records(['b']))});await settle();
+ root.querySelector('select').value='incidents';root.querySelector('select').onchange();
+ requests[3].resolve({json.dumps(_records(['c']))});await settle();
+""", RETAINED)
+    assert result['urls'] == ['/hosts/h1/security/history?offset=0', '/hosts/h1/security/history?offset=20',
+                              '/hosts/h1/security/history?offset=20', '/hosts/h1/security/incidents?offset=0']
+    assert result['messages'] == []
+    assert 'id="retained-security-refresh"' in result['html']
+
+
+@needs_node
+def test_superseded_retained_records_failure_does_not_toast_over_the_newer_page():
+    # Regression: on main this catch path checked only current(), not its ticket.
+    result = _panel('retainedSecurity', f"""
+ requests[0].resolve({json.dumps(_records(['a']))});await settle();await done;
+ click('retained-security-next');click('retained-security-next');
+ requests[2].resolve({json.dumps(_records(['c']))});await settle();
+ requests[1].reject(Error('stale page failed'));await settle();
+ click('retained-security-next');requests[3].reject(Error('page failed'));await settle();
+""", RETAINED)
+    assert result['urls'][-1] == '/hosts/h1/security/history?offset=60'
+    assert result['messages'] == ['page failed']
+
+
+@needs_node
+def test_departed_retained_records_ignore_late_results_and_failures():
+    result = _panel('retainedSecurity', """
+ alive=false;requests[0].reject(Error('departed failed'));await settle();await done;
+""", RETAINED)
+    assert result['messages'] == []
+
+
+EXECUTION = "const done=renderExecutionScans(root,'h1',()=>alive);"
+
+
+def _scans(executables, more=True):
+    return {'state': 'enabled', 'counts': {}, 'coverage': {}, 'collector_issues': [], 'more': more,
+            'policy': {'enabled': True, 'paths': ['/opt'], 'debounce_seconds': 30, 'cooldown_minutes': 5,
+                       'max_per_hour': 2, 'revision': 1},
+            'items': [{'state': 'done', 'created': 'now', 'evidence': {'executable': value}} for value in executables]}
+
+
+@needs_node
+def test_execution_scan_panel_pages_and_ignores_superseded_results():
+    result = _panel('renderExecutionScans', f"""
+ requests[0].resolve({json.dumps(_scans(['/opt/a']))});await done;await settle();
+ click('execution-scan-next');click('execution-scan-refresh');
+ requests[2].resolve({json.dumps(_scans(['/opt/b']))});await settle();
+ requests[1].resolve({json.dumps(_scans(['/opt/stale']))});await settle();
+ click('execution-scan-prev');requests[3].reject(Error('stale prev failed'));click('execution-scan-refresh');
+ requests[4].resolve({json.dumps(_scans(['/opt/a'], more=False))});await settle();
+""", EXECUTION)
+    assert result['urls'] == ['/hosts/h1/security/execution-scans?offset=0', '/hosts/h1/security/execution-scans?offset=20',
+                              '/hosts/h1/security/execution-scans?offset=20', '/hosts/h1/security/execution-scans?offset=0',
+                              '/hosts/h1/security/execution-scans?offset=0']
+    assert '/opt/a' in result['html'] and '/opt/stale' not in result['html']
+    assert result['messages'] == [] and result['errors'] == []
+
+
+@needs_node
+def test_execution_scan_initial_failure_shows_panel_error_only_while_current():
+    result = _panel('renderExecutionScans', """
+ requests[0].reject(Error('policy failed'));await done;await settle();
+""", EXECUTION)
+    assert result['errors'] == ['Unable to load execution-triggered scans: policy failed']
+    result = _panel('renderExecutionScans', """
+ alive=false;requests[0].reject(Error('departed failed'));await done;await settle();
+""", EXECUTION)
+    assert result['errors'] == [] and result['messages'] == []
