@@ -467,8 +467,11 @@ dismissed or resolved (seen in the bell's recent page or a newer arrival
 revision), or until logout. When more than three toasts would show, the oldest
 auto-hiding toast leaves first, and a burst summary lists counts per severity
 (for example `5 new notifications need attention: 1 critical, 2 high, 2 medium.`)
-and persists whenever it covers a high or critical item or replaces a persistent
-toast.
+and persists whenever it covers a high or critical item. A burst replaces only
+auto-hiding toasts: persistent high/critical toasts keep their card and Open action.
+Only when they would leave no room for the summary is the oldest folded into it,
+with its severity (for example `4 new notifications: 2 low, 2 info. 1 earlier toast
+still needs attention: 1 critical.`), and the summary then persists too.
 
 
 ### v1.24.0 — Exact-match readiness on assessment detail

@@ -214,10 +214,13 @@ window.NotificationShell=(()=>{
   if(!fresh.length){showStack(stack);return;}
   fresh.sort((a,b)=>(Number(b.created)||0)-(Number(a.created)||0)||(String(a.id)<String(b.id)?-1:1));
   if(fresh.length>TOAST_LIMIT){
-   // A replaced persistent toast keeps the summary persistent too.
-   const replacedPersistent=!!stack.querySelector('[data-persistent="true"]');
-   clearToasts();
-   const card=toastCard(overflowSummary(fresh,replacedPersistent));
+   // A burst replaces only auto-hiding toasts. Persistent (high/critical) toasts
+   // keep their card and direct action; only when they would leave no room for the
+   // summary are the oldest folded into it, with their severity.
+   for(const old of [...stack.querySelectorAll(':scope>:not([data-persistent="true"])')])removeToast(old);
+   const kept=[...stack.querySelectorAll(':scope>[data-persistent="true"]')],folded=[];
+   while(kept.length>TOAST_LIMIT-1){const old=kept.shift();folded.push(old.dataset.severity||'high');removeToast(old);}
+   const card=toastCard(overflowSummary(fresh,folded));
    stack.append(card);armToast(card);showStack(stack);return;
   }
   for(const item of fresh.reverse()){
@@ -230,14 +233,16 @@ window.NotificationShell=(()=>{
   showStack(stack);
  }
  // One summary for a burst: counts per severity, highest first, so mixed bursts
- // read correctly. It persists when any member (or a replaced toast) would have.
- function overflowSummary(fresh,replacedPersistent=false){
-  const counts=new Map();
-  for(const item of fresh)counts.set(item.severity,(counts.get(item.severity)||0)+1);
-  const order=Object.keys(severityRank).filter(key=>counts.has(key)).sort((a,b)=>severityRank[b]-severityRank[a]);
-  const severity=order[0]||'info',urgent=order.some(key=>persistentSeverities.has(key));
-  const breakdown=order.map(key=>`${counts.get(key)} ${key}`).join(', ');
-  return {severity,title:'notifications',reason:`${fresh.length} new notifications${urgent?' need attention':''}: ${breakdown}.`,link:'#notifications',linkLabel:'Open notification center',persistent:urgent||replacedPersistent};
+ // read correctly. It persists when any member (or a folded toast) would have.
+ function overflowSummary(fresh,folded=[]){
+  const tally=severities=>{const counts=new Map();for(const severity of severities)counts.set(severity,(counts.get(severity)||0)+1);const order=Object.keys(severityRank).filter(key=>counts.has(key)).sort((a,b)=>severityRank[b]-severityRank[a]);return {order,breakdown:order.map(key=>`${counts.get(key)} ${key}`).join(', ')};};
+  const now=tally(fresh.map(item=>item.severity)),earlier=tally(folded);
+  const all=[...now.order,...earlier.order].sort((a,b)=>severityRank[b]-severityRank[a]);
+  const severity=all[0]||'info',urgent=now.order.some(key=>persistentSeverities.has(key));
+  // Folded persistent toasts keep their severity in the summary, which then
+  // persists like the toasts it replaced.
+  const extra=folded.length?` ${folded.length} earlier ${folded.length===1?'toast still needs':'toasts still need'} attention: ${earlier.breakdown}.`:'';
+  return {severity,title:'notifications',reason:`${fresh.length} new notifications${urgent?' need attention':''}: ${now.breakdown}.${extra}`,link:'#notifications',linkLabel:'Open notification center',persistent:urgent||folded.length>0};
  }
  node('modal')?.addEventListener('close',()=>{const stack=node('notification-toasts');if(stack&&stack.parentNode!==document.body){document.body.append(stack);showStack(stack);}});
  function schedule(run=generation){clearTimeout(timer);if(!started||document.hidden)return;timer=setTimeout(()=>{if(run===generation)refresh();},POLL_MS);}
