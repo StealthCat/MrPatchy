@@ -70,13 +70,15 @@ def test_ci_apt_routes_regional_ec2_mirror_to_primary_archive(tmp_path):
            'MRPATCHY_CI_APT_ROOT': str(root)}
     subprocess.run(['bash', str(SCRIPT)], env=env, check=True)
     first = (root / 'apt-mirrors.txt').read_text()
+    # The primary archive comes first, once. The regional mirrors stay only as
+    # last-priority fallbacks for a Canonical outage (#1899).
     assert first == ('https://archive.ubuntu.com/ubuntu\tpriority:1\n'
-                     'https://archive.ubuntu.com/ubuntu\tpriority:2\n'
-                     'https://archive.ubuntu.com/ubuntu\tpriority:3\n'
                      'http://archive.ubuntu.com/ubuntu\tpriority:4\n'
                      # Only the Ubuntu-operated ec2.archive host is rewritten.
-                     'http://ec2.archive.ubuntu.com.example.net/ubuntu\tpriority:5\n')
-    assert 'ec2.archive.ubuntu.com/ubuntu' not in first
+                     'http://ec2.archive.ubuntu.com.example.net/ubuntu\tpriority:5\n'
+                     'http://azure.archive.ubuntu.com/ubuntu\tpriority:6\n'
+                     'http://us-east-2.ec2.archive.ubuntu.com/ubuntu\tpriority:7\n'
+                     'https://eu-west-1.ec2.archive.ubuntu.com/ubuntu\tpriority:8\n')
     rewritten = (root / 'sources.list.d' / 'ubuntu.sources').read_text()
     assert rewritten == sources.replace('http://us-east-2.ec2.archive.ubuntu.com/ubuntu',
                                         'https://archive.ubuntu.com/ubuntu')
