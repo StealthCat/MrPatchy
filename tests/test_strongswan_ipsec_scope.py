@@ -159,14 +159,16 @@ def test_catalogs_label_paths_count_files_and_state_the_gap():
         assert startup_inventory.mechanism(other) == ('additional', 'Additional inventory scope')
     rows = {r['id']: r for r in startup_inventory.catalog_rows(upgraded(inventory()))}
     assert rows['ipsec_conf']['observed_files'] == 1 and rows['ipsec_d']['observed_files'] == 2
-    # Not parsed, so no parsed-file count is claimed for them.
-    assert 'parsed' not in rows['ipsec_conf']['label'] and 'parsed' not in rows['ipsec_d']['label']
+    # #1624 increment 9 counts reduced files; these entries carry no statements, so none is parsed and the
+    # reducible ones are flagged as not reported, while ipsec.d/private credentials are never counted.
+    assert rows['ipsec_conf']['label'].endswith('· 0 parsed files · not reported by this agent version')
+    assert '· 0 parsed files' in rows['ipsec_d']['label']
     mechanism = next(m for m in startup_catalog._MECHANISMS if m['id'] == 'strongswan')
     assert ('/etc/ipsec.conf', ('debian',)) in [(loc['path'], loc['families']) for loc in mechanism['locations']]
     assert CONF in startup_catalog._all_locations('debian') and DIR in startup_catalog._all_locations('debian')
     assert CONF not in startup_catalog._all_locations('rpm')
     gap = next(g for g in startup_inventory.GAPS if g.startswith('strongSwan:'))
-    assert CONF in gap and DIR in gap and 'does not evaluate them yet' in gap and 'never private/' in gap and 'Libreswan' in gap and 'leftfirewall' in gap
+    assert CONF in gap and DIR in gap and 'this view evaluates /etc/ipsec.conf' in gap and 'blocking gap' in gap and 'never private/' in gap and 'Libreswan' in gap and 'leftfirewall' in gap
     assert '/var/lib/strongswan/ipsec.conf.inc' in gap and '/etc/ipsec.secrets' in gap
 
 
