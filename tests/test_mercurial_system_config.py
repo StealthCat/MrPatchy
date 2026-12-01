@@ -186,3 +186,29 @@ def test_prefix_follows_invocation_path_not_symlink_target():
     # A relative invocation reads relative to the working directory: a gap.
     r = run(files, dirs, hg='bin/hg')
     assert not r['complete'] and gap_codes(r) == ['file_not_observed']
+
+
+def test_relative_extension_path_depends_on_working_directory():
+    # extensions.loadpath opens a relative path against the hg process's cwd,
+    # so `evil = evil.py` loads ./evil.py wherever any account runs hg.
+    for value in ('evil.py', './evil.py', 'sub/evil', 'hgext/evil.py'):
+        r = run({E + '/hgrc': f'[extensions]\nevil = {value}\n'})
+        assert not r['complete'] and r['extensions'] == []
+        assert r['gaps'] == [{'code': 'extension_path_relative', 'detail': 'extensions.evil',
+                              'blocking': True}]
+    # Disabled, built-in and duplicate entries never load the path.
+    r = run({E + '/hgrc': '[extensions]\nx = !rel.py\nshelve = rel.py\nm = /opt/m.py\nhgext.m = rel.py\n'})
+    assert r['complete'] and r['gaps'] == []
+    assert [e['load'] for e in r['extensions']] == ['disabled', 'builtin_ignored', 'path', 'already_loaded']
+
+
+def test_include_through_regular_file_aborts():
+    # config.parse swallows only ENOENT; ENOTDIR from a regular-file ancestor
+    # becomes "cannot include", which aborts every hg command.
+    files = {E + '/hgrc': '%include hgrc.d/x.rc/inner\n[hooks]\nx.a = a\n',
+             E + '/hgrc.d/x.rc': '[hooks]\nx.b = b\n'}
+    r = run(files)
+    assert r['starts'] is False and r['hooks'] == []
+    assert r['parse_error'] == {'location': E + '/hgrc:1',
+                                'message': f'cannot include {E}/hgrc.d/x.rc/inner (Not a directory)'}
+    assert r['complete'] and r['gaps'] == []

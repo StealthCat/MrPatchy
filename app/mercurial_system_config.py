@@ -24,14 +24,17 @@ Semantics follow Mercurial 6.7.4, reimplemented independently:
   (absent, or a regular file) contributes no entries (``_rcfiles`` catches
   ``OSError``). Paths are normalized. A file that cannot be opened is skipped
   (``ui.readconfig``).
-  ``HGRCPATH`` replaces all of this and is outside this contract.
+  ``HGRCPATH`` replaces all of this and is outside this contract, as are the
+  package's bundled ``mercurial/defaultrc/*.rc`` resources, which
+  ``rcutil.rccomponents`` loads before the system files.
 - **Parsing** (``config.parse``/``read``): a UTF-8 BOM on line 1 is dropped;
   ``[section]`` starts a section (text after ``]`` is ignored); ``name = value``
   sets an item; an indented non-comment line continues the last item; comment
   lines (``;``/``#``) are skipped, also inside a continuation; ``%unset name``
   removes an item; ``%include path`` reads a path relative to the including
   file's directory into the same configuration and silently skips a missing
-  file. Any other line is a parse error, which aborts every hg command
+  file (only ``ENOENT``: including a directory, or a path through a regular
+  file, is a ``cannot include`` error). Any other line is a parse error, which aborts every hg command
   (``starts: false``).
 - **Merging** (``config.update``): each top-level file is parsed on its own,
   then its ``%unset`` names are removed and its items assigned in order.
@@ -45,7 +48,8 @@ Semantics follow Mercurial 6.7.4, reimplemented independently:
   sub-options; a value starting ``!`` disables the extension; a ``hgext.``/
   ``hgext/`` prefix is stripped; the historic built-ins are ignored; a second
   entry with an already-loaded short name is skipped; a non-empty value is a
-  file path, otherwise the module is imported by name.
+  file path, otherwise the module is imported by name. ``loadpath`` opens a
+  relative path against the hg process's working directory.
 - **Shell aliases** (``dispatch.cmdalias``): ``[alias]`` items whose name has
   no ``:`` and whose definition starts with ``!``.
 
@@ -53,8 +57,9 @@ Fail-closed rules (``complete: False``): an unobserved file or listing, a path
 with ``..``, NUL bytes, invalid UTF-8, over-limit input, an include chain
 deeper than ``MAX_INCLUDE_DEPTH`` (Mercurial itself has no loop detection),
 an include or extension path that ``util.expandpath`` would expand (``$`` or a
-leading ``~``) and a hook priority that is not an integer (every hook event
-then aborts the command).
+leading ``~``), an extension path that is not absolute (it resolves against
+whatever directory hg runs in: ``extension_path_relative``) and a hook
+priority that is not an integer (every hook event then aborts the command).
 """
 from __future__ import annotations
 
@@ -80,6 +85,7 @@ BUILTIN_EXTENSIONS = frozenset({
 BLOCKING = frozenset({
     'file_not_observed', 'path_traversal', 'file_nul', 'file_invalid_utf8',
     'too_large', 'include_limit', 'path_host_dependent', 'invalid_hook_priority',
+    'extension_path_relative',
 })
 
 # config.parse, applied to bytes as Mercurial does (``\s`` is ASCII only).
@@ -148,6 +154,16 @@ class _FS:
                 return child not in self.dirs
             child, parent = parent, posixpath.dirname(parent)
         return False
+
+    def file_ancestor(self, path: str) -> str | None:
+        """A captured regular file that is a strict ancestor of ``path``."""
+        key = self._key(path)
+        parent = posixpath.dirname(key)
+        while parent != key:
+            if parent in self.files or parent in self.bad:
+                return parent
+            key, parent = parent, posixpath.dirname(parent)
+        return None
 
     def is_dir(self, path: str) -> bool:
         return self._key(path) in self.dirs
@@ -243,6 +259,9 @@ class _Config:
                     raise _Unresolved('include_limit', f'{src}:{line}')
                 if fs.is_dir(target):
                     raise _ParseError(f'cannot include {target} (Is a directory)', f'{src}:{line}')
+                if fs.file_ancestor(target) is not None:
+                    # open() raises ENOTDIR, which config.parse does not swallow.
+                    raise _ParseError(f'cannot include {target} (Not a directory)', f'{src}:{line}')
                 try:
                     self.read(fs, target, depth + 1)
                 except FileNotFoundError:
@@ -346,6 +365,8 @@ def _extensions(cfg: _Config) -> list[dict[str, Any]]:
             if path:
                 if _host_dependent(path):
                     raise _Unresolved('path_host_dependent', f'extensions.{_text(name)}')
+                if not posixpath.isabs(_text(path)):
+                    raise _Unresolved('extension_path_relative', f'extensions.{_text(name)}')
                 entry['load'] = 'path'
                 entry['path'] = posixpath.normpath(_text(path))
             else:
