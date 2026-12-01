@@ -30,7 +30,7 @@ module.exports=async function loginFeedbackUI(page){
   await page.waitForFunction(()=>document.querySelector('#login-error').textContent.trim().length>0);
   await page.locator('[name=password]').fill('ui-test-password-long');
   await button.click();
-  await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+  await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
   assert.equal(await page.locator('#login-error').textContent(),'');
   await page.locator('#logout').click();
   await button.waitFor();
@@ -38,5 +38,5 @@ module.exports=async function loginFeedbackUI(page){
   await page.locator('[name=username]').fill('admin');
   await page.locator('[name=password]').fill('ui-test-password-long');
   await button.click();
-  await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+  await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
 };

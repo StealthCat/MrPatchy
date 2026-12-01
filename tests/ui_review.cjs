@@ -65,15 +65,15 @@ module.exports=async function reviewUI(page,ids,capture){
   let releaseDashboard,dashboardStarted;const startDashboard=new Promise(r=>dashboardStarted=r);
   await page.route('**/api/dashboard',async route=>{dashboardStarted();await new Promise(r=>releaseDashboard=r);await route.continue();});
   await page.locator('[data-nav=overview]').click();await startDashboard;
-  await page.locator('[data-nav=servers]').click();await page.getByRole('heading',{name:'Your Linux fleet.'}).waitFor();
+  await page.locator('[data-nav=servers]').click();await page.getByRole('heading',{name:'Server inventory'}).waitFor();
   releaseDashboard();await page.waitForTimeout(150);
-  assert.equal(await page.locator('#content h1').innerText(),'Your Linux fleet.');
+  assert.equal(await page.locator('#content h1').innerText(),'Server inventory');
   await page.unroute('**/api/dashboard');
 
   // A debounced search must not dereference fields removed by navigation.
   await page.locator('[data-nav=packages]').click();await page.locator('.pkg-check').first().waitFor();
   await page.locator('#package-search').fill('pending-search');
-  await page.locator('[data-nav=servers]').click();await page.getByRole('heading',{name:'Your Linux fleet.'}).waitFor();
+  await page.locator('[data-nav=servers]').click();await page.getByRole('heading',{name:'Server inventory'}).waitFor();
   await page.waitForTimeout(300);
   assert.doesNotMatch(await page.locator('#toast').innerText(),/Cannot read properties/);
 
@@ -104,20 +104,20 @@ module.exports=async function reviewUI(page,ids,capture){
     await page.getByRole('button',{name:'Open your workspace'}).click();
     await page.waitForFunction(role=>document.body.dataset.role===role,role);
     await page.locator('[data-nav=overview]').click();
-    await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+    await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
     assert.equal(await page.locator('[data-nav=settings]').isVisible(),false);
     assert.equal(await page.locator('[data-nav=repositories]').isVisible(),false);
     await page.locator('[data-nav=packages]').click();await page.locator('.priority-select').first().waitFor();
     assert.equal(await page.locator('.priority-select').first().isDisabled(),true);
     assert.equal(await page.locator('.pkg-check').first().isDisabled(),role==='viewer');
     assert.equal(await page.locator('#patch-selected').isVisible(),role==='operator');
-    await page.locator('[data-nav=activity]').click();await page.getByRole('heading',{name:'A record of the work.'}).waitFor();
+    await page.locator('[data-nav=activity]').click();await page.getByRole('heading',{name:'Fleet activity'}).waitFor();
     assert.equal(await page.getByRole('heading',{name:'Audit trail',exact:true}).count(),0);
     assert.equal(await page.locator('.cancel-job').count(),0);
     await page.locator('#logout').click();await page.locator('#login').waitFor();
   }
   await page.locator('#login-form [name=username]').fill('admin');await page.locator('#login-form [name=password]').fill('ui-test-password-long');
-  await page.getByRole('button',{name:'Open your workspace'}).click();await page.getByRole('heading',{name:'A record of the work.'}).waitFor();
+  await page.getByRole('button',{name:'Open your workspace'}).click();await page.getByRole('heading',{name:'Fleet activity'}).waitFor();
   for(const width of [320,390]){
     await page.setViewportSize({width,height:844});
     assert.equal(await page.getByRole('button',{name:'Account',exact:true}).isVisible(),true);

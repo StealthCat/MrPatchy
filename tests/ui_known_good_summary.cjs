@@ -46,7 +46,7 @@ module.exports=async(page,capture)=>{
     await panel.getByRole('button',{name:'Refresh cache summary'}).click();await started;
     const response=page.waitForResponse(pattern);
     await page.locator('[data-nav=overview]').click();
-    await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+    await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
     release();await response;
     assert.equal(await panel.count(),0);
     const before=calls;
@@ -63,7 +63,7 @@ module.exports=async(page,capture)=>{
     try{
       await Promise.all([page.waitForResponse('**/api/identity'),page.goto(new URL('/#ai-logs',page.url()).href)]);
       await role('viewer');
-      await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+      await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
       assert.equal(await page.getByRole('region',{name:'Fleet known-good cache',exact:true}).count(),0);
       assert.equal(calls,before,'viewers must not request the known-good summary');
     }finally{
@@ -71,7 +71,7 @@ module.exports=async(page,capture)=>{
       if(pending)await new Promise(resolve=>idle=resolve);
       await page.goto(new URL('/#overview',page.url()).href);
       await page.reload();await role('admin');
-      await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+      await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
     }
   }finally{
     release();await page.unroute(pattern,routeHandler);await page.setViewportSize(originalViewport);

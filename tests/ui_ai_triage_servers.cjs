@@ -55,7 +55,7 @@ module.exports=async(page,capture)=>{
     await panel.getByRole('button',{name:'Refresh server backlog'}).click();await started;
     const response=page.waitForResponse(pattern);
     await page.locator('[data-nav=overview]').click();
-    await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+    await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
     release();await response;
     assert.equal(await panel.count(),0);
   }finally{

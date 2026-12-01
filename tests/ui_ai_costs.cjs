@@ -85,7 +85,7 @@ module.exports=async(page,capture)=>{
   await page.locator('#ai-log-state').selectOption('');
   await page.goto(new URL('/#ai-logs/run/missing-run/summary',page.url()).href);await page.getByRole('heading',{name:'Unable to open AI run',exact:true}).waitFor();await page.getByRole('link',{name:'← AI activity',exact:true}).click();await page.locator('#ai-log-table').waitFor();
   const identity=async route=>{const response=await route.fetch();return route.fulfill({response,json:{...await response.json(),role:'viewer'}});};
-  await page.route('**/api/identity',identity);const before=detailCalls;await page.goto(new URL('/#ai-logs/run/cost-complete/summary',page.url()).href);await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();assert.equal(detailCalls,before);await page.unroute('**/api/identity',identity);
+  await page.route('**/api/identity',identity);const before=detailCalls;await page.goto(new URL('/#ai-logs/run/cost-complete/summary',page.url()).href);await page.getByRole('heading',{name:'Fleet overview'}).waitFor();assert.equal(detailCalls,before);await page.unroute('**/api/identity',identity);
  }finally{
   await page.setViewportSize({width:1440,height:1000});
   await page.unroute('**/api/ai/runs?*',runs);await page.unroute('**/api/ai/runs/cost-*',details);await page.goto(new URL('/#activity',page.url()).href);
