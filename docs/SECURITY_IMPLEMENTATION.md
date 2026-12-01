@@ -2508,8 +2508,18 @@ hourly limits, each pending behavior is checked by `app/repository_verification.
   cause a miss. Digests are cached fleet-wide per package identity and signing-key set.
 - A behavior resolves to `low` only when the executable, every mapped library and
   any script are verified, and it shows no remote network activity
-  (interpreters and dual-use tools: no network activity at all). It is never an
-  administrator approval, clean-host claim or response authorization.
+  (interpreters and dual-use tools: no network activity at all). An interpreter
+  or dual-use runner resolves only when it runs an entry script file the agent
+  attests (python, bash, sh/dash, node, ruby or perl) and that script is
+  verified; inline code, other interpreters (java, php, awk, busybox, zsh and
+  similar) and no entry point leave the gap `interpreter_program_unverified`.
+  Modules an attested script imports are not mapped executable and are not
+  verified. It is never an administrator approval, clean-host claim or response
+  authorization.
+- Each report is bound to the evidence revision it was computed from. The
+  verdict write re-reads the stored evidence under a row lock and refuses a
+  report for any other revision, so a collector update during a long download
+  is never resolved, or recorded as checked, by the old report.
 - Unowned, modified (`mismatch`), unserved-version or unverifiable files and
   unexplained network activity stay for AI with a compact verification report in
   the evidence. Administrator Re-triage requests, approved items and items under

@@ -61,6 +61,10 @@ _INTERPRETER = re.compile(r'(?:python(?:[0-9]+(?:\.[0-9]+)*)?|bash|sh|dash|zsh|k
                           r'node(?:js)?|ruby(?:[0-9]+(?:\.[0-9]+)*)?|perl(?:[0-9]+(?:\.[0-9]+)*)?|php[0-9.]*|lua[0-9.]*|'
                           r'tclsh[0-9.]*|wish[0-9.]*|java|busybox|nc|ncat|netcat|nc\.openbsd|nc\.traditional|socat|'
                           r'telnet|openssl|gawk|mawk|awk|env|xargs|find|vim?|nvim|emacs|gdb|strace|ld-linux.*\.so.*)')
+# Interpreter families whose entry script the target agent attests (target/agent.py
+# interpreter_family). Any other interpreter or dual-use runner never resolves.
+_ATTESTED_SCRIPT = re.compile(r'(?:python(?:[0-9]+(?:\.[0-9]+)*)?|bash|sh|dash|node(?:js)?|'
+                              r'ruby(?:[0-9]+(?:\.[0-9]+)*)?|perl(?:[0-9]+(?:\.[0-9]+)*)?)')
 _SHA = re.compile(r'[a-f0-9]{64}')
 
 
@@ -141,11 +145,20 @@ def _loopback(address):
                                          or address.startswith('::ffff:127.'))
 
 
+def _attested_program(name, evidence):
+    """Whether the program an interpreter runs is an agent-attested script file."""
+    if not _ATTESTED_SCRIPT.fullmatch(name):
+        return False
+    return any(isinstance(entry, dict) and entry.get('kind') == 'script' and entry.get('identity_verified') is True
+               for entry in evidence.get('provenance') or [])
+
+
 def behavior_gaps(evidence):
     """Recorded behavior that file verification cannot explain."""
     connections = evidence.get('connections') or []
     name = os.path.basename(evidence.get('executable') or '')
-    if connections and _INTERPRETER.fullmatch(name):
+    interpreter = _INTERPRETER.fullmatch(name) is not None
+    if connections and interpreter:
         return ['interpreter_or_dual_use_network_activity']
     for connection in connections:
         if not isinstance(connection, dict):
@@ -153,6 +166,10 @@ def behavior_gaps(evidence):
         listening = connection.get('listen_port') is not None
         if not listening and not _loopback(connection.get('remote')):
             return ['remote_network_activity']
+    # An authentic interpreter proves nothing about the program it runs: inline code,
+    # a non-executable file (a jar, a PHP or awk script) or an unsupported family.
+    if interpreter and not _attested_program(name, evidence):
+        return ['interpreter_program_unverified']
     return []
 
 
@@ -314,7 +331,9 @@ def artifact(s, host, owner, fetch=None):
 def verify(s, host, evidence, *, call=None, fetch=None, proofs=None):
     """Return the deterministic verification report for one behavior's evidence."""
     from . import file_status
-    report = {'version': VERSION, 'checked': time.time(), 'status': 'unverified', 'files': [], 'gaps': []}
+    # The report is bound to the evidence it was computed from; apply() refuses it for any other.
+    report = {'version': VERSION, 'checked': time.time(), 'status': 'unverified', 'files': [], 'gaps': [],
+              'revision': revision(evidence)}
     files, gaps = files_of(evidence)
     report['gaps'].extend(gaps)
     report['gaps'].extend(behavior_gaps(evidence))
@@ -381,14 +400,31 @@ def eligible(s, row):
     return True
 
 
+def current_revision(s, row):
+    """Evidence revision as stored, read under a row lock held until the caller commits.
+
+    Pending ORM changes are flushed first, and the stored (database-normalized) JSON is
+    compared, so a collector update committed by another worker is always seen."""
+    stored = s.execute(select(Behavior.evidence).where(Behavior.id == row.id).with_for_update()).scalar_one_or_none()
+    return revision(stored)
+
+
 def apply(s, row, report):
-    """Record a report on a pending behavior; resolve it only when fully verified."""
+    """Record a report on a pending behavior; resolve it only when fully verified.
+
+    Returns False and records nothing when the behavior's evidence changed after the
+    report was computed: the old report must not resolve, or be recorded against, new
+    evidence. The behavior stays pending and is checked again."""
     from . import ai_retry, triage_notifications
+    verified_revision = report.get('revision')
+    if not verified_revision or current_revision(s, row) != verified_revision:
+        log.info('Trusted verification report for %s is stale; evidence changed during verification', row.id)
+        return False
     check = s.get(Check, row.id)
     if check is None:
         check = Check(behavior_id=row.id, host_id=row.host_id)
         s.add(check)
-    check.checked, check.status, check.revision, check.gaps = report['checked'], report['status'], revision(row.evidence), report['gaps']
+    check.checked, check.status, check.revision, check.gaps = report['checked'], report['status'], verified_revision, report['gaps']
     row.evidence = {**(row.evidence or {}), 'trusted_verification': report}
     if report['status'] != 'verified':
         # Keep AI input small: list only what is not verified, count the rest.

@@ -102,7 +102,90 @@ def test_listening_and_loopback_sockets_are_allowed_but_not_for_interpreters(cli
     assert rv.behavior_gaps(evidence(connections=listening)) == []
     shell = {**evidence(connections=listening), 'executable': '/usr/bin/bash'}
     assert rv.behavior_gaps(shell) == ['interpreter_or_dual_use_network_activity']
-    assert rv.behavior_gaps({**evidence(), 'executable': '/usr/bin/bash'}) == []
+    # Without network activity, an interpreter still needs an attested script file.
+    assert rv.behavior_gaps({**evidence(), 'executable': '/usr/bin/bash'}) == ['interpreter_program_unverified']
+    attested = [{'kind': 'script', 'path': SCRIPT, 'identity_verified': True, 'sha256': 'd' * 64}]
+    assert rv.behavior_gaps({**evidence(provenance=attested), 'executable': '/usr/bin/bash'}) == []
+
+
+SCRIPT_ENTRY = {'kind': 'script', 'path': SCRIPT, 'identity_verified': True, 'sha256': 'd' * 64}
+
+
+@pytest.mark.parametrize('name,provenance', [
+    ('java', []), ('php', []), ('php8.3', []), ('zsh', []), ('awk', []), ('gawk', []), ('busybox', []),
+    ('lua5.4', []), ('tclsh', []), ('gdb', []), ('openssl', []), ('socat', []),
+    # A verified file that is not an attested entry script of a supported family does not count.
+    ('java', [SCRIPT_ENTRY]), ('php', [SCRIPT_ENTRY]),
+    # Supported families: inline code or no entry point leaves no verified script.
+    ('python3', []), ('bash', []), ('perl', [{'kind': 'script', 'identity_verified': False,
+                                              'error': 'Interpreter entry point or options cannot be verified'}]),
+])
+def test_interpreter_without_attested_program_is_never_resolved(name, provenance):
+    ev = {**evidence(provenance=provenance), 'executable': '/usr/bin/' + name}
+    assert rv.behavior_gaps(ev) == ['interpreter_program_unverified']
+
+
+def test_offline_interpreter_with_authentic_files_stays_for_ai(client):
+    exe = '/usr/bin/java'
+    owners = {exe: {'package': 'openjdk-21-jre-headless', 'version': '21', 'architecture': 'amd64', 'path': exe}}
+    seed(('java', {**evidence(provenance=[]), 'executable': exe}))
+    stubs = Stubs(owners=owners, artifacts={'openjdk-21-jre-headless': {exe: EXE_HASH}})
+    assert rv.sweep(call=stubs.call, fetch=stubs.fetch)['verified'] == 0
+    with Session() as s:
+        row = s.get(Behavior, 'java')
+        assert row.verdict == 'pending'
+        report = row.evidence['trusted_verification']
+        assert report['gaps'] == ['interpreter_program_unverified'] and report['status'] == 'unverified'
+
+
+def test_evidence_change_during_verification_is_not_resolved_by_old_report(client, monkeypatch):
+    from sqlalchemy import update
+    seed(('one', evidence()))
+    stubs = Stubs()
+    real_verify = rv.verify
+    changed = evidence(connections=[{'protocol': 'tcp', 'remote': '203.0.113.9', 'remote_port': 443,
+                                     'listen_port': None, 'bind_address': None}])
+
+    def slow_verify(s, host, ev, **kw):
+        report = real_verify(s, host, ev, **kw)
+        # A collector update lands while the (minutes-long) download/verify runs. Issued on
+        # the sweep's own connection because SQLite allows one writer; the refresh before
+        # apply() sees it exactly as it would see another worker's committed update.
+        s.execute(update(Behavior).where(Behavior.id == 'one').values(evidence=changed))
+        return report
+
+    monkeypatch.setattr(rv, 'verify', slow_verify)
+    rv.sweep(call=stubs.call, fetch=stubs.fetch)
+    with Session() as s:
+        row = s.get(Behavior, 'one')
+        assert row.verdict == 'pending', 'old verified report resolved updated evidence with a remote connection'
+        assert 'trusted_verification' not in row.evidence
+        assert s.get(rv.Check, 'one') is None, 'the new evidence revision was not recorded as checked'
+    # The next sweep verifies the new evidence itself and keeps it for AI.
+    monkeypatch.setattr(rv, 'verify', real_verify)
+    rv.sweep(call=stubs.call, fetch=stubs.fetch)
+    with Session() as s:
+        row = s.get(Behavior, 'one')
+        assert row.verdict == 'pending'
+        assert 'remote_network_activity' in row.evidence['trusted_verification']['gaps']
+        assert s.get(rv.Check, 'one').revision == rv.revision(changed)
+
+
+def test_apply_refuses_a_report_for_other_evidence(client):
+    seed(('one', evidence()))
+    stubs = Stubs()
+    with Session() as s:
+        row = s.get(Behavior, 'one')
+        report = rv.verify(s, s.get(Host, 'host-one'), row.evidence, call=stubs.call, fetch=stubs.fetch)
+        assert report['status'] == 'verified' and report['revision'] == rv.revision(row.evidence)
+        row.evidence = evidence(exe_hash='f' * 64)
+        assert rv.apply(s, row, report) is False
+        assert row.verdict == 'pending' and s.get(rv.Check, 'one') is None
+        assert rv.apply(s, row, {**report, 'revision': ''}) is False
+        s.rollback()
+        row = s.get(Behavior, 'one')
+        assert rv.apply(s, row, report) is True and row.verdict == 'low'
+        assert s.get(rv.Check, 'one').revision == report['revision']
 
 
 def test_artifacts_are_shared_only_under_the_same_signing_keys(client):
