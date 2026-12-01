@@ -148,9 +148,23 @@ decrypt credentials, contact a provider or change a route.
 
 Configuration completeness describes saved settings only. Actual calls still
 apply host policy, lifecycle, admission, budget and provider validation at
-their existing boundaries. Remaining #290 milestones include provider adapters
-and named connections, configuration migration, persisted and audited feature
-and item routes, queue/retry identity binding, accounting and Settings UI.
+their existing boundaries.
+
+The first backend milestone of #1939 stores staged OpenAI model overrides for
+the six host features. The administrator-only inventory includes
+`staged_feature_routes` with a monotonic revision and a map of overrides. A
+`PUT /api/settings/ai-connections` with CSRF protection replaces that map at the
+expected revision. Omitted or blank entries clear their overrides. Changed
+selections are audited and only models in the current verified pricing catalog
+can be staged. The existing feature inventory continues to show the models
+used by live calls. Staging does not make a provider request or activate a
+route.
+
+The remaining #1939 milestones are to bind queued and immediate work to the
+resolved route, revalidate it and pricing before transmission, and expose
+active routes and edits in Settings with provider-stub and role coverage.
+Broader #290 milestones include provider adapters and named connections,
+configuration migration, item routing and provider-specific accounting.
 
 ### Enrollment installer downloads (partial #202)
 

@@ -1,6 +1,9 @@
-"""Read-only inventory of the legacy OpenAI settings used by running code."""
+"""Legacy OpenAI inventory and validation for staged feature model overrides."""
 
 import re
+
+from . import ai_pricing
+from .db import Setting
 
 
 HOST_FEATURES = (
@@ -11,12 +14,37 @@ HOST_FEATURES = (
     'startup_plan',
     'release_configuration',
 )
+STAGED_ROUTES_KEY = 'ai_staged_feature_models'
+MODEL_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}')
+
+
+def staged_routes(session):
+    row = session.get(Setting, STAGED_ROUTES_KEY)
+    return row.value if row else {'revision': 0, 'overrides': {}}
+
+
+def validated_overrides(overrides):
+    """Normalize a complete staged replacement using currently verified prices."""
+    result = {}
+    for feature, selection in overrides.items():
+        if feature not in HOST_FEATURES:
+            raise ValueError('Only host AI features can have a staged model override.')
+        model = selection.strip()
+        if not model:
+            continue
+        if not MODEL_ID.fullmatch(model):
+            raise ValueError(f'Enter a valid API model ID for {feature}.')
+        pricing = ai_pricing.model_status(model)
+        if not pricing['ok']:
+            raise ValueError(f'{feature}: {pricing["reason"]}')
+        result[feature] = model
+    return result
 
 
 def inventory(config, credential_saved):
     connection_id = 'legacy-openai'
     model = config.get('ai_model')
-    if not isinstance(model, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}', model):
+    if not isinstance(model, str) or not MODEL_ID.fullmatch(model):
         model = None
 
     features = []

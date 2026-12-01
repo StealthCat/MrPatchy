@@ -1,5 +1,11 @@
-from app import ai, main
-from app.db import Session, Setting
+from concurrent.futures import ThreadPoolExecutor
+import os
+from threading import Barrier
+
+from sqlalchemy import select
+
+from app import ai, ai_pricing, main
+from app.db import Audit, Session, Setting
 from app.identity import User
 from app.security import password_hash
 
@@ -14,6 +20,19 @@ def test_inventory_requires_administrator(client):
         session.commit()
     assert client.post('/api/login', json={'username': 'viewer', 'password': 'viewer-password'}).status_code == 200
     assert client.get(PATH).status_code == 403
+
+
+def test_staging_requires_admin_and_csrf(client):
+    payload = {'expected_revision': 0, 'overrides': {'triage_first': 'gpt-4.1-mini'}}
+    assert client.put(PATH, json=payload).status_code == 401
+    with Session() as session:
+        session.add(User(username='viewer', password=password_hash('viewer-password'), role='viewer'))
+        session.commit()
+    login = client.post('/api/login', json={'username': 'viewer', 'password': 'viewer-password'})
+    assert login.status_code == 200
+    assert client.put(PATH, json=payload, headers={'X-CSRF-Token': login.json()['csrf']}).status_code == 403
+    assert client.post('/api/login', json={'password': os.environ['ADMIN_PASSWORD']}).status_code == 200
+    assert client.put(PATH, json=payload).status_code == 403
 
 
 def test_missing_saved_configuration(admin):
@@ -56,3 +75,67 @@ def test_inventory_reflects_saved_selection_without_contacting_provider(admin, m
     assert features['model_discovery']['model'] is None
     assert not features['model_discovery']['billable']
     assert all(row['model'] == 'ft:private:model' for key, row in features.items() if key != 'model_discovery')
+
+
+def test_staged_replacement_is_revision_checked_and_does_not_activate_routing(admin, monkeypatch):
+    with Session() as session:
+        session.merge(Setting(key='config', value={'ai_model': 'gpt-5-mini'}))
+        session.commit()
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('Staging a route must not contact a provider')
+
+    monkeypatch.setattr(ai, 'request', forbidden)
+    monkeypatch.setattr(ai, 'list_models', forbidden)
+    initial = admin.get(PATH).json()
+    assert initial['staged_feature_routes'] == {'revision': 0, 'overrides': {}}
+    payload = {'expected_revision': 0, 'overrides': {'triage_first': ' gpt-4.1-mini ', 'startup_plan': ' '}}
+    saved = admin.put(PATH, json=payload)
+    assert saved.status_code == 200
+    assert saved.json()['staged_feature_routes'] == {'revision': 1, 'overrides': {'triage_first': 'gpt-4.1-mini'}}
+    assert admin.get(PATH).json() == initial | saved.json()
+    assert admin.put(PATH, json=payload).status_code == 409
+    assert admin.get(PATH).json() == initial | saved.json()
+    unchanged = admin.put(PATH, json=payload | {'expected_revision': 1})
+    assert unchanged.status_code == 200
+    assert unchanged.json() == saved.json()
+
+    cleared = admin.put(PATH, json={'expected_revision': 1, 'overrides': {}})
+    assert cleared.status_code == 200
+    assert cleared.json()['staged_feature_routes'] == {'revision': 2, 'overrides': {}}
+    assert admin.put(PATH, json=payload).status_code == 409
+    with Session() as session:
+        edits = list(session.scalars(select(Audit).where(Audit.action == 'stage AI feature models').order_by(Audit.id)))
+    assert len(edits) == 2
+    assert 'admin' in edits[0].detail and 'triage_first (inherit → gpt-4.1-mini)' in edits[0].detail
+    assert 'triage_first (gpt-4.1-mini → inherit)' in edits[1].detail
+
+
+def test_concurrent_first_stage_has_one_winner(admin):
+    ready = Barrier(2)
+
+    def stage(model):
+        ready.wait(timeout=10)
+        return admin.put(PATH, json={'expected_revision': 0, 'overrides': {'triage_first': model}})
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(stage, ['gpt-4.1-mini', 'gpt-5-mini']))
+    assert sorted(response.status_code for response in results) == [200, 409]
+    winner = next(response.json()['staged_feature_routes'] for response in results if response.status_code == 200)
+    assert winner['revision'] == 1
+    assert admin.get(PATH).json()['staged_feature_routes'] == winner
+    with Session() as session:
+        edits = list(session.scalars(select(Audit).where(Audit.action == 'stage AI feature models')))
+    assert len(edits) == 1
+
+
+def test_staged_replacement_validates_features_and_verified_model_prices(admin, monkeypatch):
+    for overrides in ({'connection_test': 'gpt-4.1-mini'}, {'startup_plan': 'bad model'},
+                      {'startup_plan': 'unknown-model'}):
+        assert admin.put(PATH, json={'expected_revision': 0, 'overrides': overrides}).status_code == 400
+
+    monkeypatch.setattr(ai_pricing, 'model_status', lambda model: {'ok': False, 'reason': 'Catalog expired.'})
+    response = admin.put(PATH, json={'expected_revision': 0, 'overrides': {'triage_first': 'gpt-4.1-mini'}})
+    assert response.status_code == 400
+    assert 'Catalog expired.' in response.json()['detail']
+    assert admin.get(PATH).json()['staged_feature_routes'] == {'revision': 0, 'overrides': {}}
