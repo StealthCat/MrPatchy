@@ -76,5 +76,5 @@ module.exports=async(page,capture)=>{
   assert.equal(await page.locator('#database-result').count(),0);
  }finally{release();await page.unroute('**/api/settings/database',handler);}
  await page.locator('[data-nav=settings]').click();
- await page.getByRole('heading',{name:'Set your own rhythm.'}).waitFor();
+ await page.getByRole('heading',{name:'Workspace settings'}).waitFor();
 };

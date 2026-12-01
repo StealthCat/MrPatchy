@@ -50,7 +50,7 @@ function settingsHubCards(query){
  const elsewhere=related.length?`<section class="settings-group settings-group-related"><h2>Elsewhere in Mr Patchy</h2><p class="help">Related settings that live with users, your account or each server.</p>${related.map(item=>settingsRelatedLink(item,true)).join('')}</section>`:'';
  return groups+elsewhere||'<p class="help">No settings match. Try “API key”, “certificate”, “MySQL”, “retention” or “password”.</p>';
 }
-// Persistent section navigation on every section page: grouped links, a filter and the page outline.
+// Persistent section navigation on every section page: grouped links, a filter and cross-links.
 function settingsNav(section,page=''){
  // AI & models has sub-pages. Its first page shares the section's address, so the section link carries
  // aria-current there (and stays the entry point in the narrow scrolling row); deeper pages mark their sub-link.
@@ -207,7 +207,7 @@ async function settings(revision=renderRevision){
  if(!SETTINGS_SECTIONS[section])section='';
  if(section==='ai'&&!AI_SETTINGS_PAGES[aiPage]){aiPage='';history.replaceState(null,'','#settings/ai');}
  const label=section?SETTINGS_SECTIONS[section][0]:'',pageLabel=aiPage?AI_SETTINGS_PAGES[aiPage][0]:'';
- const title=pageLabel||label||'Set your own rhythm.',subtitle=aiPage?AI_SETTINGS_PAGES[aiPage][1]:section?SETTINGS_SECTIONS[section][1]:'Find a setting by name, or browse by task. Each section saves on its own.';
+ const title=pageLabel||label||'Workspace settings',subtitle=aiPage?AI_SETTINGS_PAGES[aiPage][1]:section?SETTINGS_SECTIONS[section][1]:'Find a setting by name, or browse by task. Each section saves on its own.';
  $('#breadcrumb').textContent='Workspace / Settings'+(label?' / '+label:'')+(pageLabel?' / '+pageLabel:'');document.title=[pageLabel,label,'Settings','Mr Patchy'].filter(Boolean).join(' · ');
  $('#content').innerHTML=heading(esc(title),esc(subtitle))+(section?`<div class="settings-layout">${settingsNav(section,aiPage)}<section id="settings-section" class="settings-section" aria-label="${esc(pageLabel||label)}"></section></div>`:'<section id="settings-section" class="settings-section settings-index"></section>');
  const container=$('#settings-section');

@@ -6,7 +6,7 @@ module.exports=async(page,capture)=>{
  const url=path=>new URL(path,page.url()).href;
  await page.setViewportSize({width:1440,height:1000});
  await page.goto(url('/#settings'));
- await page.getByRole('heading',{name:'Set your own rhythm.'}).waitFor();
+ await page.getByRole('heading',{name:'Workspace settings'}).waitFor();
  const hub=page.locator('#settings-hub');
  // The index replaces the former pill row and card grid; it is the only navigation on this page.
  assert.equal(await page.locator('.settings-nav').count(),0,'the index page has a single navigation');

@@ -23,7 +23,7 @@ module.exports=async(page)=>{
     assert.equal(await page.getByText('Late response must not overwrite another page').count(),0);
     assert.equal(calls,3);
     await page.locator('[data-nav=settings]').click();
-    await page.getByRole('heading',{name:'Set your own rhythm.'}).waitFor();
+    await page.getByRole('heading',{name:'Workspace settings'}).waitFor();
     await page.locator('[href="#settings/ai"]').first().click();
     await page.locator('#ai-model-form').waitFor();
     assert.equal(await page.locator('#ai-test-result').textContent(),'');
