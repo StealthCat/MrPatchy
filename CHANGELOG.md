@@ -1,3 +1,9 @@
+## 1.168.10 — 2026-12-01
+
+1. [PR #2014](https://github.com/StealthCat/MrPatchy/pull/2014): The target agent's `inventory()` now uses the bridge's single rpm/dpkg detection and RPM helper loader instead of its own copy. The managed systemd drop-in path is named once and shared with the managed-file checks. Compatibility: target agent only. Detection is unchanged: no `/var/lib/dpkg/status` means RPM. Takes effect when the agent is next updated. P3 slice of #190, which stays open.
+
+Integrated through [PR #2019](https://github.com/StealthCat/MrPatchy/pull/2019). This source update does not publish a Docker image.
+
 ## 1.168.9 — 2026-12-01
 
 1. [PR #2012](https://github.com/StealthCat/MrPatchy/pull/2012): Administrators can stage priced OpenAI model overrides for the six host AI features through `PUT /api/settings/ai-connections`. This is the first step toward per-feature model routing. A save replaces the full map, needs the current revision and a CSRF token, and returns HTTP 409 when stale. Unknown features, invalid model identifiers and models without a currently verified price are rejected. Each change is audited with the previous and proposed model, the administrator and the revision. `GET /api/settings/ai-connections` gains an additive `staged_feature_routes` field. Compatibility: live AI requests keep using the current default model, and staged overrides have no runtime effect yet. No migration, provider request or credential access is involved. Part of #1939, which stays open for route activation and Settings controls.
