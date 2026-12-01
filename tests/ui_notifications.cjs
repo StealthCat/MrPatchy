@@ -99,6 +99,11 @@ module.exports=async(page,capture)=>{
   await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
 
   await bell.click();
+  await panel.waitFor();
+  // An outside click closes the open panel. The compact page header can place
+  // page actions under the panel, so close it before using one (#1981).
+  await page.getByRole('heading',{name:'Fleet overview'}).click();
+  await panel.waitFor({state:'hidden'});
   await page.getByRole('button',{name:'+ Add server',exact:true}).click();
   const name=page.locator('[name=name]');
   await name.fill('Form state survives notification refresh');
