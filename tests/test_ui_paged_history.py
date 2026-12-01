@@ -132,3 +132,129 @@ def test_replaced_dialog_or_departed_panel_ignores_results_and_failures(replace)
  requests[0].resolve({items:[1],more:false});await settle();
 """, render=True)
     assert result['renders'] == []
+
+
+PANELS = {
+    # element id prefix: page step
+    'startup': 10,
+    'vault': 20,
+    'archive': 20,
+    'response': 20,
+    'process': 20,
+    'repair-preparation': 20,
+    'repair-stage': 20,
+    'publication': 20,
+}
+
+
+def test_every_paged_panel_uses_the_shared_guarded_pager():
+    # Hand-copied panel pagers drifted: each catch checked only current(), so a
+    # superseded failing page request still toasted over the newer page.
+    assert 'const refresh=()=>load().catch(' not in SERVER
+    assert SERVER.count('pager.offset=Math.max(0,pager.offset-step)') == 1
+    assert SERVER.count('=panelPager(current') == len(PANELS)
+    assert SERVER.count('const pager=panelPager(current,10);') == 1
+    for prefix in PANELS:
+        assert SERVER.count(f"pager.bind(panel,'{prefix}',load);") + SERVER.count(f"pager.bind(container,'{prefix}',load);") == 1, prefix
+        for suffix in ('prev', 'next', 'refresh'):
+            assert f'id="{prefix}-{suffix}"' in SERVER, (prefix, suffix)
+    assert SERVER.count('if(!pager.live(request))return;') == len(PANELS)
+    assert "pager.run(load,error=>panelError(container,'Startup-change incidents',error,incidentsLoad))" in SERVER
+
+
+def _pager(steps, step=20):
+    script = r"""
+let alive=true;
+const requests=[],messages=[],failures=[],renders=[];
+const button=()=>({onclick:null});
+const buttons={'#fixture-prev':button(),'#fixture-next':button(),'#fixture-refresh':button()};
+const scope={querySelector:selector=>buttons[selector]};
+function toast(message){messages.push(message);}
+function api(url){return new Promise((resolve,reject)=>requests.push({url,resolve,reject}));}
+%s
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+(async()=>{
+ const pager=panelPager(()=>alive%s);
+ const load=async()=>{const request=pager.begin();const data=await api('/fixture?offset='+pager.offset);if(!pager.live(request))return;renders.push(data.items);pager.bind(scope,'fixture',load);};
+ const first=pager.run(load,error=>failures.push(error.message));
+ const previous=()=>buttons['#fixture-prev'].onclick(),next=()=>buttons['#fixture-next'].onclick(),refresh=()=>buttons['#fixture-refresh'].onclick();
+ %s
+ await settle();await first;
+ console.log(JSON.stringify({urls:requests.map(r=>r.url),messages,failures,renders,offset:pager.offset}));
+})();
+""" % (_function(SERVER, 'panelPager'), '' if step == 20 else f',{step}', steps)
+    result = subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True)
+    return json.loads(result.stdout)
+
+
+@needs_node
+def test_panel_pages_forward_back_and_refreshes_at_its_step():
+    result = _pager("""
+ requests[0].resolve({items:[1]});await settle();
+ next();requests[1].resolve({items:[2]});await settle();
+ refresh();requests[2].resolve({items:[2]});await settle();
+ previous();requests[3].resolve({items:[1]});await settle();
+ previous();requests[4].resolve({items:[1]});await settle();
+""", step=10)
+    assert result['urls'] == ['/fixture?offset=0', '/fixture?offset=10', '/fixture?offset=10',
+                              '/fixture?offset=0', '/fixture?offset=0']
+    assert result['renders'] == [[1], [2], [2], [1], [1]]
+    assert result['messages'] == [] and result['failures'] == []
+
+
+@needs_node
+def test_superseded_panel_failure_does_not_toast_over_the_newer_page():
+    # Regression: on main each panel's catch path ignored its request ticket.
+    result = _pager("""
+ requests[0].resolve({items:[1]});await settle();
+ next();next();
+ requests[2].resolve({items:[3]});await settle();
+ requests[1].reject(Error('stale page failed'));await settle();
+""")
+    assert result['messages'] == []
+    assert result['renders'] == [[1], [3]]
+    assert result['offset'] == 40
+
+
+@needs_node
+def test_superseded_panel_success_does_not_replace_the_newer_page():
+    result = _pager("""
+ requests[0].resolve({items:[1]});await settle();
+ next();refresh();
+ requests[2].resolve({items:[2]});await settle();
+ requests[1].resolve({items:['stale']});await settle();
+""")
+    assert result['renders'] == [[1], [2]]
+
+
+@needs_node
+def test_latest_panel_failure_is_still_reported():
+    result = _pager("""
+ requests[0].resolve({items:[1]});await settle();
+ next();requests[1].reject(Error('page failed'));await settle();
+""")
+    assert result['messages'] == ['page failed']
+    assert result['failures'] == []
+
+
+@needs_node
+def test_initial_panel_failure_reaches_its_handler_only_while_current():
+    result = _pager("""
+ requests[0].reject(Error('panel failed'));await settle();
+""")
+    assert result['failures'] == ['panel failed']
+    result = _pager("""
+ alive=false;requests[0].reject(Error('departed panel failed'));await settle();
+""")
+    assert result['failures'] == [] and result['renders'] == []
+
+
+@needs_node
+def test_departed_panel_ignores_results_and_failures():
+    result = _pager("""
+ requests[0].resolve({items:[1]});await settle();
+ next();alive=false;requests[1].reject(Error('departed page failed'));await settle();
+ alive=true;refresh();alive=false;requests[2].resolve({items:['late']});await settle();
+""")
+    assert result['messages'] == []
+    assert result['renders'] == [[1]]
