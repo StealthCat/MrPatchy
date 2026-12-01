@@ -42,7 +42,7 @@ def _function(source, name):
 
 def test_every_history_dialog_uses_the_shared_guarded_pager():
     # Hand-copied pagers drifted: their failure paths ignored the request token.
-    assert SERVER.count('page=Math.max(0,page-20);history();') == 1
+    assert SERVER.count('pager.offset=Math.max(0,pager.offset-20);history();') == 1
     for body, (title, previous, following) in DIALOGS.items():
         call = re.search(rf"pagedHistoryModal\(\{{title:'{re.escape(title)}'[^\n]*", SERVER)
         assert call, title
@@ -73,7 +73,7 @@ const settle=()=>new Promise(resolve=>setImmediate(resolve));
  await settle();
  console.log(JSON.stringify({html,revision,urls:requests.map(r=>r.url),messages,renders,text:body.textContent,previous:previous.disabled,next:next.disabled}));
 })();
-""" % (_function(SERVER, 'pagedHistoryModal'),
+""" % (_function(SERVER, 'panelPager') + '\n' + _function(SERVER, 'pagedHistoryModal'),
        "(target,data,revision)=>{renders.push({items:data.items,revision});target.textContent='rendered '+data.items.join(',');}" if render else 'undefined',
        steps)
     result = subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True)
@@ -155,7 +155,10 @@ def test_every_paged_panel_uses_the_shared_guarded_pager():
     # superseded failing page request still toasted over the newer page.
     assert 'const refresh=()=>load().catch(' not in SERVER
     assert SERVER.count('pager.offset=Math.max(0,pager.offset-step)') == 1
-    assert SERVER.count('=panelPager(current') == len(PANELS)
+    # Three more guards share panelPager(current) without bind(): the snapshot list,
+    # the startup-baseline review history and the persistence-monitor policy load
+    # (tests/test_ui_paged_remaining.py).
+    assert SERVER.count('=panelPager(current') == len(PANELS) + 3
     assert SERVER.count('const pager=panelPager(current,10);') == 1
     for prefix in PANELS:
         assert sum(SERVER.count(f"pager.bind({scope},'{prefix}',load)") for scope in ('panel', 'container', 'root')) == 1, prefix
@@ -164,8 +167,9 @@ def test_every_paged_panel_uses_the_shared_guarded_pager():
     # serverSecurity pages incidents and scan history in one request with its own
     # buttons, so it shares a guarded pager without bind() (tests/test_ui_paged_security_panels.py).
     # The incident records() and related-evidence dialogs also share it without bind()
-    # (tests/test_ui_paged_incident_dialogs.py).
-    assert SERVER.count('if(!pager.live(request))return;') == len(PANELS) + 3
+    # (tests/test_ui_paged_incident_dialogs.py). pagedHistoryModal and the snapshot
+    # list use the same guard (tests/test_ui_paged_remaining.py).
+    assert SERVER.count('if(!pager.live(request))return;') == len(PANELS) + 5
     assert SERVER.count('const pager=panelPager(alive);') == 1
     assert "pager.run(load,error=>panelError(container,'Startup-change incidents',error,incidentsLoad))" in SERVER
 
