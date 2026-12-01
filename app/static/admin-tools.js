@@ -232,14 +232,45 @@ const AdminTools=(()=>{
 
  /* ---------- AI provider connection inventory (Settings → AI) ---------- */
  const featureLabels={triage_first:'First-pass behavior triage',triage_followup:'Follow-up triage',update_scoring:'Update scoring',incident_plan:'Incident response plans',startup_plan:'Startup-file plans',release_configuration:'Distribution upgrade planning',connection_test:'Connection test',model_discovery:'Model discovery'};
- async function aiConnections(root){
+ async function aiConnections(root,focusEditor=false){
   root.innerHTML='<h2>Where AI is used</h2><p class="help">Loading connection inventory…</p>';
   let data;
   try{data=await api('/settings/ai-connections');}catch(error){if(root.isConnected)root.innerHTML='<h2>Where AI is used</h2>'+PatchyUI.error('Unable to load the connection inventory',esc(error.message));return;}
   if(!root.isConnected)return;
   const c=data.connections[0]||{};
-  root.innerHTML=`<h2>Where AI is used</h2><p class="help">Read-only. Shows which features use the saved provider connection, and whether current settings enable each one.</p><p>Connection: <strong>${esc(c.provider||'none')}</strong> · key ${c.credential_saved?'saved':'not saved'} · default model ${esc(c.default_model||'not set')}</p>
-   <div class="table-wrap"><table><thead><tr><th>Feature</th><th>Scope</th><th>Enabled</th><th>Ready</th><th>Billable</th></tr></thead><tbody>${data.features.map(f=>`<tr><td>${esc(featureLabels[f.id]||f.id)}</td><td>${f.scope==='host'?'Per server':'Connection'}</td><td>${f.enabled_by_settings?'Yes':'No'}</td><td>${badge(f.configuration_complete?'complete':'incomplete')}</td><td>${f.billable?'Yes':'No'}</td></tr>`).join('')}</tbody></table></div>`;
+  const staged=data.staged_feature_routes;
+  const hostFeatures=data.features.filter(feature=>feature.scope==='host');
+  root.innerHTML=`<h2>AI model configuration</h2><p>Connection: <strong>${esc(c.provider||'none')}</strong> · key ${c.credential_saved?'saved':'not saved'} · default model ${esc(c.default_model||'not set')}</p>
+   ${staged?`<form id="ai-staged-models-form" aria-labelledby="ai-staged-models-title" aria-describedby="ai-staged-models-help"><h3 id="ai-staged-models-title">Staged model overrides</h3><p class="help" id="ai-staged-models-help">Live requests continue to use the models shown below. Use a model ID with verified pricing, or leave a field blank to inherit the default when routing becomes available.</p>
+   <div class="form-grid">${hostFeatures.map(f=>`<label>${esc(featureLabels[f.id]||f.id)}<input name="${esc(f.id)}" value="${esc(staged.overrides[f.id]||'')}" placeholder="Inherit default" maxlength="100" autocomplete="off" autocapitalize="none" spellcheck="false"></label>`).join('')}</div>
+   <div class="actions"><button class="primary" type="submit">Save staged models</button><button type="button" id="ai-staged-models-reload" hidden>Discard edits and reload</button></div><p class="help" role="status"></p></form>`:''}
+   <h3 id="ai-live-models-title">Live AI models</h3>
+   <div class="table-wrap" tabindex="0" role="region" aria-labelledby="ai-live-models-title"><table><thead><tr><th scope="col">Feature</th><th scope="col">Live model</th><th scope="col">Scope</th><th scope="col">Enabled</th><th scope="col">Ready</th><th scope="col">Billable</th></tr></thead><tbody>${data.features.map(f=>`<tr><td>${esc(featureLabels[f.id]||f.id)}</td><td><code>${esc(f.model||'None')}</code></td><td>${f.scope==='host'?'Per server':'Connection'}</td><td>${f.enabled_by_settings?'Yes':'No'}</td><td>${badge(f.configuration_complete?'complete':'incomplete')}</td><td>${f.billable?'Yes':'No'}</td></tr>`).join('')}</tbody></table></div>`;
+  if(!staged)return;
+  const form=root.querySelector('#ai-staged-models-form'),status=form.querySelector('[role=status]');
+  const save=form.querySelector('[type=submit]'),reload=form.querySelector('#ai-staged-models-reload');
+  let revision=staged.revision;
+  reload.onclick=()=>aiConnections(root,true);
+  form.onsubmit=async event=>{
+   event.preventDefault();
+   if(save.disabled)return;
+   const fields=new FormData(form),overrides=Object.fromEntries(hostFeatures.map(f=>[f.id,fields.get(f.id).trim()]));
+   save.disabled=true;status.textContent='Saving staged models…';
+   try{
+    const result=await api('/settings/ai-connections','PUT',{expected_revision:revision,overrides});
+    if(!form.isConnected)return;
+    revision=result.staged_feature_routes.revision;
+    const edited=hostFeatures.some(f=>form.elements.namedItem(f.id).value.trim()!==overrides[f.id]);
+    status.textContent=edited?'Staged models saved. You have unsaved edits.':'Staged models saved.';
+   }catch(error){
+    if(!form.isConnected)return;
+    status.textContent=error.message;
+    reload.hidden=error.status!==409;
+   }finally{
+    if(form.isConnected)save.disabled=!reload.hidden;
+   }
+  };
+  if(focusEditor)form.querySelector('input')?.focus();
  }
 
  /* ---------- Incident case owner and notes (server Security tab) ---------- */

@@ -1,3 +1,9 @@
+## 1.168.13 — 2026-12-01
+
+1. [PR #2020](https://github.com/StealthCat/MrPatchy/pull/2020): Settings → AI & models → Where AI is used now shows each host AI feature's live model in a read-only table. It adds a **Staged model overrides** editor where administrators can prepare per-feature models for future routing. **Save staged models** sends the full map with the current revision. After a stale-revision conflict, the editor keeps your edits and blocks further saves until you choose **Discard edits and reload**. Compatibility: no schema, API, provider, budget, queue or role change. Saving or reading the editor sends no AI request, and live calls keep using the default model. Part of #1939, which stays open for live routing.
+
+Integrated through [PR #2025](https://github.com/StealthCat/MrPatchy/pull/2025). This source update does not publish a Docker image.
+
 ## 1.168.12 — 2026-12-01
 
 1. [PR #2017](https://github.com/StealthCat/MrPatchy/pull/2017): The target agent's `atomic()` JSON writes now go through the bridge's one atomic writer. That writer refuses symlink destinations, writes mode 0600, sets the mode before the file fsync, replaces the file atomically and fsyncs the parent directory. The serialized bytes are unchanged. The collector now loads the bridge once at startup, before any thread or write. If it can't, it exits with a clear journal message. Later error and status writes use the already-loaded module, so a damaged bridge file on disk can't break them. Compatibility: target agent only. Takes effect when the agent is next updated. P3 slice of #190, which stays open.
