@@ -29,7 +29,7 @@ from .db import Session, Setting, audit, config
 log = logging.getLogger(__name__)
 
 ACTION = 'migrate AI admission controls'
-LINK = '#settings/ai'
+LINK = '#settings/ai/limits'
 MIGRATED = dict(source='ai-admission', kind='legacy-migrated', subject_type='ai-admission',
                 subject_id='legacy-migration')
 REFUSED = dict(source='ai-admission', kind='legacy-migration-refused', subject_type='ai-admission',

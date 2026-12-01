@@ -70,12 +70,12 @@ def publish(session, cfg, now):
                     'Counted spend conservatively includes reserved and uncertain charges; it is a local estimate, '
                     'not a provider invoice.')
                 notifications.publish(session, **NOTIFICATION, subject_revision=subject_revision,
-                                      severity='medium', reason=message, deep_link='#settings/ai',
+                                      severity='medium', reason=message, deep_link='#settings/ai/limits',
                                       minimum_role='admin', now=now)
             return True
     current = _current(session)
     if current is not None and current.lifecycle != 'resolved':
         notifications.publish(session, **NOTIFICATION, subject_revision='resolved', severity='info',
-                              reason=RESOLVED, deep_link='#settings/ai', minimum_role='admin',
+                              reason=RESOLVED, deep_link='#settings/ai/limits', minimum_role='admin',
                               lifecycle='resolved', now=now)
     return False

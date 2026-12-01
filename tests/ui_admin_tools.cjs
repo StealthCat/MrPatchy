@@ -180,7 +180,7 @@ module.exports=async(page,capture)=>{
  if(capture)await capture('recovery-readiness');
 
  // AI usage inventory and Alerts & sign-in links.
- await page.goto(url('/#settings/ai'));
+ await page.goto(url('/#settings/ai/usage'));
  await page.locator('#ai-connection-inventory tr',{hasText:'Update scoring'}).waitFor();
  await page.goto(url('/#settings/integrations'));
  await page.getByRole('button',{name:'Open fleet workflows'}).click();

@@ -258,7 +258,7 @@ def test_capped_catalog_warning_escalates_deduplicates_and_resolves(admin):
         assert alert.host_id=='controller' and alert.state=='open'
         assert event.minimum_role=='admin' and event.revision==1
         assert revision.severity=='medium' and revision.lifecycle=='active'
-        assert revision.deep_link=='#settings/ai'
+        assert revision.deep_link=='#settings/ai/limits'
         alert.state='acknowledged';alert.notified=warning_at;alert.attempts=2
         notifications.mark_read(session,'admin',event.id,event.revision,now=warning_at)
         notifications.dismiss(session,'admin',event.id,event.revision,now=warning_at)
@@ -827,7 +827,7 @@ def test_exhausted_daily_cap_notifies_once_per_window_and_resolves_at_reset(admi
         event=cap_event(session);revision=cap_revision(session, event)
         assert event.revision==1 and event.minimum_role=='admin' and event.host_id==''
         assert revision.lifecycle=='active' and revision.severity=='medium'
-        assert revision.deep_link=='#settings/ai'
+        assert revision.deep_link=='#settings/ai/limits'
         assert '$1 (UTC day)' in revision.reason and '2026-11-01T00:00:00Z' in revision.reason
         assert 'Queued paid triage, scoring and plans wait for available budget' in revision.reason
         notifications.mark_read(session, 'admin', event.id, event.revision, now=DAY+200)
@@ -959,7 +959,7 @@ def test_nearing_daily_cap_warns_once_per_window_and_hands_over_at_exhaustion(ad
         event=warning_event(session);revision=cap_revision(session, event)
         assert event.revision==1 and event.minimum_role=='admin' and event.host_id==''
         assert revision.lifecycle=='active' and revision.severity=='low'
-        assert revision.deep_link=='#settings/ai'
+        assert revision.deep_link=='#settings/ai/limits'
         assert 'reached $0.8 of the shared daily cap of $1 (UTC day), at least 80% of the cap' in revision.reason
         assert 'leaving $0.2 before the reset' in revision.reason
         first_reason=revision.reason
@@ -1079,7 +1079,7 @@ def test_uncertain_charge_notices_stay_private_stable_and_reopen(admin):
         assert event is not None and event.revision == 1 and event.minimum_role == 'admin'
         event_id = event.id
         revision = cap_revision(session, event)
-        assert revision.lifecycle == 'active' and revision.deep_link == '#settings/ai'
+        assert revision.lifecycle == 'active' and revision.deep_link == '#settings/ai/limits'
         assert 'still counted' in revision.reason and 'private provider detail' not in revision.reason
         assert event_id in {item['id'] for item in notifications.list_for_user(session, 'admin')}
         for user in ('viewer', 'operator'):

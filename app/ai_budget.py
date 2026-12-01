@@ -329,7 +329,7 @@ def _resolve_notification(session,notices,spec,reason,now):
     stored=notices.get(spec['kind'])
     if stored is not None and (stored[1] is None or stored[1].lifecycle!='resolved'):
         notifications.publish(session,**spec,subject_revision='resolved',severity='info',reason=reason,
-            deep_link='#settings/ai',minimum_role='admin',lifecycle='resolved',now=now)
+            deep_link='#settings/ai/limits',minimum_role='admin',lifecycle='resolved',now=now)
 
 
 def _publish_uncertain_charge_notification(session, notices, active, now):
@@ -337,7 +337,7 @@ def _publish_uncertain_charge_notification(session, notices, active, now):
 
     if active:
         notifications.publish(session, **UNCERTAIN_CHARGE_NOTIFICATION,
-            subject_revision='retained-uncertain', severity='low', deep_link='#settings/ai',
+            subject_revision='retained-uncertain', severity='low', deep_link='#settings/ai/limits',
             minimum_role='admin', now=now,
             reason='An AI provider call ended without a confirmed charge. Its reserved amount is still counted '
                    'toward the daily cap. Review uncertain charges in AI Settings. Counted spend is a local estimate.')
@@ -409,7 +409,7 @@ def publish_cap_notification(session,cfg,now):
                     'conservatively includes reserved and uncertain charges; it is a local estimate, not a provider invoice.')
                 notifications.publish(session,**DAILY_CAP_WARNING_NOTIFICATION,
                     subject_revision=subject_revision,
-                    severity='low',reason=message,deep_link='#settings/ai',minimum_role='admin',now=now)
+                    severity='low',reason=message,deep_link='#settings/ai/limits',minimum_role='admin',now=now)
     _publish_uncertain_charge_notification(session, notices, uncertain_charge, now)
     if not warning:
         _resolve_notification(session,notices,DAILY_CAP_WARNING_NOTIFICATION,
@@ -423,7 +423,7 @@ def publish_cap_notification(session,cfg,now):
                 'Counted spend is a local estimate that includes reserved and uncertain charges. Provider invoices can differ.')
             notifications.publish(session,**DAILY_CAP_NOTIFICATION,
                 subject_revision='exhausted:'+name+':'+repr(float(reset))+':'+_money(cap),
-                severity='medium',reason=message,deep_link='#settings/ai',minimum_role='admin',now=now)
+                severity='medium',reason=message,deep_link='#settings/ai/limits',minimum_role='admin',now=now)
             return True
     _resolve_notification(session,notices,DAILY_CAP_NOTIFICATION,
         'The shared daily AI spend cap no longer blocks new paid AI work.',now)
@@ -456,7 +456,7 @@ def publish_unpriced_model_notification(session,cfg,now):
                 'No provider request is sent and no spend is reserved.')
             notifications.publish(session,**UNPRICED_MODEL_NOTIFICATION,
                 subject_revision='unpriced:'+result['version']+':model-sha256:'+hashlib.sha256(model.encode('utf-8')).hexdigest(),
-                severity='high',reason=message,deep_link='#settings/ai',minimum_role='admin',now=now)
+                severity='high',reason=message,deep_link='#settings/ai/limits',minimum_role='admin',now=now)
             return True
     event=session.scalar(select(NotificationEvent).where(*(getattr(NotificationEvent,key)==value
         for key,value in UNPRICED_MODEL_NOTIFICATION.items())))
@@ -465,7 +465,7 @@ def publish_unpriced_model_notification(session,cfg,now):
         if current is None or current.lifecycle!='resolved':
             notifications.publish(session,**UNPRICED_MODEL_NOTIFICATION,subject_revision='resolved',
                 severity='info',reason='Capped AI admission no longer refuses calls because the saved model is unpriced.',
-                deep_link='#settings/ai',minimum_role='admin',lifecycle='resolved',now=now)
+                deep_link='#settings/ai/limits',minimum_role='admin',lifecycle='resolved',now=now)
     return False
 
 

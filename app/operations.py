@@ -175,7 +175,7 @@ def _pricing_catalog_alert(s,cfg,record,now):
         record('controller','AI pricing catalog',message,reopen_on_change=True)
         notifications.publish(s,source='ai-budget',kind='pricing-catalog',subject_type='pricing-catalog',
             subject_id=AI_PRICING_CATALOG_SUBJECT,subject_revision=status['version']+':'+status['state']+':'+str(status['expires_at']),
-            severity=severity,reason=message,deep_link='#settings/ai',minimum_role='admin',now=now)
+            severity=severity,reason=message,deep_link='#settings/ai/limits',minimum_role='admin',now=now)
         return
     event=s.scalar(select(notifications.NotificationEvent).where(
         notifications.NotificationEvent.source=='ai-budget',
@@ -187,7 +187,7 @@ def _pricing_catalog_alert(s,cfg,record,now):
         notifications.publish(s,source='ai-budget',kind='pricing-catalog',subject_type='pricing-catalog',
             subject_id=AI_PRICING_CATALOG_SUBJECT,subject_revision=status['version']+':resolved:'+str(status['expires_at']),
             severity='info',reason='The AI public-price catalog no longer needs administrator attention.',
-            deep_link='#settings/ai',minimum_role='admin',lifecycle='resolved',now=now)
+            deep_link='#settings/ai/limits',minimum_role='admin',lifecycle='resolved',now=now)
 
 REPOSITORY_REFRESH_MESSAGE=('Repository metadata refresh is failing and no refresh has succeeded within two refresh '
     'intervals. Package updates and scheduled patching on this server are blocked until a refresh succeeds. Review '

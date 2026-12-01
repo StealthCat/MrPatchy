@@ -44,8 +44,9 @@ module.exports=async(page,capture)=>{
   const windows=days===7?[]:[{timezone:timezone||'UTC<img src=x onerror=window.__spendInjected=true>',window_start:1793404800,reset_at:1793491200,call_count:3,settled_usd:'0.01',reserved_usd:'0.02',sent_usd:'0.03',uncertain_usd:'0.04',other_usd:'0.05',counted_usd:'0.15'}];
   return route.fulfill({json:{days,generated_at:1793404800,cutoff:1793404800-days*86400,max_windows:days*4,truncated:false,windows}});
  });
- await page.locator('[href="#settings/ai"]').first().click();await page.locator('#ai-settings-form').waitFor();
- await page.locator('#ai-spend-history table').waitFor();
+ // AI settings are split into focused pages (#513): limits, backoff and budget live on Usage limits.
+ await page.locator('[href="#settings/ai"]').first().click();await page.locator('#ai-model-form').waitFor();
+ await page.locator('[href="#settings/ai/limits"]').first().click();await page.locator('#ai-settings-form').waitFor();
  assert.match(await page.locator('#ai-settings-form').textContent(),/Provider backoff active.*2 consecutive.*recorded.*next eligible/s);
  await page.getByRole('button',{name:'Review and clear provider backoff'}).click();
  const clearForm=page.locator('#provider-backoff-clear-form');await clearForm.waitFor();
@@ -60,6 +61,8 @@ module.exports=async(page,capture)=>{
  // #ai-settings-form also satisfies the wait above, so wait for the old button
  // to detach instead of counting it immediately.
  await page.locator('#provider-backoff-clear').waitFor({state:'detached'});
+ // Retained spend history is on Spend reports.
+ await page.locator('[href="#settings/ai/spend"]').first().click();await page.locator('#ai-spend-history table').waitFor();
  assert.match(await page.locator('#ai-spend-history').textContent(),/local public-price estimates.*not provider invoices/s);
  assert.equal(await page.locator('#ai-spend-history img[src=x]').count(),0);assert.equal(await page.evaluate(()=>window.__spendInjected),undefined);
  await page.locator('#ai-spend-history-days').selectOption('7');await page.getByRole('status').filter({hasText:'No retained billable AI calls'}).waitFor();
@@ -68,9 +71,6 @@ module.exports=async(page,capture)=>{
  await page.locator('#ai-spend-history-days').selectOption('30');await page.locator('#ai-spend-history table').waitFor();
  assert.deepEqual(spendReads.slice(-4),[30,7,90,30].map(days=>({days,timezone:null})));
  const timezoneFilter=page.locator('#ai-spend-history-timezone');
- const budgetTimezone=page.locator('[name=ai_budget_timezone]');
- const savedTimezone=await budgetTimezone.inputValue();
- await budgetTimezone.fill('Europe/London');
  await timezoneFilter.fill('America/New_York');
  await timezoneFilter.press('Enter');
  await page.locator('#ai-spend-history table').getByText('America/New_York',{exact:false}).waitFor();
@@ -96,12 +96,10 @@ module.exports=async(page,capture)=>{
  assert.equal(await csvButton.isEnabled(),true);
  await page.unroute('**/api/settings/ai-spend-history.csv?*');
  await timezoneFilter.fill('America/New_York');
- assert.equal(await budgetTimezone.inputValue(),'Europe/London');
  await timezoneFilter.fill('');
  await page.getByRole('button',{name:'Apply timezone filter'}).click();
  await page.locator('#ai-spend-history table').getByText('UTC<img',{exact:false}).waitFor();
  assert.deepEqual(spendReads.at(-1),{days:30,timezone:null});
- await budgetTimezone.fill(savedTimezone);
  // Exercise the omitted-cap API default and its real rendered budget summary.
  const defaultCap=await page.evaluate(async()=>{
   // Leaving the rate throttle expands admission, so confirm it as the preview requires (#881).
@@ -110,7 +108,7 @@ module.exports=async(page,capture)=>{
   return response.status;
  });
  assert.equal(defaultCap,200);
- await page.reload();await page.locator('#ai-settings-form').waitFor();
+ await page.locator('[href="#settings/ai/limits"]').first().click();await page.locator('#ai-settings-form').waitFor();
  assert.equal(await page.locator('[name=ai_daily_cap_usd]').inputValue(),'10');
  assert.match(await page.locator('#ai-settings-form').textContent(),/remaining \$10(?:\s|$)/);
  await page.getByText('No transmitted AI calls await reconciliation.',{exact:true}).waitFor();
@@ -123,11 +121,11 @@ module.exports=async(page,capture)=>{
  assert.equal(await warningPercent.inputValue(),'80');
  assert.match(await page.locator('#ai-cap-warning-help').textContent(),/Enter 0 to turn the advance warning off/);
  await warningPercent.fill('65');
- await page.getByRole('button',{name:'Save AI settings',exact:true}).click();
+ await page.getByRole('button',{name:'Save usage limits',exact:true}).click();
  // Raising the cap and moving its reset timezone expand spend, so the save asks first (#871).
  assert.match(await page.locator('#ai-expansion-list').innerText(),/\$10\.00\/day to \$12\.50\/day[\s\S]*America\/New_York/);
  await page.locator('#ai-expansion-confirm').click();
- await page.locator('#ai-save-result').filter({hasText:'AI settings saved'}).waitFor();
+ await page.locator('#ai-save-result').filter({hasText:'Usage limits saved'}).waitFor();
  const aiState=await (await page.request.get(new URL('/api/settings',page.url()).href)).json();
  assert.equal(aiState.ai_control_mode,'rate_and_daily');assert.equal(aiState.ai_daily_cap_usd,12.5);
  assert.equal(aiState.ai_budget_timezone,'America/New_York');assert.equal(aiState.ai_daily_cap_warning_percent,65);
@@ -135,7 +133,7 @@ module.exports=async(page,capture)=>{
  const concurrent=await page.evaluate(async()=>{const {expansion_confirmation}=await api('/settings/ai/preview','POST',{ai_daily_cap_usd:20});return (await fetch('/api/settings/ai',{method:'PUT',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({ai_daily_cap_usd:20,confirm_ai_expansion:expansion_confirmation})})).status;});
  assert.equal(concurrent,200);
  await page.locator('[name=ai_daily_cap_usd]').fill('15');
- await page.getByRole('button',{name:'Save AI settings',exact:true}).click();
+ await page.getByRole('button',{name:'Save usage limits',exact:true}).click();
  await page.locator('#ai-save-result').filter({hasText:'reload Settings'}).waitFor();
  assert.equal(await page.locator('[name=ai_daily_cap_usd]').inputValue(),'15');
  assert.equal((await (await page.request.get(new URL('/api/settings',page.url()).href)).json()).ai_daily_cap_usd,20);
@@ -162,7 +160,8 @@ module.exports=async(page,capture)=>{
  }}});
  await page.route('**/api/settings',budgetFixture);
  try{
-  await page.locator('[href="#settings/ai"]').first().click();
+  await page.locator('[href="#settings/ai"]').first().click();await page.locator('#ai-model-form').waitFor();
+  await page.locator('[href="#settings/ai/limits"]').first().click();
   await page.getByText('2 transmitted AI calls await reconciliation · Oldest reservation',{exact:false}).waitFor();
   const split=page.getByText('Sent without reconciled usage $0.15 · Recorded uncertain outcome $0.2',{exact:false});
   await split.waitFor();

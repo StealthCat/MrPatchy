@@ -22,10 +22,10 @@ module.exports=async(page,capture)=>{
  const handler=route=>route.fulfill(replies[Math.min(reads++,replies.length-1)]);
  await page.route('**/api/settings/ai-spend-by-purpose',handler);
  try{
-  await page.locator('[href="#settings/ai"]').first().click();
+  await page.locator('[href="#settings/ai"]').first().click();await page.locator('[href="#settings/ai/spend"]').first().click();
   const card=page.locator('#ai-spend-purpose'),refresh=page.locator('#ai-spend-purpose-refresh');
   await card.locator('table').waitFor();
-  assert.equal(await card.getByRole('heading',{name:'4. Current window spend by activity'}).count(),1);
+  assert.equal(await card.getByRole('heading',{name:'Current window spend by activity'}).count(),1);
   const rows=await card.locator('tbody tr').evaluateAll(list=>list.map(row=>[...row.cells].map(cell=>cell.textContent)));
   assert.deepEqual(rows,[
    ['Process triage','3','$0.125','$0.2','$0.3','$0.625'],

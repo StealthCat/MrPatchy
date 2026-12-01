@@ -10,7 +10,7 @@ module.exports=async(page,capture)=>{
  await page.route('**/api/update-scores/status',statusRoute);
  try{
   queue=base;
-  await page.goto(new URL('/#settings/ai',page.url()).href);await page.reload();
+  await page.goto(new URL('/#settings/ai/limits',page.url()).href);await page.reload();
   const notice=page.locator('#scoring-queue');
   await notice.getByText('current pending updates',{exact:false}).waitFor();
   const text=await notice.innerText();

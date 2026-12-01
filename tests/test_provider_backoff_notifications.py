@@ -9,7 +9,7 @@ from app.identity import User
 from app.security import seal
 
 T0 = 1_900_000_000.0
-LINK = '#settings/ai'
+LINK = '#settings/ai/limits'
 
 
 def configure(enabled=True):
