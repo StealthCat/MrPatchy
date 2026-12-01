@@ -58,10 +58,22 @@ dependency where a fixed version exists. If no fix is available, record an entry
 unused exceptions also fail, so exceptions cannot linger silently. One exceptions file
 serves both ecosystems: an npm advisory is matched by its GHSA id (or `npm:<source>`
 when npm gives no advisory URL), and an exception used by either report is not unused.
-An npm error report or an unrecognised report fails the gate. The gate covers the locked
-Python dependencies and the locked npm tooling; base-image OS packages and live GitHub
-alert state are not covered, and a successful scan is not evidence of the latter. The
-scans need network access to the PyPI and npm advisory services.
+An npm error report or an unrecognised report fails the gate.
+
+Base-image OS packages: the CI `smoke` job scans the OS packages of the image it builds
+(`mrpatchy:test`) with a digest-pinned Trivy, `--scanners vuln --pkg-types os`, and runs
+the same policy tool on the JSON report. A HIGH or CRITICAL OS finding with a published
+fixed version fails unless an exception names its CVE id. The fix is to refresh the
+base-image digest or rebuild so the distribution's update is installed. Other OS
+findings are counted in a `not gated` summary line and do not fail: those with no fix
+published by the distribution, and those fixed at a lower severity. Debian leaves many
+CVEs unfixed in stable, and failing on them would leave the gate red with no remedy. An
+exception that names an ungated finding counts as used. A Trivy report that detected no
+OS, has no OS-package result or marks the OS end of support fails. The image's Python
+packages are not read from this report, because pip-audit already gates the lock they
+come from. The Caddy image and live GitHub alert state are not covered, and a
+successful scan is not evidence of the latter. The scans need network access to the
+PyPI and npm advisory services and to Trivy's vulnerability database mirror.
 
 ## Dependency update coverage (partial #201)
 

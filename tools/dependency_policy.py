@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """Enforce the dependency-vulnerability policy (issue #201).
 
-Reads ``pip-audit --format json`` and ``npm audit --json`` reports and
-``docs/dependency-exceptions.json``.
+Reads ``pip-audit --format json``, ``npm audit --json`` and Trivy container-image
+(``trivy image --format json``) reports and ``docs/dependency-exceptions.json``.
 Fails when a vulnerability has no active exception, when an exception is malformed,
-expired or unused, or when a report is not a recognisable pip-audit or npm audit report.
-Accepted exceptions need an owner, a reason and an expiry (at most 90 days ahead).
+expired or unused, or when a report is not a recognisable pip-audit, npm audit or
+Trivy report. Accepted exceptions need an owner, a reason and an expiry (at most 90
+days ahead).
+
+Base-image OS packages follow a narrower rule: a HIGH or CRITICAL finding with a
+published fixed version fails, and other OS findings (lower severity, or no fix
+published by the distribution) are counted in a summary line without failing.
 """
 from __future__ import annotations
 
@@ -17,6 +22,8 @@ from pathlib import Path
 
 MAX_EXCEPTION_DAYS = 90
 REQUIRED = ("id", "owner", "reason", "expires")
+# OS-package findings at these severities fail the gate once a fixed version exists.
+OS_GATED_SEVERITIES = frozenset({"HIGH", "CRITICAL"})
 
 
 def load_exceptions(data, today):
@@ -114,14 +121,71 @@ def _npm_findings(report):
     return findings, problems
 
 
+def _trivy_findings(report):
+    """Findings from a Trivy container-image JSON report (``SchemaVersion`` 2).
+
+    Returns (gated, ungated, problems). Only OS-package results are read; the image's
+    Python packages are already gated through pip-audit on the hash-pinned lock.
+    The report must name a supported OS: without one Trivy found no OS packages
+    to check, so a clean result would prove nothing.
+    """
+    gated, ungated, problems = [], [], []
+    artifact = report.get("ArtifactName") or "image"
+    os_info = (report.get("Metadata") or {}).get("OS")
+    if not isinstance(os_info, dict) or not os_info.get("Family"):
+        return gated, ungated, [(f"Trivy report for {artifact} detected no OS; "
+                                 "base-image packages were not scanned")]
+    if os_info.get("EOSL"):
+        problems.append(f"Trivy reports {os_info.get('Family')} {os_info.get('Name')} in "
+                        f"{artifact} as end of support; its packages get no security fixes")
+    os_results = 0
+    for result in report.get("Results") or []:
+        if not isinstance(result, dict) or result.get("Class") != "os-pkgs":
+            continue
+        os_results += 1
+        vulns = result.get("Vulnerabilities") or []
+        if not isinstance(vulns, list):
+            problems.append(f"Trivy result {result.get('Target')!r} has unrecognisable vulnerabilities")
+            continue
+        for vuln in vulns:
+            ident = vuln.get("VulnerabilityID") if isinstance(vuln, dict) else None
+            if not isinstance(ident, str) or not ident:
+                problems.append(f"Trivy result {result.get('Target')!r} has a vulnerability without an id")
+                continue
+            fixed = vuln.get("FixedVersion") or ""
+            severity = str(vuln.get("Severity") or "UNKNOWN").upper()
+            finding = (f"{vuln.get('PkgName')} {vuln.get('InstalledVersion')} (OS, {severity.lower()})",
+                       ident, [ident, *(vuln.get("VendorIDs") or [])], fixed or "none published")
+            (gated if fixed and severity in OS_GATED_SEVERITIES else ungated).append(finding)
+    if not os_results:
+        problems.append(f"Trivy report for {artifact} has no OS-package result; "
+                        "run trivy image with --pkg-types os")
+    return gated, ungated, problems
+
+
 def report_findings(report):
-    """Return (findings, problems) for one pip-audit or npm audit JSON report."""
+    """Return (findings, problems) for one pip-audit, npm audit or Trivy JSON report.
+
+    For Trivy reports only the gated OS findings are returned; see ``evaluate``.
+    """
+    findings, _ungated, problems = _classify(report)
+    return findings, problems
+
+
+def _classify(report):
+    """Return (gated findings, ungated findings, problems) for one report."""
     if isinstance(report, dict) and isinstance(report.get("dependencies"), list):
-        return _pip_findings(report)
+        findings, problems = _pip_findings(report)
+        return findings, [], problems
     if isinstance(report, dict) and report.get("auditReportVersion") == 2 \
             and isinstance(report.get("vulnerabilities"), dict):
-        return _npm_findings(report)
-    return [], ["audit report is not a pip-audit or npm audit (version 2) JSON report"]
+        findings, problems = _npm_findings(report)
+        return findings, [], problems
+    if isinstance(report, dict) and report.get("SchemaVersion") == 2 \
+            and report.get("ArtifactType") == "container_image":
+        return _trivy_findings(report)
+    return [], [], [("audit report is not a pip-audit or npm audit (version 2) JSON report, "
+                     "or a Trivy (schema 2) container-image report")]
 
 
 def evaluate(reports, exceptions, today):
@@ -133,7 +197,7 @@ def evaluate(reports, exceptions, today):
     problems, active = load_exceptions(exceptions, today)
     accepted, used = [], set()
     for report in reports if isinstance(reports, list) else [reports]:
-        findings, report_problems = report_findings(report)
+        findings, ungated, report_problems = _classify(report)
         problems.extend(report_problems)
         for name, primary, ids, fixes in findings:
             hit = next((i for i in ids if i in active), None)
@@ -142,6 +206,16 @@ def evaluate(reports, exceptions, today):
                 accepted.append(f"{name}: {hit} accepted until {active[hit]['expires']} (owner {active[hit]['owner']})")
             else:
                 problems.append(f"{name}: {primary} is unresolved (fixed in: {fixes})")
+        # Ungated OS findings never fail, but an exception naming one is still in use.
+        unfixed = 0
+        for _name, _primary, ids, fixes in ungated:
+            used.update(i for i in ids if i in active)
+            unfixed += fixes == "none published"
+        if ungated:
+            accepted.append(f"not gated: {len(ungated)} OS-package findings in "
+                            f"{report.get('ArtifactName') or 'image'} ({unfixed} with no published fix, "
+                            f"{len(ungated) - unfixed} fixed at a severity below "
+                            f"{'/'.join(sorted(OS_GATED_SEVERITIES))})")
     for ident in sorted(set(active) - used):
         problems.append(f"exception {ident} matches no finding; remove it")
     return problems, accepted
@@ -150,7 +224,7 @@ def evaluate(reports, exceptions, today):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reports", type=Path, nargs="+",
-                        help="pip-audit --format json or npm audit --json output")
+                        help="pip-audit --format json, npm audit --json or trivy image --format json output")
     parser.add_argument("--exceptions", type=Path, default=Path("docs/dependency-exceptions.json"))
     args = parser.parse_args(argv)
     try:

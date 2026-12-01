@@ -152,3 +152,82 @@ def test_ci_audits_npm_lockfile_through_the_policy():
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
     assert "npm audit --package-lock-only --json > npm-audit.json" in ci
     assert "tools/dependency_policy.py pip-audit.json npm-audit.json" in ci
+
+
+def trivy_report(*vulns, os_info=None, results=None):
+    os_info = {"Family": "debian", "Name": "12.12"} if os_info is None else os_info
+    if results is None:
+        results = [{"Target": "mrpatchy:test (debian 12.12)", "Class": "os-pkgs", "Type": "debian",
+                    **({"Vulnerabilities": list(vulns)} if vulns else {})},
+                   {"Target": "Python", "Class": "lang-pkgs", "Type": "python-pkg",
+                    "Vulnerabilities": [dict(OS_FIXED_HIGH, VulnerabilityID="CVE-2099-0009")]}]
+    return {"SchemaVersion": 2, "ArtifactName": "mrpatchy:test", "ArtifactType": "container_image",
+            "Metadata": {"OS": os_info}, "Results": results}
+
+
+OS_FIXED_HIGH = {"VulnerabilityID": "CVE-2026-0001", "PkgName": "libssl3", "InstalledVersion": "3.0.15-1~deb12u1",
+                 "FixedVersion": "3.0.17-1~deb12u2", "Status": "fixed", "Severity": "HIGH"}
+OS_UNFIXED_CRITICAL = {"VulnerabilityID": "CVE-2026-0002", "PkgName": "zlib1g", "InstalledVersion": "1:1.2.13",
+                       "Status": "will_not_fix", "Severity": "CRITICAL"}
+OS_FIXED_LOW = {"VulnerabilityID": "CVE-2026-0003", "PkgName": "tar", "InstalledVersion": "1.34",
+                "FixedVersion": "1.34+dfsg-1.2+deb12u1", "Status": "fixed", "Severity": "LOW"}
+
+
+def test_clean_trivy_os_report_passes():
+    assert policy.evaluate(trivy_report(), {"exceptions": []}, TODAY) == ([], [])
+
+
+def test_fixed_high_os_vulnerability_fails_with_fixed_version():
+    problems, accepted = policy.evaluate(trivy_report(OS_FIXED_HIGH), {"exceptions": []}, TODAY)
+    assert accepted == [] and len(problems) == 1
+    assert "libssl3" in problems[0] and "CVE-2026-0001" in problems[0] and "3.0.17-1~deb12u2" in problems[0]
+
+
+def test_unfixed_or_low_os_findings_are_summarised_not_gated():
+    problems, accepted = policy.evaluate(trivy_report(OS_UNFIXED_CRITICAL, OS_FIXED_LOW), {"exceptions": []}, TODAY)
+    assert problems == [] and len(accepted) == 1
+    assert "not gated: 2 OS-package findings" in accepted[0] and "1 with no published fix" in accepted[0]
+    # Only OS results are read: the lang-pkgs finding in the fixture never appears.
+    assert "CVE-2099-0009" not in accepted[0]
+
+
+def test_os_exception_accepts_gated_and_counts_ungated_use():
+    problems, accepted = policy.evaluate(trivy_report(OS_FIXED_HIGH), exc(id="CVE-2026-0001"), TODAY)
+    assert problems == [] and "CVE-2026-0001 accepted" in accepted[0]
+    problems, _ = policy.evaluate(trivy_report(OS_UNFIXED_CRITICAL), exc(id="CVE-2026-0002"), TODAY)
+    assert problems == []
+    problems, _ = policy.evaluate(trivy_report(), exc(id="CVE-2026-0001"), TODAY)
+    assert any("matches no finding" in p for p in problems)
+
+
+def test_trivy_report_without_os_coverage_fails():
+    assert any("detected no OS" in p for p in policy.evaluate(trivy_report(os_info={}), {"exceptions": []}, TODAY)[0])
+    no_os_result = trivy_report(results=[{"Target": "Python", "Class": "lang-pkgs"}])
+    assert any("no OS-package result" in p for p in policy.evaluate(no_os_result, {"exceptions": []}, TODAY)[0])
+    eosl = trivy_report(os_info={"Family": "debian", "Name": "10.13", "EOSL": True})
+    assert any("end of support" in p for p in policy.evaluate(eosl, {"exceptions": []}, TODAY)[0])
+    broken = trivy_report(results=[{"Target": "t", "Class": "os-pkgs", "Vulnerabilities": [{"PkgName": "x"}]}])
+    assert any("without an id" in p for p in policy.evaluate(broken, {"exceptions": []}, TODAY)[0])
+    other = dict(trivy_report(), ArtifactType="filesystem")
+    assert any("not a pip-audit" in p for p in policy.evaluate(other, {"exceptions": []}, TODAY)[0])
+
+
+def test_cli_reads_trivy_report(tmp_path, capsys):
+    image, exc_file = tmp_path / "image.json", tmp_path / "exc.json"
+    exc_file.write_text(json.dumps({"exceptions": []}))
+    image.write_text(json.dumps(trivy_report(OS_FIXED_HIGH, OS_UNFIXED_CRITICAL)))
+    assert policy.main([str(image), "--exceptions", str(exc_file)]) == 1
+    assert "CVE-2026-0001" in capsys.readouterr().err
+    image.write_text(json.dumps(trivy_report(OS_UNFIXED_CRITICAL)))
+    assert policy.main([str(image), "--exceptions", str(exc_file)]) == 0
+    assert "not gated: 1 OS-package findings" in capsys.readouterr().out
+
+
+def test_ci_scans_built_image_os_packages_through_the_policy():
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    smoke = ci.split("\n  smoke:\n", 1)[1].split("\n  mysql:\n", 1)[0]
+    # A digest-pinned scanner reads the image this job just built, OS packages only.
+    assert "ghcr.io/aquasecurity/trivy:0.76.2@sha256:" in smoke
+    assert "image --scanners vuln --pkg-types os --format json" in smoke and "mrpatchy:test" in smoke
+    assert "tools/dependency_policy.py trivy-image.json" in smoke
+    assert smoke.index("docker build -t mrpatchy:test .") < smoke.index("tools/dependency_policy.py trivy-image.json")
