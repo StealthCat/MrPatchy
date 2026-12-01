@@ -1,3 +1,9 @@
+## 1.168.2 — 2026-12-01
+
+1. [PR #1991](https://github.com/StealthCat/MrPatchy/pull/1991): Live investigations now read the configured model and API key together in one query during lease validation. This removes a database round trip, and the existing lease safeguards are unchanged. Compatibility: no schema, configuration, API, model-quality, evidence, authorization or accounting change. Wall-clock throughput and production latency gains remain unmeasured. Fixes #1989.
+
+Integrated through [PR #1996](https://github.com/StealthCat/MrPatchy/pull/1996). This source update does not publish a Docker image.
+
 ## 1.168.1 — 2026-12-01
 
 1. [PR #1992](https://github.com/StealthCat/MrPatchy/pull/1992): The nine response, evidence and startup history dialogs in the server workspace now share one guarded pager. An error from a superseded page request no longer toasts over the newer page. Compatibility: no API, schema, settings or authorization change. The dialogs look and behave the same apart from that fix, and role restrictions, response actions and audit are untouched. P3 slice of #192, which stays open for the panel-pager copies and the incident records dialog.
