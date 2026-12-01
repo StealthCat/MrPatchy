@@ -273,6 +273,28 @@ def boot_id(path=BOOT_ID_PATH):
     return value
 
 
+OS_RELEASE_ESCAPE=re.compile(r'\\([\\$"`])')
+
+
+def os_release(text):
+    """The one os-release(5) reader for the target release and RPM helpers.
+
+    Blank and comment lines are skipped, and keys and values are trimmed. A value wrapped in one
+    matching pair of double or single quotes loses that pair, and inside double quotes the shell
+    escapes for backslash, dollar, double quote and backtick are undone. A mismatched or
+    unterminated quote is kept verbatim, so it can never equal a reviewed ID or VERSION_ID.
+    A later assignment overrides an earlier one, as when the file is sourced."""
+    result={}
+    for line in text.splitlines():
+        if '=' not in line or line.lstrip().startswith('#'):continue
+        key,value=line.split('=',1);value=value.strip()
+        if len(value)>=2 and value[0]==value[-1] and value[0] in '"\'':
+            quote,value=value[0],value[1:-1]
+            if quote=='"':value=OS_RELEASE_ESCAPE.sub(r'\1',value)
+        result[key.strip()]=value
+    return result
+
+
 def rpm_reboot_marker_current(marker=RPM_REBOOT_MARKER,boot=BOOT_ID_PATH):
     """True when the RPM reboot marker names the current validated boot.
 

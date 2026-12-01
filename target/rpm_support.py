@@ -26,8 +26,8 @@ LOCK_FILES = ('/etc/dnf/plugins/versionlock.list','/etc/yum/pluginconf.d/version
 
 
 def os_info(text):
-    """Parse os-release like target/release.py: skip comments, strip either quote style."""
-    return {k.strip():v.strip().strip('"').strip("'") for k,v in (line.split('=',1) for line in text.splitlines() if '=' in line and not line.lstrip().startswith('#'))}
+    """Parse os-release text with the shared bridge reader."""
+    return _bridge().os_release(text)
 
 def source_path(name): return bool(re.fullmatch(r'/etc/yum\.repos\.d/[A-Za-z0-9_.-]+\.repo',name))
 class RepositoryRejected(ValueError):
@@ -352,6 +352,10 @@ def artifact_files(inv, root, access, name, version, architecture):
 
 
 def _bridge():
+    # Imported as the target package (controller, tests): never widen sys.path.
+    if __package__=='target':
+        from target import bridge as module
+        return module
     if '/usr/local/lib/mrpatchy' not in sys.path:sys.path.insert(0,'/usr/local/lib/mrpatchy')
     try:import bridge as module
     except ImportError:from target import bridge as module
