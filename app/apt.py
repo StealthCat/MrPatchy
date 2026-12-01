@@ -193,6 +193,54 @@ def run(cfg,args):
     return out
 
 
+# One apt-get process remembers a failed connect address for its whole run, so
+# Acquire::Retries cannot recover from a short mirror outage (#1899). A fresh
+# process can. Only network-level fetch failures are retried; every attempt is
+# fully verified, and verification failures surface on the first attempt.
+UPDATE_RETRY_DELAYS=(5,15)
+_FETCH_FAILURE=re.compile(r'^(?:E|W): Failed to fetch (\S+)\s+(.*)$')
+_TRANSIENT_REASON=re.compile(r'Could not connect to|Connection failed|Connection timed out|Temporary failure resolving|'
+                             r'Could not resolve|Unable to connect|Network is unreachable|No route to host|'
+                             r'Connection reset by peer|^50[234]\s')
+_UNSIGNED=re.compile(r"^(?:E|W): The repository '(\S+) (\S+) InRelease' is not signed\.$")
+_VERIFICATION_FAILURE=re.compile(r'NO_PUBKEY|BADSIG|EXPKEYSIG|REVKEYSIG|ERRSIG|GPG error|Hash Sum mismatch|unexpected size|'
+                                 r'is expired|not valid yet|signatures were invalid|signatures couldn.t be verified')
+
+def transient_update_failure(text):
+    """True when every error from a failed ``apt-get update`` is a network-level fetch failure.
+
+    Any other error or verification diagnostic vetoes a retry, even alongside a connection
+    failure from another source. These include a permanent HTTP status, a changed Release
+    Origin/Label/Suite and a bad signature. The only exception is APT's secondary "is not
+    signed" for a source whose own InRelease fetch failed transiently, because the index
+    never arrived."""
+    lines=[line.strip() for line in text.splitlines()]
+    if any(_VERIFICATION_FAILURE.search(line) for line in lines):return False
+    failed=[];secondary=[]
+    for line in lines:
+        fetch=_FETCH_FAILURE.match(line)
+        if fetch:
+            if not _TRANSIENT_REASON.search(fetch[2].strip()):return False
+            failed.append(fetch[1]);continue
+        unsigned=_UNSIGNED.match(line)
+        if unsigned:secondary.append(unsigned[1].rstrip('/')+'/dists/'+unsigned[2]+'/');continue
+        if line.startswith('E: Some index files failed to download.'):continue
+        if line.startswith('E:'):return False
+    return bool(failed) and all(any(url.startswith(prefix) for url in failed) for prefix in secondary)
+
+def update(cfg,sleep=None):
+    """Refresh signed indexes, retrying a bounded number of transient network failures."""
+    import time
+    sleep=sleep or time.sleep;notes=[]
+    for attempt,delay in enumerate((*UPDATE_RETRY_DELAYS,None),1):
+        try:
+            return ''.join(notes)+run(cfg,['apt-get','update'])
+        except RuntimeError as exc:
+            if delay is None or not transient_update_failure(str(exc)):raise
+            notes.append(f'APT index refresh attempt {attempt} lost a repository connection; retrying in {delay} seconds.\n')
+            sleep(delay)
+
+
 def parse_policy(text):
     result={}; current=None; version=None
     for line in text.splitlines():
@@ -214,7 +262,7 @@ def auto_priority(origin,candidate):
 
 def refresh(host_id,inv,access=None):
     root,cfg=prepare(host_id,inv,access)
-    log=run(cfg,['apt-get','update'])
+    log=update(cfg)
     pkgs=installed(inv['status']); policies={}
     for offset in range(0,len(pkgs),150):
         policies.update(parse_policy(run(cfg,['apt-cache','policy',*[p['name'] for p in pkgs[offset:offset+150]]])))

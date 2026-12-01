@@ -280,7 +280,7 @@ def fetch_debian(host_id, inv, access, package, version, architecture):
             pass
         root, cfg = apt.prepare(host_id, inv, access, base='apt-verify')
         if state.get('signature') != signature or time.time() - state.get('updated', 0) > APT_INDEX_SECONDS:
-            apt.run(cfg, ['apt-get', 'update'])
+            apt.update(cfg)
             stamp.write_text(json.dumps({'signature': signature, 'updated': time.time()}))
         with tempfile.TemporaryDirectory(prefix='verify-', dir=root) as directory:
             archive = apt.download(cfg, package.split(':')[0] + ':' + architecture + '=' + version, directory)
