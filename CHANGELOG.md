@@ -1,3 +1,10 @@
+## 1.168.8 — 2026-12-01
+
+1. [PR #2009](https://github.com/StealthCat/MrPatchy/pull/2009): The target agent's inventory, vendor-default and evidence-detection hash loops, plus the evidence copy, now use the shared bounded SHA-256 read. Collected bytes and copies are only passed on after the size check, so nothing past a limit is kept. The vendor-default check caps each file at whatever remains of the cumulative 128 MiB budget. Compatibility: target agent only; limits, deadlines and results are unchanged. Takes effect when the agent is next updated. P3 slice of #190, which stays open.
+2. [PR #2010](https://github.com/StealthCat/MrPatchy/pull/2010): Controller APT refreshes now retry `apt-get update` up to twice, after 5 and 15 seconds, when every failure is a network-level fetch error. That covers package refresh, trusted repository verification and release upgrade simulation. Network-level errors are connection refused, failed, timed out or reset, DNS failures, an unreachable host, and HTTP 502, 503 or 504. Signature, integrity, expiry, 404, Release-identity and configuration failures still fail immediately, and every attempt is fully verified. A persistent outage still fails closed. Compatibility: no schema, API, UI or settings change. A refresh that hits a transient network failure can take up to about 20 seconds longer. Refs #1899, which stays open for the CI runner setup timeouts.
+
+Integrated together through batch [PR #2013](https://github.com/StealthCat/MrPatchy/pull/2013). This source update does not publish a Docker image.
+
 ## 1.168.7 — 2026-12-01
 
 1. [PR #2006](https://github.com/StealthCat/MrPatchy/pull/2006): The incident record and related-evidence dialogs now use the shared guarded pager. A superseded request can no longer overwrite the newer page or re-enable Refresh early. The "Records N–M" label always matches the page that was requested. Compatibility: UI only. P3 slice of #192, which stays open.
