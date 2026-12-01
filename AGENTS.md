@@ -10,6 +10,7 @@
 - **Every bug must have exactly one GitHub priority label: `P1`, `P2`, or `P3`.** This applies to all bug reports and defect issues, including existing bugs, newly discovered bugs, regressions, security bugs and bugs tracked from code-scanning findings. A `[P1]`, `[P2]` or `[P3]` title/body prefix is not a substitute for the actual GitHub label.
 - Apply the priority label when creating a bug issue. During triage, inspect all open bug issues and correct missing or conflicting priority labels before deciding there are no P1 bugs to fix or selecting feature work. Do not treat an unlabeled bug as low priority or as evidence that no P1 work exists.
 - Choose the priority from the evidence and user impact: `P1` for urgent/high-impact defects, `P2` for normal-priority defects, and `P3` for lower-impact defects. Record the reason for the classification and reassess it when new evidence changes the impact; replace the old priority label rather than retaining multiple priorities. Do not downgrade a bug merely to make feature work eligible.
+- **Labelled bugs, including `P3`, outrank new roadmap increments** (user instruction, 2026-12-01). Select work in this order: `P1` bugs, `P2` bugs, `P3` bugs, stalled-issue slices (see Issue selection and closure), then new increments of an already-active roadmap series. A `P3` bug without a failing reproduction, such as duplicated logic, a refactor or hardening, is still actionable. Take a concrete, testable slice of it, link it with `Refs #N`, and keep the bug open until its own stated scope is complete. Reclassifying a bug as roadmap work or lowering its priority needs evidence recorded on the issue.
 - Preserve unrelated labels and issue ownership. If permissions or unavailable labels prevent applying the required label, report the exact issue, intended priority and access/configuration blocker; do not claim labeling is complete or that the issue has no priority.
 
 ## Parallel implementation workers
@@ -29,6 +30,24 @@ User instruction (2026-10-31): independent development may run concurrently; one
 - Post concise checkpoints when scope changes, a run ends, work blocks or a handoff is needed: exact commit/PR, completed work, validation, remaining work and ownership. Retain an unfinished claim across runs; release it explicitly when stopping work permanently.
 - When complete, mark the PR ready for review and record **Ready for coordinator: <exact head SHA>**, acceptance criteria, checks, dependencies and integration permission. This grants the designated coordinator permission to append integration/version/conflict-resolution commits to that branch without discarding implementation. Stop worker edits after handoff; withdraw readiness and notify the coordinator before making further changes.
 - Workers may review each other's PRs. Identify the reviewing session and exact reviewed commit; never present self-review through a shared account as independent approval. If all actionable work is owned or capacity is full, report that state; do not invent changes or declare the roadmap complete.
+
+## Issue selection and closure
+
+User instruction (2026-12-01): delivered issues must close when their work merges, and stalled issues must not sit idle behind new roadmap increments.
+
+- **Workers: state completion in the PR body.**
+  - Write `Fixes #N` when the PR delivers every acceptance criterion in issue #N's own scope.
+  - Write `Refs #N` only when some of #N's own acceptance remains, and list it under "Remaining for #N".
+  - Remaining work in a broader roadmap umbrella does not make a narrowly scoped issue partial. Do not write "partial implementation of #N" unless #N's own acceptance remains.
+- **Coordinator: close what merges.**
+  - GitHub closes issues only from the merged PR's own body, so copy every member's `Fixes #N` into the integration PR body.
+  - After merging, verify each fully delivered issue closed. If one did not, close it with a comment citing the PR and version.
+  - At each checkpoint, and at least daily, audit open issues referenced by merged PRs. Close those whose own acceptance is fully delivered, or that are documented duplicates or superseded, with evidence. Never close partial, blocked or unverified work.
+- **Stalled issues.** An issue is stalled when it has had no activity for 14 days; coordination issues are excluded.
+  - Before starting a new increment of an already-active roadmap series, a worker with a free stream checks for stalled issues. Whenever an actionable stalled issue exists, at least one of the two streams takes the oldest one.
+  - Deliver its next slice. If it is too large for one PR, create scoped child issues, each with testable acceptance criteria and a "Part of #N" link, list them on the parent, and implement the first.
+  - If the remaining scope needs a product or business decision only the user can make, record that specific decision on the issue and skip it until it is answered. Add the `needs-owner-decision` label where available.
+  - Keep a roadmap umbrella open while it has open child issues. Close it once its own stated scope is delivered.
 
 ## Single integration coordinator
 
