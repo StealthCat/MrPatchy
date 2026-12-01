@@ -158,9 +158,14 @@ def test_worker_orders_repository_cache_then_provider(client,monkeypatch,cached,
     monkeypatch.setattr(known_good,'lookup',cache)
     monkeypatch.setattr(ai,'investigate',provider)
     worker.investigate_one()
-    assert events[:2]==['repository','cache']
-    assert ('ai' in events) is (not cached or mismatch)
+    # File provenance, then deterministic trusted verification, then the cache.
+    # A fully verified subject with no unexplained behavior never reaches the cache or AI.
+    if mismatch:
+        assert events[:3]==['repository','repository','cache'] and 'ai' in events
+    else:
+        assert events==['repository','repository']
     with Session() as s:
         b=s.get(Behavior,'current')
         assert b.verdict=='low' and not b.approved
         assert b.evidence['file_assessment']['status']==('changed' if mismatch else 'verified')
+        assert b.evidence['trusted_verification']['status']==('mismatch' if mismatch else 'verified')

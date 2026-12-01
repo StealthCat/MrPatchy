@@ -121,9 +121,9 @@ def private_file(path, text):
     with os.fdopen(descriptor,'w') as stream:
         os.fchmod(stream.fileno(),0o600);stream.write(text)
 
-def prepare(host_id, inv, access=None):
+def prepare(host_id, inv, access=None, base='apt'):
     access=validate_access(access or {})
-    root=DATA/'apt'/host_id; root.mkdir(parents=True,exist_ok=True)
+    root=DATA/base/host_id; root.mkdir(parents=True,exist_ok=True)
     for d in ['etc/apt/sources.list.d','etc/apt/trusted.gpg.d','etc/apt/preferences.d','etc/apt/empty','var/lib/apt/lists/partial','var/cache/apt/archives/partial','var/lib/dpkg','var/log/apt']:
         (root/d).mkdir(parents=True,exist_ok=True)
     # Remove stale configuration, never stale lists silently after a failed refresh.
@@ -230,3 +230,19 @@ def refresh(host_id,inv,access=None):
         p['candidate']=candidate if newer else ''
         p['priority']=auto_priority(p['origin'],newer and candidate)
     return pkgs,log
+
+
+def download(cfg, spec, directory):
+    """Fetch one exact package through the host's authenticated APT configuration.
+
+    ``spec`` is ``name:arch=version``. APT refuses unauthenticated repositories
+    (see ``prepare``) and checks the archive's SHA-256 against the signed index
+    before keeping it, so the returned bytes are repository-authenticated."""
+    if not re.fullmatch(r'[a-z0-9][a-z0-9+.-]{0,199}:[a-z0-9][a-z0-9-]{0,63}=[A-Za-z0-9.+:~-]{1,200}',spec):
+        raise ValueError('Invalid package download specification')
+    from .process import bounded
+    bounded(['apt-get','-q','download','--',spec],timeout=300,cwd=str(directory),
+            env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C','APT_CONFIG':str(cfg)})
+    files=[path for path in Path(directory).iterdir() if path.name.endswith('.deb')]
+    if len(files)!=1:raise ValueError('APT did not return exactly one package archive')
+    return files[0]

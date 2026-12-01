@@ -1933,6 +1933,13 @@ def investigation_status_servers(user=Depends(admin_user)):
     with Session() as s:
         return triage_queue_servers.status(s)
 
+@app.get('/api/investigation-status/trusted-verification')
+def investigation_status_trusted_verification(user=Depends(admin_user)):
+    """How many pending process behaviors were verified without AI, and why the rest were not. Read-only."""
+    from . import repository_verification
+    with Session() as s:
+        return repository_verification.status(s)
+
 @app.get('/api/hosts/{host_id}/history/{record_id}')
 def history_detail(host_id:str,record_id:str,kind:str='inventory',user=Depends(admin_user)):
     if kind not in ('inventory','observations'): raise HTTPException(400,'Invalid history kind')

@@ -305,6 +305,52 @@ def discover(inv, root, access):
     return packages
 
 
+RPM_SHA256_DIGEST=8
+
+
+def artifact_files(inv, root, access, name, version, architecture):
+    """Download one exact package through the host's repositories and return its signed file digests.
+
+    The package signature is checked against the repository's configured
+    signing keys (as DNF does before installation). File digests come from the
+    signed RPM header, so no payload extraction is needed."""
+    import os
+    import rpm
+    if not re.fullmatch(NAME,name) or not re.fullmatch(ARCH,architecture) or not re.fullmatch(EVR,version):
+        raise ValueError('Invalid RPM package identity')
+    epoch,_,rest=version.rpartition(':') if ':' in version else ('0','',version)
+    ver,_,release=rest.rpartition('-')
+    with central_base(inv,root,access) as base:
+        found=base.sack.query().available().filter(name=name,arch=architecture,epoch=int(epoch or 0),version=ver,release=release).run()
+        if not found:return {'state':'unavailable','reason':'Exact version is not served by the configured repositories'}
+        package=found[0]
+        base.download_packages([package])
+        location=package.localPkg()
+        try:
+            code,message=base.package_signature_check(package)
+            if code==1:
+                # Import only the keys this repository is configured to trust.
+                base._get_key_for_package(package,askcb=lambda *args:True)
+                code,message=base.package_signature_check(package)
+            if code!=0:return {'state':'unavailable','reason':'Package signature not verified: '+str(message)[:200]}
+            transaction=rpm.TransactionSet(str(root))
+            transaction.setVSFlags(rpm._RPMVSF_NOSIGNATURES)  # verified above with the repository keys
+            with open(location,'rb') as stream:
+                header=transaction.hdrFromFdno(stream.fileno())
+                stream.seek(0);artifact=hashlib.sha256(stream.read()).hexdigest()
+            if header[rpm.RPMTAG_FILEDIGESTALGO]!=RPM_SHA256_DIGEST:
+                return {'state':'unavailable','reason':'Package file digests are not SHA-256'}
+            files={}
+            for path,digest,mode in zip(header[rpm.RPMTAG_FILENAMES],header[rpm.RPMTAG_FILEDIGESTS],header[rpm.RPMTAG_FILEMODES]):
+                path=path.decode() if isinstance(path,bytes) else path
+                digest=digest.decode() if isinstance(digest,bytes) else digest
+                if (mode & 0o170000)==0o100000 and re.fullmatch('[a-f0-9]{64}',digest or ''):files[path]=digest
+            return {'state':'complete','files':files,'artifact_sha256':artifact}
+        finally:
+            try:os.unlink(location)
+            except OSError:pass
+
+
 def validated_boot_id(boot=Path('/proc/sys/kernel/random/boot_id')):
     value=boot.read_text()[:100].strip()
     if not re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',value):raise ValueError('Boot identity unavailable')
@@ -374,6 +420,7 @@ def main():
     if action=='installed':result=installed(request['inventory'])
     elif action=='compare':result=[compare(a,b)>0 for a,b in request['pairs']]
     elif action=='discover':result=discover(request['inventory'],request['root'],request.get('access',{}))
+    elif action=='artifact-files':result=artifact_files(request['inventory'],request['root'],request.get('access',{}),request['package'],request['version'],request['architecture'])
     else:raise ValueError('Unknown native RPM operation')
     print(json.dumps(result))
 

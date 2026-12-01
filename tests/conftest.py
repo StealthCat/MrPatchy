@@ -33,6 +33,15 @@ def fresh_pricing_catalog(request):
     with pytest.MonkeyPatch.context() as patch:
         pin_fresh_pricing_catalog(patch)
         yield
+@pytest.fixture(autouse=True)
+def no_package_owner_transport():
+    """AI pipeline tests count every SSH request; ownership hints are off unless a test injects a transport."""
+    from app import repository_verification
+    def disabled(*args,**kwargs):raise RuntimeError('package-owners transport disabled in tests')
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(repository_verification,'target_call',lambda:disabled)
+        repository_verification._owner_cache.clear();repository_verification._owner_failures.clear()
+        yield
 def pytest_configure(config):
     config.addinivalue_line('markers','bundled_pricing_catalog: use the unmodified bundled AI price-catalog validity window')
 @pytest.fixture

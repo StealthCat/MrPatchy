@@ -2491,6 +2491,32 @@ cover exact score identities, multi-version and multi-architecture RPM payloads,
 and superseding a result after a committed inventory change. Compact per-host
 state still scales with the eligible fleet. Production throughput remains open.
 
+### Deterministic trusted verification before AI triage (#1980)
+
+User requirement (2026-12-01): AI investigates a process behavior only when its
+files or behavior cannot be verified by a trusted method. Before any provider
+call, and in a leader background sweep that ignores AI admission, pause and
+hourly limits, each pending behavior is checked by `app/repository_verification.py`:
+
+- Trusted sources, in order: controller-authenticated vendor inspections; this
+  controller's own Mr Patchy helper files; and the server's own signed
+  repositories. For the last, the target's `package-owners` answer (dpkg/rpm,
+  merged-/usr aware) only names the package. The controller downloads that exact
+  version through the server's APT configuration (signed index, archive SHA-256)
+  or DNF/YUM configuration (package signature checked with the repository's
+  configured keys, signed header SHA-256 file digests). A lying target can only
+  cause a miss. Digests are cached fleet-wide per package identity and signing-key set.
+- A behavior resolves to `low` only when the executable, every mapped library and
+  any script are verified, and it shows no remote network activity
+  (interpreters and dual-use tools: no network activity at all). It is never an
+  administrator approval, clean-host claim or response authorization.
+- Unowned, modified (`mismatch`), unserved-version or unverifiable files and
+  unexplained network activity stay for AI with a compact verification report in
+  the evidence. Administrator Re-triage requests, approved items and items under
+  an active AI claim are skipped.
+- `GET /api/investigation-status/trusted-verification` (admin, read-only) reports
+  resolved counts and why the rest still need AI.
+
 ### Fleet-wide exact-match known-good cache
 
 The administrator-only `GET /api/ai/known-good/summary` endpoint counts active and
