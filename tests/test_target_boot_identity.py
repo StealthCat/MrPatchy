@@ -87,3 +87,25 @@ def test_boot_identity_format_and_marker_reads_live_only_in_the_bridge():
         text = (TARGET / name).read_text()
         assert "'rpm-reboot-required').read_text" not in text and 'marker.read_text' not in text, name
     assert "rpm_backend() and rpm_reboot_marker_current()" in (TARGET / 'bridge.py').read_text()
+
+
+def test_isolated_collector_finds_the_deployed_bridge(tmp_path):
+    # The agent service runs `python3 -I agent.py`, so the script directory is not on sys.path
+    # and there is no `target` package. ssh-enrollment and rpm CI caught this on the first head.
+    import shutil
+    import subprocess
+    import sys
+    lib = tmp_path / 'lib'
+    lib.mkdir()
+    for name in ('agent.py', 'bridge.py'):
+        shutil.copy(TARGET / name, lib / name)
+    (tmp_path / 'boot_id').write_text(BOOT + '\n')
+    (tmp_path / 'marker').write_text(BOOT)
+    script = ("import sys,json;g={'__name__':'collector','__file__':sys.argv[1]};"
+              "exec(compile(open(sys.argv[1]).read(),sys.argv[1],'exec'),g);g['AGENT_LIB']=sys.argv[2];"
+              "from pathlib import Path as P;t=P(sys.argv[3]);"
+              "print(json.dumps(g['reboot_state'](flag=t/'none',packages=t/'none.pkgs',marker=t/'marker',boot=t/'boot_id')))")
+    result = subprocess.run([sys.executable, '-I', '-c', script, str(lib / 'agent.py'), str(lib), str(tmp_path)],
+                            cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert '"required": true' in result.stdout
