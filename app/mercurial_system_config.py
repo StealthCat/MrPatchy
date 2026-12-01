@@ -15,10 +15,15 @@ Semantics follow Mercurial 6.7.4, reimplemented independently:
 
 - **Files** (``scmposix.systemrcpath``/``_rcfiles``, ``rcutil.rccomponents``):
   ``<prefix>/etc/mercurial`` first, where ``<prefix>`` is the parent of the
-  directory holding the ``hg`` executable, unless that is ``/``; then
-  ``/etc/mercurial``. Each contributes ``hgrc`` and then every ``hgrc.d``
-  entry ending in ``.rc`` in sorted byte order (dot files included). Paths are
-  normalized. A file that cannot be opened is skipped (``ui.readconfig``).
+  directory in ``sys.argv[0]`` *as invoked* (the PATH-found path, with no
+  symlink resolution), unless that is ``/``; then ``/etc/mercurial``. A
+  symlinked ``hg`` (``/usr/local/bin/hg`` -> a venv) therefore reads the
+  symlink's prefix, and the prefix can differ per account ``PATH``. Each
+  contributes ``hgrc`` and then every ``hgrc.d`` entry ending in ``.rc`` in
+  sorted byte order (dot files included). An ``hgrc.d`` that cannot be listed
+  (absent, or a regular file) contributes no entries (``_rcfiles`` catches
+  ``OSError``). Paths are normalized. A file that cannot be opened is skipped
+  (``ui.readconfig``).
   ``HGRCPATH`` replaces all of this and is outside this contract.
 - **Parsing** (``config.parse``/``read``): a UTF-8 BOM on line 1 is dropped;
   ``[section]`` starts a section (text after ``]`` is ignored); ``name = value``
@@ -162,10 +167,16 @@ class _FS:
         raise _Unresolved('file_not_observed', path)
 
     def listdir(self, directory: str) -> list[str] | None:
-        """Sorted entry names, or ``None`` when the directory is absent."""
+        """Sorted entry names, or ``None`` when the directory is absent.
+
+        A path captured as a regular file also gives ``None``: listing it
+        raises ``OSError`` (ENOTDIR), which ``scmposix._rcfiles`` swallows.
+        """
         key = self._key(directory)
         if key not in self.dirs:
-            if key not in self.files and key not in self.bad and self._observed_absent(key):
+            if key in self.files or self.bad.get(key) in ('file_nul', 'file_invalid_utf8'):
+                return None
+            if key not in self.bad and self._observed_absent(key):
                 return None
             raise _Unresolved('file_not_observed', directory + '/')
         names = {posixpath.basename(p) for p in list(self.files) + list(self.bad)
@@ -360,7 +371,10 @@ def assess(files: Mapping[str, Any] | None, listed_dirs: Iterable[str] | None,
     ``files`` maps absolute paths to captured text (``str`` or ``bytes``).
     ``listed_dirs`` names every directory whose full listing was observed; a
     file in a listed directory that is not in ``files`` is observed absent.
-    ``hg_executable`` is the resolved path of the ``hg`` binary.
+    ``hg_executable`` is the absolute path hg is invoked by (its
+    ``sys.argv[0]``, normally the PATH-found path), *not* the
+    symlink-resolved binary: Mercurial derives ``<prefix>`` from the path as
+    invoked. A relative path depends on the working directory and is a gap.
     """
     result: dict[str, Any] = {
         'contract_version': CONTRACT_VERSION, 'source_versions': list(SOURCE_VERSIONS),

@@ -160,3 +160,29 @@ def test_unicode_line_separators_do_not_split_lines():
     # bytes.splitlines() splits only on \n, \r and \r\n.
     r = run({E + '/hgrc': '[hooks]\nx.a = echo a b\r\nx.b = echo c\r'})
     assert [h['command'] for h in r['hooks']] == ['echo a b', 'echo c']
+
+
+def test_hgrc_d_captured_as_regular_file_contributes_no_entries():
+    # scmposix._rcfiles catches the OSError from listing a non-directory.
+    files = {E + '/hgrc': '[hooks]\npre-root.e = echo E\n', E + '/hgrc.d': 'not a directory\n'}
+    r = run(files, ['/etc', E, '/usr/etc'])
+    assert r['complete'] and r['gaps'] == []
+    assert r['rc_files'] == ['/usr/etc/mercurial/hgrc', E + '/hgrc']
+    assert hook_names(r) == ['pre-root.e']
+    # Undecodable bytes still show a regular file was observed there.
+    r = run({E + '/hgrc.d': b'\0'}, ['/etc', E, '/usr/etc'])
+    assert r['complete'] and r['rc_files'] == ['/usr/etc/mercurial/hgrc', E + '/hgrc']
+
+
+def test_prefix_follows_invocation_path_not_symlink_target():
+    # /opt/link/bin/hg may be a symlink to /opt/venv/bin/hg; hg reads the
+    # prefix of the path it was invoked by (sys.argv[0]).
+    link, venv = '/opt/link/etc/mercurial', '/opt/venv/etc/mercurial'
+    files = {link + '/hgrc': '[hooks]\ncommit.link = echo L\n',
+             venv + '/hgrc': '[hooks]\ncommit.real = echo R\n'}
+    dirs = DIRS + ['/opt', '/opt/link', '/opt/link/etc', link, '/opt/venv', '/opt/venv/etc', venv]
+    assert hook_names(run(files, dirs, hg='/opt/link/bin/hg')) == ['commit.link']
+    assert hook_names(run(files, dirs, hg='/opt/venv/bin/hg')) == ['commit.real']
+    # A relative invocation reads relative to the working directory: a gap.
+    r = run(files, dirs, hg='bin/hg')
+    assert not r['complete'] and gap_codes(r) == ['file_not_observed']
