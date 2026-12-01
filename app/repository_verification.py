@@ -502,10 +502,14 @@ def sweep(now=None, budget=SWEEP_SECONDS, call=None, fetch=None):
                 if row is None or not eligible(s, row) or not needs_check(s, row, now):
                     continue
                 report = verify(s, host, row.evidence or {}, call=call, fetch=fetch, proofs=proofs)
-                # Re-read under the write: a concurrent approval, AI result or claim wins.
-                s.refresh(row)
+                # End the transaction verify() ran in (keeping its artifact cache): on MySQL
+                # REPEATABLE READ its snapshot predates any approval, AI result, re-triage
+                # request or claim committed during the minutes-long verification. Then lock
+                # the row and re-check against current state: a concurrent change wins.
+                s.commit()
+                row = s.get(Behavior, row.id, with_for_update=True, populate_existing=True)
                 from . import ai_claims
-                active = s.get(ai_claims.Claim, row.id)
+                active = s.get(ai_claims.Claim, row.id, populate_existing=True) if row is not None else None
                 if not eligible(s, row) or (active is not None and active.expires > time.time()):
                     s.rollback(); continue
                 totals['checked'] += 1

@@ -171,6 +171,43 @@ def test_evidence_change_during_verification_is_not_resolved_by_old_report(clien
         assert s.get(rv.Check, 'one').revision == rv.revision(changed)
 
 
+@pytest.mark.parametrize('change', ['ai_verdict', 'approval', 'retriage', 'claim'])
+def test_change_committed_during_verification_wins_over_the_sweep(client, monkeypatch, change):
+    # 03:37Z review: on MySQL REPEATABLE READ the sweep's re-check after verify() read
+    # the pre-verification snapshot, so an AI verdict, approval, re-triage request or
+    # claim committed meanwhile by another connection was overwritten or ignored. The
+    # change is committed from a separate session, as another worker would.
+    from app.ai_claims import Claim
+    seed(('one', evidence()))
+    stubs = Stubs()
+    real_verify = rv.verify
+
+    def concurrent_verify(s, host, ev, **kw):
+        with Session() as other:
+            row = other.get(Behavior, 'one')
+            if change == 'ai_verdict':
+                row.verdict = 'high'
+            elif change == 'approval':
+                row.approved = True
+            elif change == 'retriage':
+                other.add(ai_assessments.Refresh(subject='one', id='r', actor='admin', reason='check', previous=''))
+            else:
+                now = time.time()
+                other.add(Claim(subject='one', host_id='host-one', token='t', worker_id='w', boot_id='b',
+                                run_id='r', revision='', configuration='', created=now, renewed=now,
+                                expires=now + 60))
+            other.commit()
+        return real_verify(s, host, ev, **kw)
+
+    monkeypatch.setattr(rv, 'verify', concurrent_verify)
+    assert rv.sweep(call=stubs.call, fetch=stubs.fetch) == {'checked': 0, 'verified': 0}
+    with Session() as s:
+        row = s.get(Behavior, 'one')
+        assert row.verdict == ('high' if change == 'ai_verdict' else 'pending')
+        assert 'trusted_verification' not in row.evidence
+        assert s.get(rv.Check, 'one') is None
+
+
 def test_apply_refuses_a_report_for_other_evidence(client):
     seed(('one', evidence()))
     stubs = Stubs()
