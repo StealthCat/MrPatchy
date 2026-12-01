@@ -14,6 +14,18 @@ import time
 import tempfile
 
 ROOT = Path('/opt/drpatch')
+LIB='/usr/local/lib/mrpatchy'
+
+
+def managed(name):
+    """Import a deployed helper module (agent, release or rpm_support). The bridge runs
+    as python3 -I, which leaves the managed library directory off sys.path; add it once."""
+    import importlib
+    if LIB not in sys.path:sys.path.insert(0,LIB)
+    try:return importlib.import_module(name)
+    except ImportError:return importlib.import_module('target.'+name)
+
+
 UNIT = '''[Unit]
 Description=Mr Patchy telemetry collector
 After=network.target
@@ -103,10 +115,7 @@ def rpm_backend():
     return not Path('/var/lib/dpkg/status').exists()
 
 def rpm_module():
-    sys.path.insert(0,'/usr/local/lib/mrpatchy')
-    try:import rpm_support
-    except ImportError:from target import rpm_support
-    return rpm_support
+    return managed('rpm_support')
 
 def repo_path(name):
     if rpm_backend():
@@ -126,9 +135,7 @@ def process_evidence(req):
     if not isinstance(checks,list) or not set(checks)<={'package','service','executable'}: raise ValueError('Invalid evidence checks')
     if expected_uid is not None and (not isinstance(expected_uid,str) or not re.fullmatch('[0-9]{1,20}',expected_uid)):
         raise ValueError('Invalid observed account identity')
-    sys.path.insert(0,'/usr/local/lib/mrpatchy')
-    try:import agent
-    except ImportError:from target import agent
+    agent=managed('agent')
     if observed is not None:observed=agent.triage_observation_identity(observed)
     result={'version':2,'identity_verified':False,'checks':checks,
         'coverage':{'cache_eligible':False,'scope':'recorded_process_identity' if observed is not None else 'one_current_matching_executable',
@@ -331,20 +338,14 @@ PATCH_CONFIG_ROOT=Path('/etc')
 
 def patch_evidence():
     """Content/metadata only: no configuration plaintext crosses the SSH boundary."""
-    sys.path.insert(0,'/usr/local/lib/mrpatchy')
-    try:
-        from agent import hash_artifact,MANAGED
-        from release import fingerprint,conffiles,service_inventory
-    except ImportError:
-        from target.agent import hash_artifact,MANAGED
-        from target.release import fingerprint,conffiles,service_inventory
+    agent=managed('agent');release=managed('release')
     inv=handle({'action':'inventory'})
     if rpm_backend():run(['rpm','--verifydb'],timeout=60)
     elif run(['dpkg','--audit'],timeout=60).strip():raise ValueError('Package state must be clean before recovery verification')
-    services=service_inventory(run(['systemctl','list-units','--type=service','--state=running','--no-legend','--plain'],timeout=30))
+    services=release.service_inventory(run(['systemctl','list-units','--type=service','--state=running','--no-legend','--plain'],timeout=30))
     health=handle({'action':'health'})
     if health.get('failed_units') or not health.get('collector_active'):raise ValueError('Service health must be clean before recovery verification')
-    names=(set() if rpm_backend() else set(conffiles(inv['status']))) | set(MANAGED)
+    names=(set() if rpm_backend() else set(release.conffiles(inv['status']))) | set(agent.MANAGED)
     deadline=time.monotonic()+30
     def walk_error(error):raise error
     for directory,dirs,files in os.walk(PATCH_CONFIG_ROOT,followlinks=False,onerror=walk_error):
@@ -359,10 +360,10 @@ def patch_evidence():
             configs[name]={'missing':True};continue
         entry={'mode':info.st_mode,'uid':info.st_uid,'gid':info.st_gid}
         if stat.S_ISLNK(info.st_mode):entry['link']=os.readlink(path)
-        elif stat.S_ISREG(info.st_mode):entry['sha256']=hash_artifact(path,cache,expected=(info.st_dev,info.st_ino),deadline=deadline)
+        elif stat.S_ISREG(info.st_mode):entry['sha256']=agent.hash_artifact(path,cache,expected=(info.st_dev,info.st_ino),deadline=deadline)
         elif not stat.S_ISDIR(info.st_mode):raise ValueError('Unsupported configuration file type: '+name)
         configs[name]=entry
-    result={'version':1,'inventory_hash':fingerprint(inv),'configs':configs,'services':services}
+    result={'version':1,'inventory_hash':release.fingerprint(inv),'configs':configs,'services':services}
     if len(json.dumps(result).encode())>3_000_000:raise ValueError('Configuration recovery manifest is too large')
     return result
 
@@ -540,16 +541,12 @@ def agent_status():
             'unit_path':values.get('FragmentPath'),'dropins':values.get('DropInPaths','').split()}
 
 def spool_configuration(path):
-    sys.path.insert(0, '/usr/local/lib/mrpatchy')
-    try:
-        from agent import DEFAULT_SPOOL_BATCH_BYTES, read_spool_config
-    except ImportError:
-        from target.agent import DEFAULT_SPOOL_BATCH_BYTES, read_spool_config
+    agent=managed('agent')
     try:
         info = path.lstat()
     except FileNotFoundError:
-        return None, DEFAULT_SPOOL_BATCH_BYTES
-    return read_spool_config(path, info)
+        return None, agent.DEFAULT_SPOOL_BATCH_BYTES
+    return agent.read_spool_config(path, info)
 
 def spool_service_active():
     state, diagnostics = bounded(
@@ -602,8 +599,7 @@ def configure_spool(batch_limit_bytes):
 def handle(req):
     action = req.get('action')
     if isinstance(action,str) and action.startswith('release-'):
-        sys.path.insert(0,'/usr/local/lib/mrpatchy')
-        import release
+        release=managed('release')
         if action=='release-inspect':return release.inspection()
         if action=='release-configs':return release.configurations(req.get('paths'))
         if action=='release-status':return release.read_state(req.get('job_id'))
@@ -613,67 +609,47 @@ def handle(req):
         if action=='release-rollback':return release.rollback(req.get('job_id'))
         raise ValueError('Unsupported release action')
     if action=='repair-readiness':
-        sys.path.insert(0,'/usr/local/lib/mrpatchy')
-        from agent import repair_readiness
-        return repair_readiness(req.get('id'),req.get('plan'),req.get('manifest'))
+        return managed('agent').repair_readiness(req.get('id'),req.get('plan'),req.get('manifest'))
     if action in ('repair-publish','repair-publish-status'):
-        sys.path.insert(0,'/usr/local/lib/mrpatchy')
-        from agent import repair_publication
-        return repair_publication(req.get('id'),req.get('plan'),req.get('approval'),status_only=action=='repair-publish-status')
+        return managed('agent').repair_publication(req.get('id'),req.get('plan'),req.get('approval'),status_only=action=='repair-publish-status')
     if action in ('repair-stage-begin','repair-stage-chunk','repair-stage-finish','repair-stage-status'):
-        sys.path.insert(0,'/usr/local/lib/mrpatchy')
-        from agent import repair_stage_begin,repair_stage_chunk,repair_stage_finish,repair_stage_status
-        if action=='repair-stage-begin':return repair_stage_begin(req.get('id'),req.get('plan'),req.get('approval'))
-        if action=='repair-stage-chunk':return repair_stage_chunk(req.get('id'),req.get('plan'),req.get('offset'),req.get('data'))
-        if action=='repair-stage-finish':return repair_stage_finish(req.get('id'),req.get('plan'))
-        return repair_stage_status(req.get('id'),req.get('plan'))
+        agent=managed('agent')
+        if action=='repair-stage-begin':return agent.repair_stage_begin(req.get('id'),req.get('plan'),req.get('approval'))
+        if action=='repair-stage-chunk':return agent.repair_stage_chunk(req.get('id'),req.get('plan'),req.get('offset'),req.get('data'))
+        if action=='repair-stage-finish':return agent.repair_stage_finish(req.get('id'),req.get('plan'))
+        return agent.repair_stage_status(req.get('id'),req.get('plan'))
     if action in ('process-prepare','process-suspend','process-status','process-resume'):
-        sys.path.insert(0,'/usr/local/lib/mrpatchy')
-        from agent import process_prepare,process_response
-        if action=='process-prepare':return process_prepare(req.get('quarantine_id'),req.get('quarantine_plan'),req.get('expected'),req.get('boot_id'),req.get('pid_namespace'))
-        return process_response(req.get('id'),req.get('plan'),req.get('approval'),status_only=action=='process-status',resume=action=='process-resume')
+        agent=managed('agent')
+        if action=='process-prepare':return agent.process_prepare(req.get('quarantine_id'),req.get('quarantine_plan'),req.get('expected'),req.get('boot_id'),req.get('pid_namespace'))
+        return agent.process_response(req.get('id'),req.get('plan'),req.get('approval'),status_only=action=='process-status',resume=action=='process-resume')
     if action=='app-probe':return app_probe(req.get('probes'))
     if action=='response-service-health':
-        sys.path.insert(0,'/usr/local/lib/mrpatchy')
-        from agent import response_service_health
-        return response_service_health(req.get('id'),req.get('plan_digest'),req.get('units'))
+        return managed('agent').response_service_health(req.get('id'),req.get('plan_digest'),req.get('units'))
     if action in ('quarantine-prepare','quarantine-apply','quarantine-status','quarantine-restore','quarantine-audit','quarantine-processes'):
-        sys.path.insert(0,'/usr/local/lib/mrpatchy')
-        from agent import response_prepare,response_status,response_action,response_audit,response_processes
-        if action=='quarantine-prepare':return response_prepare(req.get('snapshot'))
-        if action=='quarantine-status':return response_status(req.get('id'),req.get('plan'))
-        if action=='quarantine-audit':return response_audit(req.get('id'),req.get('plan'))
-        if action=='quarantine-processes':return response_processes(req.get('id'),req.get('plan'))
-        return response_action(req.get('id'),req.get('plan'),req.get('approval'),restore=action=='quarantine-restore')
+        agent=managed('agent')
+        if action=='quarantine-prepare':return agent.response_prepare(req.get('snapshot'))
+        if action=='quarantine-status':return agent.response_status(req.get('id'),req.get('plan'))
+        if action=='quarantine-audit':return agent.response_audit(req.get('id'),req.get('plan'))
+        if action=='quarantine-processes':return agent.response_processes(req.get('id'),req.get('plan'))
+        return agent.response_action(req.get('id'),req.get('plan'),req.get('approval'),restore=action=='quarantine-restore')
     if action in ('evidence-prepare','evidence-preserve','evidence-status','evidence-export'):
-        sys.path.insert(0,'/usr/local/lib/mrpatchy')
-        from agent import evidence_prepare,evidence_preserve,evidence_export
-        if action=='evidence-prepare':return evidence_prepare(req.get('expected'))
+        agent=managed('agent')
+        if action=='evidence-prepare':return agent.evidence_prepare(req.get('expected'))
         if action in ('evidence-preserve','evidence-export'):
             expires=req.get('approved_until')
             if type(expires) not in (int,float) or not time.time()<expires<=time.time()+300:raise ValueError('Evidence execution approval expired or invalid')
-        if action=='evidence-export':return evidence_export(req.get('id'),req.get('snapshot'))
-        return evidence_preserve(req.get('id'),req.get('snapshot'),status_only=action=='evidence-status')
+        if action=='evidence-export':return agent.evidence_export(req.get('id'),req.get('snapshot'))
+        return agent.evidence_preserve(req.get('id'),req.get('snapshot'),status_only=action=='evidence-status')
     if action == 'vendor-inspect':
-        sys.path.insert(0,'/usr/local/lib/mrpatchy')
-        from agent import vendor_inspect
-        return vendor_inspect(req.get('manifest'))
+        return managed('agent').vendor_inspect(req.get('manifest'))
     if action == 'security-inspect-custom':
-        sys.path.insert(0,'/usr/local/lib/mrpatchy')
-        from agent import security_inspect
-        return security_inspect(req.get('packages'),req.get('persistence',True),req.get('custom_paths'),req.get('cron_jobs') is True)
+        return managed('agent').security_inspect(req.get('packages'),req.get('persistence',True),req.get('custom_paths'),req.get('cron_jobs') is True)
     if action == 'security-inspect':
-        sys.path.insert(0,'/usr/local/lib/mrpatchy')
-        from agent import security_inspect
-        return security_inspect(req.get('packages'),req.get('persistence',True),None,req.get('cron_jobs') is True)
+        return managed('agent').security_inspect(req.get('packages'),req.get('persistence',True),None,req.get('cron_jobs') is True)
     if action == 'yara-scan':
-        sys.path.insert(0,'/usr/local/lib/mrpatchy')
-        from agent import security_scan
-        return security_scan(req.get('paths'),req.get('rules'))
+        return managed('agent').security_scan(req.get('paths'),req.get('rules'))
     if action == 'security-scan':
-        sys.path.insert(0,'/usr/local/lib/mrpatchy')
-        from agent import security_scan
-        return security_scan(req.get('paths'))
+        return managed('agent').security_scan(req.get('paths'))
     if action == 'evidence': return process_evidence(req)
     if action == 'package-owners': return package_owners(req.get('paths'))
     if action == 'operation-status':
@@ -758,22 +734,14 @@ def handle(req):
             p = ROOT/(k+'.json')
             if p.exists(): result[k] = json.loads(p.read_text())
         if (ROOT/'events.db').exists():
-            sys.path.insert(0,'/usr/local/lib/mrpatchy')
-            from agent import pending_events
-            result.update(pending_events())
+            result.update(managed('agent').pending_events())
         return result
     if action == 'events':
-        sys.path.insert(0,'/usr/local/lib/mrpatchy')
-        from agent import pending_events
-        return pending_events()
+        return managed('agent').pending_events()
     if action == 'ack':
-        sys.path.insert(0,'/usr/local/lib/mrpatchy')
-        from agent import acknowledge
-        return acknowledge(req.get('ids'))
+        return managed('agent').acknowledge(req.get('ids'))
     if action == 'inventory':
-        sys.path.insert(0,'/usr/local/lib/mrpatchy')
-        from agent import inventory
-        return inventory()
+        return managed('agent').inventory()
     if action == 'repository':
         p = repo_path(req['path']); content = req['content'].encode()
         if p.is_symlink(): raise ValueError('Refusing symlink source file')
