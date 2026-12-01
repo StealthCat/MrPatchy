@@ -24,7 +24,7 @@ module.exports=async(page,capture)=>{
   try{
     await page.evaluate(()=>{window.notificationStreams=[];window.EventSource=class{constructor(){this.listeners={};window.notificationStreams.push(this);}addEventListener(name,listener){(this.listeners[name]??=[]).push(listener);}close(){}};window.NotificationShell.start();});
     await page.evaluate(()=>{location.hash='#notifications';});
-    await page.getByRole('heading',{name:'Your notification history.'}).waitFor();
+    await page.getByRole('heading',{name:'Notification history'}).waitFor();
     const listNode=page.locator('#notification-center-list');
     await listNode.locator('[data-event-id]').first().waitFor();
     assert.equal(await listNode.locator('[data-event-id]').count(),1,'dismissed items stay out of the default history');
@@ -58,7 +58,7 @@ module.exports=async(page,capture)=>{
     await page.setViewportSize({width:1440,height:1000});
     await page.evaluate(()=>window.NotificationShell.reset());
     await page.evaluate(()=>{location.hash='#overview';});
-    await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+    await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
   }finally{
     await page.unroute('**/api/notifications/unread-count',count);
     await page.unroute(/\/api\/notifications\?/,list);

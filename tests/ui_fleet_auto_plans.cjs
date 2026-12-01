@@ -28,7 +28,7 @@ module.exports=async(page,capture)=>{
  await page.route('**/api/security/auto-plan-status',handler);
  await page.route('**/api/settings/ai-control-status',gatesRoute);
  const card=page.locator('#fleet-auto-plans');
- const open=async()=>{await page.goto(new URL('/#overview',page.url()).href);await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();await page.goto(new URL('/#security',page.url()).href);await page.getByRole('heading',{name:'Automatic AI plans across the fleet'}).waitFor();};
+ const open=async()=>{await page.goto(new URL('/#overview',page.url()).href);await page.getByRole('heading',{name:'Fleet overview'}).waitFor();await page.goto(new URL('/#security',page.url()).href);await page.getByRole('heading',{name:'Automatic AI plans across the fleet'}).waitFor();};
  try{
   await open();
   await card.getByRole('alert').filter({hasText:'Automatic AI plan status is unavailable right now. This never means a plan will start'}).waitFor();
@@ -71,6 +71,6 @@ module.exports=async(page,capture)=>{
   await page.unroute('**/api/settings/ai-control-status',gatesRoute);
   await page.setViewportSize(originalViewport);
   await page.goto(new URL('/#overview',page.url()).href);
-  await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+  await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
  }
 };

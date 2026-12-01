@@ -20,7 +20,7 @@ module.exports=async(page,capture)=>{
   await page.route(/\/api\/notifications\?/,list);
   try{
     await page.evaluate(()=>{window.EventSource=class{constructor(){}addEventListener(){}close(){}};window.NotificationShell.start();location.hash='#notifications';});
-    await page.getByRole('heading',{name:'Your notification history.'}).waitFor();
+    await page.getByRole('heading',{name:'Notification history'}).waitFor();
     const status=page.getByRole('combobox',{name:'Status'});
     assert.equal(await status.inputValue(),'','the default shows all statuses');
     assert.deepEqual(await status.locator('option').allTextContents(),['All statuses','Active','Resolved']);
@@ -56,7 +56,7 @@ module.exports=async(page,capture)=>{
     assert.equal(await page.getByRole('combobox',{name:'Status'}).inputValue(),'');
     await page.evaluate(()=>window.NotificationShell.reset());
     await page.evaluate(()=>{location.hash='#overview';});
-    await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+    await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
   }finally{
     await page.unroute('**/api/notifications/unread-count',count);
     await page.unroute(/\/api\/notifications\?/,list);

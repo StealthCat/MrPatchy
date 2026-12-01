@@ -50,7 +50,7 @@ module.exports=async(page,capture)=>{
 
     // Notification center: page-scoped action preserves filters and focus context.
     await panel.getByRole('link',{name:'View notification center'}).click();
-    await page.getByRole('heading',{name:'Your notification history.'}).waitFor();
+    await page.getByRole('heading',{name:'Notification history'}).waitFor();
     const source=page.locator('#notification-filters [name=source]');
     await source.fill('draft filter text');
     const centerMark=page.locator('#notification-center-read-shown');
@@ -71,7 +71,7 @@ module.exports=async(page,capture)=>{
     await page.evaluate(()=>window.NotificationShell.reset());
     assert.equal(await page.locator('#notification-read-shown').isDisabled(),true,'reset clears the account-scoped action');
     await page.evaluate(()=>{location.hash='#overview';});
-    await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+    await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
   }finally{
     await page.unroute('**/api/notifications/unread-count',count);
     await page.unroute(/\/api\/notifications\?/,list);

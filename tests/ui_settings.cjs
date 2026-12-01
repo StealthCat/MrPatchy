@@ -177,7 +177,7 @@ module.exports=async(page,capture)=>{
   assert.equal(await split.count(),0);
  }finally{await page.unroute('**/api/settings',budgetFixture);}
  await page.locator('[data-nav=settings]').click();
- await page.getByRole('heading',{name:'Set your own rhythm.'}).waitFor();
+ await page.getByRole('heading',{name:'Workspace settings'}).waitFor();
  await page.unroute('**/api/settings',settingsHandler);
  await page.unroute('**/api/ai/provider-backoff/clear',clearHandler);
  await capture('settings-sections');

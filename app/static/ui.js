@@ -21,17 +21,32 @@ window.PatchyUI=(()=>{
   users:'<circle cx="9" cy="8" r="3.5"/><path d="M3 20a6 6 0 0 1 12 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3 6"/>',
   notifications:'<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Z"/><path d="M10 21h4"/>'
  };
- const pages={files:['File status','Follow the evidence for every recorded file.'],security:['Security coverage','A clearer view of every check.'],users:['Users','Good company. Clear permissions.'],history:['Package history','Every patch leaves a footprint.'],'ai-logs':['AI run logs','A closer look at the work.'],notifications:['Notifications','Mr Patchy kept a note.'],overview:['Overview','Your fleet, in good paws.'],servers:['Server fleet','A home for every machine.'],packages:['Package inventory','Every package. Every patch.'],updates:['Available patches','Every pending update, across every server.'],repositories:['Repository sources','Good updates start at the source.'],investigations:['AI investigations','A curious raccoon. A closer look.'],schedules:['Patch schedules','A little planning goes a long way.'],activity:['Activity & audit','Follow every footprint.'],settings:['Workspace settings','Make yourself at home.']};
+ const pages = {
+  overview: 'Overview', servers: 'Server fleet', updates: 'Available patches',
+  packages: 'Package inventory', history: 'Package history', repositories: 'Repository sources',
+  security: 'Security coverage', investigations: 'AI investigations', 'ai-logs': 'AI run logs',
+  schedules: 'Patch schedules', files: 'File status', activity: 'Activity & audit',
+  settings: 'Workspace settings', users: 'Users', notifications: 'Notifications'
+ };
  const icon=name=>`<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]||icons.shield}</svg>`;
- const mascot=(pose='welcome',className='',alt='')=>`<img class="mascot ${className}" src="/static/mascot/mr-patchy-${pose==='working'?'working':pose==='error'?'error':'welcome'}.${pose==='error'?'webp':'png'}" alt="${alt}" width="${pose==='working'?1536:1218}" height="${pose==='working'?1024:1292}" decoding="async">`;
+ const artwork = {
+  welcome: ['png', 1218, 1292], working: ['png', 1536, 1024],
+  inspect: ['webp', 384, 364], plan: ['webp', 384, 368], error: ['webp', 1218, 1292]
+ };
+ function mascot(pose='welcome', className='', alt='') {
+  const name = Object.hasOwn(artwork, pose) ? pose : 'welcome';
+  const [format, width, height] = artwork[name];
+  return `<img class="mascot ${esc(className)}" src="/static/mascot/mr-patchy-${name}.${format}" alt="${esc(alt)}" width="${width}" height="${height}" decoding="async">`;
+ }
  const portrait=()=>`<span class="mascot-portrait" aria-hidden="true">${mascot()}</span>`;
  function heading(page,title,sub,button=''){
-  const meta=pages[page]||pages.overview;
-  return `<section class="heading ${page==='overview'?'heading-overview':''}" aria-labelledby="page-title"><div class="heading-copy"><div class="eyebrow">${icon(page)} ${meta[0]}</div><h1 id="page-title" tabindex="-1">${title}</h1><p>${sub}</p>${button?`<div class="heading-actions">${button}</div>`:''}</div><div class="heading-mascot" aria-hidden="true">${mascot(page==='overview'?'working':'welcome')}<span class="mascot-caption">${meta[1]}</span></div></section>`;
+  const pose = {overview:'working', investigations:'inspect', schedules:'plan'}[page];
+  const illustration = pose ? `<div class="heading-mascot" aria-hidden="true">${mascot(pose)}</div>` : '';
+  return `<section class="heading${page==='overview'?' heading-overview':''}" aria-labelledby="page-title"><div class="heading-copy"><h1 id="page-title" tabindex="-1">${title}</h1><p>${sub}</p></div>${button?`<div class="heading-actions">${button}</div>`:''}${illustration}</section>`;
  }
- const empty=(title,text,action='')=>`<div class="empty">${mascot('welcome','empty-mascot')}<div><span class="eyebrow">MR PATCHY'S WORKBENCH</span><h3>${title}</h3><p>${text}</p>${action}</div></div>`;
+ const empty=(title,text,action='')=>`<div class="empty">${mascot('welcome','empty-mascot')}<div><h3>${title}</h3><p>${text}</p>${action}</div></div>`;
  const error=(title,text,action='')=>`<div class="empty error-state" role="alert">${mascot('error','empty-mascot')}<div><span class="eyebrow">MR PATCHY HIT A SNAG</span><h3>${title}</h3><p>${text}</p>${action}</div></div>`;
- const loading=()=>`<div class="loading-state" role="status">${portrait()}<div><strong>Mr Patchy is checking in…</strong><p>Gathering your workspace.</p></div><span class="loading-dots" aria-hidden="true">•••</span></div>`;
+ const loading=()=>`<div class="loading-state" role="status">${icon('refresh')}<strong>Loading workspace…</strong><span class="loading-dots" aria-hidden="true">•••</span></div>`;
  const enrollment=step=>`<ol class="enrollment-steps" aria-label="Enrollment progress">${['Server details','Prepare target','Connect & verify'].map((label,index)=>`<li class="${index+1===step?'current':index+1<step?'done':''}" ${index+1===step?'aria-current="step"':''}><span>${index+1<step?'✓':index+1}</span>${label}</li>`).join('')}</ol>`;
  // Shared route-link navigation, using native disclosure rather than a simulated ARIA menu.
  function sectionNavigation(entries,current,link,primary,groups){
@@ -40,7 +55,7 @@ window.PatchyUI=(()=>{
   const selected=secondary.find(entry=>entry[0]===current);
   return primary.map(key=>entries.find(entry=>entry[0]===key)).filter(Boolean).map(anchor).join('')+(secondary.length?`
    <details class="section-menu ${selected?'has-current':''}"><summary><span>${selected?esc(selected[1])+' · ':''}More sections</span>${icon('overview')}</summary>
-    <div class="section-menu-panel"><div class="section-menu-intro">${portrait()}<div><strong>Your server workbench</strong><small>Choose a focused workspace</small></div></div>
+    <div class="section-menu-panel"><div class="section-menu-intro"><strong>Server sections</strong></div>
     <div class="section-menu-groups">${groups.map(group=>{const items=secondary.filter(entry=>group.ids.includes(entry[0]));return items.length?`<section><h3>${esc(group.title)}</h3>${items.map(anchor).join('')}</section>`:'';}).join('')}</div></div>
    </details>`:'');
  }

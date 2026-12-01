@@ -1,7 +1,7 @@
 const assert=require('assert/strict');
 module.exports=async function schedulesUI(page,capture){
   await page.locator('[data-nav=schedules]').click();
-  await page.getByRole('heading',{name:'Patching, on your calendar.'}).waitFor();
+  await page.getByRole('heading',{name:'Patch schedules'}).waitFor();
   await page.getByRole('button',{name:'+ Create schedule'}).click();
   const form=page.locator('#schedule-form');
   await form.locator('[name=name]').fill('Daily fleet care');

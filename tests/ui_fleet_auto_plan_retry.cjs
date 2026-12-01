@@ -14,7 +14,7 @@ module.exports=async(page,capture)=>{
  await page.route('**/api/security/auto-plan-failed',count);await page.route('**/api/security/auto-plan-failed/retry',retry);
  await page.route('**/api/hosts/*/security/auto-plan-failed**',hostRoutes);
  const card=page.locator('#fleet-auto-plans'),box=card.locator('.fleet-auto-plan-retry');
- const open=async()=>{await page.goto(new URL('/#overview',page.url()).href);await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();await page.goto(new URL('/#security',page.url()).href);await page.getByRole('heading',{name:'Security coverage'}).first().waitFor();};
+ const open=async()=>{await page.goto(new URL('/#overview',page.url()).href);await page.getByRole('heading',{name:'Fleet overview'}).waitFor();await page.goto(new URL('/#security',page.url()).href);await page.getByRole('heading',{name:'Security coverage'}).first().waitFor();};
  try{
   await open();
   await box.filter({hasText:'3 open incidents'}).waitFor();
@@ -72,6 +72,6 @@ module.exports=async(page,capture)=>{
   await page.setViewportSize(originalViewport);
   await page.reload();await page.waitForFunction(()=>document.body.dataset.role==='admin');
   await page.goto(new URL('/#overview',page.url()).href);
-  await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+  await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
  }
 };

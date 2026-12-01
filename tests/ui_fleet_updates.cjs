@@ -16,7 +16,7 @@ module.exports=async(page)=>{
  try{
   await page.goto(new URL('/#overview',page.url()).href);await page.reload();
   await page.getByRole('link',{name:/Updates available/}).click();
-  await page.getByRole('heading',{name:'Available patches.'}).waitFor();
+  await page.getByRole('heading',{name:'Available patches'}).waitFor();
   assert.ok(page.url().endsWith('#updates'));assert.equal(requests.at(-1).searchParams.get('host_id'),null);
   await page.getByText('120 matching updates.').waitFor();assert.equal(await page.locator('#fleet-updates-table tbody tr').count(),50);
   await page.getByText('Server contact is stale').waitFor();

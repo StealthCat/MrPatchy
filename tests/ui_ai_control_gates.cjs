@@ -142,7 +142,7 @@ module.exports=async(page,capture)=>{
   try{
    await page.reload();await page.locator('#ai-control-gates [role=status]').waitFor();
    await page.locator('[data-nav=overview]').click();
-   await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+   await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
    release();await page.waitForTimeout(200);
    assert.equal(await page.locator('#ai-control-gates').count(),0);
    assert.doesNotMatch(await page.locator('#content').innerText(),/shared global gates/);
@@ -152,7 +152,7 @@ module.exports=async(page,capture)=>{
   await page.route('**/api/identity',identity);
   try{
    calls=requests;await page.goto(new URL('/#ai-logs',page.url()).href);await page.reload();
-   await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+   await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
    assert.equal(await page.locator('#ai-control-gates').count(),0);
    assert.equal(requests,calls);
   }finally{await page.unroute('**/api/identity',identity);}
