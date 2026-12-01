@@ -50,6 +50,13 @@ def test_network_fetch_failures_are_transient(text):
     'E: Release file for http://mirror.example/dists/stable/InRelease is expired (invalid since 1d).\n',
     'E: Failed to fetch http://mirror.example/dists/stable/InRelease  404  Not Found [IP: 192.0.2.1 80]\n',
     'E: Malformed entry 1 in list file /etc/apt/sources.list\n',
+    # Mixed diagnostics (#2010 review): an independent permanent failure vetoes the retry.
+    CI_FAILURE + 'E: Failed to fetch http://other.example/dists/stable/InRelease  404  Not Found [IP: 192.0.2.2 80]\n',
+    CI_FAILURE + ("E: Repository 'http://other.example stable InRelease' changed its 'Origin' value from 'Old' to 'New'\n"
+                  'N: This must be accepted explicitly before updates for this repository can be applied.\n'),
+    # "Not signed" for a source whose own fetch did not fail transiently is not secondary.
+    ('E: Failed to fetch http://mirror.example/dists/stable/InRelease  503  Service Unavailable [IP: 192.0.2.1 80]\n'
+     "E: The repository 'http://other.example stable InRelease' is not signed.\n"),
 ])
 def test_verification_and_configuration_failures_are_not_transient(text):
     assert not apt.transient_update_failure(text)

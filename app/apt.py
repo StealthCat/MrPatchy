@@ -198,15 +198,35 @@ def run(cfg,args):
 # process can. Only network-level fetch failures are retried; every attempt is
 # fully verified, and verification failures surface on the first attempt.
 UPDATE_RETRY_DELAYS=(5,15)
-_TRANSIENT_FETCH=re.compile(r'^(?:E|W): Failed to fetch \S+\s+(?:.*(?:Could not connect to|Connection failed|Connection timed out|'
-                            r'Temporary failure resolving|Could not resolve|Unable to connect|Network is unreachable|'
-                            r'No route to host|Connection reset by peer)|50[234]\s)',re.M)
-_VERIFICATION_FAILURE=re.compile(r'NO_PUBKEY|BADSIG|EXPKEYSIG|REVKEYSIG|ERRSIG|Hash Sum mismatch|unexpected size|'
+_FETCH_FAILURE=re.compile(r'^(?:E|W): Failed to fetch (\S+)\s+(.*)$')
+_TRANSIENT_REASON=re.compile(r'Could not connect to|Connection failed|Connection timed out|Temporary failure resolving|'
+                             r'Could not resolve|Unable to connect|Network is unreachable|No route to host|'
+                             r'Connection reset by peer|^50[234]\s')
+_UNSIGNED=re.compile(r"^(?:E|W): The repository '(\S+) (\S+) InRelease' is not signed\.$")
+_VERIFICATION_FAILURE=re.compile(r'NO_PUBKEY|BADSIG|EXPKEYSIG|REVKEYSIG|ERRSIG|GPG error|Hash Sum mismatch|unexpected size|'
                                  r'is expired|not valid yet|signatures were invalid|signatures couldn.t be verified')
 
 def transient_update_failure(text):
-    """True when a failed ``apt-get update`` lost only network fetches, with no verification failure."""
-    return bool(_TRANSIENT_FETCH.search(text)) and not _VERIFICATION_FAILURE.search(text)
+    """True when every error from a failed ``apt-get update`` is a network-level fetch failure.
+
+    Any other error or verification diagnostic vetoes a retry, even alongside a connection
+    failure from another source. These include a permanent HTTP status, a changed Release
+    Origin/Label/Suite and a bad signature. The only exception is APT's secondary "is not
+    signed" for a source whose own InRelease fetch failed transiently, because the index
+    never arrived."""
+    lines=[line.strip() for line in text.splitlines()]
+    if any(_VERIFICATION_FAILURE.search(line) for line in lines):return False
+    failed=[];secondary=[]
+    for line in lines:
+        fetch=_FETCH_FAILURE.match(line)
+        if fetch:
+            if not _TRANSIENT_REASON.search(fetch[2].strip()):return False
+            failed.append(fetch[1]);continue
+        unsigned=_UNSIGNED.match(line)
+        if unsigned:secondary.append(unsigned[1].rstrip('/')+'/dists/'+unsigned[2]+'/');continue
+        if line.startswith('E: Some index files failed to download.'):continue
+        if line.startswith('E:'):return False
+    return bool(failed) and all(any(url.startswith(prefix) for url in failed) for prefix in secondary)
 
 def update(cfg,sleep=None):
     """Refresh signed indexes, retrying a bounded number of transient network failures."""
