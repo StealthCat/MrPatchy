@@ -216,11 +216,10 @@ window.NotificationShell=(()=>{
   if(fresh.length>TOAST_LIMIT){
    // A burst replaces only auto-hiding toasts. Persistent (high/critical) toasts
    // keep their card and direct action; only when they would leave no room for the
-   // summary are the oldest folded into it, with their severity.
+   // summary are the lowest-severity, oldest ones folded into it, with their severity.
    for(const old of [...stack.querySelectorAll(':scope>:not([data-persistent="true"])')])removeToast(old);
-   const kept=[...stack.querySelectorAll(':scope>[data-persistent="true"]')],folded=[];
-   while(kept.length>TOAST_LIMIT-1){const old=kept.shift();folded.push(old.dataset.severity||'high');removeToast(old);}
-   const card=toastCard(overflowSummary(fresh,folded));
+   const folded=foldPersistent(stack,TOAST_LIMIT-1);
+   const card=summaryCard(overflowSummary(fresh,folded),[...fresh.filter(item=>persistentSeverities.has(item.severity)).map(item=>item.severity),...folded]);
    stack.append(card);armToast(card);showStack(stack);return;
   }
   for(const item of fresh.reverse()){
@@ -228,10 +227,32 @@ window.NotificationShell=(()=>{
    const card=toastCard({severity:item.severity,title:readableSource(item.source)+(item.host_id?' · '+(typeof hostName==='function'?hostName(item.host_id):'server '+item.host_id):''),reason:item.reason||'Reason unavailable',link:safeLink(item.deep_link),linkLabel:'Open',eventId:item.id});
    stack.append(card);armToast(card);
   }
-  // Over the limit, the oldest auto-hiding toast goes first.
-  while(stack.children.length>TOAST_LIMIT)removeToast(stack.querySelector(':scope>:not([data-persistent="true"])')||stack.firstElementChild);
+  // Over the limit, the oldest auto-hiding toast goes first. When only persistent
+  // toasts remain (arrivals across several updates), the lowest-severity, oldest
+  // ones fold into one persistent summary that keeps their severities, so an
+  // unread critical toast is never evicted silently.
+  for(let old;stack.children.length>TOAST_LIMIT&&(old=stack.querySelector(':scope>:not([data-persistent="true"])'));)removeToast(old);
+  if(stack.children.length>TOAST_LIMIT){
+   const folded=foldPersistent(stack,TOAST_LIMIT-1),card=summaryCard(overflowSummary([],folded),folded);
+   stack.prepend(card);armToast(card);
+  }
   showStack(stack);
  }
+ // Fold persistent toasts until at most `room` remain: any earlier summary first
+ // (its counts carry over), then the lowest severity, oldest first. Returns the
+ // severities of every notification folded.
+ function foldPersistent(stack,room){
+  const folded=[];
+  let cards=[...stack.querySelectorAll(':scope>[data-persistent="true"]')];
+  for(const card of cards.filter(card=>card.dataset.summary==='true')){folded.push(...(card._attention||[card.dataset.severity]));removeToast(card);}
+  cards=cards.filter(card=>card.dataset.summary!=='true');
+  while(cards.length>room){
+   const victim=cards.reduce((pick,card)=>(severityRank[card.dataset.severity]??0)<(severityRank[pick.dataset.severity]??0)?card:pick);
+   folded.push(victim.dataset.severity||'high');cards=cards.filter(card=>card!==victim);removeToast(victim);
+  }
+  return folded;
+ }
+ function summaryCard(summary,attention){const card=toastCard(summary);card.dataset.summary='true';card._attention=attention;return card;}
  // One summary for a burst: counts per severity, highest first, so mixed bursts
  // read correctly. It persists when any member (or a folded toast) would have.
  function overflowSummary(fresh,folded=[]){
@@ -242,7 +263,10 @@ window.NotificationShell=(()=>{
   // Folded persistent toasts keep their severity in the summary, which then
   // persists like the toasts it replaced.
   const extra=folded.length?` ${folded.length} earlier ${folded.length===1?'toast still needs':'toasts still need'} attention: ${earlier.breakdown}.`:'';
-  return {severity,title:'notifications',reason:`${fresh.length} new notifications${urgent?' need attention':''}: ${now.breakdown}.${extra}`,link:'#notifications',linkLabel:'Open notification center',persistent:urgent||folded.length>0};
+  // Without a burst (persistent arrivals across several updates) the summary
+  // only counts the folded toasts.
+  const reason=fresh.length?`${fresh.length} new notifications${urgent?' need attention':''}: ${now.breakdown}.${extra}`:`${folded.length} more ${folded.length===1?'notification needs':'notifications need'} attention: ${earlier.breakdown}.`;
+  return {severity,title:'notifications',reason,link:'#notifications',linkLabel:'Open notification center',persistent:urgent||folded.length>0};
  }
  node('modal')?.addEventListener('close',()=>{const stack=node('notification-toasts');if(stack&&stack.parentNode!==document.body){document.body.append(stack);showStack(stack);}});
  function schedule(run=generation){clearTimeout(timer);if(!started||document.hidden)return;timer=setTimeout(()=>{if(run===generation)refresh();},POLL_MS);}

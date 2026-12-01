@@ -469,9 +469,13 @@ auto-hiding toast leaves first, and a burst summary lists counts per severity
 (for example `5 new notifications need attention: 1 critical, 2 high, 2 medium.`)
 and persists whenever it covers a high or critical item. A burst replaces only
 auto-hiding toasts: persistent high/critical toasts keep their card and Open action.
-Only when they would leave no room for the summary is the oldest folded into it,
-with its severity (for example `4 new notifications: 2 low, 2 info. 1 earlier toast
-still needs attention: 1 critical.`), and the summary then persists too.
+Only when they would leave no room for the summary are the lowest-severity, oldest
+ones folded into it, with their severity (for example `4 new notifications: 2 low,
+2 info. 1 earlier toast still needs attention: 1 critical.`), and the summary then
+persists too. Persistent arrivals across several updates follow the same rule: when
+only persistent toasts remain over the limit, the lowest-severity, oldest ones (and
+any earlier summary) fold into one persistent summary such as `2 more notifications
+need attention: 2 high.`, so an unread critical toast is never evicted silently.
 
 
 ### v1.24.0 — Exact-match readiness on assessment detail

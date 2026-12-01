@@ -274,6 +274,42 @@ module.exports=async(page,capture)=>{
   await page.evaluate(()=>window.NotificationShell.reset());
   assert.equal(await toasts.count(),0,'logout/reset clears toasts');
 
+  // Persistent arrivals across several updates (03:49Z review): with every card
+  // persistent, the lowest-severity, oldest toasts fold into one persistent
+  // summary; an unread critical toast is never evicted silently.
+  items.splice(0,items.length);unread=0;
+  await page.evaluate(()=>window.NotificationShell.start());
+  await page.evaluate(()=>window.NotificationShell.refresh());
+  const highArrival=(ch,created,reason)=>({...urgentArrival(ch,created,reason),severity:'high'});
+  items.unshift(urgentArrival('p',1700000800,'Saturation critical'));
+  await page.evaluate(()=>window.NotificationShell.refresh());
+  const saturationCritical=toasts.filter({hasText:'Saturation critical'});
+  await saturationCritical.waitFor();
+  for(const [ch,offset] of [['q',1],['r',2],['s',3]]){
+   items.unshift(highArrival(ch,1700000800+offset,'Saturation high '+ch));
+   await page.evaluate(()=>window.NotificationShell.refresh());
+   await toasts.filter({hasText:'Saturation high '+ch}).waitFor();
+  }
+  const saturationSummary=toasts.filter({hasText:'2 more notifications need attention: 2 high.'});
+  await saturationSummary.waitFor();
+  assert.equal(await toasts.count(),3,'the stack stays at three cards');
+  assert.equal(await saturationCritical.count(),1,'the unread critical toast survives separate high arrivals');
+  assert.equal(await saturationCritical.getByRole('link',{name:'Open'}).getAttribute('href'),'/#activity','the critical toast keeps its direct action');
+  assert.equal(await saturationSummary.getAttribute('data-severity'),'high');
+  assert.equal(await saturationSummary.getAttribute('data-persistent'),'true','a summary of folded persistent toasts persists');
+  assert.equal(await toasts.filter({hasText:'Saturation high q'}).count(),0);
+  assert.equal(await toasts.filter({hasText:'Saturation high r'}).count(),0);
+  // A later critical merges the earlier summary instead of stacking a second one.
+  items.unshift(urgentArrival('t',1700000810,'Second saturation critical'));
+  await page.evaluate(()=>window.NotificationShell.refresh());
+  const mergedSummary=toasts.filter({hasText:'3 more notifications need attention: 3 high.'});
+  await mergedSummary.waitFor();
+  assert.equal(await toasts.count(),3);
+  assert.equal(await saturationCritical.count(),1,'both criticals keep their own cards');
+  assert.equal(await toasts.filter({hasText:'Second saturation critical'}).count(),1);
+  assert.equal(await saturationSummary.count(),0,'the earlier summary is merged, not duplicated');
+  await page.evaluate(()=>window.NotificationShell.reset());
+
   // Toast admission is independent of the bell's eight-item recent window.
   const critical=(n,created,reason)=>({id:n.toString(16).padStart(64,'0'),revision:1,source:'scanner',kind:'finding',subject_type:'scan',subject_id:'window-'+n,host_id:'',severity:'critical',reason,deep_link:'#activity',lifecycle:'active',created,read:false,dismissed:false});
   items.splice(0,items.length);
