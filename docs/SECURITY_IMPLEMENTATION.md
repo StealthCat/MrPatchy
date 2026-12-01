@@ -160,9 +160,13 @@ can be staged. The existing feature inventory continues to show the models
 used by live calls. Staging does not make a provider request or activate a
 route.
 
+Settings → AI & models → Where AI is used shows each feature's live model and
+lets administrators edit staged overrides for the six host features. A stale
+save preserves the edited fields until the administrator chooses to reload.
+
 The remaining #1939 milestones are to bind queued and immediate work to the
-resolved route, revalidate it and pricing before transmission, and expose
-active routes and edits in Settings with provider-stub and role coverage.
+resolved route, revalidate it and pricing before transmission, and show the
+effective active source in Settings with provider-stub and role coverage.
 Broader #290 milestones include provider adapters and named connections,
 configuration migration, item routing and provider-specific accounting.
 
