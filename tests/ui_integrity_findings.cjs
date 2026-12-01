@@ -3,6 +3,8 @@ const assert=require('assert/strict');
 module.exports=async function integrityFindingsUI(page,capture){
  const now=Math.floor(Date.now()/1000);
  const findings=Array.from({length:51},(_,index)=>({path:'/etc/finding-'+index,issue:'Changed'}));
+ const verificationFailure='Executable identity unverified for sample-service (PID 4889). Executable exceeds the 128 MiB hash limit.';
+ findings[49]={path:'collector',issue:verificationFailure};
  findings[50].issue='<img src=x onerror="window.integrityInjected=true">';
  const hosts=[
   {id:'integrity-a',name:'Integrity A',enabled:true,last_seen:now,integrity:findings},
@@ -46,6 +48,7 @@ module.exports=async function integrityFindingsUI(page,capture){
   await tab.getByText('/etc/retained',{exact:true}).waitFor();
   await tab.locator('.server-facts dd').filter({hasText:'stale'}).waitFor();
   assert.equal(new URL(page.url()).hash,'#servers/integrity-a/findings');
+  await tab.getByText(verificationFailure,{exact:true}).waitFor();
   assert.equal(await tab.locator('img[src=x]').count(),0);
   assert.equal(await page.evaluate(()=>window.integrityInjected),undefined);
   await tab.locator('summary').filter({hasText:'1 discrepancies'}).click();

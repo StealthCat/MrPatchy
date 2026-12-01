@@ -66,6 +66,23 @@ def test_collection_errors_cannot_produce_healthy_host(admin):
         worker.ingest(s,h,{'telemetry':telemetry(errors=[{'pid':'123','error':'Permission denied'}])})
         assert h.state=='attention' and h.integrity
 
+def test_executable_verification_failure_is_readable_in_integrity_findings(admin):
+    with Session() as s:
+        h=create_host(s)
+        worker.ingest(s,h,{'telemetry':telemetry(errors=[
+            {'kind':'executable_identity_unverified','pid':'4889','executable_name':'sample-service',
+             'error':'Executable exceeds the 128 MiB hash limit'},
+            {'pid':'42','error':'Executable identity unverified: ValueError'},
+        ])})
+        assert h.state=='attention'
+    response=admin.get('/api/hosts/review-host/integrity-findings')
+    assert response.status_code==200
+    assert response.json()['items']==[
+        {'path':'collector','issue':'Executable identity unverified for sample-service (PID 4889). Executable exceeds the 128 MiB hash limit.'},
+        {'path':'collector','issue':"{'pid': '42', 'error': 'Executable identity unverified: ValueError'}"},
+    ]
+
+
 def test_future_hash_timestamp_is_not_healthy(admin):
     with Session() as s:
         h=create_host(s)
