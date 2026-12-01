@@ -816,13 +816,8 @@ def scan_excluded(path):
 @contextmanager
 def scan_root(path):
     """Open every ancestor with O_NOFOLLOW; never resolve a parent symlink."""
-    fd=os.open('/',os.O_RDONLY|os.O_DIRECTORY)
-    try:
-        for part in path.parts[1:]:
-            child=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
-            os.close(fd);fd=child
+    with _bridge().nofollow_directory(path.parts[1:]) as fd:
         yield fd
-    finally:os.close(fd)
 
 
 def scan_entries(fd,path,report,deadline,gap,depth=0,anchors=(),skip=(),record_directory=None):
@@ -5029,24 +5024,17 @@ def evidence_prepare(expected):
         if fd is not None:os.close(fd)
 
 
+def _evidence_ancestor(fd):
+    info=os.fstat(fd)
+    if info.st_uid!=0 or stat.S_IMODE(info.st_mode)&0o022:
+        raise ValueError('Evidence vault ancestors must be root-owned and not group/world writable')
+
+
 @contextmanager
 def evidence_directory(path,create=False):
-    fd=os.open('/',os.O_RDONLY|os.O_DIRECTORY)
-    try:
-        for part in path.parts[1:]:
-            try:child=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
-            except FileNotFoundError:
-                if not create:raise
-                os.mkdir(part,0o700,dir_fd=fd)
-                os.fsync(fd)
-                child=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
-            info=os.fstat(child)
-            if info.st_uid!=0 or stat.S_IMODE(info.st_mode)&0o022:
-                os.close(child);raise ValueError('Evidence vault ancestors must be root-owned and not group/world writable')
-            os.close(fd);fd=child
+    with _bridge().nofollow_directory(path.parts[1:],check=_evidence_ancestor,create=0o700 if create else None) as fd:
         if stat.S_IMODE(os.fstat(fd).st_mode)!=0o700:raise ValueError('Evidence vault directory must be mode 0700')
         yield fd
-    finally:os.close(fd)
 
 
 def evidence_write(directory,name,value):
