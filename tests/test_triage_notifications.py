@@ -58,7 +58,7 @@ def test_significant_verdict_publishes_safe_viewer_event_and_unchanged_risk_does
     item = items[0]
     assert item['source'] == 'ai-triage' and item['kind'] == 'process-verdict'
     assert item['severity'] == 'high' and item['host_id'] == 'one' and item['lifecycle'] == 'active'
-    assert item['deep_link'] == '#servers/one/investigations'
+    assert item['deep_link'] == '#servers/one/investigations/finding/subject'
     assert 'advisory' in item['reason'] and 'authorize' in item['reason']
     # Neither the attacker-influenced path nor model output reaches the payload.
     assert 'fixture' not in item['reason'] and 'Model text' not in item['reason']

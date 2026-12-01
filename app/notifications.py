@@ -269,6 +269,7 @@ def list_for_user(session, username, *, unread_only=False,
 
 
 def _item(event, revision, state):
+    from . import triage_notifications
     return {
         'id': event.id,
         'revision': event.revision,
@@ -279,7 +280,7 @@ def _item(event, revision, state):
         'host_id': event.host_id,
         'severity': revision.severity,
         'reason': revision.reason,
-        'deep_link': revision.deep_link,
+        'deep_link': triage_notifications.current_link(event, revision.deep_link),
         'lifecycle': revision.lifecycle,
         'created': revision.created,
         'read': bool(state and state.read_revision >= event.revision),

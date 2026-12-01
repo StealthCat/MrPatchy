@@ -23,6 +23,8 @@ Notifications never approve a behavior, acknowledge anything or authorize a
 response.
 """
 
+from urllib.parse import quote
+
 from . import notifications
 
 SOURCE = 'ai-triage'
@@ -31,8 +33,42 @@ SUBJECT_TYPE = 'behavior'
 SIGNIFICANT = {'high': 'high', 'medium': 'medium'}
 
 
-def _link(host_id):
-    return '#servers/' + host_id + '/investigations'
+def _link(host_id, behavior_id):
+    # Open the exact finding, not the paged server list (#1979).
+    return ('#servers/' + quote(host_id, safe='') + '/investigations/finding/'
+            + quote(behavior_id, safe=''))
+
+
+def current_link(event, stored_link):
+    """Return the deep link to serve for a retained triage revision.
+
+    Revisions published before #1979 stored only the generic server
+    Investigations route. Rewrite exactly that legacy value to the finding
+    link derived from the event's own subject; any other stored link is
+    returned unchanged.
+    """
+    if (event.source == SOURCE and event.kind == KIND and event.subject_type == SUBJECT_TYPE
+            and event.host_id and stored_link == '#servers/' + event.host_id + '/investigations'):
+        return _link(event.host_id, event.subject_id)
+    return stored_link
+
+
+def _publish_link(session, host_id, behavior_id):
+    """Link to store on a new revision without churning legacy events.
+
+    The link is part of the notification fingerprint. An event whose current
+    revision still holds the legacy generic link keeps it, so an unchanged
+    verdict adds no revision just because the link format changed; readers get
+    the exact link from ``current_link`` either way.
+    """
+    exact = _link(host_id, behavior_id)
+    event = session.get(notifications.NotificationEvent, notifications._event_id(
+        SOURCE, KIND, SUBJECT_TYPE, behavior_id, host_id))
+    if event:
+        current = session.get(notifications.NotificationRevision, (event.id, event.revision))
+        if current and current.deep_link != exact and current_link(event, current.deep_link) == exact:
+            return current.deep_link
+    return exact
 
 
 def _active(session, behavior):
@@ -53,7 +89,7 @@ def publish_verdict(session, behavior, *, now=None):
     risk = behavior.verdict
     common = dict(source=SOURCE, kind=KIND, subject_type=SUBJECT_TYPE,
                   subject_id=behavior.id, host_id=behavior.host_id,
-                  deep_link=_link(behavior.host_id), minimum_role='viewer', now=now)
+                  deep_link=_publish_link(session, behavior.host_id, behavior.id), minimum_role='viewer', now=now)
     if risk in SIGNIFICANT:
         _, created = notifications.publish(
             session, subject_revision='risk:' + risk, severity=SIGNIFICANT[risk],
@@ -88,7 +124,7 @@ def publish_approval(session, behavior, *, now=None):
     _, created = notifications.publish(
         session, source=SOURCE, kind=KIND, subject_type=SUBJECT_TYPE,
         subject_id=behavior.id, host_id=behavior.host_id,
-        deep_link=_link(behavior.host_id), minimum_role='viewer', now=now,
+        deep_link=_publish_link(session, behavior.host_id, behavior.id), minimum_role='viewer', now=now,
         subject_revision='approved', severity='info',
         reason=('An administrator approved this exact behavior. The earlier '
                 'significant AI verdict no longer needs attention; the assessment '
@@ -114,7 +150,7 @@ def resolve_host_notifications(session, host_id, *, now=None):
     for subject in subjects:
         _, created = notifications.publish(
             session, source=SOURCE, kind=KIND, subject_type=SUBJECT_TYPE,
-            subject_id=subject, host_id=host_id, deep_link=_link(host_id),
+            subject_id=subject, host_id=host_id, deep_link=_publish_link(session, host_id, subject),
             minimum_role='viewer', now=now, subject_revision='server-deleted', severity='info',
             reason=('The server was deleted, so this AI triage verdict no longer needs '
                     'attention here. Investigation history is retained; the assessment '
