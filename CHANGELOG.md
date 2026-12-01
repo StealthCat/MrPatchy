@@ -1,3 +1,9 @@
+## 1.168.6 — 2026-12-01
+
+1. [PR #2004](https://github.com/StealthCat/MrPatchy/pull/2004): The target agent now loads the bridge through one loader at every call site. Before, six call sites imported it directly, so they missed the managed library directory that the `python3 -I` collector needs on its module search path. Compatibility: target agent only; no controller, API, schema or authorization change. Takes effect when the agent is next updated. P3 slice of #190, which stays open.
+
+Integrated through [PR #2007](https://github.com/StealthCat/MrPatchy/pull/2007). This source update does not publish a Docker image.
+
 ## 1.168.5 — 2026-12-01
 
 1. [PR #1999](https://github.com/StealthCat/MrPatchy/pull/1999): The target release and RPM helpers now share one os-release reader. It removes only a matching quote pair and undoes escaped characters, so a malformed `VERSION_ID` no longer reads as a valid release. Importing these helpers on the controller no longer widens its module search path. Compatibility: no API, schema or UI change. Well-formed Debian, Ubuntu, Fedora and EL files parse the same, and malformed os-release values now fail closed instead of being normalized. P3 slice of #190, which stays open.
