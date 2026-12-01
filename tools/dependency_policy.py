@@ -151,7 +151,9 @@ def _trivy_findings(report):
         if not isinstance(result, dict) or result.get("Class") != "os-pkgs":
             continue
         os_results += 1
-        vulns = result.get("Vulnerabilities") or []
+        # A clean result omits the key (or gives null or []); any other non-list is malformed.
+        vulns = result.get("Vulnerabilities")
+        vulns = [] if vulns is None else vulns
         if not isinstance(vulns, list):
             problems.append(f"Trivy result {result.get('Target')!r} has unrecognisable vulnerabilities")
             continue

@@ -270,3 +270,13 @@ def test_runtime_image_installs_published_base_package_updates():
     run = next(line for line in lines.splitlines() if line.startswith("RUN apt-get update"))
     assert "apt-get upgrade -y --no-install-recommends" in run
     assert run.index("apt-get upgrade") < run.index("apt-get install") < run.index("rm -rf /var/lib/apt/lists/*")
+
+
+def test_trivy_vulnerabilities_must_be_absent_null_or_a_list():
+    def result(**kw):
+        return trivy_report(results=[{"Target": "t", "Class": "os-pkgs", **kw}])
+    for clean in (result(), result(Vulnerabilities=None), result(Vulnerabilities=[])):
+        assert policy.evaluate(clean, {"exceptions": []}, TODAY)[0] == []
+    for bad in ({}, "", {"x": 1}, 0):
+        problems = policy.evaluate(result(Vulnerabilities=bad), {"exceptions": []}, TODAY)[0]
+        assert any("unrecognisable vulnerabilities" in p for p in problems), bad
