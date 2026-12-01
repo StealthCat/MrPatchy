@@ -252,3 +252,14 @@ def test_sweep_uses_the_target_transport_by_default(client, monkeypatch):
     monkeypatch.setattr(rv, 'target_call', lambda: stubs.call)
     assert rv.sweep(fetch=stubs.fetch)['verified'] == 1
     assert stubs.calls and set(stubs.calls[0]) == {EXE, LIB}
+
+
+def test_ai_input_carries_only_a_mismatch_signal():
+    unverified = {**evidence(), 'trusted_verification': {'status': 'unverified', 'gaps': ['script_unowned'], 'files': []}}
+    assert 'trusted_verification' not in ai.investigation_input(unverified)
+    mismatch = {**evidence(), 'trusted_verification': {'status': 'mismatch', 'files': [
+        {'role': 'executable', 'path': EXE, 'sha256': 'f' * 64, 'expected_sha256': EXE_HASH, 'status': 'mismatch',
+         'package': 'openssh-server', 'version': '1', 'method': rv.METHOD_REPOSITORY, 'architecture': 'amd64'}]}}
+    shared = ai.investigation_input(mismatch)['trusted_verification']
+    assert shared['status'] == 'mismatch' and shared['files'][0]['expected_sha256'] == EXE_HASH
+    assert 'architecture' not in shared['files'][0]
