@@ -1,7 +1,7 @@
 ## 1.168.7 — 2026-12-01
 
 1. [PR #2006](https://github.com/StealthCat/MrPatchy/pull/2006): The incident record and related-evidence dialogs now use the shared guarded pager. A superseded request can no longer overwrite the newer page or re-enable Refresh early. The "Records N–M" label always matches the page that was requested. Compatibility: UI only. P3 slice of #192, which stays open.
-2. [PR #2008](https://github.com/StealthCat/MrPatchy/pull/2008): The target bridge now loads its deployed helpers (agent, release and rpm_support) through one `managed()` loader, instead of about 25 hand-written `sys.path` inserts and imports. Each call site now adds the managed library directory to the search path once, not again on every call, and every site has the same fallback. Compatibility: target only; no controller, API, schema or authorization change. Takes effect when the agent is next updated. P3 slice of #190, which stays open.
+2. [PR #2008](https://github.com/StealthCat/MrPatchy/pull/2008): The target bridge now loads its deployed helpers (agent, release and rpm_support) through one `managed()` loader, instead of about 20 hand-written `sys.path` inserts and imports. Each call site now adds the managed library directory to the search path once, not again on every call, and every site has the same fallback. Compatibility: target only; no controller, API, schema or authorization change. Takes effect when the agent is next updated. P3 slice of #190, which stays open.
 
 Integrated together through batch [PR #2011](https://github.com/StealthCat/MrPatchy/pull/2011). This source update does not publish a Docker image.
 
