@@ -193,6 +193,34 @@ def run(cfg,args):
     return out
 
 
+# One apt-get process remembers a failed connect address for its whole run, so
+# Acquire::Retries cannot recover from a short mirror outage (#1899). A fresh
+# process can. Only network-level fetch failures are retried; every attempt is
+# fully verified, and verification failures surface on the first attempt.
+UPDATE_RETRY_DELAYS=(5,15)
+_TRANSIENT_FETCH=re.compile(r'^(?:E|W): Failed to fetch \S+\s+(?:.*(?:Could not connect to|Connection failed|Connection timed out|'
+                            r'Temporary failure resolving|Could not resolve|Unable to connect|Network is unreachable|'
+                            r'No route to host|Connection reset by peer)|50[234]\s)',re.M)
+_VERIFICATION_FAILURE=re.compile(r'NO_PUBKEY|BADSIG|EXPKEYSIG|REVKEYSIG|ERRSIG|Hash Sum mismatch|unexpected size|'
+                                 r'is expired|not valid yet|signatures were invalid|signatures couldn.t be verified')
+
+def transient_update_failure(text):
+    """True when a failed ``apt-get update`` lost only network fetches, with no verification failure."""
+    return bool(_TRANSIENT_FETCH.search(text)) and not _VERIFICATION_FAILURE.search(text)
+
+def update(cfg,sleep=None):
+    """Refresh signed indexes, retrying a bounded number of transient network failures."""
+    import time
+    sleep=sleep or time.sleep;notes=[]
+    for attempt,delay in enumerate((*UPDATE_RETRY_DELAYS,None),1):
+        try:
+            return ''.join(notes)+run(cfg,['apt-get','update'])
+        except RuntimeError as exc:
+            if delay is None or not transient_update_failure(str(exc)):raise
+            notes.append(f'APT index refresh attempt {attempt} lost a repository connection; retrying in {delay} seconds.\n')
+            sleep(delay)
+
+
 def parse_policy(text):
     result={}; current=None; version=None
     for line in text.splitlines():
@@ -214,7 +242,7 @@ def auto_priority(origin,candidate):
 
 def refresh(host_id,inv,access=None):
     root,cfg=prepare(host_id,inv,access)
-    log=run(cfg,['apt-get','update'])
+    log=update(cfg)
     pkgs=installed(inv['status']); policies={}
     for offset in range(0,len(pkgs),150):
         policies.update(parse_policy(run(cfg,['apt-cache','policy',*[p['name'] for p in pkgs[offset:offset+150]]])))

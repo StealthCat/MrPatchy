@@ -82,7 +82,7 @@ def simulate(identifier,inv,target):
     files,disabled=sources_for(inv,target)
     planned={**inv,'files':{k:v for k,v in inv['files'].items() if not apt.source_path(k)}};planned['files'].update(files)
     root,cfg=apt.prepare('release-'+identifier,planned)
-    apt.run(cfg,['apt-get','update'])
+    apt.update(cfg)
     transaction=parse_transaction(apt.run(cfg,['apt-get','-s','dist-upgrade']))
     if not transaction:raise ValueError('No release transaction could be resolved')
     essential={p['Package'] for p in apt.paragraphs(inv['status']) if p.get('Essential')=='yes'}|{'openssh-server','sudo','python3','systemd','systemd-sysv'}
