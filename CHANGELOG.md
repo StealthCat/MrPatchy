@@ -1,3 +1,9 @@
+## 1.168.9 — 2026-12-01
+
+1. [PR #2012](https://github.com/StealthCat/MrPatchy/pull/2012): Administrators can stage priced OpenAI model overrides for the six host AI features through `PUT /api/settings/ai-connections`. This is the first step toward per-feature model routing. A save replaces the full map, needs the current revision and a CSRF token, and returns HTTP 409 when stale. Unknown features, invalid model identifiers and models without a currently verified price are rejected. Each change is audited with the previous and proposed model, the administrator and the revision. `GET /api/settings/ai-connections` gains an additive `staged_feature_routes` field. Compatibility: live AI requests keep using the current default model, and staged overrides have no runtime effect yet. No migration, provider request or credential access is involved. Part of #1939, which stays open for route activation and Settings controls.
+
+Integrated through [PR #2016](https://github.com/StealthCat/MrPatchy/pull/2016). This source update does not publish a Docker image.
+
 ## 1.168.8 — 2026-12-01
 
 1. [PR #2009](https://github.com/StealthCat/MrPatchy/pull/2009): The target agent's inventory, vendor-default and evidence-detection hash loops, plus the evidence copy, now use the shared bounded SHA-256 read. Collected bytes and copies are only passed on after the size check, so nothing past a limit is kept. The vendor-default check caps each file at whatever remains of the cumulative 128 MiB budget. Compatibility: target agent only; limits, deadlines and results are unchanged. Takes effect when the agent is next updated. P3 slice of #190, which stays open.
