@@ -28,8 +28,15 @@ class ManagedFilesConsistency(unittest.TestCase):
     def test_dropin_path_agrees_everywhere(self):
         self.assertEqual(_literal('target/bridge.py', 'AGENT_DROPIN'), DROPIN)
         self.assertEqual(_literal('app/agent_maintenance.py', 'OPTIONAL'), DROPIN)
-        for path in ('target/agent.py', 'app/worker.py', 'app/ssh.py', 'app/main.py'):
+        self.assertEqual(_literal('target/agent.py', 'MANAGED_DROPIN'), DROPIN)
+        for path in ('target/agent.py', 'app/ssh.py', 'app/main.py'):
             self.assertIn(DROPIN, (ROOT / path).read_text(), path)
+
+    def test_agent_and_worker_name_the_dropin_once(self):
+        # The collector loop and the worker's repair check use the named constant.
+        self.assertEqual((ROOT / 'target/agent.py').read_text().count(DROPIN), 1)
+        self.assertNotIn(DROPIN, (ROOT / 'app/worker.py').read_text())
+        self.assertIn('MANAGED_DROPIN', (ROOT / 'app/worker.py').read_text())
 
 
 if __name__ == '__main__':
