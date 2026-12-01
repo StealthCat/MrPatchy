@@ -291,3 +291,17 @@ def test_same_id_can_have_one_exception_per_scope():
     dup = {"exceptions": os_exc(id="CVE-2026-0001")["exceptions"] * 2}
     assert any("listed twice in scope image-os" in p
                for p in policy.evaluate(trivy_report(OS_FIXED_HIGH), dup, TODAY)[0])
+
+
+def test_trivy_vendor_ids_must_be_absent_null_or_a_list_of_ids():
+    def evaluate(vendor_ids, exception_id):
+        finding = dict(OS_FIXED_HIGH, VulnerabilityID="CVE-1", VendorIDs=vendor_ids)
+        return policy.evaluate(trivy_report(finding), os_exc(id=exception_id), TODAY)
+    # A string used to be unpacked into characters, so an exception for "D" covered "DSA-1".
+    for bad in ("DSA-1", {"id": "DSA-1"}, ["DSA-1", 2], [""], 0):
+        problems, _ = evaluate(bad, "D")
+        assert any("unrecognisable vendor ids for CVE-1" in p for p in problems), bad
+    for absent in (None, []):
+        assert evaluate(absent, "CVE-1")[0] == []
+    problems, accepted = evaluate(["DSA-1"], "DSA-1")
+    assert problems == [] and "DSA-1 accepted" in accepted[0]

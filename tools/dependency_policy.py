@@ -164,10 +164,18 @@ def _trivy_findings(report):
             if not isinstance(ident, str) or not ident:
                 problems.append(f"Trivy result {result.get('Target')!r} has a vulnerability without an id")
                 continue
+            # Trivy emits a list of vendor advisory ids; a string would be unpacked into
+            # single characters that an exception could match, so reject any other shape.
+            vendor_ids = vuln.get("VendorIDs")
+            vendor_ids = [] if vendor_ids is None else vendor_ids
+            if not isinstance(vendor_ids, list) or not all(isinstance(v, str) and v for v in vendor_ids):
+                problems.append(f"Trivy result {result.get('Target')!r} has unrecognisable vendor ids "
+                                f"for {ident}")
+                continue
             fixed = vuln.get("FixedVersion") or ""
             severity = str(vuln.get("Severity") or "UNKNOWN").upper()
             finding = (f"{vuln.get('PkgName')} {vuln.get('InstalledVersion')} (OS, {severity.lower()})",
-                       ident, [ident, *(vuln.get("VendorIDs") or [])], fixed or "none published")
+                       ident, [ident, *vendor_ids], fixed or "none published")
             (gated if fixed and severity in OS_GATED_SEVERITIES else ungated).append(finding)
     if not os_results:
         problems.append(f"Trivy report for {artifact} has no OS-package result; "
