@@ -460,6 +460,16 @@ load are a baseline and never toast. Issue #729 shows each new revision's toast 
 only one open tab of the same account. A tab that catches up later skips toasts
 another tab already showed, while the bell and center still list the notification.
 
+Issue #1976 extends toasts to every severity the user can see. Info, low and medium
+toasts auto-hide after ten seconds, pausing on hover or focus. High and critical
+toasts carry no timer: they stay until Hide, until the notification is read,
+dismissed or resolved (seen in the bell's recent page or a newer arrival
+revision), or until logout. When more than three toasts would show, the oldest
+auto-hiding toast leaves first, and a burst summary lists counts per severity
+(for example `5 new notifications need attention: 1 critical, 2 high, 2 medium.`)
+and persists whenever it covers a high or critical item or replaces a persistent
+toast.
+
 
 ### v1.24.0 — Exact-match readiness on assessment detail
 

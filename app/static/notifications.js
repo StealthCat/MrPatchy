@@ -3,10 +3,13 @@
 // permission filtering, unread counts and per-user revision state.
 window.NotificationShell=(()=>{
  const POLL_MS=30000, severityRank={info:0,low:1,medium:2,high:3,critical:4};
- // Live toasts: only new or higher-revision unread high/critical events seen after
- // the first successful refresh. Hiding a toast is local to this tab and never
- // marks the notification read, dismisses it or acknowledges its subject.
- const TOAST_LIMIT=3,TOAST_MS=10000,TOAST_SEEN_LIMIT=500,toastSeverities=new Set(['high','critical']);
+ // Live toasts: new or higher-revision unread events of every visible severity
+ // seen after the first successful refresh. Info, low and medium toasts auto-hide
+ // (pausing on hover or focus); high and critical toasts stay until Hide, until
+ // the notification is read or dismissed, or until logout/reset. Hiding a toast
+ // is local to this tab and never marks the notification read, dismisses it or
+ // acknowledges its subject.
+ const TOAST_LIMIT=3,TOAST_MS=10000,TOAST_SEEN_LIMIT=500,toastSeverities=new Set(Object.keys(severityRank)),persistentSeverities=new Set(['high','critical']);
  let centerItems=[],generation=0,requestRevision=0,centerRequestRevision=0,timer=0,items=[],open=false,started=false,stream=null,toastSeen=null;
  // Delivery-path state only: a live stream says nothing about collector, agent or AI health.
  let liveState='',lastSync=0,syncDelayed=false,streamRetryAt=0,streamRetryDelay=0;
@@ -110,13 +113,14 @@ window.NotificationShell=(()=>{
  }
  function removeToast(card){clearTimeout(card._timer);card.remove();const stack=node('notification-toasts');if(stack)showStack(stack);}
  function armToast(card){
+  if(card.dataset.persistent==='true')return;
   const arm=()=>{clearTimeout(card._timer);card._timer=setTimeout(()=>removeToast(card),TOAST_MS);};
   card.addEventListener('mouseenter',()=>clearTimeout(card._timer));card.addEventListener('mouseleave',()=>{if(!card.contains(document.activeElement))arm();});
   card.addEventListener('focusin',()=>clearTimeout(card._timer));card.addEventListener('focusout',event=>{if(!card.contains(event.relatedTarget)&&!card.matches(':hover'))arm();});
   arm();
  }
- function toastCard({severity,title,reason,link,linkLabel,eventId}){
-  const card=element('article','notification-toast');card.dataset.severity=severity;if(eventId)card.dataset.eventId=eventId;
+ function toastCard({severity,title,reason,link,linkLabel,eventId,persistent=persistentSeverities.has(severity)}){
+  const card=element('article','notification-toast');card.dataset.severity=severity;if(eventId)card.dataset.eventId=eventId;if(persistent)card.dataset.persistent='true';
   const head=element('div','notification-meta');head.append(element('span','notification-severity',severity),element('span','',title));
   const actions=element('div','notification-actions');
   if(link){const anchor=element('a','button',linkLabel);anchor.href=link;anchor.addEventListener('click',()=>removeToast(card));actions.append(anchor);}
@@ -180,7 +184,7 @@ window.NotificationShell=(()=>{
  async function noteToasts(current,arrivals,run=generation){
   // Without a fresh arrival result the bell still updates; existing toasts are
   // pruned but nothing new is admitted and the cursor is kept for a retry.
-  const fresh=[];
+  const fresh=[],settled=new Set();
   if(arrivals&&(toastSeen?toastSeen.cursor:null)===arrivals.from){
    const first=toastSeen===null;
    toastSeen={cursor:arrivals.cursor,revisions:toastSeen?.revisions||new Map()};
@@ -188,6 +192,7 @@ window.NotificationShell=(()=>{
     // Arrivals are delivered once per revision; the bounded memory only guards
     // against duplicate items inside one catch-up.
     const revision=Number(item.revision)||0,known=toastSeen.revisions.get(item.id);
+    if(item.read||item.dismissed||item.lifecycle==='resolved')settled.add(item.id);
     if(known!==undefined&&known>=revision)continue;
     toastSeen.revisions.delete(item.id);toastSeen.revisions.set(item.id,revision);
     if(!item.read&&!item.dismissed&&item.lifecycle!=='resolved'&&toastSeverities.has(item.severity))fresh.push(item);
@@ -196,7 +201,9 @@ window.NotificationShell=(()=>{
   }
   if(!toastSeen)return;
   let stack=toastStack();
-  for(const card of [...stack.querySelectorAll('[data-event-id]')]){const item=current.find(candidate=>candidate.id===card.dataset.eventId);if(item&&(item.read||item.dismissed))removeToast(card);}
+  // Persistent toasts leave once the notification is read, dismissed or resolved,
+  // as seen in the bell's recent page or in a newer arrival revision.
+  for(const card of [...stack.querySelectorAll('[data-event-id]')]){const item=current.find(candidate=>candidate.id===card.dataset.eventId);if(settled.has(card.dataset.eventId)||item&&(item.read||item.dismissed||item.lifecycle==='resolved'))removeToast(card);}
   if(!fresh.length){showStack(stack);return;}
   // Another open tab of this account may already have shown these revisions.
   // claimToasts never rejects; it falls back to this tab's own candidates.
@@ -207,9 +214,10 @@ window.NotificationShell=(()=>{
   if(!fresh.length){showStack(stack);return;}
   fresh.sort((a,b)=>(Number(b.created)||0)-(Number(a.created)||0)||(String(a.id)<String(b.id)?-1:1));
   if(fresh.length>TOAST_LIMIT){
+   // A replaced persistent toast keeps the summary persistent too.
+   const replacedPersistent=!!stack.querySelector('[data-persistent="true"]');
    clearToasts();
-   const severity=fresh.some(item=>item.severity==='critical')?'critical':'high';
-   const card=toastCard({severity,title:'notifications',reason:`${fresh.length} new ${severity==='critical'?'critical or high':'high'}-severity notifications need attention.`,link:'#notifications',linkLabel:'Open notification center'});
+   const card=toastCard(overflowSummary(fresh,replacedPersistent));
    stack.append(card);armToast(card);showStack(stack);return;
   }
   for(const item of fresh.reverse()){
@@ -217,8 +225,19 @@ window.NotificationShell=(()=>{
    const card=toastCard({severity:item.severity,title:readableSource(item.source)+(item.host_id?' · '+(typeof hostName==='function'?hostName(item.host_id):'server '+item.host_id):''),reason:item.reason||'Reason unavailable',link:safeLink(item.deep_link),linkLabel:'Open',eventId:item.id});
    stack.append(card);armToast(card);
   }
-  while(stack.children.length>TOAST_LIMIT)removeToast(stack.firstElementChild);
+  // Over the limit, the oldest auto-hiding toast goes first.
+  while(stack.children.length>TOAST_LIMIT)removeToast(stack.querySelector(':scope>:not([data-persistent="true"])')||stack.firstElementChild);
   showStack(stack);
+ }
+ // One summary for a burst: counts per severity, highest first, so mixed bursts
+ // read correctly. It persists when any member (or a replaced toast) would have.
+ function overflowSummary(fresh,replacedPersistent=false){
+  const counts=new Map();
+  for(const item of fresh)counts.set(item.severity,(counts.get(item.severity)||0)+1);
+  const order=Object.keys(severityRank).filter(key=>counts.has(key)).sort((a,b)=>severityRank[b]-severityRank[a]);
+  const severity=order[0]||'info',urgent=order.some(key=>persistentSeverities.has(key));
+  const breakdown=order.map(key=>`${counts.get(key)} ${key}`).join(', ');
+  return {severity,title:'notifications',reason:`${fresh.length} new notifications${urgent?' need attention':''}: ${breakdown}.`,link:'#notifications',linkLabel:'Open notification center',persistent:urgent||replacedPersistent};
  }
  node('modal')?.addEventListener('close',()=>{const stack=node('notification-toasts');if(stack&&stack.parentNode!==document.body){document.body.append(stack);showStack(stack);}});
  function schedule(run=generation){clearTimeout(timer);if(!started||document.hidden)return;timer=setTimeout(()=>{if(run===generation)refresh();},POLL_MS);}
@@ -398,7 +417,7 @@ window.NotificationShell=(()=>{
   const request=++centerRequestRevision,root=node('content'),page=await fetchCenterPage(revision,request);
   if(!page||!root.isConnected)return;
   const hostOptions=hosts.map(host=>`<option value="${esc(host.id)}" ${centerContext.hostId===host.id?'selected':''}>${esc(host.name)}</option>`).join('');
-  root.innerHTML=PatchyUI.heading('notifications','Your notification history.','Permission-filtered attention and recovery notes, kept separate from operational acknowledgement.')+`<section class="card notification-center-controls"><form id="notification-filters"><div class="form-grid"><label>Severity<select name="severity"><option value="">All severities</option>${['critical','high','medium','low','info'].map(value=>`<option value="${value}" ${centerContext.severity===value?'selected':''}>${value}</option>`).join('')}</select></label><label>Source<input name="source" value="${esc(centerContext.source)}" maxlength="40" pattern="[a-z0-9][a-z0-9_.-]*" placeholder="All sources"></label><label>Server<select name="host_id"><option value="">All servers</option>${hostOptions}</select></label></div><div class="actions"><label class="check"><input name="unread_only" type="checkbox" ${centerContext.unreadOnly?'checked':''}>Unread only</label><label class="check"><input name="include_dismissed" type="checkbox" ${centerContext.includeDismissed?'checked':''}>Include dismissed</label><button type="submit">Apply filters</button><button type="button" class="quiet" id="notification-filters-clear">Clear</button><button type="button" class="quiet" id="notification-center-read-shown" disabled>Mark shown read</button></div></form><p class="help">Read, Mark shown read, Dismiss and Restore affect only your account. Include dismissed shows what you dismissed; Restore returns it to your default history without marking it unread. Mark shown read covers only this page; anything that changes after it loaded stays unread. They never acknowledge an alert, resolve an incident, approve AI work or run remediation.</p></section><section id="notification-center-list" aria-label="Notification history"></section><div class="actions notification-center-pages"><button id="notification-center-prev">Previous</button><span class="help" id="notification-center-range"></span><button id="notification-center-next">Next</button></div><p class="help notification-center-coverage">Authenticated server push refreshes this page from durable, permission-filtered history. A 30-second polling fallback remains active. New high and critical notifications also appear briefly as toasts; hiding a toast leaves the notification unread. Complete failover acceptance remains planned.</p>`;
+  root.innerHTML=PatchyUI.heading('notifications','Your notification history.','Permission-filtered attention and recovery notes, kept separate from operational acknowledgement.')+`<section class="card notification-center-controls"><form id="notification-filters"><div class="form-grid"><label>Severity<select name="severity"><option value="">All severities</option>${['critical','high','medium','low','info'].map(value=>`<option value="${value}" ${centerContext.severity===value?'selected':''}>${value}</option>`).join('')}</select></label><label>Source<input name="source" value="${esc(centerContext.source)}" maxlength="40" pattern="[a-z0-9][a-z0-9_.-]*" placeholder="All sources"></label><label>Server<select name="host_id"><option value="">All servers</option>${hostOptions}</select></label></div><div class="actions"><label class="check"><input name="unread_only" type="checkbox" ${centerContext.unreadOnly?'checked':''}>Unread only</label><label class="check"><input name="include_dismissed" type="checkbox" ${centerContext.includeDismissed?'checked':''}>Include dismissed</label><button type="submit">Apply filters</button><button type="button" class="quiet" id="notification-filters-clear">Clear</button><button type="button" class="quiet" id="notification-center-read-shown" disabled>Mark shown read</button></div></form><p class="help">Read, Mark shown read, Dismiss and Restore affect only your account. Include dismissed shows what you dismissed; Restore returns it to your default history without marking it unread. Mark shown read covers only this page; anything that changes after it loaded stays unread. They never acknowledge an alert, resolve an incident, approve AI work or run remediation.</p></section><section id="notification-center-list" aria-label="Notification history"></section><div class="actions notification-center-pages"><button id="notification-center-prev">Previous</button><span class="help" id="notification-center-range"></span><button id="notification-center-next">Next</button></div><p class="help notification-center-coverage">Authenticated server push refreshes this page from durable, permission-filtered history. A 30-second polling fallback remains active. New notifications also appear as toasts: info, low and medium toasts hide after a few seconds (pausing while you hover or focus them), and high and critical toasts stay until you hide them, read or dismiss the notification, or sign out. Hiding a toast leaves the notification unread. Complete failover acceptance remains planned.</p>`;
   applyCenterPage(page,false);
   node('notification-filters').querySelector('.form-grid').insertAdjacentHTML('beforeend',statusFilterField());
   node('notification-filters').onsubmit=event=>{event.preventDefault();const form=new FormData(event.currentTarget);navigateCenter({offset:0,severity:String(form.get('severity')||''),source:String(form.get('source')||'').trim(),hostId:String(form.get('host_id')||''),lifecycle:lifecycleFilter(form.get('lifecycle')),unreadOnly:form.has('unread_only'),includeDismissed:form.has('include_dismissed')},revision);};
