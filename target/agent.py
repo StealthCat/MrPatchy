@@ -93,10 +93,21 @@ def response_service_properties(value):
 def response_service_state(value):
     return 'healthy' if (value['LoadState']=='loaded' and value['ActiveState']=='active' and value['SubState'] in ('running','exited') and value['Result']=='success' and value['ExecMainCode'] in (0,1) and value['ExecMainStatus']==0 and (value['SubState']!='running' or value['MainPID']>0)) else 'problem'
 
+AGENT_LIB='/usr/local/lib/mrpatchy'
+
+
+def _bridge():
+    """The deployed bridge module. The collector runs as python3 -I, which leaves the
+    script directory off sys.path, so add the managed library directory first."""
+    import sys
+    if AGENT_LIB not in sys.path:sys.path.insert(0,AGENT_LIB)
+    try:import bridge as module
+    except ImportError:from target import bridge as module
+    return module
+
+
 def response_service_boot():
-    value=Path('/proc/sys/kernel/random/boot_id').read_text()[:100].strip()
-    if not re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',value):raise ValueError('Boot identity unavailable')
-    return value
+    return _bridge().boot_id()
 
 def response_service_query(unit,timeout):
     try:from bridge import bounded
@@ -158,10 +169,9 @@ def reboot_state(flag=Path('/var/run/reboot-required'),packages=Path('/var/run/r
     validated; nothing is executed."""
     required=flag.is_file();names=[];truncated=False
     if not required:
-        try:
-            current=boot.read_text()[:100].strip()
-            required=bool(current) and marker.is_file() and marker.stat().st_size<200 and marker.read_text().strip()==current
-        except OSError:required=False
+        # One bounded, no-follow marker read compared with the validated boot identity.
+        try:required=_bridge().rpm_reboot_marker_current(marker,boot)
+        except (OSError,ValueError):required=False
     if required:
         try:
             if packages.is_file() and packages.stat().st_size<64_000:
@@ -5008,6 +5018,27 @@ def vendor_inspect(manifest):
 EVIDENCE_ROOT=Path('/var/lib/mrpatchy-evidence')
 
 
+EVIDENCE_HASH_SECONDS=30
+
+
+def bounded_fd_sha256(fd,limit,error,message,chunks=None):
+    """Hash fd to EOF, failing closed past `limit` bytes or the time budget.
+
+    One copy of the bounded verification read shared by vault, evidence,
+    response and repair checks. Returns (hexdigest, total bytes). When
+    `chunks` is a list, the bytes read are appended to it.
+    """
+    digest=hashlib.sha256();total=0;deadline=time.monotonic()+EVIDENCE_HASH_SECONDS
+    while True:
+        chunk=os.read(fd,65536)
+        if not chunk:break
+        total+=len(chunk)
+        if total>limit or time.monotonic()>deadline:raise error(message)
+        if chunks is not None:chunks.append(chunk)
+        digest.update(chunk)
+    return digest.hexdigest(),total
+
+
 def evidence_identity(info):
     return {k:getattr(info,'st_'+k) for k in ('dev','ino','size','uid','gid','mode','mtime_ns','ctime_ns','nlink')}
 
@@ -5088,14 +5119,8 @@ def evidence_status_open(directory,identifier):
     try:
         before=os.fstat(fd)
         if not stat.S_ISREG(before.st_mode) or before.st_uid!=0 or stat.S_IMODE(before.st_mode)!=0o600 or before.st_nlink!=1 or before.st_size>32*1024*1024:raise ValueError('Unsafe vault content')
-        digest=hashlib.sha256();total=0;deadline=time.monotonic()+30
-        while True:
-            chunk=os.read(fd,65536)
-            if not chunk:break
-            total+=len(chunk)
-            if total>32*1024*1024 or time.monotonic()>deadline:raise TimeoutError('Vault verification budget exceeded')
-            digest.update(chunk)
-        if evidence_identity(before)!=evidence_identity(os.fstat(fd)) or digest.hexdigest()!=receipt['snapshot']['sha256'] or total!=receipt['snapshot']['identity']['size']:raise ValueError('Vault content changed or does not match receipt')
+        sha256,total=bounded_fd_sha256(fd,32*1024*1024,TimeoutError,'Vault verification budget exceeded')
+        if evidence_identity(before)!=evidence_identity(os.fstat(fd)) or sha256!=receipt['snapshot']['sha256'] or total!=receipt['snapshot']['identity']['size']:raise ValueError('Vault content changed or does not match receipt')
         return receipt
     finally:os.close(fd)
 
@@ -5165,14 +5190,9 @@ def evidence_export(identifier,snapshot):
         try:
             before=os.fstat(fd)
             if not stat.S_ISREG(before.st_mode) or before.st_uid!=0 or stat.S_IMODE(before.st_mode)!=0o600 or before.st_nlink!=1 or before.st_size>32*1024*1024:raise ValueError('Unsafe vault content')
-            chunks=[];total=0;digest=hashlib.sha256();deadline=time.monotonic()+30
-            while True:
-                chunk=os.read(fd,65536)
-                if not chunk:break
-                total+=len(chunk)
-                if total>32*1024*1024 or time.monotonic()>deadline:raise ValueError('Evidence export exceeded its budget')
-                chunks.append(chunk);digest.update(chunk)
-            if evidence_identity(before)!=evidence_identity(os.fstat(fd)) or evidence_identity(before)!=evidence_identity(os.stat('content',dir_fd=directory,follow_symlinks=False)) or digest.hexdigest()!=snapshot['sha256'] or total!=snapshot['identity']['size']:raise ValueError('Preserved evidence changed during export')
+            chunks=[]
+            sha256,total=bounded_fd_sha256(fd,32*1024*1024,ValueError,'Evidence export exceeded its budget',chunks)
+            if evidence_identity(before)!=evidence_identity(os.fstat(fd)) or evidence_identity(before)!=evidence_identity(os.stat('content',dir_fd=directory,follow_symlinks=False)) or sha256!=snapshot['sha256'] or total!=snapshot['identity']['size']:raise ValueError('Preserved evidence changed during export')
             if evidence_status_open(directory,identifier)!=receipt:raise ValueError('Evidence receipt changed during export')
             return {'id':identifier,'snapshot':snapshot,'content_base64':base64.b64encode(b''.join(chunks)).decode('ascii')}
         finally:os.close(fd)
@@ -5279,14 +5299,8 @@ def response_file(directory,name,plan,modes):
     try:
         before=os.fstat(fd);actual=evidence_identity(before)
         if not stat.S_ISREG(before.st_mode) or any(actual[k]!=expected[k] for k in ('dev','ino','size','uid','gid','mtime_ns','nlink')) or stat.S_IMODE(before.st_mode) not in modes:raise ValueError('Response inode or metadata does not match approval')
-        digest=hashlib.sha256();total=0;deadline=time.monotonic()+30
-        while True:
-            chunk=os.read(fd,65536)
-            if not chunk:break
-            total+=len(chunk)
-            if total>32*1024*1024 or time.monotonic()>deadline:raise ValueError('Response verification budget exceeded')
-            digest.update(chunk)
-        if digest.hexdigest()!=plan['file']['sha256'] or total!=expected['size'] or response_xattrs(fd)!=plan['xattrs'] or evidence_identity(before)!=evidence_identity(os.fstat(fd)) or evidence_identity(before)!=evidence_identity(os.stat(name,dir_fd=directory,follow_symlinks=False)):raise ValueError('Response bytes or metadata changed')
+        sha256,total=bounded_fd_sha256(fd,32*1024*1024,ValueError,'Response verification budget exceeded')
+        if sha256!=plan['file']['sha256'] or total!=expected['size'] or response_xattrs(fd)!=plan['xattrs'] or evidence_identity(before)!=evidence_identity(os.fstat(fd)) or evidence_identity(before)!=evidence_identity(os.stat(name,dir_fd=directory,follow_symlinks=False)):raise ValueError('Response bytes or metadata changed')
         return fd
     except BaseException:os.close(fd);raise
 
@@ -5881,14 +5895,9 @@ def repair_stage_status_open(directory,identifier,plan):
         finish=response_json(directory,'finish-intent.json')
         if set(finish)!={'id','plan_digest','identity'} or finish['id']!=identifier or finish['plan_digest']!=repair_digest(plan):raise ValueError('Unbound staging finish intent')
         with repair_payload(directory,'payload',plan) as (fd,identity):
-            digest=hashlib.sha256();deadline=time.monotonic()+30
-            while True:
-                data=os.read(fd,65536)
-                if not data:break
-                if time.monotonic()>deadline:raise TimeoutError('Staging hash budget exceeded')
-                digest.update(data)
-            if identity!=finish['identity'] or identity['size']!=entry['size'] or digest.hexdigest()!=entry['sha256']:raise ValueError('Staged bytes do not match approved artifact')
-            result['payload']={'sha256':digest.hexdigest(),'size':identity['size'],'identity':identity}
+            sha256,_=bounded_fd_sha256(fd,entry['size'],TimeoutError,'Staging hash budget exceeded')
+            if identity!=finish['identity'] or identity['size']!=entry['size'] or sha256!=entry['sha256']:raise ValueError('Staged bytes do not match approved artifact')
+            result['payload']={'sha256':sha256,'size':identity['size'],'identity':identity}
         result.update(state='staged',received=entry['size']);result['facts']['payload_verified']=True
         if response_present(directory,'staged.json'):
             if response_json(directory,'staged.json')!={'id':identifier,'plan_digest':repair_digest(plan),'payload':result['payload']}:raise ValueError('Staging completion record changed')
@@ -5995,13 +6004,8 @@ def repair_stage_finish(identifier,plan):
         current=repair_stage_status_open(directory,identifier,plan)
         if current['state']!='receiving' or current['received']!=entry['size']:return current
         with repair_payload(directory,'payload.partial',plan) as (fd,identity):
-            digest=hashlib.sha256();deadline=time.monotonic()+30
-            while True:
-                data=os.read(fd,65536)
-                if not data:break
-                if time.monotonic()>deadline:raise TimeoutError('Staging hash budget exceeded')
-                digest.update(data)
-            if digest.hexdigest()!=entry['sha256']:raise ValueError('Transferred bytes do not match approved artifact')
+            sha256,_=bounded_fd_sha256(fd,entry['size'],TimeoutError,'Staging hash budget exceeded')
+            if sha256!=entry['sha256']:raise ValueError('Transferred bytes do not match approved artifact')
         readiness=repair_readiness(plan['quarantine_id'],plan['quarantine_plan'],plan['manifest'])
         if readiness['state']!='ready':
             current.update(state='blocked',readiness=readiness);return current
@@ -6039,17 +6043,12 @@ def repair_published_file(parent,name,plan):
     try:
         info=os.fstat(fd);before=repair_payload_identity(info)
         if before!=expected or response_xattrs(fd):raise ValueError('Published identity or metadata changed')
-        digest=hashlib.sha256();deadline=time.monotonic()+30
-        while True:
-            data=os.read(fd,65536)
-            if not data:break
-            if time.monotonic()>deadline:raise TimeoutError('Published hash budget exceeded')
-            digest.update(data)
+        sha256,_=bounded_fd_sha256(fd,expected['size'],TimeoutError,'Published hash budget exceeded')
         # ctime is deliberately excluded from the pre-move approved identity,
         # but must remain stable during each individual verification read.
         attrs=response_xattrs(fd)
-        if digest.hexdigest()!=plan['payload']['sha256'] or attrs or evidence_identity(os.fstat(fd))!=evidence_identity(info) or evidence_identity(os.stat(name,dir_fd=parent,follow_symlinks=False))!=evidence_identity(info):raise ValueError('Published bytes or namespace changed')
-        return {'sha256':digest.hexdigest(),'size':before['size'],'identity':before}
+        if sha256!=plan['payload']['sha256'] or attrs or evidence_identity(os.fstat(fd))!=evidence_identity(info) or evidence_identity(os.stat(name,dir_fd=parent,follow_symlinks=False))!=evidence_identity(info):raise ValueError('Published bytes or namespace changed')
+        return {'sha256':sha256,'size':before['size'],'identity':before}
     finally:os.close(fd)
 
 

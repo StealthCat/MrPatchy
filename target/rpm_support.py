@@ -351,16 +351,21 @@ def artifact_files(inv, root, access, name, version, architecture):
             except OSError:pass
 
 
+def _bridge():
+    if '/usr/local/lib/mrpatchy' not in sys.path:sys.path.insert(0,'/usr/local/lib/mrpatchy')
+    try:import bridge as module
+    except ImportError:from target import bridge as module
+    return module
+
+
 def validated_boot_id(boot=Path('/proc/sys/kernel/random/boot_id')):
-    value=boot.read_text()[:100].strip()
-    if not re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',value):raise ValueError('Boot identity unavailable')
-    return value
+    return _bridge().boot_id(boot)
 
 
 def write_reboot_marker(marker=Path('/opt/drpatch/rpm-reboot-required'),boot=Path('/proc/sys/kernel/random/boot_id'),value=None):
     # The marker is later compared with the validated boot id; never persist unvalidated text.
     value=validated_boot_id(boot) if value is None else value
-    if not re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',value):raise ValueError('Boot identity unavailable')
+    if not _bridge().valid_boot_id(value):raise ValueError('Boot identity unavailable')
     marker.write_text(value)
 
 
