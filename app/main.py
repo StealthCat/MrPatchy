@@ -15,7 +15,7 @@ import time
 import uuid
 from fastapi import FastAPI, HTTPException, Request, Response, Depends, Query
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, PlainTextResponse, JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import select, func, update, case, or_, not_, text, String, LargeBinary, cast
@@ -156,7 +156,7 @@ def authenticate(request:Request,minimum):
             raise HTTPException(403,'Administrator access required' if minimum=='admin' else 'This role cannot perform that operation')
         host_path=re.match(r'^/api/(?:hosts|operations)/([^/]+)',path)
         if host_path:
-            host=s.get(Host,host_path.group(1))
+            host=s.get(Host,host_path.group(1),options=[load_only(Host.id,Host.enabled,Host.deleted_at)])
             if host and host.deleted_at and identity.role!='admin':raise HTTPException(403,'Deleted server records require administrator access')
             lifecycle_action=path=='/api/hosts/'+host_path.group(1) or path=='/api/hosts/'+host_path.group(1)+'/lifecycle'
             metadata_export=bool(re.fullmatch(r'/api/hosts/[^/]+/security/(?:quarantines/[^/]+/export|export)',path))
@@ -188,8 +188,8 @@ def host_change(host_id,allow_quarantined=False,allow_inactive=False):
         yield
     finally: lock.release()
 
-def host_or_404(s,host_id):
-    h=s.get(Host,host_id)
+def host_or_404(s,host_id,*,options=None):
+    h=s.get(Host,host_id,options=options)
     if not h: raise HTTPException(404,'Server not found')
     return h
 
@@ -213,8 +213,13 @@ def public_job(job):
     result=object_dict(job,('payload',))
     result['ai_deferred']=isinstance(job.payload,dict) and job.payload.get('_ai_deferred') is True
     return result
+# A fresh shell must request the scripts and styles that belong to its release.
+shell_html = re.sub(r'((?:src|href)="/static/[^"]+\.(?:js|css))"', rf'\1?v={APP_VERSION}"',
+                    (static / 'index.html').read_text(encoding='utf-8'))
+
 @app.get('/')
-def index(): return FileResponse(static/'index.html')
+def index():
+    return HTMLResponse(shell_html, headers={'Cache-Control': 'no-cache'})
 @app.get('/healthz')
 def health(): return {'status':'ok','version':APP_VERSION}
 class Login(BaseModel):
@@ -727,10 +732,20 @@ def save_server_ai_policy(host_id:str,body:ServerAIInput,user=Depends(admin_user
 @app.get('/api/hosts/{host_id}/summary')
 def host_summary(host_id:str,user=Depends(viewer_user)):
     with Session() as s:
-        h=host_or_404(s,host_id); cfg=config(s); now=time.time()
-        packages=list(s.scalars(select(Package).where(Package.host_id==host_id)))
-        updates=[p for p in packages if p.candidate]
-        behaviors=list(s.execute(select(Behavior.verdict,Behavior.approved).where(Behavior.host_id==host_id)))
+        h=host_or_404(s,host_id,options=[defer(Host.baseline)]); cfg=config(s); now=time.time()
+        has_update = Package.candidate != ''
+        cutoff = case({priority: now - hours * 3600 for priority, hours in cfg['deadlines'].items()},
+                      value=Package.priority)
+        packages, updates, held, overdue = s.execute(select(
+            func.count(), func.count(case((has_update, 1))),
+            func.count(case((Package.held.is_(True), 1))),
+            func.count(case((has_update & (Package.available_since < cutoff), 1))),
+        ).select_from(Package).where(Package.host_id == host_id)).one()
+        unapproved = Behavior.approved.is_(False)
+        investigations, awaiting_review, pending_ai = s.execute(select(
+            func.count(), func.count(case((unapproved, 1))),
+            func.count(case((unapproved & Behavior.verdict.in_(('pending', 'error')), 1))),
+        ).select_from(Behavior).where(Behavior.host_id == host_id)).one()
         jobs=dict(s.execute(select(Job.state,func.count()).where(Job.host_id==host_id).group_by(Job.state)).all())
         last=s.scalar(select(Job).where(Job.host_id==host_id,Job.action=='patch').order_by(Job.created.desc(),Job.id).limit(1))
         lifecycle=os_lifecycle.evaluate(h.inventory,now,cfg['repo_minutes']*120)
@@ -738,10 +753,8 @@ def host_summary(host_id:str,user=Depends(viewer_user)):
                 'system':{k:h.inventory.get(k) for k in ('os','architecture','foreign_architectures','package_manager','machine_id','collected')},
                 'collector':{'collected':h.telemetry.get('collected'), 'hashed_at':h.telemetry.get('hashed_at'),
                              'processes':len(h.telemetry.get('processes',[])), 'managed_files':len(h.telemetry.get('managed',{}))},
-                'counts':{'packages':len(packages),'updates':len(updates),'held':sum(p.held for p in packages),
-                          'overdue':sum(now>p.available_since+cfg['deadlines'][p.priority]*3600 for p in updates),
-                          'investigations':len(behaviors),'unapproved':sum(not r.approved for r in behaviors),
-                          'pending_ai':sum(not r.approved and r.verdict in ('pending','error') for r in behaviors)},
+                'counts':{'packages':packages,'updates':updates,'held':held,'overdue':overdue,
+                          'investigations':investigations,'unapproved':awaiting_review,'pending_ai':pending_ai},
                 'jobs':jobs,'last_patch':object_dict(last,('payload',)) if last else None,
                 'lifecycle':lifecycle,'reboot':reboot_status.evaluate(h.inventory)}
 
@@ -789,7 +802,8 @@ def fleet_spool_health(user=Depends(viewer_user)):
 @app.get('/api/hosts/{host_id}/spool-health')
 def host_spool_health(host_id:str,user=Depends(viewer_user)):
     with Session() as s:
-        h=host_or_404(s,host_id);require_host_read(s,host_id,user)
+        h=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at,Host.telemetry)])
+        require_host_read(s,host_id,user)
         return agent_spool_health.health(h)
 
 RECOVERY_RECEIPTS='recovery-receipts'
