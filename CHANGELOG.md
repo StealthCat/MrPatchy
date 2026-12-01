@@ -1,3 +1,10 @@
+## 1.168.3 — 2026-12-01
+
+1. [PR #1990](https://github.com/StealthCat/MrPatchy/pull/1990): The target agent's vault, evidence, response and repair verification checks now share one bounded SHA-256 read. Repair payload and publication checks now stop at the approved artifact size instead of reading a growing file until the 30-second budget runs out. Compatibility: no controller, API, schema or authorization change. An oversized repair payload still fails closed, just sooner. P3 slice of #190, which stays open.
+2. [PR #1995](https://github.com/StealthCat/MrPatchy/pull/1995): The target bridge now provides the single validated boot-identity reader, shared by the agent, the RPM helper and the health action. It also provides a bounded RPM reboot-marker check that does not follow symlinks and reads at most 200 bytes from a regular file. A replaced marker therefore cannot point the root bridge at a device or a huge file. A missing, irregular, oversized or unreadable marker means no reboot is required. Compatibility: no controller, API, schema or authorization change. The updated target helper takes effect when the agent is next updated. P3 slice of #190, which stays open.
+
+Integrated together through batch [PR #1998](https://github.com/StealthCat/MrPatchy/pull/1998). This source update does not publish a Docker image.
+
 ## 1.168.2 — 2026-12-01
 
 1. [PR #1991](https://github.com/StealthCat/MrPatchy/pull/1991): Live investigations now read the configured model and API key together in one query during lease validation. This removes a database round trip, and the existing lease safeguards are unchanged. Compatibility: no schema, configuration, API, model-quality, evidence, authorization or accounting change. Wall-clock throughput and production latency gains remain unmeasured. Fixes #1989.
