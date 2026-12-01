@@ -280,3 +280,14 @@ def test_trivy_vulnerabilities_must_be_absent_null_or_a_list():
     for bad in ({}, "", {"x": 1}, 0):
         problems = policy.evaluate(result(Vulnerabilities=bad), {"exceptions": []}, TODAY)[0]
         assert any("unrecognisable vulnerabilities" in p for p in problems), bad
+
+
+def test_same_id_can_have_one_exception_per_scope():
+    both = {"exceptions": exc(id="CVE-2026-0001")["exceptions"] + os_exc(id="CVE-2026-0001")["exceptions"]}
+    pip = report({"id": "CVE-2026-0001", "aliases": [], "fix_versions": []})
+    for order in (both, {"exceptions": both["exceptions"][::-1]}):
+        problems, accepted = policy.evaluate([pip, trivy_report(OS_FIXED_HIGH)], order, TODAY)
+        assert problems == [] and len(accepted) == 2
+    dup = {"exceptions": os_exc(id="CVE-2026-0001")["exceptions"] * 2}
+    assert any("listed twice in scope image-os" in p
+               for p in policy.evaluate(trivy_report(OS_FIXED_HIGH), dup, TODAY)[0])

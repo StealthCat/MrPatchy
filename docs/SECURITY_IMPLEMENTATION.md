@@ -76,7 +76,8 @@ exception that names an ungated finding counts as used. OS exceptions carry
 pip-audit and npm reports. An exception matches only findings of its own scope, and
 because CI evaluates the two scopes in separate jobs, each run reports as unused only
 the exceptions of a scope it evaluated. Every run still rejects malformed, expired and
-unknown-scope entries. A Trivy report that detected no
+unknown-scope entries. One id may have one exception per scope; a second entry for the
+same id in the same scope fails. A Trivy report that detected no
 OS, has no OS-package result or marks the OS end of support fails. The image's Python
 packages are not read from this report, because pip-audit already gates the lock they
 come from. The Caddy image and live GitHub alert state are not covered, and a

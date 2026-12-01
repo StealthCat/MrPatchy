@@ -57,8 +57,10 @@ def load_exceptions(data, today):
             problems.append(f"{label} expired on {expires}; fix the dependency or renew with review")
         elif (expires - today).days > MAX_EXCEPTION_DAYS:
             problems.append(f"{label} expires more than {MAX_EXCEPTION_DAYS} days ahead")
+        elif (scope, item["id"]) in active:
+            problems.append(f"{label} is listed twice in scope {scope}; keep one entry")
         else:
-            active[item["id"]] = item
+            active[(scope, item["id"])] = item
     return problems, active
 
 
@@ -221,26 +223,26 @@ def evaluate(reports, exceptions, today):
         problems.extend(report_problems)
         scope = _scope(report)
         evaluated.add(scope)
-        active = {k: v for k, v in valid.items() if v.get("scope", DEPENDENCY_SCOPE) == scope}
+        active = {ident: v for (s, ident), v in valid.items() if s == scope}
         for name, primary, ids, fixes in findings:
             hit = next((i for i in ids if i in active), None)
             if hit:
-                used.add(hit)
+                used.add((scope, hit))
                 accepted.append(f"{name}: {hit} accepted until {active[hit]['expires']} (owner {active[hit]['owner']})")
             else:
                 problems.append(f"{name}: {primary} is unresolved (fixed in: {fixes})")
         # Ungated OS findings never fail, but an exception naming one is still in use.
         unfixed = 0
         for _name, _primary, ids, fixes in ungated:
-            used.update(i for i in ids if i in active)
+            used.update((scope, i) for i in ids if i in active)
             unfixed += fixes == "none published"
         if ungated:
             accepted.append(f"not gated: {len(ungated)} OS-package findings in "
                             f"{report.get('ArtifactName') or 'image'} ({unfixed} with no published fix, "
                             f"{len(ungated) - unfixed} fixed at a severity below "
                             f"{'/'.join(sorted(OS_GATED_SEVERITIES))})")
-    for ident in sorted(set(valid) - used):
-        if valid[ident].get("scope", DEPENDENCY_SCOPE) in evaluated:
+    for scope, ident in sorted(set(valid) - used):
+        if scope in evaluated:
             problems.append(f"exception {ident} matches no finding; remove it")
     return problems, accepted
 
