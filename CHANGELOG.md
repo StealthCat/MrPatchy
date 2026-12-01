@@ -1,4 +1,4 @@
-## 1.165.12 — 2026-11-29
+## 1.165.12 — 2026-12-01
 
 1. [PR #1934](https://github.com/StealthCat/MrPatchy/pull/1934): Development process (owner instruction, 2026-12-01).
    - Workers write `Fixes #N` when a PR fully delivers an issue's own scope, and `Refs #N` with a remaining list otherwise.
