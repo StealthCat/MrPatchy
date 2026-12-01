@@ -361,6 +361,13 @@ def investigation_input(evidence):
     # The exact process identity is a local follow-up selector, not model input.
     # Retain it in the observation/assessment snapshot without widening sharing.
     evidence.pop('process_identity',None)
+    # Trusted-verification bookkeeping stays local; only a repository hash
+    # mismatch (a strong signal) is shared, compactly, with the provider.
+    verification=evidence.pop('trusted_verification',None)
+    if isinstance(verification,dict) and verification.get('status')=='mismatch':
+        evidence['trusted_verification']={'status':'mismatch','files':[
+            {key:item.get(key) for key in ('role','path','sha256','expected_sha256','package','version','method') if key in item}
+            for item in verification.get('files',[]) if isinstance(item,dict) and item.get('status')=='mismatch'][:16]}
     details=evidence.get('investigation',{}).get('details',{}) if isinstance(evidence.get('investigation'),dict) else {}
     contract=details.get('known_good_context') if isinstance(details,dict) else None
     if isinstance(contract,dict):contract.pop('observation',None)

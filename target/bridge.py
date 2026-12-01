@@ -175,6 +175,66 @@ def process_evidence(req):
         'No stable running process matches the recorded executable path and SHA-256; identity or context is unavailable, changed, or outside the collection budget')
     return result
 
+PACKAGE_OWNER_LIMIT=512
+_MERGED_PREFIXES=('/bin/','/sbin/','/lib/','/lib32/','/lib64/','/libx32/')
+
+
+def _owner_aliases(path):
+    """The path itself, then its merged-/usr alias (dpkg may record either)."""
+    if path.startswith('/usr/') and path[4:].startswith(_MERGED_PREFIXES):return [path,path[4:]]
+    if path.startswith(_MERGED_PREFIXES):return [path,'/usr'+path]
+    return [path]
+
+
+def _dpkg_owner(path):
+    for candidate in _owner_aliases(path):
+        out,err,code=bounded(['dpkg-query','-S','--',candidate],timeout=10,limit=64000,allowed_codes=(0,1),return_status=True)
+        lines=[line for line in out.splitlines() if line.strip()]
+        if code or not lines:continue
+        # Diversions or several owners make ownership ambiguous: no hint.
+        if len(lines)!=1 or lines[0].startswith(('diversion by','local diversion')):return None
+        owners,separator,owned=lines[0].rpartition(': ')
+        if not separator or owned!=candidate or ',' in owners:return None
+        out,err,code=bounded(['dpkg-query','-W','-f','${Package}\t${Version}\t${Architecture}\t${db:Status-Abbrev}\n','--',owners],
+                             timeout=10,limit=8000,allowed_codes=(0,1),return_status=True)
+        rows=[line.split('\t') for line in out.splitlines() if line.strip()]
+        if code or len(rows)!=1 or len(rows[0])!=4 or rows[0][3].strip()!='ii':return None
+        package,version,architecture,_=rows[0]
+        return {'package':package,'version':version,'architecture':architecture,'path':candidate}
+    return None
+
+
+def _rpm_owner(path):
+    for candidate in _owner_aliases(path):
+        out,err,code=bounded(['rpm','--noplugins','-q','-f','--qf','%{NAME}\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}\t%{ARCH}\n','--',candidate],
+                             timeout=10,limit=8000,allowed_codes=(0,1),return_status=True)
+        rows=[line.split('\t') for line in out.splitlines() if line.strip()]
+        if code or not rows:continue
+        if len(rows)!=1 or len(rows[0])!=3:return None
+        package,version,architecture=rows[0]
+        return {'package':package,'version':version,'architecture':architecture,'path':candidate}
+    return None
+
+
+def package_owners(paths):
+    """Read-only package-database ownership hints for recorded file paths.
+
+    The answer is an untrusted hint: the controller only accepts a file as
+    verified when its recorded SHA-256 equals bytes it authenticated itself
+    from the server's signed repositories."""
+    if not isinstance(paths,list) or not paths or len(paths)>PACKAGE_OWNER_LIMIT:raise ValueError('Invalid package owner request')
+    for path in paths:
+        if not isinstance(path,str) or not path.startswith('/') or len(path)>4095 or any(ord(c)<32 for c in path) or '/../' in path+'/':
+            raise ValueError('Invalid package owner path')
+    rpm=rpm_backend();owner=_rpm_owner if rpm else _dpkg_owner
+    deadline=time.monotonic()+90;owners={};incomplete=False
+    for path in dict.fromkeys(paths):
+        if time.monotonic()>deadline:incomplete=True;break
+        try:owners[path]=owner(path)
+        except (OSError,RuntimeError,TimeoutError,ValueError,subprocess.TimeoutExpired):owners[path]=None
+    return {'version':1,'backend':'rpm' if rpm else 'dpkg','owners':owners,'incomplete':incomplete}
+
+
 def recovery_hook(operation,identifier):
     hook=Path('/etc/mrpatchy/rollback')
     info=hook.stat()
@@ -564,6 +624,7 @@ def handle(req):
         from agent import security_scan
         return security_scan(req.get('paths'))
     if action == 'evidence': return process_evidence(req)
+    if action == 'package-owners': return package_owners(req.get('paths'))
     if action == 'operation-status':
         with open(ROOT/'bridge.lock','a') as lock:
             try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -713,7 +774,7 @@ def main():
     if len(raw)>4_000_000: raise ValueError('Request too large')
     request = json.loads(raw)
     if not isinstance(request, dict): raise ValueError('Request must be a JSON object')
-    if request.get('action') in ('snapshot','events','ack','evidence','backups','operation-status','release-status'):
+    if request.get('action') in ('snapshot','events','ack','evidence','package-owners','backups','operation-status','release-status'):
         # The collector writes snapshots atomically. Reading them must never
         # wait behind a long APT installation holding the mutation lock.
         print(json.dumps(handle(request)))

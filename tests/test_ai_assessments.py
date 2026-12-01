@@ -121,6 +121,10 @@ def test_followup_binds_authenticated_vendor_provenance_without_sharing_host_obs
                 'NoNewPrivs:\t1','Seccomp:\t2']}}
     monkeypatch.setattr(ai.transport,'post',post)
     monkeypatch.setattr(worker.ssh,'call',lambda *args,**kwargs:copy.deepcopy(followup))
+    # This fixture is fully vendor-verified, so trusted verification would resolve it
+    # without AI (#1980); bypass that stage to exercise the AI follow-up binding.
+    from app import repository_verification
+    monkeypatch.setattr(repository_verification,'eligible',lambda *args:False)
     worker.investigate_one();assert len(sent)==2
     record=admin.get('/api/investigations/subject/history/'+current(admin)['items'][0]['id']).json()
     contract=record['snapshot']['investigation']['details']['known_good_context']

@@ -64,7 +64,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = '1.167.0'
+APP_VERSION = '1.168.0'
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -1070,10 +1070,14 @@ def key_upload(host_id:str,body:KeyInput,user=Depends(admin_user)):
     with Session() as s:
         host_or_404(s,host_id); return {'job_id':worker.enqueue(s,host_id,'key',body.model_dump())}
 @app.get('/api/investigations')
-def investigations(host_id:str='',offset:int=0,limit:int=500,cached:bool=False,user=Depends(viewer_user)):
+def investigations(host_id:str='',offset:int=0,limit:int=500,cached:bool=False,id:str='',user=Depends(viewer_user)):
     if offset<0 or not 1<=limit<=500:raise HTTPException(400,'Invalid investigation pagination')
+    # id= narrows the same list to one exact finding (notification deep links, #1979).
+    # It is always combined with host_id so a link can never cross server scope.
+    if id and (not host_id or len(id)>64):raise HTTPException(400,'Invalid investigation identifier')
     with Session() as s:
         stmt=select(Behavior).order_by(Behavior.approved,Behavior.last_seen.desc(),Behavior.id)
+        if id:stmt=stmt.where(Behavior.id==id)
         if host_id:
             host_or_404(s,host_id);require_host_read(s,host_id,user)
             stmt=stmt.where(Behavior.host_id==host_id)
@@ -1932,6 +1936,13 @@ def investigation_status_servers(user=Depends(admin_user)):
     from . import triage_queue_servers
     with Session() as s:
         return triage_queue_servers.status(s)
+
+@app.get('/api/investigation-status/trusted-verification')
+def investigation_status_trusted_verification(user=Depends(admin_user)):
+    """How many pending process behaviors were verified without AI, and why the rest were not. Read-only."""
+    from . import repository_verification
+    with Session() as s:
+        return repository_verification.status(s)
 
 @app.get('/api/hosts/{host_id}/history/{record_id}')
 def history_detail(host_id:str,record_id:str,kind:str='inventory',user=Depends(admin_user)):

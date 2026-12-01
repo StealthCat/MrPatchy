@@ -519,6 +519,10 @@ def main():
             ssh_requests.append(request)
             return deepcopy(FIXTURE_FOLLOW_UP)
         worker.ssh.call = ssh_fixture
+        # The benchmark measures the AI pipeline: no pre-AI package-ownership hints.
+        from app import repository_verification
+        def owners_disabled(*a, **kw):raise RuntimeError('package-owners disabled in the AI benchmark')
+        cleanup.enter_context(patch.object(repository_verification, 'target_call', lambda: owners_disabled))
         original_assess = worker._assess_behavior
         def admission(s,row,*a):
             samples['admission'].append((time.perf_counter()-begin.get())*1000)
