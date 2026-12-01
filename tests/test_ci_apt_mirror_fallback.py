@@ -175,3 +175,32 @@ def test_fallback_mirror_still_requires_the_archive_signature(tmp_path, mirror):
                                     other)
     assert status != 0 and not lists, output
     assert 'NO_PUBKEY' in output or 'not signed' in output or 'signature' in output.lower(), output
+
+
+# A valid list whose entries omit ``priority``. APT ranks such entries after every
+# explicit priority, so the regional fallback must not get a lower number than them.
+UNRANKED_MIRRORS = ('http://azure.archive.ubuntu.com/ubuntu/\n'
+                    'https://archive.ubuntu.com/ubuntu/\n')
+
+
+def test_omitted_priorities_still_rank_primary_ahead_of_regional_fallback(tmp_path):
+    configured = configure(tmp_path, UNRANKED_MIRRORS)
+    assert configured == ('https://archive.ubuntu.com/ubuntu/\tpriority:1\n'
+                          'http://azure.archive.ubuntu.com/ubuntu/\tpriority:2\n')
+    assert configure(tmp_path, configured) == configured
+    # Mixed: an explicit regional priority and an unranked security entry.
+    mixed = configure(tmp_path / 'mixed', '# runner list\n'
+                      'http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\n'
+                      'https://security.ubuntu.com/ubuntu/\n')
+    assert mixed == ('# runner list\n'
+                     'https://archive.ubuntu.com/ubuntu/\tpriority:1\n'
+                     'https://security.ubuntu.com/ubuntu/\tpriority:2\n'
+                     'http://azure.archive.ubuntu.com/ubuntu/\tpriority:3\n')
+
+
+def test_omitted_priorities_use_healthy_primary_without_touching_fallback(tmp_path, mirror):
+    configured = configure(tmp_path, UNRANKED_MIRRORS)
+    status, output, lists = refresh(tmp_path, to_local(configured, mirror, {'https://archive.ubuntu.com/ubuntu/'}),
+                                    mirror['key'])
+    assert status == 0 and lists, output
+    assert 'Could not connect' not in output and 'Ign:' not in output, output
