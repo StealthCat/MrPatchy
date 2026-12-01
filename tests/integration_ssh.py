@@ -654,6 +654,27 @@ print(json.dumps(matches))"""
 
         run('docker','exec',name,'rm',startup)
         print('Native integrity checks passed: unchanged, modified, missing, restored, absent package, persistence and no verification scripts')
+        if not rpm:
+            # Live trusted repository verification (#1980): the target's package-owners hint
+            # names the package, and the controller fetches that exact version through the
+            # target's own signed APT configuration with a real `apt-get download`.
+            from app import repository_verification as trusted
+            inv=ssh.call(host,{'action':'inventory'})
+            paths=['/usr/sbin/sshd','/usr/bin/dash',fixture_path]
+            hints=trusted.owners(host,paths,call=ssh.call)
+            for path in paths[:2]:
+                owner=hints[path]
+                assert owner and owner['package'] in ('openssh-server','dash'),(path,owner)
+                files,source=trusted.fetch_debian(host.id,inv,{},owner['package'],owner['version'],owner['architecture'])
+                assert source['artifact_sha256'] and source['method'].startswith('apt-get download'),source
+                assert files.get(owner['path'])==run('docker','exec',name,'sha256sum',path).split()[0],(path,owner,len(files))
+            # The locally installed fixture is owned, but no configured repository serves it.
+            owner=hints[fixture_path]
+            assert owner and owner['package']=='patchy-fixture',owner
+            try:trusted.fetch_debian(host.id,inv,{},owner['package'],owner['version'],owner['architecture'])
+            except Exception as error:print('Unserved local package refused for trusted verification:',type(error).__name__,str(error)[:200])
+            else:raise AssertionError('A package no signed repository serves was authenticated')
+            print('Live trusted repository verification passed: package-owners hints and apt-get download from the target\'s signed repositories, merged-/usr ownership, unserved local package')
         key=next(iter(snapshot['inventory']['keys'].values()))
         ssh.call(host,{'action':'key','name':'review-fixture.gpg','data':key})
         source_path='/etc/yum.repos.d/review.repo' if rpm else '/etc/apt/sources.list.d/review.sources'
@@ -689,6 +710,21 @@ print(json.dumps(matches))"""
             except RuntimeError as error:assert 'signature' in str(error).lower(),error
             else:raise AssertionError('Unsigned RPM accepted')
             assert run('docker','exec',name,'rpm','-q','--qf','%{VERSION}','patchy-fixture')=='2.0'
+            # Live trusted repository verification (#1980): the package-owners hint names the
+            # package and DNF artifact-files authenticates its signature and header digests.
+            from app import repository_verification as trusted
+            access={'ca':ca,'mirrors':{'https://127.0.0.1:8443':'https://127.0.0.1:'+repo_port}}
+            inv=ssh.call(host,{'action':'inventory'})
+            owner=trusted.owners(host,[fixture_path],call=ssh.call)[fixture_path]
+            assert owner and owner['package']=='patchy-fixture' and owner['version']=='1:2.0-1' and owner['architecture']=='noarch',owner
+            files,source=trusted.fetch_rpm(host.id,inv,access,owner['package'],owner['version'],owner['architecture'])
+            assert source['method'].startswith('dnf download'),source
+            assert files.get(fixture_path)==run('docker','exec',name,'sha256sum',fixture_path).split()[0],(owner,files)
+            # The unsigned 3.0 package in the same repository is never authenticated.
+            try:trusted.fetch_rpm(host.id,inv,access,'patchy-fixture','1:3.0-1','noarch')
+            except Exception as error:print('Unsigned RPM refused for trusted verification:',type(error).__name__,str(error)[:200])
+            else:raise AssertionError('Unsigned RPM authenticated for trusted verification')
+            print('Live trusted repository verification passed: package-owners hint, DNF artifact-files signature and header digests, unsigned package refused')
         # Re-enrollment must replace old user-owned files with root-owned files.
         run('docker','exec',name,'chown','drpatch:drpatch','/usr/local/lib/mrpatchy/bridge.py')
         run('docker','exec',name,'bash','/tmp/enroll.sh')
