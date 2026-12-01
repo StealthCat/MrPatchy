@@ -1,3 +1,9 @@
+## 1.168.4 — 2026-12-01
+
+1. [PR #1997](https://github.com/StealthCat/MrPatchy/pull/1997): The paged server security panels now share one guarded pager. The latest page request wins: a failure from a superseded request no longer shows an error over the newer page. Compatibility: frontend-only; no API, schema, settings or authorization change. P3 slice of #192 (the panel-pager half, following #1992's history dialogs). #192 stays open.
+
+Integrated through [PR #2000](https://github.com/StealthCat/MrPatchy/pull/2000). This source update does not publish a Docker image.
+
 ## 1.168.3 — 2026-12-01
 
 1. [PR #1990](https://github.com/StealthCat/MrPatchy/pull/1990): The target agent's vault, evidence, response and repair verification checks now share one bounded SHA-256 read. Repair payload and publication checks now stop at the approved artifact size instead of reading a growing file until the 30-second budget runs out. Compatibility: no controller, API, schema or authorization change. An oversized repair payload still fails closed, just sooner. P3 slice of #190, which stays open.
