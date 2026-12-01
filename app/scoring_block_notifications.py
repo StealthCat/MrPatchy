@@ -17,7 +17,7 @@ from .update_scores import UpdateScore
 
 IDENTITY = dict(source='ai-scoring', kind='configuration-blocked',
                 subject_type='scoring-configuration', subject_id='update-scoring')
-LINK = '#settings/ai'
+LINK = '#settings/ai/limits'
 MESSAGE = ('AI update-importance scoring is blocked by a non-transient AI provider failure under the current '
            'model and API key, for example a rejected key, unavailable quota or an unsupported model. No '
            'automatic retry is scheduled, so no further paid request is sent for the affected updates. Review '

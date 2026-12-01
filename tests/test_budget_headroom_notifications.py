@@ -63,7 +63,7 @@ def test_headroom_below_smallest_call_notifies_admins_once_per_window(admin):
         item = event(session);current = revision(session, item)
         assert item.minimum_role == 'admin' and item.host_id == ''
         assert current.lifecycle == 'active' and current.severity == 'medium'
-        assert current.deep_link == '#settings/ai'
+        assert current.deep_link == '#settings/ai/limits'
         assert 'Only $0.05 of the shared daily AI spend cap of $0.1 (UTC day) remains' in current.reason
         assert 'smallest conservative reservation of $0.08' in current.reason
         assert '2026-11-01T00:00:00Z' in current.reason and 'not a provider invoice' in current.reason

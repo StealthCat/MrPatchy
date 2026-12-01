@@ -48,7 +48,7 @@ def test_migration_publishes_one_admin_only_info_record(admin):
     assert (revision, lifecycle, severity, subject) == (1, 'active', 'info', 'rate:6')
     assert '6 AI starts per hour' in reason and 'no spend control was relaxed' in reason
     [item] = visible('admin')
-    assert item['deep_link'] == '#settings/ai' and item['host_id'] == ''
+    assert item['deep_link'] == '#settings/ai/limits' and item['host_id'] == ''
     assert visible('viewer') == []
     assert revisions('legacy-migration-refused') == []
 

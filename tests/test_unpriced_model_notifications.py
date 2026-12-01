@@ -10,7 +10,7 @@ from app.security import seal
 # VERIFIED_AT forward (#966) cannot leave this clock before the window.
 NOW = float(ai_pricing.VERIFIED_AT + 86400)
 EXPIRED = ai_pricing.EXPIRES_AT + 60
-LINK = '#settings/ai'
+LINK = '#settings/ai/limits'
 
 
 def configure(*, model='gpt-5', mode='daily_cap', enabled=True):

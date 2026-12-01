@@ -200,7 +200,7 @@ def publish_notification(session,cfg,now=None):
     if state:
         severity,reason=NOTIFICATION_TEXT[state]
         notifications.publish(session,**NOTIFICATION,subject_revision=state,severity=severity,reason=reason,
-            deep_link='#settings/ai',minimum_role='admin',now=now)
+            deep_link='#settings/ai/limits',minimum_role='admin',now=now)
         return
     Event=notifications.NotificationEvent
     exists=session.scalar(select(Event.id).where(Event.source==NOTIFICATION['source'],Event.kind==NOTIFICATION['kind'],
@@ -208,4 +208,4 @@ def publish_notification(session,cfg,now=None):
     if exists:
         notifications.publish(session,**NOTIFICATION,subject_revision='resolved',severity='info',
             reason='The shared AI provider backoff no longer needs administrator attention.',
-            deep_link='#settings/ai',minimum_role='admin',lifecycle='resolved',now=now)
+            deep_link='#settings/ai/limits',minimum_role='admin',lifecycle='resolved',now=now)
