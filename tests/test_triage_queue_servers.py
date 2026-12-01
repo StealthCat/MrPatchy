@@ -188,8 +188,9 @@ def test_limited_page_total_and_capacity_share_one_backlog_read(admin):
     assert result['servers_with_backlog'] == 3 and result['truncated'] is True and result['max_servers'] == 2
     assert result['servers'][0]['active_leases'] == result['servers'][0]['investigation_limit'] == 1
     assert result['servers'][1]['name'] == 'srv-paused' and result['servers'][1]['paused'] is True
-    # The other two reads build the existing model/key retry signature.
-    assert len(statements) == 3
+    # One read builds the retry signature; the other returns backlog and capacity.
+    assert len(statements) == 2
+    assert sum('FROM settings' in statement for statement in statements) == 1
     assert sum('FROM behaviors' in statement for statement in statements) == 1
     if engine.dialect.name == 'mysql':
         assert 'FORCE INDEX FOR JOIN (ix_ai_triage_claims_host_id)' in statements[-1]
