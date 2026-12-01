@@ -414,18 +414,10 @@ def telemetry_snapshot(hashed_at,hashes,metadata,processes,errors,clock=time.tim
             'clock_sync':sync(collected=collected)}
 
 def atomic(path, value):
-    path=Path(path)
-    if path.is_symlink():raise ValueError('Refusing symlink destination')
-    fd,name=tempfile.mkstemp(prefix='.'+path.name,dir=path.parent)
-    try:
-        with os.fdopen(fd,'w') as stream:
-            json.dump(value,stream);stream.flush();os.fsync(stream.fileno());os.fchmod(stream.fileno(),0o600)
-        os.replace(name,path)
-        directory_fd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY)
-        try:os.fsync(directory_fd)
-        finally:os.close(directory_fd)
-    finally:
-        if os.path.exists(name):os.unlink(name)
+    """Write value as private JSON through the bridge's one atomic writer (#190).
+    That writer refuses symlink destinations, sets the mode before the file fsync,
+    replaces atomically and fsyncs the parent directory."""
+    _bridge().atomic(path,json.dumps(value).encode(),0o600)
 
 SPOOL_READY=set()
 SPOOL_READY_LOCK=threading.Lock()
@@ -764,6 +756,12 @@ def ebpf_loop():
         time.sleep(5)
 
 def main():
+    # Load the bridge once, before any thread starts. atomic() writes through it,
+    # including the collector-error.json and eBPF status reports, and the cached
+    # module keeps those error paths free of a later import failure (#2017 review).
+    try:_bridge()
+    except Exception as error:
+        raise SystemExit('Mr Patchy collector cannot load the bridge module: %s: %s'%(type(error).__name__,error))
     ROOT.mkdir(exist_ok=True)
     import threading
     threading.Thread(target=ebpf_loop,daemon=True).start()
