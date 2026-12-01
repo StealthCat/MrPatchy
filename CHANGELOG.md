@@ -1,3 +1,9 @@
+## 1.166.2 — 2026-12-01
+
+1. [PR #1984](https://github.com/StealthCat/MrPatchy/pull/1984): Live notification toasts now cover every severity the user can see. Info, low and medium toasts auto-hide, pausing on hover or focus. High and critical toasts stay until hidden, until the item is read or dismissed elsewhere, or until logout. A burst of new arrivals removes only auto-hiding toasts. When three persistent toasts leave no room, the overflow folds into a summary that keeps each severity, across separate updates, and that summary then persists. A critical toast is never evicted without being counted. Hide stays local to the page, and toasts never take focus. Compatibility: frontend-only, with no API or schema change. Fixes #1976 (part of #660, which stays open).
+
+Integrated through [PR #1987](https://github.com/StealthCat/MrPatchy/pull/1987). This source update does not publish a Docker image.
+
 ## 1.166.1 — 2026-12-01
 
 1. [PR #1923](https://github.com/StealthCat/MrPatchy/pull/1923): Startup Files reports the `%` substitutions each Samba command holds. For `root preexec`, `preexec`, `postexec` and `root postexec`, it also says what smbd substitutes for each and whether the connecting client chooses that text (`%U`, `%m`, `%L`, `%M`). It flags root commands that run client-chosen text, and classifies from the whole command even when the displayed list is capped at 32 entries. Compatibility: controller-only; no agent, schema or authorization change. Increment 9 of #1580, which stays open.

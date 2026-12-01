@@ -145,8 +145,8 @@ module.exports=async(page,capture)=>{
   assert.equal(await page.locator('#notification-status').textContent(),'','a late mutation response cannot restore account-scoped status after reset');
   assert.equal(await page.locator('#notification-badge').isHidden(),true);
 
-  // Live toasts: the initial set never toasts; new or re-revised unread
-  // high/critical events do, bounded, without focus theft or read side effects.
+  // Live toasts: the initial set never toasts; new or re-revised unread events
+  // of every severity do, bounded, without focus theft or read side effects.
   for(const item of items){item.read=false;item.dismissed=false;}
   unread=items.length;
   const toasts=page.locator('.notification-toast');
@@ -172,6 +172,7 @@ module.exports=async(page,capture)=>{
   assert.equal(await toastName.inputValue(),'Toast keeps this draft');
   assert.equal(await toastName.evaluate(node=>node===document.activeElement),true,'a toast never steals focus');
   assert.equal(await newToast.getByRole('link',{name:'Open'}).getAttribute('href'),'/#activity');
+  assert.equal(await newToast.getAttribute('data-persistent'),'true','critical toasts carry no auto-hide timer');
   await capture('notification-toast-dialog',false);
   await newToast.getByRole('button',{name:/Hide this toast/}).click();
   await newToast.waitFor({state:'detached'});
@@ -181,23 +182,34 @@ module.exports=async(page,capture)=>{
   assert.equal(await toasts.count(),0,'an unchanged revision does not toast again');
   await page.locator('#close-modal').click();
 
-  items.unshift({id:'5'.repeat(64),revision:1,source:'operations',kind:'attention',subject_type:'job',subject_id:'job-medium',host_id:'',severity:'medium',reason:'Medium notice stays in the bell.',deep_link:'#activity',lifecycle:'active',created:1700000300,read:false,dismissed:false});
-  await page.evaluate(()=>window.NotificationShell.refresh());
-  assert.equal(await toasts.count(),0,'medium and lower severities do not toast');
-
+  // #1976: a medium arrival toasts once and auto-hides; a re-revised critical
+  // toast stays until Hide, read/dismiss elsewhere or reset.
+  items.unshift({id:'5'.repeat(64),revision:1,source:'operations',kind:'attention',subject_type:'job',subject_id:'job-medium',host_id:'',severity:'medium',reason:'Medium notice auto-hides.',deep_link:'#activity',lifecycle:'active',created:1700000300,read:false,dismissed:false});
   const revised=items.find(item=>item.id===safeId);revised.revision++;
   await page.evaluate(()=>window.NotificationShell.refresh());
-  await toasts.filter({hasText:'Patch verification needs review.'}).waitFor();
+  const mediumToast=toasts.filter({hasText:'Medium notice auto-hides.'}),persistentToast=toasts.filter({hasText:'Patch verification needs review.'});
+  await mediumToast.waitFor();await persistentToast.waitFor();
   assert.equal(await page.evaluate(()=>document.getElementById('notification-toasts').parentElement===document.body),true);
-  assert.equal(await toasts.count(),1,'a reopened or escalated revision toasts again');
+  assert.equal(await toasts.count(),2,'a medium arrival and a reopened or escalated revision both toast');
+  assert.equal(await mediumToast.getAttribute('data-persistent'),null);
   await capture('notification-toast-desktop',false);
+  await page.evaluate(()=>window.NotificationShell.refresh());
+  assert.equal(await mediumToast.count(),1,'an unchanged medium revision does not toast twice');
+  await mediumToast.waitFor({state:'detached',timeout:15000});
+  assert.equal(await persistentToast.count(),1,'a critical toast outlives the auto-hide delay');
+  assert.equal(items.find(item=>item.id==='5'.repeat(64)).read,false,'auto-hide leaves the medium notification unread');
+  revised.read=true;
+  await page.evaluate(()=>window.NotificationShell.refresh());
+  await persistentToast.waitFor({state:'detached'});
+  revised.read=false;
 
   for(let n=0;n<4;n++)items.unshift({id:String(6+n).repeat(64),revision:1,source:'scanner',kind:'finding',subject_type:'scan',subject_id:'burst-'+n,host_id:'',severity:'high',reason:'Burst finding '+n,deep_link:'#activity',lifecycle:'active',created:1700000400+n,read:false,dismissed:false});
   await page.evaluate(()=>window.NotificationShell.refresh());
-  const summary=toasts.filter({hasText:'4 new high-severity notifications need attention.'});
+  const summary=toasts.filter({hasText:'4 new notifications need attention: 4 high.'});
   await summary.waitFor();
   assert.equal(await toasts.count(),1,'a burst collapses into one summary toast');
   assert.equal(await summary.getByRole('link',{name:'Open notification center'}).getAttribute('href'),'#notifications');
+  assert.equal(await summary.getAttribute('data-persistent'),'true','an urgent burst summary stays until hidden');
   await page.setViewportSize({width:390,height:844});
   const toastBox=await summary.boundingBox();
   assert.ok(toastBox.x>=0&&toastBox.x+toastBox.width<=390&&toastBox.y+toastBox.height<=844);
@@ -206,8 +218,97 @@ module.exports=async(page,capture)=>{
   await capture('notification-toast-mobile',false);
   await page.setViewportSize({width:1440,height:1000});
 
+  // A mixed burst lists every severity, highest first.
+  await summary.getByRole('button',{name:/Hide this toast/}).click();
+  const mixed=['critical','medium','low','info','medium'];
+  mixed.forEach((severity,n)=>items.unshift({id:String.fromCharCode(97+n).repeat(64),revision:1,source:'scanner',kind:'finding',subject_type:'scan',subject_id:'mixed-'+n,host_id:'',severity,reason:'Mixed finding '+n,deep_link:'#activity',lifecycle:'active',created:1700000500+n,read:false,dismissed:false}));
+  await page.evaluate(()=>window.NotificationShell.refresh());
+  const mixedSummary=toasts.filter({hasText:'5 new notifications need attention: 1 critical, 2 medium, 1 low, 1 info.'});
+  await mixedSummary.waitFor();
+  assert.equal(await toasts.count(),1,'a mixed burst collapses into one summary toast');
+  assert.equal(await mixedSummary.getAttribute('data-severity'),'critical');
+  assert.equal(await mixedSummary.getAttribute('data-persistent'),'true');
+  assert.equal(await mixedSummary.getByRole('link',{name:'Open notification center'}).getAttribute('href'),'#notifications');
+  await mixedSummary.getByRole('button',{name:/Hide this toast/}).click();
+  for(let n=0;n<4;n++)items.unshift({id:String.fromCharCode(102+n).repeat(64),revision:1,source:'scanner',kind:'finding',subject_type:'scan',subject_id:'quiet-'+n,host_id:'',severity:n%2?'low':'info',reason:'Quiet finding '+n,deep_link:'#activity',lifecycle:'active',created:1700000600+n,read:false,dismissed:false});
+  await page.evaluate(()=>window.NotificationShell.refresh());
+  const quietSummary=toasts.filter({hasText:'4 new notifications: 2 low, 2 info.'});
+  await quietSummary.waitFor();
+  assert.equal(await quietSummary.getAttribute('data-persistent'),null,'a low-severity burst summary auto-hides');
+
+  // A low/info burst never wipes an unread persistent critical toast or its action.
+  await quietSummary.getByRole('button',{name:/Hide this toast/}).click();
+  const urgentArrival=(ch,created,reason)=>({id:ch.repeat(64),revision:1,source:'scanner',kind:'finding',subject_type:'scan',subject_id:'urgent-'+ch,host_id:'',severity:'critical',reason,deep_link:'#activity',lifecycle:'active',created,read:false,dismissed:false});
+  const quietBurst=(prefix,created)=>{for(let n=0;n<4;n++)items.unshift({id:prefix+String(n).repeat(63),revision:1,source:'scanner',kind:'finding',subject_type:'scan',subject_id:prefix+'-quiet-'+n,host_id:'',severity:n%2?'low':'info',reason:'Quiet follow-up '+prefix+n,deep_link:'#activity',lifecycle:'active',created:created+n,read:false,dismissed:false});};
+  items.unshift(urgentArrival('j',1700000700,'Critical before a quiet burst'));
+  await page.evaluate(()=>window.NotificationShell.refresh());
+  const keptCritical=toasts.filter({hasText:'Critical before a quiet burst'});
+  await keptCritical.waitFor();
+  quietBurst('k',1700000710);
+  await page.evaluate(()=>window.NotificationShell.refresh());
+  const afterCritical=toasts.filter({hasText:'4 new notifications: 2 low, 2 info.'});
+  await afterCritical.waitFor();
+  assert.equal(await keptCritical.count(),1,'a quiet burst keeps the persistent critical toast');
+  assert.equal(await keptCritical.getAttribute('data-event-id'),'j'.repeat(64));
+  assert.equal(await keptCritical.getByRole('link',{name:'Open'}).getAttribute('href'),'/#activity','the critical toast keeps its direct action');
+  assert.equal(await afterCritical.getAttribute('data-persistent'),null,'the quiet summary still auto-hides');
+  assert.equal(await afterCritical.getAttribute('data-severity'),'low');
+  // With no room left, the oldest persistent toast folds into the summary with its severity.
+  await afterCritical.getByRole('button',{name:/Hide this toast/}).click();
+  items.unshift(urgentArrival('l',1700000720,'Second critical'));
+  await page.evaluate(()=>window.NotificationShell.refresh());
+  await toasts.filter({hasText:'Second critical'}).waitFor();
+  items.unshift(urgentArrival('m',1700000730,'Third critical'));
+  await page.evaluate(()=>window.NotificationShell.refresh());
+  await toasts.filter({hasText:'Third critical'}).waitFor();
+  quietBurst('n',1700000740);
+  await page.evaluate(()=>window.NotificationShell.refresh());
+  const foldedSummary=toasts.filter({hasText:'4 new notifications: 2 low, 2 info. 1 earlier toast still needs attention: 1 critical.'});
+  await foldedSummary.waitFor();
+  assert.equal(await foldedSummary.getAttribute('data-severity'),'critical','a folded critical keeps the summary critical');
+  assert.equal(await foldedSummary.getAttribute('data-persistent'),'true','a folded persistent toast keeps the summary persistent');
+  assert.equal(await keptCritical.count(),0,'only the oldest persistent toast folds');
+  assert.equal(await toasts.filter({hasText:'Second critical'}).count(),1);
+  assert.equal(await toasts.filter({hasText:'Third critical'}).count(),1);
+  assert.equal(await toasts.count(),3);
   await page.evaluate(()=>window.NotificationShell.reset());
   assert.equal(await toasts.count(),0,'logout/reset clears toasts');
+
+  // Persistent arrivals across several updates (03:49Z review): with every card
+  // persistent, the lowest-severity, oldest toasts fold into one persistent
+  // summary; an unread critical toast is never evicted silently.
+  items.splice(0,items.length);unread=0;
+  await page.evaluate(()=>window.NotificationShell.start());
+  await page.evaluate(()=>window.NotificationShell.refresh());
+  const highArrival=(ch,created,reason)=>({...urgentArrival(ch,created,reason),severity:'high'});
+  items.unshift(urgentArrival('p',1700000800,'Saturation critical'));
+  await page.evaluate(()=>window.NotificationShell.refresh());
+  const saturationCritical=toasts.filter({hasText:'Saturation critical'});
+  await saturationCritical.waitFor();
+  for(const [ch,offset] of [['q',1],['r',2],['s',3]]){
+   items.unshift(highArrival(ch,1700000800+offset,'Saturation high '+ch));
+   await page.evaluate(()=>window.NotificationShell.refresh());
+   await toasts.filter({hasText:'Saturation high '+ch}).waitFor();
+  }
+  const saturationSummary=toasts.filter({hasText:'2 more notifications need attention: 2 high.'});
+  await saturationSummary.waitFor();
+  assert.equal(await toasts.count(),3,'the stack stays at three cards');
+  assert.equal(await saturationCritical.count(),1,'the unread critical toast survives separate high arrivals');
+  assert.equal(await saturationCritical.getByRole('link',{name:'Open'}).getAttribute('href'),'/#activity','the critical toast keeps its direct action');
+  assert.equal(await saturationSummary.getAttribute('data-severity'),'high');
+  assert.equal(await saturationSummary.getAttribute('data-persistent'),'true','a summary of folded persistent toasts persists');
+  assert.equal(await toasts.filter({hasText:'Saturation high q'}).count(),0);
+  assert.equal(await toasts.filter({hasText:'Saturation high r'}).count(),0);
+  // A later critical merges the earlier summary instead of stacking a second one.
+  items.unshift(urgentArrival('t',1700000810,'Later critical arrival'));
+  await page.evaluate(()=>window.NotificationShell.refresh());
+  const mergedSummary=toasts.filter({hasText:'3 more notifications need attention: 3 high.'});
+  await mergedSummary.waitFor();
+  assert.equal(await toasts.count(),3);
+  assert.equal(await saturationCritical.count(),1,'both criticals keep their own cards');
+  assert.equal(await toasts.filter({hasText:'Later critical arrival'}).count(),1);
+  assert.equal(await saturationSummary.count(),0,'the earlier summary is merged, not duplicated');
+  await page.evaluate(()=>window.NotificationShell.reset());
 
   // Toast admission is independent of the bell's eight-item recent window.
   const critical=(n,created,reason)=>({id:n.toString(16).padStart(64,'0'),revision:1,source:'scanner',kind:'finding',subject_type:'scan',subject_id:'window-'+n,host_id:'',severity:'critical',reason,deep_link:'#activity',lifecycle:'active',created,read:false,dismissed:false});
@@ -220,12 +321,12 @@ module.exports=async(page,capture)=>{
   items[0].dismissed=true;items[0].read=true;unread=8;
   await page.evaluate(()=>window.NotificationShell.refresh());
   assert.equal(await toasts.count(),0,'an unchanged event sliding into the bell window after another session dismisses one does not toast');
-  for(let n=1;n<=8;n++)items.unshift({...critical(0x200+n,1700200000+n,'Informational '+n),severity:'info'});
-  items.push(critical(0x300,1690000000,'Lagging producer critical'));unread=17;
+  for(let n=1;n<=8;n++)items.unshift({...critical(0x200+n,1700200000+n,'Informational '+n),severity:'info',read:true});
+  items.push(critical(0x300,1690000000,'Lagging producer critical'));unread=9;
   await page.evaluate(()=>window.NotificationShell.refresh());
   assert.equal((await page.evaluate(()=>[...document.querySelectorAll('#notification-list .notification-reason')].map(node=>node.textContent))).includes('Lagging producer critical'),false,'the new critical event is outside the bell window');
   await toasts.filter({hasText:'Lagging producer critical'}).waitFor();
-  assert.equal(await toasts.count(),1,'a genuinely new urgent event outside the bell window toasts; informational events do not');
+  assert.equal(await toasts.count(),1,'a genuinely new urgent event outside the bell window toasts; already-read events do not');
 
   // A large urgent backlog: unchanged events never toast, and a new event behind
   // 100 or more newer unread events of its severity still does (formerly the
@@ -255,7 +356,7 @@ module.exports=async(page,capture)=>{
   for(let n=1;n<=150;n++)items.unshift(critical(0x5000+n,1700450000+n,'Paged arrival '+n));
   const pagedBefore=arrivalRequests.length;
   await page.evaluate(()=>window.NotificationShell.refresh());
-  await toasts.filter({hasText:'150 new critical or high-severity notifications need attention.'}).waitFor();
+  await toasts.filter({hasText:'150 new notifications need attention: 150 critical.'}).waitFor();
   assert.ok(arrivalRequests.slice(pagedBefore).filter(search=>search.includes('after=')).length>=2,'catch-up follows the more flag');
 
   // A cursor the server no longer retains re-baselines silently.

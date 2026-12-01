@@ -1,6 +1,6 @@
 const assert=require('assert/strict');
 
-// Two open tabs of one account: each new high/critical revision toasts in only
+// Two open tabs of one account: each new revision toasts in only
 // one tab, including concurrent refreshes and a tab that catches up later.
 module.exports=async(page)=>{
   // Both tabs share one signed-in browser context, cookies and localStorage.
@@ -57,7 +57,7 @@ module.exports=async(page)=>{
 
   for(let n=0;n<5;n++)items.unshift(event(10+n,'Burst arrival '+n,1,'high'));
   await refresh(first);
-  await toasts(first).filter({hasText:'5 new high-severity notifications need attention.'}).waitFor();
+  await toasts(first).filter({hasText:'5 new notifications need attention: 5 high.'}).waitFor();
   items.unshift(event(20,'Later lone arrival',1,'high'));
   await refresh(second);
   await toasts(second).filter({hasText:'Later lone arrival'}).waitFor();
