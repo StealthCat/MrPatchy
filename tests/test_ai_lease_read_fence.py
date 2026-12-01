@@ -1,7 +1,7 @@
 """The investigation lease fence reads only the state needed to authorize work."""
 import pytest
 from sqlalchemy import event
-from app import ai_claims
+from app import ai_claims, ai_retry
 from app.db import Behavior, Host, Session, Setting, engine
 from app.security import seal
 
@@ -42,7 +42,8 @@ def validation_reads(lease, rejected=False):
 
 def test_live_lease_reads_only_host_lifecycle_fields(lease):
     statements = validation_reads(lease)
-    assert len(statements) == 4
+    assert len(statements) == 3
+    assert len([sql for sql in statements if 'FROM settings' in sql]) == 1
     assert statements[0].startswith('SELECT ai_triage_claims.')
     evidence_reads = [sql for sql in statements if 'FROM behaviors' in sql or 'FROM hosts' in sql]
     assert len(evidence_reads) == 1
@@ -89,3 +90,49 @@ def test_live_lease_keeps_existing_lifecycle_and_evidence_rules(lease, change):
             s.delete(host)
         s.commit()
     validation_reads(lease, rejected=change != 'missing')
+
+
+@pytest.mark.parametrize("change", ["model", "key", "missing_key"])
+def test_live_lease_rejects_changed_configuration(lease, change):
+    with Session() as s:
+        if change == "model":
+            config_setting = s.get(Setting, "config")
+            config_setting.value = {**config_setting.value, "ai_model": "another-model"}
+        else:
+            key = s.get(Setting, "openai_key")
+            if change == "key":
+                key.value = {"encrypted": seal("replacement-key")}
+            else:
+                s.delete(key)
+        s.commit()
+    validation_reads(lease, rejected=True)
+    assert lease.lost.is_set()
+
+
+def test_retry_configuration_accepts_missing_settings_and_supplied_model(admin):
+    with Session() as s:
+        for name in ("config", "openai_key"):
+            setting = s.get(Setting, name)
+            if setting is not None:
+                s.delete(setting)
+        s.flush()
+        assert ai_retry.configuration(s) == ai_retry.configuration_signature("", None)
+        key = {"encrypted": seal("fixture-key")}
+        s.add(Setting(key="openai_key", value=key))
+        s.commit()
+
+    with Session() as s:
+        statements = []
+
+        def capture(conn, cursor, statement, parameters, context, executemany):
+            if statement.lstrip().startswith("SELECT"):
+                statements.append(statement)
+
+        event.listen(engine, "before_cursor_execute", capture)
+        try:
+            signature = ai_retry.configuration(s, settings={"ai_model": "supplied-model"})
+        finally:
+            event.remove(engine, "before_cursor_execute", capture)
+
+        assert signature == ai_retry.configuration_signature("supplied-model", key)
+        assert len(statements) == 1

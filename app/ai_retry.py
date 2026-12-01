@@ -11,7 +11,7 @@ import time
 from sqlalchemy import String, Double, Integer, Text, and_, case, or_, delete, func, select
 from sqlalchemy.orm import Mapped, mapped_column
 from . import ai_provider_backoff
-from .db import Base, Behavior, Setting, config
+from .db import Base, Behavior, Setting, config, config_from_setting
 
 MAX_ATTEMPTS=5
 RATE_WAIT_REASON='Waiting for shared AI rate eligibility; no provider request was sent.'
@@ -48,9 +48,14 @@ class TriageRetry(Base):
 
 
 def configuration(s, *, settings=None):
-    cfg = config(s) if settings is None else settings
-    key = s.get(Setting, 'openai_key')
-    return configuration_signature(cfg['ai_model'],key.value if key else None)
+    if settings is None:
+        rows = s.scalars(select(Setting).where(Setting.key.in_(('config', 'openai_key'))))
+        snapshot = {row.key: row for row in rows}
+        settings = config_from_setting(snapshot.get('config'))
+        key = snapshot.get('openai_key')
+    else:
+        key = s.get(Setting, 'openai_key')
+    return configuration_signature(settings['ai_model'], key.value if key else None)
 
 
 def configuration_signature(model,key_value):
