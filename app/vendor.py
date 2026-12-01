@@ -79,14 +79,14 @@ def archive_files(data):
     return result
 
 
-def tar_members(data):
+def tar_members(data,members=2048,member_size=32*1024*1024,total_size=128*1024*1024,seconds=20):
     total=0;started=time.monotonic()
     if data.startswith(b'\x28\xb5\x2f\xfd'):data=zstd_tar(data)
-    if time.monotonic()-started>20:raise ValueError('Vendor archive work limit exceeded')
+    if time.monotonic()-started>seconds:raise ValueError('Vendor archive work limit exceeded')
     with tarfile.open(fileobj=io.BytesIO(data),mode='r|*') as archive:
         for count,member in enumerate(archive):
             total+=member.size
-            if count>=2048 or member.size>32*1024*1024 or total>128*1024*1024 or time.monotonic()-started>20:
+            if count>=members or member.size>member_size or total>total_size or time.monotonic()-started>seconds:
                 raise ValueError('Vendor archive work limit exceeded')
             name=member.name.removeprefix('./')
             if name in ('','.'):continue

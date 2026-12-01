@@ -27,6 +27,7 @@ EXPECTED_ROLES = {
     ('GET','/api/security/auto-plan-failed'):'admin',
     ('POST','/api/security/auto-plan-failed/retry'):'admin',
     ('GET','/api/investigation-status/servers'):'admin',
+    ('GET','/api/investigation-status/trusted-verification'):'admin',
     ('GET','/api/update-scores/blocked'):'admin',
     ('GET','/api/update-scores/status'):'admin',
     ('POST','/api/update-scores/blocked/retry'):'admin',

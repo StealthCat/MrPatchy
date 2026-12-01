@@ -816,6 +816,32 @@ def _count_known_good_lookup(code):
     except Exception:
         log.warning('Known-good lookup counter unavailable',exc_info=True)
 
+def _trusted_verification(s,row,lease,verification):
+    """Return False when the behavior was resolved without AI."""
+    try:
+        with ai_runs.measure('trusted_verification'):
+            with Session() as read:
+                current=read.get(Behavior,row.id);host=read.get(Host,row.host_id)
+                if current is None or host is None or not verification.eligible(read,current) or not verification.needs_check(read,current):
+                    return True
+                report=verification.verify(read,host,current.evidence or {});read.commit()
+            if lease:
+                with lease.mutation() as (write,saved):
+                    resolved=verification.apply(write,saved,report)
+                row.evidence=copy.deepcopy(saved.evidence)
+            else:
+                resolved=verification.apply(s,row,report);s.commit()
+    except ai_claims_lost():raise
+    except Exception:
+        log.warning('Trusted verification unavailable; continuing to AI triage',exc_info=True)
+        return True
+    if resolved:ai_runs.event('trusted_verification','Every file was verified by a trusted source; no AI call was made.')
+    return not resolved
+
+def ai_claims_lost():
+    from .ai_claims import Lost
+    return Lost
+
 def _assess_active_behavior(s,row,cfg,secret):
     from . import ai_assessments,ai_claims,known_good,triage_notifications
     lease=ai_claims.current.get()
@@ -834,6 +860,9 @@ def _assess_active_behavior(s,row,cfg,secret):
             row.evidence=file_status.before_ai(s,row)
             s.commit()
 
+    # Deterministic trusted verification first: AI only sees what it could not verify.
+    from . import repository_verification
+    if not _trusted_verification(s,row,lease,repository_verification):return
     missed={}
     def reuse(write,saved):
         refresh=bool(write.get(ai_assessments.Refresh,saved.id))
@@ -951,6 +980,7 @@ def periodic_ticks(now,state):
                ('startup schedules','persistence','schedule_tick'),('incident AI plans','incidents','auto_plan_tick'),
                ('response monitoring','response_monitor','schedule_tick'),('service monitoring','service_monitor','schedule_tick'),
                ('execution scans','execution_scans','schedule_tick'),
+               ('trusted verification','repository_verification','tick'),
                ('plan review notifications','plan_notifications','tick'),
                ('release plan notifications','release_notifications','tick'))
     for name,module,attribute in callbacks:
