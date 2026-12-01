@@ -539,16 +539,12 @@ def hash_artifact(path,cache,expected=None,deadline=None,metadata=None):
         if identity not in cache:
             # Expired budget: reject a miss before any read (also covers empty files).
             if time.monotonic()>deadline:raise ValueError('Hash time budget exceeded')
-            checksum=hashlib.sha256();total=0
-            for chunk in iter(lambda:stream.read(1024*1024),b''):
-                if time.monotonic()>deadline:raise ValueError('Hash time budget exceeded')
-                total+=len(chunk)
-                if total>128*1024*1024:raise ValueError('File grew beyond the hash limit')
-                checksum.update(chunk)
+            checksum,_=bounded_fd_sha256(stream.fileno(),128*1024*1024,ValueError,'File grew beyond the hash limit',
+                                         deadline=deadline,budget=(ValueError,'Hash time budget exceeded'))
             after=os.fstat(stream.fileno())
             if (after.st_mtime_ns,after.st_ctime_ns,after.st_size)!=(info.st_mtime_ns,info.st_ctime_ns,info.st_size):
                 raise ValueError('File changed during hashing')
-            cache[identity]=checksum.hexdigest()
+            cache[identity]=checksum
         if metadata is not None:
             metadata.update(uid=info.st_uid,gid=info.st_gid,mode=stat.S_IMODE(info.st_mode),size=info.st_size)
         return cache[identity]
@@ -982,7 +978,7 @@ def security_scan(paths,yara_rules=None):
                     gap(path,'Scanner inspection limit or encrypted content prevented complete inspection')
                 report['scanned']+=1
                 if result.returncode==1:
-                    finding={'path':str(path),'sha256':record['digest'].hexdigest(),'device':before.st_dev,
+                    finding={'path':str(path),'sha256':record['digest'],'device':before.st_dev,
                              'inode':before.st_ino,'size':before.st_size,'uid':before.st_uid,
                              'mode':stat.S_IMODE(before.st_mode),'evidence':result.stdout[-2000:]}
                     if identifiers is not None:finding['rule_ids']=identifiers
@@ -1059,14 +1055,8 @@ def security_scan(paths,yara_rules=None):
                     before=os.fstat(fd)
                     if not stat.S_ISREG(before.st_mode) or before.st_size>32*1024*1024:
                         gap(path,'Not a regular file within the 32 MiB limit');continue
-                    digest=hashlib.sha256();read_bytes=0
-                    while True:
-                        chunk=os.read(fd,1024*1024)
-                        if not chunk:break
-                        read_bytes+=len(chunk)
-                        if read_bytes>32*1024*1024:raise ValueError('File grew beyond scan limit')
-                        digest.update(chunk)
-                        if time.monotonic()>deadline:raise TimeoutError()
+                    digest,_=bounded_fd_sha256(fd,32*1024*1024,ValueError,'File grew beyond scan limit',
+                                               deadline=deadline,budget=(TimeoutError,'Scan budget exhausted'))
                     os.lseek(fd,0,0)
                     record={'path':path,'directory':directory,'name':name,'fd':fd,
                             'directory_fd':os.dup(directory_fd),'before':before,'digest':digest}
@@ -5003,27 +4993,13 @@ EVIDENCE_ROOT=Path('/var/lib/mrpatchy-evidence')
 EVIDENCE_HASH_SECONDS=30
 
 
-def bounded_fd_sha256(fd,limit,error,message,chunks=None,deadline=None,sink=None):
-    """Hash fd to EOF, failing closed past `limit` bytes or the time budget.
-
-    One copy of the bounded verification read shared by vault, evidence,
-    response, repair, inventory and vendor-default checks. Returns
-    (hexdigest, total bytes). `deadline` is an absolute time.monotonic()
-    value (default: EVIDENCE_HASH_SECONDS from now). When `chunks` is a list,
-    the bytes read are appended to it; `sink` is called with each chunk after
-    the limit check, so a caller never receives bytes past the limit.
+def bounded_fd_sha256(fd,limit,error,message,chunks=None,deadline=None,sink=None,budget=None):
+    """The bridge's one bounded verification read (#190), with the agent's
+    default EVIDENCE_HASH_SECONDS budget. Returns (hexdigest, total bytes);
+    see bridge.bounded_fd_sha256 for `chunks`, `sink` and `budget`.
     """
-    digest=hashlib.sha256();total=0
     if deadline is None:deadline=time.monotonic()+EVIDENCE_HASH_SECONDS
-    while True:
-        chunk=os.read(fd,65536)
-        if not chunk:break
-        total+=len(chunk)
-        if total>limit or time.monotonic()>deadline:raise error(message)
-        if chunks is not None:chunks.append(chunk)
-        if sink is not None:sink(chunk)
-        digest.update(chunk)
-    return digest.hexdigest(),total
+    return _bridge().bounded_fd_sha256(fd,limit,error,message,chunks=chunks,deadline=deadline,sink=sink,budget=budget)
 
 
 def evidence_identity(info):
