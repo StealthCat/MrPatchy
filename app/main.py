@@ -24,6 +24,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from .db import Session, engine, Host, Package, Behavior, Job, Setting, Audit, InventoryRevision, Observation, init, config, audit
 from .security import password_hash, verify, token_hash, seal, needs_rehash, derive_key
 from . import ssh, apt, worker, tls, scheduling, ai, ai_runs, update_scores, install_times, package_history, packages as package_backend
+from . import ai_connection_inventory as ai_connections
 from .http_security import RequestSizeLimit
 from . import fleet_queries, operations, incidents, connections, host_lifecycle, notifications as notification_events, agent_spool_health, os_upgrade, os_lifecycle, recovery_readiness, freezes, reboot_status, resource_attention_notifications, integrity_sweep_notifications
 from .identity import User,consume_otp,new_secret
@@ -1406,11 +1407,41 @@ def settings(user=Depends(admin_user)):
 
 @app.get('/api/settings/ai-connections')
 def ai_connection_inventory(user=Depends(admin_user)):
-    from .ai_connection_inventory import inventory
-
     with Session() as session:
         credential_saved = session.scalar(select(Setting.key).where(Setting.key == 'openai_key')) is not None
-        return inventory(config(session), credential_saved)
+        return ai_connections.inventory(config(session), credential_saved) | {
+            'staged_feature_routes': ai_connections.staged_routes(session)}
+
+
+class StagedAIModelsInput(BaseModel):
+    model_config = {'extra': 'forbid'}
+    expected_revision: int = Field(ge=0, strict=True)
+    overrides: dict[str, str] = Field(max_length=len(ai_connections.HOST_FEATURES))
+
+
+@app.put('/api/settings/ai-connections')
+def stage_ai_feature_models(body: StagedAIModelsInput, user=Depends(admin_user)):
+    with worker.Lock('settings-config'), Session() as session:
+        previous = ai_connections.staged_routes(session)
+        if body.expected_revision != previous['revision']:
+            raise HTTPException(409, 'The staged model overrides changed. Reload the AI connection inventory before editing.')
+        try:
+            overrides = ai_connections.validated_overrides(body.overrides)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+        if overrides == previous['overrides']:
+            return {'staged_feature_routes': previous}
+
+        proposed = {'revision': previous['revision'] + 1, 'overrides': overrides}
+        session.merge(Setting(key=ai_connections.STAGED_ROUTES_KEY, value=proposed))
+        before = previous['overrides']
+        changes = [f'{feature} ({before.get(feature, "inherit")} → {overrides.get(feature, "inherit")})'
+                   for feature in sorted(before.keys() | overrides.keys()) if before.get(feature) != overrides.get(feature)]
+        audit(session, 'stage AI feature models',
+              user['username'] + ' staged model overrides for ' + ', '.join(changes)
+              + f' at revision {proposed["revision"]}. Live routing is unchanged.')
+        session.commit()
+        return {'staged_feature_routes': proposed}
 
 @app.get('/api/settings/ai-spend-history')
 def ai_spend_history(days:int=30,timezone:str|None=None,user=Depends(admin_user)):
