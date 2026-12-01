@@ -1,3 +1,9 @@
+## 1.168.12 — 2026-12-01
+
+1. [PR #2017](https://github.com/StealthCat/MrPatchy/pull/2017): The target agent's `atomic()` JSON writes now go through the bridge's one atomic writer. That writer refuses symlink destinations, writes mode 0600, sets the mode before the file fsync, replaces the file atomically and fsyncs the parent directory. The serialized bytes are unchanged. The collector now loads the bridge once at startup, before any thread or write. If it can't, it exits with a clear journal message. Later error and status writes use the already-loaded module, so a damaged bridge file on disk can't break them. Compatibility: target agent only. Takes effect when the agent is next updated. P3 slice of #190, which stays open.
+
+Integrated through [PR #2022](https://github.com/StealthCat/MrPatchy/pull/2022). This source update does not publish a Docker image.
+
 ## 1.168.11 — 2026-12-01
 
 1. [PR #2015](https://github.com/StealthCat/MrPatchy/pull/2015): CI's APT setup now keeps the runner's regional Azure/EC2 archive mirrors as last-priority fallbacks, instead of dropping them, so an archive.ubuntu.com or security.ubuntu.com outage no longer fails every required index. The primary archive stays first. Entries that omit a priority get explicit priorities ahead of the fallbacks, so a regional mirror is never preferred. Duplicate hosts are removed, and the list is regenerated from the runner's saved original on every run. Every mirror is still verified against the unchanged archive keyring. Compatibility: CI only. Refs #1899, which stays open until a hosted recurrence shows outage and recovery.
