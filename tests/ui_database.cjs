@@ -9,7 +9,7 @@ module.exports=async(page,capture)=>{
  await page.locator('#database-result').filter({hasText:'Destination saved'}).waitFor();
  assert.equal(await page.locator('#database-form [name=password]').inputValue(),'');
  await page.locator('[data-nav=overview]').click();
- await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+ await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
  await page.locator('[data-nav=settings]').click();
  await page.locator('[href="#settings/database"]').first().click();
  await page.locator('#database-form [name=host]').waitFor();
@@ -71,10 +71,10 @@ module.exports=async(page,capture)=>{
  try{
   await page.getByRole('button',{name:'Save migration destination',exact:true}).click();await start;
   await page.locator('[data-nav=overview]').click();
-  await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+  await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
   release();await page.waitForTimeout(100);
   assert.equal(await page.locator('#database-result').count(),0);
  }finally{release();await page.unroute('**/api/settings/database',handler);}
  await page.locator('[data-nav=settings]').click();
- await page.getByRole('heading',{name:'Set your own rhythm.'}).waitFor();
+ await page.getByRole('heading',{name:'Workspace settings'}).waitFor();
 };

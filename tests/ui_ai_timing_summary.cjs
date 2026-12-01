@@ -82,7 +82,7 @@ module.exports=async(page,capture)=>{
     await panel.getByRole('button',{name:'Refresh timing summary'}).click();await started;
     const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/ai/triage/timings');
     await page.locator('[data-nav=overview]').click();
-    await page.getByRole('heading',{name:'A healthier fleet starts here.'}).waitFor();
+    await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
     release();await response;
     assert.equal(await panel.count(),0);
     assert.ok(purposes.every(p=>p==='triage'||p==='update_scoring'));
