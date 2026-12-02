@@ -1,3 +1,9 @@
+## 1.168.20 — 2026-12-02
+
+1. [PR #2045](https://github.com/StealthCat/MrPatchy/pull/2045): Agent event reports now include the oldest queued observation timestamp across the whole spool and the agent report clock from one SQLite read snapshot. Spool-health API and Overview show age at that report, distinguish empty/stale/unavailable evidence, and include fleet maximum age with coverage. Compatibility: additive read-only fields; older agents remain unavailable, and age is not extrapolated using controller time. No observation payload or raw timestamp is exposed; no new alert, mutation, schema, role or response-authorization behavior. Fixes #1938; broader #108 remains incomplete.
+
+Integrated through [PR #2045](https://github.com/StealthCat/MrPatchy/pull/2045). This source update does not publish a Docker image.
+
 ## 1.168.19 — 2026-12-02
 
 1. [PR #2040](https://github.com/StealthCat/MrPatchy/pull/2040): Endpoint agents now target a 2 MiB budget for each complete serialized `events` JSON response while retaining up to eight whole batches in spool order. Responses report their serialized byte count and budget; the controller continues acknowledging only returned IDs and remains compatible with older agents that omit these optional counters. Compatibility and limit: an oversized legacy first batch is still returned whole to preserve delivery progress, so that response can exceed 2 MiB; accounting excludes the CLI newline. No schema, permission, scheduling or response-authorization change. Fixes #1936; parent #106 remains open for its remaining batching work.
