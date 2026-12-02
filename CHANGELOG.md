@@ -1,3 +1,9 @@
+## 1.169.2 — 2026-12-02
+
+1. [PR #2058](https://github.com/StealthCat/MrPatchy/pull/2058): Added a fleet Security → Triage queue for unresolved pending, failed, medium-, high- and unknown-risk findings. Status filters apply before pagination, and escaped links open the exact finding on its server. Read-only summaries preserve existing viewer/host authorization and Investigation history. Compatibility: additive queue mode; default and exact-finding responses are unchanged, with no migration, provider, polling, scheduling or response-authorization changes. Limit: page numbers may shift as the live queue changes. Fixes #1979.
+
+Integrated through [PR #2058](https://github.com/StealthCat/MrPatchy/pull/2058).
+
 ## 1.169.1 — 2026-12-02
 
 1. [PR #2049](https://github.com/StealthCat/MrPatchy/pull/2049): Added relative CPU weights to production Compose services (app/Caddy 1024; workers 512) and opt-in per-service hard CPU ceilings (`MRPATCHY_{APP,WORKER,CADDY}_CPUS`, default unlimited). Compatibility: weights apply on the next Compose deployment; no API, schema, role, audit, scheduling, or response-authorization changes. Limits: weights only affect relative scheduling under CPU contention; ceilings must fit the host CPU count. Broader #201 scope remains open.

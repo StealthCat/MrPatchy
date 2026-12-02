@@ -74,6 +74,8 @@ Sign-in verifies a password hash for unknown and disabled accounts as well as ac
 
 Fleet **Investigations** shows 50 behaviors per page with Previous/Next controls. Each fleet or server view remembers its page across Refresh and navigation within the signed-in session; signing out clears that page state. On the fleet and per-server Investigations pages, use **Show → Cached known good** to list verdicts reused from the fleet known-good cache.
 
+Security → **Triage queue** lists unresolved pending and failed findings, plus medium-, high- and unknown-risk findings, across accessible servers. Filter by status before paging; each escaped link opens the exact finding on its server. The queue returns read-only summaries under existing viewer and host permissions, while Investigation history remains available. Page numbers can shift as the live queue changes.
+
 ## Quick start
 
 Requirements: Linux with Docker Engine and Compose v2, SSH access to targets, and HTTP(S) access to their repositories. Configure Caddy's published interface/ports with `BIND_IP`, `HTTP_PORT` and `HTTPS_PORT`; keep the app and Caddy administration ports private. Compose trusts forwarded client addresses only from Caddy's dedicated control-network IP. If `172.30.254.0/24` overlaps your network, change `CONTROL_SUBNET`, `CADDY_CONTROL_IP` and `APP_CONTROL_IP` in `.env` before starting.

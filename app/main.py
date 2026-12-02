@@ -65,7 +65,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION='1.169.1'
+APP_VERSION='1.169.2'
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -1084,9 +1084,20 @@ def key_upload(host_id:str,body:KeyInput,user=Depends(admin_user)):
     except ValueError: raise HTTPException(400,'Invalid base64 key data')
     with Session() as s:
         host_or_404(s,host_id); return {'job_id':worker.enqueue(s,host_id,'key',body.model_dump())}
+# A low-risk or approved finding belongs in Investigation history. Incomplete
+# triage and findings that still need a human decision stay in the open queue.
+TRIAGE_QUEUE_VERDICTS={
+    'pending':('pending',),
+    'failed':('error',),
+    'review':('high','medium','unknown'),
+}
+TRIAGE_QUEUE_VERDICTS['open']=tuple(v for values in TRIAGE_QUEUE_VERDICTS.values() for v in values)
+
 @app.get('/api/investigations')
-def investigations(host_id:str='',offset:int=0,limit:int=500,cached:bool=False,id:str='',user=Depends(viewer_user)):
+def investigations(host_id:str='',offset:int=0,limit:int=500,cached:bool=False,id:str='',queue:str='',user=Depends(viewer_user)):
     if offset<0 or not 1<=limit<=500:raise HTTPException(400,'Invalid investigation pagination')
+    if queue and (queue not in TRIAGE_QUEUE_VERDICTS or cached or id):
+        raise HTTPException(400,'Invalid triage queue filter')
     # id= narrows the same list to one exact finding (notification deep links, #1979).
     # It is always combined with host_id so a link can never cross server scope.
     if id and (not host_id or len(id)>64):raise HTTPException(400,'Invalid investigation identifier')
@@ -1096,7 +1107,10 @@ def investigations(host_id:str='',offset:int=0,limit:int=500,cached:bool=False,i
         if host_id:
             host_or_404(s,host_id);require_host_read(s,host_id,user)
             stmt=stmt.where(Behavior.host_id==host_id)
-        else:stmt=stmt.where(Behavior.host_id.not_in(host_lifecycle.inactive_ids()))
+        elif not queue:stmt=stmt.where(Behavior.host_id.not_in(host_lifecycle.inactive_ids()))
+        if queue:
+            stmt=stmt.where(Behavior.host_id.in_(host_lifecycle.active_ids()),
+                           Behavior.approved.is_(False),Behavior.verdict.in_(TRIAGE_QUEUE_VERDICTS[queue]))
         from . import ai_retry,ai_policy,ai_claims,ai_assessments
         # cached=true lists only rows whose current state is an exact known-good reuse:
         # the same rows that carry the list badge. Pagination counts filtered rows.
@@ -1105,7 +1119,7 @@ def investigations(host_id:str='',offset:int=0,limit:int=500,cached:bool=False,i
         signature=ai_retry.configuration(s);paused=set(s.scalars(ai_policy.paused_ids()))
         retries={r.subject:r for r in s.scalars(select(ai_retry.TriageRetry).where(ai_retry.TriageRetry.subject.in_([x.id for x in rows])))}
         claimed=set(s.scalars(select(ai_claims.Claim.subject).where(ai_claims.Claim.subject.in_([x.id for x in rows]),ai_claims.Claim.expires>time.time())))
-        reused=ai_assessments.current_reuse(s,rows,include_source=user.get('role')=='admin')
+        reused={} if queue else ai_assessments.current_reuse(s,rows,include_source=user.get('role')=='admin')
         result=[];now=time.time()
         for row in rows:
             retry=None
@@ -1113,7 +1127,15 @@ def investigations(host_id:str='',offset:int=0,limit:int=500,cached:bool=False,i
                 retry=ai_retry.summary(retries.get(row.id),signature,now,row.attempted)
                 if row.id in claimed:retry={**retry,'state':'running','next_at':0,'reason':'A worker owns this investigation. Its result must still pass ownership and evidence checks.'}
                 if row.host_id in paused:retry={**retry,'state':'paused','next_at':0,'reason':'AI integration is paused for this server. Historical results remain available.'}
-            result.append(object_dict(row)|{'retry':retry,'revision':ai_assessments.revision(row),'known_good_reuse':reused.get(row.id)})
+            if queue:
+                executable=row.evidence.get('executable') if isinstance(row.evidence,dict) else None
+                result.append({'id':row.id,'host_id':row.host_id,
+                    'executable':executable if isinstance(executable,str) else '',
+                    'verdict':row.verdict,'last_seen':row.last_seen,
+                    'retry_state':retry['state'] if retry else None,
+                    'next_at':retry['next_at'] if retry else 0})
+            else:
+                result.append(object_dict(row)|{'retry':retry,'revision':ai_assessments.revision(row),'known_good_reuse':reused.get(row.id)})
         return result
 class ApproveInput(BaseModel):
     approved:bool
