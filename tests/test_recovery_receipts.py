@@ -140,6 +140,7 @@ def test_damaged_restore_writes_failed_receipt(isolated,tmp_path,monkeypatch,dam
     ({'key_verified_at':str(int(time.time()+86400))},'key_verified_at'),
     ({'parent_id':'not-hex'},'parent receipt ID'),
     ({'key_fingerprint':'secret'},'key_fingerprint'),
+    ({'adapter':'other-backend'},'--adapter must be restic'),
 ])
 def test_invalid_binding_is_refused_before_any_work(isolated,tmp_path,over,message):
     path=tmp_path/'receipt.json'
@@ -153,6 +154,18 @@ def test_existing_receipt_file_is_never_replaced(isolated,tmp_path):
     link=tmp_path/'link.json';link.symlink_to(tmp_path/'missing')
     with pytest.raises(ValueError,match='already exists'):isolated.receipt_binding(options(),'archive_verification',link)
     assert path.read_text()=='keep'
+
+
+def test_explicit_restic_adapter_is_accepted(isolated,tmp_path):
+    assert isolated.receipt_binding(options(adapter='restic'),'archive_verification',tmp_path/'r.json')['adapter']=='restic'
+
+
+def test_cli_rejects_non_restic_adapter_before_any_command(tmp_path):
+    flags=[]
+    for key,value in options(adapter='other-backend').items():flags+=['--'+key.replace('_','-'),value]
+    result=run_cli('check','--receipt',str(tmp_path/'r.json'),*flags)
+    assert result.returncode==2 and '--adapter must be restic' in result.stderr
+    assert not (tmp_path/'r.json').exists()
 
 
 def test_iso_key_verification_time_with_timezone(isolated,tmp_path):

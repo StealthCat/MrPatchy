@@ -310,7 +310,10 @@ def receipt_binding(options,stage,path,now=None):
     """Validate the operator-supplied chain identities before any restic work starts."""
     missing=[name for name in RECEIPT_OPTIONS if not options.get(name)]
     if missing:raise ValueError('A receipt requires '+', '.join('--'+name.replace('_','-') for name in missing))
-    binding={name:options[name] for name in RECEIPT_OPTIONS};binding['adapter']=options.get('adapter') or 'restic'
+    binding={name:options[name] for name in RECEIPT_OPTIONS}
+    # This writer only exercises restic, so it may only attest the restic adapter.
+    if (options.get('adapter') or 'restic')!='restic':raise ValueError('--adapter must be restic: this script only runs restic drills')
+    binding['adapter']='restic'
     if not SNAPSHOT_ID.fullmatch(binding['archive_sha256']):raise ValueError('--archive-sha256 must be the full 64-character restic snapshot ID')
     binding['key_verified_at']=epoch(binding['key_verified_at'])
     if binding['key_verified_at'] is None:raise ValueError('--key-verified-at must be epoch seconds or an ISO 8601 time with a timezone')

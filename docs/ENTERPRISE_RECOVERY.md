@@ -132,7 +132,7 @@ Backup refuses to run while any app or worker replica still holds the shared loc
 `check` and `restore` can write a version-2 drill receipt that **Settings → Backup & recovery** readiness accepts unchanged through `POST /api/recovery/receipts`. The script only writes a local file. It never stops services, activates a restore or contacts the controller; uploading the receipt stays a separate administrator action.
 
 1. Record the **backup** receipt as an administrator. Use the full 64-character `id` from `restic snapshots --json latest` (same `RESTIC_*` environment) as the archive SHA-256 (restic content-addresses snapshots by SHA-256). List the components the backup must cover in the declared scope, using the names a restore receipt verifies: `database`, `secret-key`, `ssh`, `tls`, `caddy-data`, `caddy-config`, `evidence-archive`, `vendor-packages`, `yara-rules`, `gcloud`. Note the receipt ID that the readiness page or API returns.
-2. Pass the same chain identities to each drill, with the parent receipt ID. `--archive-sha256` selects the snapshot, so `--snapshot` is omitted. `--key-verified-at` takes epoch seconds or an ISO 8601 time with a timezone, and `--adapter` defaults to `restic`.
+2. Pass the same chain identities to each drill, with the parent receipt ID. `--archive-sha256` selects the snapshot, so `--snapshot` is omitted. `--key-verified-at` takes epoch seconds or an ISO 8601 time with a timezone, and `--adapter` is always `restic` (any other value is refused, because the script only runs restic). Record the backup receipt with adapter `restic` too.
 
 ```bash
 BINDING="--environment isolated-dr --backup-id nightly-2026-12-01 \
