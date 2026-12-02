@@ -62,6 +62,8 @@ EXPECTED_ROLES = {
     ('PUT','/api/fleet/queries/{query_id}'):'admin',
     ('DELETE','/api/fleet/queries/{query_id}'):'admin',
     ('GET','/api/fleet/queries/{query_id}/results'):'viewer',
+    ('GET','/api/fleet/patch-compliance'):'viewer',
+    ('GET','/api/fleet/patch-compliance/servers'):'viewer',
     ('GET','/api/hosts/{host_id}/packages'):'viewer',
     ('POST','/api/hosts/{host_id}/patch'):'operator',
     ('GET','/api/hosts/{host_id}/patch-policy'):'viewer',
