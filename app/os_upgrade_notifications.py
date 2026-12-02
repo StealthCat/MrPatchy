@@ -16,8 +16,8 @@ admin-only in-app event per server whose stored snapshot is ``available``.
   snapshot would otherwise still be fresh and ``available``: a connectivity gap
   is not evidence that the server was upgraded. Staleness still resolves it.
 
-It reads only the stored snapshot rows (one bounded query per chunk of server
-IDs), never ``Host.inventory``, and makes no SSH or provider calls. Reason text
+It reads only the stored snapshot rows (the alert loop's existing settings
+preload, or one bounded query per chunk of server IDs), never ``Host.inventory``, and makes no SSH or provider calls. Reason text
 is composed from the reviewed ``target.release.TRANSITIONS`` values that
 ``os_upgrade.status`` has already validated, never from endpoint text. It
 starts, schedules and authorizes nothing.
@@ -75,10 +75,15 @@ def _link(host_id):
     return '#servers/' + host_id + '/overview'
 
 
-def publish(session, hosts, now):
-    """Publish or resolve upgrade-availability events in the caller's transaction. Returns the available host IDs."""
+def publish(session, hosts, now, saved=None):
+    """Publish or resolve upgrade-availability events in the caller's transaction. Returns the available host IDs.
+
+    ``saved`` is an optional ``{host_id: snapshot}`` map the caller already read (``collect_alerts`` folds the
+    snapshot keys into its existing settings preload); a server missing from it has no stored snapshot.
+    """
     hosts = list(hosts)
-    saved = snapshots(session, [host.id for host in hosts])
+    if saved is None:
+        saved = snapshots(session, [host.id for host in hosts])
     available, held = {}, set()
     for host in hosts:
         status = classify(host, saved.get(host.id), now)

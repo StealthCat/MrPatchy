@@ -199,3 +199,13 @@ def test_rejected_payload_never_blocks_alert_collection(admin, monkeypatch):
         assert alert.state == 'open'
         host = s.get(Host, HOST)  # availability changes no patching, upgrade or host state
         assert host.state == 'online' and host.enabled
+
+
+def test_alert_loop_reuses_its_settings_preload(admin, monkeypatch):
+    """collect_alerts passes the snapshots it already preloaded; the producer issues no settings read of its own."""
+    def unexpected(*args):
+        raise AssertionError('collect_alerts must pass its preloaded snapshots')
+    monkeypatch.setattr(upgrade, 'snapshots', unexpected)
+    collect(seed(DEBIAN_12))
+    [item] = items(admin)
+    assert item['lifecycle'] == 'active' and item['reason'].startswith('Debian 12 can move to Debian 13.')
