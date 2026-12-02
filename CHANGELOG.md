@@ -1,3 +1,9 @@
+## 1.170.1 — 2026-12-02
+
+1. [PR #2059](https://github.com/StealthCat/MrPatchy/pull/2059): Rebalanced the existing native MySQL test jobs by whole file, weighting database/client fixture demand and measured slow-test cost. All 14,380 collected test IDs remain assigned exactly once across four shards in original order; SQLite retains count-based assignment. Compatibility: CI-only; no production runtime, schema, runner-count, or timeout changes. Limits: the exact worker run's longest MySQL shard fell from 46:31 to 40:49 while aggregate four-shard time increased from 115:09 to 125:49; timing varies across runners. Keep #1583 open for repeat cancellation and comparable-run evidence. Refs #1583.
+
+Integrated through [PR #2059](https://github.com/StealthCat/MrPatchy/pull/2059).
+
 ## 1.170.0 — 2026-12-02
 
 1. [PR #2050](https://github.com/StealthCat/MrPatchy/pull/2050): Server Overview loads summary, spool and file-assessment panels independently with bounded reads and local retries, preserving completed panels during quiet refresh and supporting keyboard entry on File status routes. Settings → AI & models adds a persistent, audited, administrator-only workspace pause for new provider admissions, model discovery and connection tests. Compatibility: additive endpoint/settings behavior, no schema migration or role change; saved models, keys, budgets, queues and per-server preferences remain intact. Limits: requests admitted before pausing can finish, and the pause does not interrupt in-flight provider work. Runtime response authorization remains unchanged. Fixes #2030.
