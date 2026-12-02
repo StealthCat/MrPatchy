@@ -28,6 +28,9 @@ SERVICE_PROPERTIES = ('Id','LoadState','ActiveState','SubState','Result','ExecMa
 DEFAULT_SPOOL_BATCH_BYTES = 256*1024
 MIN_SPOOL_BATCH_BYTES = 16*1024
 MAX_SPOOL_BATCH_BYTES = 1024*1024
+# One events response carries at most this many payload bytes (#1936); at
+# least one batch is always returned, so a batch at the cap never stalls.
+SPOOL_RESPONSE_BUDGET_BYTES = 2*1024*1024
 SPOOL_CAPACITY_BYTES = 48_000_000
 SPOOL_CONFIG_CACHE = {'identity':object(),'batch_limit_bytes':DEFAULT_SPOOL_BATCH_BYTES}
 SPOOL_CONFIG_LOCK = threading.Lock()
@@ -519,14 +522,18 @@ def spool(processes, observed):
 def pending_events():
     batch_limit_bytes=spool_batch_limit()
     with spool_db() as db:
-        rows=db.execute('SELECT id,observed,payload FROM events ORDER BY rowid LIMIT 8').fetchall()
+        rows=[];response_bytes=0
+        for row in db.execute('SELECT id,observed,payload,length(CAST(payload AS BLOB)) FROM events ORDER BY rowid LIMIT 8'):
+            if rows and response_bytes+row[3]>SPOOL_RESPONSE_BUDGET_BYTES:break
+            rows.append(row);response_bytes+=row[3]
         counters=dict(db.execute('SELECT name,value FROM counters').fetchall())
         count=counters.get('queued_count',0);queued_bytes=counters.get('queued_bytes',0)
     oversize_batches=counters.get('dropped_oversize_batches',0);capacity_batches=counters.get('dropped_capacity_batches',0)
     dropped=counters.get('dropped',0)
     return {'events':[{'id':r[0],'observed':r[1],**json.loads(r[2])} for r in rows],
             'spool':{'pending':count,'queued_bytes':queued_bytes,'capacity_bytes':SPOOL_CAPACITY_BYTES,
-                     'batch_limit_bytes':batch_limit_bytes,'dropped':dropped,
+                     'batch_limit_bytes':batch_limit_bytes,'response_bytes':response_bytes,
+                     'response_budget_bytes':SPOOL_RESPONSE_BUDGET_BYTES,'dropped':dropped,
                      'dropped_observations':counters.get('dropped_oversize_observations',0)+counters.get('dropped_capacity_observations',0),
                      'drop_reasons':{'oversize':{'batches':oversize_batches,'observations':counters.get('dropped_oversize_observations',0)},
                                      'capacity':{'batches':capacity_batches,'observations':counters.get('dropped_capacity_observations',0)},

@@ -59,7 +59,10 @@ def health(host,now=None):
     return {**result,'status':'stale' if stale else 'fresh','pressure':pressure(utilization),
             'thresholds':{'warning_percent':WARNING_PERCENT,'critical_percent':CRITICAL_PERCENT},
             'queue':{'pending_batches':pending,'queued_bytes':queued,'capacity_bytes':capacity,'utilization_percent':utilization,
-                     'batch_limit_bytes':count(spool.get('batch_limit_bytes'))},
+                     'batch_limit_bytes':count(spool.get('batch_limit_bytes')),
+                     # Older agents omit the transmit budget (#1936): None, never zero.
+                     'response_bytes':count(spool.get('response_bytes')),
+                     'response_budget_bytes':count(spool.get('response_budget_bytes'))},
             'loss':{'dropped_batches':dropped,'lost_observations':lost_observations,'by_reason':loss,'unclassified_batches':unclassified}}
 
 
