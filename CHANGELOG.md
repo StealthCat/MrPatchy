@@ -1,3 +1,21 @@
+## 1.170.0 — 2026-12-02
+
+1. [PR #2050](https://github.com/StealthCat/MrPatchy/pull/2050): Server Overview loads summary, spool and file-assessment panels independently with bounded reads and local retries, preserving completed panels during quiet refresh and supporting keyboard entry on File status routes. Settings → AI & models adds a persistent, audited, administrator-only workspace pause for new provider admissions, model discovery and connection tests. Compatibility: additive endpoint/settings behavior, no schema migration or role change; saved models, keys, budgets, queues and per-server preferences remain intact. Limits: requests admitted before pausing can finish, and the pause does not interrupt in-flight provider work. Runtime response authorization remains unchanged. Fixes #2030.
+
+Integrated through [PR #2050](https://github.com/StealthCat/MrPatchy/pull/2050).
+
+## 1.169.2 — 2026-12-02
+
+1. [PR #2058](https://github.com/StealthCat/MrPatchy/pull/2058): Added a fleet Security → Triage queue for unresolved pending, failed, medium-, high- and unknown-risk findings. Status filters apply before pagination, and escaped links open the exact finding on its server. Read-only summaries preserve existing viewer/host authorization and Investigation history. Compatibility: additive queue mode; default and exact-finding responses are unchanged, with no migration, provider, polling, scheduling or response-authorization changes. Limit: page numbers may shift as the live queue changes. Fixes #1979.
+
+Integrated through [PR #2058](https://github.com/StealthCat/MrPatchy/pull/2058).
+
+## 1.169.1 — 2026-12-02
+
+1. [PR #2049](https://github.com/StealthCat/MrPatchy/pull/2049): Added relative CPU weights to production Compose services (app/Caddy 1024; workers 512) and opt-in per-service hard CPU ceilings (`MRPATCHY_{APP,WORKER,CADDY}_CPUS`, default unlimited). Compatibility: weights apply on the next Compose deployment; no API, schema, role, audit, scheduling, or response-authorization changes. Limits: weights only affect relative scheduling under CPU contention; ceilings must fit the host CPU count. Broader #201 scope remains open.
+
+Integrated through [PR #2049](https://github.com/StealthCat/MrPatchy/pull/2049).
+
 ## 1.169.0 — 2026-12-02
 
 1. [PR #2042](https://github.com/StealthCat/MrPatchy/pull/2042): Added a low-severity, administrator-only in-app alert when a server's stored distribution-upgrade status is available. The alert links to the server Overview, updates when its target version changes, and resolves when availability ends, its snapshot becomes stale, or the server is disabled, deleted or re-enrolling; a still-fresh snapshot is held through a transient offline period. Compatibility: no schema migration, API, settings, authentication, scheduling, or response-authorization changes; no SSH/provider calls or email/webhook delivery. Limits: only Debian currently reports available; Ubuntu offer detection remains in #1940. This reports availability and does not start an upgrade. Fixes #1935; broader #96 remains open.
