@@ -1,3 +1,8 @@
+## 1.172.1 — 2026-12-02
+
+1. [PR #2057](https://github.com/StealthCat/MrPatchy/pull/2057): Route database-profile, worker-preflight and recovery-bundle Fernet decryption through `app/security.py`, with a static check preventing stray imports. Compatibility: no key, encrypted-format, schema, authentication, scheduling or response-authorization change; the recovery script uses `app/security.py` from the application checkout. Limits: mp1 envelopes, key identifiers, rotation/retirement and external key providers remain for later steps in #346. Fixes #1952.
+
+Integrated through [PR #2057](https://github.com/StealthCat/MrPatchy/pull/2057).
 ## 1.172.0 — 2026-12-02
 
 1. [PR #2061](https://github.com/StealthCat/MrPatchy/pull/2061): Added validated server asset details—tags, site, owner, environment and criticality—with role-visible Overview facts and audited, revision-checked administrator editing. Compatibility: additive SQLite/MySQL startup migration; legacy rows start empty, with no change to permissions, policy, scheduling or operational authorization. Limits: details are descriptive only; groups, effective policy and scoped permissions remain in #334. Fixes #1941; Fixes #2062; Refs #334.
