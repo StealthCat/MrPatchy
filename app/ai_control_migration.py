@@ -24,7 +24,7 @@ import logging
 from sqlalchemy import select
 
 from . import ai_control_preview, notifications
-from .db import Session, Setting, audit, config
+from .db import Session, Setting, audit, configured_settings
 
 log = logging.getLogger(__name__)
 
@@ -96,7 +96,7 @@ def migrate_implicit_legacy():
             stored = dict(item.value or {}) if item else None
             if stored is None or 'ai_control_mode' in stored:
                 return None
-            current = config(s)
+            current = configured_settings(s)
             plan = ai_control_preview.legacy_migration(current)
             if plan['proposal_expands']:
                 # Defensive: never silently expand. Nothing is written, so the Settings
