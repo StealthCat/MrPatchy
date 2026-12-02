@@ -2502,7 +2502,7 @@ class ObservabilityInput(BaseModel): ebpf:bool=False
 def observability(host_id:str,body:ObservabilityInput,user=Depends(admin_user)):
     with host_change(host_id),Session() as s:
         h=host_or_404(s,host_id);result=ssh.call(h,{'action':'observability','ebpf':body.ebpf},lifecycle_blocking=False)
-        path='/etc/systemd/system/mrpatchy-agent.service.d/observability.conf'
+        from target.bridge import AGENT_DROPIN as path
         baseline=dict(h.baseline)
         if body.ebpf:baseline[path]=hashlib.sha256(b'[Service]\nProtectSystem=false\nNoNewPrivileges=false\nRestrictAddressFamilies=AF_UNIX AF_NETLINK\n').hexdigest()
         else:baseline.pop(path,None)

@@ -6,9 +6,10 @@ import time
 from sqlalchemy import select
 from .db import Setting,Job,audit
 from . import ssh,operations
+from target.bridge import AGENT_DROPIN
 
 TRUST_PATHS=('/usr/local/lib/mrpatchy/bridge.py','/etc/sudoers.d/mrpatchy','/opt/drpatch/.ssh/authorized_keys')
-OPTIONAL='/etc/systemd/system/mrpatchy-agent.service.d/observability.conf'
+OPTIONAL=AGENT_DROPIN
 DEFAULT_POLICY={'auto_upgrade':False,'auto_repair':False}
 
 GLOBAL_POLICY_KEY='agent-policy-default'

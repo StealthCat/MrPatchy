@@ -135,7 +135,7 @@ def test_executable_hash_failure_uses_bounded_path_free_reasons(error,reason):
 def patch_fixture(tmp_path,monkeypatch):
     etc=tmp_path/'etc';etc.mkdir();config=etc/'service.conf';config.write_text('original')
     monkeypatch.setattr(bridge,'ROOT',tmp_path);monkeypatch.setattr(bridge,'PATCH_CONFIG_ROOT',etc)
-    monkeypatch.setattr(agent,'MANAGED',[])
+    monkeypatch.setattr(bridge,'AGENT_FILES',())
     inv={'os':'ID=debian\nVERSION_ID=12','architecture':'amd64','foreign_architectures':[],
          'machine_id':'a'*32,'files':{},'keys':{},'status':'Package: demo\nVersion: 1\n'}
     active=['demo.service'];real_handle=bridge.handle
