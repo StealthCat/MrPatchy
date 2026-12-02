@@ -1,3 +1,9 @@
+## 1.168.18 — 2026-12-02
+
+1. [PR #2040](https://github.com/StealthCat/MrPatchy/pull/2040): Endpoint agents now bound each `events` response to 2 MiB of complete serialized JSON while returning up to eight whole batches in spool order. The response reports `response_bytes` and `response_budget_bytes`; the controller acknowledges only IDs in batches it received, and older agents without these optional counters remain compatible. Compatibility and limit: the first legacy batch is still returned whole even when it exceeds 2 MiB, so that response may exceed the budget rather than permanently block delivery; byte accounting excludes the CLI newline. No schema, permission or response-authorization change. Fixes #1936; part of #106, which remains open.
+
+Integrated through [PR #2040](https://github.com/StealthCat/MrPatchy/pull/2040). This source update does not publish a Docker image.
+
 ## 1.168.17 — 2026-12-02
 
 1. [PR #2035](https://github.com/StealthCat/MrPatchy/pull/2035): Scheduled-patch calendar cards and the server patching timeline now show the recorded cause next to blocked, failed, skipped and interrupted counts, in up to three reason groups. **View server results** opens a paginated list of each server's outcome, with a link to the exact patch or repository-check operation. Missing historical reasons are stated explicitly. A failed repository refresh keeps its recorded cause instead of a generic "inspect Activity" message. A new `GET /api/schedules/results` serves the paged results: fleet-wide results need an administrator, and other roles must name a server they can read. Compatibility: existing calendar counts and run metadata are unchanged. Recent runs now include current job diagnostics, limited to the last 1,000 characters. No schema, patch-admission, audit-policy or response-authorization change. Fixes #2028.
