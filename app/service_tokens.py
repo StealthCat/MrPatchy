@@ -4,7 +4,7 @@ import secrets
 import time
 
 from pydantic import BaseModel, Field
-from sqlalchemy import Double, String, select, update
+from sqlalchemy import Double, String, case, or_, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 from starlette.routing import compile_path
 
@@ -106,9 +106,11 @@ def record_use(session, token_id, route_path):
     # Recheck expiry and revocation at the write. A concurrent revocation that
     # wins the update cannot be overwritten by this request.
     now = time.time()
+    used = case((or_(ServiceToken.last_used.is_(None), ServiceToken.last_used < now), now),
+                else_=ServiceToken.last_used)
     changed = session.execute(update(ServiceToken).where(
         ServiceToken.id == token_id, ServiceToken.revoked.is_(None), ServiceToken.expires > now
-    ).values(last_used=now)).rowcount
+    ).values(last_used=used)).rowcount
     if changed == 1:
         audit(session, 'service token used', f'{token_id} GET {route_path}')
         session.commit()

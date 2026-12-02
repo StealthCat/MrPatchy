@@ -650,9 +650,10 @@ def issue_service_token(body:service_tokens.IssueToken,user=Depends(admin_user))
 
 
 @app.get('/api/settings/service-tokens')
-def list_service_tokens(limit:int=50,offset:int=0,user=Depends(admin_user)):
+def list_service_tokens(limit:int=Query(default=50,ge=1,le=100),
+                        offset:int=Query(default=0,ge=0,le=2**31-1),user=Depends(admin_user)):
     with Session() as s:
-        return service_tokens.list_tokens(s,min(100,max(1,limit)),max(0,offset))
+        return service_tokens.list_tokens(s,limit,offset)
 
 
 @app.delete('/api/settings/service-tokens/{token_id}')

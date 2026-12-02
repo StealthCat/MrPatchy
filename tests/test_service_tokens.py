@@ -154,3 +154,24 @@ def test_duplicate_bearer_headers_cannot_fall_back_to_cookie(admin):
     headers = [('Authorization', 'Bearer ' + issued['token']), ('Authorization', 'Bearer invalid')]
     assert admin.get('/api/hosts', headers=headers).status_code == 401
     assert admin.get(PATH).status_code == 200
+
+def test_listing_paginates_with_bounded_arguments(admin):
+    first, second = issue(admin, name='First'), issue(admin, name='Second')
+    rows = admin.get(PATH).json()
+    assert {row['id'] for row in rows} == {first['id'], second['id']}
+    assert admin.get(PATH, params={'limit': 1, 'offset': 1}).json() == rows[1:]
+    assert admin.get(PATH, params={'limit': 101}).status_code == 422
+    assert admin.get(PATH, params={'offset': 2**63}).status_code == 422
+
+
+def test_concurrent_use_does_not_move_last_used_backwards(admin, monkeypatch):
+    clock = SimpleNamespace(time=lambda: 1_800_000_000.0)
+    monkeypatch.setattr(service_tokens, 'time', clock)
+    issued = issue(admin)
+    headers = bearer(issued['token'])
+    clock.time = lambda: issued['created'] + 20
+    assert admin.get('/api/hosts', headers=headers).status_code == 200
+    # A worker whose clock is behind must not reverse the timestamp.
+    clock.time = lambda: issued['created'] + 10
+    assert admin.get('/api/hosts', headers=headers).status_code == 200
+    assert admin.get(PATH).json()[0]['last_used'] == issued['created'] + 20
