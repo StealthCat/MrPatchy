@@ -1,3 +1,15 @@
+## 1.173.1 — 2026-12-02
+
+1. [PR #2067](https://github.com/StealthCat/MrPatchy/pull/2067): Added a bounded, read-only Docker/Podman collector on the target bridge, with explicit runtime gaps and protection against returning container environment or other unselected fields. Compatibility: additive; existing controllers do not call the action, and a newer controller paired with an older bridge must report its unsupported action as an inventory gap (#2066). No schema, API, role, authentication, scheduling, audit or response-authorization behavior changes. Limits: only root runtime stores are visible; the image identifier is a local image ID, not a registry manifest digest; live Podman validation was unavailable. Controller storage and display follow in #2066.
+
+Integrated through [PR #2067](https://github.com/StealthCat/MrPatchy/pull/2067).
+
+## 1.173.0 — 2026-12-02
+
+1. [PR #2052](https://github.com/StealthCat/MrPatchy/pull/2052): Added administrator controls for incident severity and optional response deadlines, server-computed overdue status, and revision-checked audit/timeline history. Compatibility: additive; existing cases start unset and no database migration is required. Deadlines use whole Unix seconds and display in browser-local time. Limits: broader overdue notifications, ticket/recovery links and scoped exceptions remain in #343; these fields do not authorize or execute a response. Fixes #1949.
+
+Integrated through [PR #2052](https://github.com/StealthCat/MrPatchy/pull/2052).
+
 ## 1.172.1 — 2026-12-02
 
 1. [PR #2057](https://github.com/StealthCat/MrPatchy/pull/2057): Route database-profile, worker-preflight and recovery-bundle Fernet decryption through `app/security.py`, with a static check preventing stray imports. Compatibility: no key, encrypted-format, schema, authentication, scheduling or response-authorization change; the recovery script uses `app/security.py` from the application checkout. Limits: mp1 envelopes, key identifiers, rotation/retirement and external key providers remain for later steps in #346. Fixes #1952.
