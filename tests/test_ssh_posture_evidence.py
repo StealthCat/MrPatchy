@@ -9,6 +9,12 @@ from target import bridge
 
 GOOD={"permitrootlogin":"prohibit-password","passwordauthentication":"no","permitemptypasswords":"no","pubkeyauthentication":"yes","x11forwarding":"no","maxauthtries":"3"}
 
+
+def collection_time():
+    # Retain fractional-second coverage with a value exact in both JSON backends.
+    return int(time.time())+0.125
+
+
 def test_bridge_collects_only_allowlisted_settings(monkeypatch):
     calls=[]
     def fake(args,**kwargs):
@@ -37,7 +43,7 @@ def test_projection_missing_evidence_is_unknown(admin):
 
 
 def test_inventory_persists_posture_projection(admin):
-    now=time.time()
+    now=collection_time()
     inv={"status":"","files":{},"keys":{},"collected":now,"ssh_posture":{"version":1,"collected_at":now,"settings":GOOD}}
     with Session() as s:
         h=Host(id="posture-host",name="Host",address="192.0.2.1",fingerprint="test");s.add(h);s.commit()
@@ -93,7 +99,7 @@ def test_malformed_stale_and_future_evidence_never_passes(change):
 def test_posture_refresh_does_not_duplicate_inventory_history(admin):
     from app.db import InventoryRevision
     from sqlalchemy import select,func
-    now=time.time()
+    now=collection_time()
     with Session() as s:
         h=Host(id="posture-host",name="Host",address="192.0.2.1",fingerprint="test");s.add(h);s.commit()
         inv={"status":"","files":{},"collected":now,"ssh_posture":{"version":1,"collected_at":now,"settings":GOOD}}
@@ -121,7 +127,7 @@ def test_read_roles_retained_hosts_and_no_remote_calls(admin,monkeypatch):
 def test_store_rollback_rule_drift_and_older_evidence(admin):
     from app import posture_evidence
     from app.db import HostPosture
-    now=time.time()
+    now=collection_time()
     with Session() as s:
         posture_evidence.store(s,"host",{"version":1,"collected_at":now,"settings":GOOD});s.commit()
         posture_evidence.store(s,"host",{"version":1,"collected_at":now-60,"settings":{**GOOD,"passwordauthentication":"yes"}});s.commit()
@@ -163,7 +169,7 @@ def test_agent_debian_inventory_collects_posture(monkeypatch):
 
 def test_failed_and_future_collection_can_recover(admin):
     from app import posture_evidence
-    now=time.time()
+    now=collection_time()
     with Session() as s:
         posture_evidence.store(s,"host",{"version":1,"collected_at":now+10000,"settings":GOOD});s.commit()
         assert posture_evidence.report(s,"host")["state"]=="unknown"
@@ -187,7 +193,7 @@ def test_endpoint_uses_bounded_projection_not_full_inventory(admin):
 
 def test_old_success_cannot_hide_a_newer_failed_collection(admin):
     from app import posture_evidence
-    now=time.time()
+    now=collection_time()
     with Session() as s:
         posture_evidence.store(s,"host",{"version":1,"collected_at":now,"error":"collection_failed"});s.commit()
         posture_evidence.store(s,"host",{"version":1,"collected_at":now-60,"settings":GOOD});s.commit()
