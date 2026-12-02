@@ -1,3 +1,9 @@
+## 1.168.18 — 2026-12-02
+
+1. [PR #2037](https://github.com/StealthCat/MrPatchy/pull/2037): The list of agent-managed files, and the optional observability drop-in, now live in one place in the bridge. Before, the agent, bridge and controller (worker, SSH enrollment, agent maintenance) each kept their own copy. Agent status still names every managed file even when `agent.py` itself is damaged. Compatibility: the managed files and their order are unchanged, so integrity baselines and findings are unaffected. Target and controller refactor only; takes effect on the target when the agent is next updated. P3 slice of #190, which stays open.
+
+Integrated through [PR #2043](https://github.com/StealthCat/MrPatchy/pull/2043). This source update does not publish a Docker image.
+
 ## 1.168.17 — 2026-12-02
 
 1. [PR #2035](https://github.com/StealthCat/MrPatchy/pull/2035): Scheduled-patch calendar cards and the server patching timeline now show the recorded cause next to blocked, failed, skipped and interrupted counts, in up to three reason groups. **View server results** opens a paginated list of each server's outcome, with a link to the exact patch or repository-check operation. Missing historical reasons are stated explicitly. A failed repository refresh keeps its recorded cause instead of a generic "inspect Activity" message. A new `GET /api/schedules/results` serves the paged results: fleet-wide results need an administrator, and other roles must name a server they can read. Compatibility: existing calendar counts and run metadata are unchanged. Recent runs now include current job diagnostics, limited to the last 1,000 characters. No schema, patch-admission, audit-policy or response-authorization change. Fixes #2028.
