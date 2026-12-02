@@ -69,6 +69,8 @@ const assert=require('assert/strict');
     await require('./ui_settings_unsaved.cjs')(page);
     await require('./ui_settings_unsaved_dropped.cjs')(page);
     await require('./ui_overview_hash_race.cjs')(page);
+    await require('./ui_overview_loading.cjs')(page);
+    await require('./ui_global_ai_pause.cjs')(page);
     await page.locator('[data-nav=settings]').click();
     await page.getByRole('heading',{name:'Workspace settings'}).waitFor();
     await page.locator('[href="#settings/https"]').first().click();

@@ -51,7 +51,7 @@ def inventory(config, credential_saved):
     for feature in (*HOST_FEATURES, 'connection_test', 'model_discovery'):
         host_feature = feature in HOST_FEATURES
         requires_model = feature != 'model_discovery'
-        enabled = not host_feature or bool(config['ai_enabled'])
+        enabled = not config.get('ai_integration_paused') and (not host_feature or bool(config['ai_enabled']))
         if feature == 'update_scoring':
             enabled = enabled and bool(config['ai_updates_enabled'])
         features.append({

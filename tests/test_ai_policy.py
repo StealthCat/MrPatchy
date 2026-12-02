@@ -21,7 +21,7 @@ def configure(client,limit,**changes):
     return client.put(BASE,json={'paused':current['paused'],'concurrency_limit':limit,
         'expected_revision':current['revision'],'reason':'Adjust investigation capacity after review',**changes})
 
-def test_provider_pause_checks_batch_policy_reads_and_skip_empty_scope(managed,monkeypatch):
+def test_provider_pause_checks_global_state_and_batches_scoped_reads(managed,monkeypatch):
     from app.db import engine
     hosts = ['one','two','three','four','five']
     with Session() as s:
@@ -37,7 +37,8 @@ def test_provider_pause_checks_batch_policy_reads_and_skip_empty_scope(managed,m
     event.listen(engine,'before_cursor_execute',record)
     try:
         ai_policy.require([])
-        assert selects==[]
+        assert len(selects)==1 and ' IN (' not in selects[0].upper()
+        selects.clear()
         ai_policy.require([*hosts,'one'])
         assert len(selects)==2
         assert sum(' IN (' in statement.upper() for statement in selects)==1

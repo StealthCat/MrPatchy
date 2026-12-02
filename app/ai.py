@@ -175,6 +175,8 @@ def list_models(key):
     """Discover access, not endpoint capabilities; the saved-settings test checks those."""
     key=key.strip()
     if not key or not re.fullmatch(r'[!-~]{1,1000}',key):raise AIError('Save a valid API key in Settings before loading models.')
+    from . import ai_policy
+    ai_policy.require([])
     try:
         response=transport.get(MODELS_URL,headers={'Authorization':'Bearer '+key},timeout=20)
         response.raise_for_status()
