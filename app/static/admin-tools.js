@@ -301,7 +301,7 @@ const AdminTools=(()=>{
   if(focusEditor)form.querySelector('input')?.focus();
  }
 
- /* ---------- Incident case owner and notes (server Security tab) ---------- */
+ /* ---------- Incident case metadata and notes (server Security tab) ---------- */
  async function incidentCase(hostId,incident,reload){
   const base='/hosts/'+encodeURIComponent(hostId)+'/security/incidents/'+encodeURIComponent(incident.id);
   // Discard the responses if the administrator navigated or opened another dialog meanwhile,
@@ -312,13 +312,34 @@ const AdminTools=(()=>{
   try{[state,users]=await Promise.all([api(base+'/case'),api('/users')]);}catch(error){if(!stale())toast(error.message);return;}
   if(stale())return;
   const admins=users.filter(u=>u.role==='admin'&&u.enabled);
-  modal('Incident case',`<p>Server: <strong>${esc(hostName(hostId))}</strong></p><p>${esc(incident.evidence?.path||incident.id)}</p><p>Owner: <strong>${esc(state.owner||'Unassigned')}</strong></p><p class="help">Ownership and notes are recorded on the incident timeline and in the audit log. They never change the incident status, evidence or response plans.</p>
+  const deadlineStatus=()=>state.overdue?'Response deadline overdue':state.deadline!=null?'Response deadline set':'No response deadline';
+  modal('Incident case',`<p>Server: <strong>${esc(hostName(hostId))}</strong></p><p>${esc(incident.evidence?.path||incident.id)}</p><p>Owner: <strong>${esc(state.owner||'Unassigned')}</strong></p><p class="help">Case edits and notes are recorded on the incident timeline and in the audit log. Incident status, evidence and response plans are maintained separately.</p>
    <form id="incident-owner-form"><h3>Assign owner</h3><label>Responsible administrator<select name="owner"><option value="">Unassigned</option>${admins.map(u=>`<option value="${esc(u.username)}" ${u.username===state.owner?'selected':''}>${esc(u.username)}</option>`).join('')}</select></label><label>Reason<textarea name="reason" required minlength="10" maxlength="4000"></textarea></label><button>Save owner</button><p class="help" role="status"></p></form>
+   <form id="incident-priority-form"><h3>Case priority</h3>
+    <div class="form-grid"><label>Severity<select name="severity" required><option value="" disabled ${!state.severity?'selected':''}>Unset</option>${['low','medium','high','critical'].map(level=>`<option value="${level}" ${level===state.severity?'selected':''}>${level[0].toUpperCase()+level.slice(1)}</option>`).join('')}</select></label>
+    <label>Response deadline (local time)<input name="deadline" type="datetime-local" value="${esc(toLocalInput(state.deadline))}"></label></div>
+    <p id="incident-deadline-status" class="help">${deadlineStatus()}</p>
+    <label>Reason<textarea name="reason" rows="3" required minlength="10" maxlength="4000"></textarea></label><button>Save case priority</button><p class="help" role="status"></p>
+   </form>
    <form id="incident-note-form"><h3>Add investigator note</h3><label>Note<textarea name="note" required maxlength="4000"></textarea></label><button>Add note</button><p class="help" role="status"></p></form>`);
   const revision=modalRevision,owner=$('#incident-owner-form'),note=$('#incident-note-form');
+  const priority=$('#incident-priority-form'),deadline=$('#incident-deadline-status');
   owner.onsubmit=async event=>{event.preventDefault();const d=new FormData(owner);
    const saved=await run(owner.querySelector('button'),owner.querySelector('[role=status]'),()=>api(base+'/owner','PUT',{owner:d.get('owner'),reason:d.get('reason'),expected_revision:state.revision}));
    if(saved&&revision===modalRevision){$('#modal').close();toast('Case owner saved');if(reload)await reload();}};
+  priority.onsubmit=async event=>{
+   event.preventDefault();
+   const fields=new FormData(priority),input=fields.get('deadline'),reason=priority.elements.namedItem('reason');
+   const saved=await run(priority.querySelector('button'),priority.querySelector('[role=status]'),()=>{
+    const value=input===toLocalInput(state.deadline)?state.deadline:input?Date.parse(toIsoInstant(input))/1000:null;
+    return api(base+'/case','PUT',{severity:fields.get('severity'),deadline:value,reason:fields.get('reason'),expected_revision:state.revision});
+   },'Case priority saved.');
+   if(saved&&revision===modalRevision){
+    state=saved;
+    deadline.textContent=deadlineStatus();
+    if(reason.value===fields.get('reason'))reason.value='';
+   }
+  };
   note.onsubmit=async event=>{event.preventDefault();const d=new FormData(note);
    const saved=await run(note.querySelector('button'),note.querySelector('[role=status]'),()=>api(base+'/notes','POST',{note:d.get('note')}),'Note added to the incident timeline.');
    if(saved&&revision===modalRevision)note.reset();};
