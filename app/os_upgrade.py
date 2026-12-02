@@ -94,9 +94,10 @@ def classify_offer(raw,now=None):
     code=raw.get('exit');output=raw.get('output')
     if result!='completed' or type(code) is not int or not isinstance(output,str) or len(output)>OFFER_OUTPUT_LIMIT:
         return unknown('malformed_output')
-    offered=set(OFFERED_VERSION.findall(output))
+    # Keep every match: duplicate identical lines are malformed, not one offer (#1940).
+    offered=OFFERED_VERSION.findall(output)
     if code==0:
-        return {'state':'available','version':offered.pop(),'probed_at':now} if len(offered)==1 else unknown('malformed_output')
+        return {'state':'available','version':offered[0],'probed_at':now} if len(offered)==1 else unknown('malformed_output')
     if code==1:
         return {'state':'not_offered','probed_at':now} if not offered and NOT_OFFERED.search(output) else unknown('malformed_output')
     return unknown('non_zero_exit')

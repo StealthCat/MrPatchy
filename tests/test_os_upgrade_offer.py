@@ -116,6 +116,8 @@ def test_real_subprocess_timeout_and_output_limit_are_enforced(monkeypatch):
     ({'result': 'completed', 'exit': 1, 'output': OFFERED}, {'state': 'unknown', 'reason': 'malformed_output'}),
     ({'result': 'completed', 'exit': 0, 'output': 'No new release found.\n'}, {'state': 'unknown', 'reason': 'malformed_output'}),
     ({'result': 'completed', 'exit': 0, 'output': OFFERED + "New release '24.10' available.\n"}, {'state': 'unknown', 'reason': 'malformed_output'}),
+    # Two identical offer lines are still not exactly one line.
+    ({'result': 'completed', 'exit': 0, 'output': OFFERED + "New release '24.04.1 LTS' available.\n"}, {'state': 'unknown', 'reason': 'malformed_output'}),
     ({'result': 'completed', 'exit': 0, 'output': "New release '24.04 LTS' available. <script>\n"}, {'state': 'unknown', 'reason': 'malformed_output'}),
     ({'result': 'completed', 'exit': 2, 'output': 'boom'}, {'state': 'unknown', 'reason': 'non_zero_exit'}),
     ({'result': 'completed', 'exit': True, 'output': OFFERED}, {'state': 'unknown', 'reason': 'malformed_output'}),
@@ -272,15 +274,17 @@ def test_inactive_server_is_not_recorded(admin, monkeypatch):
 
 
 def test_update_repos_probes_after_committing_inventory(admin, monkeypatch):
-    seen = []
-    fresh = time.time() + 30
+    seen, visible = [], []
+    # A whole-second timestamp survives the MySQL JSON float round-trip exactly.
+    fresh = int(time.time()) + 30
 
     def call(host, payload, timeout=60, **kwargs):
         seen.append(payload['action'])
         if payload['action'] == 'inventory':
             return {**inventory(), 'collected': fresh}
-        # The new inventory is already committed and visible to other sessions while the probe runs.
-        assert stored('jammy4')['collected'] == fresh
+        # Record what another session sees while the probe runs; asserting here would be
+        # caught by the transport handler and hidden as probe_failed.
+        visible.append(stored('jammy4')['collected'])
         return {'result': 'completed', 'exit': 1, 'output': 'No new release found.\n'}
     monkeypatch.setattr(ssh, 'call', call)
     monkeypatch.setattr(worker.package_backend, 'refresh', lambda *a, **k: ([], 'ok'))
@@ -288,6 +292,8 @@ def test_update_repos_probes_after_committing_inventory(admin, monkeypatch):
         h = make_host(s, 'jammy4')
         worker.update_repos(s, h)
     assert seen == ['inventory', 'upgrade-offer']
+    # The new inventory was already committed and visible to other sessions during the probe.
+    assert visible == [fresh]
     assert stored('jammy4')['offer']['state'] == 'not_offered'
 
 
