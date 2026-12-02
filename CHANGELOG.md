@@ -1,3 +1,19 @@
+## 1.168.15 — 2026-12-02
+
+1. [PR #2029](https://github.com/StealthCat/MrPatchy/pull/2029): When the agent cannot verify a running executable, Integrity findings now name the executable, give its PID and state the specific reason. The reason distinguishes:
+   - permission denied;
+   - the executable disappearing;
+   - a read timeout;
+   - an operating-system read error (with its errno);
+   - a non-regular file;
+   - a file over the 128 MiB limit, or one that grew past it;
+   - an exceeded hash time budget;
+   - a file that changed during hashing.
+
+   Before, findings showed only an exception class name. Reasons are fixed text, so operating-system error messages, which can contain paths, are never forwarded. The executable's full path was already reported with each process. Failed identities stay unverified, and older findings stay readable. Compatibility: the agent adds a structured `executable_identity_unverified` error and the controller formats it. Older agents keep the previous text until they are updated. No schema, API, authentication or response-authorization change. Fixes #2027.
+
+Integrated through [PR #2036](https://github.com/StealthCat/MrPatchy/pull/2036). This source update does not publish a Docker image.
+
 ## 1.168.14 — 2026-12-01
 
 1. [PR #2023](https://github.com/StealthCat/MrPatchy/pull/2023): The target's last hand-written file-hash loops, in the agent and in the bridge's managed-file status, now use the shared bounded SHA-256 read. A managed file that grows during the check and one that exceeds the read budget now report distinct errors. Compatibility: target only; limits and results are unchanged. Takes effect when the agent is next updated. P3 slice of #190.
