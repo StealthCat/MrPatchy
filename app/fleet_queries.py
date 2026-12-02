@@ -7,13 +7,22 @@ a missing observation is never presented as compliant.
 """
 import time
 import uuid
+from urllib.parse import urlencode
+from typing import Literal
 from pydantic import BaseModel, Field, ConfigDict
-from sqlalchemy import String, JSON, Double, Integer, select, func, or_, and_, case
+from sqlalchemy import String, JSON, Double, Integer, select, func, or_, and_, case, not_, exists, false
 from sqlalchemy.orm import Mapped, mapped_column
 from .db import Base, Host, Package, config
 
 PAGE_MAX=100
 PACKAGES_PER_HOST=20
+COMPLIANCE_DEFINITION_VERSION=1
+DAY=86400
+# Overdue age is the time since a package's priority deadline passed: (low, high] days.
+OVERDUE_AGE_BUCKETS=(('0-7','0–7 days overdue',0,7),('8-30','8–30 days overdue',7,30),('31+','Over 30 days overdue',30,None))
+COMPLIANCE_GROUPS=(('compliant','Compliant','Fresh evidence and no update past its priority deadline'),
+    ('overdue','Overdue','Fresh evidence and at least one update past its priority deadline'),
+    ('unknown','Unknown','No fresh observation, so compliance cannot be established'))
 
 class SavedFleetQuery(Base):
     __tablename__='saved_fleet_queries'
@@ -34,6 +43,18 @@ class FleetFilter(BaseModel):
     enabled:bool|None=None
     updates_only:bool=False
     overdue_only:bool=False
+    compliance:Literal['','compliant','overdue','unknown']=''
+    overdue_age:Literal['','0-7','8-30','31+']=''
+
+# Filter fields added after saved queries first shipped. They are stored only when set, so a
+# definition saved without them stays readable by a release that predates them.
+OPTIONAL_FIELDS=('compliance','overdue_age')
+
+def definition(f):
+    data=f.model_dump()
+    for key in OPTIONAL_FIELDS:
+        if not data[key]:data.pop(key)
+    return data
 
 class SavedQueryInput(BaseModel):
     model_config=ConfigDict(extra='forbid')
@@ -44,32 +65,66 @@ class SavedQueryInput(BaseModel):
 def public(row):
     return {'id':row.id,'name':row.name,'filter':row.definition,'version':row.version,'created_by':row.created_by,'created':row.created,'updated':row.updated}
 
+def overdue_condition(cfg,now,low=0,high=None):
+    """Packages with a candidate whose priority deadline passed more than ``low`` and at most ``high`` days ago."""
+    terms=[]
+    for priority,hours in cfg['deadlines'].items():
+        due_before=now-hours*3600
+        bound=[Package.priority==priority,Package.available_since<due_before-low*DAY]
+        if high is not None:bound.append(Package.available_since>=due_before-high*DAY)
+        terms.append(and_(*bound))
+    return and_(Package.candidate!='',or_(*terms)) if terms else false()
+
+def bucket_bounds(key):
+    for name,_label,low,high in OVERDUE_AGE_BUCKETS:
+        if name==key:return low,high
+    raise ValueError(key)
+
 def package_conditions(f,cfg,now):
     conditions=[]
     if f.package:conditions.append(Package.name.contains(f.package,autoescape=True))
     if f.updates_only or f.overdue_only:conditions.append(Package.candidate!='')
-    if f.overdue_only:
-        conditions.append(or_(*(and_(Package.priority==priority,Package.available_since<now-hours*3600) for priority,hours in cfg['deadlines'].items())))
+    if f.overdue_only:conditions.append(overdue_condition(cfg,now))
+    if f.overdue_age:conditions.append(overdue_condition(cfg,now,*bucket_bounds(f.overdue_age)))
     return conditions
+
+def freshness_window(cfg):
+    return max(2*cfg['repo_minutes'],1)*60
+
+def fresh_condition(s,now,fresh_after):
+    """A server is fresh only with a plausible recent contact and a numeric, recent inventory time."""
+    path='$.collected'
+    kind=(func.json_type(Host.inventory,path) if s.get_bind().dialect.name=='sqlite' else
+          func.json_type(func.json_extract(Host.inventory,path)))
+    observed=Host.inventory['collected'].as_float()
+    evidence=and_(Host.last_seen>0,Host.last_seen>=fresh_after,Host.last_seen<=now+300,
+        func.lower(kind).in_(('integer','real','double')),observed>0,observed>=fresh_after,observed<=now+300)
+    # SQL NULL (for example a missing collection time) must read as not fresh, never as unknown
+    # truth that would drop a server out of every compliance group.
+    return case((evidence,1),else_=0)==1
+
+def compliance_condition(group,fresh,overdue_host):
+    if group=='unknown':return not_(fresh)
+    if group=='overdue':return and_(fresh,overdue_host)
+    return and_(fresh,not_(overdue_host))
 
 def evaluate(s,f,offset=0,limit=50,now=None):
     """Return one bounded page of matching active servers and their matching packages."""
     now=time.time() if now is None else now
     cfg=config(s)
-    fresh_after=now-max(2*cfg['repo_minutes'],1)*60
+    fresh_after=now-freshness_window(cfg)
+    is_fresh=fresh_condition(s,now,fresh_after)
     host_filter=[Host.deleted_at==0]
     if f.os:host_filter.append(Host.inventory['os'].as_string().contains(f.os,autoescape=True))
     if f.state:host_filter.append(Host.state==f.state)
     if f.enabled is not None:host_filter.append(Host.enabled==f.enabled)
+    if f.compliance:
+        overdue_host=exists().where(Package.host_id==Host.id,overdue_condition(cfg,now))
+        host_filter.append(compliance_condition(f.compliance,is_fresh,overdue_host))
     pkg=package_conditions(f,cfg,now)
     if pkg:host_filter.append(Host.id.in_(select(Package.host_id).where(*pkg)))
     matched=s.scalar(select(func.count()).select_from(Host).where(*host_filter)) or 0
-    path='$.collected'
-    kind=(func.json_type(Host.inventory,path) if s.get_bind().dialect.name=='sqlite' else
-          func.json_type(func.json_extract(Host.inventory,path)))
-    observed=Host.inventory['collected'].as_float()
-    fresh=case((and_(Host.last_seen>0,Host.last_seen>=fresh_after,Host.last_seen<=now+300,
-        func.lower(kind).in_(('integer','real','double')),observed>0,observed>=fresh_after,observed<=now+300),True),else_=False)
+    fresh=case((is_fresh,True),else_=False)
     stale=s.scalar(select(func.count()).select_from(Host).where(*host_filter,fresh==False)) or 0
     rows=s.execute(select(Host.id,Host.name,Host.state,Host.enabled,Host.last_seen,fresh.label('fresh'))
         .where(*host_filter).order_by(Host.name,Host.id).offset(offset).limit(limit)).all()
@@ -87,5 +142,49 @@ def evaluate(s,f,offset=0,limit=50,now=None):
     return {'as_of':now,'offset':offset,'limit':limit,'matched_hosts':matched,'stale_hosts':stale,'fresh_after':fresh_after,
             'hosts':[{'id':r.id,'name':r.name,'state':r.state,'enabled':r.enabled,'last_seen':r.last_seen,'fresh':bool(r.fresh),
                       'matching_package_count':counts[r.id],'matching_packages':evidence[r.id]} for r in rows]}
+
+def drilldown_filter(group,age=''):
+    # Overdue drill-downs also select the overdue packages, so each server shows its evidence.
+    return FleetFilter(enabled=True,compliance=group,overdue_age=age,overdue_only=group=='overdue')
+
+def drilldown_link(group,age=''):
+    return '/api/fleet/patch-compliance/servers?'+urlencode({'group':group}|({'age':age} if age else {}))
+
+def compliance_summary(s,now=None):
+    """Aggregate patch compliance for enabled servers with two bounded SQL aggregate queries.
+
+    Unknown (stale or missing observation) servers are never counted as compliant. Overdue-age
+    buckets count overdue packages on servers in the overdue group, so every bucket drills down to
+    servers that are also counted there.
+    """
+    now=time.time() if now is None else now
+    cfg=config(s)
+    window=freshness_window(cfg); fresh_after=now-window
+    is_fresh=fresh_condition(s,now,fresh_after)
+    population=(Host.deleted_at==0,Host.enabled==True)  # noqa: E712
+    overdue_host=exists().where(Package.host_id==Host.id,overdue_condition(cfg,now))
+    tally=lambda condition:func.coalesce(func.sum(case((condition,1),else_=0)),0)
+    row=s.execute(select(func.count(),*(tally(compliance_condition(key,is_fresh,overdue_host)) for key,_l,_d in COMPLIANCE_GROUPS))
+        .select_from(Host).where(*population)).one()
+    total,counts=row[0] or 0,dict(zip((key for key,_l,_d in COMPLIANCE_GROUPS),(int(v or 0) for v in row[1:])))
+    bucket_terms=[]
+    for key,_label,low,high in OVERDUE_AGE_BUCKETS:
+        condition=overdue_condition(cfg,now,low,high)
+        bucket_terms+=[tally(condition),func.count(func.distinct(case((condition,Package.host_id),else_=None)))]
+    bucket_row=s.execute(select(*bucket_terms).select_from(Package).join(Host,Host.id==Package.host_id)
+        .where(*population,is_fresh,overdue_condition(cfg,now))).one()
+    groups=[{'key':key,'label':label,'description':description,'servers':counts[key],
+        'filter':definition(drilldown_filter(key)),'results':drilldown_link(key)} for key,label,description in COMPLIANCE_GROUPS]
+    buckets=[{'key':key,'label':label,'min_days_overdue':low,'max_days_overdue':high,
+        'packages':int(bucket_row[2*i] or 0),'servers':int(bucket_row[2*i+1] or 0),
+        'filter':definition(drilldown_filter('overdue',key)),'results':drilldown_link('overdue',key)}
+        for i,(key,label,low,high) in enumerate(OVERDUE_AGE_BUCKETS)]
+    return {'as_of':now,'definition_version':COMPLIANCE_DEFINITION_VERSION,
+        'denominator':{'servers':total,'description':'Enabled servers that have not been removed'},
+        'freshness':{'window_seconds':window,'fresh_after':fresh_after,
+            'description':'A server is fresh when its last contact and inventory collection are both within the window and not in the future'},
+        'deadlines_hours':dict(cfg['deadlines']),
+        'groups':groups,'overdue_age_buckets':buckets,
+        'bucket_scope':'Overdue packages on servers in the overdue group; a server can appear in more than one bucket'}
 
 def new_id():return str(uuid.uuid4())
