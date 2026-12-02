@@ -26,6 +26,8 @@ from .security import password_hash, verify, token_hash, seal, needs_rehash, der
 from . import ssh, apt, worker, tls, scheduling, ai, ai_runs, update_scores, install_times, package_history, packages as package_backend
 from . import ai_connection_inventory as ai_connections
 from . import asset_groups, host_assets
+from . import service_tokens
+from starlette.concurrency import run_in_threadpool
 from .http_security import RequestSizeLimit
 from . import fleet_queries, operations, incidents, connections, host_lifecycle, notifications as notification_events, agent_spool_health, os_upgrade, os_lifecycle, recovery_readiness, freezes, reboot_status, resource_attention_notifications, integrity_sweep_notifications
 from .identity import User,consume_otp,new_secret
@@ -35,7 +37,9 @@ from .security import unseal
 async def lifespan(app):
     from .database_config import runtime_guard
     from . import route_roles
-    route_roles.inventory(app,ROLE_DEPENDENCIES)  # fail closed if any route declares no role
+    roles=route_roles.inventory(app,ROLE_DEPENDENCIES)  # fail closed if any route declares no role
+    if any(roles.get(('GET',path))!='viewer' for path in service_tokens.READ_ROUTES):
+        raise RuntimeError('Service token allowlist requires viewer GET routes')
     with runtime_guard():
         init()
         from .ai_control_migration import migrate_implicit_legacy
@@ -111,7 +115,12 @@ app.mount('/static',StaticFiles(directory=static),name='static')
 
 @app.middleware('http')
 async def guard(request,call_next):
-    try: response=await call_next(request)
+    try:
+        if service_tokens.has_bearer(request.headers) and not service_tokens.may_dispatch(request):
+            await run_in_threadpool(service_tokens.denied_route)
+            response=JSONResponse({'detail':'Service token cannot access that route'},status_code=403)
+        else:
+            response=await call_next(request)
     except Exception:
         # Unhandled errors would otherwise be answered outside this middleware, without the security headers.
         logging.getLogger('mrpatchy').exception('Unhandled error for %s %s',request.method,request.url.path)
@@ -142,7 +151,30 @@ def role_dependency(role,self_service=False):
     ROLE_DEPENDENCIES[dependency]=dependency.required_role
     return dependency
 
+def authenticate_service(request, minimum):
+    route_path=getattr(request.scope.get('route'),'path',None)
+    if minimum!='viewer' or request.method!='GET' or route_path not in service_tokens.READ_ROUTES:
+        service_tokens.denied_route()
+        raise HTTPException(403,'Service token cannot access that route')
+    with Session() as s:
+        token_id=service_tokens.identify(s,request.headers)
+        if token_id is None:
+            raise HTTPException(401,'Invalid service token')
+        host_id=request.path_params.get('host_id')
+        if host_id:
+            host=s.get(Host,host_id,options=[load_only(Host.id,Host.deleted_at)])
+            if host and host.deleted_at:
+                audit(s,'service token denied',f'{token_id} deleted server access')
+                s.commit()
+                raise HTTPException(403,'Deleted server records require administrator access')
+        if not service_tokens.record_use(s,token_id,route_path):
+            raise HTTPException(401,'Invalid service token')
+        return {'username':f'service-token:{token_id}','role':'viewer','mfa':False}
+
+
 def authenticate(request:Request,minimum):
+    if service_tokens.has_bearer(request.headers):
+        return authenticate_service(request,minimum)
     token=request.cookies.get('mrpatchy','')
     with Session() as s:
         row=s.get(Setting,'session:'+token_hash(token))
@@ -605,6 +637,30 @@ def notification_restore(event_id:str,body:NotificationStateInput,user=Depends(s
 def host_asset_update(host_id:str,body:host_assets.AssetUpdate,user=Depends(admin_user)):
     with Session() as s:
         result=host_assets.replace(s,host_id,body.expected_revision,body.asset.model_dump(),user['username'])
+        s.commit()
+        return result
+
+
+@app.post('/api/settings/service-tokens',status_code=201)
+def issue_service_token(body:service_tokens.IssueToken,user=Depends(admin_user)):
+    with Session() as s:
+        result=service_tokens.issue(s,body,user['username'])
+        s.commit()
+        return result
+
+
+@app.get('/api/settings/service-tokens')
+def list_service_tokens(limit:int=50,offset:int=0,user=Depends(admin_user)):
+    with Session() as s:
+        return service_tokens.list_tokens(s,min(100,max(1,limit)),max(0,offset))
+
+
+@app.delete('/api/settings/service-tokens/{token_id}')
+def revoke_service_token(token_id:str,user=Depends(admin_user)):
+    with Session() as s:
+        result=service_tokens.revoke(s,token_id,user['username'])
+        if result is None:
+            raise HTTPException(404,'Service token not found')
         s.commit()
         return result
 

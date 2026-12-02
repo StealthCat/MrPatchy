@@ -13,6 +13,9 @@ PASSWORD = os.environ['ADMIN_PASSWORD']
 # Minimum role every route declares. Adding a route without an entry here fails
 # test_every_route_has_an_expected_role, so each new route forces a role decision.
 EXPECTED_ROLES = {
+    ('POST','/api/settings/service-tokens'):'admin',
+    ('GET','/api/settings/service-tokens'):'admin',
+    ('DELETE','/api/settings/service-tokens/{token_id}'):'admin',
     ('PUT','/api/hosts/{host_id}/asset'):'admin',
     ('GET','/'):'public',
     ('GET','/api/ai/known-good/summary'):'admin',
