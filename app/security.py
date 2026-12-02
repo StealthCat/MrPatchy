@@ -3,13 +3,16 @@ import hmac
 import os
 import secrets
 import threading
-from .db import DATA
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 _KEY_CACHE={}
+# The only module that may import cryptography.fernet (#1952, docs/SECRET_CUSTODY.md
+# section 4.3). It imports app.db lazily so database_config.read_profile (called while
+# app.db builds its engine) and the host-side scripts/recovery.py can use the helpers below.
 def _key():
+    from .db import DATA
     path=DATA/'secret.key'
     if not path.exists():
         with open(path,'xb') as f: os.chmod(path,0o600); f.write(Fernet.generate_key())
@@ -25,6 +28,12 @@ def derive_key(purpose):
     return HKDF(algorithm=hashes.SHA256(),length=32,salt=None,info=b'mrpatchy:'+purpose.encode()).derive(_key()[0])
 def seal(value): return cipher().encrypt(value.encode()).decode()
 def unseal(value): return cipher().decrypt(value.encode()).decode()
+def cipher_for_key(key):
+    """Fernet for caller-read key bytes; never reads, creates or caches secret.key."""
+    return Fernet(key)
+def unseal_with_key(key,value):
+    """Decrypt a bare Fernet token with caller-read key bytes (database profiles, recovery)."""
+    return cipher_for_key(key).decrypt(value.encode()).decode()
 SCRYPT_N,SCRYPT_R,SCRYPT_P=2**17,8,1
 _KDF_SLOTS=threading.BoundedSemaphore(int(os.getenv('KDF_CONCURRENCY','4')))
 def _scrypt(password,salt,n,r,p):
