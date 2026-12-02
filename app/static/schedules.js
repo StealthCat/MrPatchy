@@ -3,6 +3,35 @@ let scheduleDate=new Date(),scheduleView=(typeof matchMedia==='function'&&matchM
 const localDay=value=>{const d=new Date(value);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
 const clock=value=>new Date(value*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
 const scheduleDescription=p=>`${p.frequency==='weekly'?p.days.map(day=>['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][day]).join(', '):p.frequency==='monthly'?'Day '+p.month_day+' each month':'Every day'} · ${String(Math.floor(p.minute/60)).padStart(2,'0')}:${String(p.minute%60).padStart(2,'0')} ${p.timezone}`;
+// Recorded schedule diagnostics are read-only; opening them never retries a patch.
+function scheduleResultLink(run){
+ const operation=run.job_id||run.refresh_id;
+ return operation?`<a href="${serverLink(run.host_id,'patching/jobs/'+encodeURIComponent(operation))}">Open ${run.job_id?'patch':'repository check'} operation →</a>`:'';
+}
+function scheduleReasons(event){
+ const reasons=(event.reasons||[]).map(r=>`<p class="schedule-reason"><strong>${esc(r.state)}${r.count>1?' ('+r.count+' runs)':''}:</strong> ${esc(r.detail)}</p>`).join('');
+ const recorded=Object.values(event.states||{}).some(n=>n>0);
+ return reasons+(recorded?`<button type="button" class="quiet" data-schedule-results="${esc(event.id)}">View server results</button>`:'');
+}
+function bindScheduleResults(root,hostId=''){
+ root.querySelectorAll('[data-schedule-results]').forEach(button=>button.onclick=()=>scheduledResults(button.dataset.scheduleResults,hostId));
+}
+async function scheduledResults(eventId,hostId=''){
+ modal('Scheduled patch results','<div id="schedule-results"><p role="status">Loading recorded results…</p></div>');
+ const root=$('#schedule-results'),revision=modalRevision,pager=panelPager(()=>root.isConnected&&revision===modalRevision);
+ const load=async(offset,focus)=>{
+  const turn=pager.begin();root.innerHTML='<p role="status">Loading recorded results…</p>';
+  try{
+   const data=await api('/schedules/results?event_id='+encodeURIComponent(eventId)+'&offset='+offset+(hostId?'&host_id='+encodeURIComponent(hostId):''));
+   if(!pager.live(turn))return;
+   root.innerHTML='<p class="help">Recorded outcomes explain why work stopped. Viewing results does not retry or approve any operation. Operation links show the full retained output.</p>'+data.items.map(run=>`<article class="source"><h3>${esc(hostName(run.host_id))} ${badge(run.state)}</h3><p class="schedule-reason">${esc(run.detail||'No additional diagnostic was recorded.')}</p>${scheduleResultLink(run)}</article>`).join('')+(!data.items.length?'<p>No recorded results for this window and server scope.</p>':'')+`<div class="actions"><button type="button" data-results-prev ${offset===0?'disabled':''}>Previous</button><span role="status">${data.items.length?'Results '+(offset+1)+'–'+(offset+data.items.length):'No results'}</span><button type="button" data-results-next ${!data.has_more?'disabled':''}>Next</button></div>`;
+   root.querySelector('[data-results-prev]').onclick=()=>load(Math.max(0,offset-data.limit),'prev');
+   root.querySelector('[data-results-next]').onclick=()=>load(offset+data.limit,'next');
+   if(focus){let button=root.querySelector('[data-results-'+focus+']');if(button.disabled)button=root.querySelector('[data-results-'+(focus==='next'?'prev':'next')+']');button.focus();}
+  }catch(error){if(pager.live(turn)){root.innerHTML=PatchyUI.error('Unable to load scheduled results',esc(error.message))+'<button type="button" data-results-retry>Retry loading results</button>';root.querySelector('[data-results-retry]').onclick=()=>load(offset);}}
+ };
+ await load(0);
+}
 async function schedules(revision=renderRevision){
  const data=await api('/schedules');if(!currentView(revision,'schedules'))return;
  scheduleHostPolicies=data.host_policies||{};
@@ -12,7 +41,7 @@ async function schedules(revision=renderRevision){
  <section class="card"><div class="toolbar"><div><h2 id="calendar-title">Patch calendar</h2><span class="help">Display timezone: ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)} · windows show allowed start times, not predicted duration</span></div><label>View<select id="calendar-view"><option value="month">Month calendar</option><option value="day">Day · hourly</option></select></label></div><div class="toolbar"><div class="actions"><button id="calendar-prev" aria-label="Previous period">←</button><button id="calendar-today">Today</button><button id="calendar-next" aria-label="Next period">→</button></div><label>Date<input id="calendar-date" type="date" value="${localDay(scheduleDate)}"></label></div><div id="patch-calendar" aria-live="polite"></div><p class="help">Mint: regular patching · amber: high priority · red: critical. Select a day for its hourly view. Out-of-cycle events appear after eligible updates are detected.</p></section>
  <section class="card" id="change-freezes"></section>
  <section class="card"><h2>Your schedules</h2>${data.schedules.length?`<div class="schedule-list">${data.schedules.map(p=>`<article class="schedule-item"><div><h3>${esc(p.name)} ${badge(p.enabled?'enabled':'paused')}</h3><p>${esc(scheduleDescription(p))}</p><p class="help">${p.all_hosts?'All configured servers, including future enrollments':p.host_ids.length+' selected servers'} · ${p.window_minutes} minute start window · ${esc(p.priorities.join(', '))}</p><p class="help">${['critical','high'].map(level=>`${level}: ${p[level].enabled?'after '+p[level].after_minutes+' min'+(p[level].bypass_window?' · bypasses maintenance windows':' · respects maintenance windows'):'off'}`).map(esc).join('<br>')}</p></div><div class="actions"><button data-edit-schedule="${p.id}">Edit</button>${p.enabled?`<button data-pause-schedule="${p.id}">Pause</button>`:''}<button data-delete-schedule="${p.id}">Delete</button></div></article>`).join('')}</div>`:empty('A predictable patching rhythm','Create a schedule for all servers or a selected group. Automatic installation stays off until you approve it.')}</section>
- <section class="card"><div class="card-head"><h2>Recent scheduled runs</h2><a href="#activity" class="mint">Full job output ↗</a></div>${data.runs.length?`<div class="table-wrap"><table><thead><tr><th>Start</th><th>Server</th><th>Trigger</th><th>State</th><th>Details</th></tr></thead><tbody>${data.runs.map(r=>`<tr><td>${date(r.due)}</td><td>${esc(hostName(r.host_id))}</td><td>${badge(r.trigger)}</td><td>${badge(r.state)}</td><td>${esc(r.detail)}</td></tr>`).join('')}</tbody></table></div>`:empty('No scheduled runs yet','Future recurring windows appear above. Run history records queued, skipped, failed and completed work.')}</section>`;
+ <section class="card"><div class="card-head"><h2>Recent scheduled runs</h2><a href="#activity" class="mint">Full job output ↗</a></div>${data.runs.length?`<div class="table-wrap"><table><thead><tr><th>Start</th><th>Server</th><th>Trigger</th><th>State</th><th>Details</th></tr></thead><tbody>${data.runs.map(r=>`<tr><td>${date(r.due)}</td><td>${esc(hostName(r.host_id))}</td><td>${badge(r.trigger)}</td><td>${badge(r.state)}</td><td><p class="schedule-reason">${esc(r.detail)}</p>${scheduleResultLink(r)}</td></tr>`).join('')}</tbody></table></div>`:empty('No scheduled runs yet','Future recurring windows appear above. Run history records queued, skipped, failed and completed work.')}</section>`;
  AdminTools.changeFreezes($('#change-freezes'));
  $('#new-schedule').onclick=()=>scheduleEditor();
  document.querySelectorAll('[data-edit-schedule]').forEach(b=>b.onclick=()=>scheduleEditor(data.schedules.find(p=>p.id===b.dataset.editSchedule)));
@@ -27,7 +56,7 @@ async function schedules(revision=renderRevision){
    const {events}=await api(`/schedules/calendar?start=${start.getTime()/1000}&end=${end.getTime()/1000}`);
    if(request!==ticket||!calendar.isConnected||!currentView(revision,'schedules'))return;
    $('#calendar-title').textContent=scheduleDate.toLocaleDateString([],{month:'long',year:'numeric',...(scheduleView==='day'?{day:'numeric'}:{})});
-   const eventCard=e=>`<div class="calendar-event ${esc(e.trigger)}"><strong>${clock(e.start)} · ${esc(e.title)}</strong><small>${e.trigger==='regular'?e.servers+' servers':esc(hostName(e.host_id))+' · '+e.trigger} · start by ${clock(e.end)}</small><small>${Object.entries(e.states).map(([state,n])=>esc(state)+': '+n).join(' · ')||'Planned'}${e.timezone?' · '+esc(e.timezone):''}</small></div>`;
+   const eventCard=e=>`<div class="calendar-event ${esc(e.trigger)}"><strong>${clock(e.start)} · ${esc(e.title)}</strong><small>${e.trigger==='regular'?e.servers+' servers':esc(hostName(e.host_id))+' · '+e.trigger} · start by ${clock(e.end)}</small><small>${Object.entries(e.states).map(([state,n])=>esc(state)+': '+n).join(' · ')||'Planned'}${e.timezone?' · '+esc(e.timezone):''}</small>${scheduleReasons(e)}</div>`;
    if(scheduleView==='month'){
     // Rows remain Monday–Sunday weeks; columns are displayed Sat, Mon–Fri, Sun (#1540).
     const order=[5,0,1,2,3,4,6],names=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
@@ -48,6 +77,7 @@ async function schedules(revision=renderRevision){
     }
     calendar.innerHTML=html+'</div>';
    }
+   bindScheduleResults(calendar);
   }catch(e){if(request===ticket&&calendar.isConnected){calendar.innerHTML=PatchyUI.error('Unable to load calendar',esc(e.message));toast(e.message);}}
  };
  view.onchange=()=>{scheduleView=view.value;load();};picker.onchange=()=>{if(picker.value){scheduleDate=new Date(picker.value+'T12:00:00');load();}};

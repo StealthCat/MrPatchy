@@ -174,7 +174,7 @@ def _trivy_findings(report):
                 continue
             fixed = vuln.get("FixedVersion") or ""
             severity = str(vuln.get("Severity") or "UNKNOWN").upper()
-            finding = (f"{vuln.get('PkgName')} {vuln.get('InstalledVersion')} (OS, {severity.lower()})",
+            finding = (f"{artifact}: {vuln.get('PkgName')} {vuln.get('InstalledVersion')} (OS, {severity.lower()})",
                        ident, [ident, *vendor_ids], fixed or "none published")
             (gated if fixed and severity in OS_GATED_SEVERITIES else ungated).append(finding)
     if not os_results:
