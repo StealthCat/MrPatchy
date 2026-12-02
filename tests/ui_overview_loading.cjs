@@ -46,6 +46,9 @@ module.exports = async function overviewLoading(page) {
     const skip = page.getByRole('link', {name:'Skip to workspace'});
     for (const hash of ['#files', '#overview/files']) {
       await page.goto(url + hash);
+      // Both routes share a heading; wait for the new route, not its predecessor.
+      await page.waitForFunction(expected => activeRender === 0 && page === expected,
+        hash === '#files' ? 'files' : 'overview');
       await page.getByRole('heading', {name:'File status', level:1}).waitFor();
       await skip.focus();
       await page.keyboard.press('Enter');
