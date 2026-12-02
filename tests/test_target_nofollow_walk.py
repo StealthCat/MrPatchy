@@ -117,6 +117,69 @@ def _with(info,uid,clear=0):
 
 
 def test_no_other_hand_written_ancestor_walk_remains_in_the_routed_helpers():
-    for function in (agent.scan_root,agent.evidence_directory,bridge.agent_file_status):
+    for function in (agent.scan_root,agent.evidence_directory,bridge.agent_file_status,agent.response_parent):
         source=inspect.getsource(function)
         assert 'O_DIRECTORY' not in source and 'nofollow_directory' in source,function.__name__
+
+
+def test_check_root_runs_the_check_on_slash_first_and_closes_it_on_rejection(tmp_path):
+    (tmp_path/'a').mkdir()
+    seen=[]
+    def check(fd):seen.append(os.fstat(fd).st_ino)
+    with bridge.nofollow_directory(_parts(tmp_path/'a'),check=check,check_root=True):pass
+    assert seen[0]==os.stat('/').st_ino and seen[-1]==os.stat(tmp_path/'a').st_ino
+    assert len(seen)==len(_parts(tmp_path/'a'))+1
+    seen.clear()
+    with bridge.nofollow_directory(_parts(tmp_path/'a'),check=check):pass
+    assert seen[0]==os.stat(Path('/',_parts(tmp_path)[0])).st_ino and len(seen)==len(_parts(tmp_path/'a'))
+    def reject_root(fd):
+        if os.path.samestat(os.fstat(fd),os.stat('/')):raise ValueError('root rejected')
+    before=_open_fds()
+    with pytest.raises(ValueError,match='^root rejected$'):
+        with bridge.nofollow_directory(_parts(tmp_path/'a'),check=reject_root,check_root=True):pass
+    assert _open_fds()==before
+
+
+def _rootlike(monkeypatch):
+    """Report the tmp chain as root-owned and not group/world writable, as on a host."""
+    real=os.fstat
+    monkeypatch.setattr(os,'fstat',lambda fd:_with(real(fd),uid=0,clear=0o022))
+
+
+def test_response_parent_walks_through_the_bridge_and_keeps_the_root_first_identity_chain(tmp_path,monkeypatch):
+    (tmp_path/'srv'/'app').mkdir(parents=True)
+    target=tmp_path/'srv'/'app'
+    monkeypatch.setattr(agent,'_bridge',lambda:bridge)
+    calls=[];original=bridge.nofollow_directory
+    def spy(parts,**options):
+        calls.append((tuple(parts),options.get('check_root')))
+        return original(parts,**options)
+    monkeypatch.setattr(bridge,'nofollow_directory',spy)
+    _rootlike(monkeypatch)
+    before=_open_fds()
+    with agent.response_parent(target) as (fd,chain):
+        assert os.path.samestat(os.fstat(fd),os.stat(target))
+        ancestors=[Path('/'),*(Path('/',*_parts(target)[:i]) for i in range(1,len(_parts(target))+1))]
+        assert [(c['dev'],c['ino']) for c in chain]==[(os.stat(a).st_dev,os.stat(a).st_ino) for a in ancestors]
+        assert all(c['uid']==0 and not c['mode']&0o022 and set(c)=={'dev','ino','uid','gid','mode'} for c in chain)
+    assert calls==[(_parts(target),True)]
+    assert _open_fds()==before
+
+
+def test_response_parent_rejects_writable_root_symlinks_and_deep_paths_without_leaking(tmp_path,monkeypatch):
+    (tmp_path/'real'/'leaf').mkdir(parents=True);(tmp_path/'link').symlink_to(tmp_path/'real')
+    monkeypatch.setattr(agent,'_bridge',lambda:bridge)
+    before=_open_fds()
+    real=os.fstat
+    root=os.stat('/')
+    # '/' itself is checked: a non-root-owned '/' is refused before any child is opened.
+    monkeypatch.setattr(os,'fstat',lambda fd:_with(real(fd),uid=1000 if os.path.samestat(real(fd),root) else 0,clear=0o022))
+    with pytest.raises(ValueError,match='Response ancestors must be root-owned'):
+        with agent.response_parent(tmp_path/'real'/'leaf'):pass
+    _rootlike(monkeypatch)
+    with pytest.raises(OSError):
+        with agent.response_parent(tmp_path/'link'/'leaf'):pass
+    with pytest.raises(ValueError,match='too deeply nested'):
+        with agent.response_parent(Path('/',*['d']*32)):pass
+    monkeypatch.undo()
+    assert _open_fds()==before

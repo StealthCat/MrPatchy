@@ -5171,17 +5171,14 @@ RESPONSE_SCOPES=('/srv/','/opt/')
 def response_parent(path):
     """Only root-controlled namespace entries; no symlinks or writable ancestors."""
     if len(path.parts)>32:raise ValueError('Response path is too deeply nested')
-    fd=os.open('/',os.O_RDONLY|os.O_DIRECTORY);chain=[]
-    try:
-        for part in ('',*path.parts[1:]):
-            if part:
-                child=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
-                os.close(fd);fd=child
-            info=os.fstat(fd)
-            if info.st_uid!=0 or stat.S_IMODE(info.st_mode)&0o022:raise ValueError('Response ancestors must be root-owned and not group/world writable')
-            chain.append({k:getattr(info,'st_'+k) for k in ('dev','ino','uid','gid','mode')})
+    chain=[]
+    def ancestor(fd):
+        info=os.fstat(fd)
+        if info.st_uid!=0 or stat.S_IMODE(info.st_mode)&0o022:raise ValueError('Response ancestors must be root-owned and not group/world writable')
+        chain.append({k:getattr(info,'st_'+k) for k in ('dev','ino','uid','gid','mode')})
+    # The bridge's one O_NOFOLLOW walk (#190); check_root keeps '/' in the checked identity chain.
+    with _bridge().nofollow_directory(path.parts[1:],check=ancestor,check_root=True) as fd:
         yield fd,chain
-    finally:os.close(fd)
 
 
 def response_xattrs(fd):
