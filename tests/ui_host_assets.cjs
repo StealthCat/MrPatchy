@@ -19,6 +19,7 @@ module.exports=async(page,capture)=>{
  for(const [path,handler]of routes)await page.route(path,handler);
  try{
   await page.goto(origin+'#servers/'+id+'/overview');
+  await page.getByRole('heading',{name:'Asset fixture',exact:true}).waitFor();
   const card=page.locator('[data-server-asset]');await card.getByRole('heading',{name:'Asset details'}).waitFor();
   const edit=card.getByRole('button',{name:'Edit asset details'});await edit.focus();await page.keyboard.press('Enter');
   const dialog=page.getByRole('dialog'),form=dialog.locator('#server-asset-form');
