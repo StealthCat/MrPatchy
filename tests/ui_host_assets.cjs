@@ -2,13 +2,14 @@ const assert=require('node:assert/strict');
 module.exports=async(page,capture)=>{
  const origin=new URL('/',page.url()).href,id='asset-ui';
  const host={id,name:'Asset fixture',address:'192.0.2.43',port:22,state:'online',enabled:true,integrity:[],asset:{tags:[],site:'',owner:'',environment:'',criticality:''},asset_revision:''};
- let conflict=false,viewer=false;const writes=[];
+ let conflict=false,viewer=false,saveGate,releaseSave;const writes=[];
  const list=route=>route.fulfill({json:[host]});
  const summary=route=>route.fulfill({json:{host,system:{},collector:{},counts:{packages:0,held:0,updates:0,overdue:0,unapproved:0,pending_ai:0},jobs:{}}});
  const spool=route=>route.fulfill({json:{status:'unavailable',reason:'No stored counters.'}});
  const identity=async route=>{const response=await route.fetch();const data=await response.json();return route.fulfill({json:{...data,role:viewer?'viewer':'admin'}});};
- const update=route=>{
+ const update=async route=>{
   const body=route.request().postDataJSON();writes.push(body);
+  if(saveGate)await saveGate;
   if(conflict)return route.fulfill({status:409,json:{detail:'Asset details changed. Reload the server before editing again.'}});
   assert.equal(body.expected_revision,host.asset_revision);
   host.asset={...body.asset,tags:[...new Set(body.asset.tags.map(t=>t.toLowerCase()))].sort()};host.asset_revision='saved-revision';
@@ -29,7 +30,9 @@ module.exports=async(page,capture)=>{
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   if(capture)await capture('asset-editor-'+page.viewportSize().width);
   await form.getByRole('button',{name:'Save asset details'}).click();
-  await dialog.waitFor({state:'hidden'});await card.getByText('London',{exact:true}).waitFor();
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>document.activeElement.matches('[data-asset-edit]')),true,'Saving must return keyboard focus to Edit asset details');
+  await card.getByText('London',{exact:true}).waitFor();
   assert.equal(writes[0].expected_revision,'');assert.equal(writes[0].asset.criticality,'high');
   assert.equal(await card.locator('img').count(),0);await card.getByText('<img src=x onerror=alert(1)>',{exact:true}).waitFor();
   await page.reload();await card.getByText('London',{exact:true}).waitFor();
@@ -39,9 +42,17 @@ module.exports=async(page,capture)=>{
   await form.locator('[data-asset-feedback]').filter({hasText:'changed'}).waitFor();
   assert.equal(await form.getByLabel('Site',{exact:true}).inputValue(),'Unsaved town');
   assert.equal(writes[1].expected_revision,'saved-revision');await page.keyboard.press('Escape');
+  conflict=false;saveGate=new Promise(resolve=>{releaseSave=resolve;});
+  await card.getByRole('button',{name:'Edit asset details'}).click();
+  const sent=page.waitForRequest(request=>request.url().endsWith('/asset')&&request.method()==='PUT');
+  const saving=page.evaluate(()=>document.querySelector('#server-asset-form').onsubmit(new Event('submit',{cancelable:true})));
+  await sent;await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});
+  const outside=page.getByRole('link',{name:'Skip to workspace'});await outside.focus();
+  releaseSave();await saving;
+  assert.equal(await outside.evaluate(node=>document.activeElement===node),true,'A dismissed editor must not steal focus after a late save');
   viewer=true;await page.reload();await card.getByText('London',{exact:true}).waitFor();
   assert.equal(await card.getByRole('button',{name:'Edit asset details'}).count(),0);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   if(capture)await capture('asset-readonly-'+page.viewportSize().width);
- }finally{for(const [path,handler]of routes)await page.unroute(path,handler);}
+ }finally{releaseSave?.();for(const [path,handler]of routes)await page.unroute(path,handler);}
 };

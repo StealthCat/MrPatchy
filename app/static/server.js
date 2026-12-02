@@ -69,9 +69,11 @@ function editServerAsset(host,panel){
   try{
    const saved=await api('/hosts/'+encodeURIComponent(host.id)+'/asset','PUT',{asset:value,expected_revision:expected});
    if(!request.active())return;
+   const restoreFocus=$('#modal').open;
    Object.assign(host,saved);for(const row of hosts)if(row.id===host.id)Object.assign(row,saved);
    if(panel.isConnected)serverAssetPanel(panel,host);
    request.close('Asset details saved');
+   if(restoreFocus&&panel.isConnected)panel.querySelector('[data-asset-edit]')?.focus({preventScroll:true});
   }catch(error){if(request.active())feedback.textContent=error.message;}
   finally{if(request.active())submit.disabled=false;}
  };
