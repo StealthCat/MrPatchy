@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from app.main import app,login_attempts
 from app.db import Base,engine
 from tests.pricing_catalog import pin_fresh_pricing_catalog
+from tests.sharding import partition_items
 @pytest.fixture(autouse=True)
 def fresh_pricing_catalog(request):
     """Keep capped-AI tests independent of the bundled catalog's calendar expiry.
@@ -57,19 +58,6 @@ def admin(client):
     return client
 
 
-# Approximate extra MySQL call time in seconds, based on repeat appearances in
-# hosted --durations output (#1583). Bootstrap cost is weighted separately.
-MYSQL_SLOW_CALL_SECONDS = {
-    'tests/test_ai_benchmark_mysql.py': 115,
-    'tests/test_ai_benchmark_control_mode.py': 80,
-    'tests/test_ai_claims_cap_contention_acceptance.py': 45,
-    'tests/test_login_audit.py': 40,
-    'tests/test_fleet_updates.py': 25,
-    'tests/test_review_remediation.py': 20,
-    'tests/test_ai_budget_lease_acceptance.py': 15,
-}
-
-
 def pytest_collection_modifyitems(config,items):
     """Assign whole files to deterministic shards, preserving order within each shard.
 
@@ -84,21 +72,6 @@ def pytest_collection_modifyitems(config,items):
         if not 1<=index<=total:raise ValueError
     except ValueError:raise pytest.UsageError(f'MRPATCHY_TEST_SHARD must be INDEX/TOTAL with 1<=INDEX<=TOTAL, not {spec!r}')
     mysql=engine.dialect.name in ('mysql','mariadb')
-    weights={}
-    for item in items:
-        name=item.nodeid.split('::',1)[0]
-        # Units are roughly tenths of a second. The client fixture recreates
-        # the database and application for each test that uses it.
-        setup_cost=18 if mysql and 'client' in item.fixturenames else 0
-        admin_cost=3 if mysql and 'admin' in item.fixturenames else 0
-        if name not in weights:
-            weights[name]=10*MYSQL_SLOW_CALL_SECONDS.get(name,0) if mysql else 0
-        weights[name]+=1+setup_cost+admin_cost
-    loads=[0]*total;owner={}
-    for name in sorted(weights,key=lambda name:(-weights[name],name)):
-        shard=min(range(total),key=lambda n:(loads[n],n))
-        owner[name]=shard
-        loads[shard]+=weights[name]
-    keep=[item for item in items if owner[item.nodeid.split('::',1)[0]]==index-1]
-    config.hook.pytest_deselected(items=[item for item in items if owner[item.nodeid.split('::',1)[0]]!=index-1])
-    items[:]=keep
+    selected,deselected=partition_items(items,index,total,mysql=mysql)
+    config.hook.pytest_deselected(items=deselected)
+    items[:]=selected
