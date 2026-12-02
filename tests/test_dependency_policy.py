@@ -265,6 +265,31 @@ def test_ci_scans_built_image_os_packages_through_the_policy():
     assert smoke.index("docker build -t mrpatchy:test .") < smoke.index("tools/dependency_policy.py trivy-image.json")
 
 
+def test_ci_scans_the_effective_compose_caddy_image():
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    smoke = ci.split("\n  smoke:\n", 1)[1].split("\n  mysql:\n", 1)[0]
+    assert "docker compose config --format json" in smoke
+    assert '["services"]["caddy"]["image"]' in smoke
+    assert 'scan_os "$caddy_image" trivy-caddy.json' in smoke
+    assert "tools/dependency_policy.py trivy-image.json trivy-caddy.json" in smoke
+
+
+def test_two_image_reports_share_os_exceptions_and_require_both_coverages():
+    app = trivy_report()
+    caddy = dict(trivy_report(OS_FIXED_HIGH), ArtifactName="caddy:fixture")
+    problems, accepted = policy.evaluate([app, caddy], {"exceptions": []}, TODAY)
+    assert accepted == [] and len(problems) == 1
+    assert "caddy:fixture" in problems[0] and "CVE-2026-0001" in problems[0]
+
+    problems, accepted = policy.evaluate([app, caddy], os_exc(id="CVE-2026-0001"), TODAY)
+    assert problems == [] and len(accepted) == 1
+    assert "caddy:fixture" in accepted[0]
+
+    no_os = dict(trivy_report(os_info={}), ArtifactName="caddy:fixture")
+    problems, _ = policy.evaluate([app, no_os], {"exceptions": []}, TODAY)
+    assert any("caddy:fixture detected no OS" in problem for problem in problems)
+
+
 def test_runtime_image_installs_published_base_package_updates():
     lines = (ROOT / "Dockerfile").read_text().split("\nFROM runtime-base\n", 1)[1]
     run = next(line for line in lines.splitlines() if line.startswith("RUN apt-get update"))
