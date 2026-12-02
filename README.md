@@ -32,6 +32,7 @@ follow [CONTRIBUTING.md](CONTRIBUTING.md).
 | Area | Capabilities |
 |---|---|
 | Workspace | Dedicated server pages with tabbed overview, packages, patching timeline, investigations, AI activity, history, repositories and maintenance; glass panels, mascot-guided onboarding, modular UI components, responsive desktop/mobile layouts, keyboard focus and reduced-motion support |
+| Server asset details | Overview shows validated tags, site, owner, environment and criticality to existing roles; administrators edit active-server metadata in an audited, conflict-aware dialog with keyboard-focus restoration; descriptive only |
 | Enrollment | Three-step endpoint → offline preparation → SSH completion; downloadable per-server Bash installer; expiring curl links; independent installation verification |
 | Package management | Installed/held/broken inventory, select-all reviewed batches, explained AI importance scores, expected start times, per-package change history, exact-version updates, APT dependency simulation, RPM target-side resolution, repair and priority policies |
 | Repositories | Central native APT/DNF verification; `.list`, Deb822 `.sources` and RPM `.repo`; signing keys, scoped credentials, private CAs, proxies, pinning and mirror mappings |
@@ -53,6 +54,8 @@ Overview summary cards reflow to the available content width. Decorative imagery
 The 30-second Fleet Overview and Servers background refresh keeps the current view visible while it fetches, preserves scroll position and keyboard focus, and reuses the existing DOM when the rendered result is unchanged. An open details panel defers that background refresh; manual refresh, navigation and Retry still show their normal loading state.
 
 The Server Overview shows its navigation immediately and loads summary, spool health and file assessments independently. Each panel has a 30-second read timeout and its own retry; a quiet refresh keeps completed panels visible and ignores older responses. The File status routes support keyboard entry while data is loading, and frontend assets are revalidated as a matched release.
+
+Each server Overview shows validated tags, site, owner, environment and criticality to existing roles. Administrators can edit active-server details in an audited dialog; concurrent changes return a conflict while keeping unsaved input, and a successful save returns keyboard focus to the replacement edit button. Legacy records start empty, and disabled or deleted servers are read-only. These descriptive fields do not change groups, permissions, policies, schedules or operational actions.
 
 **Settings → AI & models** includes a persistent, audited administrator control to pause new AI provider work across the workspace, including model discovery and connection tests. Requests already admitted may finish. Pausing preserves saved models, keys, budgets, queues and per-server settings; administrators can still edit configuration offline.
 

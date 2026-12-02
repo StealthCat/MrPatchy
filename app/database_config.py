@@ -11,7 +11,6 @@ import tempfile
 from threading import BoundedSemaphore
 import time
 
-from cryptography.fernet import Fernet
 from pydantic import BaseModel, Field, ConfigDict
 from sqlalchemy.engine import URL, make_url
 
@@ -25,8 +24,9 @@ def read_profile(name):
     if not path.exists():
         return None
     try:
+        from .security import unseal_with_key
         encrypted = json.loads(path.read_text())['encrypted']
-        return json.loads(Fernet((data_dir() / 'secret.key').read_bytes()).decrypt(encrypted.encode()))
+        return json.loads(unseal_with_key((data_dir() / 'secret.key').read_bytes(), encrypted))
     except Exception:
         raise ValueError('Cannot read encrypted database settings. Restore the matching secret.key and database profile.') from None
 

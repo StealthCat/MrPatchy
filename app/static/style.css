@@ -771,3 +771,6 @@ tbody tr:hover { background-color: #a2c8d309; }
 #schedule-results article{padding:.75rem 0;border-bottom:1px solid var(--border)}
 
 .calendar-event .schedule-reason{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+
+/* Descriptive asset values use the shared fact typography, with responsive columns. */
+.asset-facts{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
