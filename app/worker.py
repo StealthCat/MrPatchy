@@ -235,6 +235,15 @@ def ebpf_diagnostic_current(status,diagnostic):
     numeric=lambda value:isinstance(value,(int,float)) and not isinstance(value,bool) and math.isfinite(value)
     return not (status.get('state')=='active' and numeric(at) and numeric(since) and at<since)
 
+def collector_finding(error):
+    if isinstance(error,dict) and error.get('kind')=='executable_identity_unverified':
+        name, pid, reason = (error.get(key) for key in ('executable_name','pid','error'))
+        if all(isinstance(value,str) for value in (name,pid,reason)):
+            name=name[:255] or 'an unnamed executable'
+            issue=f'Executable identity unverified for {name} (PID {pid[:20]}). {reason[:300]}.'
+            return {'path':'collector','issue':issue}
+    return {'path':'collector','issue':str(error)[:1000]}
+
 def ingest(s,h,snapshot,include_inventory=True):
     if include_inventory and 'inventory' in snapshot and snapshot['inventory'].get('collected',0)>h.inventory.get('collected',0): save_inventory(s,h,snapshot['inventory'])
     t=snapshot.get('telemetry',{})
@@ -250,7 +259,7 @@ def ingest(s,h,snapshot,include_inventory=True):
     if time.time()-t.get('collected',0)>120: issues.append({'path':'collector','issue':'Telemetry older than 120 seconds'})
     if time.time()-t.get('hashed_at',0)>360: issues.append({'path':'integrity','issue':'Hash sweep is overdue'})
     if t.get('hashed_at',0)>time.time()+120: issues.append({'path':'integrity','issue':'Hash sweep timestamp is in the future'})
-    for error in t.get('errors',[]): issues.append({'path':'collector','issue':str(error)[:1000]})
+    issues.extend(collector_finding(error) for error in t.get('errors',[]))
     for name,expected in h.baseline.items():
         if t.get('managed',{}).get(name)!=expected: issues.append({'path':name,'issue':'SHA-256 differs from enrolled version or file is missing'})
         if name in MANAGED or name==MANAGED_DROPIN:

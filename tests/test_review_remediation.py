@@ -57,12 +57,19 @@ def test_supported_interpreter_options(exe,args,expected):
     assert agent.script_operand(exe,[os.fsencode(x) for x in args])==expected
 
 
-def test_hash_rejects_sparse_oversize_and_fifo_without_reading(tmp_path):
+def test_hash_rejects_sparse_oversize_without_reading(tmp_path):
     large=tmp_path/'large'
     with large.open('wb') as stream:stream.truncate(129*1024*1024)
-    fifo=tmp_path/'fifo';os.mkfifo(fifo)
-    for path in (large,fifo):
-        with pytest.raises(ValueError,match='128 MiB'):agent.hash_artifact(path,{})
+    with pytest.raises(ValueError,match='^File exceeds the 128 MiB hash limit$'):
+        agent.hash_artifact(large,{})
+
+
+@pytest.mark.skipif(not hasattr(os,'mkfifo'), reason='POSIX FIFO required')
+def test_hash_rejects_fifo_without_reading(tmp_path):
+    fifo=tmp_path/'fifo'
+    os.mkfifo(fifo)
+    with pytest.raises(ValueError,match='^Not a regular file$'):
+        agent.hash_artifact(fifo,{})
 
 
 def test_hash_rejects_inode_change_and_elapsed_budget(tmp_path,monkeypatch):
@@ -89,22 +96,40 @@ def test_hash_rejects_inode_change_and_elapsed_budget(tmp_path,monkeypatch):
 def test_collect_keeps_unverified_executables_and_continues(tmp_path,monkeypatch):
     for number,size in ((1,129*1024*1024),(2,10)):
         proc=tmp_path/str(number);proc.mkdir();(proc/'ns').mkdir();(proc/'ns/net').touch();(proc/'fd').mkdir()
-        exe=tmp_path/('binary'+str(number))
-        with exe.open('wb') as stream:stream.truncate(size)
-        (proc/'exe').symlink_to(exe);(proc/'status').write_text('Uid:\t0\t0\t0\t0\n')
+        with (proc/'exe').open('wb') as stream:stream.truncate(size)
+        (proc/'status').write_text('Uid:\t0\t0\t0\t0\n')
     real=Path.iterdir
-    monkeypatch.setattr(Path,'iterdir',lambda p:real(tmp_path) if str(p)=='/proc' else real(p))
+    monkeypatch.setattr(Path,'iterdir',lambda p:real(tmp_path) if p.as_posix()=='/proc' else real(p))
+    monkeypatch.setattr(agent.os,'readlink',lambda p:'/private/path/binary'+p.parent.name)
     monkeypatch.setattr(agent,'sockets',lambda p:({},[]));monkeypatch.setattr(agent,'provenance',lambda *a,**kw:[])
     identity={'pid':1,'start_ticks':0,'pid_namespace':3,'boot_id':'11111111-1111-1111-1111-111111111111','proc_device':4,'proc_inode':5}
     monkeypatch.setattr(agent,'observe_process_identity',lambda p,pid,boot=None:{**identity,'pid':pid})
     processes,errors=agent.collect({});processes.sort(key=lambda p:p['pid'])
     assert [p['identity_verified'] for p in processes]==[False,True]
-    assert processes[0]['sha256']=='unavailable' and errors
+    assert processes[0]['sha256']=='unavailable'
+    assert errors == [{
+        'kind':'executable_identity_unverified', 'pid':'1', 'executable_name':'binary1',
+        'error':'Executable exceeds the 128 MiB hash limit',
+    }]
     assert processes[0]['process_identity']==identity
     assert processes[1]['process_identity']=={**identity,'pid':2}
     assert not [error for error in errors if error.get('error','').startswith('Process identity unverified:')]
     assert worker.behavior_evidence(processes[0])['identity_verified'] is False
     assert worker.behavior_evidence(processes[0])['process_identity']==identity
+
+
+@pytest.mark.parametrize('error,reason',[
+    (ValueError('Not a regular file'),'Executable is not a regular file'),
+    (ValueError('Hash time budget exceeded'),'Executable hash time budget was exceeded'),
+    (ValueError('File grew beyond the hash limit'),'Executable grew beyond the 128 MiB hash limit'),
+    (ValueError('File changed during hashing'),'Executable changed during hashing'),
+    (PermissionError(13,'denied','/private/executable'),'Permission denied while reading the executable'),
+    (FileNotFoundError(2,'gone','/private/executable'),'Executable became unavailable before it could be verified'),
+    (OSError(5,'failed','/private/executable'),'Operating system could not read the executable (errno 5)'),
+    (ValueError('/private/executable'),'Executable file validation failed'),
+])
+def test_executable_hash_failure_uses_bounded_path_free_reasons(error,reason):
+    assert agent.executable_hash_failure(error)==reason
 
 
 def patch_fixture(tmp_path,monkeypatch):

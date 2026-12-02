@@ -228,6 +228,26 @@ def sockets(base=Path('/proc/net')):
         except OSError as e: errors.append({'path':str(base/proto),'error':str(e)})
     return result, errors
 
+def executable_hash_failure(error):
+    # Report our own validation reasons. OS exceptions may carry endpoint paths.
+    if isinstance(error,PermissionError):
+        return 'Permission denied while reading the executable'
+    if isinstance(error,(FileNotFoundError,ProcessLookupError)):
+        return 'Executable became unavailable before it could be verified'
+    if isinstance(error,TimeoutError):
+        return 'Reading the executable timed out'
+    if isinstance(error,OSError):
+        suffix=f' (errno {error.errno})' if type(error.errno) is int else ''
+        return f'Operating system could not read the executable{suffix}'
+    return {
+        'Not a regular file':'Executable is not a regular file',
+        'File exceeds the 128 MiB hash limit':'Executable exceeds the 128 MiB hash limit',
+        'Hash time budget exceeded':'Executable hash time budget was exceeded',
+        'File grew beyond the hash limit':'Executable grew beyond the 128 MiB hash limit',
+        'File changed during hashing':'Executable changed during hashing',
+    }.get(str(error),'Executable file validation failed')
+
+
 def collect(hash_cache):
     errors=[]; processes=[]; namespaces={};deadline=time.monotonic()+10
     try:boot=response_service_boot()
@@ -244,7 +264,10 @@ def collect(hash_cache):
             try:
                 sha=hash_artifact(p/'exe',hash_cache,deadline=deadline);verified=True
             except (OSError,ValueError) as error:
-                errors.append({'pid':p.name,'error':'Executable identity unverified: '+type(error).__name__})
+                name=exe.rsplit('/',1)[-1][:255]
+                name=''.join(char if char.isprintable() else '\ufffd' for char in name)
+                errors.append({'kind':'executable_identity_unverified','pid':p.name,
+                               'executable_name':name,'error':executable_hash_failure(error)})
             connections = []
             for fd in (p/'fd').iterdir():
                 try:
@@ -531,8 +554,10 @@ def hash_artifact(path,cache,expected=None,deadline=None,metadata=None):
     fd=os.open(path,os.O_RDONLY|os.O_NONBLOCK)
     with os.fdopen(fd,'rb') as stream:
         info=os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_size>128*1024*1024:
-            raise ValueError('Not a regular file within the 128 MiB hash limit')
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError('Not a regular file')
+        if info.st_size>128*1024*1024:
+            raise ValueError('File exceeds the 128 MiB hash limit')
         if expected and (info.st_dev,info.st_ino)!=expected:
             raise ValueError('On-disk inode differs from the running mapping')
         identity=(info.st_dev,info.st_ino,info.st_mtime_ns,info.st_ctime_ns,info.st_size)
