@@ -40,6 +40,29 @@ def test_max_size_batches_cannot_form_an_eight_megabyte_response(queue):
     assert report['spool']['dropped'] == 0
 
 
+
+def test_exact_budget_keeps_batch_and_one_extra_byte_defers_it(queue):
+    ids = seed([[{'evidence': 'x' * 1_000_000}] for _ in range(2)])
+    report = agent.pending_events()
+    padding = 2 * 1024 * 1024 - encoded_size(report)
+    payload = {'processes': [{'evidence': 'x' * (1_000_000 + padding)}]}
+    with agent.spool_db() as db:
+        db.execute('UPDATE events SET payload=? WHERE id=?', (json.dumps(payload), ids[1]))
+        db.execute('DELETE FROM counters')
+    agent.SPOOL_READY.clear()
+    report = agent.pending_events()
+    assert encoded_size(report) == 2 * 1024 * 1024
+    assert [row['id'] for row in report['events']] == ids
+    payload['processes'][0]['evidence'] += 'x'
+    with agent.spool_db() as db:
+        db.execute('UPDATE events SET payload=? WHERE id=?', (json.dumps(payload), ids[1]))
+        db.execute('DELETE FROM counters')
+    agent.SPOOL_READY.clear()
+    report = agent.pending_events()
+    assert [row['id'] for row in report['events']] == ids[:1]
+    assert report['spool']['pending'] == 2 and report['spool']['dropped'] == 0
+
+
 def test_small_batches_retain_eight_batch_limit_and_exact_wire_accounting(queue):
     ids = seed([[{'evidence': '界\n"' * 20}] for _ in range(10)])
     report = agent.pending_events()
