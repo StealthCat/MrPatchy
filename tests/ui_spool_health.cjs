@@ -5,8 +5,10 @@ module.exports=async(page,capture)=>{
  const health=()=>{
   if(mode==='fail')return null;
   if(mode==='unavailable')return {host_id:id,status:'unavailable',pressure:'unavailable',reason:'No spool counters have been collected from this server.',collected:null};
-  const queue=mode==='ok'?{pending_batches:2,queued_bytes:100,capacity_bytes:1000,utilization_percent:10}:{pending_batches:9,queued_bytes:950,capacity_bytes:1000,utilization_percent:95};
-  return {host_id:id,status:mode==='stale'?'stale':'fresh',pressure:mode==='ok'?'ok':mode==='stale'?'ok':'critical',collected:now,queue,
+  const queue=['ok','empty','legacy','invalid'].includes(mode)?{pending_batches:2,queued_bytes:100,capacity_bytes:1000,utilization_percent:10}:{pending_batches:9,queued_bytes:950,capacity_bytes:1000,utilization_percent:95};
+  if(mode==='empty')queue.pending_batches=0;
+  const age=mode==='legacy'?{}:mode==='empty'?{oldest_age_seconds:null,oldest_age_status:'empty'}:mode==='invalid'?{oldest_age_seconds:null,oldest_age_status:'unavailable',oldest_age_reason:'<img src=x onerror=window.__ageInjected=true>'}:mode==='stale'?{oldest_age_seconds:null,oldest_age_status:'stale'}:{oldest_age_seconds:120,oldest_age_status:'available'};
+  return {...age,host_id:id,status:mode==='stale'?'stale':'fresh',pressure:mode==='ok'?'ok':mode==='stale'?'ok':'critical',collected:now,queue,
    loss:mode==='ok'?{dropped_batches:0,lost_observations:0,by_reason:{oversize:{batches:0,observations:0},capacity:{batches:0,observations:0}},unclassified_batches:0}:{dropped_batches:3,lost_observations:12,by_reason:{oversize:{batches:1,observations:4},capacity:{batches:2,observations:8}},unclassified_batches:null}};
  };
  const handler=async route=>{
@@ -29,16 +31,26 @@ module.exports=async(page,capture)=>{
   assert.match(text,/95% of capacity used/);assert.match(text,/Lost observations \(cumulative\)\s*12/);
   assert.match(text,/oversize: 1 batches, 4 observations/);
   assert.equal(await card.locator('[role=alert]').count(),1);
+  assert.match(text,/Oldest queued observation\s*120 seconds at agent report/);
+  for(const width of [320,768,1440]){
+   await page.setViewportSize({width,height:1000});
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   await capture('spool-backlog-age-'+width);
+  }
   await capture('spool-health-critical');
   mode='ok';await page.reload();await card.waitFor();
   assert.equal(await card.getAttribute('data-spool-pressure'),'ok');
   assert.equal(await card.locator('[role=alert],[role=status].notice').count(),0);
   mode='stale';await page.reload();await card.waitFor();
   assert.equal(await card.getAttribute('data-spool-health'),'stale');assert.match(await card.innerText(),/stale/);
+  assert.match(await card.innerText(),/Stale — await fresh telemetry/);
+  mode='empty';await page.reload();await card.waitFor();assert.match(await card.innerText(),/No pending observations/);
+  mode='legacy';await page.reload();await card.waitFor();assert.match(await card.innerText(),/Unavailable — This agent did not report backlog age/);
+  mode='invalid';await page.reload();await card.waitFor();assert.equal(await card.locator('img[src=x]').count(),0);assert.equal(await page.evaluate(()=>window.__ageInjected),undefined);
   mode='unavailable';await page.reload();await card.waitFor();
   assert.equal(await card.getAttribute('data-spool-health'),'unavailable');assert.match(await card.innerText(),/No spool counters/);
   mode='fail';await page.reload();await card.waitFor();
   assert.equal(await card.getAttribute('data-spool-health'),'unavailable');assert.match(await card.innerText(),/could not be loaded/);
   await page.getByRole('heading',{name:'Integrity findings'}).waitFor();
- }finally{await page.unroute('**/api/**',handler);}
+ }finally{await page.unroute('**/api/**',handler);await page.setViewportSize({width:1440,height:1000});}
 };
