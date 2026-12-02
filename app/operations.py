@@ -420,6 +420,10 @@ def collect_alerts(now=None,observing_since=None):
         from . import os_lifecycle_notifications
         try:os_lifecycle_notifications.publish(s,hosts,now,cfg['repo_minutes']*120,cfg.get('os_lifecycle_warning_days',0))
         except ValueError:logging.getLogger(__name__).warning('Skipped in-app OS lifecycle notifications')
+        # In-app only: reads stored os-upgrade snapshots, never inventories; text comes from reviewed transitions.
+        from . import os_upgrade_notifications
+        try:os_upgrade_notifications.publish(s,hosts,now)
+        except ValueError:logging.getLogger(__name__).warning('Skipped in-app OS upgrade notifications')
         # In-app only: stored advisory applicability; counts only, never advisory or package text.
         from . import advisory_exposure_notifications
         try:advisory_exposure_notifications.publish(s,hosts,now)
