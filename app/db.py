@@ -33,6 +33,8 @@ class Host(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default='1')
     deleted_at: Mapped[float] = mapped_column(Double, default=0, server_default='0')
     lifecycle_revision: Mapped[str] = mapped_column(String(36), default='', server_default='')
+    asset: Mapped[dict] = mapped_column(JSON, default=dict, nullable=True)
+    asset_revision: Mapped[str] = mapped_column(String(36), default='', server_default='')
     error: Mapped[str] = mapped_column(Text, default='')
     repo_error: Mapped[str] = mapped_column(Text, default='')
     last_seen: Mapped[float] = mapped_column(Double, default=0)
@@ -163,6 +165,8 @@ def init():
         for name,definition in (('enabled','BOOLEAN NOT NULL DEFAULT 1'),('deleted_at','DOUBLE NOT NULL DEFAULT 0'),('lifecycle_revision',"VARCHAR(36) NOT NULL DEFAULT ''")):
             if name not in host_columns:
                 connection.execute(text('ALTER TABLE hosts ADD COLUMN '+name+' '+definition))
+        from . import host_assets
+        host_assets.migrate(connection)
         columns={c['name'] for c in inspect(connection).get_columns('packages')}
         if 'dpkg_state' not in columns:
             connection.execute(text("ALTER TABLE packages ADD COLUMN dpkg_state VARCHAR(80) NOT NULL DEFAULT 'install ok installed'"))

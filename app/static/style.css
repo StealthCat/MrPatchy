@@ -776,3 +776,5 @@ tbody tr:hover { background-color: #a2c8d309; }
 .posture-rules>li{min-width:0;margin:0}
 .posture-rules h4{overflow-wrap:anywhere}
 .posture-rules .server-facts{grid-template-columns:repeat(2,minmax(0,1fr))}
+/* Descriptive asset values use the shared fact typography, with responsive columns. */
+.asset-facts{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
