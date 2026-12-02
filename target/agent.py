@@ -153,8 +153,6 @@ def response_service_health(identifier,plan_digest,units):
     state='unavailable' if gaps or not rechecked else ('problem' if any(row['state']=='problem' for row in services) else 'healthy')
     return {'version':1,'id':identifier,'plan_digest':plan_digest,'units':units,'boot_id':boot,'boot_rechecked':rechecked,'services':services,'gaps':sorted(set(gaps)),'state':state}
 
-MANAGED = ['/usr/local/lib/mrpatchy/rpm_support.py', '/usr/local/lib/mrpatchy/release.py', '/usr/local/lib/mrpatchy/agent.py', '/usr/local/lib/mrpatchy/bridge.py', '/etc/systemd/system/mrpatchy-agent.service', '/etc/sudoers.d/mrpatchy', '/opt/drpatch/.ssh/authorized_keys']
-MANAGED_DROPIN = '/etc/systemd/system/mrpatchy-agent.service.d/observability.conf'
 def digest(path):
     return hash_artifact(path,{})
 def read(path):
@@ -767,7 +765,8 @@ def main():
         try:
             if started >= next_hash:
                 cache = {}; hashes = {}; metadata = {}
-                for p in MANAGED+([MANAGED_DROPIN] if Path(MANAGED_DROPIN).exists() else []):
+                bridge=_bridge()  # the one managed-file list (#190)
+                for p in (*bridge.AGENT_FILES,*([bridge.AGENT_DROPIN] if Path(bridge.AGENT_DROPIN).exists() else [])):
                     try:
                         # One descriptor yields hash and ownership, so a swap cannot split them.
                         found={};hashes[p] = hash_artifact(p,{},metadata=found)
