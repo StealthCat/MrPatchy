@@ -65,7 +65,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = '1.168.20'
+APP_VERSION='1.169.0'
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -636,7 +636,7 @@ def fleet_query_list(user=Depends(viewer_user)):
 def fleet_query_create(body:fleet_queries.SavedQueryInput,user=Depends(admin_user)):
     with worker.Lock('fleet-query-config'),Session() as s:
         if s.scalar(select(func.count()).select_from(fleet_queries.SavedFleetQuery).where(fleet_queries.SavedFleetQuery.name==body.name)):raise HTTPException(409,'A saved fleet query with this name already exists')
-        row=fleet_queries.SavedFleetQuery(id=fleet_queries.new_id(),name=body.name,definition=body.filter.model_dump(),created_by=user['username'])
+        row=fleet_queries.SavedFleetQuery(id=fleet_queries.new_id(),name=body.name,definition=fleet_queries.definition(body.filter),created_by=user['username'])
         s.add(row);audit(s,'fleet-query-create',row.id+' '+row.name);s.commit()
         return fleet_queries.public(row)
 
@@ -646,7 +646,7 @@ def fleet_query_update(query_id:str,body:fleet_queries.SavedQueryInput,user=Depe
         row=saved_query_or_404(s,query_id)
         if body.expected_version!=row.version:raise HTTPException(409,'Saved fleet query changed; reload it before editing')
         if s.scalar(select(func.count()).select_from(fleet_queries.SavedFleetQuery).where(fleet_queries.SavedFleetQuery.name==body.name,fleet_queries.SavedFleetQuery.id!=query_id)):raise HTTPException(409,'A saved fleet query with this name already exists')
-        row.name=body.name;row.definition=body.filter.model_dump();row.version+=1;row.updated=time.time()
+        row.name=body.name;row.definition=fleet_queries.definition(body.filter);row.version+=1;row.updated=time.time()
         audit(s,'fleet-query-update',row.id+' v'+str(row.version)+' '+row.name);s.commit()
         return fleet_queries.public(row)
 
@@ -663,6 +663,20 @@ def fleet_query_results(query_id:str,offset:int=0,limit:int=50,user=Depends(view
     with Session() as s:
         row=saved_query_or_404(s,query_id)
         return fleet_queries.evaluate(s,fleet_queries.FleetFilter(**row.definition),offset,limit)|{'query':{'id':row.id,'name':row.name,'version':row.version,'filter':row.definition}}
+
+@app.get('/api/fleet/patch-compliance')
+def fleet_patch_compliance(user=Depends(viewer_user)):
+    with Session() as s:return fleet_queries.compliance_summary(s)
+
+@app.get('/api/fleet/patch-compliance/servers')
+def fleet_patch_compliance_servers(group:str,age:str='',offset:int=0,limit:int=50,user=Depends(viewer_user)):
+    """Drill down to the exact servers behind one compliance count, using the same filter it reports."""
+    if offset<0 or not 1<=limit<=fleet_queries.PAGE_MAX:raise HTTPException(400,'Invalid fleet query pagination')
+    if group not in {key for key,_l,_d in fleet_queries.COMPLIANCE_GROUPS} or age and (group!='overdue' or age not in {key for key,*_ in fleet_queries.OVERDUE_AGE_BUCKETS}):
+        raise HTTPException(400,'Unknown compliance group or overdue-age bucket')
+    f=fleet_queries.drilldown_filter(group,age)
+    with Session() as s:
+        return fleet_queries.evaluate(s,f,offset,limit)|{'filter':fleet_queries.definition(f),'definition_version':fleet_queries.COMPLIANCE_DEFINITION_VERSION}
 
 class HostLifecycleInput(BaseModel):
     enabled:bool

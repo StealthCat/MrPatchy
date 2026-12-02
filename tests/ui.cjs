@@ -255,6 +255,7 @@ const assert=require('assert/strict');
     await require('./ui_file_status.cjs')(page,capture);
     await require('./ui_background_refresh.cjs')(page);
     await require('./ui_fleet_spool.cjs')(page,capture);
+    await require('./ui_fleet_compliance.cjs')(page,capture);
     await require('./ui_startup_pages.cjs')(page,capture);
     await require('./ui_startup_at_jobs.cjs')(page,capture);
     await require('./ui_startup_anacron_jobs.cjs')(page,capture);
