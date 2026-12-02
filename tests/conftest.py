@@ -55,6 +55,8 @@ def admin(client):
     assert result.status_code==200
     client.headers['X-CSRF-Token']=result.json()['csrf']
     return client
+
+
 # Approximate extra MySQL call time in seconds, based on repeat appearances in
 # hosted --durations output (#1583). Bootstrap cost is weighted separately.
 MYSQL_SLOW_CALL_SECONDS = {
