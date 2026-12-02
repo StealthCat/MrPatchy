@@ -395,7 +395,7 @@ def result_query():
         (PatchRun.state.in_(ACTIVE) & patch.state.in_(ATTENTION),
          func.coalesce(func.nullif(patch.output, ''), 'No diagnostic output was recorded for this operation.')),
         ((PatchRun.job_id == '') & (PatchRun.state == 'failed') & refresh.state.in_(ATTENTION),
-         func.coalesce(func.nullif(refresh.output, ''), PatchRun.detail)),
+         func.coalesce(func.nullif(refresh.output, ''), 'No diagnostic output was recorded for the repository check.')),
         else_=PatchRun.detail)
     detail = func.coalesce(func.nullif(func.substr(reason, -1000, 1000), ''),
                            case((state.in_(ATTENTION), 'Reason was not recorded for this run.'), else_=''))

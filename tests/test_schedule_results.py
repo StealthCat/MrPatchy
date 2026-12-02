@@ -94,3 +94,11 @@ def test_reason_previews_are_bounded_without_losing_counts_or_results(results):
         items=sched.event_results(s,'schedule:10',limit=50)
         assert len(items['items'])==50 and items['has_more']
         assert all(len(i['detail'])<=1000 for i in items['items'])
+
+
+def test_failed_repository_check_without_output_reports_a_gap(results):
+    with Session() as s:
+        s.get(Job, 'refresh-alpha').output='';s.commit()
+        item=sched.event_results(s, 'refresh')['items'][0]
+        assert item['detail']=='No diagnostic output was recorded for the repository check.'
+        assert item['refresh_id']=='refresh-alpha'
