@@ -74,7 +74,7 @@ async function render(){
  if(requested.startsWith('activity/'))requested='activity';
  if(requested.startsWith('settings/'))requested='settings';
  if(requested.startsWith('servers/'))requested='servers';
- if(!['files','security','overview','servers','packages','updates','repositories','investigations','activity','schedules','settings','history','users','ai-logs','notifications'].includes(requested))requested='overview';
+ if(!['files','security','overview','servers','packages','updates','repositories','investigations','triage-queue','activity','schedules','settings','history','users','ai-logs','notifications'].includes(requested))requested='overview';
  try{
   const [me,list]=await Promise.all([api('/identity'),api('/hosts')]);
   if(revision!==renderRevision)return;
@@ -97,7 +97,7 @@ async function render(){
   document.title=PatchyUI.pages[page]+' · Mr Patchy';
   if(!hosts.some(h=>h.id===selected))selected=hosts[0]?.id||'';
   if(!quiet)$('#content').innerHTML=PatchyUI.loading();
-  await ({files:fleetFileStatus,security:fleetSecurityCoverage,overview,servers,packages,updates:fleetUpdates,repositories,investigations,activity,schedules,settings,history:packageHistory,users,'ai-logs':aiDiagnostics,notifications:revision=>NotificationShell.center(revision)}[page])(revision);
+  await ({files:fleetFileStatus,security:fleetSecurityCoverage,overview,servers,packages,updates:fleetUpdates,repositories,investigations,'triage-queue':triageQueue,activity,schedules,settings,history:packageHistory,users,'ai-logs':aiDiagnostics,notifications:revision=>NotificationShell.center(revision)}[page])(revision);
   flushNavToast(revision);
  }catch(error){if(revision===renderRevision)pendingNavToast=null;if(revision===renderRevision&&!$('#shell').classList.contains('hidden')){$('#content').innerHTML='<h1 id="page-title" tabindex="-1">Unable to load this view.</h1>'+PatchyUI.error('Let’s try that again.',esc(error.message),'<button id="retry-view" class="primary">Retry loading</button>');$('#retry-view').onclick=render;}}
 }
@@ -444,8 +444,57 @@ function investigationLocation(base){const hash=location.hash;if(hash!==base&&!h
 function investigationCard(r,base,canChange,selection){return `<div class="card investigation"><div>${isAdmin()&&canChange&&selection&&retriageEligible(r)?retriageCheckbox(r,selection):''}<div class="eyebrow">${esc(hostName(r.host_id))}</div><h3><code>${esc(r.evidence.executable)}</code></h3><p class="help">UID ${esc(r.evidence.uid)} · Last seen ${date(r.last_seen)}</p>${badge(r.approved?'approved':r.verdict)}${cachedKnownGood(r,base)}</div>${canChange?`<button data-admin data-action="trust" data-id="${r.id}" data-approved="${r.approved}" data-revision="${esc(r.revision)}">${r.approved?'Revoke approval':'Review & approve'}</button>`:''}<div class="description">${esc(r.analysis)}</div><div class="actions" data-admin><a class="button" href="${base}/item/${encodeURIComponent(r.id)}/history">Assessment history</a>${canChange&&['low','medium','high','unknown'].includes(r.verdict)?`<button data-action="retriage-investigation" data-id="${esc(r.id)}">Re-triage</button>`:''}</div>${r.retry?`<p class="help">Retry: ${esc(r.retry.state.replaceAll('_',' '))} · ${r.retry.attempts} attempt${r.retry.attempts===1?'':'s'}${r.retry.next_at?' · Eligibility: '+date(r.retry.next_at):''}${r.retry.reason?'<br>'+esc(r.retry.reason):''}</p>`:''}${canChange&&!r.approved&&['error','pending'].includes(r.verdict)?`<button data-admin data-action="retry-investigation" data-id="${r.id}">Retry investigation</button>`:''}<details><summary>Evidence &amp; SHA-256</summary><pre>${esc(JSON.stringify(r.evidence,null,2))}</pre></details></div>`;}
 // Exact finding opened from a notification (#1979): one row through the same
 // list API and card renderer, so role gating and actions are unchanged.
-async function investigationFinding(revision,context,base,canChange){const root=context.root;let id='';try{id=decodeURIComponent(location.hash.slice((base+'/finding/').length));}catch{id='';}const back=`<a class="button" href="${investigationListAddress.get(context.hostId)||base}">← All investigations for this server</a>`;if(!id||id.length>64||id.includes('/')){root.innerHTML=PatchyUI.error('Invalid finding link','The link does not name a single finding. Open the server investigations list instead.',back);return;}let rows;try{rows=await api('/investigations?host_id='+encodeURIComponent(context.hostId)+'&id='+encodeURIComponent(id)+'&limit=1');}catch(error){if(currentView(revision,'servers')&&root.isConnected){root.innerHTML=PatchyUI.error('Unable to open finding',esc(error.message),back+'<button id="retry-finding-view">Retry</button>');const retry=root.querySelector('#retry-finding-view');if(retry)retry.onclick=render;}return;}if(!currentView(revision,'servers')||!root.isConnected)return;if(!rows.length){root.innerHTML=PatchyUI.error('Finding unavailable','This finding no longer exists on this server or is not visible to your account. It may have been removed after the notification was sent.',back);return;}const r=rows[0];document.title='Investigation finding · Mr Patchy';root.innerHTML=`<p class="help">Exact finding from a notification. Approvals apply to this executable identity and behavior only; AI assessments remain advisory.</p><p>${back}</p><section aria-label="Investigation finding" id="investigation-finding">${investigationCard(r,base,canChange,null)}</section>`;const card=root.querySelector('#investigation-finding .card');if(card){card.classList.add('investigation-target');card.tabIndex=-1;card.focus({preventScroll:true});}}
+async function investigationFinding(revision,context,base,canChange){const root=context.root;let id='';try{id=decodeURIComponent(location.hash.slice((base+'/finding/').length));}catch{id='';}const back=`<a class="button" href="${investigationListAddress.get(context.hostId)||base}">← All investigations for this server</a>`;if(!id||id.length>64||id.includes('/')){root.innerHTML=PatchyUI.error('Invalid finding link','The link does not name a single finding. Open the server investigations list instead.',back);return;}let rows;try{rows=await api('/investigations?host_id='+encodeURIComponent(context.hostId)+'&id='+encodeURIComponent(id)+'&limit=1');}catch(error){if(currentView(revision,'servers')&&root.isConnected){root.innerHTML=PatchyUI.error('Unable to open finding',esc(error.message),back+'<button id="retry-finding-view">Retry</button>');const retry=root.querySelector('#retry-finding-view');if(retry)retry.onclick=render;}return;}if(!currentView(revision,'servers')||!root.isConnected)return;if(!rows.length){root.innerHTML=PatchyUI.error('Finding unavailable','This finding no longer exists on this server or is not visible to your account. It may have been removed after the notification was sent.',back);return;}const r=rows[0];document.title='Investigation finding · Mr Patchy';root.innerHTML=`<p class="help">Approvals apply to this executable identity and behavior only; AI assessments remain advisory.</p><p>${back}</p><section aria-label="Investigation finding" id="investigation-finding">${investigationCard(r,base,canChange,null)}</section>`;const card=root.querySelector('#investigation-finding .card');if(card){card.classList.add('investigation-target');card.tabIndex=-1;card.focus({preventScroll:true});}}
 async function investigations(revision=renderRevision,context=null){const key=context?.hostId||'fleet';const root=context?.root||$('#content');const base=context?serverLink(context.hostId,'investigations'):'#investigations';const canChange=!context||(context.host.enabled!==false&&!context.host.deleted_at);if(location.hash.startsWith(base+'/item/'))return investigationAssessmentPage(revision,context,base);if(context&&location.hash.startsWith(base+'/finding/'))return investigationFinding(revision,context,base,canChange);const {cachedOnly,offset,address}=investigationLocation(base);const [rows,status]=await Promise.all([api('/investigations?'+(context?'host_id='+encodeURIComponent(context.hostId)+'&':'')+(cachedOnly?'cached=true&':'')+'offset='+offset+'&limit=50'),context?(isAdmin()&&canChange?api('/hosts/'+encodeURIComponent(context.hostId)+'/investigations/blocked').catch(()=>null):Promise.resolve(null)):api('/investigation-status')]);if(!currentView(revision,context?'servers':'investigations')||!root.isConnected)return;investigationListAddress.set(key,address);const selection=isAdmin()&&canChange?reconcileRetriageSelection(key,rows):new Map();root.innerHTML=(context?'<p class="help">Investigations for this server only. Approvals apply to the exact executable identity and behavior; AI assessments remain advisory.</p>'+retryBlockedInvestigations(status,context.hostId):heading('Behavior investigations','Host-specific executable hashes, identities, and connection patterns.')+(isAdmin()?triageStatus(status)+'<section class="card" id="ai-control-gates" aria-labelledby="ai-control-gates-title" aria-live="polite"><div class="card-head"><h2 id="ai-control-gates-title">Shared AI start gates</h2></div><p class="help" role="status">Loading shared AI start gates…</p></section>':'')+`<div class="notice">Queue: ${status.pending} pending${isAdmin()?' · '+esc(aiAdmissionControl(status)):''} · ${status.enabled?'enabled':'disabled'}. Oldest pending: ${date(status.oldest)}. AI assessments are advisory. A known-good approval applies only to this exact executable hash, user, and connection pattern on this host. Changed behavior creates a new investigation.</div>`+retryBlockedInvestigations(status))+investigationFilter(cachedOnly)+(isAdmin()&&canChange&&(rows.some(retriageEligible)||selection.size)?bulkRetriageBar():'')+(rows.length?rows.map(r=>investigationCard(r,base,canChange,selection)).join(''):offset?empty('Nothing on this page','This page is past the end of the list. Choose Previous, or return to the first page.')+`<a class="button" href="${investigationAddress(base,cachedOnly)}">First page</a>`:cachedOnly?empty('No cached known-good verdicts','No investigation in this view currently shows an exact known-good reuse. Choose All investigations to see every result.'):empty('Nothing to investigate yet','New executable hashes and connection patterns appear here after a server starts reporting.'));serverPagination(root,offset,rows.length===50,n=>{location.hash=investigationAddress(base,cachedOnly,n);},50);const refocused=bindInvestigationFilter(root,base);bindBulkRetriage(root,key);if(!context&&isAdmin()){await loadAiControlGates(root,revision);if(refocused&&document.activeElement===refocused)refocused.scrollIntoView({block:'nearest'});}}
+const TRIAGE_FILTERS={open:'All open',pending:'Pending',failed:'Triage failed',review:'Needs review'};
+const TRIAGE_STATE_LABELS={pending:'Pending',error:'Triage failed',high:'High risk',medium:'Medium risk',unknown:'Unknown risk'};
+const TRIAGE_RETRY_LABELS={running:'In progress',paused:'AI paused',blocked:'Retry blocked',
+ deferred:'Retry deferred',legacy_wait:'Waiting to retry',interrupted:'Interrupted'};
+
+function triageQueueAddress(status,offset=0){
+ const query=new URLSearchParams();
+ if(status!=='open')query.set('status',status);
+ if(offset)query.set('page',String(offset/50+1));
+ return '#triage-queue'+(query.size?'?'+query:'');
+}
+
+async function triageQueue(revision){
+ const root=$('#content');
+ const query=new URLSearchParams(location.hash.split('?')[1]||'');
+ const status=Object.hasOwn(TRIAGE_FILTERS,query.get('status'))?query.get('status'):'open';
+ const pageValue=query.get('page')||'';
+ const offset=/^[1-9]\d{0,4}$/.test(pageValue)?(Number(pageValue)-1)*50:0;
+ const address=triageQueueAddress(status,offset);
+ if(location.hash!==address)history.replaceState(null,'',address);
+ const rows=await api('/investigations?'+new URLSearchParams({queue:status,offset,limit:51}));
+ if(!currentView(revision,'triage-queue')||!root.isConnected)return;
+ const list=rows.slice(0,50);
+ const table=`<div class="card table-wrap" id="triage-queue-results"><table aria-label="Open triage findings">
+  <thead><tr><th scope="col">Executable</th><th scope="col">Server</th><th scope="col">Status</th></tr></thead>
+  <tbody>${list.map(row=>{
+   const host=hostName(row.host_id), executable=row.executable||'Executable unavailable';
+   const details=serverLink(row.host_id,'investigations/finding/'+encodeURIComponent(row.id));
+   const retry=TRIAGE_RETRY_LABELS[row.retry_state];
+   return `<tr><td><a class="mint" href="${esc(details)}" aria-label="Open ${esc(executable)} on ${esc(host)}"><code>${esc(executable)}</code></a></td>
+    <td>${esc(host)}<small>Last seen ${esc(date(row.last_seen))}</small></td>
+    <td>${esc(TRIAGE_STATE_LABELS[row.verdict]||'Status unavailable')}${retry?`<small>${esc(retry)}${row.next_at?' · '+esc(date(row.next_at)):''}</small>`:''}</td></tr>`;
+  }).join('')}</tbody></table></div>`;
+ root.innerHTML=heading('Triage queue','Pending, failed and unreviewed findings on managed servers.',
+   '<a class="button" href="#investigations">Investigation history</a>')+
+  `<form class="toolbar" id="triage-queue-filters"><label>Status<select name="status">
+   ${Object.entries(TRIAGE_FILTERS).map(([value,label])=>`<option value="${value}" ${value===status?'selected':''}>${label}</option>`).join('')}
+  </select></label><button>Apply filters</button></form>`+
+  (list.length?table:offset?empty('No findings on this page','The queue may have changed. Return to the first page.',
+   `<a class="button" href="${triageQueueAddress(status)}">First page</a>`):
+   empty('No matching open findings','New findings appear here when they need triage or review.'));
+ root.querySelector('#triage-queue-filters').onsubmit=event=>{
+  event.preventDefault();
+  const next=new FormData(event.currentTarget).get('status');
+  location.hash=triageQueueAddress(Object.hasOwn(TRIAGE_FILTERS,next)?next:'open');
+ };
+ serverPagination(root,offset,rows.length>50,next=>{location.hash=triageQueueAddress(status,next);});
+}
+
 async function activity(revision=renderRevision,context=null,offset=null){
  if(!context&&location.hash==='#activity/workers')return workerRegistrations(revision);
  if(!context&&location.hash==='#activity/delivery')return alertDelivery(revision);
