@@ -16,6 +16,7 @@ from test_recovery_state import durable_state
 
 ROOT=Path(__file__).parents[1]
 SNAPSHOT='c'*64
+CONNECT=socket.socket.connect
 SECRETS=('encryption fixture','disposable-restic-password','s3:https://user:hunter2@bucket','mysql+pymysql://u:pw@db')
 
 
@@ -175,6 +176,9 @@ def test_iso_key_verification_time_with_timezone(isolated,tmp_path):
 
 def test_api_accepts_script_receipts_unchanged_and_binds_the_chain(admin,isolated,tmp_path,monkeypatch):
     """A backup receipt recorded by an administrator, then script check and restore receipts uploaded as written."""
+    # The controller under test may use a networked database (MySQL CI). The no-network
+    # guarantee for the script itself is covered by the other receipt tests.
+    monkeypatch.setattr(socket.socket,'connect',CONNECT)
     now=time.time()
     backup={'version':2,'stage':'backup','result':'success','completed':now-600,'environment':'isolated-dr','adapter':'restic',
             'backup_id':'nightly-2026-12-01','archive_sha256':SNAPSHOT,'database_id':'mrpatchy-prod','trust_id':'trust-2026',
