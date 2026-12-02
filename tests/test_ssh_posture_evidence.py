@@ -80,7 +80,7 @@ def test_missing_daemon_stays_unknown(monkeypatch):
 @pytest.mark.parametrize("change",[
     {"collected_at":float("nan")},{"collected_at":True},{"collected_at":time.time()+10000},
     {"collected_at":time.time()-100000},{"settings":{}},{"settings":{**GOOD,"maxauthtries":"invalid"}},
-    {"error":["untrusted secret"]},{"version":True},{"version":99},
+    {"error":["untrusted secret"]},{"version":True},{"version":99},{"applicable":False},{"error":[]},{"collected_at":10**500},{"collected_at":float("inf")},{"extra":"untrusted secret"},
 ])
 def test_malformed_stale_and_future_evidence_never_passes(change):
     from app import posture_evidence

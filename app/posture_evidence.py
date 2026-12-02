@@ -1,5 +1,4 @@
 """Bounded current SSH posture evidence; no provider or target I/O on reads."""
-import math
 import time
 from . import posture
 from .db import HostPosture
@@ -21,12 +20,14 @@ VALUES={
 def normalize(raw):
     value={'source':'sshd -T (global defaults)','settings':{}}
     if not isinstance(raw,dict):return dict(value,error='No SSH configuration evidence collected')
+    if set(raw)-{'version','collected_at','source','settings','error'}:
+        return dict(value,error='Unsupported SSH collection format')
     at=raw.get('collected_at')
-    if type(at) not in (int,float) or not math.isfinite(at) or at<=0:
+    if type(at) not in (int,float) or not 0<at<253402300800:
         return dict(value,error='SSH evidence has no valid collection time')
     value['collected_at']=at
     if type(raw.get('version')) is not int or raw['version']!=1:return dict(value,error='Unsupported SSH collection format')
-    if raw.get('error'):return dict(value,error=ERRORS.get(raw['error'],'SSH configuration collection failed') if isinstance(raw['error'],str) else 'SSH configuration collection failed')
+    if 'error' in raw:return dict(value,error=ERRORS.get(raw['error'],'SSH configuration collection failed') if isinstance(raw['error'],str) else 'SSH configuration collection failed')
     settings=raw.get('settings')
     if not isinstance(settings,dict) or set(settings)!=KEYS:return dict(value,error=ERRORS['malformed_output'])
     for key,item in settings.items():
