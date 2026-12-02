@@ -109,6 +109,8 @@ need more headroom. Reaching a limit can OOM-kill the container process; the
 production restart policy then starts it again, so size and monitor these limits
 for the deployment rather than treating them as a readiness guarantee.
 
+Under CPU contention, Compose gives `app` and `caddy` a higher relative CPU weight (`cpu_shares` 1024) than `worker` (`512`). These weights do not reserve cores. Optional hard ceilings are available through `MRPATCHY_APP_CPUS`, `MRPATCHY_WORKER_CPUS` and `MRPATCHY_CADDY_CPUS`; the default `0` leaves each service unlimited. Set a ceiling in CPU cores, and keep it within the host's available CPU count.
+
 Production Compose also runs `app`, `worker` and `caddy` with read-only root
 filesystems. The app can write only to its `/data` and `/tls` named volumes and
 private `/tmp` tmpfs, the worker to `/data` and `/tmp`, and Caddy to `/data`,
