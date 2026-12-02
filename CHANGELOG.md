@@ -1,3 +1,9 @@
+## 1.175.0 — 2026-12-02
+
+1. [PR #2064](https://github.com/StealthCat/MrPatchy/pull/2064): Added bounded, read-only SSH daemon posture collection during inventory and a protected host-scoped report with six measured/expected checks, evidence freshness and guidance. Compatibility: adds a `host_posture` table through existing initialization; legacy agent/bridge helpers report unknown until updated. No target configuration changes, provider calls, authentication, scheduling or response-authorization changes. Limits: evaluates global sshd defaults only (no `Match` blocks or alternate config files); missing, failed, malformed, stale or rule-version-mismatched evidence remains unknown; broader work stays in #335.
+
+Integrated through [PR #2064](https://github.com/StealthCat/MrPatchy/pull/2064).
+
 ## 1.174.0 — 2026-12-02
 
 1. [PR #2069](https://github.com/StealthCat/MrPatchy/pull/2069): Added administrator-managed, named API service tokens with bounded expiry, one-time secret return, hash-only storage, revocation and audited use. Bearer access is limited to three viewer GET routes; it cannot inherit browser-cookie authority or access writes, approvals or deleted-host data. Compatibility: additive forward-only startup table; existing browser sessions and role policy remain unchanged. Limits: no write/idempotency scope, host/group scoping or external ticket/SIEM mapping; the broader integration roadmap remains in #337.
