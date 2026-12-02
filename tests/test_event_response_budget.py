@@ -41,7 +41,9 @@ def test_max_size_batches_cannot_form_an_eight_megabyte_response(queue):
 
 
 
-def test_exact_budget_keeps_batch_and_one_extra_byte_defers_it(queue):
+def test_exact_budget_keeps_batch_and_one_extra_byte_defers_it(queue, monkeypatch):
+    # Freeze report-clock digits so the exact JSON boundary is deterministic.
+    monkeypatch.setattr(agent.time, 'time', lambda: 1_800_000_000.0)
     ids = seed([[{'evidence': 'x' * 1_000_000}] for _ in range(2)])
     report = agent.pending_events()
     padding = 2 * 1024 * 1024 - encoded_size(report)
