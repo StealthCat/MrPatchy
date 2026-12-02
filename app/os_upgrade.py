@@ -1,5 +1,11 @@
-"""Bounded report-only OS upgrade snapshots; no target or provider operations."""
+"""Bounded report-only OS upgrade snapshots.
+
+Listing and status reads make no target or provider calls. The only target
+call is the read-only Ubuntu offer probe (#1940) that the worker's ``refresh``
+job makes through the bridge; this module classifies its raw outcome.
+"""
 import math
+import re
 import time
 from sqlalchemy import select
 from .db import Host, Setting
@@ -9,6 +15,22 @@ STALE_AFTER=7*86400
 PREFIX='os-upgrade:'
 _UNSET=object()
 TIMESTAMP_LIMIT=2**53   # far beyond any real epoch second; larger values are malformed
+OFFER_STALE_AFTER=7*86400
+OFFER_OUTPUT_LIMIT=4096   # the bridge returns at most this tail of the check's output
+OFFER_STATES=('available','not_offered','unknown')
+OFFER_REASONS={
+    'missing_tool':'do-release-upgrade is not installed (install update-manager-core)',
+    'timeout':'the offer check timed out',
+    'output_limit':'the offer check produced too much output',
+    'failed':'the offer check did not complete',
+    'non_zero_exit':'the offer check exited with an unexpected status',
+    'malformed_output':'the offer check output was not recognised',
+    'unsupported':'this server does not use APT',
+    'probe_failed':'the offer check could not be run on the server',
+    'unexpected_version':'Ubuntu offered a release other than the supported next LTS',
+}
+OFFERED_VERSION=re.compile(r"^New release '(\d{2}\.\d{2}(?:\.\d{1,3})?)(?: LTS)?' available\.$",re.M)
+NOT_OFFERED=re.compile(r'^No new release found\.?$',re.M)
 
 
 def _timestamp(value):
@@ -48,8 +70,88 @@ def snapshot(inventory):
     return result
 
 
+def _offer_target(value):
+    """Return the Ubuntu (from, to) pair an offer may be bound to, or None."""
+    detected=value.get('detected') if isinstance(value,dict) else None
+    if (isinstance(detected,dict) and detected.get('distribution')=='ubuntu' and detected.get('status')=='supported'
+            and isinstance(detected.get('from_version'),str) and isinstance(detected.get('to_version'),str)):
+        return detected['from_version'],detected['to_version']
+    return None
+
+
+def probe_applicable(inventory):
+    """True when a server's inventory has a supported Ubuntu path whose offer is worth checking."""
+    return _offer_target(snapshot(inventory)) is not None
+
+
+def classify_offer(raw,now=None):
+    """Classify the bridge's raw ``upgrade-offer`` outcome; endpoint text is never stored."""
+    now=time.time() if now is None else now
+    def unknown(reason):return {'state':'unknown','reason':reason,'probed_at':now}
+    if not isinstance(raw,dict):return unknown('malformed_output')
+    result=raw.get('result')
+    if result in ('missing_tool','timeout','output_limit','failed','unsupported','probe_failed'):return unknown(result)
+    code=raw.get('exit');output=raw.get('output')
+    if result!='completed' or type(code) is not int or not isinstance(output,str) or len(output)>OFFER_OUTPUT_LIMIT:
+        return unknown('malformed_output')
+    # Keep every match: duplicate identical lines are malformed, not one offer (#1940).
+    offered=OFFERED_VERSION.findall(output)
+    if code==0:
+        return {'state':'available','version':offered[0],'probed_at':now} if len(offered)==1 else unknown('malformed_output')
+    if code==1:
+        return {'state':'not_offered','probed_at':now} if not offered and NOT_OFFERED.search(output) else unknown('malformed_output')
+    return unknown('non_zero_exit')
+
+
 def store(session,host,inventory):
-    session.merge(Setting(key=PREFIX+host.id,value=snapshot(inventory)))
+    value=snapshot(inventory)
+    # Agent-sourced inventory refreshes carry no offer; keep the last probe while
+    # it still describes the same Ubuntu path (#1940).
+    previous=session.get(Setting,PREFIX+host.id)
+    old=previous.value if previous is not None and isinstance(previous.value,dict) else {}
+    target=_offer_target(value)
+    if target and isinstance(old.get('offer'),dict) and _offer_target(old)==target:
+        value['offer']=old['offer']
+    session.merge(Setting(key=PREFIX+host.id,value=value))
+
+
+def record_offer(session,host,raw,now=None):
+    """Bind a classified offer probe to the server's stored Ubuntu snapshot. Returns the stored offer or None."""
+    row=session.get(Setting,PREFIX+host.id)
+    target=_offer_target(row.value) if row is not None else None
+    if not target:return None
+    offer={**classify_offer(raw,now),'from_version':target[0],'to_version':target[1]}
+    row.value={**row.value,'offer':offer}
+    return offer
+
+
+def _offer_status(offer,detected,now):
+    """Overlay a stored Ubuntu offer onto a validated ``supported`` result; None keeps ``supported``."""
+    if offer is None:return None
+    label=f"Ubuntu {detected['from_version']} to {detected['to_version']}"
+    malformed={'status':'unknown','reason':'malformed_output','message':'Ubuntu upgrade offer summary is malformed.'}
+    if not isinstance(offer,dict) or offer.get('state') not in OFFER_STATES:return malformed
+    probed=_timestamp(offer.get('probed_at'))
+    if (probed is None or offer.get('from_version')!=detected['from_version']
+            or offer.get('to_version')!=detected['to_version']):return malformed
+    if not probed or now-probed>OFFER_STALE_AFTER or probed>now+3600:
+        return {'status':'unknown','reason':'stale','offer_checked':probed or None,
+                'message':f"{label}: Ubuntu's offer was last checked more than 7 days ago, so availability is not asserted."}
+    result={'offer_checked':probed}
+    if offer['state']=='not_offered':
+        return {**result,'status':'not_offered','message':f"{label} is a supported path, but Ubuntu is not offering it yet."}
+    if offer['state']=='available':
+        version=offer.get('version')
+        if not isinstance(version,str) or not re.fullmatch(r'\d{2}\.\d{2}(?:\.\d{1,3})?',version):return malformed
+        if version!=detected['to_version'] and not version.startswith(detected['to_version']+'.'):
+            return {**result,'status':'unknown','reason':'unexpected_version',
+                    'message':f"{label}: {OFFER_REASONS['unexpected_version']}; availability is not asserted."}
+        return {**result,'status':'available','offered_version':version,
+                'message':f"Ubuntu has offered {version} to this Ubuntu {detected['from_version']} server; prepare it through a reviewed release plan."}
+    reason=offer.get('reason')
+    if reason not in OFFER_REASONS:return malformed
+    return {**result,'status':'unknown','reason':reason,
+            'message':f"{label}: Ubuntu's offer could not be verified because {OFFER_REASONS[reason]}."}
 
 
 def backfill(connection):
@@ -97,4 +199,8 @@ def status(host,now=None,*,saved=_UNSET):
         if (not target or target[0]!=detected.get('to_version') or
                 detected['status']!=('available' if kind=='debian' else 'supported')):
             return {**result,'status':'unknown','message':'Upgrade inventory summary is malformed.'}
-    return {**result,**{k:detected[k] for k in ('status','message','distribution','from_version','to_version') if k in detected}}
+    result={**result,**{k:detected[k] for k in ('status','message','distribution','from_version','to_version') if k in detected}}
+    if detected['status']=='supported':
+        overlay=_offer_status(value.get('offer'),detected,now)
+        if overlay is not None:result.update(overlay)
+    return result
