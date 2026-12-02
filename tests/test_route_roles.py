@@ -247,6 +247,7 @@ EXPECTED_ROLES = {
     ('PUT','/api/settings'):'admin',
     ('PUT','/api/settings/ai'):'admin',
     ('POST','/api/settings/ai/preview'):'admin',
+    ('PUT','/api/settings/ai-pause'):'admin',
     ('PUT','/api/settings/ai-key'):'admin',
     ('GET','/api/settings/ai-control-status'):'admin',
     ('GET','/api/settings/ai-price-catalog'):'admin',
