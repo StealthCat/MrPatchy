@@ -129,6 +129,7 @@ async function serverOverview(revision,{root,hostId,previous}){
  }
  const reads=[loadPanel('summary','server details','summary',data=>serverOverviewDetails(data,hostId,section))];
  if(section==='summary')reads.push(loadPanel('spool','spool health','spool-health',spool=>spoolCard(spool,hostId)));
+ if(section==='system')reads.push(loadPanel('posture','SSH configuration','posture',sshPostureCard));
  if(isAdmin()&&section==='summary'){const panel=document.createElement('section');panel.className='card file-status-panel';root.append(panel);fileStatusPanel(panel,hostId,current).catch(()=>{});}
  if(sessionStorage.getItem('mrpatchy-enrollment-success:'+currentUser.username)===hostId){
   const notice=document.createElement('div');notice.className='notice';notice.setAttribute('role','status');
@@ -136,6 +137,11 @@ async function serverOverview(revision,{root,hostId,previous}){
   root.prepend(notice);
  }
  await Promise.all(reads);
+}
+
+function sshPostureCard(data){
+ const states={pass:'Pass',fail:'Needs attention',unknown:'Unknown',not_applicable:'Not applicable'};
+ return `<section class="card" data-ssh-posture><h3>SSH configuration</h3><p>${esc(data.coverage||'Global defaults only. No connection-specific Match evaluation.')}</p><p class="help">Collected: ${data.evidence_collected_at?esc(new Date(data.evidence_collected_at*1000).toLocaleString()):'Not available'} · Rule pack ${esc(data.version)}. Refreshes with scheduled inventory or an operator inventory refresh.</p><ul class="posture-rules">${(data.results||[]).map(row=>`<li class="card"><h4>${esc(row.setting)}</h4><p><strong>${esc(states[row.state]||'Unknown')}</strong></p><dl class="server-facts"><div><dt>Measured</dt><dd>${esc(row.measured??'Not available')}</dd></div><div><dt>Expected</dt><dd>${esc(row.expected)}</dd></div></dl><p class="help">${esc(row.reason)}</p>${row.remediation?`<p>${esc(row.remediation)}</p>`:''}</li>`).join('')}</ul><p class="help">These checks do not change server configuration.</p></section>`;
 }
 
 function serverOverviewDetails(data,hostId,section){
