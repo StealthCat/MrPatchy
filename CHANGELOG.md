@@ -1,3 +1,21 @@
+## 1.170.1 — 2026-12-02
+
+1. [PR #2059](https://github.com/StealthCat/MrPatchy/pull/2059): Rebalanced the existing native MySQL test jobs by whole file, weighting database/client fixture demand and measured slow-test cost. All 14,380 collected test IDs remain assigned exactly once across four shards in original order; SQLite retains count-based assignment. Compatibility: CI-only; no production runtime, schema, runner-count, or timeout changes. Limits: the exact worker run's longest MySQL shard fell from 46:31 to 40:49 while aggregate four-shard time increased from 115:09 to 125:49; timing varies across runners. Keep #1583 open for repeat cancellation and comparable-run evidence. Refs #1583.
+
+Integrated through [PR #2059](https://github.com/StealthCat/MrPatchy/pull/2059).
+
+## 1.170.0 — 2026-12-02
+
+1. [PR #2050](https://github.com/StealthCat/MrPatchy/pull/2050): Server Overview loads summary, spool and file-assessment panels independently with bounded reads and local retries, preserving completed panels during quiet refresh and supporting keyboard entry on File status routes. Settings → AI & models adds a persistent, audited, administrator-only workspace pause for new provider admissions, model discovery and connection tests. Compatibility: additive endpoint/settings behavior, no schema migration or role change; saved models, keys, budgets, queues and per-server preferences remain intact. Limits: requests admitted before pausing can finish, and the pause does not interrupt in-flight provider work. Runtime response authorization remains unchanged. Fixes #2030.
+
+Integrated through [PR #2050](https://github.com/StealthCat/MrPatchy/pull/2050).
+
+## 1.169.2 — 2026-12-02
+
+1. [PR #2058](https://github.com/StealthCat/MrPatchy/pull/2058): Added a fleet Security → Triage queue for unresolved pending, failed, medium-, high- and unknown-risk findings. Status filters apply before pagination, and escaped links open the exact finding on its server. Read-only summaries preserve existing viewer/host authorization and Investigation history. Compatibility: additive queue mode; default and exact-finding responses are unchanged, with no migration, provider, polling, scheduling or response-authorization changes. Limit: page numbers may shift as the live queue changes. Fixes #1979.
+
+Integrated through [PR #2058](https://github.com/StealthCat/MrPatchy/pull/2058).
+
 ## 1.169.1 — 2026-12-02
 
 1. [PR #2049](https://github.com/StealthCat/MrPatchy/pull/2049): Added relative CPU weights to production Compose services (app/Caddy 1024; workers 512) and opt-in per-service hard CPU ceilings (`MRPATCHY_{APP,WORKER,CADDY}_CPUS`, default unlimited). Compatibility: weights apply on the next Compose deployment; no API, schema, role, audit, scheduling, or response-authorization changes. Limits: weights only affect relative scheduling under CPU contention; ceilings must fit the host CPU count. Broader #201 scope remains open.

@@ -52,6 +52,10 @@ Overview summary cards reflow to the available content width. Decorative imagery
 
 The 30-second Fleet Overview and Servers background refresh keeps the current view visible while it fetches, preserves scroll position and keyboard focus, and reuses the existing DOM when the rendered result is unchanged. An open details panel defers that background refresh; manual refresh, navigation and Retry still show their normal loading state.
 
+The Server Overview shows its navigation immediately and loads summary, spool health and file assessments independently. Each panel has a 30-second read timeout and its own retry; a quiet refresh keeps completed panels visible and ignores older responses. The File status routes support keyboard entry while data is loading, and frontend assets are revalidated as a matched release.
+
+**Settings → AI & models** includes a persistent, audited administrator control to pause new AI provider work across the workspace, including model discovery and connection tests. Requests already admitted may finish. Pausing preserves saved models, keys, budgets, queues and per-server settings; administrators can still edit configuration offline.
+
 Select **Available patches** in the navigation, or the **Updates available** card on **Overview**, to list every available package update across active servers without opening servers one at a time. The list pages on the server, with no per-server cap, and can be searched by package and filtered by server, priority and status. Each row shows the server (linked to its Packages tab), package and architecture, installed and candidate versions, priority, policy deadline, status (available, queued, held or not installable) and repository-check freshness. The unfiltered total matches the Overview count. Switch the scope to list retained candidates on disabled servers separately; deleted servers never appear. The view is read-only: installation is still reviewed and approved per server.
 
 Security scan forms use cards, related evidence and pager actions have consistent spacing, and the File integrity startup-browser action appears below its baseline heading.
@@ -73,6 +77,8 @@ Interactive SSH checks and configuration requests return HTTP 409 promptly when 
 Sign-in verifies a password hash for unknown and disabled accounts as well as active accounts. Password hashing runs outside the global login lock; current identity/password and MFA are checked before session creation. The bounded throttle table evicts its oldest buckets instead of locking out all users when full. Address limits count attempts from the exact same address, so separate IPv6 addresses sharing a text prefix do not use up each other's limit.
 
 Fleet **Investigations** shows 50 behaviors per page with Previous/Next controls. Each fleet or server view remembers its page across Refresh and navigation within the signed-in session; signing out clears that page state. On the fleet and per-server Investigations pages, use **Show → Cached known good** to list verdicts reused from the fleet known-good cache.
+
+Security → **Triage queue** lists unresolved pending and failed findings, plus medium-, high- and unknown-risk findings, across accessible servers. Filter by status before paging; each escaped link opens the exact finding on its server. The queue returns read-only summaries under existing viewer and host permissions, while Investigation history remains available. Page numbers can shift as the live queue changes.
 
 ## Quick start
 
