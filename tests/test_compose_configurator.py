@@ -27,7 +27,8 @@ def test_layouts_preserve_role_security_and_state(apps, workers, tmp_path):
     assert len(services) == apps + workers + bool(apps)
     for name, service in services.items():
         role = name.split("-")[0]
-        for key in ("cap_drop", "cap_add", "security_opt", "read_only", "tmpfs", "pids_limit", "healthcheck"):
+        for key in ("cap_drop", "cap_add", "security_opt", "read_only", "tmpfs", "pids_limit", "cpu_shares", "cpus",
+                    "healthcheck"):
             assert service.get(key) == base["services"][role].get(key)
         assert set(service.get("depends_on", {})) <= services.keys()
         assert all(mount.split(":")[0] in document["volumes"] for mount in service["volumes"])

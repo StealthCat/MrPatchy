@@ -82,7 +82,7 @@ def _config(files, project, env):
 
 
 HARDENING = ("cap_add", "cap_drop", "security_opt", "read_only", "tmpfs", "pids_limit",
-             "mem_limit", "healthcheck", "environment", "volumes", "restart")
+             "mem_limit", "cpu_shares", "cpus", "healthcheck", "environment", "volumes", "restart")
 
 
 def test_rendered_roles_keep_compose_hardening():
@@ -112,6 +112,26 @@ def test_rendered_roles_keep_compose_hardening():
     expected_env = dict(full["services"]["worker"]["environment"], MRPATCHY_WORKER_ID="")
     assert rendered["environment"] == expected_env
     assert worker["volumes"]["app-data"] == {"name": "mrpatchy_app-data", "external": True}
+
+
+def test_cpu_ceiling_is_unlimited_by_default_and_overridable_in_every_role():
+    """A default `cpus` would make Docker refuse to start on hosts with fewer CPUs, so the
+    ceiling renders only when an operator sets it; the relative weight always renders (#201)."""
+    _compose()
+    base_env = {"ADMIN_PASSWORD": "x", "MRPATCHY_CONTROLLER_DATA_VOLUME": "mrpatchy_app-data"}
+    layouts = (("compose.yaml", "mrpatchy", ("app", "worker", "caddy")),
+               ("compose.controller.yaml", "mrpatchy", ("app", "caddy")),
+               ("compose.worker.yaml", "mrpatchy-workers", ("worker",)))
+    limits = {"MRPATCHY_APP_CPUS": "1.5", "MRPATCHY_WORKER_CPUS": "3", "MRPATCHY_CADDY_CPUS": "0.5"}
+    for env, expected in ((base_env, {}), (dict(base_env, **limits), {"app": 1.5, "worker": 3, "caddy": 0.5})):
+        for path, project, names in layouts:
+            result = _config([path], project, env)
+            assert result.returncode == 0, result.stderr
+            services = json.loads(result.stdout)["services"]
+            assert set(services) == set(names), path
+            for name in names:
+                assert services[name]["cpu_shares"] == (512 if name == "worker" else 1024), (path, name)
+                assert services[name].get("cpus") == expected.get(name), (path, name)
 
 
 def test_worker_refuses_to_render_without_controller_volume():

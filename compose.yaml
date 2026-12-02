@@ -39,6 +39,10 @@ services:
     pids_limit: 1024
     # Bound memory exhaustion; raise via the environment variable on large fleets.
     mem_limit: ${MRPATCHY_APP_MEM_LIMIT:-2g}
+    # Relative CPU weight under contention: the app and Caddy (1024) outrank workers (512).
+    cpu_shares: 1024
+    # Optional hard ceiling in CPU cores; 0 leaves it unlimited. Docker rejects values above the host's CPUs.
+    cpus: ${MRPATCHY_APP_CPUS:-0}
     # Immutable root filesystem; writable state is only the named volumes and the /tmp tmpfs.
     read_only: true
     tmpfs: [/tmp]
@@ -85,6 +89,10 @@ services:
     pids_limit: 1024
     # Bound memory exhaustion; raise via the environment variable on large fleets.
     mem_limit: ${MRPATCHY_WORKER_MEM_LIMIT:-4g}
+    # Relative CPU weight under contention: the app and Caddy (1024) outrank workers (512).
+    cpu_shares: 512
+    # Optional hard ceiling in CPU cores; 0 leaves it unlimited. Docker rejects values above the host's CPUs.
+    cpus: ${MRPATCHY_WORKER_CPUS:-0}
     # Immutable root filesystem; writable state is only the named volumes and the /tmp tmpfs.
     read_only: true
     tmpfs: [/tmp]
@@ -126,6 +134,10 @@ services:
     pids_limit: 1024
     # Bound memory exhaustion; raise via the environment variable on large fleets.
     mem_limit: ${MRPATCHY_CADDY_MEM_LIMIT:-512m}
+    # Relative CPU weight under contention: the app and Caddy (1024) outrank workers (512).
+    cpu_shares: 1024
+    # Optional hard ceiling in CPU cores; 0 leaves it unlimited. Docker rejects values above the host's CPUs.
+    cpus: ${MRPATCHY_CADDY_CPUS:-0}
     # Immutable root filesystem; Caddy writes only to the /data and /config volumes and /tmp.
     read_only: true
     tmpfs: [/tmp]

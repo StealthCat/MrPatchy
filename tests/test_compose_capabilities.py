@@ -61,9 +61,35 @@ def test_every_service_has_read_only_root_with_tmp_tmpfs():
         assert "/tmp" in _flow_list(block, "tmpfs"), name
 
 
+# Docker refuses to start a container whose `cpus` exceeds the host's CPU count, so a fixed
+# ceiling would break small hosts. The relative weight is always valid and keeps the web UI and
+# proxy responsive when workers saturate the CPU; the hard ceiling stays opt-in (#201).
+CPU_SHARES = {"app": 1024, "worker": 512, "caddy": 1024}
+
+
+def test_every_service_weights_cpu_and_keeps_hard_ceiling_opt_in():
+    services = _services()
+    assert set(services) == set(CPU_SHARES)
+    for name, block in services.items():
+        match = re.search(r"^    cpu_shares:\s*(\d+)\s*$", block, re.M)
+        assert match, f"{name} must set cpu_shares"
+        assert int(match.group(1)) == CPU_SHARES[name], name
+        variable = f"MRPATCHY_{name.upper()}_CPUS"
+        assert re.search(rf"^    cpus:\s*\$\{{{variable}:-0\}}\s*$", block, re.M), (
+            f"{name} must take an opt-in CPU ceiling from {variable} defaulting to unlimited"
+        )
+    assert CPU_SHARES["worker"] < min(CPU_SHARES["app"], CPU_SHARES["caddy"])
+
+
+def test_worker_only_file_keeps_the_same_cpu_controls():
+    text = (ROOT / "compose.worker.yaml").read_text()
+    assert re.search(r"^    cpu_shares:\s*512\s*$", text, re.M)
+    assert re.search(r"^    cpus:\s*\$\{MRPATCHY_WORKER_CPUS:-0\}\s*$", text, re.M)
+
+
 HARDENING_KEYS = (
     "cap_drop", "cap_add", "security_opt", "privileged", "read_only",
-    "tmpfs", "pids_limit", "mem_limit", "user", "network_mode", "pid", "ipc",
+    "tmpfs", "pids_limit", "mem_limit", "cpu_shares", "cpus", "user", "network_mode", "pid", "ipc",
     "devices", "cgroup_parent", "extends",
 )
 
