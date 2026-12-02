@@ -1,3 +1,9 @@
+## 1.172.0 — 2026-12-02
+
+1. [PR #2061](https://github.com/StealthCat/MrPatchy/pull/2061): Added validated server asset details—tags, site, owner, environment and criticality—with role-visible Overview facts and audited, revision-checked administrator editing. Compatibility: additive SQLite/MySQL startup migration; legacy rows start empty, with no change to permissions, policy, scheduling or operational authorization. Limits: details are descriptive only; groups, effective policy and scoped permissions remain in #334. Fixes #1941; Fixes #2062; Refs #334.
+
+Integrated through [PR #2061](https://github.com/StealthCat/MrPatchy/pull/2061).
+
 ## 1.171.0 — 2026-12-02
 
 1. [PR #2060](https://github.com/StealthCat/MrPatchy/pull/2060): Added a bounded, read-only Ubuntu release-offer check to scheduled and on-demand repository refreshes. A supported Ubuntu path reports an offered version, `not_offered`, or `unknown`; stale offers never assert availability. Compatibility: additive status fields in the existing OS-upgrade snapshot/API, with no schema, role, scheduling or response-authorization changes. Targets need the updated bridge from the normal agent update, and a repository refresh can take up to 60 seconds longer. Limits: the probe only runs `do-release-upgrade -c`, does not run or authorize an upgrade, and has not been validated against a live Ubuntu host; RPM-family detection and other status UI remain in #305. Fixes #1940; Refs #305.
