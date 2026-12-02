@@ -43,7 +43,7 @@ def store(session,host_id,raw):
     if row is None:session.add(HostPosture(host_id=host_id,evidence=value,rule_version=posture.RULESET_VERSION))
     else:
         previous=row.evidence.get('collected_at',0)
-        if (not value.get('error') and not row.evidence.get('error') and
+        if (not value.get('error') and
                 0<previous<=time.time()+posture.FUTURE_SKEW and 0<value.get('collected_at',0)<previous):return
         row.evidence=value;row.rule_version=posture.RULESET_VERSION
 

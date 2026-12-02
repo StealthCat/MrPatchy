@@ -182,3 +182,15 @@ def test_endpoint_uses_bounded_projection_not_full_inventory(admin):
     try:assert admin.get("/api/hosts/posture-host/posture").status_code==200
     finally:event.remove(engine,"before_cursor_execute",record)
     assert not any("hosts.inventory" in statement for statement in statements)
+
+
+
+def test_old_success_cannot_hide_a_newer_failed_collection(admin):
+    from app import posture_evidence
+    now=time.time()
+    with Session() as s:
+        posture_evidence.store(s,"host",{"version":1,"collected_at":now,"error":"collection_failed"});s.commit()
+        posture_evidence.store(s,"host",{"version":1,"collected_at":now-60,"settings":GOOD});s.commit()
+        assert posture_evidence.report(s,"host")["state"]=="unknown"
+        posture_evidence.store(s,"host",{"version":1,"collected_at":now+1,"settings":GOOD});s.commit()
+        assert posture_evidence.report(s,"host")["state"]=="pass"
