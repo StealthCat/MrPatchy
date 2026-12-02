@@ -24,7 +24,7 @@ window.PatchyUI=(()=>{
  const pages = {
   overview: 'Overview', servers: 'Server fleet', updates: 'Available patches',
   packages: 'Package inventory', history: 'Package history', repositories: 'Repository sources',
-  security: 'Security coverage', investigations: 'AI investigations', 'ai-logs': 'AI run logs',
+  security: 'Security coverage', 'triage-queue': 'Triage queue', investigations: 'AI investigations', 'ai-logs': 'AI run logs',
   schedules: 'Patch schedules', files: 'File status', activity: 'Activity & audit',
   settings: 'Workspace settings', users: 'Users', notifications: 'Notifications'
  };
@@ -40,7 +40,7 @@ window.PatchyUI=(()=>{
  }
  const portrait=()=>`<span class="mascot-portrait" aria-hidden="true">${mascot()}</span>`;
  function heading(page,title,sub,button=''){
-  const pose = {overview:'working', investigations:'inspect', schedules:'plan'}[page];
+  const pose = {overview:'working', 'triage-queue':'inspect', investigations:'inspect', schedules:'plan'}[page];
   const illustration = pose ? `<div class="heading-mascot" aria-hidden="true">${mascot(pose)}</div>` : '';
   return `<section class="heading${page==='overview'?' heading-overview':''}" aria-labelledby="page-title"><div class="heading-copy"><h1 id="page-title" tabindex="-1">${title}</h1><p>${sub}</p></div>${button?`<div class="heading-actions">${button}</div>`:''}${illustration}</section>`;
  }
