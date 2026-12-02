@@ -35,6 +35,12 @@ def test_deployed_caddy_has_an_immutable_base_and_requires_patched_openssl():
     assert "apk add --no-cache 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2'" in dockerfile
 
 
+def test_deployed_caddy_requires_all_patched_busybox_packages():
+    dockerfile = (ROOT / 'deploy/Dockerfile.caddy').read_text()
+    for package in ('busybox', 'busybox-binsh', 'ssl_client'):
+        assert f"'{package}>=1.37.0-r32'" in dockerfile
+
+
 def test_adapter_fixture_and_https_smoke_use_the_scanned_caddy_image():
     ci = (ROOT / '.github/workflows/ci.yml').read_text()
     assert ci.count('CADDY_IMAGE_ID: ${{ steps.image-os-gate.outputs.caddy_id }}') == 2

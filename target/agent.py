@@ -518,13 +518,17 @@ def spool(processes, observed):
 def pending_events():
     batch_limit_bytes=spool_batch_limit()
     with spool_db() as db:
+        # Keep rows, counters and backlog age in one WAL read snapshot while ACKs proceed.
+        db.execute('BEGIN')
         rows=db.execute('SELECT id,observed,payload FROM events ORDER BY rowid LIMIT 8').fetchall()
+        oldest=db.execute('SELECT MIN(observed) FROM events').fetchone()[0]
         counters=dict(db.execute('SELECT name,value FROM counters').fetchall())
         count=counters.get('queued_count',0);queued_bytes=counters.get('queued_bytes',0)
     oversize_batches=counters.get('dropped_oversize_batches',0);capacity_batches=counters.get('dropped_capacity_batches',0)
     dropped=counters.get('dropped',0)
     report = {'events':[],
             'spool':{'response_bytes':0,'response_budget_bytes':EVENT_RESPONSE_BUDGET_BYTES,
+                     'oldest_observed':oldest,'reported_at':time.time(),
                      'pending':count,'queued_bytes':queued_bytes,'capacity_bytes':SPOOL_CAPACITY_BYTES,
                      'batch_limit_bytes':batch_limit_bytes,'dropped':dropped,
                      'dropped_observations':counters.get('dropped_oversize_observations',0)+counters.get('dropped_capacity_observations',0),
