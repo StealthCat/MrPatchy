@@ -1,3 +1,9 @@
+## 1.169.1 — 2026-12-02
+
+1. [PR #2049](https://github.com/StealthCat/MrPatchy/pull/2049): Added relative CPU weights to production Compose services (app/Caddy 1024; workers 512) and opt-in per-service hard CPU ceilings (`MRPATCHY_{APP,WORKER,CADDY}_CPUS`, default unlimited). Compatibility: weights apply on the next Compose deployment; no API, schema, role, audit, scheduling, or response-authorization changes. Limits: weights only affect relative scheduling under CPU contention; ceilings must fit the host CPU count. Broader #201 scope remains open.
+
+Integrated through [PR #2049](https://github.com/StealthCat/MrPatchy/pull/2049).
+
 ## 1.169.0 — 2026-12-02
 
 1. [PR #2042](https://github.com/StealthCat/MrPatchy/pull/2042): Added a low-severity, administrator-only in-app alert when a server's stored distribution-upgrade status is available. The alert links to the server Overview, updates when its target version changes, and resolves when availability ends, its snapshot becomes stale, or the server is disabled, deleted or re-enrolling; a still-fresh snapshot is held through a transient offline period. Compatibility: no schema migration, API, settings, authentication, scheduling, or response-authorization changes; no SSH/provider calls or email/webhook delivery. Limits: only Debian currently reports available; Ubuntu offer detection remains in #1940. This reports availability and does not start an upgrade. Fixes #1935; broader #96 remains open.

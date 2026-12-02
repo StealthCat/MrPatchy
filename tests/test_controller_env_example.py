@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CONTROLLER_ENV_EXAMPLE = ".env.controller.example"
 CONTROLLER_FILES = ("compose.controller.yaml", "compose.controller.gcp.yaml")
 # Read only by compose.worker.yaml / the bundled worker, or by native worker processes.
-WORKER_ONLY_KEYS = ("MRPATCHY_WORKER_ID", "MRPATCHY_WORKER_MEM_LIMIT", "MRPATCHY_WORKER_STOP_GRACE_PERIOD",
+WORKER_ONLY_KEYS = ("MRPATCHY_WORKER_ID", "MRPATCHY_WORKER_MEM_LIMIT", "MRPATCHY_WORKER_CPUS", "MRPATCHY_WORKER_STOP_GRACE_PERIOD",
                     "MRPATCHY_JOB_CONCURRENCY", "MRPATCHY_POLL_CONCURRENCY", "MRPATCHY_AI_CONCURRENCY",
                     "MRPATCHY_AI_RESERVE_SCORING_SLOT", "MRPATCHY_CONTROLLER_DATA_VOLUME",
                     "MRPATCHY_REQUIRE_CONTROLLER_STATE")
