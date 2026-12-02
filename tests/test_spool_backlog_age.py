@@ -112,3 +112,33 @@ def test_agent_reports_whole_queue_oldest_time_and_empty_after_ack(tmp_path, mon
     report = agent.pending_events()
     assert report['events'] == [] and report['spool']['oldest_observed'] is None
     assert report['spool']['reported_at'] == NOW
+
+
+def test_agent_age_and_counters_share_read_snapshot_during_ack(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from target import agent
+    monkeypatch.setattr(agent, 'ROOT', tmp_path)
+    monkeypatch.setattr(agent, 'SPOOL_READY', set())
+    monkeypatch.setattr(agent.time, 'time', lambda: NOW)
+    agent.spool([], NOW-100); agent.spool([], NOW-10)
+    ids = [row['id'] for row in agent.pending_events()['events']]
+    real, raced = agent.spool_db, False
+    class Racing:
+        def __init__(self, db): self.db = db
+        def execute(self, sql, *args):
+            nonlocal raced
+            cursor = self.db.execute(sql, *args)
+            if sql.startswith('SELECT id,observed') and not raced:
+                raced = True
+                agent.acknowledge(ids)
+            return cursor
+        def __getattr__(self, name): return getattr(self.db, name)
+    @contextmanager
+    def racing():
+        with real() as db: yield Racing(db)
+    monkeypatch.setattr(agent, 'spool_db', racing)
+    report = agent.pending_events()
+    assert [row['id'] for row in report['events']] == ids
+    assert report['spool']['pending'] == 2
+    assert report['spool']['oldest_observed'] == NOW-100
+    assert agent.pending_events()['spool']['pending'] == 0
