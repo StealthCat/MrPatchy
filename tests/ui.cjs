@@ -305,6 +305,7 @@ const assert=require('assert/strict');
     await require('./ui_baseline_history.cjs')(page);
     await require('./ui_host_lifecycle.cjs')(page,capture);
     await require('./ui_spool_health.cjs')(page,capture);
+    await require('./ui_host_assets.cjs')(page,capture);
     await require('./ui_notification_tabs.cjs')(page);
     await require('./ui_admin_tools.cjs')(page,capture);
     await require('./ui_design.cjs')(page,capture);

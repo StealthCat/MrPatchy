@@ -25,6 +25,7 @@ from .db import Session, engine, Host, Package, Behavior, Job, Setting, Audit, I
 from .security import password_hash, verify, token_hash, seal, needs_rehash, derive_key
 from . import ssh, apt, worker, tls, scheduling, ai, ai_runs, update_scores, install_times, package_history, packages as package_backend
 from . import ai_connection_inventory as ai_connections
+from . import asset_groups, host_assets
 from .http_security import RequestSizeLimit
 from . import fleet_queries, operations, incidents, connections, host_lifecycle, notifications as notification_events, agent_spool_health, os_upgrade, os_lifecycle, recovery_readiness, freezes, reboot_status, resource_attention_notifications, integrity_sweep_notifications
 from .identity import User,consume_otp,new_secret
@@ -65,7 +66,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION='1.170.1'
+APP_VERSION='1.172.0'
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -207,7 +208,11 @@ def readable_host_records(query,host_column,user):
     return query
 
 
-def object_dict(obj,exclude=()): return {c.name:getattr(obj,c.name) for c in obj.__table__.columns if c.name not in exclude}
+def object_dict(obj,exclude=()):
+    result={c.name:getattr(obj,c.name) for c in obj.__table__.columns if c.name not in exclude}
+    if isinstance(obj,Host) and 'asset' not in exclude:
+        result['asset']=asset_groups.normalize_asset(obj.asset or {})
+    return result
 def public_job(job):
     """Return operation metadata without exposing its internal execution payload."""
     result=object_dict(job,('payload',))
@@ -595,6 +600,14 @@ def notification_dismiss(event_id:str,body:NotificationStateInput,user=Depends(s
 def notification_restore(event_id:str,body:NotificationStateInput,user=Depends(self_user)):
     """Undo this account's dismissal; never acknowledges or resolves anything."""
     return _notification_state(event_id,body,user,notification_events.restore)
+
+@app.put('/api/hosts/{host_id}/asset')
+def host_asset_update(host_id:str,body:host_assets.AssetUpdate,user=Depends(admin_user)):
+    with Session() as s:
+        result=host_assets.replace(s,host_id,body.expected_revision,body.asset.model_dump(),user['username'])
+        s.commit()
+        return result
+
 
 @app.get('/api/hosts')
 def hosts(deleted:bool=False,user=Depends(viewer_user)):
