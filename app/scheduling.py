@@ -399,7 +399,7 @@ def result_query():
         else_=PatchRun.detail)
     detail = func.coalesce(func.nullif(func.substr(reason, -1000, 1000), ''),
                            case((state.in_(ATTENTION), 'Reason was not recorded for this run.'), else_=''))
-    return (select(PatchRun.id, PatchRun.schedule_id, PatchRun.host_id, PatchRun.trigger, PatchRun.due,
+    return (select(PatchRun.id, PatchRun.schedule_id, PatchRun.revision, PatchRun.host_id, PatchRun.trigger, PatchRun.due,
                    PatchRun.expires, state.label('state'), detail.label('detail'),
                    func.coalesce(patch.id, '').label('job_id'), func.coalesce(refresh.id, '').label('refresh_id'))
             .outerjoin(patch, (patch.id == PatchRun.job_id) & (patch.host_id == PatchRun.host_id))

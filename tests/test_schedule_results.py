@@ -49,6 +49,7 @@ def test_results_paginate_and_bind_operation_links_to_the_run_host(results):
     page=results.get('/api/schedules/results', params={'event_id':'schedule:10', 'limit':1, 'offset':1}).json()
     assert not page['has_more'] and page['items'][0]['job_id']=='patch-beta'
     assert page['items'][0]['state']=='failed' and 'lock' in page['items'][0]['detail']
+    assert page['items'][0]['revision']==1
     assert 'payload' not in page['items'][0] and 'secret' not in str(page)
     with Session() as s:
         s.get(sched.PatchRun, 'blocked').job_id='patch-beta';s.commit()
