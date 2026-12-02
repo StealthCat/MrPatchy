@@ -185,28 +185,50 @@ jobs:
           cache-dependency-path: requirements*.txt
       - run: pip install -r requirements-dev.txt
       - run: docker build -t mrpatchy:test .
-      - name: Base-image OS package vulnerability gate
-        # Scans the OS packages of the image built above with a digest-pinned Trivy; the
-        # policy tool decides (HIGH/CRITICAL with a published fix fails) and fails on a
-        # report that found no OS. Policy and exceptions: docs/SECURITY_IMPLEMENTATION.md (issue #201).
+      - name: Application and proxy OS package vulnerability gate
+        id: image-os-gate
         timeout-minutes: 5
+        shell: bash
+        env:
+          ADMIN_PASSWORD: ci-disposable-password-only
         run: |
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/work" -w /work \
-            ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
-            image --scanners vuln --pkg-types os --format json --output trivy-image.json mrpatchy:test
-          python tools/dependency_policy.py trivy-image.json
+          project=$(docker compose config --format json | python -c 'import json, sys; print(json.load(sys.stdin)["name"])')
+          docker compose build caddy
+          caddy_image="$project-caddy"
+          caddy_id=$(docker image inspect --format '{{.Id}}' "$caddy_image")
+          printf 'caddy_id=%s\n' "$caddy_id" >> "$GITHUB_OUTPUT"
+          cache_dir="$RUNNER_TEMP/mrpatchy-trivy-cache"
+          mkdir -p "$cache_dir"
+          scan_os() {
+            local image="$1" report="$2"
+            echo "Scanning OS packages in $image"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/work" -w /work \
+              -v "$cache_dir:/trivy-cache" -e TRIVY_CACHE_DIR=/trivy-cache \
+              ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+              image --scanners vuln --pkg-types os --format json --output "$report" "$image"
+          }
+          scan_os mrpatchy:test trivy-image.json
+          scan_os "$caddy_image" trivy-caddy.json
+          # Evaluate the two reports together so exceptions can match either image.
+          python tools/dependency_policy.py trivy-image.json trivy-caddy.json
       - name: Native Caddy dual-issuer adapter checks
+        env:
+          CADDY_IMAGE_ID: ${{ steps.image-os-gate.outputs.caddy_id }}
         run: |
-          docker create --name mrpatchy-caddy-adapter caddy:2.10@sha256:c3d7ee5d2b11f9dc54f947f68a734c84e9c9666c92c88a7f30b9cba5da182adb
+          docker create --name mrpatchy-caddy-adapter "$CADDY_IMAGE_ID"
           docker cp mrpatchy-caddy-adapter:/usr/bin/caddy /tmp/mrpatchy-caddy
           docker rm mrpatchy-caddy-adapter
           CADDY_BIN=/tmp/mrpatchy-caddy python -m pytest tests/test_tls_profiles.py -k native_caddy -q
       - name: Compose HTTPS startup smoke test
+        env:
+          CADDY_IMAGE_ID: ${{ steps.image-os-gate.outputs.caddy_id }}
         run: |
           printf '%s\n' 'ADMIN_PASSWORD=ci-disposable-password-only' 'DOMAIN=localhost' 'PUBLIC_URL=https://localhost' > .env.ci
           docker compose --env-file .env.ci config --quiet
           GCP_PROJECT=ci-disposable-project GCP_ZONE=us-central1-a docker compose --env-file .env.ci -f compose.yaml -f compose.gcp.yaml config --quiet
           docker compose --env-file .env.ci up --build -d --wait
+          caddy_container=$(docker compose --env-file .env.ci ps -q caddy)
+          test "$(docker inspect --format '{{.Image}}' "$caddy_container")" = "$CADDY_IMAGE_ID"
           for attempt in $(seq 1 20); do
             docker compose --env-file .env.ci cp caddy:/data/caddy/pki/authorities/local/root.crt /tmp/mrpatchy-ci-root.crt && break
             sleep 1
@@ -380,6 +402,7 @@ jobs:
         run: |
           printf '%s\n' 'ADMIN_PASSWORD=ci-disposable-password-only' 'DOMAIN=localhost' 'PUBLIC_URL=https://localhost' > .env
           printf '%s\n' 'GCP_PROJECT=ci-project' 'GCP_ZONE=us-central1-a' > .env.gcp
+          bash ./gcp-compose.sh build caddy
           bash ./gcp-compose.sh up -d --no-build --wait
           # Repeat temporary checks while the real app owns its fixed control IP.
           for attempt in 1 2; do

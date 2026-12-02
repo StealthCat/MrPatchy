@@ -164,6 +164,7 @@ def build_document(config, output, root=ROOT):
 
     if config.apps:
         caddy = deepcopy(base["services"]["caddy"])
+        caddy["build"]["context"] = context
         caddy["depends_on"] = {previous: {"condition": "service_healthy"}}
         caddy["networks"]["control"]["ipv4_address"] = caddy_ip
         caddy["environment"].update(HTTPS_PORT=str(config.https_port), PUBLIC_URL=services["app"]["environment"]["PUBLIC_URL"])

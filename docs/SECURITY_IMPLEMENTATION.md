@@ -11828,8 +11828,9 @@ production Python/Caddy references remain tag-only. The application Dockerfile
 keeps the existing `python:3.12-slim-bookworm` tag and binds it to the official
 Docker Hub OCI image-index digest
 `sha256:e697c81897302a4c4333bade000d98038fbb21eb064f8ee1fd42d02ebcd9d337`.
-The deployed Compose Caddy image keeps `caddy:2.10`, bound to index digest
+At this checkpoint, Compose pinned `caddy:2.10` to index digest
 `sha256:c3d7ee5d2b11f9dc54f947f68a734c84e9c9666c92c88a7f30b9cba5da182adb`.
+Later Caddy refreshes are recorded in the [#201 checkpoint](checkpoints/201.md).
 The CI Caddy adapter fixture uses that same complete image reference, so its
 adapter/TLS checks cannot silently test a newer floating tag than deployment.
 Focused regression tests reject missing/malformed digests and fixture drift.
@@ -11845,10 +11846,12 @@ is changed.
 
 Refresh procedure: inspect the intended official tag with
 `docker buildx imagetools inspect python:3.12-slim-bookworm` or
-`docker buildx imagetools inspect caddy:2.10`; verify the index digest and required
-platforms before updating the tag/digest pair. Update Caddy in both compose.yaml
-and the CI adapter fixture together. Keep the readable tag, run the focused pin
-and supply-chain tests, review upstream changes and run the full exact-head CI
+`docker buildx imagetools inspect caddy:<chosen-tag>`. Verify the index digest and required
+platforms before updating the tag/digest pair. Update the Caddy base in
+`deploy/Dockerfile.caddy` and review its Alpine security package minimums.
+The gate, native adapter and Compose HTTPS smoke checks share the built proxy.
+Keep the readable tag, run the focused pin and supply-chain tests, review
+upstream changes and run the full exact-head CI
 including Compose configuration, production/GCP builds and real Caddy HTTPS
 checks before coordinator integration. Existing Dependabot Docker coverage can
 propose application Dockerfile changes; this checkpoint does not claim automatic

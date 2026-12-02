@@ -78,9 +78,12 @@ Fleet **Investigations** shows 50 behaviors per page with Previous/Next controls
 
 Requirements: Linux with Docker Engine and Compose v2, SSH access to targets, and HTTP(S) access to their repositories. Configure Caddy's published interface/ports with `BIND_IP`, `HTTP_PORT` and `HTTPS_PORT`; keep the app and Caddy administration ports private. Compose trusts forwarded client addresses only from Caddy's dedicated control-network IP. If `172.30.254.0/24` overlaps your network, change `CONTROL_SUBNET`, `CADDY_CONTROL_IP` and `APP_CONTROL_IP` in `.env` before starting.
 
-Production Python and Caddy image references retain readable tags plus immutable
-multi-platform index digests. Update tag/digest pairs together and keep deployed
-Caddy aligned with its CI adapter fixture; review the refresh procedure in
+Production Python and Caddy base image references retain readable tags plus immutable
+multi-platform index digests. Update tag/digest pairs together. The deployed Caddy
+proxy is built from `deploy/Dockerfile.caddy`, which adds fixed OpenSSL packages from
+Alpine's signed repositories to the pinned base, so fresh builds need access to those
+mirrors. Regenerate existing controller layouts from `tools/configure_compose.py` to
+pick up the proxy build. Review the refresh procedure in
 [the security checkpoint](docs/SECURITY_IMPLEMENTATION.md). Production Python
 packages install from `requirements.lock` with pip `--require-hashes`; regenerate
 and review the lock and hashes when updating dependencies. APT and GCP CLI packages
@@ -268,6 +271,8 @@ Update-score eligibility is read in bounded ordered chunks, and candidate discov
 Open **Patch schedules** in the main menu to configure daily, weekly or monthly patching for all configured servers (including future enrollments) or a selected group. Set an IANA timezone, start time, allowed start-window length and regular priorities. The month calendar and hourly day view show upcoming windows and recorded urgent runs; times in the calendar use your browser’s timezone.
 
 The calendar initially opens in hourly day view on screens 700px wide or narrower; wider screens start in month view. You can select either view, and resizing preserves that session's selection. Month columns read Sat, Mon–Fri, Sun: each row is still one Monday–Sunday week, so Saturday sits at the left of its own week, and day links announce their weekday. Month weekday headers stay visible while scrolling; the month grid can still scroll horizontally on narrow screens.
+
+Calendar entries with blocked, failed, skipped or interrupted runs show their recorded reasons. **View server results** lists each server's outcome, with a link to the exact patch or repository-check operation, and says explicitly when a historical reason was not recorded. Fleet-wide results need an administrator; other roles see results for servers they can read.
 
 Each schedule can independently enable **high** and **critical** out-of-cycle updates after a configurable delay from first discovery. These rules respect server maintenance windows unless you explicitly authorize a bypass for that priority. Urgent work skipped before any patch job was queued can be reconsidered once the host and allowed window are ready. Failed batches and attempts that already queued a patch are not automatically replayed. Detection follows the central repository check interval. Priority labels are Mr Patchy policy labels, not automatic CVSS classifications.
 

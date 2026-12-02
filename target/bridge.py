@@ -499,15 +499,16 @@ AGENT_FILES=('/usr/local/lib/mrpatchy/rpm_support.py','/usr/local/lib/mrpatchy/r
 AGENT_DROPIN='/etc/systemd/system/mrpatchy-agent.service.d/observability.conf'
 
 @contextmanager
-def nofollow_directory(parts,check=None,create=None):
+def nofollow_directory(parts,check=None,create=None,check_root=False):
     """The target's one ancestor walk (#190). Open '/' and then each name in ``parts``
     relative to its parent fd with O_DIRECTORY|O_NOFOLLOW, so no ancestor symlink is ever
     resolved. ``check(fd)`` runs on every opened component below '/' and may raise to
-    reject it. ``create`` is the mode for a missing component, made with mkdir relative to
-    the parent fd, which is then fsynced. Yields the final fd; every handle is closed on
-    exit or error."""
+    reject it; with ``check_root`` it also runs on '/' first. ``create`` is the mode for a
+    missing component, made with mkdir relative to the parent fd, which is then fsynced.
+    Yields the final fd; every handle is closed on exit or error."""
     fd=os.open('/',os.O_RDONLY|os.O_DIRECTORY)
     try:
+        if check_root and check is not None:check(fd)
         for part in parts:
             try:child=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
             except FileNotFoundError:
