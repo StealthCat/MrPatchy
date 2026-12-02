@@ -42,6 +42,32 @@ module.exports=async(page,capture)=>{
  await queries.locator('tr',{hasText:'UI overdue openssl'}).getByRole('button',{name:'Delete'}).click();
  await page.getByRole('button',{name:'Delete saved query'}).click();
  await queries.locator('tr',{hasText:'UI overdue openssl'}).waitFor({state:'detached'});
+ // A name-only edit keeps the compliance criteria of a query saved from the compliance summary (#2047).
+ const compliance={enabled:true,overdue_only:true,compliance:'overdue',overdue_age:'31+'};
+ const created=await page.request.post(url('/api/fleet/queries'),{headers:{'X-CSRF-Token':await csrf()},data:{name:'UI long overdue',filter:compliance}});
+ assert.equal(created.status(),200);const saved=await created.json();
+ const before=await (await page.request.get(url('/api/fleet/queries/'+saved.id+'/results'))).json();
+ await page.goto(url('/#servers'));
+ const complianceRow=queries.locator('tr',{hasText:'UI long overdue'});
+ assert.match(await complianceRow.textContent(),/compliance is overdue · an update 31\+ days past its deadline/);
+ await complianceRow.getByRole('button',{name:'Edit'}).click();
+ assert.equal(await queryForm.locator('[name=compliance]').inputValue(),'overdue');assert.equal(await queryForm.locator('[name=overdue_age]').inputValue(),'31+');
+ await queryForm.locator('[name=name]').fill('UI long overdue renamed');
+ await queryForm.getByRole('button',{name:'Save changes'}).click();
+ await queries.locator('tr',{hasText:'UI long overdue renamed'}).waitFor();
+ let edited=(await (await page.request.get(url('/api/fleet/queries'))).json()).find(q=>q.id===saved.id);
+ assert.equal(edited.version,2);assert.deepEqual(edited.filter,{os:'',package:'',state:'',enabled:true,updates_only:false,overdue_only:true,compliance:'overdue',overdue_age:'31+'});
+ const results=await (await page.request.get(url('/api/fleet/queries/'+saved.id+'/results'))).json();
+ assert.deepEqual(results.query.filter,edited.filter);
+ assert.deepEqual(results.hosts.map(h=>h.id),before.hosts.map(h=>h.id));assert.equal(results.matched_hosts,before.matched_hosts);
+ // Clearing both criteria in the editor removes them, leaving a legacy-shaped definition.
+ await queries.locator('tr',{hasText:'UI long overdue renamed'}).getByRole('button',{name:'Edit'}).click();
+ await queryForm.locator('[name=compliance]').selectOption('');await queryForm.locator('[name=overdue_age]').selectOption('');
+ await queryForm.getByRole('button',{name:'Save changes'}).click();
+ await queries.locator('tr',{hasText:'UI long overdue renamed'}).filter({hasNotText:'compliance is'}).waitFor();
+ edited=(await (await page.request.get(url('/api/fleet/queries'))).json()).find(q=>q.id===saved.id);
+ assert.equal(edited.version,3);assert.equal('compliance' in edited.filter,false);assert.equal('overdue_age' in edited.filter,false);
+ await page.request.delete(url('/api/fleet/queries/'+saved.id),{headers:{'X-CSRF-Token':await csrf()}});
 
  // Change freezes on Patch schedules: add, save, and refuse a stale list.
  await page.goto(url('/#schedules'));

@@ -53,12 +53,15 @@ const AdminTools=(()=>{
    <div class="form-grid"><label>Operating system contains<input name="os" maxlength="120" value="${esc(f.os||'')}" placeholder="Ubuntu 24.04"></label><label>Package name contains<input name="package" maxlength="200" value="${esc(f.package||'')}" placeholder="openssl"></label>
    <label>Server state<input name="state" maxlength="40" value="${esc(f.state||'')}" list="fleet-query-states" placeholder="Any state"></label><label>Management<select name="enabled"><option value="">Enabled and disabled</option><option value="true">Enabled only</option><option value="false">Disabled only</option></select></label></div>
    <datalist id="fleet-query-states">${['online','offline','enrolling','error','unknown'].map(s=>`<option value="${s}">`).join('')}</datalist>
+   <div class="form-grid"><label>Patch compliance<select name="compliance"><option value="">Any compliance</option><option value="compliant">Compliant</option><option value="overdue">Overdue</option><option value="unknown">Unknown (no fresh observation)</option></select></label><label>Update past its deadline by<select name="overdue_age"><option value="">Any time</option><option value="0-7">0–7 days</option><option value="8-30">8–30 days</option><option value="31+">Over 30 days</option></select></label></div>
    <label class="check"><input type="checkbox" name="updates_only" ${f.updates_only?'checked':''}>Only servers with pending updates</label><label class="check"><input type="checkbox" name="overdue_only" ${f.overdue_only?'checked':''}>Only servers with updates past their priority deadline</label>
    <p class="help">Every field narrows the result. Leave a field empty to ignore it.</p><button class="primary">${query?'Save changes':'Create saved query'}</button><p class="help" role="status"></p></form>`);
-  const form=$('#fleet-query-form');form.elements.enabled.value=f.enabled===true?'true':f.enabled===false?'false':'';
+  const form=$('#fleet-query-form');form.elements.enabled.value=f.enabled===true?'true':f.enabled===false?'false':'';form.elements.compliance.value=f.compliance||'';form.elements.overdue_age.value=f.overdue_age||'';
   form.onsubmit=async event=>{
    event.preventDefault();const d=new FormData(form),revision=modalRevision;
    const body={name:d.get('name').trim(),filter:{os:d.get('os').trim(),package:d.get('package').trim(),state:d.get('state').trim(),enabled:d.get('enabled')===''?null:d.get('enabled')==='true',updates_only:d.has('updates_only'),overdue_only:d.has('overdue_only')}};
+   // Optional criteria are sent only when set, so legacy definitions stay unchanged.
+   for(const key of ['compliance','overdue_age'])if(d.get(key))body.filter[key]=d.get(key);
    if(query)body.expected_version=query.version;
    const saved=await run(form.querySelector('button'),form.querySelector('[role=status]'),()=>api(query?'/fleet/queries/'+encodeURIComponent(query.id):'/fleet/queries',query?'PUT':'POST',body));
    if(saved&&revision===modalRevision){$('#modal').close();toast('Saved query stored');await reload();}
