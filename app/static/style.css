@@ -760,3 +760,11 @@ tbody tr:hover { background-color: #a2c8d309; }
 .attention-preview li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .attention-preview a { color: var(--mint); font-weight: 650; overflow-wrap: anywhere; }
 .attention-preview span { color: var(--muted); font-size: 12px; }
+
+/* Recorded scheduled-run causes stay readable in dense calendar cards and result dialogs. */
+.schedule-reason{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;margin:.45rem 0}
+.calendar-event .schedule-reason{font-size:.8rem;line-height:1.4}
+.calendar-event button{white-space:normal;max-width:100%;margin-top:.35rem}
+#schedule-results article{padding:.75rem 0;border-bottom:1px solid var(--border)}
+
+.calendar-event .schedule-reason{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}

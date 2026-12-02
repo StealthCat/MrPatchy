@@ -2644,11 +2644,19 @@ def patch_schedules(user=Depends(admin_user)):
     with Session() as s:
         return {'host_policies':operations.recovery_policies(s,[h.id for h in s.scalars(select(Host).where(Host.deleted_at==0))]),
                 'schedules':[scheduling.serialize(row) for row in s.scalars(select(scheduling.PatchSchedule).order_by(scheduling.PatchSchedule.updated.desc()))],
-                'runs':[object_dict(row) for row in s.scalars(select(scheduling.PatchRun).order_by(scheduling.PatchRun.due.desc()).limit(100))]}
+                'runs':scheduling.recent_results(s)}
 
 @app.get('/api/schedules/calendar')
 def patch_calendar(start:float,end:float,user=Depends(admin_user)):
     with Session() as s: return {'events':scheduling.calendar(s,start,end)}
+
+@app.get('/api/schedules/results')
+def patch_schedule_results(event_id:str,host_id:str='',offset:int=0,limit:int=20,user=Depends(viewer_user)):
+    if user['role'] != 'admin' and not host_id: raise HTTPException(403,'Select a server to view its scheduled results')
+    with Session() as s:
+        if host_id:
+            host_or_404(s,host_id);require_host_read(s,host_id,user)
+        return scheduling.event_results(s,event_id,host_id,offset,limit)
 
 @app.post('/api/schedules')
 def create_patch_schedule(body:scheduling.ScheduleInput,user=Depends(admin_user)):

@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import String, JSON, Double, Integer, select, update, func, case
-from sqlalchemy.orm import Mapped, mapped_column, load_only
+from sqlalchemy.orm import Mapped, mapped_column, load_only, aliased
 from .db import Base, Session, Host, Package, Job, audit
 from .coordination import Lock
 from . import operations, freezes
@@ -318,7 +318,7 @@ def advance(s, run, now, cache=None):
         return
     refresh = s.get(Job, run.refresh_id)
     if not refresh or refresh.state in ('failed', 'blocked', 'cancelled', 'interrupted', 'recovery_required'):
-        run.state = 'failed'; run.detail = 'Repository refresh did not complete; inspect Activity'; return
+        run.state = 'failed'; run.detail = ('Repository refresh '+refresh.state+': '+(refresh.output or 'No diagnostic output recorded'))[-1000:] if refresh else 'Repository refresh operation is missing'; return
     if refresh.state != 'complete': return
     specs = [p.name+'='+p.candidate for p in candidates(s, host.id, policy, run.trigger, now)]
     if not specs:
@@ -383,6 +383,52 @@ def tick(now=None):
     finally: lock.release()
 
 
+
+ATTENTION = ('blocked', 'failed', 'skipped', 'interrupted', 'recovery_required', 'cancelled')
+
+
+def result_query():
+    """Bounded recorded diagnostics, never execution payloads; joins are host-bound."""
+    patch, refresh = aliased(Job), aliased(Job)
+    state = case((PatchRun.state.in_(ACTIVE) & patch.state.is_not(None), patch.state), else_=PatchRun.state)
+    reason = case(
+        (PatchRun.state.in_(ACTIVE) & patch.state.in_(ATTENTION),
+         func.coalesce(func.nullif(patch.output, ''), 'No diagnostic output was recorded for this operation.')),
+        ((PatchRun.job_id == '') & (PatchRun.state == 'failed') & refresh.state.in_(ATTENTION),
+         func.coalesce(func.nullif(refresh.output, ''), PatchRun.detail)),
+        else_=PatchRun.detail)
+    detail = func.coalesce(func.nullif(func.substr(reason, -1000, 1000), ''),
+                           case((state.in_(ATTENTION), 'Reason was not recorded for this run.'), else_=''))
+    return (select(PatchRun.id, PatchRun.schedule_id, PatchRun.host_id, PatchRun.trigger, PatchRun.due,
+                   PatchRun.expires, state.label('state'), detail.label('detail'),
+                   func.coalesce(patch.id, '').label('job_id'), func.coalesce(refresh.id, '').label('refresh_id'))
+            .outerjoin(patch, (patch.id == PatchRun.job_id) & (patch.host_id == PatchRun.host_id))
+            .outerjoin(refresh, (refresh.id == PatchRun.refresh_id) & (refresh.host_id == PatchRun.host_id)))
+
+
+def recent_results(s):
+    return [dict(row) for row in s.execute(result_query().order_by(PatchRun.due.desc(), PatchRun.id).limit(100)).mappings()]
+
+
+def event_results(s, event_id, host_id='', offset=0, limit=20):
+    if not event_id or len(event_id) > 160 or offset < 0 or not 1 <= limit <= 50:
+        raise ValueError('Invalid scheduled result query')
+    query = result_query()
+    if ':' in event_id:
+        schedule_id, stamp = event_id.rsplit(':', 1)
+        try: due = int(stamp)
+        except ValueError: raise ValueError('Invalid calendar event') from None
+        if not 0 <= due <= 4102444800: raise ValueError('Invalid calendar event')
+        query = query.where(PatchRun.schedule_id == schedule_id, PatchRun.trigger == 'regular',
+                            PatchRun.due >= due, PatchRun.due < due + 1)
+    else:
+        query = query.where(PatchRun.id == event_id, PatchRun.trigger != 'regular')
+    if host_id: query = query.where(PatchRun.host_id == host_id)
+    rows = list(s.execute(query.order_by(case((query.selected_columns.state.in_(ATTENTION), 0), else_=1), PatchRun.host_id, PatchRun.id).offset(offset).limit(limit + 1)).mappings())
+    return {'items': [dict(row) for row in rows[:limit]], 'has_more': len(rows) > limit,
+            'offset': offset, 'limit': limit}
+
+
 def calendar(s, start, end, host_id=''):
     if not math.isfinite(start) or not math.isfinite(end) or not 0 <= start < end <= 4102444800 or end-start > 62*86400:
         raise ValueError('Calendar range must be within 1970–2100 and at most 62 days')
@@ -416,6 +462,20 @@ def calendar(s, start, end, host_id=''):
                   'start':due,'end':expires,'trigger':trigger,'states':{},'servers':0,'timezone':''})
         event['states'][run_state] = event['states'].get(run_state,0)+count
         if trigger != 'regular': event['host_id'] = rhost
+    # Keep the count query independent of fleet size; aggregate repeated reasons in one additional query.
+    results = result_query().where(PatchRun.due >= start-86400, PatchRun.due < end)
+    if host_id: results = results.where(PatchRun.host_id == host_id)
+    results = results.subquery()
+    summary_id = case((results.c.trigger != 'regular', results.c.id), else_='')
+    summaries = (select(results.c.schedule_id, results.c.trigger, results.c.due,
+                        summary_id, results.c.state, results.c.detail, func.count())
+                 .where(results.c.state.in_(ATTENTION)).group_by(
+                    results.c.schedule_id, results.c.trigger, results.c.due, summary_id, results.c.state, results.c.detail))
+    for sid, trigger, due, rid, state_name, detail, count in s.execute(summaries.order_by(results.c.due, results.c.state, results.c.detail)):
+        key = sid+':'+str(int(due)) if trigger == 'regular' else rid
+        if key in events:
+            reasons = events[key].setdefault('reasons', [])
+            if len(reasons) < 3: reasons.append({'state': state_name, 'detail': detail, 'count': count})
     for event in events.values():
         event['servers'] = max(event['servers'],sum(event['states'].values()))
     return sorted((event for event in events.values() if event['end'] > start),key=lambda item:item['start'])
