@@ -397,7 +397,11 @@ def result_query():
         ((PatchRun.job_id == '') & (PatchRun.state == 'failed') & refresh.state.in_(ATTENTION),
          func.coalesce(func.nullif(refresh.output, ''), 'No diagnostic output was recorded for the repository check.')),
         else_=PatchRun.detail)
-    detail = func.coalesce(func.nullif(func.substr(reason, -1000, 1000), ''),
+    # MySQL returns empty text when a negative offset lies before the string;
+    # SQLite clamps it. Use a positive character offset on both databases.
+    # char_length compiles to SQLite length(), and avoids byte lengths for UTF-8.
+    start = case((func.char_length(reason) > 1000, func.char_length(reason) - 999), else_=1)
+    detail = func.coalesce(func.nullif(func.substr(reason, start, 1000), ''),
                            case((state.in_(ATTENTION), 'Reason was not recorded for this run.'), else_=''))
     return (select(PatchRun.id, PatchRun.schedule_id, PatchRun.revision, PatchRun.host_id, PatchRun.trigger, PatchRun.due,
                    PatchRun.expires, state.label('state'), detail.label('detail'),

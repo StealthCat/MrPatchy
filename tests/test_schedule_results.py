@@ -102,3 +102,13 @@ def test_failed_repository_check_without_output_reports_a_gap(results):
         item=sched.event_results(s, 'refresh')['items'][0]
         assert item['detail']=='No diagnostic output was recorded for the repository check.'
         assert item['refresh_id']=='refresh-alpha'
+
+
+@pytest.mark.parametrize('output', ['Short recorded cause', 'é'*600, '界'*1100, 'prefix'+'tail'*400])
+def test_diagnostic_tail_retains_short_and_multibyte_output_on_each_database(results, output):
+    # SQLite clamps SUBSTR(text,-1000), but MySQL returns empty for short text.
+    # Using byte LENGTH for a positive offset would also lose multibyte causes.
+    with Session() as s:
+        s.get(Job, 'patch-beta').output=output;s.commit()
+        item=sched.event_results(s, 'schedule:10', 'beta')['items'][0]
+        assert item['detail']==output[-1000:]
