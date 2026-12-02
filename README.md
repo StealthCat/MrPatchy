@@ -35,7 +35,7 @@ follow [CONTRIBUTING.md](CONTRIBUTING.md).
 | Enrollment | Three-step endpoint → offline preparation → SSH completion; downloadable per-server Bash installer; expiring curl links; independent installation verification |
 | Package management | Installed/held/broken inventory, select-all reviewed batches, explained AI importance scores, expected start times, per-package change history, exact-version updates, APT dependency simulation, RPM target-side resolution, repair and priority policies |
 | Repositories | Central native APT/DNF verification; `.list`, Deb822 `.sources` and RPM `.repo`; signing keys, scoped credentials, private CAs, proxies, pinning and mirror mappings |
-| Distribution upgrades | Report-only Debian upgrade-availability badges; adjacent Ubuntu LTS/Debian release plans, AI configuration diffs, one go/no-go approval, detached execution and verified recovery |
+| Distribution upgrades | Report-only Debian upgrade-availability badges and admin-only in-app alerts; adjacent Ubuntu LTS/Debian release plans, AI configuration diffs, one go/no-go approval, detached execution and verified recovery |
 | Safe patch operations | Maintenance windows, staged/canary rollouts, reviewed loopback application probes that gate rollout stages, reviewed reboot/rollback policies, post-reboot health retries, durable recovery states and interrupted-host quarantine |
 | Monitoring | 30-second process/connection sampling, five-minute integrity sweeps, network namespaces, script and mapped-library provenance, optional eBPF exec capture; read-only spool health with oldest queued observation age at agent report, fleet maximum age and freshness coverage, cumulative loss and capacity pressure |
 | Investigations | Optional two-stage OpenAI triage, persistent redacted run logs, worker health/backoff diagnostics, live lease expiry with recovery and billing caveats, bounded manual retry, fixed read-only evidence checks, explicit known-good approvals and a saved-settings connection test; administrator selection of up to 50 completed investigations across pages and All/Cached filters for all-or-nothing fresh AI triage with revision checks; selections drop when a returning row's verdict or revision changes, approval withdrawal and per-item audit; cached known-good verdicts receive a display-only mark and administrator source links (other roles see only the mark); administrators can retry up to 200 fleet investigations blocked by non-transient AI configuration failures in one audited batch, with normal scheduler admission controlling execution and no provider request at queue time; the legacy triage status shows the later reopening time across active attempt and run windows; no fleet-wide select-all |
@@ -51,6 +51,10 @@ follow [CONTRIBUTING.md](CONTRIBUTING.md).
 Overview summary cards reflow to the available content width. Decorative imagery stays clear of text and actions, and multi-line link buttons retain a complete border on narrow screens.
 
 The 30-second Fleet Overview and Servers background refresh keeps the current view visible while it fetches, preserves scroll position and keyboard focus, and reuses the existing DOM when the rendered result is unchanged. An open details panel defers that background refresh; manual refresh, navigation and Retry still show their normal loading state.
+
+The Server Overview shows its navigation immediately and loads summary, spool health and file assessments independently. Each panel has a 30-second read timeout and its own retry; a quiet refresh keeps completed panels visible and ignores older responses. The File status routes support keyboard entry while data is loading, and frontend assets are revalidated as a matched release.
+
+**Settings → AI & models** includes a persistent, audited administrator control to pause new AI provider work across the workspace, including model discovery and connection tests. Requests already admitted may finish. Pausing preserves saved models, keys, budgets, queues and per-server settings; administrators can still edit configuration offline.
 
 Select **Available patches** in the navigation, or the **Updates available** card on **Overview**, to list every available package update across active servers without opening servers one at a time. The list pages on the server, with no per-server cap, and can be searched by package and filtered by server, priority and status. Each row shows the server (linked to its Packages tab), package and architecture, installed and candidate versions, priority, policy deadline, status (available, queued, held or not installable) and repository-check freshness. The unfiltered total matches the Overview count. Switch the scope to list retained candidates on disabled servers separately; deleted servers never appear. The view is read-only: installation is still reviewed and approved per server.
 
@@ -73,6 +77,8 @@ Interactive SSH checks and configuration requests return HTTP 409 promptly when 
 Sign-in verifies a password hash for unknown and disabled accounts as well as active accounts. Password hashing runs outside the global login lock; current identity/password and MFA are checked before session creation. The bounded throttle table evicts its oldest buckets instead of locking out all users when full. Address limits count attempts from the exact same address, so separate IPv6 addresses sharing a text prefix do not use up each other's limit.
 
 Fleet **Investigations** shows 50 behaviors per page with Previous/Next controls. Each fleet or server view remembers its page across Refresh and navigation within the signed-in session; signing out clears that page state. On the fleet and per-server Investigations pages, use **Show → Cached known good** to list verdicts reused from the fleet known-good cache.
+
+Security → **Triage queue** lists unresolved pending and failed findings, plus medium-, high- and unknown-risk findings, across accessible servers. Filter by status before paging; each escaped link opens the exact finding on its server. The queue returns read-only summaries under existing viewer and host permissions, while Investigation history remains available. Page numbers can shift as the live queue changes.
 
 ## Quick start
 
@@ -108,6 +114,8 @@ and 512 MiB for `caddy`. Override those limits with
 need more headroom. Reaching a limit can OOM-kill the container process; the
 production restart policy then starts it again, so size and monitor these limits
 for the deployment rather than treating them as a readiness guarantee.
+
+Under CPU contention, Compose gives `app` and `caddy` a higher relative CPU weight (`cpu_shares` 1024) than `worker` (`512`). These weights do not reserve cores. Optional hard ceilings are available through `MRPATCHY_APP_CPUS`, `MRPATCHY_WORKER_CPUS` and `MRPATCHY_CADDY_CPUS`; the default `0` leaves each service unlimited. Set a ceiling in CPU cores, and keep it within the host's available CPU count.
 
 Production Compose also runs `app`, `worker` and `caddy` with read-only root
 filesystems. The app can write only to its `/data` and `/tls` named volumes and
@@ -305,7 +313,7 @@ After enrollment completion or server deletion, navigation loads the destination
 
 ## Distribution release upgrades
 
-Fresh inventory for an online, enabled Debian 11 or 12 server shows a distribution-upgrade badge beside its name and a notice on its Overview page when the next supported Debian release is available. This status is report-only: detection does not contact the server or start an upgrade. Stale, offline, disabled, unsupported or malformed inventory does not produce an availability badge.
+Fresh inventory for an online, enabled Debian 11 or 12 server shows a distribution-upgrade badge beside its name and a notice on its Overview page when the next supported Debian release is available. Administrators also receive one in-app alert per server; it updates when the target changes and resolves when availability ends, the snapshot becomes stale, or the server is disabled, deleted or re-enrolling. A transient offline state holds an existing alert only while its stored snapshot remains fresh. Detection is report-only: it makes no SSH or provider calls and starts no upgrade. Stale, offline, disabled, unsupported or malformed inventory does not produce an availability badge.
 
 Use **Servers → Manage → Plan distribution upgrade** to prepare a saved release plan. Mr Patchy resolves package changes centrally, compares package-owned configuration with authenticated new vendor defaults, and uses the configured OpenAI API to propose the required edits. Review the diffs, package changes and recovery prerequisites, then choose **GO** or **No-go**.
 
