@@ -209,7 +209,7 @@ jobs:
           python tools/dependency_policy.py trivy-image.json trivy-caddy.json
       - name: Native Caddy dual-issuer adapter checks
         run: |
-          docker create --name mrpatchy-caddy-adapter caddy:2.10@sha256:c3d7ee5d2b11f9dc54f947f68a734c84e9c9666c92c88a7f30b9cba5da182adb
+          docker create --name mrpatchy-caddy-adapter caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
           docker cp mrpatchy-caddy-adapter:/usr/bin/caddy /tmp/mrpatchy-caddy
           docker rm mrpatchy-caddy-adapter
           CADDY_BIN=/tmp/mrpatchy-caddy python -m pytest tests/test_tls_profiles.py -k native_caddy -q
