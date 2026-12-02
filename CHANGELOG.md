@@ -1,3 +1,9 @@
+## 1.168.16 — 2026-12-02
+
+1. [PR #2033](https://github.com/StealthCat/MrPatchy/pull/2033): The target agent's response-directory ancestor check now uses the bridge's shared no-follow directory walk. A new `check_root` option keeps `/` in the checked chain. Every ancestor is still opened without following symlinks and must be root-owned and not group or world writable, and the identity chain is unchanged. Compatibility: target agent only; behavior is unchanged. Takes effect when the agent is next updated. P3 slice of #190, which stays open.
+
+Integrated through [PR #2038](https://github.com/StealthCat/MrPatchy/pull/2038). This source update does not publish a Docker image.
+
 ## 1.168.15 — 2026-12-02
 
 1. [PR #2029](https://github.com/StealthCat/MrPatchy/pull/2029): When the agent cannot verify a running executable, Integrity findings now name the executable, give its PID and state the specific reason. The reason distinguishes:
