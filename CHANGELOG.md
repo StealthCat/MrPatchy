@@ -1,3 +1,9 @@
+## 1.174.0 — 2026-12-02
+
+1. [PR #2069](https://github.com/StealthCat/MrPatchy/pull/2069): Added administrator-managed, named API service tokens with bounded expiry, one-time secret return, hash-only storage, revocation and audited use. Bearer access is limited to three viewer GET routes; it cannot inherit browser-cookie authority or access writes, approvals or deleted-host data. Compatibility: additive forward-only startup table; existing browser sessions and role policy remain unchanged. Limits: no write/idempotency scope, host/group scoping or external ticket/SIEM mapping; the broader integration roadmap remains in #337.
+
+Integrated through [PR #2069](https://github.com/StealthCat/MrPatchy/pull/2069).
+
 ## 1.173.1 — 2026-12-02
 
 1. [PR #2067](https://github.com/StealthCat/MrPatchy/pull/2067): Added a bounded, read-only Docker/Podman collector on the target bridge, with explicit runtime gaps and protection against returning container environment or other unselected fields. Compatibility: additive; existing controllers do not call the action, and a newer controller paired with an older bridge must report its unsupported action as an inventory gap (#2066). No schema, API, role, authentication, scheduling, audit or response-authorization behavior changes. Limits: only root runtime stores are visible; the image identifier is a local image ID, not a registry manifest digest; live Podman validation was unavailable. Controller storage and display follow in #2066.
