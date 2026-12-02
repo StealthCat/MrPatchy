@@ -3706,7 +3706,7 @@ class IncidentOwner(BaseModel):
 
 class IncidentCasePriority(BaseModel):
     severity:str=Field(pattern=r'^(low|medium|high|critical)$')
-    deadline:float|None=Field(gt=0,le=253402300799,allow_inf_nan=False,strict=True)
+    deadline:int|None=Field(gt=0,le=253402300799,strict=True)
     reason:str=Field(min_length=10,max_length=4000)
     expected_revision:int=Field(ge=0)
 

@@ -239,7 +239,7 @@ def test_case_owner_and_notes_are_revisioned_and_do_not_touch_incident(admin,rec
 def test_case_priority_shares_revision_and_preserves_incident(admin,recorded):
     identifier,_=recorded
     base='/api/hosts/a/security/incidents/'+identifier
-    payload={'severity':'critical','deadline':time.time()-600,
+    payload={'severity':'critical','deadline':int(time.time())-600,
              'reason':'Prioritizing this investigation','expected_revision':0}
     with Session() as s:
         row=s.get(incidents.Incident,identifier)
@@ -282,7 +282,7 @@ def test_case_overdue_uses_server_time_and_incident_state(admin,recorded,state):
         row=s.get(incidents.Incident,identifier)
         row.state=state
         s.commit()
-        now=time.time()
+        now=int(time.time())
         incidents.update_case_priority(s,row,'high',now+10,'Review this finding','admin',0)
         s.commit()
         assert incidents.case_state(s,row,now=now)['overdue'] is False
