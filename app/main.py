@@ -15,13 +15,13 @@ import time
 import uuid
 from fastapi import FastAPI, HTTPException, Request, Response, Depends, Query
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, PlainTextResponse, JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import select, func, update, case, or_, not_, text, String, LargeBinary, cast
 from sqlalchemy.orm import aliased, defer, load_only
 from sqlalchemy.exc import IntegrityError, OperationalError
-from .db import Session, engine, Host, Package, Behavior, Job, Setting, Audit, InventoryRevision, Observation, init, config, audit
+from .db import Session, engine, Host, Package, Behavior, Job, Setting, Audit, InventoryRevision, Observation, init, config, configured_settings, audit
 from .security import password_hash, verify, token_hash, seal, needs_rehash, derive_key
 from . import ssh, apt, worker, tls, scheduling, ai, ai_runs, update_scores, install_times, package_history, packages as package_backend
 from . import ai_connection_inventory as ai_connections
@@ -65,7 +65,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = '1.168.20'
+APP_VERSION='1.171.0'
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -156,7 +156,7 @@ def authenticate(request:Request,minimum):
             raise HTTPException(403,'Administrator access required' if minimum=='admin' else 'This role cannot perform that operation')
         host_path=re.match(r'^/api/(?:hosts|operations)/([^/]+)',path)
         if host_path:
-            host=s.get(Host,host_path.group(1))
+            host=s.get(Host,host_path.group(1),options=[load_only(Host.id,Host.enabled,Host.deleted_at)])
             if host and host.deleted_at and identity.role!='admin':raise HTTPException(403,'Deleted server records require administrator access')
             lifecycle_action=path=='/api/hosts/'+host_path.group(1) or path=='/api/hosts/'+host_path.group(1)+'/lifecycle'
             metadata_export=bool(re.fullmatch(r'/api/hosts/[^/]+/security/(?:quarantines/[^/]+/export|export)',path))
@@ -188,8 +188,8 @@ def host_change(host_id,allow_quarantined=False,allow_inactive=False):
         yield
     finally: lock.release()
 
-def host_or_404(s,host_id):
-    h=s.get(Host,host_id)
+def host_or_404(s,host_id,*,options=None):
+    h=s.get(Host,host_id,options=options)
     if not h: raise HTTPException(404,'Server not found')
     return h
 
@@ -213,8 +213,13 @@ def public_job(job):
     result=object_dict(job,('payload',))
     result['ai_deferred']=isinstance(job.payload,dict) and job.payload.get('_ai_deferred') is True
     return result
+# A fresh shell must request the scripts and styles that belong to its release.
+shell_html = re.sub(r'((?:src|href)="/static/[^"]+\.(?:js|css))"', rf'\1?v={APP_VERSION}"',
+                    (static / 'index.html').read_text(encoding='utf-8'))
+
 @app.get('/')
-def index(): return FileResponse(static/'index.html')
+def index():
+    return HTMLResponse(shell_html, headers={'Cache-Control': 'no-cache'})
 @app.get('/healthz')
 def health(): return {'status':'ok','version':APP_VERSION}
 class Login(BaseModel):
@@ -631,7 +636,7 @@ def fleet_query_list(user=Depends(viewer_user)):
 def fleet_query_create(body:fleet_queries.SavedQueryInput,user=Depends(admin_user)):
     with worker.Lock('fleet-query-config'),Session() as s:
         if s.scalar(select(func.count()).select_from(fleet_queries.SavedFleetQuery).where(fleet_queries.SavedFleetQuery.name==body.name)):raise HTTPException(409,'A saved fleet query with this name already exists')
-        row=fleet_queries.SavedFleetQuery(id=fleet_queries.new_id(),name=body.name,definition=body.filter.model_dump(),created_by=user['username'])
+        row=fleet_queries.SavedFleetQuery(id=fleet_queries.new_id(),name=body.name,definition=fleet_queries.definition(body.filter),created_by=user['username'])
         s.add(row);audit(s,'fleet-query-create',row.id+' '+row.name);s.commit()
         return fleet_queries.public(row)
 
@@ -641,7 +646,7 @@ def fleet_query_update(query_id:str,body:fleet_queries.SavedQueryInput,user=Depe
         row=saved_query_or_404(s,query_id)
         if body.expected_version!=row.version:raise HTTPException(409,'Saved fleet query changed; reload it before editing')
         if s.scalar(select(func.count()).select_from(fleet_queries.SavedFleetQuery).where(fleet_queries.SavedFleetQuery.name==body.name,fleet_queries.SavedFleetQuery.id!=query_id)):raise HTTPException(409,'A saved fleet query with this name already exists')
-        row.name=body.name;row.definition=body.filter.model_dump();row.version+=1;row.updated=time.time()
+        row.name=body.name;row.definition=fleet_queries.definition(body.filter);row.version+=1;row.updated=time.time()
         audit(s,'fleet-query-update',row.id+' v'+str(row.version)+' '+row.name);s.commit()
         return fleet_queries.public(row)
 
@@ -658,6 +663,20 @@ def fleet_query_results(query_id:str,offset:int=0,limit:int=50,user=Depends(view
     with Session() as s:
         row=saved_query_or_404(s,query_id)
         return fleet_queries.evaluate(s,fleet_queries.FleetFilter(**row.definition),offset,limit)|{'query':{'id':row.id,'name':row.name,'version':row.version,'filter':row.definition}}
+
+@app.get('/api/fleet/patch-compliance')
+def fleet_patch_compliance(user=Depends(viewer_user)):
+    with Session() as s:return fleet_queries.compliance_summary(s)
+
+@app.get('/api/fleet/patch-compliance/servers')
+def fleet_patch_compliance_servers(group:str,age:str='',offset:int=0,limit:int=50,user=Depends(viewer_user)):
+    """Drill down to the exact servers behind one compliance count, using the same filter it reports."""
+    if offset<0 or not 1<=limit<=fleet_queries.PAGE_MAX:raise HTTPException(400,'Invalid fleet query pagination')
+    if group not in {key for key,_l,_d in fleet_queries.COMPLIANCE_GROUPS} or age and (group!='overdue' or age not in {key for key,*_ in fleet_queries.OVERDUE_AGE_BUCKETS}):
+        raise HTTPException(400,'Unknown compliance group or overdue-age bucket')
+    f=fleet_queries.drilldown_filter(group,age)
+    with Session() as s:
+        return fleet_queries.evaluate(s,f,offset,limit)|{'filter':fleet_queries.definition(f),'definition_version':fleet_queries.COMPLIANCE_DEFINITION_VERSION}
 
 class HostLifecycleInput(BaseModel):
     enabled:bool
@@ -727,10 +746,20 @@ def save_server_ai_policy(host_id:str,body:ServerAIInput,user=Depends(admin_user
 @app.get('/api/hosts/{host_id}/summary')
 def host_summary(host_id:str,user=Depends(viewer_user)):
     with Session() as s:
-        h=host_or_404(s,host_id); cfg=config(s); now=time.time()
-        packages=list(s.scalars(select(Package).where(Package.host_id==host_id)))
-        updates=[p for p in packages if p.candidate]
-        behaviors=list(s.execute(select(Behavior.verdict,Behavior.approved).where(Behavior.host_id==host_id)))
+        h=host_or_404(s,host_id,options=[defer(Host.baseline)]); cfg=config(s); now=time.time()
+        has_update = Package.candidate != ''
+        cutoff = case({priority: now - hours * 3600 for priority, hours in cfg['deadlines'].items()},
+                      value=Package.priority)
+        packages, updates, held, overdue = s.execute(select(
+            func.count(), func.count(case((has_update, 1))),
+            func.count(case((Package.held.is_(True), 1))),
+            func.count(case((has_update & (Package.available_since < cutoff), 1))),
+        ).select_from(Package).where(Package.host_id == host_id)).one()
+        unapproved = Behavior.approved.is_(False)
+        investigations, awaiting_review, pending_ai = s.execute(select(
+            func.count(), func.count(case((unapproved, 1))),
+            func.count(case((unapproved & Behavior.verdict.in_(('pending', 'error')), 1))),
+        ).select_from(Behavior).where(Behavior.host_id == host_id)).one()
         jobs=dict(s.execute(select(Job.state,func.count()).where(Job.host_id==host_id).group_by(Job.state)).all())
         last=s.scalar(select(Job).where(Job.host_id==host_id,Job.action=='patch').order_by(Job.created.desc(),Job.id).limit(1))
         lifecycle=os_lifecycle.evaluate(h.inventory,now,cfg['repo_minutes']*120)
@@ -738,10 +767,8 @@ def host_summary(host_id:str,user=Depends(viewer_user)):
                 'system':{k:h.inventory.get(k) for k in ('os','architecture','foreign_architectures','package_manager','machine_id','collected')},
                 'collector':{'collected':h.telemetry.get('collected'), 'hashed_at':h.telemetry.get('hashed_at'),
                              'processes':len(h.telemetry.get('processes',[])), 'managed_files':len(h.telemetry.get('managed',{}))},
-                'counts':{'packages':len(packages),'updates':len(updates),'held':sum(p.held for p in packages),
-                          'overdue':sum(now>p.available_since+cfg['deadlines'][p.priority]*3600 for p in updates),
-                          'investigations':len(behaviors),'unapproved':sum(not r.approved for r in behaviors),
-                          'pending_ai':sum(not r.approved and r.verdict in ('pending','error') for r in behaviors)},
+                'counts':{'packages':packages,'updates':updates,'held':held,'overdue':overdue,
+                          'investigations':investigations,'unapproved':awaiting_review,'pending_ai':pending_ai},
                 'jobs':jobs,'last_patch':object_dict(last,('payload',)) if last else None,
                 'lifecycle':lifecycle,'reboot':reboot_status.evaluate(h.inventory)}
 
@@ -789,7 +816,8 @@ def fleet_spool_health(user=Depends(viewer_user)):
 @app.get('/api/hosts/{host_id}/spool-health')
 def host_spool_health(host_id:str,user=Depends(viewer_user)):
     with Session() as s:
-        h=host_or_404(s,host_id);require_host_read(s,host_id,user)
+        h=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at,Host.telemetry)])
+        require_host_read(s,host_id,user)
         return agent_spool_health.health(h)
 
 RECOVERY_RECEIPTS='recovery-receipts'
@@ -1070,9 +1098,20 @@ def key_upload(host_id:str,body:KeyInput,user=Depends(admin_user)):
     except ValueError: raise HTTPException(400,'Invalid base64 key data')
     with Session() as s:
         host_or_404(s,host_id); return {'job_id':worker.enqueue(s,host_id,'key',body.model_dump())}
+# A low-risk or approved finding belongs in Investigation history. Incomplete
+# triage and findings that still need a human decision stay in the open queue.
+TRIAGE_QUEUE_VERDICTS={
+    'pending':('pending',),
+    'failed':('error',),
+    'review':('high','medium','unknown'),
+}
+TRIAGE_QUEUE_VERDICTS['open']=tuple(v for values in TRIAGE_QUEUE_VERDICTS.values() for v in values)
+
 @app.get('/api/investigations')
-def investigations(host_id:str='',offset:int=0,limit:int=500,cached:bool=False,id:str='',user=Depends(viewer_user)):
+def investigations(host_id:str='',offset:int=0,limit:int=500,cached:bool=False,id:str='',queue:str='',user=Depends(viewer_user)):
     if offset<0 or not 1<=limit<=500:raise HTTPException(400,'Invalid investigation pagination')
+    if queue and (queue not in TRIAGE_QUEUE_VERDICTS or cached or id):
+        raise HTTPException(400,'Invalid triage queue filter')
     # id= narrows the same list to one exact finding (notification deep links, #1979).
     # It is always combined with host_id so a link can never cross server scope.
     if id and (not host_id or len(id)>64):raise HTTPException(400,'Invalid investigation identifier')
@@ -1082,7 +1121,10 @@ def investigations(host_id:str='',offset:int=0,limit:int=500,cached:bool=False,i
         if host_id:
             host_or_404(s,host_id);require_host_read(s,host_id,user)
             stmt=stmt.where(Behavior.host_id==host_id)
-        else:stmt=stmt.where(Behavior.host_id.not_in(host_lifecycle.inactive_ids()))
+        elif not queue:stmt=stmt.where(Behavior.host_id.not_in(host_lifecycle.inactive_ids()))
+        if queue:
+            stmt=stmt.where(Behavior.host_id.in_(host_lifecycle.active_ids()),
+                           Behavior.approved.is_(False),Behavior.verdict.in_(TRIAGE_QUEUE_VERDICTS[queue]))
         from . import ai_retry,ai_policy,ai_claims,ai_assessments
         # cached=true lists only rows whose current state is an exact known-good reuse:
         # the same rows that carry the list badge. Pagination counts filtered rows.
@@ -1091,7 +1133,7 @@ def investigations(host_id:str='',offset:int=0,limit:int=500,cached:bool=False,i
         signature=ai_retry.configuration(s);paused=set(s.scalars(ai_policy.paused_ids()))
         retries={r.subject:r for r in s.scalars(select(ai_retry.TriageRetry).where(ai_retry.TriageRetry.subject.in_([x.id for x in rows])))}
         claimed=set(s.scalars(select(ai_claims.Claim.subject).where(ai_claims.Claim.subject.in_([x.id for x in rows]),ai_claims.Claim.expires>time.time())))
-        reused=ai_assessments.current_reuse(s,rows,include_source=user.get('role')=='admin')
+        reused={} if queue else ai_assessments.current_reuse(s,rows,include_source=user.get('role')=='admin')
         result=[];now=time.time()
         for row in rows:
             retry=None
@@ -1099,7 +1141,15 @@ def investigations(host_id:str='',offset:int=0,limit:int=500,cached:bool=False,i
                 retry=ai_retry.summary(retries.get(row.id),signature,now,row.attempted)
                 if row.id in claimed:retry={**retry,'state':'running','next_at':0,'reason':'A worker owns this investigation. Its result must still pass ownership and evidence checks.'}
                 if row.host_id in paused:retry={**retry,'state':'paused','next_at':0,'reason':'AI integration is paused for this server. Historical results remain available.'}
-            result.append(object_dict(row)|{'retry':retry,'revision':ai_assessments.revision(row),'known_good_reuse':reused.get(row.id)})
+            if queue:
+                executable=row.evidence.get('executable') if isinstance(row.evidence,dict) else None
+                result.append({'id':row.id,'host_id':row.host_id,
+                    'executable':executable if isinstance(executable,str) else '',
+                    'verdict':row.verdict,'last_seen':row.last_seen,
+                    'retry_state':retry['state'] if retry else None,
+                    'next_at':retry['next_at'] if retry else 0})
+            else:
+                result.append(object_dict(row)|{'retry':retry,'revision':ai_assessments.revision(row),'known_good_reuse':reused.get(row.id)})
         return result
 class ApproveInput(BaseModel):
     approved:bool
@@ -1396,7 +1446,7 @@ def audit_detail(entry_id:int,user=Depends(admin_user)):
 def settings(user=Depends(admin_user)):
     from . import ai_budget,ai_control_preview,ai_provider_backoff,scoring_block_notifications
     with Session() as s:
-        cfg=config(s)
+        cfg=configured_settings(s)
         return cfg|{'ai_controls_revision':ai_controls_revision(cfg),'api_key_configured':s.get(Setting,'openai_key') is not None,'api_key_revision':ai_key_revision(s.get(Setting,'openai_key')),'tls':tls.public_state(),
             'ai_budget':ai_budget.status(s, settings=cfg),'ai_provider_backoff':ai_provider_backoff.status(s),
             'ai_scoring_blocked':scoring_block_notifications.blocked_count(s,cfg)[0],
@@ -1505,7 +1555,7 @@ def settings_save(body:ConfigInput,user=Depends(admin_user)):
     sent=body.model_dump(exclude={'api_key','expected_ai_controls_revision','confirm_ai_expansion'},include=supplied)
     with worker.Lock('settings-config'):
         with Session() as s:
-            previous=config(s);check_ai_controls_revision(previous,body.expected_ai_controls_revision);merged=previous|sent
+            previous=configured_settings(s);check_ai_controls_revision(previous,body.expected_ai_controls_revision);merged=previous|sent
             check_ai_expansion_confirmed(previous,merged,body.confirm_ai_expansion)
             if merged['ai_enabled'] and (not merged['ai_model'] or not (body.api_key or s.get(Setting,'openai_key'))): raise HTTPException(400,'AI requires a model and an API key')
             raw=s.get(Setting,'config');s.merge(Setting(key='config',value=(dict(raw.value) if raw else {})|sent))
@@ -1567,6 +1617,31 @@ class AIKeyInput(BaseModel):
     model_config={'extra':'forbid'}
     api_key:str=Field(min_length=1,max_length=1000)
 
+
+class AIPauseInput(BaseModel):
+    model_config={'extra':'forbid'}
+    paused:bool=Field(strict=True)
+    expected_revision:str=Field(max_length=36)
+
+
+@app.put('/api/settings/ai-pause')
+def ai_pause(body:AIPauseInput,user=Depends(admin_user)):
+    with worker.Lock('settings-config'), Session() as s:
+        row=s.get(Setting,'config')
+        current=configured_settings(s)
+        revision=current.get('ai_pause_revision','')
+        if revision != body.expected_revision:
+            raise HTTPException(409,'The AI pause setting changed. Review its current state and try again.')
+        if body.paused != current['ai_integration_paused']:
+            revision=str(uuid.uuid4())
+            stored=dict(row.value) if row else current
+            s.merge(Setting(key='config',value=stored | {
+                'ai_integration_paused':body.paused,'ai_pause_revision':revision,
+            }))
+            audit(s,'global AI paused' if body.paused else 'global AI resumed',user['username'])
+            s.commit()
+        return {'paused':body.paused,'revision':revision}
+
 class PatchSettingsInput(BaseModel):
     model_config={'extra':'forbid'}
     repo_minutes:int=Field(ge=5,le=10080)
@@ -1587,7 +1662,7 @@ class HistorySettingsInput(BaseModel):
 def save_settings_section(values,section,expected_ai_controls_revision=None,confirm_ai_expansion=None):
     with worker.Lock('settings-config'):
         with Session() as s:
-            previous=config(s)
+            previous=configured_settings(s)
             if section=='ai':
                 check_ai_controls_revision(previous,expected_ai_controls_revision)
                 # Omitted AI fields keep their stored values instead of silently reverting to defaults (#708).
@@ -1656,7 +1731,7 @@ def ai_settings_preview(body:AISettingsInput,user=Depends(admin_user)):
     if not ai_budget.valid_timezone(body.ai_budget_timezone):raise HTTPException(400,'Enter a valid IANA timezone for the daily AI budget reset')
     proposed=body.model_dump(include=set(body.model_fields_set)&set(ai_control_preview.PREVIEW_FIELDS))
     with Session() as s:
-        previous=config(s)
+        previous=configured_settings(s)
         result=ai_control_preview.compare(previous,proposed);revision=ai_controls_revision(previous)
         # Concrete window boundaries (#1267) stay outside the expansion texts, so the confirmation never depends on the clock.
         return result|{'ai_controls_revision':revision,'expansion_confirmation':ai_control_preview.expansion_confirmation(revision,result['expansions']),
@@ -1797,6 +1872,9 @@ def ai_test(body:AITestInput|None=None,user=Depends(admin_user)):
     try:
         with Session() as s:
             cfg=config(s);secret=s.get(Setting,'openai_key');last=s.get(Setting,'ai-test:last')
+            if cfg['ai_integration_paused']:
+                from .ai_policy import GLOBAL_PAUSE_MESSAGE
+                raise HTTPException(409,GLOBAL_PAUSE_MESSAGE)
             if body and ((body.expected_model is not None and body.expected_model!=cfg['ai_model']) or (body.expected_key_revision is not None and body.expected_key_revision!=ai_key_revision(secret))):
                 raise HTTPException(409,'Saved AI configuration changed. Reload the AI section before testing; no provider request was sent.')
             if not cfg['ai_model'] or not secret:raise HTTPException(400,'Save a model ID and API key before testing')
@@ -1816,10 +1894,14 @@ def ai_test(body:AITestInput|None=None,user=Depends(admin_user)):
 @app.get('/api/settings/ai-models')
 def ai_models(user=Depends(admin_user)):
     with Session() as s:
+        cfg=config(s)
+        if cfg['ai_integration_paused']:
+            from .ai_policy import GLOBAL_PAUSE_MESSAGE
+            raise HTTPException(409,GLOBAL_PAUSE_MESSAGE)
         secret=s.get(Setting,'openai_key')
         if not secret:raise HTTPException(400,'Save your API key in Settings → AI & models, then refresh models.')
         encrypted=secret.value['encrypted']
-        selected=config(s)['ai_model']
+        selected=cfg['ai_model']
     try:models=ai.list_models(unseal(encrypted))
     except Exception as error:return JSONResponse({'detail':'Model discovery failed. '+ai_runs.safe_error(error)+' You can still enter and save an exact model ID manually; saving does not call OpenAI.'},status_code=502)
     return {'models':models,'selected':selected,'selected_available':selected in models}

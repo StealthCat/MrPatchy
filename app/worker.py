@@ -111,6 +111,20 @@ def save_inventory(s,h,inv):
         if name not in names:
             audit(s,'package removed',h.name+' '+p.name+' '+p.installed); s.delete(p)
 
+def probe_upgrade_offer(s,h,inv):
+    """Run the read-only Ubuntu offer check (#1940) after inventory is committed.
+
+    Only servers with a supported Ubuntu path are probed. The probe runs outside
+    any open write transaction, so a slow check never holds a database lock.
+    """
+    from . import os_upgrade
+    if not os_upgrade.probe_applicable(inv):return
+    try:raw=ssh.call(h,{'action':'upgrade-offer'},timeout=90)
+    except host_lifecycle.Inactive:return
+    except Exception:raw={'result':'probe_failed'}
+    os_upgrade.record_offer(s,h,raw,time.time())
+    s.commit()
+
 def update_repos(s,h):
     # Repository resolution does not depend on a live SSH connection.
     inv=h.inventory
@@ -123,6 +137,7 @@ def update_repos(s,h):
             audit(s,'repository check uses cached inventory',h.id+' '+type(e).__name__)
         else:
             save_inventory(s,h,inv);s.commit()
+            probe_upgrade_offer(s,h,inv)
     packages,output=package_backend.refresh(h.id,inv,repository_access(s,h.id))
     known={p.name:p for p in s.scalars(select(Package).where(Package.host_id==h.id))}
     for item in packages:

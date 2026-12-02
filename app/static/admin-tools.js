@@ -24,6 +24,7 @@ const AdminTools=(()=>{
   const parts=[];if(f.os)parts.push('OS contains “'+f.os+'”');if(f.package)parts.push('package contains “'+f.package+'”');
   if(f.state)parts.push('state is '+f.state);if(f.enabled===true)parts.push('enabled only');if(f.enabled===false)parts.push('disabled only');
   if(f.overdue_only)parts.push('overdue updates');else if(f.updates_only)parts.push('pending updates');
+  if(f.compliance)parts.push('compliance is '+f.compliance);if(f.overdue_age)parts.push('an update '+f.overdue_age+' days past its deadline');
   return parts.join(' · ')||'All active servers';
  };
  async function savedFleetQueries(root){
@@ -52,24 +53,31 @@ const AdminTools=(()=>{
    <div class="form-grid"><label>Operating system contains<input name="os" maxlength="120" value="${esc(f.os||'')}" placeholder="Ubuntu 24.04"></label><label>Package name contains<input name="package" maxlength="200" value="${esc(f.package||'')}" placeholder="openssl"></label>
    <label>Server state<input name="state" maxlength="40" value="${esc(f.state||'')}" list="fleet-query-states" placeholder="Any state"></label><label>Management<select name="enabled"><option value="">Enabled and disabled</option><option value="true">Enabled only</option><option value="false">Disabled only</option></select></label></div>
    <datalist id="fleet-query-states">${['online','offline','enrolling','error','unknown'].map(s=>`<option value="${s}">`).join('')}</datalist>
+   <div class="form-grid"><label>Patch compliance<select name="compliance"><option value="">Any compliance</option><option value="compliant">Compliant</option><option value="overdue">Overdue</option><option value="unknown">Unknown (no fresh observation)</option></select></label><label>Update past its deadline by<select name="overdue_age"><option value="">Any time</option><option value="0-7">0–7 days</option><option value="8-30">8–30 days</option><option value="31+">Over 30 days</option></select></label></div>
    <label class="check"><input type="checkbox" name="updates_only" ${f.updates_only?'checked':''}>Only servers with pending updates</label><label class="check"><input type="checkbox" name="overdue_only" ${f.overdue_only?'checked':''}>Only servers with updates past their priority deadline</label>
    <p class="help">Every field narrows the result. Leave a field empty to ignore it.</p><button class="primary">${query?'Save changes':'Create saved query'}</button><p class="help" role="status"></p></form>`);
-  const form=$('#fleet-query-form');form.elements.enabled.value=f.enabled===true?'true':f.enabled===false?'false':'';
+  const form=$('#fleet-query-form');form.elements.enabled.value=f.enabled===true?'true':f.enabled===false?'false':'';form.elements.compliance.value=f.compliance||'';form.elements.overdue_age.value=f.overdue_age||'';
   form.onsubmit=async event=>{
    event.preventDefault();const d=new FormData(form),revision=modalRevision;
    const body={name:d.get('name').trim(),filter:{os:d.get('os').trim(),package:d.get('package').trim(),state:d.get('state').trim(),enabled:d.get('enabled')===''?null:d.get('enabled')==='true',updates_only:d.has('updates_only'),overdue_only:d.has('overdue_only')}};
+   // Optional criteria are sent only when set, so legacy definitions stay unchanged.
+   for(const key of ['compliance','overdue_age'])if(d.get(key))body.filter[key]=d.get(key);
    if(query)body.expected_version=query.version;
    const saved=await run(form.querySelector('button'),form.querySelector('[role=status]'),()=>api(query?'/fleet/queries/'+encodeURIComponent(query.id):'/fleet/queries',query?'PUT':'POST',body));
    if(saved&&revision===modalRevision){$('#modal').close();toast('Saved query stored');await reload();}
   };
  }
  function runFleetQuery(query){
-  modal('Saved query · '+query.name,`<p class="help">${esc(filterSummary(query.filter))}</p><div id="fleet-query-results" role="status"><p class="help">Evaluating…</p></div><div class="actions"><button id="fleet-query-prev" disabled>Previous</button><button id="fleet-query-next" disabled>Next</button></div>`);
+  fleetResults('Saved query · '+query.name,filterSummary(query.filter),(offset,size)=>`/fleet/queries/${encodeURIComponent(query.id)}/results?offset=${offset}&limit=${size}`);
+ }
+ // One bounded, paginated results modal shared by saved queries and compliance drill-downs.
+ function fleetResults(title,summary,url){
+  modal(title,`<p class="help">${esc(summary)}</p><div id="fleet-query-results" role="status"><p class="help">Evaluating…</p></div><div class="actions"><button id="fleet-query-prev" disabled>Previous</button><button id="fleet-query-next" disabled>Next</button></div>`);
   const target=$('#fleet-query-results'),prev=$('#fleet-query-prev'),next=$('#fleet-query-next'),revision=modalRevision,size=50;let offset=0;
   const load=async()=>{
    prev.disabled=next.disabled=true;
    try{
-    const data=await api(`/fleet/queries/${encodeURIComponent(query.id)}/results?offset=${offset}&limit=${size}`);
+    const data=await api(url(offset,size));
     if(revision!==modalRevision)return;
     const packages=h=>h.matching_packages.length?`<ul class="compact-list">${h.matching_packages.map(p=>`<li><code>${esc(p.name)}</code> ${esc(p.installed||'')}${p.candidate?' → '+esc(p.candidate):''} ${p.priority?badge(p.priority):''}${p.overdue?' <strong>overdue</strong>':''}</li>`).join('')}</ul>${h.matching_package_count>h.matching_packages.length?`<small>${h.matching_package_count-h.matching_packages.length} more matching packages</small>`:''}`:'<span class="help">No package criteria</span>';
     target.innerHTML=`<p><strong>${data.matched_hosts}</strong> matching servers · <strong>${data.stale_hosts}</strong> without a fresh observation · evaluated ${esc(when(data.as_of))}</p>${data.hosts.length?`<div class="table-wrap"><table><thead><tr><th>Server</th><th>State</th><th>Freshness</th><th>Matching packages</th></tr></thead><tbody>${data.hosts.map(h=>`<tr><td><a href="${serverLink(h.id)}">${esc(h.name)}</a>${h.enabled?'':'<small>Disabled</small>'}</td><td>${badge(h.state)}</td><td>${h.fresh?'Fresh':'<strong>Stale or missing</strong>'}<small>Last contact ${esc(when(h.last_seen))}</small></td><td>${packages(h)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="help">No servers match this query.</p>'}`;
@@ -79,6 +87,26 @@ const AdminTools=(()=>{
   prev.onclick=()=>{offset=Math.max(0,offset-size);load();};next.onclick=()=>{offset+=size;load();};
   target.addEventListener('click',event=>{if(event.target.closest('a'))$('#modal').close();});
   load();
+ }
+
+ /* ---------- Fleet patch compliance (Servers page, #1950) ---------- */
+ const hoursText=seconds=>{const h=Math.round(seconds/3600);return h===1?'1 hour':h+' hours';};
+ async function patchCompliance(root){
+  const head='<div class="card-head"><div><h2>Patch compliance</h2><p class="help">Enabled servers grouped by update deadlines. A server without a fresh observation is counted as unknown, never as compliant.</p></div></div>';
+  root.innerHTML=head+'<p class="help" role="status">Loading patch compliance…</p>';
+  let data;
+  try{data=await api('/fleet/patch-compliance');}catch(error){if(root.isConnected)root.innerHTML=head+PatchyUI.error('Unable to load patch compliance',esc(error.message));return;}
+  if(!root.isConnected)return;
+  const total=data.denominator.servers,drill=new Map();
+  const view=(item,label,summary)=>{drill.set(item.results,{label,summary});return item.servers?`<button type="button" data-compliance-results="${esc(item.results)}" aria-label="View ${item.servers} ${esc(label)} servers">View servers</button>`:'';};
+  const share=n=>total?` <small>${Math.round(100*n/total)}%</small>`:'';
+  root.innerHTML=head+`<div class="table-wrap"><table class="compliance-table"><thead><tr><th>Group</th><th>Servers</th><th><span class="sr-only">Drill down</span></th></tr></thead><tbody>${data.groups.map(g=>`<tr><td><strong>${esc(g.label)}</strong><small>${esc(g.description)}</small></td><td>${g.servers}${share(g.servers)}</td><td>${view(g,g.label.toLowerCase(),g.description)}</td></tr>`).join('')}</tbody></table></div>
+   <h3>Overdue updates by time past deadline</h3><div class="table-wrap"><table class="compliance-table"><thead><tr><th>Past deadline</th><th>Packages</th><th>Servers</th><th><span class="sr-only">Drill down</span></th></tr></thead><tbody>${data.overdue_age_buckets.map(b=>`<tr><td>${esc(b.label)}</td><td>${b.packages}</td><td>${b.servers}</td><td>${view(b,b.label.toLowerCase(),'Overdue servers with at least one update '+b.label.toLowerCase())}</td></tr>`).join('')}</tbody></table></div>
+   <p class="help">Out of <strong>${total}</strong> enabled servers · fresh means contact and inventory within ${esc(hoursText(data.freshness.window_seconds))} · ${esc(data.bucket_scope)} · definition v${data.definition_version} · evaluated ${esc(when(data.as_of))}</p>`;
+  root.querySelectorAll('[data-compliance-results]').forEach(button=>button.onclick=()=>{
+   const link=button.dataset.complianceResults,item=drill.get(link),sep=link.includes('?')?'&':'?';
+   fleetResults('Patch compliance · '+item.label,item.summary,(offset,size)=>link.replace(/^\/api/,'')+`${sep}offset=${offset}&limit=${size}`);
+  });
  }
 
  /* ---------- Change freezes (Patch schedules page) ---------- */
@@ -327,5 +355,5 @@ const AdminTools=(()=>{
   container.querySelector('#open-expert').onclick=expertWorkflows;
  }
 
- return {savedFleetQueries,changeFreezes,applicationProbes,spoolBatchLimit,ssoBindings,recoveryReadiness,aiConnections,incidentCase,integrations,toLocalInput,toIsoInstant};
+ return {savedFleetQueries,patchCompliance,changeFreezes,applicationProbes,spoolBatchLimit,ssoBindings,recoveryReadiness,aiConnections,incidentCase,integrations,toLocalInput,toIsoInstant};
 })();

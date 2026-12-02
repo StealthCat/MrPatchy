@@ -15,7 +15,7 @@ function serverPagination(root,offset,more,load,size=50){
  root.append(pager);
 }
 
-async function serverWorkspace(revision){
+async function serverWorkspace(revision,quiet=false){
  const parts=location.hash.slice(1).split('/');let id;
  try{id=decodeURIComponent(parts[1]||'');}catch{id='';}
  let h=hosts.find(item=>item.id===id);const root=$('#content');
@@ -29,13 +29,15 @@ async function serverWorkspace(revision){
  const entry=SERVER_TABS.find(t=>t[0]===tab);
  const tabs=SERVER_TABS.filter(t=>(!t[2]||isAdmin())&&allowed.includes(t[0]));
  $('#breadcrumb').textContent='Workspace / Servers / '+h.name+' / '+entry[1];document.title=h.name+' · '+entry[1]+' · Mr Patchy';
+ const previous=quiet && tab==='overview' && root.querySelector('#server-workspace-select')?.value===id
+  ? root.querySelector('#server-tab-body') : null;
  root.innerHTML=`<div class="server-back"><a href="#servers">← All servers</a><label>Server<select id="server-workspace-select" aria-label="Switch server">${hosts.map(item=>`<option value="${esc(item.id)}" ${item.id===id?'selected':''}>${esc(item.name)}</option>`).join('')}</select></label></div>`+
  heading(esc(h.name)+PatchyUI.upgradeBadge(h),esc(`${PatchyUI.endpoint(h.address,h.port)} · ${h.architecture||'Architecture not reported'}`),`<span>${badge(h.state)}</span>`+(isAdmin()&&!h.deleted_at&&tab!=='settings'?`<a class="button" href="${serverLink(id,'settings')}">Server settings</a><details class="lifecycle-actions"><summary>Server actions</summary><div class="actions"><button data-host-lifecycle="${esc(h.id)}">${h.enabled===false?'Enable':'Disable'} server</button><button data-host-delete="${esc(h.id)}">Delete server</button></div></details>`:''))+
  (inactive?`<div class="notice">${h.deleted_at?'Deleted from the managed fleet. Local SSH credentials were removed; these records are retained for review.':'Management disabled. Polling, queued operations, scheduled work and host AI requests are suspended. Existing remote agents and services continue running.'}</div>`:'')+
  `<nav class="server-tabs section-navigation" aria-label="Server sections">${PatchyUI.sectionNavigation(tabs,tab,key=>serverLink(id,key),['overview','packages','findings','security','settings'],SERVER_SECTION_GROUPS)}</nav><section id="server-tab-content" aria-label="${entry[1]}"><h2>${entry[1]}</h2><div id="server-tab-body">${PatchyUI.loading()}</div></section>${isAdmin()&&!['startup','findings'].includes(tab)?'<section id="server-ai-policy" class="card"></section>':''}`;
  root.querySelector('.heading').classList.add('server-workbench-heading');
  $('#server-workspace-select').onchange=event=>{const detail=(tab==='overview'&&['system','patching'].includes(parts[3])||tab==='startup'&&['files','coverage'].includes(parts[3])||tab==='history'&&['inventory','observations'].includes(parts[3]))?'/'+parts[3]:'';location.hash=serverLink(event.target.value,tab+detail);};
- const body=$('#server-tab-body'),context={root:body,hostId:id,host:h};
+ const body=$('#server-tab-body'),context={root:body,hostId:id,host:h,previous};
  const panel=$('#server-ai-policy');
  if(panel)renderServerAIPolicy(panel,id,Boolean(h.deleted_at)).catch(error=>{if(panel.isConnected)panel.innerHTML=PatchyUI.error('Unable to load server policy',esc(error.message));});
  if(h.deleted_at&&!hosts.some(item=>item.id===id)){const option=document.createElement('option');option.value=id;option.textContent=h.name+' (deleted)';option.selected=true;$('#server-workspace-select').append(option);}
@@ -72,11 +74,71 @@ function spoolCard(spool,hostId){
 }
 const serverFact=(label,value)=>`<div><dt>${label}</dt><dd>${esc(value??'Not reported')}</dd></div>`;
 
-async function serverOverview(revision,{root,hostId}){
+async function serverOverview(revision,{root,hostId,previous}){
+ const current=()=>currentView(revision,'servers') && root.isConnected;
  const requested=location.hash.slice(1).split('/')[3]||'summary';
  const section=['summary','system','patching'].includes(requested)?requested:'summary';
  if(section!==requested)history.replaceState(null,'',serverLink(hostId));
- const [data,spool]=await Promise.all([api('/hosts/'+hostId+'/summary'),section==='summary'?api('/hosts/'+hostId+'/spool-health').catch(()=>null):null]);if(!currentView(revision,'servers')||!root.isConnected)return;
+ const sections=[['summary','Summary'],['system','System & collector'],['patching','Patching status']];
+ if(section!=='summary'){
+  const label=sections.find(([key])=>key===section)[1];
+  $('#breadcrumb').textContent+=' / '+label;
+  document.title=label+' · '+document.title;
+ }
+ root.innerHTML=`<nav class="overview-sections" aria-label="Overview pages">${sections.map(([key,label])=>`<a href="${serverLink(hostId,key==='summary'?'overview':'overview/'+key)}" ${key===section?'aria-current="page" class="active"':''}>${label}</a>`).join('')}</nav>`;
+
+ // Each read owns its loading, failure and retry state. Keep the last completed
+ // panel visible while polling and discard responses after navigation.
+ async function loadPanel(key,label,path,format){
+  const panel=document.createElement('div');
+  panel.dataset.overviewPanel=key;
+  const last=previous?.querySelector(`[data-overview-panel="${key}"][data-loaded]`);
+  if(last){
+   panel.replaceChildren(...last.childNodes);
+   panel.dataset.loaded='';
+  }
+  root.append(panel);
+  async function load(){
+   if(!current() || panel.getAttribute('aria-busy')==='true')return;
+   panel.setAttribute('aria-busy','true');
+   panel.querySelector('.error-state')?.remove();
+   if(!panel.hasAttribute('data-loaded')){
+    panel.innerHTML=`<p class="card" role="status">Loading ${label}…</p>`;
+   }
+   try{
+    const result=await api('/hosts/'+encodeURIComponent(hostId)+'/'+path,'GET',undefined,AbortSignal.timeout(30000));
+    if(!current())return;
+    panel.innerHTML=format(result);
+    panel.dataset.loaded='';
+   }catch(error){
+    if(!current())return;
+    let reason=error.name==='TimeoutError'?'The request timed out.':esc(error.message);
+    if(panel.hasAttribute('data-loaded'))reason+=' Showing the previous result.';
+    const retry=`<button type="button" data-retry>Retry ${label}</button>`;
+    if(key==='spool' && !panel.hasAttribute('data-loaded')){
+     panel.innerHTML=spoolCard(null,hostId);
+     panel.firstElementChild.insertAdjacentHTML('beforeend',`<p role="alert">${reason}</p>${retry}`);
+    }else{
+     if(!panel.hasAttribute('data-loaded'))panel.replaceChildren();
+     panel.insertAdjacentHTML('beforeend',PatchyUI.error('Unable to load '+label,reason,retry));
+    }
+    panel.querySelector('[data-retry]').onclick=load;
+   }finally{panel.removeAttribute('aria-busy');}
+  }
+  await load();
+ }
+ const reads=[loadPanel('summary','server details','summary',data=>serverOverviewDetails(data,hostId,section))];
+ if(section==='summary')reads.push(loadPanel('spool','spool health','spool-health',spool=>spoolCard(spool,hostId)));
+ if(isAdmin()&&section==='summary'){const panel=document.createElement('section');panel.className='card file-status-panel';root.append(panel);fileStatusPanel(panel,hostId,current).catch(()=>{});}
+ if(sessionStorage.getItem('mrpatchy-enrollment-success:'+currentUser.username)===hostId){
+  const notice=document.createElement('div');notice.className='notice';notice.setAttribute('role','status');
+  notice.textContent='Installation verified. Review current agent health and monitoring data below.';
+  root.prepend(notice);
+ }
+ await Promise.all(reads);
+}
+
+function serverOverviewDetails(data,hostId,section){
  const {host:h,system,collector,counts,jobs,last_patch,lifecycle}=data;
  const reboot=data.reboot&&typeof data.reboot==='object'?data.reboot:{state:'not_reported',packages:[]};
  const rebootLabel={required:'Reboot required',not_required:'No reboot pending',not_reported:'Not reported'}[reboot.state]||'Not reported';
@@ -84,23 +146,15 @@ async function serverOverview(revision,{root,hostId}){
  const rebootCard=`<section class="card" data-reboot-state="${esc(reboot.state)}"><h3>Pending reboot</h3><p>${badge(reboot.state==='required'?'reboot required':reboot.state==='not_required'?'current':'unknown')} <strong>${esc(rebootLabel)}</strong></p><p>${esc(reboot.state==='required'?'Installed updates are not in effect until this server reboots. Mr Patchy does not reboot it from this view; schedule a reviewed reboot with patching policy.':reboot.state==='not_required'?'The last inventory reported no pending reboot.':'This server\'s agent has not reported pending-reboot state. Refresh after the agent is updated.')}</p>${rebootPackages}<dl class="server-facts">${serverFact('Reported',reboot.observed?date(reboot.observed):null)}</dl><p class="help">${esc(reboot.gap||'')}</p></section>`;
  const os=typeof system.os==='string'?system.os:JSON.stringify(system.os||{});
  const fresh=h.last_seen&&Date.now()/1000-h.last_seen>=0&&Date.now()/1000-h.last_seen<120;
- const sections=[['summary','Summary'],['system','System & collector'],['patching','Patching status']];
- if(section!=='summary'){const label=sections.find(([key])=>key===section)[1];$('#breadcrumb').textContent+=' / '+label;document.title=label+' · '+h.name+' · Mr Patchy';}
  const stats=`<div class="stats server-stats"><a class="stat" href="${serverLink(hostId,'packages')}"><label>Installed packages</label><strong>${counts.packages}</strong><small>${counts.held} held / version-locked</small></a><a class="stat accent" href="${serverLink(hostId,'patching')}"><label>Pending updates</label><strong>${counts.updates}</strong><small>${counts.overdue} past policy deadline</small></a><a class="stat" href="${serverLink(hostId,'investigations')}"><label>Unapproved behaviors</label><strong>${counts.unapproved}</strong><small>${counts.pending_ai} awaiting AI / retry</small></a><a class="stat ${h.integrity.length?'danger':''}" href="${serverLink(hostId,'findings')}"><label>Integrity findings</label><strong>${h.integrity.length}</strong><small>${fresh?'Recent server contact':'Server contact is stale, missing or future-dated'}</small></a></div>`;
  const lifecycleSource=['https://ubuntu.com/about/release-cycle','https://www.debian.org/releases/'].includes(lifecycle?.source?.url)?`<a href="${esc(lifecycle.source.url)}" target="_blank" rel="noopener noreferrer">Reviewed vendor lifecycle source ↗</a>`:'';
  const lifecycleGaps=Array.isArray(lifecycle?.coverage_gaps)&&lifecycle.coverage_gaps.length?`<div class="notice"><strong>Coverage gaps</strong><ul>${lifecycle.coverage_gaps.map(item=>`<li>${esc(item)}</li>`).join('')}</ul></div>`:'';
  const lifecycleCard=`<section class="card" data-os-lifecycle="${esc(lifecycle?.state||'unknown')}"><h3>OS lifecycle</h3><p>${badge(lifecycle?.state||'unknown')} <strong>${esc(lifecycle?.label||'Lifecycle not verified')}</strong></p><p>${esc(lifecycle?.message||'No verified lifecycle assessment is available.')}</p><dl class="server-facts">${serverFact('Release',lifecycle?.release)}${serverFact('Standard support through',lifecycle?.standard_until)}${serverFact('Extended support through',lifecycle?.extended_until)}${serverFact('Catalog reviewed',lifecycle?.catalog_reviewed)}</dl>${lifecycleGaps}<p class="help">This status is read-only and does not schedule or authorize an upgrade. ${lifecycleSource}</p></section>`;
- const summary=`${stats}<div class="server-grid"><section class="card"><h3>At a glance</h3><dl class="server-facts">${serverFact('Machine ID',system.machine_id)}${serverFact('Architecture',system.architecture)}${serverFact('Package manager',system.package_manager)}${serverFact('Last server contact',date(h.last_seen))}</dl><a class="button" href="${serverLink(hostId,'overview/system')}">System & collector details →</a></section>${lifecycleCard}${rebootCard}<section class="card server-overview-guide">${PatchyUI.mascot('working','server-guide-mascot')}<h3>A focused view of this server</h3><p class="help">Package counts and findings reflect stored observations. Missing or stale telemetry cannot establish that a server is healthy.</p><a class="button" href="${serverLink(hostId,'overview/patching')}">Review patching status →</a></section></div>${spoolCard(spool,hostId)}<section class="card"><h3>Integrity findings</h3>${h.integrity.length?`<ul>${h.integrity.map(item=>`<li><strong>${esc(item.path||'Collector')}</strong> — ${esc(item.issue||JSON.stringify(item))}</li>`).join('')}</ul>`:'<p class="help">No findings in the latest stored snapshot. This is not a clean-server assessment.</p>'}</section>`;
+ const summary=`${stats}<div class="server-grid"><section class="card"><h3>At a glance</h3><dl class="server-facts">${serverFact('Machine ID',system.machine_id)}${serverFact('Architecture',system.architecture)}${serverFact('Package manager',system.package_manager)}${serverFact('Last server contact',date(h.last_seen))}</dl><a class="button" href="${serverLink(hostId,'overview/system')}">System & collector details →</a></section>${lifecycleCard}${rebootCard}<section class="card server-overview-guide">${PatchyUI.mascot('working','server-guide-mascot')}<h3>A focused view of this server</h3><p class="help">Package counts and findings reflect stored observations. Missing or stale telemetry cannot establish that a server is healthy.</p><a class="button" href="${serverLink(hostId,'overview/patching')}">Review patching status →</a></section></div><section class="card"><h3>Integrity findings</h3>${h.integrity.length?`<ul>${h.integrity.map(item=>`<li><strong>${esc(item.path||'Collector')}</strong> — ${esc(item.issue||JSON.stringify(item))}</li>`).join('')}</ul>`:'<p class="help">No findings in the latest stored snapshot. This is not a clean-server assessment.</p>'}</section>`;
  const details=`<div class="server-grid"><section class="card"><h3>Identity & connection</h3><dl class="server-facts">${serverFact('Server ID',h.id)}${serverFact('SSH address',PatchyUI.endpoint(h.address,h.port))}${serverFact('Architecture',system.architecture)}${serverFact('Package manager',system.package_manager||'Not reported')}${serverFact('Machine ID',system.machine_id)}${serverFact('Pinned SSH fingerprint',h.fingerprint||'Not pinned')}</dl><details><summary>Operating system report</summary><pre>${esc(os||'Not reported')}</pre></details></section><section class="card"><h3>Collector & freshness</h3><dl class="server-facts">${serverFact('Last server contact',date(h.last_seen))}${serverFact('Inventory collected',date(system.collected))}${serverFact('Telemetry collected',date(collector.collected))}${serverFact('Integrity sweep',date(collector.hashed_at))}${serverFact('Processes in latest sample',collector.processes)}${serverFact('Managed files monitored',collector.managed_files)}</dl><p class="help">A recent connection alone does not prove the underlying inventory is current. These timestamps are independently reported observations.</p></section></div>`;
  const patching=`<section class="card"><h3>Patching status</h3><dl class="overview-job-counts">${serverFact('Running',jobs.running||0)}${serverFact('Queued',jobs.queued||0)}${serverFact('Recovery required',jobs.recovery_required||0)}</dl>${jobs.recovery_required?'<div class="notice" role="alert">Recovery is required. Review the operation outcome before starting more work.</div>':''}<p>Last repository check: ${date(h.last_repo)}</p>${h.repo_error?`<div class="notice">${esc(h.repo_error)}</div>`:''}${last_patch?`<p>Most recently submitted patch: ${badge(last_patch.state)} · ${date(last_patch.created)}</p>`:'<p class="help">No patch operations recorded yet.</p>'}<p class="help">Submission is not verified installation. Review operation outcomes and recovery holds before retrying work.</p><a href="${serverLink(hostId,'patching')}" class="button">View patching timeline →</a></section>${rebootCard}`;
  const upgradeNotice=PatchyUI.upgradeLabel(h)?`<div class="notice upgrade-notice" role="status"><strong>${esc(PatchyUI.upgradeLabel(h))}</strong><br>${esc(h.os_upgrade.message)} Detection only reports availability; nothing is started automatically. Use Servers → Manage → Plan distribution upgrade to review it.</div>`:'';
- root.innerHTML=`<nav class="overview-sections" aria-label="Overview pages">${sections.map(([key,label])=>`<a href="${serverLink(hostId,key==='summary'?'overview':'overview/'+key)}" ${key===section?'aria-current="page" class="active"':''}>${label}</a>`).join('')}</nav>${h.error?`<div class="notice">${esc(h.error)}</div>`:''}${upgradeNotice}<div class="server-overview-page" data-overview-section="${section}">${section==='summary'?summary:section==='system'?details:patching}</div>`;
- if(isAdmin()&&section==='summary'){const panel=document.createElement('section');panel.className='card file-status-panel';root.append(panel);fileStatusPanel(panel,hostId,()=>currentView(revision,'servers')).catch(()=>{});}
- if(sessionStorage.getItem('mrpatchy-enrollment-success:'+currentUser.username)===hostId){
-  const notice=document.createElement('div');notice.className='notice';notice.setAttribute('role','status');
-  notice.textContent='Installation verified. Review current agent health and monitoring data below.';
-  root.prepend(notice);
- }
+ return `${h.error?`<div class="notice">${esc(h.error)}</div>`:''}${upgradeNotice}<div class="server-overview-page" data-overview-section="${section}">${section==='summary'?summary:section==='system'?details:patching}</div>`;
 
 }
 

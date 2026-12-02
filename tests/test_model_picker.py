@@ -28,7 +28,7 @@ def test_discovery_requires_key_and_keeps_errors_redacted(admin,monkeypatch):
 
 
 @pytest.mark.parametrize('data',[{}, {'data':{}},{'data':[{}]},{'data':[{'id':'bad <script>'}]},{'data':[None]}])
-def test_invalid_model_lists_do_not_reach_ui(data,monkeypatch):
+def test_invalid_model_lists_do_not_reach_ui(admin,data,monkeypatch):
     monkeypatch.setattr(ai.transport,'get',lambda *a,**k:httpx.Response(200,json=data,request=httpx.Request('GET',ai.MODELS_URL)))
     with pytest.raises(ai.AIError,match='invalid model list'):ai.list_models('fixture-key')
 
