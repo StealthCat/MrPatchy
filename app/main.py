@@ -26,6 +26,7 @@ from .security import password_hash, verify, token_hash, seal, needs_rehash, der
 from . import ssh, apt, worker, tls, scheduling, ai, ai_runs, update_scores, install_times, package_history, packages as package_backend
 from . import ai_connection_inventory as ai_connections
 from . import asset_groups, host_assets
+from . import rollout_ring_store
 from .http_security import RequestSizeLimit
 from . import fleet_queries, operations, incidents, connections, host_lifecycle, notifications as notification_events, agent_spool_health, os_upgrade, os_lifecycle, recovery_readiness, freezes, reboot_status, resource_attention_notifications, integrity_sweep_notifications
 from .identity import User,consume_otp,new_secret
@@ -2427,6 +2428,57 @@ def metrics(user=Depends(viewer_user)):
     with Session() as s:
         counts={'hosts':s.scalar(select(func.count()).select_from(Host).where(Host.deleted_at==0)),'queued_jobs':s.scalar(select(func.count()).select_from(Job).where(Job.state=='queued')),'open_alerts':s.scalar(select(func.count()).select_from(operations.Alert).where(operations.Alert.state=='open'))}
         return PlainTextResponse(''.join('mrpatchy_'+name+' '+str(value)+'\n' for name,value in counts.items()))
+
+@app.get('/api/operations/rollout-ring-definitions')
+def ring_definition_list(limit:int=Query(default=50,ge=1,le=100),
+                         offset:int=Query(default=0,ge=0,le=2**31-1),user=Depends(viewer_user)):
+    with Session() as s:
+        return rollout_ring_store.summaries(s,limit,offset)
+
+
+@app.get('/api/operations/rollout-ring-definitions/{ring_id}')
+def ring_definition_get(ring_id:str,user=Depends(viewer_user)):
+    with Session() as s:
+        result=rollout_ring_store.get(s,ring_id)
+        if result is None:raise HTTPException(404,'Ring definition not found')
+        return result
+
+
+@app.post('/api/operations/rollout-ring-definitions',status_code=201)
+def ring_definition_create(body:rollout_ring_store.DefinitionInput,user=Depends(admin_user)):
+    with Session() as s:
+        result=rollout_ring_store.create(s,body,user['username'])
+        try:s.commit()
+        except IntegrityError as error:
+            raise HTTPException(409,'Ring definition name is already in use') from error
+        return result
+
+
+@app.put('/api/operations/rollout-ring-definitions/{ring_id}')
+def ring_definition_replace(ring_id:str,body:rollout_ring_store.RevisionInput,user=Depends(admin_user)):
+    with Session() as s:
+        try:
+            result=rollout_ring_store.replace(s,ring_id,body,user['username'])
+            if result is None:raise HTTPException(404,'Ring definition not found')
+            s.commit()
+        except rollout_ring_store.RevisionConflict as error:
+            raise HTTPException(409,str(error)) from error
+        except IntegrityError as error:
+            raise HTTPException(409,'Ring definition name is already in use') from error
+        return result
+
+
+@app.delete('/api/operations/rollout-ring-definitions/{ring_id}',status_code=204)
+def ring_definition_delete(ring_id:str,expected_revision:int=Query(ge=1,le=2**31-1),user=Depends(admin_user)):
+    with Session() as s:
+        try:
+            if not rollout_ring_store.remove(s,ring_id,expected_revision,user['username']):
+                raise HTTPException(404,'Ring definition not found')
+            s.commit()
+        except rollout_ring_store.RevisionConflict as error:
+            raise HTTPException(409,str(error)) from error
+        return Response(status_code=204)
+
 
 class RolloutInput(BaseModel):
     hosts:list[str]=Field(min_length=2,max_length=50)
