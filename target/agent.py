@@ -29,6 +29,7 @@ DEFAULT_SPOOL_BATCH_BYTES = 256*1024
 MIN_SPOOL_BATCH_BYTES = 16*1024
 MAX_SPOOL_BATCH_BYTES = 1024*1024
 SPOOL_CAPACITY_BYTES = 48_000_000
+EVENT_RESPONSE_BUDGET_BYTES = 2*1024*1024
 SPOOL_CONFIG_CACHE = {'identity':object(),'batch_limit_bytes':DEFAULT_SPOOL_BATCH_BYTES}
 SPOOL_CONFIG_LOCK = threading.Lock()
 
@@ -524,13 +525,30 @@ def pending_events():
         count=counters.get('queued_count',0);queued_bytes=counters.get('queued_bytes',0)
     oversize_batches=counters.get('dropped_oversize_batches',0);capacity_batches=counters.get('dropped_capacity_batches',0)
     dropped=counters.get('dropped',0)
-    return {'events':[{'id':r[0],'observed':r[1],**json.loads(r[2])} for r in rows],
-            'spool':{'pending':count,'queued_bytes':queued_bytes,'capacity_bytes':SPOOL_CAPACITY_BYTES,
+    report = {'events':[],
+            'spool':{'response_bytes':0,'response_budget_bytes':EVENT_RESPONSE_BUDGET_BYTES,
+                     'pending':count,'queued_bytes':queued_bytes,'capacity_bytes':SPOOL_CAPACITY_BYTES,
                      'batch_limit_bytes':batch_limit_bytes,'dropped':dropped,
                      'dropped_observations':counters.get('dropped_oversize_observations',0)+counters.get('dropped_capacity_observations',0),
                      'drop_reasons':{'oversize':{'batches':oversize_batches,'observations':counters.get('dropped_oversize_observations',0)},
                                      'capacity':{'batches':capacity_batches,'observations':counters.get('dropped_capacity_observations',0)},
                                      'unclassified_batches':max(0,dropped-oversize_batches-capacity_batches)}}}
+    def response_size():
+        # Match bridge.main's default JSON encoding, including escaping, spaces
+        # and the envelope. Account for the byte counter's own decimal digits.
+        while True:
+            size=len(json.dumps(report).encode())
+            if report['spool']['response_bytes']==size:return size
+            report['spool']['response_bytes']=size
+    for row in rows:
+        report['events'].append({'id':row[0],'observed':row[1],**json.loads(row[2])})
+        if response_size()>EVENT_RESPONSE_BUDGET_BYTES and len(report['events'])>1:
+            report['events'].pop()
+            break
+    # Always send the first whole batch, including an oversized legacy batch,
+    # so a retained observation cannot permanently block delivery.
+    response_size()
+    return report
 
 def acknowledge(ids):
     if not isinstance(ids,list) or len(ids)>8 or any(not isinstance(x,str) or len(x)!=36 for x in ids):
