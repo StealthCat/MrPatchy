@@ -144,14 +144,14 @@ async function overview(revision=renderRevision){
   await fleetFileStatus(revision,$('#content'),'overview');return;
  }
  const snapshot=[...hosts];
- const [d,spool]=requested==='overview/findings'?[]:await Promise.all([api('/dashboard'),api('/spool-health').catch(()=>null)]);
+ const [d,spool]=['overview/findings','overview/lifecycle'].includes(requested)?[]:await Promise.all([api('/dashboard'),api('/spool-health').catch(()=>null)]);
  if(!currentView(revision,'overview'))return;
  // A navigation that landed while the dashboard loaded owns the address; never rewrite it to #overview.
  const addressUnchanged=(location.hash.slice(1)||'overview')===requested;
  const root=$('#content'),now=Date.now()/1000,observations=snapshot.map(host=>({host,...fleetObservation(host,now)}));
- const section=requested==='overview/attention'?'attention':requested==='overview/monitoring'?'monitoring':requested==='overview/findings'?'findings':'summary';
- if(addressUnchanged&&!['overview','overview/attention','overview/monitoring','overview/findings'].includes(requested))history.replaceState(null,'','#overview');
- const entries=[['summary','Summary'],['attention','Server attention'],['monitoring','Monitoring'],['findings','Integrity findings'],...(isAdmin()?[['files','File status']]:[])];
+ const section=requested==='overview/attention'?'attention':requested==='overview/monitoring'?'monitoring':requested==='overview/findings'?'findings':requested==='overview/lifecycle'?'lifecycle':'summary';
+ if(addressUnchanged&&!['overview','overview/attention','overview/monitoring','overview/findings','overview/lifecycle'].includes(requested))history.replaceState(null,'','#overview');
+ const entries=[['summary','Summary'],['attention','Server attention'],['monitoring','Monitoring'],['findings','Integrity findings'],['lifecycle','OS support'],...(isAdmin()?[['files','File status']]:[])];
  const labels=Object.fromEntries(entries),link=key=>key==='summary'?'#overview':'#overview/'+key;
  $('#breadcrumb').textContent='Workspace / Overview / '+labels[section];document.title=labels[section]+' · Fleet Overview · Mr Patchy';
  const navigation='<nav class="overview-sections" aria-label="Fleet overview pages">'+PatchyUI.sectionNavigation(entries,section,link,entries.map(item=>item[0]),[])+'</nav>';
@@ -168,6 +168,8 @@ async function overview(revision=renderRevision){
  const stat=(label,value,detail,icon,style='',href='')=>`<${href?'a href="'+href+'"':'div'} class="stat ${style}">${PatchyUI.icon(icon)}<label>${label}</label><strong>${esc(value)}</strong><small>${detail}</small></${href?'a':'div'}>`;
  const intro=section==='findings'
   ?heading('Fleet integrity findings','Latest stored findings for enabled servers. Open a server to review its available records.')
+  :section==='lifecycle'
+  ?heading('OS support and migration','Servers whose verified release has ended, has passed standard support, or is inside the configured warning window. This report starts or schedules nothing.')
   :heading(section==='summary'?'Fleet overview':section==='attention'?'Server attention':'Monitoring coverage',section==='summary'?'Server contact, pending updates and patch deadlines.':section==='attention'?'Review contact gaps and stored findings before deciding what to do.':'Expected timing does not prove that a check succeeded.','<button class="primary" data-admin data-action="add">+ Add server</button>');
  const notice='<p class="help fleet-snapshot-note">This page combines stored snapshots, not a live health probe. Disabled servers are excluded from package totals. Contact freshness does not verify individual collectors, Docker readiness or malware protection.</p>';
  const tile=row=>`<article class="fleet-observation"><div class="fleet-observation-title">${PatchyUI.icon('servers')}<h3><a href="${serverLink(row.host.id)}">${esc(row.host.name)}</a></h3>${badge(row.kind)}</div><p class="help">${esc(row.host.address)} · ${esc(row.host.architecture||'Architecture not reported')}</p><strong>${esc(row.label)}</strong><p>${esc(row.reason)}</p><p class="help">Last contact: ${date(row.host.last_seen)}</p><a class="button" href="${serverLink(row.host.id)}">Open server →</a></article>`;
@@ -186,6 +188,8 @@ async function overview(revision=renderRevision){
   content=`<section class="card fleet-reading"><div class="toolbar" id="fleet-review-controls"><label>Find a server<input type="search" id="fleet-review-search" value="${esc(fleetReviewContext.q)}" placeholder="Name or address"></label><label>Review group<select id="fleet-review-filter"><option value="attention">Needs review</option><option value="all">All servers</option><option value="stale">Expired contact</option><option value="unknown">Unknown freshness</option><option value="disabled">Management disabled</option><option value="recent">Recent contact</option></select></label><button id="fleet-review-reset">Reset filters</button></div><p class="help" id="fleet-review-count" role="status"></p><div id="fleet-review-cards"></div><div class="actions"><button id="fleet-review-prev">Previous</button><span class="help" id="fleet-review-page"></span><button id="fleet-review-next">Next</button></div></section>`;
  }else if(section==='findings'){
   content='<section class="card" id="fleet-integrity-findings"></section>';
+ }else if(section==='lifecycle'){
+  content='<section class="card fleet-reading" id="fleet-os-migration" aria-live="polite"><p class="help">Loading the migration queue…</p></section>';
  }else{
   content=`<div class="fleet-summary-grid"><section class="card fleet-reading"><h2>Collection & timing</h2><dl class="fleet-coverage-list"><div><dt>Repository checks</dt><dd>Configured every ${esc(d.repo_minutes)} minutes; package candidates come from central signed metadata.</dd></div><div><dt>Process observations</dt><dd>Normally sampled every 30 seconds. Short-lived activity can be missed.</dd></div><div><dt>Integrity observations</dt><dd>Managed files are normally checked every five minutes. This is bounded coverage, not a full filesystem scan.</dd></div><div><dt>Contact freshness</dt><dd>This view uses a two-minute window. Missing, expired or future timestamps cannot certify availability. Check each server's System & collector page for independent collection times.</dd></div></dl></section><section class="hero fleet-guide"><div><h2>AI and collection coverage</h2><p>AI triage is optional. Per-server pause and global policy govern provider calls; deterministic collection continues. Historical findings remain available.</p><a class="button" href="#servers">Choose a server →</a></div>${PatchyUI.mascot('inspect')}</section></div>
    <section class="card fleet-reading"><h2>Coverage has boundaries</h2><p>Recent contact is not proof that patching succeeded, a reboot took effect, an endpoint is clean, or every collector is current. Package totals describe retained inventory for enabled servers; held packages may still have candidates.</p><p>Review target errors, individual collection timestamps and operation outcomes. The deployment-health dashboard, remote readiness and expanded automatic protection remain unfinished.</p><div class="quick-links"><a href="#activity">${PatchyUI.icon('activity')} Review operation outcomes</a><a href="#servers">${PatchyUI.icon('servers')} Open server details</a>${isAdmin()?'<a href="#security">'+PatchyUI.icon('shield')+' Review security coverage</a><a href="#activity/workers">'+PatchyUI.icon('activity')+' Inspect worker reports</a>':''}</div></section>`;
@@ -196,6 +200,7 @@ async function overview(revision=renderRevision){
   renderFleetIntegrityFindings(root.querySelector('#fleet-integrity-findings'),integrityRows());
   return;
  }
+ if(section==='lifecycle'){renderOsMigrationQueue(root.querySelector('#fleet-os-migration'),revision);return;}
  if(section!=='attention')return;
  const state=fleetReviewContext,search=$('#fleet-review-search'),filter=$('#fleet-review-filter');filter.value=state.filter;
  const draw=()=>{
@@ -208,6 +213,29 @@ async function overview(revision=renderRevision){
  $('#fleet-review-reset').onclick=()=>{Object.assign(state,{q:'',filter:'attention',offset:0});search.value='';filter.value='attention';draw();search.focus();};
  bindPager(state,12,'#fleet-review',draw);
  draw();
+}
+const osMigrationContext={offset:0,evidence:0};
+async function renderOsMigrationQueue(root,revision){
+ const size=50,state=osMigrationContext;
+ let result;
+ try{result=await api('/os-lifecycle/migration-queue?'+new URLSearchParams({limit:size,offset:state.offset,evidence_limit:size,evidence_offset:state.evidence}));}
+ catch(error){if(currentView(revision,'overview')&&root.isConnected){root.innerHTML=empty('Migration queue could not be loaded',esc(error.message),'<button id="os-migration-retry">Retry</button>');root.querySelector('#os-migration-retry').onclick=()=>renderOsMigrationQueue(root,revision);}return;}
+ if(!currentView(revision,'overview')||!root.isConnected)return;
+ const days=n=>n<0?Math.abs(n).toLocaleString()+' day'+(n===-1?'':'s')+' ago':n===0?'today':'in '+n.toLocaleString()+' day'+(n===1?'':'s');
+ const path=c=>c?esc(c.label)+' <span class="help">('+esc(c.method)+')</span>':'<span class="help">None known</span>';
+ const windowNote=result.warning_days?'Warning window: '+esc(result.warning_days)+' days.':'The advance warning window is off; only ended or past-standard releases are listed.';
+ const groups=result.groups.map(g=>`<section class="os-migration-group" aria-label="${esc(g.label)}"><h3>${esc(g.label)}</h3><p class="help">Earliest deadline ${esc(g.deadline)} · Supported path: ${path(g.candidate)}</p><div class="table-wrap"><table><thead><tr><th>Server</th><th>Phase</th><th>Deadline</th><th>Days remaining</th><th>Last contact</th></tr></thead><tbody>${g.servers.map(r=>`<tr><td><a href="${serverLink(r.host_id)}">${esc(r.name)}</a></td><td>${esc(r.phase_label)}${r.coverage_gaps.length?'<br><span class="help">'+r.coverage_gaps.map(esc).join(' ')+'</span>':''}</td><td>${esc(r.deadline)}</td><td>${esc(days(r.days_remaining))}</td><td>${date(r.last_seen)}</td></tr>`).join('')}</tbody></table></div></section>`).join('');
+ const ev=result.needs_evidence,evidence=ev.items.map(r=>`<tr><td><a href="${serverLink(r.host_id)}">${esc(r.name)}</a></td><td>${esc([r.vendor,r.release].filter(Boolean).join(' ')||'Not identified')}</td><td>${esc(r.reason)}</td></tr>`).join('');
+ const pager=(prefix,offset,total)=>total>size?`<div class="actions"><button id="${prefix}-prev"${offset?'':' disabled'}>Previous</button><span class="help">Page ${offset/size+1} of ${Math.ceil(total/size)}</span><button id="${prefix}-next"${offset+size>=total?' disabled':''}>Next</button></div>`:'';
+ root.innerHTML=`<div class="card-head"><div><h2>Migration queue</h2><p class="help" role="status">${result.total.toLocaleString()} server${result.total===1?'':'s'} to plan, sorted by deadline. ${windowNote} Lifecycle catalog reviewed ${esc(result.catalog_reviewed)}.</p></div></div>
+  ${groups||empty('No verified release needs migrating','No enabled server with verified lifecycle evidence is past standard support or inside the warning window. Servers listed under Needs evidence are not included.')}
+  ${pager('os-migration',state.offset,result.total)}
+  <h2>Needs evidence (${ev.total.toLocaleString()})</h2><p class="help">Missing, stale, unmatched or unsupported releases. These are not verified as supported and are never counted as safe.</p>
+  ${evidence?`<div class="table-wrap"><table><thead><tr><th>Server</th><th>Reported release</th><th>Why</th></tr></thead><tbody>${evidence}</tbody></table></div>`:'<p class="help">Every enabled server has current, matched lifecycle evidence.</p>'}
+  ${pager('os-evidence',state.evidence,ev.total)}
+  <p class="help">This page is a report. It never starts, schedules or approves an upgrade; open a server to prepare a reviewed release plan.</p>`;
+ const move=(id,key,delta)=>{const button=root.querySelector('#'+id);if(button)button.onclick=()=>{state[key]=Math.max(0,state[key]+delta);renderOsMigrationQueue(root,revision);};};
+ move('os-migration-prev','offset',-size);move('os-migration-next','offset',size);move('os-evidence-prev','evidence',-size);move('os-evidence-next','evidence',size);
 }
 const fleetIntegrityContext={offset:0};
 function renderFleetIntegrityFindings(root,rows){

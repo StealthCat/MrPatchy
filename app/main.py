@@ -609,6 +609,18 @@ def host_asset_update(host_id:str,body:host_assets.AssetUpdate,user=Depends(admi
         return result
 
 
+@app.get('/api/os-lifecycle/migration-queue')
+def os_migration_queue_view(limit:int=Query(50,ge=1,le=200),offset:int=Query(0,ge=0,le=100000),
+                            evidence_limit:int=Query(50,ge=1,le=200),evidence_offset:int=Query(0,ge=0,le=100000),
+                            user=Depends(viewer_user)):
+    """Report-only migration queue from stored inventory summaries; starts or schedules nothing (#1948)."""
+    from . import os_migration_queue
+    with Session() as s:
+        cfg=config(s)
+        return os_migration_queue.build(s,time.time(),cfg['repo_minutes']*120,cfg.get('os_lifecycle_warning_days',0),
+                                        limit=limit,offset=offset,evidence_limit=evidence_limit,evidence_offset=evidence_offset)
+
+
 @app.get('/api/hosts')
 def hosts(deleted:bool=False,user=Depends(viewer_user)):
     if deleted and user['role']!='admin':raise HTTPException(403,'Administrator access required')
