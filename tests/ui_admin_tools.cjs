@@ -218,19 +218,70 @@ module.exports=async(page,capture)=>{
 
  // Incident case owner and notes, with stale ownership reported in place.
  const caseUrl='**/api/hosts/*/security/incidents/incident-1/';
- let ownerBody=null,noteBody=null;
- await page.route(caseUrl+'case',route=>route.fulfill({json:{owner:'',revision:0}}));
+ let ownerBody=null,noteBody=null,priorityBody=null;
+ const originalDeadline=Date.UTC(2026,5,1,14,30,37)/1000;
+ let caseState={owner:'',revision:0,severity:'high',deadline:originalDeadline,overdue:true};
+ let priorityConflict=false;
+ await page.route(caseUrl+'case',route=>{
+  if(route.request().method()==='PUT'){
+   priorityBody=route.request().postDataJSON();
+   if(priorityConflict)return route.fulfill({status:409,json:{detail:'Case changed; reopen it before saving'}});
+   caseState={...caseState,severity:priorityBody.severity,deadline:priorityBody.deadline,
+    revision:caseState.revision+1,overdue:priorityBody.deadline!==null};
+  }
+  return route.fulfill({json:caseState});
+ });
  await page.route(caseUrl+'owner',route=>{ownerBody=route.request().postDataJSON();return route.fulfill({status:409,json:{detail:'Case ownership changed; refresh before assigning'}});});
  await page.route(caseUrl+'notes',route=>{noteBody=route.request().postDataJSON();return route.fulfill({json:{recorded:true}});});
- await page.evaluate(hostId=>AdminTools.incidentCase(hostId,{id:'incident-1',evidence:{path:'/tmp/sample'}},null),host);
+ const incidentList='**/api/hosts/*/security/incidents?offset=0';
+ await page.route(incidentList,route=>route.fulfill({json:{items:[{
+  id:'incident-1',evidence:{path:'/tmp/sample'},state:'open',updated:originalDeadline
+ }],more:false}}));
+ await page.goto(url('/#servers/'+encodeURIComponent(host)+'/security'));
+ await page.locator('#security-incidents').getByRole('button',{name:'Incident case'}).click();
+ await page.getByRole('heading',{name:'Incident case',exact:true}).waitFor();
  const serverName=await page.evaluate(hostId=>hostName(hostId),host);
  assert.ok((await page.locator('#modal-body').textContent()).includes('Server: '+serverName),'the case dialog names its server');
+ const priorityForm=page.locator('#incident-priority-form');
+ const severity=priorityForm.getByLabel('Severity');
+ const deadline=priorityForm.getByLabel('Response deadline');
+ assert.equal(await severity.inputValue(),'high');
+ assert.equal(await deadline.inputValue(),await page.evaluate(t=>AdminTools.toLocalInput(t),originalDeadline));
+ await priorityForm.getByText('Response deadline overdue').waitFor();
+ const viewport=page.viewportSize();
+ for(const width of [320,768,1440]){
+  await page.setViewportSize({width,height:viewport.height});
+  assert.ok(await page.locator('#modal').evaluate(dialog=>dialog.scrollWidth<=dialog.clientWidth+1),'Incident case fits without horizontal scrolling at '+width);
+  if(capture){await priorityForm.scrollIntoViewIfNeeded();await capture('incident-case-'+width,false);}
+ }
+ await page.setViewportSize(viewport);
+ await severity.selectOption('critical');
+ await priorityForm.getByLabel('Reason').fill('Escalating the investigation');
+ await priorityForm.getByRole('button',{name:'Save case priority'}).click();
+ await priorityForm.getByRole('status').filter({hasText:'Case priority saved.'}).waitFor();
+ assert.deepEqual(priorityBody,{severity:'critical',deadline:originalDeadline,reason:'Escalating the investigation',expected_revision:0});
+
+ await deadline.fill('');
+ await priorityForm.getByLabel('Reason').fill('Clearing the case deadline');
+ await priorityForm.getByRole('button',{name:'Save case priority'}).click();
+ await priorityForm.getByText('No response deadline').waitFor();
+ assert.deepEqual(priorityBody,{severity:'critical',deadline:null,reason:'Clearing the case deadline',expected_revision:1});
+
+ priorityConflict=true;
+ const localDeadline='2026-06-02T10:45';
+ await deadline.fill(localDeadline);
+ await priorityForm.getByLabel('Reason').fill('Updating the case deadline');
+ await priorityForm.getByRole('button',{name:'Save case priority'}).click();
+ await priorityForm.getByRole('status').filter({hasText:'reopen it before saving'}).waitFor();
+ assert.equal(await deadline.inputValue(),localDeadline);
+ assert.equal(priorityBody.deadline,await page.evaluate(value=>new Date(value).getTime()/1000,localDeadline));
+ assert.equal(priorityBody.expected_revision,2);
  const ownerForm=page.locator('#incident-owner-form');
  await ownerForm.locator('[name=owner]').selectOption('admin');
  await ownerForm.locator('[name=reason]').fill('Taking this investigation');
  await ownerForm.getByRole('button',{name:'Save owner'}).click();
  await ownerForm.locator('[role=status]').filter({hasText:'refresh before assigning'}).waitFor();
- assert.deepEqual(ownerBody,{owner:'admin',reason:'Taking this investigation',expected_revision:0});
+ assert.deepEqual(ownerBody,{owner:'admin',reason:'Taking this investigation',expected_revision:2});
  const noteForm=page.locator('#incident-note-form');
  await noteForm.locator('[name=note]').fill('Hash matches a known test file.');
  await noteForm.getByRole('button',{name:'Add note'}).click();
@@ -238,6 +289,7 @@ module.exports=async(page,capture)=>{
  assert.deepEqual(noteBody,{note:'Hash matches a known test file.'});
  await page.locator('#close-modal').click();
  for(const suffix of ['case','owner','notes'])await page.unroute(caseUrl+suffix);
+ await page.unroute(incidentList);
 
  // A case dialog whose requests finish after navigation is discarded, not opened on the new page.
  let releaseCase;const caseGate=new Promise(resolve=>releaseCase=resolve);let caseLoaded=false;
