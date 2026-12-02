@@ -1,5 +1,6 @@
 const assert=require('assert/strict');
 module.exports=async(page,capture=async()=>{})=>{
+ const prior=await page.evaluate(()=>({selected,view:scheduleView,date:scheduleDate.getTime()}));
  const today=new Date(),due=Math.floor(today.getTime()/1000)-60;
  const event={id:'fixture:'+due,schedule_id:'fixture',title:'Daily updates',start:due,end:due+7200,trigger:'regular',servers:21,states:{blocked:20,failed:1},timezone:'UTC',reasons:[{state:'blocked',count:20,detail:'Recovery policy differs from the approved schedule; review and save the schedule'},{state:'failed',count:1,detail:'Repository signature expired'}]};
  const rows=Array.from({length:21},(_,i)=>({id:'run-'+i,host_id:i?'beta':'alpha',state:i===20?'failed':'blocked',detail:i===0?'<img src=x onerror="window.scheduleInjected=true"> Recovery policy differs':i===20?'Reason was not recorded for this run.':'Recovery policy differs',job_id:i===0?'patch-alpha':'',refresh_id:''}));
@@ -10,6 +11,7 @@ module.exports=async(page,capture=async()=>{})=>{
  });
  await page.goto(new URL('/#schedules',page.url()).href);
  await page.locator('#calendar-view').selectOption('day');
+ await page.locator('#calendar-date').fill(await page.evaluate(()=>localDay(new Date())));
  const card=page.locator('.calendar-event').first();
  await card.getByText('Repository signature expired',{exact:false}).waitFor();
  assert.match(await card.innerText(),/Recovery policy differs/);
@@ -68,6 +70,7 @@ module.exports=async(page,capture=async()=>{})=>{
  await page.keyboard.press('Escape');
  await page.unroute('**/api/jobs?host_id=alpha&*');
  await page.unroute('**/api/hosts/alpha/summary');await page.unroute('**/api/hosts/alpha/patching?*');await page.unroute('**/api/schedules/results?*');
+ await page.evaluate(value=>{selected=value.selected;scheduleView=value.view;scheduleDate=new Date(value.date);},prior);
  await page.goto(new URL('/#schedules',page.url()).href);
  await page.setViewportSize({width:1440,height:1000});
 };

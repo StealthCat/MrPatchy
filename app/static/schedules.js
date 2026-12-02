@@ -9,7 +9,7 @@ function scheduleResultLink(run){
  return operation?`<a href="${serverLink(run.host_id,'patching/jobs/'+encodeURIComponent(operation))}">Open ${run.job_id?'patch':'repository check'} operation →</a>`:'';
 }
 function scheduleReasons(event){
- const reasons=(event.reasons||[]).map(r=>`<p class="schedule-reason"><strong>${esc(r.state)}${r.count>1?' ('+r.count+' servers)':''}:</strong> ${esc(r.detail)}</p>`).join('');
+ const reasons=(event.reasons||[]).map(r=>`<p class="schedule-reason"><strong>${esc(r.state)}${r.count>1?' ('+r.count+' runs)':''}:</strong> ${esc(r.detail)}</p>`).join('');
  const recorded=Object.values(event.states||{}).some(n=>n>0);
  return reasons+(recorded?`<button type="button" class="quiet" data-schedule-results="${esc(event.id)}">View server results</button>`:'');
 }
