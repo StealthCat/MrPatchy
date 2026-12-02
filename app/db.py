@@ -116,9 +116,17 @@ def config(s):
     return config_from_setting(s.get(Setting, 'config'))
 
 
-def config_from_setting(item):
+def configured_settings(s):
+    """Saved preferences for editors and migrations, including while AI is paused."""
+    return config_from_setting(s.get(Setting, 'config'), apply_pause=False)
+
+
+def config_from_setting(item, *, apply_pause=True):
     values=item.value if item else {}
     result={**DEFAULTS,**values}
+    result['ai_integration_paused'] = values.get('ai_integration_paused', False) is not False
+    if apply_pause and result['ai_integration_paused']:
+        result['ai_enabled'] = False
     # Existing installations that never chose a mode read as legacy. Startup
     # moves them once to the non-expanding shared rate (ai_control_migration,
     # #1039); an explicitly saved 'legacy' is kept.

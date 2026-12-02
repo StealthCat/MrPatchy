@@ -1,3 +1,9 @@
+## 1.170.0 — 2026-12-02
+
+1. [PR #2050](https://github.com/StealthCat/MrPatchy/pull/2050): Server Overview loads summary, spool and file-assessment panels independently with bounded reads and local retries, preserving completed panels during quiet refresh and supporting keyboard entry on File status routes. Settings → AI & models adds a persistent, audited, administrator-only workspace pause for new provider admissions, model discovery and connection tests. Compatibility: additive endpoint/settings behavior, no schema migration or role change; saved models, keys, budgets, queues and per-server preferences remain intact. Limits: requests admitted before pausing can finish, and the pause does not interrupt in-flight provider work. Runtime response authorization remains unchanged. Fixes #2030.
+
+Integrated through [PR #2050](https://github.com/StealthCat/MrPatchy/pull/2050).
+
 ## 1.169.2 — 2026-12-02
 
 1. [PR #2058](https://github.com/StealthCat/MrPatchy/pull/2058): Added a fleet Security → Triage queue for unresolved pending, failed, medium-, high- and unknown-risk findings. Status filters apply before pagination, and escaped links open the exact finding on its server. Read-only summaries preserve existing viewer/host authorization and Investigation history. Compatibility: additive queue mode; default and exact-finding responses are unchanged, with no migration, provider, polling, scheduling or response-authorization changes. Limit: page numbers may shift as the live queue changes. Fixes #1979.

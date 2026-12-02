@@ -97,7 +97,7 @@ def test_real_server_failure_is_branded_without_exception_details(browser_client
     from app import main
     def failed(*args, **kwargs):
         raise RuntimeError('private database credentials')
-    monkeypatch.setattr(main, 'FileResponse', failed)
+    monkeypatch.setattr(main, 'HTMLResponse', failed)
     result = browser_client.get('/', headers={'Accept': 'text/html'})
     assert result.status_code == 500 and 'A wrench in the works.' in result.text
     assert 'private database credentials' not in result.text
@@ -117,7 +117,7 @@ def test_real_forbidden_page_keeps_403_and_hides_detail(browser_client, monkeypa
     from fastapi import HTTPException
     def forbidden(*args, **kwargs):
         raise HTTPException(403, 'private access detail')
-    monkeypatch.setattr(main, 'FileResponse', forbidden)
+    monkeypatch.setattr(main, 'HTMLResponse', forbidden)
     response = browser_client.get('/', headers={'Accept': 'text/html'})
     assert response.status_code == 403 and 'This workbench is off limits.' in response.text
     assert 'private access detail' not in response.text
@@ -127,7 +127,7 @@ def test_real_forbidden_page_keeps_403_and_hides_detail(browser_client, monkeypa
 def test_real_redirect_can_still_be_followed(browser_client, monkeypatch):
     from app import main
     from starlette.responses import RedirectResponse
-    monkeypatch.setattr(main, 'FileResponse', lambda *args, **kwargs: RedirectResponse('/static/license.html', status_code=302))
+    monkeypatch.setattr(main, 'HTMLResponse', lambda *args, **kwargs: RedirectResponse('/static/license.html', status_code=302))
     response = browser_client.get('/', headers={'Accept': 'text/html'}, follow_redirects=True)
     assert response.status_code == 200
     assert response.history[0].status_code == 302

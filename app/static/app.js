@@ -18,7 +18,7 @@ function apiErrorMessage(detail){
  if(detail&&typeof detail==='object'&&typeof detail.msg==='string')return detail.msg.slice(0,200);
  return '';
 }
-async function api(path,method='GET',body){const session=sessionRevision;const r=await fetch('/api'+path,{method,headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:body===undefined?undefined:JSON.stringify(body)});const text=await r.text();let data={},parsed=true;if(text){try{data=JSON.parse(text);}catch{parsed=false;}}if(session!==sessionRevision&&path!=='/sso')throw Error('Session changed; previous response discarded');if(!r.ok){if(r.status===401)showLogin(csrf?'Session expired. Sign in again.':'');throw Object.assign(Error(apiErrorMessage(parsed&&data?data.detail:undefined)||`Request failed (HTTP ${r.status}${r.statusText?' '+r.statusText:''})`),{status:r.status});}if(!parsed)throw Error(`Unexpected non-JSON response (HTTP ${r.status})`);return data;}
+async function api(path,method='GET',body,signal){const session=sessionRevision;const r=await fetch('/api'+path,{method,signal,headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:body===undefined?undefined:JSON.stringify(body)});const text=await r.text();let data={},parsed=true;if(text){try{data=JSON.parse(text);}catch{parsed=false;}}if(session!==sessionRevision&&path!=='/sso')throw Error('Session changed; previous response discarded');if(!r.ok){if(r.status===401)showLogin(csrf?'Session expired. Sign in again.':'');throw Object.assign(Error(apiErrorMessage(parsed&&data?data.detail:undefined)||`Request failed (HTTP ${r.status}${r.statusText?' '+r.statusText:''})`),{status:r.status});}if(!parsed)throw Error(`Unexpected non-JSON response (HTTP ${r.status})`);return data;}
 function toast(message,global=false){
  const target=global?$('#toast'):$('#modal').open?$('#modal-message'):$('#toast');
  target.textContent=message;target.classList.remove('hidden');target.style.display='block';
@@ -61,10 +61,11 @@ function modalRequest(){
  const sameSession=()=>session===sessionRevision;
  return {active,sameSession,close(message){if(!sameSession())return false;if(active())$('#modal').close();toast(message,true);return true;},error(error){if(!sameSession())return false;toast(error.message,!active());return true;}};
 }
-let quietRender=false;
+let quietRender=false, activeRender=0;
 async function render(){
  const quiet=quietRender;quietRender=false;
  const revision=++renderRevision;
+ activeRender=revision;
  const startHash=location.hash;
  let requested=location.hash.slice(1)||'overview';
  requested=requested.split('?')[0];
@@ -97,9 +98,10 @@ async function render(){
   document.title=PatchyUI.pages[page]+' · Mr Patchy';
   if(!hosts.some(h=>h.id===selected))selected=hosts[0]?.id||'';
   if(!quiet)$('#content').innerHTML=PatchyUI.loading();
-  await ({files:fleetFileStatus,security:fleetSecurityCoverage,overview,servers,packages,updates:fleetUpdates,repositories,investigations,'triage-queue':triageQueue,activity,schedules,settings,history:packageHistory,users,'ai-logs':aiDiagnostics,notifications:revision=>NotificationShell.center(revision)}[page])(revision);
+  await ({files:fleetFileStatus,security:fleetSecurityCoverage,overview,servers:rev=>servers(rev,quiet),packages,updates:fleetUpdates,repositories,investigations,'triage-queue':triageQueue,activity,schedules,settings,history:packageHistory,users,'ai-logs':aiDiagnostics,notifications:revision=>NotificationShell.center(revision)}[page])(revision);
   flushNavToast(revision);
  }catch(error){if(revision===renderRevision)pendingNavToast=null;if(revision===renderRevision&&!$('#shell').classList.contains('hidden')){$('#content').innerHTML='<h1 id="page-title" tabindex="-1">Unable to load this view.</h1>'+PatchyUI.error('Let’s try that again.',esc(error.message),'<button id="retry-view" class="primary">Retry loading</button>');$('#retry-view').onclick=render;}}
+ finally{if(activeRender===revision)activeRender=0;}
 }
 // Background refresh: keep the old view while fetching, then restore scroll and focus.
 function focusKey(el){
@@ -115,13 +117,13 @@ function restoreFocus(key){
 }
 async function refreshInBackground(){
  const root=$('#content');
- if(root.querySelector('details[open]'))return;
+ if(activeRender===renderRevision || root.querySelector('details[open], [data-overview-panel][aria-busy=true]'))return;
  const y=window.scrollY,active=document.activeElement,key=focusKey(active),before=renderRevision,nodes=[...root.childNodes],html=root.innerHTML;
  quietRender=true;
  await render();
  if(renderRevision!==before+1)return;
  // Unchanged data: put the original nodes back so DOM, focus and assistive-technology context survive.
- if(root.innerHTML===html){root.replaceChildren(...nodes);if(key&&active&&root.contains(active))active.focus({preventScroll:true});window.scrollTo(0,y);return;}
+ if(!root.querySelector('[data-overview-panel]')&&root.innerHTML===html){root.replaceChildren(...nodes);if(key&&active&&root.contains(active))active.focus({preventScroll:true});window.scrollTo(0,y);return;}
  window.scrollTo(0,y);restoreFocus(key);
 }
 // Fleet contact is an observation, never a component readiness or protection claim.
@@ -136,13 +138,17 @@ function fleetObservation(host,now){
 }
 async function overview(revision=renderRevision){
  const requested=location.hash.slice(1)||'overview';
+ if(requested==='overview/files'&&isAdmin()){
+  $('#breadcrumb').textContent='Workspace / Overview / File status';
+  document.title='File status · Fleet Overview · Mr Patchy';
+  await fleetFileStatus(revision,$('#content'),'overview');return;
+ }
  const snapshot=[...hosts];
  const [d,spool]=requested==='overview/findings'?[]:await Promise.all([api('/dashboard'),api('/spool-health').catch(()=>null)]);
  if(!currentView(revision,'overview'))return;
  // A navigation that landed while the dashboard loaded owns the address; never rewrite it to #overview.
  const addressUnchanged=(location.hash.slice(1)||'overview')===requested;
  const root=$('#content'),now=Date.now()/1000,observations=snapshot.map(host=>({host,...fleetObservation(host,now)}));
- if(requested==='overview/files'&&isAdmin()){await fleetFileStatus(revision,$('#content'),'overview');return;}
  const section=requested==='overview/attention'?'attention':requested==='overview/monitoring'?'monitoring':requested==='overview/findings'?'findings':'summary';
  if(addressUnchanged&&!['overview','overview/attention','overview/monitoring','overview/findings'].includes(requested))history.replaceState(null,'','#overview');
  const entries=[['summary','Summary'],['attention','Server attention'],['monitoring','Monitoring'],['findings','Integrity findings'],...(isAdmin()?[['files','File status']]:[])];
@@ -260,9 +266,9 @@ function pagedRows(state,rows,size,prefix){
 function bindPager(state,size,prefix,draw){
  for(const [suffix,step] of [['prev',-size],['next',size]])$(prefix+'-'+suffix).onclick=()=>{state.offset+=step;draw();$(prefix+'-count').scrollIntoView({block:'nearest'});};
 }
-async function servers(revision=renderRevision){
+async function servers(revision=renderRevision,quiet=false){
  if(location.hash==='#servers/deleted')return deletedServers(revision);
- if(location.hash.startsWith('#servers/'))return serverWorkspace(revision);
+ if(location.hash.startsWith('#servers/'))return serverWorkspace(revision,quiet);
  const root=$('#content'),state=serverListContext;
  root.innerHTML=heading('Server inventory','Filter managed servers by name, address or status.','<button class="primary" data-admin data-action="add">+ Add server</button>'+(isAdmin()?'<a class="button" href="#servers/deleted">Deleted servers</a>':''))+`
  <section class="card server-directory" aria-label="Managed servers"><div class="toolbar" id="server-list-controls"><label>Find a server<input id="server-list-search" type="search" placeholder="Name, address or architecture" value="${esc(state.q)}"></label><label>Management<select id="server-list-state"><option value="all">All servers</option><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select></label>${isAdmin()?'<label>Server AI<select id="server-list-ai"><option value="all">All servers</option><option value="paused">AI paused</option><option value="active">AI not paused</option></select></label>':''}<button id="server-list-clear">Reset filters</button></div>${isAdmin()?'<p class="help">Server AI shows each server\'s stored pause setting. A server that is not paused still needs global AI to be enabled and configured.</p>':''}<p class="help" id="server-list-count" role="status"></p><div id="server-list-cards"></div><div class="actions server-list-pagination"><button id="server-list-prev">Previous</button><span id="server-list-page" class="help"></span><button id="server-list-next">Next</button></div></section><section class="card" id="fleet-patch-compliance" aria-label="Patch compliance"></section><section class="card" id="saved-fleet-queries"></section>`;
@@ -876,4 +882,4 @@ workspaceNav.addEventListener('keydown', event => {
   navigationToggle.focus();
  }
 });
-$('.skip-link').onclick=event=>{event.preventDefault();const target=$('#shell').classList.contains('hidden')?$('#login-form [name=username]'):$('#page-title');target?.focus();target?.scrollIntoView({block:'start'});};
+$('.skip-link').onclick=event=>{event.preventDefault();const target=$('#shell').classList.contains('hidden')?$('#login-form [name=username]'):($('#page-title')||$('#content'));target?.focus();target?.scrollIntoView({block:'start'});};

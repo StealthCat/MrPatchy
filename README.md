@@ -52,6 +52,10 @@ Overview summary cards reflow to the available content width. Decorative imagery
 
 The 30-second Fleet Overview and Servers background refresh keeps the current view visible while it fetches, preserves scroll position and keyboard focus, and reuses the existing DOM when the rendered result is unchanged. An open details panel defers that background refresh; manual refresh, navigation and Retry still show their normal loading state.
 
+The Server Overview shows its navigation immediately and loads summary, spool health and file assessments independently. Each panel has a 30-second read timeout and its own retry; a quiet refresh keeps completed panels visible and ignores older responses. The File status routes support keyboard entry while data is loading, and frontend assets are revalidated as a matched release.
+
+**Settings → AI & models** includes a persistent, audited administrator control to pause new AI provider work across the workspace, including model discovery and connection tests. Requests already admitted may finish. Pausing preserves saved models, keys, budgets, queues and per-server settings; administrators can still edit configuration offline.
+
 Select **Available patches** in the navigation, or the **Updates available** card on **Overview**, to list every available package update across active servers without opening servers one at a time. The list pages on the server, with no per-server cap, and can be searched by package and filtered by server, priority and status. Each row shows the server (linked to its Packages tab), package and architecture, installed and candidate versions, priority, policy deadline, status (available, queued, held or not installable) and repository-check freshness. The unfiltered total matches the Overview count. Switch the scope to list retained candidates on disabled servers separately; deleted servers never appear. The view is read-only: installation is still reviewed and approved per server.
 
 Security scan forms use cards, related evidence and pager actions have consistent spacing, and the File integrity startup-browser action appears below its baseline heading.
