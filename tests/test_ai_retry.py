@@ -179,6 +179,93 @@ def test_result_cleanup_rolls_back_and_leaves_other_retry_state(admin):
         assert s.get(ai_retry.TriageRetry, 'other').attempts == 2
 
 
+def _retry_statements():
+    seen = []
+
+    def capture(_connection, _cursor, statement, _parameters, _context, _many):
+        if 'ai_triage_retries' in statement.lower():
+            seen.append(statement.split()[0].upper())
+
+    return seen, capture
+
+
+@pytest.mark.parametrize('loaded', [False, True])
+def test_manual_retry_clears_eligible_state_with_one_guarded_delete(admin, loaded):
+    setup()
+    now = time.time()
+    with Session() as s:
+        s.add_all([
+            ai_retry.TriageRetry(subject='subject', configuration='fixture', attempts=3, state='blocked',
+                                 next_at=0, provider_until=now - 1),
+            ai_retry.TriageRetry(subject='other', configuration='fixture', attempts=2, state='deferred',
+                                 next_at=now + 60, provider_until=now + 600),
+        ])
+        s.commit()
+
+    seen, capture = _retry_statements()
+    with Session() as s:
+        row = s.get(Behavior, 'subject')
+        retry = s.get(ai_retry.TriageRetry, row.id) if loaded else None
+        event.listen(engine, 'before_cursor_execute', capture)
+        try:
+            ai_retry.manual(s, row, now)
+            s.flush()
+        finally:
+            event.remove(engine, 'before_cursor_execute', capture)
+        assert seen == ['DELETE']
+        assert s.get(ai_retry.TriageRetry, row.id) is None
+        s.rollback()
+        restored = s.get(ai_retry.TriageRetry, row.id)
+        assert restored.attempts == 3 and restored.state == 'blocked'
+        if loaded:
+            assert restored is retry
+        ai_retry.manual(s, row, now)
+        s.commit()
+
+    with Session() as s:
+        assert s.get(ai_retry.TriageRetry, 'subject') is None
+        other = s.get(ai_retry.TriageRetry, 'other')
+        assert other.attempts == 2 and other.provider_until == pytest.approx(now + 600)
+
+
+@pytest.mark.parametrize('loaded', [False, True])
+def test_manual_retry_keeps_active_provider_wait_and_ignores_missing_state(admin, loaded):
+    setup()
+    now = time.time()
+    with Session() as s:
+        s.add(ai_retry.TriageRetry(subject='subject', configuration='fixture', attempts=4, state='deferred',
+                                   next_at=now + 600, provider_until=now + 600))
+        s.add(Behavior(id='fresh', host_id='host', evidence={}))
+        s.commit()
+
+    with Session() as s:
+        row = s.get(Behavior, 'subject')
+        if loaded:
+            s.get(ai_retry.TriageRetry, row.id)
+        with pytest.raises(ValueError, match='Provider Retry-After is still active'):
+            ai_retry.manual(s, row, now)
+        retry = s.get(ai_retry.TriageRetry, row.id)
+        assert retry.attempts == 4 and retry.provider_until == pytest.approx(now + 600)
+        # The guard compares against the supplied clock, so the same row
+        # becomes eligible once its provider wait has passed.
+        ai_retry.manual(s, row, now + 601)
+        assert s.get(ai_retry.TriageRetry, row.id) is None
+        s.rollback()
+
+        seen, capture = _retry_statements()
+        event.listen(engine, 'before_cursor_execute', capture)
+        try:
+            ai_retry.manual(s, s.get(Behavior, 'fresh'), now)
+        finally:
+            event.remove(engine, 'before_cursor_execute', capture)
+        assert seen == ['DELETE', 'SELECT']
+        s.commit()
+
+    with Session() as s:
+        assert s.get(ai_retry.TriageRetry, 'subject').attempts == 4
+        assert s.get(ai_retry.TriageRetry, 'fresh') is None
+
+
 def test_local_pool_timeout_keeps_triage_in_its_bounded_retry_schedule(admin, monkeypatch):
     setup()
 

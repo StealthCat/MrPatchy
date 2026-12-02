@@ -176,10 +176,19 @@ def clear(s,row):
 
 
 def manual(s,row,now=None):
+    """Clear retry state for an administrator retry, refusing an active provider wait.
+
+    The guard is part of the DELETE, so an eligible row costs one statement and
+    an active provider Retry-After can never be removed by a stale read. Only a
+    statement that removes nothing reads the row back to explain the refusal.
+    """
     now=time.time() if now is None else now
-    retry=s.get(TriageRetry,row.id)
-    if retry and retry.provider_until>now:raise ValueError('Provider Retry-After is still active; retry after the displayed eligibility time.')
-    if retry:s.delete(retry)
+    removed=s.execute(
+        delete(TriageRetry).where(TriageRetry.subject==row.id,TriageRetry.provider_until<=now)
+        .execution_options(synchronize_session='evaluate')
+    ).rowcount
+    if not removed and (s.scalar(select(TriageRetry.provider_until).where(TriageRetry.subject==row.id)) or 0)>now:
+        raise ValueError('Provider Retry-After is still active; retry after the displayed eligibility time.')
 
 
 def summary(retry,signature,now,attempted=0):
