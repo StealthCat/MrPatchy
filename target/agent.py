@@ -154,8 +154,6 @@ def response_service_health(identifier,plan_digest,units):
     state='unavailable' if gaps or not rechecked else ('problem' if any(row['state']=='problem' for row in services) else 'healthy')
     return {'version':1,'id':identifier,'plan_digest':plan_digest,'units':units,'boot_id':boot,'boot_rechecked':rechecked,'services':services,'gaps':sorted(set(gaps)),'state':state}
 
-MANAGED = ['/usr/local/lib/mrpatchy/rpm_support.py', '/usr/local/lib/mrpatchy/release.py', '/usr/local/lib/mrpatchy/agent.py', '/usr/local/lib/mrpatchy/bridge.py', '/etc/systemd/system/mrpatchy-agent.service', '/etc/sudoers.d/mrpatchy', '/opt/drpatch/.ssh/authorized_keys']
-MANAGED_DROPIN = '/etc/systemd/system/mrpatchy-agent.service.d/observability.conf'
 def digest(path):
     return hash_artifact(path,{})
 def read(path):
@@ -810,7 +808,8 @@ def main():
         try:
             if started >= next_hash:
                 cache = {}; hashes = {}; metadata = {}
-                for p in MANAGED+([MANAGED_DROPIN] if Path(MANAGED_DROPIN).exists() else []):
+                bridge=_bridge()  # the one managed-file list (#190)
+                for p in (*bridge.AGENT_FILES,*([bridge.AGENT_DROPIN] if Path(bridge.AGENT_DROPIN).exists() else [])):
                     try:
                         # One descriptor yields hash and ownership, so a swap cannot split them.
                         found={};hashes[p] = hash_artifact(p,{},metadata=found)
@@ -5189,17 +5188,14 @@ RESPONSE_SCOPES=('/srv/','/opt/')
 def response_parent(path):
     """Only root-controlled namespace entries; no symlinks or writable ancestors."""
     if len(path.parts)>32:raise ValueError('Response path is too deeply nested')
-    fd=os.open('/',os.O_RDONLY|os.O_DIRECTORY);chain=[]
-    try:
-        for part in ('',*path.parts[1:]):
-            if part:
-                child=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
-                os.close(fd);fd=child
-            info=os.fstat(fd)
-            if info.st_uid!=0 or stat.S_IMODE(info.st_mode)&0o022:raise ValueError('Response ancestors must be root-owned and not group/world writable')
-            chain.append({k:getattr(info,'st_'+k) for k in ('dev','ino','uid','gid','mode')})
+    chain=[]
+    def ancestor(fd):
+        info=os.fstat(fd)
+        if info.st_uid!=0 or stat.S_IMODE(info.st_mode)&0o022:raise ValueError('Response ancestors must be root-owned and not group/world writable')
+        chain.append({k:getattr(info,'st_'+k) for k in ('dev','ino','uid','gid','mode')})
+    # The bridge's one O_NOFOLLOW walk (#190); check_root keeps '/' in the checked identity chain.
+    with _bridge().nofollow_directory(path.parts[1:],check=ancestor,check_root=True) as fd:
         yield fd,chain
-    finally:os.close(fd)
 
 
 def response_xattrs(fd):

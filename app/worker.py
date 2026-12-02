@@ -13,7 +13,7 @@ from sqlalchemy import select, delete, update
 from . import host_lifecycle,response_status,worker_health, app_probes, notifications
 from .db import Session, Host, Package, Behavior, Job, Setting, InventoryRevision, Observation, config, audit
 from . import ai_transport, ai_policy, incidents, apt, ssh, operations, releases, scheduling, ai, ai_runs, ai_retry, package_history, update_scores, packages as package_backend  # noqa: F401 (tests reach worker.incidents and worker.apt)
-from target.agent import MANAGED, MANAGED_DROPIN
+from target.bridge import AGENT_FILES, AGENT_DROPIN
 from .security import unseal
 from .coordination import Lock
 log=logging.getLogger(__name__)
@@ -262,7 +262,7 @@ def ingest(s,h,snapshot,include_inventory=True):
     issues.extend(collector_finding(error) for error in t.get('errors',[]))
     for name,expected in h.baseline.items():
         if t.get('managed',{}).get(name)!=expected: issues.append({'path':name,'issue':'SHA-256 differs from enrolled version or file is missing'})
-        if name in MANAGED or name==MANAGED_DROPIN:
+        if name in AGENT_FILES or name==AGENT_DROPIN:
             expected_mode=0o440 if name=='/etc/sudoers.d/mrpatchy' else 0o644
             if t.get('managed_metadata',{}).get(name)!={'uid':0,'gid':0,'mode':expected_mode}:
                 issues.append({'path':name,'issue':'Managed file ownership/permissions changed or metadata is missing; upgrade the collector if needed'})

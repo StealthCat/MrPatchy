@@ -16,6 +16,14 @@ import tempfile
 
 ROOT = Path('/opt/drpatch')
 LIB='/usr/local/lib/mrpatchy'
+# The one managed-file list (#190). The collector, patch evidence, agent status and the
+# controller (worker, ssh, agent maintenance) all read these. The bridge owns them because
+# agent_status must still name every file when agent.py itself is damaged or missing.
+AGENT_FILES=('/usr/local/lib/mrpatchy/rpm_support.py','/usr/local/lib/mrpatchy/release.py',
+             '/usr/local/lib/mrpatchy/agent.py','/usr/local/lib/mrpatchy/bridge.py',
+             '/etc/systemd/system/mrpatchy-agent.service','/etc/sudoers.d/mrpatchy',
+             '/opt/drpatch/.ssh/authorized_keys')
+AGENT_DROPIN='/etc/systemd/system/mrpatchy-agent.service.d/observability.conf'
 
 
 def managed(name):
@@ -377,7 +385,7 @@ def patch_evidence():
     services=release.service_inventory(run(['systemctl','list-units','--type=service','--state=running','--no-legend','--plain'],timeout=30))
     health=handle({'action':'health'})
     if health.get('failed_units') or not health.get('collector_active'):raise ValueError('Service health must be clean before recovery verification')
-    names=(set() if rpm_backend() else set(release.conffiles(inv['status']))) | set(agent.MANAGED)
+    names=(set() if rpm_backend() else set(release.conffiles(inv['status']))) | set(AGENT_FILES)
     deadline=time.monotonic()+30
     def walk_error(error):raise error
     for directory,dirs,files in os.walk(PATCH_CONFIG_ROOT,followlinks=False,onerror=walk_error):
@@ -491,12 +499,6 @@ def protected_patch(req):
         return schedule_reboot(journal,state)
     state['state']='complete';state['result']['outcome']='complete'
     atomic(journal,json.dumps(state).encode());return state['result']
-
-AGENT_FILES=('/usr/local/lib/mrpatchy/rpm_support.py','/usr/local/lib/mrpatchy/release.py',
-             '/usr/local/lib/mrpatchy/agent.py','/usr/local/lib/mrpatchy/bridge.py',
-             '/etc/systemd/system/mrpatchy-agent.service','/etc/sudoers.d/mrpatchy',
-             '/opt/drpatch/.ssh/authorized_keys')
-AGENT_DROPIN='/etc/systemd/system/mrpatchy-agent.service.d/observability.conf'
 
 @contextmanager
 def nofollow_directory(parts,check=None,create=None,check_root=False):
@@ -715,8 +717,7 @@ def handle(req):
         if type(req.get('ebpf')) is not bool:raise ValueError('Boolean eBPF setting required')
         atomic(ROOT/'observability.json',json.dumps({'ebpf':req['ebpf']}).encode())
         # BPF needs kernel access; the optional collector runs outside restrictive service sandbox.
-        overrides=Path('/etc/systemd/system/mrpatchy-agent.service.d');overrides.mkdir(exist_ok=True)
-        dropin=overrides/'observability.conf'
+        dropin=Path(AGENT_DROPIN);overrides=dropin.parent;overrides.mkdir(exist_ok=True)
         if req['ebpf']:atomic(dropin,b'[Service]\nProtectSystem=false\nNoNewPrivileges=false\nRestrictAddressFamilies=AF_UNIX AF_NETLINK\n',0o644)
         else:dropin.unlink(missing_ok=True)
         run(['systemctl','daemon-reload']);run(['systemctl','restart','mrpatchy-agent'])
