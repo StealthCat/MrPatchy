@@ -117,10 +117,10 @@ def atomic(path, data, mode=0o600):
 import selectors
 import signal
 
-def bounded(args,timeout=900,env=None,limit=16_000_000,allowed_codes=(0,),return_status=False,pass_fds=(),memory_limit=None):
+def bounded(args,timeout=900,env=None,limit=16_000_000,allowed_codes=(0,),return_status=False,pass_fds=(),memory_limit=None,stdin=None):
     import resource
     def limits():resource.setrlimit(resource.RLIMIT_AS,(memory_limit,memory_limit))
-    process=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,start_new_session=True,pass_fds=pass_fds,preexec_fn=limits if memory_limit is not None else None)
+    process=subprocess.Popen(args,stdin=stdin,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,start_new_session=True,pass_fds=pass_fds,preexec_fn=limits if memory_limit is not None else None)
     output=bytearray();errors=bytearray();selector=selectors.DefaultSelector()
     selector.register(process.stdout,selectors.EVENT_READ,output)
     selector.register(process.stderr,selectors.EVENT_READ,errors)
@@ -151,6 +151,26 @@ def bounded(args,timeout=900,env=None,limit=16_000_000,allowed_codes=(0,),return
 def run(args, timeout=1800):
     out,err=bounded(args,timeout=timeout,env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C','DEBIAN_FRONTEND':'noninteractive'})
     return (out+err)[-20000:]
+# Ubuntu release-offer probe (#1940). Only the check-only `-c` mode is ever run:
+# no upgrade, frontend or non-interactive mode, and no package or APT state change.
+UPGRADE_OFFER_COMMAND=('do-release-upgrade','-c')
+UPGRADE_OFFER_TIMEOUT=60
+UPGRADE_OFFER_LIMIT=65536
+UPGRADE_OFFER_TAIL=4096
+def upgrade_offer():
+    """Run the bounded Ubuntu offer check and return its raw outcome for the controller to classify."""
+    if rpm_backend():return {'result':'unsupported'}
+    if not any(Path(folder,UPGRADE_OFFER_COMMAND[0]).is_file() for folder in ('/usr/sbin','/usr/bin','/sbin','/bin')):
+        return {'result':'missing_tool'}
+    try:
+        out,err,code=bounded(list(UPGRADE_OFFER_COMMAND),timeout=UPGRADE_OFFER_TIMEOUT,limit=UPGRADE_OFFER_LIMIT,
+            env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'},allowed_codes=tuple(range(256)),
+            return_status=True,stdin=subprocess.DEVNULL)
+    except FileNotFoundError:return {'result':'missing_tool'}
+    except (TimeoutError,subprocess.TimeoutExpired):return {'result':'timeout'}
+    except RuntimeError as error:
+        return {'result':'output_limit' if 'exceeded' in str(error) else 'failed'}
+    return {'result':'completed','exit':code,'output':(out+err)[-UPGRADE_OFFER_TAIL:]}
 def rpm_backend():
     return not Path('/var/lib/dpkg/status').exists()
 
@@ -795,6 +815,8 @@ def handle(req):
         return managed('agent').acknowledge(req.get('ids'))
     if action == 'inventory':
         return managed('agent').inventory()
+    if action == 'upgrade-offer':
+        return upgrade_offer()
     if action == 'repository':
         p = repo_path(req['path']); content = req['content'].encode()
         if p.is_symlink(): raise ValueError('Refusing symlink source file')
