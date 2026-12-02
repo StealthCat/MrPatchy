@@ -186,13 +186,17 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: docker build -t mrpatchy:test .
       - name: Application and proxy OS package vulnerability gate
+        id: image-os-gate
         timeout-minutes: 5
         shell: bash
         env:
           ADMIN_PASSWORD: ci-disposable-password-only
         run: |
-          caddy_image=$(docker compose config --format json | python -c 'import json, sys; print(json.load(sys.stdin)["services"]["caddy"]["image"])')
-          docker pull "$caddy_image"
+          project=$(docker compose config --format json | python -c 'import json, sys; print(json.load(sys.stdin)["name"])')
+          docker compose build caddy
+          caddy_image="$project-caddy"
+          caddy_id=$(docker image inspect --format '{{.Id}}' "$caddy_image")
+          printf 'caddy_id=%s\n' "$caddy_id" >> "$GITHUB_OUTPUT"
           cache_dir="$RUNNER_TEMP/mrpatchy-trivy-cache"
           mkdir -p "$cache_dir"
           scan_os() {
@@ -208,17 +212,23 @@ jobs:
           # Evaluate the two reports together so exceptions can match either image.
           python tools/dependency_policy.py trivy-image.json trivy-caddy.json
       - name: Native Caddy dual-issuer adapter checks
+        env:
+          CADDY_IMAGE_ID: ${{ steps.image-os-gate.outputs.caddy_id }}
         run: |
-          docker create --name mrpatchy-caddy-adapter caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+          docker create --name mrpatchy-caddy-adapter "$CADDY_IMAGE_ID"
           docker cp mrpatchy-caddy-adapter:/usr/bin/caddy /tmp/mrpatchy-caddy
           docker rm mrpatchy-caddy-adapter
           CADDY_BIN=/tmp/mrpatchy-caddy python -m pytest tests/test_tls_profiles.py -k native_caddy -q
       - name: Compose HTTPS startup smoke test
+        env:
+          CADDY_IMAGE_ID: ${{ steps.image-os-gate.outputs.caddy_id }}
         run: |
           printf '%s\n' 'ADMIN_PASSWORD=ci-disposable-password-only' 'DOMAIN=localhost' 'PUBLIC_URL=https://localhost' > .env.ci
           docker compose --env-file .env.ci config --quiet
           GCP_PROJECT=ci-disposable-project GCP_ZONE=us-central1-a docker compose --env-file .env.ci -f compose.yaml -f compose.gcp.yaml config --quiet
           docker compose --env-file .env.ci up --build -d --wait
+          caddy_container=$(docker compose --env-file .env.ci ps -q caddy)
+          test "$(docker inspect --format '{{.Image}}' "$caddy_container")" = "$CADDY_IMAGE_ID"
           for attempt in $(seq 1 20); do
             docker compose --env-file .env.ci cp caddy:/data/caddy/pki/authorities/local/root.crt /tmp/mrpatchy-ci-root.crt && break
             sleep 1
@@ -392,6 +402,7 @@ jobs:
         run: |
           printf '%s\n' 'ADMIN_PASSWORD=ci-disposable-password-only' 'DOMAIN=localhost' 'PUBLIC_URL=https://localhost' > .env
           printf '%s\n' 'GCP_PROJECT=ci-project' 'GCP_ZONE=us-central1-a' > .env.gcp
+          bash ./gcp-compose.sh build caddy
           bash ./gcp-compose.sh up -d --no-build --wait
           # Repeat temporary checks while the real app owns its fixed control IP.
           for attempt in 1 2; do

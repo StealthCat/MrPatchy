@@ -269,7 +269,9 @@ def test_ci_scans_the_effective_compose_caddy_image():
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
     smoke = ci.split("\n  smoke:\n", 1)[1].split("\n  mysql:\n", 1)[0]
     assert "docker compose config --format json" in smoke
-    assert '["services"]["caddy"]["image"]' in smoke
+    assert "docker compose build caddy" in smoke
+    assert 'caddy_image="$project-caddy"' in smoke
+    assert smoke.index("docker compose build caddy") < smoke.index('scan_os "$caddy_image"')
     assert 'scan_os "$caddy_image" trivy-caddy.json' in smoke
     assert "tools/dependency_policy.py trivy-image.json trivy-caddy.json" in smoke
 

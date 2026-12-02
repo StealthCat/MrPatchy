@@ -11847,9 +11847,11 @@ is changed.
 Refresh procedure: inspect the intended official tag with
 `docker buildx imagetools inspect python:3.12-slim-bookworm` or
 `docker buildx imagetools inspect caddy:<chosen-tag>`. Verify the index digest and required
-platforms before updating the tag/digest pair. Update Caddy in both compose.yaml
-and the CI adapter fixture together. Keep the readable tag, run the focused pin
-and supply-chain tests, review upstream changes and run the full exact-head CI
+platforms before updating the tag/digest pair. Update the Caddy base in
+`deploy/Dockerfile.caddy` and review its Alpine security package minimums.
+The gate, native adapter and Compose HTTPS smoke checks share the built proxy.
+Keep the readable tag, run the focused pin and supply-chain tests, review
+upstream changes and run the full exact-head CI
 including Compose configuration, production/GCP builds and real Caddy HTTPS
 checks before coordinator integration. Existing Dependabot Docker coverage can
 propose application Dockerfile changes; this checkpoint does not claim automatic
