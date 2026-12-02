@@ -1,3 +1,9 @@
+## 1.168.19 — 2026-12-02
+
+1. [PR #2040](https://github.com/StealthCat/MrPatchy/pull/2040): Endpoint agents now target a 2 MiB budget for each complete serialized `events` JSON response while retaining up to eight whole batches in spool order. Responses report their serialized byte count and budget; the controller continues acknowledging only returned IDs and remains compatible with older agents that omit these optional counters. Compatibility and limit: an oversized legacy first batch is still returned whole to preserve delivery progress, so that response can exceed 2 MiB; accounting excludes the CLI newline. No schema, permission, scheduling or response-authorization change. Fixes #1936; parent #106 remains open for its remaining batching work.
+
+Integrated through [PR #2040](https://github.com/StealthCat/MrPatchy/pull/2040). This source update does not publish a Docker image.
+
 ## 1.168.18 — 2026-12-02
 
 1. [PR #2037](https://github.com/StealthCat/MrPatchy/pull/2037): The list of agent-managed files, and the optional observability drop-in, now live in one place in the bridge. Before, the agent, bridge and controller (worker, SSH enrollment, agent maintenance) each kept their own copy. Agent status still names every managed file even when `agent.py` itself is damaged. Compatibility: the managed files and their order are unchanged, so integrity baselines and findings are unaffected. Target and controller refactor only; takes effect on the target when the agent is next updated. P3 slice of #190, which stays open.
