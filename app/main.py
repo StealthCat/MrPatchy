@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, func, update, case, or_, not_, text, String, LargeBinary, cast
 from sqlalchemy.orm import aliased, defer, load_only
 from sqlalchemy.exc import IntegrityError, OperationalError
-from .db import Session, engine, Host, Package, Behavior, Job, Setting, Audit, InventoryRevision, Observation, init, config, audit
+from .db import Session, engine, Host, Package, Behavior, Job, Setting, Audit, InventoryRevision, Observation, init, config, configured_settings, audit
 from .security import password_hash, verify, token_hash, seal, needs_rehash, derive_key
 from . import ssh, apt, worker, tls, scheduling, ai, ai_runs, update_scores, install_times, package_history, packages as package_backend
 from . import ai_connection_inventory as ai_connections
@@ -1410,7 +1410,7 @@ def audit_detail(entry_id:int,user=Depends(admin_user)):
 def settings(user=Depends(admin_user)):
     from . import ai_budget,ai_control_preview,ai_provider_backoff,scoring_block_notifications
     with Session() as s:
-        cfg=config(s)
+        cfg=configured_settings(s)
         return cfg|{'ai_controls_revision':ai_controls_revision(cfg),'api_key_configured':s.get(Setting,'openai_key') is not None,'api_key_revision':ai_key_revision(s.get(Setting,'openai_key')),'tls':tls.public_state(),
             'ai_budget':ai_budget.status(s, settings=cfg),'ai_provider_backoff':ai_provider_backoff.status(s),
             'ai_scoring_blocked':scoring_block_notifications.blocked_count(s,cfg)[0],
@@ -1519,7 +1519,7 @@ def settings_save(body:ConfigInput,user=Depends(admin_user)):
     sent=body.model_dump(exclude={'api_key','expected_ai_controls_revision','confirm_ai_expansion'},include=supplied)
     with worker.Lock('settings-config'):
         with Session() as s:
-            previous=config(s);check_ai_controls_revision(previous,body.expected_ai_controls_revision);merged=previous|sent
+            previous=configured_settings(s);check_ai_controls_revision(previous,body.expected_ai_controls_revision);merged=previous|sent
             check_ai_expansion_confirmed(previous,merged,body.confirm_ai_expansion)
             if merged['ai_enabled'] and (not merged['ai_model'] or not (body.api_key or s.get(Setting,'openai_key'))): raise HTTPException(400,'AI requires a model and an API key')
             raw=s.get(Setting,'config');s.merge(Setting(key='config',value=(dict(raw.value) if raw else {})|sent))
@@ -1581,6 +1581,31 @@ class AIKeyInput(BaseModel):
     model_config={'extra':'forbid'}
     api_key:str=Field(min_length=1,max_length=1000)
 
+
+class AIPauseInput(BaseModel):
+    model_config={'extra':'forbid'}
+    paused:bool=Field(strict=True)
+    expected_revision:str=Field(max_length=36)
+
+
+@app.put('/api/settings/ai-pause')
+def ai_pause(body:AIPauseInput,user=Depends(admin_user)):
+    with worker.Lock('settings-config'), Session() as s:
+        row=s.get(Setting,'config')
+        current=configured_settings(s)
+        revision=current.get('ai_pause_revision','')
+        if revision != body.expected_revision:
+            raise HTTPException(409,'The AI pause setting changed. Review its current state and try again.')
+        if body.paused != current['ai_integration_paused']:
+            revision=str(uuid.uuid4())
+            stored=dict(row.value) if row else current
+            s.merge(Setting(key='config',value=stored | {
+                'ai_integration_paused':body.paused,'ai_pause_revision':revision,
+            }))
+            audit(s,'global AI paused' if body.paused else 'global AI resumed',user['username'])
+            s.commit()
+        return {'paused':body.paused,'revision':revision}
+
 class PatchSettingsInput(BaseModel):
     model_config={'extra':'forbid'}
     repo_minutes:int=Field(ge=5,le=10080)
@@ -1601,7 +1626,7 @@ class HistorySettingsInput(BaseModel):
 def save_settings_section(values,section,expected_ai_controls_revision=None,confirm_ai_expansion=None):
     with worker.Lock('settings-config'):
         with Session() as s:
-            previous=config(s)
+            previous=configured_settings(s)
             if section=='ai':
                 check_ai_controls_revision(previous,expected_ai_controls_revision)
                 # Omitted AI fields keep their stored values instead of silently reverting to defaults (#708).
@@ -1670,7 +1695,7 @@ def ai_settings_preview(body:AISettingsInput,user=Depends(admin_user)):
     if not ai_budget.valid_timezone(body.ai_budget_timezone):raise HTTPException(400,'Enter a valid IANA timezone for the daily AI budget reset')
     proposed=body.model_dump(include=set(body.model_fields_set)&set(ai_control_preview.PREVIEW_FIELDS))
     with Session() as s:
-        previous=config(s)
+        previous=configured_settings(s)
         result=ai_control_preview.compare(previous,proposed);revision=ai_controls_revision(previous)
         # Concrete window boundaries (#1267) stay outside the expansion texts, so the confirmation never depends on the clock.
         return result|{'ai_controls_revision':revision,'expansion_confirmation':ai_control_preview.expansion_confirmation(revision,result['expansions']),
@@ -1811,6 +1836,9 @@ def ai_test(body:AITestInput|None=None,user=Depends(admin_user)):
     try:
         with Session() as s:
             cfg=config(s);secret=s.get(Setting,'openai_key');last=s.get(Setting,'ai-test:last')
+            if cfg['ai_integration_paused']:
+                from .ai_policy import GLOBAL_PAUSE_MESSAGE
+                raise HTTPException(409,GLOBAL_PAUSE_MESSAGE)
             if body and ((body.expected_model is not None and body.expected_model!=cfg['ai_model']) or (body.expected_key_revision is not None and body.expected_key_revision!=ai_key_revision(secret))):
                 raise HTTPException(409,'Saved AI configuration changed. Reload the AI section before testing; no provider request was sent.')
             if not cfg['ai_model'] or not secret:raise HTTPException(400,'Save a model ID and API key before testing')
@@ -1830,10 +1858,14 @@ def ai_test(body:AITestInput|None=None,user=Depends(admin_user)):
 @app.get('/api/settings/ai-models')
 def ai_models(user=Depends(admin_user)):
     with Session() as s:
+        cfg=config(s)
+        if cfg['ai_integration_paused']:
+            from .ai_policy import GLOBAL_PAUSE_MESSAGE
+            raise HTTPException(409,GLOBAL_PAUSE_MESSAGE)
         secret=s.get(Setting,'openai_key')
         if not secret:raise HTTPException(400,'Save your API key in Settings → AI & models, then refresh models.')
         encrypted=secret.value['encrypted']
-        selected=config(s)['ai_model']
+        selected=cfg['ai_model']
     try:models=ai.list_models(unseal(encrypted))
     except Exception as error:return JSONResponse({'detail':'Model discovery failed. '+ai_runs.safe_error(error)+' You can still enter and save an exact model ID manually; saving does not call OpenAI.'},status_code=502)
     return {'models':models,'selected':selected,'selected_available':selected in models}
