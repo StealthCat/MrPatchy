@@ -34,6 +34,7 @@ async function serverWorkspace(revision){
  (inactive?`<div class="notice">${h.deleted_at?'Deleted from the managed fleet. Local SSH credentials were removed; these records are retained for review.':'Management disabled. Polling, queued operations, scheduled work and host AI requests are suspended. Existing remote agents and services continue running.'}</div>`:'')+
  `<nav class="server-tabs section-navigation" aria-label="Server sections">${PatchyUI.sectionNavigation(tabs,tab,key=>serverLink(id,key),['overview','packages','findings','security','settings'],SERVER_SECTION_GROUPS)}</nav><section id="server-tab-content" aria-label="${entry[1]}"><h2>${entry[1]}</h2><div id="server-tab-body">${PatchyUI.loading()}</div></section>${isAdmin()&&!['startup','findings'].includes(tab)?'<section id="server-ai-policy" class="card"></section>':''}`;
  root.querySelector('.heading').classList.add('server-workbench-heading');
+ if(tab==='overview'){const panel=document.createElement('section');panel.className='card';panel.dataset.serverAsset='';$('#server-tab-content').insertBefore(panel,$('#server-tab-body'));serverAssetPanel(panel,h);}
  $('#server-workspace-select').onchange=event=>{const detail=(tab==='overview'&&['system','patching'].includes(parts[3])||tab==='startup'&&['files','coverage'].includes(parts[3])||tab==='history'&&['inventory','observations'].includes(parts[3]))?'/'+parts[3]:'';location.hash=serverLink(event.target.value,tab+detail);};
  const body=$('#server-tab-body'),context={root:body,hostId:id,host:h};
  const panel=$('#server-ai-policy');
@@ -44,6 +45,34 @@ async function serverWorkspace(revision){
   const views={overview:serverOverview,settings:serverSettings,connection:serverConnection,agent:serverAgent,packages,patching:serverPatching,investigations,ai:aiDiagnostics,history:serverHistory,repositories,maintenance:serverMaintenance,security:serverSecurity,integrity:serverIntegrity,findings:serverIntegrityFindings,startup:startupFiles,files:serverFileStatus};
   if(inactive&&tab==='security')await retainedSecurity(revision,context);else await views[tab](revision,context);
  }catch(error){if(currentView(revision,'servers')&&body.isConnected){body.innerHTML=PatchyUI.error('Unable to load this server tab',esc(error.message),'<button id="retry-server-tab">Retry</button>');$('#retry-server-tab').onclick=render;}}
+}
+
+function serverAssetPanel(panel,host){
+ const asset=host.asset||{};
+ panel.innerHTML=`<h3>Asset details</h3><dl class="server-facts asset-facts">${serverFact('Tags',(asset.tags||[]).join(', ')||'Not set')}${serverFact('Site',asset.site||'Not set')}${serverFact('Owner',asset.owner||'Not set')}${serverFact('Environment',asset.environment||'Not set')}${serverFact('Criticality',asset.criticality||'Not set')}</dl><p class="help">Descriptive information for identifying this server.</p>`+
+  (isAdmin()&&host.enabled!==false&&!host.deleted_at?'<button type="button" data-asset-edit>Edit asset details</button>':'');
+ const edit=panel.querySelector('[data-asset-edit]');
+ if(edit)edit.onclick=()=>editServerAsset(host,panel);
+}
+
+function editServerAsset(host,panel){
+ const asset=host.asset||{},expected=host.asset_revision||'';
+ const options=(values,current)=>'<option value="">Not set</option>'+values.map(value=>`<option value="${value}" ${value===current?'selected':''}>${value}</option>`).join('');
+ modal('Edit asset details',`<form id="server-asset-form"><p>Asset details for <strong>${esc(host.name)}</strong>.</p><label>Tags<input name="tags" value="${esc((asset.tags||[]).join(', '))}" maxlength="680" aria-describedby="asset-tags-help"></label><p class="help" id="asset-tags-help">Up to 20 tags, separated by commas. Use letters, digits, dots, underscores, colons or hyphens; tags are saved in lowercase.</p><div class="form-grid"><label>Site<input name="site" maxlength="64" value="${esc(asset.site||'')}"></label><label>Owner<input name="owner" maxlength="64" value="${esc(asset.owner||'')}"></label><label>Environment<select name="environment" aria-label="Environment">${options(['production','staging','development','test'],asset.environment)}</select></label><label>Criticality<select name="criticality" aria-label="Criticality">${options(['low','medium','high','critical'],asset.criticality)}</select></label></div><p class="help">Saving updates descriptive details and their audit history.</p><button type="submit" class="primary">Save asset details</button><p data-asset-feedback role="status" aria-live="polite"></p></form>`);
+ const request=modalRequest(),form=$('#server-asset-form'),submit=form.querySelector('[type=submit]'),feedback=form.querySelector('[data-asset-feedback]');
+ form.onsubmit=async event=>{
+  event.preventDefault();submit.disabled=true;feedback.textContent='Saving asset details…';
+  const fields=new FormData(form),value=Object.fromEntries(['site','owner','environment','criticality'].map(key=>[key,fields.get(key)]));
+  value.tags=fields.get('tags').split(',').map(tag=>tag.trim()).filter(Boolean);
+  try{
+   const saved=await api('/hosts/'+encodeURIComponent(host.id)+'/asset','PUT',{asset:value,expected_revision:expected});
+   if(!request.active())return;
+   Object.assign(host,saved);for(const row of hosts)if(row.id===host.id)Object.assign(row,saved);
+   if(panel.isConnected)serverAssetPanel(panel,host);
+   request.close('Asset details saved');
+  }catch(error){if(request.active())feedback.textContent=error.message;}
+  finally{if(request.active())submit.disabled=false;}
+ };
 }
 
 function serverManagementPanel(host){
