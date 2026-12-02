@@ -1,3 +1,9 @@
+## 1.168.22 — 2026-12-02
+
+1. [PR #2053](https://github.com/StealthCat/MrPatchy/pull/2053): The pinned Caddy image now requires the published Alpine 3.24 fixes for CVE-2026-140044 in BusyBox, BusyBox shell and ssl_client (1.37.0-r32 or newer), alongside the existing OpenSSL floors. Compatibility: the immutable Caddy base, application image, proxy configuration and scan gate are unchanged; rebuilding requires these packages from the signed Alpine repository. No API, schema or runtime authorization changes. Limits: one below-threshold Caddy finding remains; image publication and live deployment were not performed. Fixes #2051; broader container hardening #201 remains open.
+
+Integrated through [PR #2053](https://github.com/StealthCat/MrPatchy/pull/2053). This source update does not publish a Docker image.
+
 ## 1.168.21 — 2026-12-02
 
 1. [PR #2046](https://github.com/StealthCat/MrPatchy/pull/2046): Added a read-only fleet patch-compliance summary for enabled servers, separating fresh, compliant and overdue evidence from unknown stale or missing observations. The summary includes its denominator and freshness window, deadline-age buckets with matching server/package drill-downs, and filters that can be saved as fleet queries; saved-query editing now preserves those criteria. Compatibility: additive API/UI and optional saved-query fields; existing saved queries and access/response authorization rules are unchanged, but older releases reject queries saved with the new fields. No schema, migration or scheduling change. Limits: stale overdue servers remain unknown and are excluded from age buckets; CVE/hash dimensions, owner/site grouping, exports and time-to-fix remain in #344. Fixes #1950 and #2047; the broader #344 scope remains open.
