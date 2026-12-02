@@ -5,6 +5,7 @@ import fcntl
 import hashlib
 import json
 import os
+from contextlib import ExitStack,contextmanager
 from pathlib import Path
 import re
 import subprocess
@@ -54,6 +55,37 @@ def public_dir(path):
     info=path.lstat()
     if info.st_uid!=os.geteuid(): raise ValueError('Key directory is not owned by the bridge user')
     if info.st_mode&0o7777!=0o755: path.chmod(0o755)
+BOUNDED_HASH_SECONDS=30
+
+
+def bounded_fd_sha256(fd,limit,error,message,chunks=None,deadline=None,sink=None,budget=None):
+    """Hash fd to EOF, failing closed past `limit` bytes or the time budget.
+
+    The target's one bounded verification read (#190): the bridge's managed-file
+    status, the agent's artifact hash, malware scan, vault, evidence, response,
+    repair, inventory and vendor-default checks all use it. Returns (hexdigest,
+    total bytes). `deadline` is an absolute time.monotonic() value (default:
+    BOUNDED_HASH_SECONDS from now). Past `limit` it raises error(message); past
+    the deadline it raises the same, or budget=(error, message) when the caller
+    reports an exhausted budget differently from a grown file. When `chunks` is
+    a list, the bytes read are appended to it; `sink` is called with each chunk
+    after both checks, so a caller never receives bytes past the limit.
+    """
+    digest=hashlib.sha256();total=0
+    if deadline is None:deadline=time.monotonic()+BOUNDED_HASH_SECONDS
+    late,late_message=budget if budget is not None else (error,message)
+    while True:
+        chunk=os.read(fd,65536)
+        if not chunk:break
+        total+=len(chunk)
+        if total>limit:raise error(message)
+        if time.monotonic()>deadline:raise late(late_message)
+        if chunks is not None:chunks.append(chunk)
+        if sink is not None:sink(chunk)
+        digest.update(chunk)
+    return digest.hexdigest(),total
+
+
 def atomic(path, data, mode=0o600):
     path = Path(path)
     if path.is_symlink(): raise ValueError('Refusing symlink destination')
@@ -466,34 +498,53 @@ AGENT_FILES=('/usr/local/lib/mrpatchy/rpm_support.py','/usr/local/lib/mrpatchy/r
              '/opt/drpatch/.ssh/authorized_keys')
 AGENT_DROPIN='/etc/systemd/system/mrpatchy-agent.service.d/observability.conf'
 
+@contextmanager
+def nofollow_directory(parts,check=None,create=None):
+    """The target's one ancestor walk (#190). Open '/' and then each name in ``parts``
+    relative to its parent fd with O_DIRECTORY|O_NOFOLLOW, so no ancestor symlink is ever
+    resolved. ``check(fd)`` runs on every opened component below '/' and may raise to
+    reject it. ``create`` is the mode for a missing component, made with mkdir relative to
+    the parent fd, which is then fsynced. Yields the final fd; every handle is closed on
+    exit or error."""
+    fd=os.open('/',os.O_RDONLY|os.O_DIRECTORY)
+    try:
+        for part in parts:
+            try:child=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+            except FileNotFoundError:
+                if create is None:raise
+                os.mkdir(part,create,dir_fd=fd);os.fsync(fd)
+                child=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+            try:
+                if check is not None:check(child)
+            except BaseException:
+                os.close(child);raise
+            os.close(fd);fd=child
+        yield fd
+    finally:os.close(fd)
+
+def _root_parent(fd):
+    info=os.fstat(fd)
+    if info.st_uid!=0 or info.st_mode & 0o022:raise ValueError('Unsafe parent')
+
 def agent_file_status(path):
     """No imports from inspected helpers; reject symlinks and writable parents."""
-    fd=os.open('/',os.O_RDONLY|os.O_DIRECTORY);file_fd=None
+    stack=ExitStack();file_fd=None
     try:
         parts=Path(path).parts[1:]
-        for part in parts[:-1]:
-            child=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
-            os.close(fd);fd=child
-            info=os.fstat(fd)
-            if info.st_uid!=0 or info.st_mode & 0o022:raise ValueError('Unsafe parent')
+        fd=stack.enter_context(nofollow_directory(parts[:-1],check=_root_parent))
         file_fd=os.open(parts[-1],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
         before=os.fstat(file_fd)
         if not stat.S_ISREG(before.st_mode) or before.st_size>1_000_000:raise ValueError('Invalid managed file')
-        digest=hashlib.sha256();total=0
-        while True:
-            chunk=os.read(file_fd,65536)
-            if not chunk:break
-            total+=len(chunk)
-            if total>1_000_000:raise ValueError('Managed file grew')
-            digest.update(chunk)
+        sha256,_=bounded_fd_sha256(file_fd,1_000_000,ValueError,'Managed file grew',
+                                     budget=(ValueError,'Managed file read budget exceeded'))
         after=os.fstat(file_fd);named=os.stat(parts[-1],dir_fd=fd,follow_symlinks=False)
         if (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=(after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns,after.st_ctime_ns) or (named.st_dev,named.st_ino)!=(before.st_dev,before.st_ino):raise ValueError('Managed file changed')
-        return {'sha256':digest.hexdigest(),'uid':before.st_uid,'gid':before.st_gid,'mode':stat.S_IMODE(before.st_mode)}
+        return {'sha256':sha256,'uid':before.st_uid,'gid':before.st_gid,'mode':stat.S_IMODE(before.st_mode)}
     except FileNotFoundError:return {'missing':True}
     except (OSError,ValueError):return {'unsafe':True}
     finally:
         if file_fd is not None:os.close(file_fd)
-        os.close(fd)
+        stack.close()
 
 def app_probe(probes):
     """Fixed loopback HTTP/TCP adapter: no commands, no redirects, no response bodies."""

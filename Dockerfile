@@ -24,7 +24,9 @@ LABEL org.opencontainers.image.licenses="LicenseRef-MrPatchy-Personal-Commercial
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 DATA_DIR=/data TLS_DIR=/tls
 ENV PATH="/opt/venv/bin:$PATH"
 COPY --from=dependencies /opt/venv /opt/venv
-RUN apt-get update && apt-get install -y --no-install-recommends apt gnupg ca-certificates gosu tzdata python3 python3-dnf python3-rpm rpm && rm -rf /var/lib/apt/lists/* && useradd --system --uid 10001 --create-home mrpatchy
+# Install the distribution's published updates for base-image packages too: the pinned base
+# digest can lag Debian security fixes, which the CI OS-package gate (issue #201) fails on.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends apt gnupg ca-certificates gosu tzdata python3 python3-dnf python3-rpm rpm && rm -rf /var/lib/apt/lists/* && useradd --system --uid 10001 --create-home mrpatchy
 WORKDIR /app
 COPY requirements.txt requirements.lock ./
 COPY LICENSE COMMERCIAL.md ./
