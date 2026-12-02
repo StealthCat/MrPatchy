@@ -1,3 +1,9 @@
+## 1.169.0 — 2026-12-02
+
+1. [PR #2042](https://github.com/StealthCat/MrPatchy/pull/2042): Added a low-severity, administrator-only in-app alert when a server's stored distribution-upgrade status is available. The alert links to the server Overview, updates when its target version changes, and resolves when availability ends, its snapshot becomes stale, or the server is disabled, deleted or re-enrolling; a still-fresh snapshot is held through a transient offline period. Compatibility: no schema migration, API, settings, authentication, scheduling, or response-authorization changes; no SSH/provider calls or email/webhook delivery. Limits: only Debian currently reports available; Ubuntu offer detection remains in #1940. This reports availability and does not start an upgrade. Fixes #1935; broader #96 remains open.
+
+Integrated through [PR #2042](https://github.com/StealthCat/MrPatchy/pull/2042).
+
 ## 1.168.22 — 2026-12-02
 
 1. [PR #2053](https://github.com/StealthCat/MrPatchy/pull/2053): The pinned Caddy image now requires the published Alpine 3.24 fixes for CVE-2026-140044 in BusyBox, BusyBox shell and ssl_client (1.37.0-r32 or newer), alongside the existing OpenSSL floors. Compatibility: the immutable Caddy base, application image, proxy configuration and scan gate are unchanged; rebuilding requires these packages from the signed Alpine repository. No API, schema or runtime authorization changes. Limits: one below-threshold Caddy finding remains; image publication and live deployment were not performed. Fixes #2051; broader container hardening #201 remains open.
