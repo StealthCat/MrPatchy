@@ -260,6 +260,9 @@ creates separate project volumes unless an existing data volume was selected.
 Use a free control subnet and host ports when running multiple projects on one host.
 
 Build paths are relative to the output file, even when saved outside the checkout.
+Controller layouts build the pinned Caddy proxy from the checkout, including when
+the app and worker use `--runtime image`. A build downloads security updates
+for the proxy from its signed Alpine package repositories.
 Regenerate after moving either the output or source directory (cross-drive Windows
 paths are absolute). Keep custom YAML and its backups out of source control if you
 add private settings manually. Regenerate after template/security updates; existing

@@ -86,7 +86,9 @@ def test_runtime_and_relocated_output(runtime, tmp_path):
     doc = tool.build_document(tool.Config(apps=2, workers=2, runtime=runtime, image="registry.example/patchy:tested"), output)
     for name, service in doc["services"].items():
         if name == "caddy":
-            assert "@sha256:" in service["image"]
+            assert "image" not in service
+            assert (output.parent / service["build"]["context"]).resolve() == ROOT
+            assert service["build"]["dockerfile"] == "deploy/Dockerfile.caddy"
         elif runtime == "image":
             assert "build" not in service
             assert service["image"] == "registry.example/patchy:tested"
