@@ -235,6 +235,7 @@ EXPECTED_ROLES = {
     ('GET','/api/schedules'):'admin',
     ('POST','/api/schedules'):'admin',
     ('GET','/api/schedules/calendar'):'admin',
+    ('GET','/api/schedules/results'):'viewer',
     ('DELETE','/api/schedules/{schedule_id}'):'admin',
     ('PUT','/api/schedules/{schedule_id}'):'admin',
     ('GET','/api/security/coverage'):'admin',
