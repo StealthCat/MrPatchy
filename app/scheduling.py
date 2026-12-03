@@ -194,10 +194,11 @@ def window_settings(s, host_ids):
 
 def allow_window(s, host_id, policy, trigger, now, windows=None):
     # A change freeze outranks maintenance windows and urgent/bypass triggers.
-    if windows is None: frozen = freezes.blocked(s, now)
-    else:  # one lookup per tick: the shared windows dict doubles as the cache
-        if '*freeze' not in windows: windows['*freeze'] = freezes.blocked(s, now)
-        frozen = windows['*freeze']
+    # A server-scoped freeze blocks only the servers it lists.
+    if windows is None: frozen = freezes.blocked(s, now, host_id)
+    else:  # one policy read per tick: the shared windows dict doubles as the cache
+        if '*freeze' not in windows: windows['*freeze'] = freezes.in_force(s, now)
+        frozen = freezes.host_blocked(windows['*freeze'], host_id)
     if frozen: return False
     if trigger != 'regular' and policy[trigger]['bypass_window']: return True
     if windows is not None and host_id in windows: return operations.in_window(windows[host_id], now)

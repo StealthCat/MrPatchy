@@ -240,6 +240,7 @@ EXPECTED_ROLES = {
     ('PUT','/api/operations/{host_id}/spool'):'admin',
     ('GET','/api/operations/{host_id}/window'):'admin',
     ('PUT','/api/operations/{host_id}/window'):'admin',
+    ('GET','/api/operations/{host_id}/freeze'):'admin',
     ('GET','/api/package-history'):'viewer',
     ('POST','/api/recovery/receipts'):'admin',
     ('GET','/api/recovery/readiness'):'admin',

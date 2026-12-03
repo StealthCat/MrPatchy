@@ -1,3 +1,9 @@
+## 1.181.0 — 2026-12-03
+
+1. [PR #2091](https://github.com/StealthCat/MrPatchy/pull/2091): Change freezes can now target selected server IDs, while an absent or empty input scope retains existing fleet-wide behavior. Deleted servers drop out of a scope, and a scope with no remaining servers ends rather than widening. Shared scheduling and queued dispatch checks re-evaluate the host’s scope; the administrator card exposes scope and the server Maintenance tab shows host state. Compatibility: no schema migration, but older controllers treat scoped settings as malformed and block all dispatch, so upgrade all controllers and workers before saving a scoped freeze. Aggregate `blocked` and `clear_at` now describe fleet-wide freezes; `scoped_active` and the new per-host endpoint report scoped state. No authentication, scheduling-ownership or response-authorization change. Limits: group scope, holiday calendars, deferrals and emergency exceptions remain in #340. This source update does not publish a Docker image.
+
+Integrated through [PR #2091](https://github.com/StealthCat/MrPatchy/pull/2091).
+
 ## 1.180.0 — 2026-12-03
 
 1. [PR #2078](https://github.com/StealthCat/MrPatchy/pull/2078): Added a pure AWS Systems Manager command-status reconciliation contract. Agent receipts bind account, region, instance and enrollment generation; an invocation that is not yet visible remains accepted within a bounded grace period, and uncertain outcomes never allow replay or an SSH switch. Compatibility: no schema, API, setting, authentication, scheduling, response-authorization or runtime behavior change; the module is not yet wired into runtime. Limits: no live AWS validation or connections, IAM, SSM document authoring, S3 transfer, dispatch, persistence or UI; those remain in #360.
