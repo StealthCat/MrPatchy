@@ -2679,12 +2679,26 @@ def smtp_save(body:SMTPInput,user=Depends(admin_user)):
 class RecoveryPolicy(BaseModel):
     reboot:bool=False
     rollback:bool=False
+ROLLBACK_ADAPTER_GUIDANCE={
+    'missing':'No rollback adapter was found at /etc/mrpatchy/rollback on this server. Install a compatible adapter there.',
+    'symlink':'/etc/mrpatchy/rollback is a symlink. Install the adapter itself at that path.',
+    'not_regular':'/etc/mrpatchy/rollback must be a regular file. Install the adapter itself at that path.',
+    'owner':'/etc/mrpatchy/rollback is not owned by root. Verify the file and install it with root ownership.',
+    'writable':'/etc/mrpatchy/rollback is group- or world-writable. Verify the file and remove group and world write permissions.',
+    'not_executable':'The owner execute permission is missing on /etc/mrpatchy/rollback. Verify the file and make it executable by root.',
+    'unavailable':'The target could not inspect /etc/mrpatchy/rollback. Check the path and access on the managed server.',
+}
+
+
 @app.put('/api/operations/{host_id}/recovery')
 def recovery_policy(host_id:str,body:RecoveryPolicy,user=Depends(admin_user)):
     with host_change(host_id),Session() as s:
         h=host_or_404(s,host_id)
         status=ssh.call(h,{'action':'recovery-status'},lifecycle_blocking=False)
-        if body.rollback and not status['rollback_adapter']:raise HTTPException(409,'Install and validate a root-owned rollback adapter on this target first')
+        if body.rollback and status.get('rollback_adapter') is not True:
+            reason=status.get('rollback_adapter_error')
+            guidance=ROLLBACK_ADAPTER_GUIDANCE.get(reason) if isinstance(reason,str) else None
+            raise HTTPException(409,guidance or 'The target did not confirm a rollback adapter at /etc/mrpatchy/rollback. Check that a root-owned executable is installed on this server.')
         if body.reboot and not status['systemd']:raise HTTPException(409,'Automatic reboot requires systemd')
         s.merge(Setting(key='recovery:'+host_id,value=body.model_dump()));audit(s,'set recovery policy',host_id);s.commit()
     return {'ok':True,'capabilities':status}
