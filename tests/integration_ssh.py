@@ -42,6 +42,8 @@ def main():
         expected={line.split()[0]:line.split()[1] for line in run('docker','exec',name,'/usr/sbin/sshd','-T').splitlines() if line.split()[0] in ('permitrootlogin','passwordauthentication','permitemptypasswords','pubkeyauthentication','x11forwarding','maxauthtries')}
         assert posture['version']==1 and not posture.get('error') and posture['settings']==expected
         assert len(posture['settings'])==6 and posture['collected_at']>0
+        firmware=ssh.call(host,{'action':'firmware-inventory'},timeout=30)
+        assert firmware['version']==1 and firmware['collection_status'] in ('ok','missing_tool','permission_denied','timeout','output_limit','invalid_json','malformed_output','collection_failed')
         assert run('docker','exec',name,'sha256sum','/etc/ssh/sshd_config','/etc/ssh/ssh_host_ed25519_key')==before
         verification=ssh.call(host,{'action':'agent-status'})
         assert verification['files']['/usr/local/lib/mrpatchy/release.py']=={'uid':0,'gid':0,'mode':0o644,'sha256':ssh.hashlib.sha256((ssh.TARGET/'release.py').read_bytes()).hexdigest()}

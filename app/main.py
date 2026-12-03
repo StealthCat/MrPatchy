@@ -896,6 +896,19 @@ def fleet_spool_health(user=Depends(viewer_user)):
         rows=s.scalars(readable_host_records(query,Host.id,user)).all()
         return agent_spool_health.fleet(rows)
 
+@app.get('/api/hosts/{host_id}/firmware')
+def host_firmware_inventory(host_id:str,user=Depends(admin_user)):
+    from . import firmware_collection
+    with Session() as s:
+        host=host_or_404(s,host_id)
+        if not host_lifecycle.active(host):raise HTTPException(409,'Server management is disabled or deleted')
+        try:raw=ssh.call(host,{'action':'firmware-inventory'},timeout=30)
+        except (host_lifecycle.Inactive,host_lifecycle.Busy,host_lifecycle.QueueFull):raise
+        except (RuntimeError,OSError,ssh.paramiko.SSHException):
+            raw={'version':1,'collection_status':'transport_failed'}
+        return firmware_collection.report(raw)
+
+
 @app.get('/api/hosts/{host_id}/posture')
 def host_posture(host_id:str,user=Depends(viewer_user)):
     from . import posture_evidence

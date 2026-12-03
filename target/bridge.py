@@ -148,6 +148,69 @@ def bounded(args,timeout=900,env=None,limit=16_000_000,allowed_codes=(0,),return
             os.killpg(process.pid,signal.SIGKILL);process.wait()
         selector.close();process.stdout.close();process.stderr.close()
 
+FIRMWARE_DEVICE_TEXT=('DeviceId','Name','Vendor','Plugin','Version','VersionFormat','VersionLowest','ParentDeviceId')
+FIRMWARE_RELEASE_TEXT=('Version','RemoteId','Remote','Branch','Urgency')
+
+
+def _firmware_payload(payload):
+    """Project provider JSON before transport; never return serials, instance IDs or URIs."""
+    if not isinstance(payload,dict) or not isinstance(payload.get('Devices'),list):raise ValueError('Malformed firmware output')
+    if len(payload['Devices'])>512:raise RuntimeError('Firmware output exceeded device limit')
+    def text_fields(raw,names):
+        return {key:raw[key][:256] for key in names if isinstance(raw.get(key),str)}
+    def strings(raw,key,limit):
+        value=raw.get(key,[])
+        if not isinstance(value,list):raise ValueError('Malformed firmware output')
+        if len(value)>limit:raise RuntimeError('Firmware output exceeded field limit')
+        return [item[:256] for item in value if isinstance(item,str)]
+    devices=[]
+    for raw in payload['Devices']:
+        if not isinstance(raw,dict):raise ValueError('Malformed firmware output')
+        item=text_fields(raw,FIRMWARE_DEVICE_TEXT)
+        item['Guid']=strings(raw,'Guid',32);item['Flags']=strings(raw,'Flags',64)
+        releases=raw.get('Releases',[])
+        if not isinstance(releases,list):raise ValueError('Malformed firmware output')
+        if len(releases)>64:raise RuntimeError('Firmware output exceeded release limit')
+        item['Releases']=[]
+        for release in releases:
+            if not isinstance(release,dict):raise ValueError('Malformed firmware output')
+            value=text_fields(release,FIRMWARE_RELEASE_TEXT)
+            for key,limit in (('Flags',64),('TrustFlags',64),('Checksum',8)):
+                value[key]=strings(release,key,limit)
+            if type(release.get('InstallDuration')) is int:value['InstallDuration']=release['InstallDuration']
+            item['Releases'].append(value)
+        devices.append(item)
+    return {'Devices':devices}
+
+
+def firmware_inventory():
+    """Two fixed passive fwupd JSON queries; no refresh, download or installation."""
+    result={'version':1,'collection_status':'ok','tool_present':True,'exit_code':0,
+            'devices':None,'updates':None,'observed_at':time.time()}
+    def failed(status):
+        return dict(result,collection_status=status,tool_present=status!='missing_tool',exit_code=1,devices=None,updates=None,error=status)
+    binary=next((path for path in ('/usr/bin/fwupdmgr','/usr/sbin/fwupdmgr') if Path(path).is_file()),None)
+    if binary is None:return failed('missing_tool')
+    values={}
+    try:
+        for key,command in (('devices','get-devices'),('updates','get-updates')):
+            out,err,code=bounded([binary,command,'--json'],timeout=10,limit=1_000_000,
+                allowed_codes=tuple(range(256)),return_status=True,stdin=subprocess.DEVNULL,
+                env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'})
+            if code not in (0,2):
+                denied=any(marker in (out+err).lower() for marker in ('permission denied','not authorized','not authorised','not permitted','authentication required'))
+                return failed('permission_denied' if denied else 'collection_failed')
+            try:payload=json.loads(out)
+            except (ValueError,RecursionError):return failed('invalid_json')
+            values[key]=_firmware_payload(payload)
+    except (TimeoutError,subprocess.TimeoutExpired):return failed('timeout')
+    except PermissionError:return failed('permission_denied')
+    except RuntimeError as error:return failed('output_limit' if 'exceeded' in str(error) else 'collection_failed')
+    except ValueError:return failed('malformed_output')
+    except OSError:return failed('collection_failed')
+    return dict(result,**values,observed_at=time.time())
+
+
 SSH_POSTURE_KEYS=('permitrootlogin','passwordauthentication','permitemptypasswords','pubkeyauthentication','x11forwarding','maxauthtries')
 
 
@@ -954,6 +1017,9 @@ def handle(req):
         return managed('agent').acknowledge(req.get('ids'))
     if action == 'inventory':
         return managed('agent').inventory()
+    if action == 'firmware-inventory':
+        if set(req)!={'action'}:raise ValueError('Firmware inventory accepts no arguments')
+        return firmware_inventory()
     if action == 'ssh-posture':
         if set(req)!={'action'}:raise ValueError('SSH posture accepts no arguments')
         return ssh_posture()
