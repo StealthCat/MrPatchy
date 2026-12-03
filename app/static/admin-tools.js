@@ -91,18 +91,50 @@ const AdminTools=(()=>{
 
  /* ---------- Fleet patch compliance (Servers page, #1950) ---------- */
  const hoursText=seconds=>{const h=Math.round(seconds/3600);return h===1?'1 hour':h+' hours';};
+ function complianceCsvCell(value){
+  let text=String(value??'');
+  // Treat formula-like text as literal when a spreadsheet opens the report.
+  if(typeof value==='string'&&(/^[=+\-@]/.test(text.trimStart())||/^[\t\r\n]/.test(text)))text="'"+text;
+  return /[",\r\n]/.test(text)?'"'+text.replaceAll('"','""')+'"':text;
+ }
+ function downloadCompliance(data){
+  const evaluatedAt=new Date(data.as_of*1000).toISOString();
+  const freshAfter=new Date(data.freshness.fresh_after*1000).toISOString();
+  const metadata=(key,value)=>['Report',key,'','','','','',value];
+  const rows=[
+   ['Section','Key','Label','Servers','Packages','Lower bound days (exclusive)','Upper bound days (inclusive)','Value'],
+   metadata('evaluated_at_utc',evaluatedAt),metadata('definition_version',data.definition_version),
+   metadata('enabled_servers',data.denominator.servers),metadata('population',data.denominator.description),
+   metadata('freshness_window_seconds',data.freshness.window_seconds),metadata('fresh_after_utc',freshAfter),
+   metadata('freshness_rule',data.freshness.description),metadata('bucket_scope',data.bucket_scope),
+   ...Object.keys(data.deadlines_hours).sort().map(priority=>['Priority deadline (hours)',priority,'','','','','',data.deadlines_hours[priority]]),
+   ...data.groups.map(group=>['Compliance',group.key,group.label,group.servers,'','','','']),
+   ...data.overdue_age_buckets.map(bucket=>['Overdue age',bucket.key,bucket.label,bucket.servers,
+    bucket.packages,bucket.min_days_overdue,bucket.max_days_overdue,'']),
+  ];
+  const csv=rows.map(row=>row.map(complianceCsvCell).join(',')).join('\r\n')+'\r\n';
+  const url=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));
+  const link=document.createElement('a');
+  link.href=url;
+  link.download='mrpatchy-patch-compliance-'+evaluatedAt.slice(0,10)+'.csv';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+ }
  async function patchCompliance(root){
-  const head='<div class="card-head"><div><h2>Patch compliance</h2><p class="help">Enabled servers grouped by update deadlines. A server without a fresh observation is counted as unknown, never as compliant.</p></div></div>';
-  root.innerHTML=head+'<p class="help" role="status">Loading patch compliance…</p>';
+  const head=(withDownload=false)=>`<div class="card-head"><div><h2>Patch compliance</h2><p class="help">Enabled servers grouped by update deadlines. A server without a fresh observation is counted as unknown, never as compliant.</p></div>${withDownload?'<button type="button" id="compliance-download">Download CSV</button>':''}</div>`;
+  root.innerHTML=head()+'<p class="help" role="status">Loading patch compliance…</p>';
   let data;
-  try{data=await api('/fleet/patch-compliance');}catch(error){if(root.isConnected)root.innerHTML=head+PatchyUI.error('Unable to load patch compliance',esc(error.message));return;}
+  try{data=await api('/fleet/patch-compliance');}catch(error){if(root.isConnected)root.innerHTML=head()+PatchyUI.error('Unable to load patch compliance',esc(error.message));return;}
   if(!root.isConnected)return;
   const total=data.denominator.servers,drill=new Map();
   const view=(item,label,summary)=>{drill.set(item.results,{label,summary});return item.servers?`<button type="button" data-compliance-results="${esc(item.results)}" aria-label="View ${item.servers} ${esc(label)} servers">View servers</button>`:'';};
   const share=n=>total?` <small>${Math.round(100*n/total)}%</small>`:'';
-  root.innerHTML=head+`<div class="table-wrap"><table class="compliance-table"><thead><tr><th>Group</th><th>Servers</th><th><span class="sr-only">Drill down</span></th></tr></thead><tbody>${data.groups.map(g=>`<tr><td><strong>${esc(g.label)}</strong><small>${esc(g.description)}</small></td><td>${g.servers}${share(g.servers)}</td><td>${view(g,g.label.toLowerCase(),g.description)}</td></tr>`).join('')}</tbody></table></div>
+  root.innerHTML=head(true)+`<div class="table-wrap"><table class="compliance-table"><thead><tr><th>Group</th><th>Servers</th><th><span class="sr-only">Drill down</span></th></tr></thead><tbody>${data.groups.map(g=>`<tr><td><strong>${esc(g.label)}</strong><small>${esc(g.description)}</small></td><td>${g.servers}${share(g.servers)}</td><td>${view(g,g.label.toLowerCase(),g.description)}</td></tr>`).join('')}</tbody></table></div>
    <h3>Overdue updates by time past deadline</h3><div class="table-wrap"><table class="compliance-table"><thead><tr><th>Past deadline</th><th>Packages</th><th>Servers</th><th><span class="sr-only">Drill down</span></th></tr></thead><tbody>${data.overdue_age_buckets.map(b=>`<tr><td>${esc(b.label)}</td><td>${b.packages}</td><td>${b.servers}</td><td>${view(b,b.label.toLowerCase(),'Overdue servers with at least one update '+b.label.toLowerCase())}</td></tr>`).join('')}</tbody></table></div>
    <p class="help">Out of <strong>${total}</strong> enabled servers · fresh means contact and inventory within ${esc(hoursText(data.freshness.window_seconds))} · ${esc(data.bucket_scope)} · definition v${data.definition_version} · evaluated ${esc(when(data.as_of))}</p>`;
+  root.querySelector('#compliance-download').onclick=()=>downloadCompliance(data);
   root.querySelectorAll('[data-compliance-results]').forEach(button=>button.onclick=()=>{
    const link=button.dataset.complianceResults,item=drill.get(link),sep=link.includes('?')?'&':'?';
    fleetResults('Patch compliance · '+item.label,item.summary,(offset,size)=>link.replace(/^\/api/,'')+`${sep}offset=${offset}&limit=${size}`);
@@ -112,36 +144,51 @@ const AdminTools=(()=>{
  /* ---------- Change freezes (Patch schedules page) ---------- */
  async function changeFreezes(root){
   root.innerHTML='<h2>Change freezes</h2><p class="help">Loading change freezes…</p>';
-  let view;
-  try{view=await api('/operations/freezes');}catch(error){if(root.isConnected)root.innerHTML='<h2>Change freezes</h2>'+PatchyUI.error('Unable to load change freezes',esc(error.message));return;}
+  let view,hostList;
+  try{[view,hostList]=await Promise.all([api('/operations/freezes'),api('/hosts')]);}catch(error){if(root.isConnected)root.innerHTML='<h2>Change freezes</h2>'+PatchyUI.error('Unable to load change freezes',esc(error.message));return;}
   if(!root.isConnected)return;
-  const now=Date.now()/1000;
-  const status=!view.policy_valid?`<div class="notice" role="alert">${esc(view.error)} Save a corrected list below to repair it.</div>`:view.blocked?`<div class="notice" role="status"><strong>A change freeze is active.</strong> Patch, repair and release-upgrade dispatch is blocked${view.clear_at?' until '+esc(when(view.clear_at)):''}.</div>`:'<p>'+badge('clear')+' No freeze is active now.</p>';
+  const now=Date.now()/1000,names={...(view.servers||{})};
+  const choices=(hostList||[]).filter(h=>!h.deleted_at).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+  choices.forEach(h=>{names[h.id]=h.name;});
+  const scopeText=ids=>ids&&ids.length?ids.map(id=>names[id]||id).join(', '):'All servers';
+  const scoped=view.scoped_active?` ${view.scoped_active===1?'One server-scoped freeze is':view.scoped_active+' server-scoped freezes are'} active; only the servers it lists are blocked.`:'';
+  const status=!view.policy_valid?`<div class="notice" role="alert">${esc(view.error)} Save a corrected list below to repair it.</div>`:view.blocked?`<div class="notice" role="status"><strong>A fleet-wide change freeze is active.</strong> Patch, repair and release-upgrade dispatch is blocked for every server${view.clear_at?' until '+esc(when(view.clear_at)):''}.${esc(scoped)}</div>`:view.scoped_active?`<div class="notice" role="status"><strong>${esc(scoped.trim())}</strong></div>`:'<p>'+badge('clear')+' No freeze is active now.</p>';
+  const ended=(view.ended_by_scope||[]).length?`<p class="help" role="status">${view.ended_by_scope.length===1?'One server-scoped freeze has':view.ended_by_scope.length+' server-scoped freezes have'} ended because every listed server was deleted (${view.ended_by_scope.map(r=>esc(r.reason)).join(', ')}). ${view.ended_by_scope.length===1?'It is':'They are'} not applied to other servers and will be removed the next time you save.</p>`:'';
   const rows=view.freezes||[];
-  root.innerHTML=`<h2>Change freezes</h2><p class="help">${esc(view.precedence)}</p>${status}
-   <form id="freeze-form"><div class="table-wrap"><table class="freeze-table"><thead><tr><th>Starts</th><th>Ends</th><th>Reason</th><th>Owner</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody id="freeze-rows"></tbody></table></div>
-   <fieldset class="freeze-add"><legend>Add a freeze</legend><div class="form-grid"><label>Starts (local time)<input type="datetime-local" name="start"></label><label>Ends (local time)<input type="datetime-local" name="end"></label></div><label>Reason<input name="reason" maxlength="200" placeholder="Quarter-end trading window"></label><button type="button" id="freeze-add">Add to list</button></fieldset>
-   <p class="help">Freezes are saved as one list. Times are shown in ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)} and stored in UTC. A freeze ends on its own at its end time.</p><button class="primary" id="freeze-save">Save change freezes</button><p class="help" role="status" id="freeze-status"></p></form>`;
-  const draft=rows.map(r=>({start:epochToIso(r.start),end:epochToIso(r.end),reason:r.reason,owner:r.owner,startEpoch:r.start,endEpoch:r.end}));
+  root.innerHTML=`<h2>Change freezes</h2><p class="help">${esc(view.precedence)}</p>${status}${ended}
+   <form id="freeze-form"><div class="table-wrap"><table class="freeze-table"><thead><tr><th>Starts</th><th>Ends</th><th>Applies to</th><th>Reason</th><th>Owner</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody id="freeze-rows"></tbody></table></div>
+   <fieldset class="freeze-add"><legend>Add a freeze</legend><div class="form-grid"><label>Starts (local time)<input type="datetime-local" name="start"></label><label>Ends (local time)<input type="datetime-local" name="end"></label></div><label>Reason<input name="reason" maxlength="200" placeholder="Quarter-end trading window"></label><label>Servers<select name="servers" multiple size="${Math.min(6,Math.max(2,choices.length))}">${choices.map(h=>`<option value="${esc(h.id)}">${esc(h.name)}</option>`).join('')}</select></label><p class="help">Select no servers to freeze the whole fleet. Selected servers are the only ones the freeze blocks.</p><button type="button" id="freeze-add">Add to list</button></fieldset>
+   <p class="help">Freezes are saved as one list. Times are shown in ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)} and stored in UTC. A freeze ends on its own at its end time. A deleted server drops out of a freeze's server list.</p><button class="primary" id="freeze-save">Save change freezes</button><p class="help" role="status" id="freeze-status"></p></form>`;
+  const draft=rows.map(r=>({start:epochToIso(r.start),end:epochToIso(r.end),reason:r.reason,owner:r.owner,startEpoch:r.start,endEpoch:r.end,server_ids:r.server_ids||[],removed:r.removed_servers||0}));
   const body=root.querySelector('#freeze-rows'),form=root.querySelector('#freeze-form'),statusNode=root.querySelector('#freeze-status');
-  const draw=()=>{body.innerHTML=draft.length?draft.map((r,i)=>`<tr><td>${esc(when(r.startEpoch))}</td><td>${esc(when(r.endEpoch))}${r.endEpoch<=now?' <small>ended</small>':r.startEpoch<=now?' <small>active</small>':''}</td><td>${esc(r.reason)}</td><td>${esc(r.owner||'You, when saved')}</td><td><button type="button" data-freeze-remove="${i}">Remove</button></td></tr>`).join(''):'<tr><td colspan="5" class="help">No change freezes are saved.</td></tr>';
+  const draw=()=>{body.innerHTML=draft.length?draft.map((r,i)=>`<tr><td>${esc(when(r.startEpoch))}</td><td>${esc(when(r.endEpoch))}${r.endEpoch<=now?' <small>ended</small>':r.startEpoch<=now?' <small>active</small>':''}</td><td>${esc(scopeText(r.server_ids))}${r.removed?` <small>${r.removed} deleted server${r.removed===1?'':'s'} removed</small>`:''}</td><td>${esc(r.reason)}</td><td>${esc(r.owner||'You, when saved')}</td><td><button type="button" data-freeze-remove="${i}">Remove</button></td></tr>`).join(''):'<tr><td colspan="6" class="help">No change freezes are saved.</td></tr>';
    body.querySelectorAll('[data-freeze-remove]').forEach(b=>b.onclick=()=>{draft.splice(+b.dataset.freezeRemove,1);draw();statusNode.textContent='Removed from the list. Save to apply.';});};
   draw();
   root.querySelector('#freeze-add').onclick=()=>{
-   const start=form.elements.start.value,end=form.elements.end.value,reason=form.elements.reason.value.trim();
+   const start=form.elements.start.value,end=form.elements.end.value,reason=form.elements.reason.value.trim(),servers=[...form.elements.servers.selectedOptions].map(o=>o.value);
    try{
     if(!reason)throw Error('Enter a reason for the freeze');
     const s=toIsoInstant(start),e=toIsoInstant(end),se=new Date(start).getTime()/1000,ee=new Date(end).getTime()/1000;
     if(ee<=se)throw Error('A freeze must end after it starts');
-    draft.push({start:s,end:e,reason,owner:'',startEpoch:se,endEpoch:ee});draft.sort((a,b)=>a.startEpoch-b.startEpoch);
-    form.elements.start.value=form.elements.end.value=form.elements.reason.value='';draw();statusNode.textContent='Added to the list. Save to apply.';
+    draft.push({start:s,end:e,reason,owner:'',startEpoch:se,endEpoch:ee,server_ids:servers,removed:0});draft.sort((a,b)=>a.startEpoch-b.startEpoch);
+    form.elements.start.value=form.elements.end.value=form.elements.reason.value='';[...form.elements.servers.options].forEach(o=>{o.selected=false;});draw();statusNode.textContent='Added to the list. Save to apply.';
    }catch(error){statusNode.textContent=error.message;}
   };
   form.onsubmit=async event=>{
    event.preventDefault();
-   const saved=await run(root.querySelector('#freeze-save'),statusNode,()=>api('/operations/freezes','PUT',{freezes:draft.map(({start,end,reason})=>({start,end,reason})),expected_revision:view.revision}));
+   const saved=await run(root.querySelector('#freeze-save'),statusNode,()=>api('/operations/freezes','PUT',{freezes:draft.map(({start,end,reason,server_ids})=>server_ids.length?{start,end,reason,server_ids}:{start,end,reason}),expected_revision:view.revision}));
    if(saved&&root.isConnected){toast('Change freezes saved');await changeFreezes(root);}
   };
+ }
+
+ /* ---------- Change freeze state (server Maintenance tab) ---------- */
+ async function serverFreeze(root,hostId){
+  root.innerHTML='<h3>Change freeze</h3><p class="help">Checking change freezes…</p>';
+  let data;
+  try{data=await api('/operations/'+encodeURIComponent(hostId)+'/freeze');}catch(error){if(root.isConnected)root.innerHTML='<h3>Change freeze</h3>'+PatchyUI.error('Unable to load change freeze state',esc(error.message));return;}
+  if(!root.isConnected)return;
+  const list=data.active.map(r=>`<li>${esc(r.reason)} · ${r.scope==='fleet'?'whole fleet':'this server'} · ends ${esc(when(r.end))} · ${esc(r.owner)}</li>`).join('');
+  root.innerHTML='<h3>Change freeze</h3>'+(!data.policy_valid?`<div class="notice" role="alert">${esc(data.error)}</div>`:data.frozen?`<div class="notice" role="status"><strong>This server is frozen${data.clear_at?' until '+esc(when(data.clear_at)):''}.</strong> Patch, repair and release-upgrade dispatch waits until then; queued jobs are re-checked at dispatch.</div><ul>${list}</ul>`:'<p>'+badge('clear')+' No change freeze applies to this server now.</p>')+'<p class="help">Edit freezes under Patch schedules → Change freezes.</p>';
  }
 
  /* ---------- Application probes (server Maintenance tab) ---------- */
@@ -355,5 +402,5 @@ const AdminTools=(()=>{
   container.querySelector('#open-expert').onclick=expertWorkflows;
  }
 
- return {savedFleetQueries,patchCompliance,changeFreezes,applicationProbes,spoolBatchLimit,ssoBindings,recoveryReadiness,aiConnections,incidentCase,integrations,toLocalInput,toIsoInstant};
+ return {savedFleetQueries,patchCompliance,changeFreezes,serverFreeze,applicationProbes,spoolBatchLimit,ssoBindings,recoveryReadiness,aiConnections,incidentCase,integrations,toLocalInput,toIsoInstant};
 })();

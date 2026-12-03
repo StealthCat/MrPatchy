@@ -3,17 +3,31 @@
 Read-only: no database, route, dispatch or runtime authorization. Unknown, stale or
 unproven placement never counts as independent or safe.
 """
+import math
+
+
 FRESH_SECONDS=300
 PROOF_SOURCES=('registration','agent_inventory','provider')
 SOURCES=PROOF_SOURCES+('config','manual')
 CONFIDENCE=('verified','declared','inferred')
 
 
+def _finite_number(value):
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def _observation(c,now,fresh):
     host=c.get('host_identity');src=c.get('source');conf=c.get('confidence')
     at=c.get('observed_at')
     if not isinstance(host,str) or not host.strip():return 'unknown'
-    if src not in SOURCES or conf not in CONFIDENCE or not isinstance(at,(int,float)) or isinstance(at,bool):return 'unknown'
+    if src not in SOURCES or conf not in CONFIDENCE:return 'unknown'
+    # NaN makes both age comparisons false; validate every clock input first.
+    if not all(_finite_number(value) for value in (at, now, fresh)) or fresh < 0:return 'unknown'
     if now-at>fresh or at>now+fresh:return 'stale'
     # A name/address match alone is never proof; only authenticated sources at verified confidence count.
     return 'verified' if src in PROOF_SOURCES and conf=='verified' else 'unverified'
