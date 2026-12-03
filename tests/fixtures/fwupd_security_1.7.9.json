@@ -1,0 +1,74 @@
+{
+  "HostSecurityAttributes" : [
+    {
+      "AppstreamId" : "org.fwupd.hsi.Spi.Bioswe",
+      "HsiLevel" : 1,
+      "HsiResult" : "enabled",
+      "Name" : "SPI write",
+      "Plugin" : "pci_bcr",
+      "Uri" : "https://fwupd.github.io/libfwupdplugin/hsi.html#org.fwupd.hsi.Spi.Bioswe",
+      "Flags" : [
+        "success"
+      ]
+    },
+    {
+      "AppstreamId" : "org.fwupd.hsi.Uefi.SecureBoot",
+      "HsiLevel" : 1,
+      "HsiResult" : "not-enabled",
+      "HsiResultFallback" : "enabled",
+      "Name" : "UEFI secure boot",
+      "Plugin" : "uefi_capsule",
+      "Uri" : "https://fwupd.github.io/libfwupdplugin/hsi.html#org.fwupd.hsi.Uefi.SecureBoot",
+      "Flags" : [
+        "action-config-fw"
+      ]
+    },
+    {
+      "AppstreamId" : "org.fwupd.hsi.Tpm.Version20",
+      "HsiLevel" : 1,
+      "HsiResult" : "found",
+      "Name" : "TPM v2.0",
+      "Plugin" : "tpm",
+      "Flags" : [
+        "success"
+      ]
+    },
+    {
+      "AppstreamId" : "org.fwupd.hsi.EncryptedRam",
+      "HsiLevel" : 4,
+      "HsiResult" : "not-supported",
+      "Name" : "Encrypted RAM",
+      "Plugin" : "msr",
+      "Flags" : [
+        "action-contact-oem"
+      ]
+    },
+    {
+      "AppstreamId" : "org.fwupd.hsi.Kernel.Tainted",
+      "HsiLevel" : 0,
+      "HsiResult" : "not-tainted",
+      "Name" : "Linux kernel",
+      "Plugin" : "linux_tainted",
+      "Flags" : [
+        "success",
+        "runtime-issue"
+      ]
+    },
+    {
+      "AppstreamId" : "org.fwupd.hsi.IntelBootguard.Enabled",
+      "HsiLevel" : 2,
+      "Name" : "Intel BootGuard",
+      "Plugin" : "intel_me",
+      "Flags" : [
+        "obsoleted"
+      ]
+    }
+  ],
+  "HostSecurityEvents" : [
+    {
+      "AppstreamId" : "org.fwupd.hsi.Uefi.SecureBoot",
+      "Created" : 1650000000,
+      "HsiResult" : "not-enabled"
+    }
+  ]
+}

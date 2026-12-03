@@ -240,6 +240,7 @@ EXPECTED_ROLES = {
     ('PUT','/api/operations/{host_id}/spool'):'admin',
     ('GET','/api/operations/{host_id}/window'):'admin',
     ('PUT','/api/operations/{host_id}/window'):'admin',
+    ('GET','/api/operations/{host_id}/freeze'):'admin',
     ('GET','/api/package-history'):'viewer',
     ('POST','/api/recovery/receipts'):'admin',
     ('GET','/api/recovery/readiness'):'admin',
@@ -267,6 +268,7 @@ EXPECTED_ROLES = {
     ('GET','/api/settings/ai-models'):'admin',
     ('GET','/api/settings/ai-connections'):'admin',
     ('PUT','/api/settings/ai-connections'):'admin',
+    ('PUT','/api/settings/ai-connections/active'):'admin',
     ('GET','/api/settings/agent-maintenance'):'admin',
     ('PUT','/api/settings/agent-maintenance'):'admin',
     ('GET','/api/settings/malware-response'):'admin',
@@ -292,6 +294,7 @@ EXPECTED_ROLES = {
     ('GET','/auth/sso/callback'):'public',
     ('GET','/enroll/{token}'):'public',
     ('GET','/healthz'):'public',
+    ('GET','/readyz'):'public',
 }
 
 

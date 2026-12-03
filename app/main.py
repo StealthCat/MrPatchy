@@ -71,7 +71,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION='1.177.0'
+APP_VERSION='1.185.1'
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -260,6 +260,13 @@ def index():
     return HTMLResponse(shell_html, headers={'Cache-Control': 'no-cache'})
 @app.get('/healthz')
 def health(): return {'status':'ok','version':APP_VERSION}
+@app.get('/readyz')
+def ready():
+    # Readiness for load balancers; /healthz stays liveness-only. Fixed reason codes only.
+    from . import readiness
+    from .db import Base
+    status,body=readiness.readiness(engine,Base.metadata)
+    return JSONResponse(body,status_code=status,headers={'Cache-Control':'no-store'})
 class Login(BaseModel):
     username:str=Field(default='admin',pattern=r'^[A-Za-z0-9_.-]{1,64}$')
     password:str=Field(max_length=1024)
@@ -1550,8 +1557,11 @@ def settings(user=Depends(admin_user)):
 def ai_connection_inventory(user=Depends(admin_user)):
     with Session() as session:
         credential_saved = session.scalar(select(Setting.key).where(Setting.key == 'openai_key')) is not None
-        return ai_connections.inventory(config(session), credential_saved) | {
-            'staged_feature_routes': ai_connections.staged_routes(session)}
+        active = ai_connections.active_routes(session)
+        return ai_connections.inventory(config(session), credential_saved, active) | {
+            'staged_feature_routes': ai_connections.staged_routes(session),
+            'active_feature_routes': active,
+            'live_routing_features': list(ai_connections.RUNTIME_ROUTED_FEATURES)}
 
 
 class StagedAIModelsInput(BaseModel):
@@ -1583,6 +1593,39 @@ def stage_ai_feature_models(body: StagedAIModelsInput, user=Depends(admin_user))
               + f' at revision {proposed["revision"]}. Live routing is unchanged.')
         session.commit()
         return {'staged_feature_routes': proposed}
+
+class ActiveAIModelsInput(BaseModel):
+    model_config = {'extra': 'forbid'}
+    expected_revision: int = Field(ge=0, strict=True)
+    staged_revision: int = Field(ge=0, strict=True)
+    features: list[str] = Field(max_length=len(ai_connections.RUNTIME_ROUTED_FEATURES))
+
+
+@app.put('/api/settings/ai-connections/active')
+def activate_ai_feature_models(body: ActiveAIModelsInput, user=Depends(admin_user)):
+    with worker.Lock('settings-config'), Session() as session:
+        previous = ai_connections.active_routes(session)
+        if body.expected_revision != previous['revision']:
+            raise HTTPException(409, 'The live model routes changed. Reload the AI connection inventory before activating.')
+        staged = ai_connections.staged_routes(session)
+        if body.staged_revision != staged['revision']:
+            raise HTTPException(409, 'The staged model overrides changed. Review them before activating.')
+        try:
+            overrides = ai_connections.activated_overrides(staged, body.features)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+        if overrides == previous['overrides']:
+            return {'active_feature_routes': previous}
+        proposed = {'revision': previous['revision'] + 1, 'overrides': overrides}
+        session.merge(Setting(key=ai_connections.ACTIVE_ROUTES_KEY, value=proposed))
+        before = previous['overrides']
+        changes = [f'{feature} ({before.get(feature, "inherit")} → {overrides.get(feature, "inherit")})'
+                   for feature in sorted(before.keys() | overrides.keys()) if before.get(feature) != overrides.get(feature)]
+        audit(session, 'activate AI feature models',
+              user['username'] + ' set live model routes for ' + ', '.join(changes)
+              + f' at revision {proposed["revision"]} from staged revision {staged["revision"]}.')
+        session.commit()
+        return {'active_feature_routes': proposed}
 
 @app.get('/api/settings/ai-spend-history')
 def ai_spend_history(days:int=30,timezone:str|None=None,user=Depends(admin_user)):
@@ -2283,31 +2326,56 @@ class FreezeInput(BaseModel):
     model_config={'extra':'forbid'}
     freezes:list[dict]=Field(default_factory=list,max_length=50)
     expected_revision:str=Field(default='',pattern=r'^(?:[a-f0-9]{64})?$')
+def freeze_live_servers(s,ids):
+    """Names of the existing, non-deleted servers among ids (one query per 500)."""
+    ids=sorted(set(ids));found={}
+    for start in range(0,len(ids),500):
+        for host_id,name in s.execute(select(Host.id,Host.name).where(Host.id.in_(ids[start:start+500]),Host.deleted_at==0)):found[host_id]=name
+    return found
 def freeze_view(s):
     now=time.time()
     base={'revision':freezes.revision(s),
-          'precedence':'A change freeze blocks scheduled, manual and urgent patch/repair/release-upgrade dispatch until it ends; maintenance windows and holds apply afterwards.'}
+          'precedence':'A change freeze blocks scheduled, manual and urgent patch/repair/release-upgrade dispatch until it ends; maintenance windows and holds apply afterwards. A freeze that lists servers applies only to those servers; one without a server list applies to the whole fleet.'}
     try:
-        rows=freezes.load(s);active=freezes.active(s,now);clear_at=freezes.clear_at(s,now)
+        stored=freezes.load(s);clear_at=freezes.clear_at(s,now)
     except (ValueError,TypeError,OverflowError):
-        return {**base,'freezes':[],'active':[],'clear_at':None,'blocked':True,'policy_valid':False,
+        return {**base,'freezes':[],'ended_by_scope':[],'active':[],'servers':{},'clear_at':None,'blocked':True,'scoped_active':0,'policy_valid':False,
                 'error':'Saved change freeze policy is malformed; dispatch remains blocked until an administrator repairs it.'}
-    return {**base,'freezes':rows,'active':active,'clear_at':clear_at,'blocked':bool(active),'policy_valid':True}
+    servers=freeze_live_servers(s,{value for row in stored for value in row.get('server_ids',[])})
+    rows,ended=freezes.resolve(stored,servers)
+    active=[row for row in rows if row['start']<=now<row['end']]
+    return {**base,'freezes':rows,'ended_by_scope':ended,'active':active,'servers':servers,'clear_at':clear_at,
+            'blocked':any(freezes.fleet_wide(row) for row in active),'scoped_active':sum(not freezes.fleet_wide(row) for row in active),'policy_valid':True}
 @app.get('/api/operations/freezes')
 def get_freezes(user=Depends(admin_user)):
     with Session() as s: return freeze_view(s)
 @app.put('/api/operations/freezes')
 def save_freezes(body:FreezeInput,user=Depends(admin_user)):
-    try: rows=freezes.clean(body.freezes,user['username'])
+    try: freezes.clean(body.freezes,user['username'],freezes.named_ids(body.freezes))
     except ValueError as error: raise HTTPException(400,str(error))
     with worker.Lock('change-freeze-config'),Session() as s:
         if body.expected_revision!=freezes.revision(s):raise HTTPException(409,'Change freeze policy changed; reload it before editing')
+        # Re-validate against servers that exist and are not deleted now, under the policy lock.
+        try: rows=freezes.clean(body.freezes,user['username'],set(freeze_live_servers(s,freezes.named_ids(body.freezes))))
+        except ValueError as error: raise HTTPException(400,str(error))
         old=s.get(Setting,freezes.KEY)
         before=old.value.get('freezes',[]) if old and isinstance(old.value,dict) else []
         s.merge(Setting(key=freezes.KEY,value={'freezes':rows}))
         audit(s,'change freezes',json.dumps({'actor':user['username'],'before':before,'after':rows,'previous_revision':body.expected_revision},sort_keys=True))
         s.commit()
         return freeze_view(s)
+@app.get('/api/operations/{host_id}/freeze')
+def get_host_freeze(host_id:str,user=Depends(admin_user)):
+    """Whether change freezes block dispatch to this server now, and until when."""
+    with Session() as s:
+        host_or_404(s,host_id);now=time.time()
+        try: active=freezes.active(s,now,host_id);clear_at=freezes.clear_at(s,now,host_id)
+        except (ValueError,TypeError,OverflowError):
+            return {'host_id':host_id,'frozen':True,'policy_valid':False,'active':[],'clear_at':None,
+                    'error':'Saved change freeze policy is malformed; dispatch remains blocked until an administrator repairs it.'}
+        return {'host_id':host_id,'frozen':bool(active),'policy_valid':True,'clear_at':clear_at,
+                'active':[{'start':row['start'],'end':row['end'],'reason':row['reason'],'owner':row['owner'],
+                           'scope':'fleet' if freezes.fleet_wide(row) else 'server'} for row in active]}
 
 class NotificationInput(BaseModel):
     enabled:bool=False
@@ -4289,8 +4357,14 @@ def queue_startup_plan(host_id:str,incident_id:str,body:StartupPlanRequest,user=
         if config(s)['ai_control_mode']=='legacy':
             count=s.scalar(select(func.count()).select_from(Job).where(Job.action.in_(['security-plan','startup-plan']),Job.created>time.time()-3600))
             if count>=10:raise HTTPException(429,'Legacy incident plan limit is 10 per hour across the fleet')
+        payload={'incident_id':row.id,'expected_updated':repr(row.updated)}
+        current=ai_connections.resolve(config(s),ai_connections.active_routes(s),'startup_plan')
+        if current['ok']:
+            # Freeze the model route so a later settings change cannot redirect this job.
+            try:payload['ai_route']=startup_ai.route(s)
+            except ValueError as error:raise HTTPException(409,str(error)) from error
         # Preserve the exact revision through MySQL's JSON number serialization.
-        return {'job_id':worker.enqueue(s,host_id,'startup-plan',{'incident_id':row.id,'expected_updated':repr(row.updated)})}
+        return {'job_id':worker.enqueue(s,host_id,'startup-plan',payload)}
 
 @app.post('/api/hosts/{host_id}/security/persistence-incidents/{incident_id}/plans/{plan_id}/approve')
 def approve_startup_plan(host_id:str,incident_id:str,plan_id:str,body:SecurityPlanApproval,user=Depends(admin_user)):

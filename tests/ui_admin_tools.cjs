@@ -93,6 +93,27 @@ module.exports=async(page,capture)=>{
  await freezes.locator('[data-freeze-remove]').first().click();
  await freezes.getByRole('button',{name:'Save change freezes'}).click();
  await freezes.locator('#freeze-status').filter({hasText:'reload it before editing'}).waitFor();
+ // A freeze scoped to one server blocks only that server, and its Maintenance tab says until when (#1947).
+ await page.reload();await freezes.locator('#freeze-form').waitFor();
+ await freezes.locator('#freeze-rows').filter({hasText:'No change freezes'}).waitFor();
+ await freezes.locator('[name=start]').fill(local(-1));await freezes.locator('[name=end]').fill(local(2));
+ await freezes.locator('[name=reason]').fill('Database migration');
+ await freezes.locator('[name=servers]').selectOption([host]);
+ await freezes.getByRole('button',{name:'Add to list'}).click();
+ const hostName=await page.evaluate(async id=>(await(await fetch('/api/hosts')).json()).find(h=>h.id===id).name,host);
+ await freezes.locator('#freeze-rows tr',{hasText:'Database migration'}).filter({hasText:hostName}).waitFor();
+ await freezes.getByRole('button',{name:'Save change freezes'}).click();
+ await freezes.locator('[role=status]').filter({hasText:'server-scoped freeze is active'}).waitFor();
+ freezeView=await (await page.request.get(url('/api/operations/freezes'))).json();
+ assert.deepEqual(freezeView.freezes.map(f=>f.server_ids),[[host]]);assert.equal(freezeView.blocked,false);assert.equal(freezeView.scoped_active,1);
+ if(capture)await capture('change-freezes-scoped');
+ await page.goto(url('/#servers/'+encodeURIComponent(host)+'/maintenance'));
+ await page.locator('#server-freeze').filter({hasText:'This server is frozen until'}).waitFor();
+ assert.match(await page.locator('#server-freeze').textContent(),/Database migration · this server/);
+ const cleared=await page.request.put(url('/api/operations/freezes'),{headers:{'X-CSRF-Token':await csrf()},data:{freezes:[],expected_revision:freezeView.revision}});
+ assert.equal(cleared.status(),200);
+ await page.reload();
+ await page.locator('#server-freeze').filter({hasText:'No change freeze applies to this server now'}).waitFor();
 
  // Application probes on the server Maintenance tab.
  await page.goto(url('/#servers/'+encodeURIComponent(host)+'/maintenance'));

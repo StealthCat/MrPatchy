@@ -1,8 +1,14 @@
-"""Legacy OpenAI inventory and validation for staged feature model overrides."""
+"""Legacy OpenAI inventory, staged feature model overrides and runtime routes.
+
+Staged overrides never change live requests. An administrator explicitly
+activates the staged model for a runtime-routed feature, which copies it into a
+separate active setting; runtime call sites then resolve and freeze their route
+through ``app.ai_routing``.
+"""
 
 import re
 
-from . import ai_pricing
+from . import ai_pricing, ai_routing
 from .db import Setting
 
 
@@ -15,12 +21,78 @@ HOST_FEATURES = (
     'release_configuration',
 )
 STAGED_ROUTES_KEY = 'ai_staged_feature_models'
+ACTIVE_ROUTES_KEY = 'ai_active_feature_models'
+# Features whose call site resolves its model through app.ai_routing (#1939).
+RUNTIME_ROUTED_FEATURES = ('startup_plan',)
+CONNECTION_ID = 'legacy-openai'
 MODEL_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}')
 
 
 def staged_routes(session):
     row = session.get(Setting, STAGED_ROUTES_KEY)
     return row.value if row else {'revision': 0, 'overrides': {}}
+
+
+def active_routes(session):
+    row = session.get(Setting, ACTIVE_ROUTES_KEY)
+    return row.value if row else {'revision': 0, 'overrides': {}}
+
+
+def activated_overrides(staged, features):
+    """The active replacement copying the staged model for each selected feature.
+
+    Unselected features inherit the default model. Prices are rechecked now."""
+    if len(set(features)) != len(features):
+        raise ValueError('Select each feature at most once.')
+    for feature in features:
+        if feature not in RUNTIME_ROUTED_FEATURES:
+            raise ValueError(f'{feature} does not support live model routing yet.')
+        if not staged['overrides'].get(feature):
+            raise ValueError(f'{feature} has no staged model override to activate.')
+    return validated_overrides({feature: staged['overrides'][feature] for feature in features})
+
+
+def routing_config(config, active):
+    """Build the app.ai_routing configuration for the single legacy connection."""
+    default = config.get('ai_model')
+    default = default if isinstance(default, str) and MODEL_ID.fullmatch(default) else None
+    models = {default: {'structured': True}} if default else {}
+    features = {}
+    for feature, model in (active.get('overrides') or {}).items():
+        if feature in RUNTIME_ROUTED_FEATURES and isinstance(model, str) and MODEL_ID.fullmatch(model):
+            features[feature] = {'connection': CONNECTION_ID, 'model': model}
+            models[model] = {'structured': True}
+    revision = active.get('revision')
+    return {'revision': revision if isinstance(revision, int) else 0,
+            'default': {'connection': CONNECTION_ID, 'model': default} if default else {},
+            'features': features,
+            'connections': {CONNECTION_ID: {'provider': 'openai', 'enabled': True, 'models': models}}}
+
+
+def resolve(config, active, feature):
+    return ai_routing.resolve_route(feature, routing_config(config, active))
+
+
+def check_transmission(config, active, feature, frozen=None):
+    """Return the route for an outbound call, or raise ValueError without sending.
+
+    A frozen route must still resolve to exactly the same route; any change
+    fails safe instead of sending to another model. A feature override must have
+    a verified price."""
+    current = resolve(config, active, feature)
+    if frozen is not None:
+        checked = ai_routing.revalidate(frozen, routing_config(config, active))
+        if not checked['ok'] or checked['drift'] or frozen.get('feature') != feature:
+            raise ValueError('The AI model route changed after this work was queued; no AI call sent. '
+                             'Request it again to use the current route.')
+    if not current['ok']:
+        raise ValueError(f'AI model route unavailable: {current["reason"]} No AI call sent.')
+    route = current['route']
+    if route['source'] == 'feature':
+        pricing = ai_pricing.model_status(route['model'])
+        if not pricing['ok']:
+            raise ValueError(f'The {feature} model {route["model"]} cannot be priced: {pricing["reason"]} No AI call sent.')
+    return route
 
 
 def validated_overrides(overrides):
@@ -41,8 +113,9 @@ def validated_overrides(overrides):
     return result
 
 
-def inventory(config, credential_saved):
-    connection_id = 'legacy-openai'
+def inventory(config, credential_saved, active=None):
+    connection_id = CONNECTION_ID
+    active_overrides = (active or {}).get('overrides') or {}
     model = config.get('ai_model')
     if not isinstance(model, str) or not MODEL_ID.fullmatch(model):
         model = None
@@ -54,14 +127,18 @@ def inventory(config, credential_saved):
         enabled = not config.get('ai_integration_paused') and (not host_feature or bool(config['ai_enabled']))
         if feature == 'update_scoring':
             enabled = enabled and bool(config['ai_updates_enabled'])
+        override = active_overrides.get(feature) if feature in RUNTIME_ROUTED_FEATURES else None
+        effective = (override or model) if requires_model else None
         features.append({
             'id': feature,
             'connection': connection_id,
             'scope': 'host' if host_feature else 'connection',
-            'model': model if requires_model else None,
+            'model': effective,
+            'model_source': None if not requires_model else ('feature' if override else 'default'),
+            'live_routing': feature in RUNTIME_ROUTED_FEATURES,
             'billable': requires_model,
             'enabled_by_settings': enabled,
-            'configuration_complete': credential_saved and (not requires_model or model is not None),
+            'configuration_complete': credential_saved and (not requires_model or effective is not None),
         })
     return {
         'connections': [{'id': connection_id, 'provider': 'openai',

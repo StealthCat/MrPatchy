@@ -222,18 +222,25 @@ window.NotificationShell=(()=>{
    const card=summaryCard(overflowSummary(fresh,folded),[...fresh.filter(item=>persistentSeverities.has(item.severity)).map(item=>item.severity),...folded]);
    stack.append(card);armToast(card);showStack(stack);return;
   }
+  const arrivalsByCard=new Map(),omitted=[];
   for(const item of fresh.reverse()){
    for(const old of [...stack.querySelectorAll('[data-event-id]')])if(old.dataset.eventId===item.id)removeToast(old);
    const card=toastCard({severity:item.severity,title:readableSource(item.source)+(item.host_id?' · '+(typeof hostName==='function'?hostName(item.host_id):'server '+item.host_id):''),reason:item.reason||'Reason unavailable',link:safeLink(item.deep_link),linkLabel:'Open',eventId:item.id});
+   arrivalsByCard.set(card,item);
    stack.append(card);armToast(card);
   }
-  // Over the limit, the oldest auto-hiding toast goes first. When only persistent
-  // toasts remain (arrivals across several updates), the lowest-severity, oldest
-  // ones fold into one persistent summary that keeps their severities, so an
-  // unread critical toast is never evicted silently.
-  for(let old;stack.children.length>TOAST_LIMIT&&(old=stack.querySelector(':scope>:not([data-persistent="true"])'));)removeToast(old);
-  if(stack.children.length>TOAST_LIMIT){
-   const folded=foldPersistent(stack,TOAST_LIMIT-1),card=summaryCard(overflowSummary([],folded),folded);
+  // Remove older auto-hiding cards first. If the current refresh would lose a
+  // new arrival, reserve space for a summary and count every displaced arrival.
+  for(let old;stack.children.length+Number(omitted.length>0)>TOAST_LIMIT&&(old=stack.querySelector(':scope>:not([data-persistent="true"])'));){
+   const arrival=arrivalsByCard.get(old);
+   if(arrival)omitted.push(arrival);
+   removeToast(old);
+  }
+  if(omitted.length||stack.children.length>TOAST_LIMIT){
+   // Preserve the most urgent direct actions and carry earlier urgent counts
+   // forward so there is a single summary even across multiple refreshes.
+   const folded=foldPersistent(stack,TOAST_LIMIT-1);
+   const card=summaryCard(overflowSummary(omitted,folded),folded);
    stack.prepend(card);armToast(card);
   }
   showStack(stack);
@@ -265,7 +272,9 @@ window.NotificationShell=(()=>{
   const extra=folded.length?` ${folded.length} earlier ${folded.length===1?'toast still needs':'toasts still need'} attention: ${earlier.breakdown}.`:'';
   // Without a burst (persistent arrivals across several updates) the summary
   // only counts the folded toasts.
-  const reason=fresh.length?`${fresh.length} new notifications${urgent?' need attention':''}: ${now.breakdown}.${extra}`:`${folded.length} more ${folded.length===1?'notification needs':'notifications need'} attention: ${earlier.breakdown}.`;
+  const newLabel=fresh.length===1?'new notification':'new notifications';
+  const attention=urgent?(fresh.length===1?' needs attention':' need attention'):'';
+  const reason=fresh.length?`${fresh.length} ${newLabel}${attention}: ${now.breakdown}.${extra}`:`${folded.length} more ${folded.length===1?'notification needs':'notifications need'} attention: ${earlier.breakdown}.`;
   return {severity,title:'notifications',reason,link:'#notifications',linkLabel:'Open notification center',persistent:urgent||folded.length>0};
  }
  node('modal')?.addEventListener('close',()=>{const stack=node('notification-toasts');if(stack&&stack.parentNode!==document.body){document.body.append(stack);showStack(stack);}});
