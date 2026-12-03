@@ -157,3 +157,22 @@ def test_roles_unavailable_inventory_and_deleted_hosts(seeded):
 ])
 def test_behavior_tags_come_from_known_tool_commands(command, tags):
     assert view.behaviors(command) == tags
+
+
+def test_anacron_jobs_are_keyed_by_line_and_truncation_is_disclosed(seeded, monkeypatch):
+    def job(line, identifier, command):
+        return {'line': line, 'period_days': 1, 'period_name': None, 'delay_minutes': 5, 'identifier': identifier, 'command': command,
+                'command_truncated': line == 9, 'redacted': False, 'duplicate_of_line': None if line == 8 else 8}
+    anacron = {'path': '/etc/anacrontab', 'kind': 'regular', 'uid': 0, 'gid': 0, 'mode': 420, 'size': 10, 'mtime_ns': 1, 'sha256': 'e' * 64,
+               'anacron': {'parsed': True, 'jobs': [job(8, 'daily', 'apt-get -y upgrade'), job(9, 'daily', 'reboot')], 'environment': 0,
+                           'settings': {'start_hours_range': None, 'random_delay': None}, 'unparsed': 0, 'truncated': False, 'redacted': False}}
+    with Session() as s:
+        row = s.get(Inspection, 'receipt')
+        row.report = {'persistence': {**row.report['persistence'], 'scope': ['/etc/cron.d', '/etc/systemd/system', '/etc/anacrontab'], 'entries': ENTRIES + [anacron]}}
+        s.commit()
+    found = by_id(seeded.get(URL).json())
+    assert found['/etc/anacrontab#8']['mechanism'] == 'anacron_job' and found['/etc/anacrontab#8']['behaviors'] == ['runs_package_manager']
+    assert found['/etc/anacrontab#9']['behaviors'] == ['reboots_host'] and found['/etc/anacrontab#9']['command_truncated'] is True
+    monkeypatch.setattr(view.automation_conflicts, 'MAX_ENTRIES', 3)
+    body = seeded.get(URL).json()
+    assert len(body['findings']) == 3 and any('Only the first 3 of' in g for g in body['gaps'])

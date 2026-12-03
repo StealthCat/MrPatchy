@@ -144,7 +144,8 @@ def entries(inventory):
         jobs=[(str(j['line']),j['command'],j.get('command_truncated',False)) for j in entry.get('cron',{}).get('jobs',())]
         mech='cron_entry'
         if 'anacron' in entry:
-            jobs=[(j['identifier'],j['command'],j.get('truncated',False)) for j in entry['anacron'].get('jobs',())];mech='anacron_job'
+            # Keyed by line: anacron identifiers can repeat (duplicate_of_line).
+            jobs=[(str(j['line']),j['command'],j.get('command_truncated',False)) for j in entry['anacron'].get('jobs',())];mech='anacron_job'
         for key,command,truncated in jobs:
             entry_id=path+'#'+key
             out.append({'entry_id':entry_id,'mechanism':mech,'path':path,'command':command,'command_truncated':bool(truncated),
@@ -156,7 +157,7 @@ def entries(inventory):
                 'digest':sha if isinstance(sha,str) and re.fullmatch('[0-9a-f]{64}',sha) else digest({'path':path,'entry':entry}),
                 'behaviors':[],'enabled':True,'next_run':None})
             ran[path]=set()
-    return out[:automation_conflicts.MAX_ENTRIES],ran
+    return out,ran
 
 
 def job_evidence(s,host_id,now=None):
@@ -197,7 +198,10 @@ def findings(s,host_id,now=None):
     if inventory is None:
         return {'state':'unavailable','inspection_id':None,'collected':None,'rules_version':automation_conflicts.RULES_VERSION,'findings':[],
             'unlinked_evidence':0,'evidence_jobs':0,'gaps':GAPS+automation_conflicts.GAPS,'execution':'none'}
-    normalized,ran=entries(inventory)
+    normalized,ran=entries(inventory);gaps=list(GAPS)
+    if len(normalized)>automation_conflicts.MAX_ENTRIES:
+        gaps.append('Only the first '+str(automation_conflicts.MAX_ENTRIES)+' of '+str(len(normalized))+' scheduled entries were classified.')
+        normalized=normalized[:automation_conflicts.MAX_ENTRIES]
     evidence=link(job_evidence(s,host_id,now),normalized,ran)[:automation_conflicts.MAX_EVIDENCE]
     by_id={e['entry_id']:e for e in normalized}
     result=automation_conflicts.classify(normalized,evidence)
@@ -208,4 +212,4 @@ def findings(s,host_id,now=None):
         if not f['behaviors']:f['reason']='No known tool behavior was found in the stored configuration; this entry cannot be classified.'
         items.append(f)
     return {'state':'available','inspection_id':row.id,'collected':row.created,'rules_version':result['rules_version'],'findings':items,
-        'unlinked_evidence':result['unlinked_evidence'],'evidence_jobs':len(evidence),'gaps':GAPS+result['gaps'],'execution':'none'}
+        'unlinked_evidence':result['unlinked_evidence'],'evidence_jobs':len(evidence),'gaps':gaps+result['gaps'],'execution':'none'}
