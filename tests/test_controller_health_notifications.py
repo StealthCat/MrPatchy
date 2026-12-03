@@ -205,3 +205,19 @@ def test_truncated_registry_preserves_active_warning_until_coverage_returns(admi
         assert publish() == 0
         assert events()[('controller-overlap', 'shared-database')]['lifecycle'] == 'active'
     assert publish() == 1
+
+
+def test_deployment_health_projects_observed_overlap_even_with_expected_membership(admin, monkeypatch):
+    from app import deployment_health
+    monkeypatch.setenv(ENV, 'east')
+    report('east')
+    report('west')
+    report('stopped', state='stopped')
+    report('old', heartbeat=NOW - registry.FRESH_SECONDS - 1)
+    row = deployment_health.summary(now=NOW)['components']['controllers']
+    assert row['state'] == 'healthy'
+    assert row['overlap']['state'] == 'multiple'
+    assert row['overlap']['ids'] == ['east', 'west'] and row['overlap']['count'] == 2
+    report('west', state='stopped')
+    row = deployment_health.summary(now=NOW)['components']['controllers']
+    assert row['overlap']['state'] == 'clear' and row['overlap']['ids'] == ['east']
