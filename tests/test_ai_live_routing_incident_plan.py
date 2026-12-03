@@ -1,7 +1,7 @@
 """Explicitly activated per-feature model routing for incident (security) plans (#1939)."""
 import pytest
 
-from app import ai, ai_pricing, incidents, worker
+from app import ai, ai_connection_inventory, ai_pricing, incidents, worker
 from app.db import Job, Session, Setting
 from app.security import seal
 from test_ai_live_routing import ACTIVE, OVERRIDE, STAGE, activate, stage
@@ -179,3 +179,40 @@ def test_activating_another_feature_does_not_fail_a_queued_plan(admin, configure
     worker.execute(queued.json()['job_id'])
     assert job(queued.json()['job_id']).state == 'complete'
     assert calls == [OVERRIDE]
+
+
+CONFIG = {'ai_model': 'fixture-model'}
+
+
+def frozen_default_route(revision=0):
+    active = {'revision': revision, 'overrides': {}}
+    return ai_connection_inventory.resolve(CONFIG, active, 'incident_plan')['route']
+
+
+@pytest.mark.parametrize('frozen', ['incident_plan', ['incident_plan'], 7, 0.5, True])
+def test_non_object_frozen_route_is_a_controlled_no_call_error(frozen):
+    active = {'revision': 0, 'overrides': {}}
+    with pytest.raises(ValueError, match='no AI call sent'):
+        ai_connection_inventory.check_transmission(CONFIG, active, 'incident_plan', frozen)
+
+
+def test_unchanged_route_survives_a_revision_only_change_at_the_helper():
+    route = frozen_default_route(revision=0)
+    active = {'revision': 3, 'overrides': {}}
+    assert ai_connection_inventory.check_transmission(CONFIG, active, 'incident_plan', route)['model'] == 'fixture-model'
+
+
+@pytest.mark.parametrize('stored', ['tampered', ['incident_plan'], 42])
+def test_queued_plan_with_non_object_route_fails_without_provider_call(admin, configured, monkeypatch, stored):
+    queued = queue(admin, configured)
+    assert queued.status_code == 200, queued.text
+    job_id = queued.json()['job_id']
+    with Session() as s:
+        row = s.get(Job, job_id)
+        row.payload = {**row.payload, 'ai_route': stored}
+        s.commit()
+    monkeypatch.setattr(ai, 'request', lambda *a: pytest.fail('No provider call for an invalid stored route'))
+    worker.execute(job_id)
+    row = job(job_id)
+    assert row.state == 'failed' and 'route changed' in row.output
+    assert 'AttributeError' not in row.output

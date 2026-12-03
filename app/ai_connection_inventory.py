@@ -82,10 +82,13 @@ def check_transmission(config, active, feature, frozen=None):
     current = resolve(config, active, feature)
     if frozen is not None:
         checked = ai_routing.revalidate(frozen, routing_config(config, active))
+        # A failed revalidation (including a non-object persisted route) is
+        # rejected before the frozen route is read field by field.
         # Features share one activation revision, so activating another
         # feature changes only the revision; that alone is not a route change.
-        unchanged = current['ok'] and all(current['route'].get(key) == frozen.get(key)
-                                          for key in ('feature', 'provider', 'connection', 'model', 'source'))
+        unchanged = checked['ok'] and current['ok'] and all(
+            current['route'].get(key) == frozen.get(key)
+            for key in ('feature', 'provider', 'connection', 'model', 'source'))
         if not checked['ok'] or (checked['drift'] and not unchanged) or frozen.get('feature') != feature:
             raise ValueError('The AI model route changed after this work was queued; no AI call sent. '
                              'Request it again to use the current route.')
