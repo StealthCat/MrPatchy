@@ -71,7 +71,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION='1.176.0'
+APP_VERSION='1.181.0'
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -640,6 +640,18 @@ def host_asset_update(host_id:str,body:host_assets.AssetUpdate,user=Depends(admi
         result=host_assets.replace(s,host_id,body.expected_revision,body.asset.model_dump(),user['username'])
         s.commit()
         return result
+
+
+@app.get('/api/os-lifecycle/migration-queue')
+def os_migration_queue_view(limit:int=Query(50,ge=1,le=200),offset:int=Query(0,ge=0,le=100000),
+                            evidence_limit:int=Query(50,ge=1,le=200),evidence_offset:int=Query(0,ge=0,le=100000),
+                            user=Depends(viewer_user)):
+    """Report-only migration queue from stored inventory summaries; starts or schedules nothing (#1948)."""
+    from . import os_migration_queue
+    with Session() as s:
+        cfg=config(s)
+        return os_migration_queue.build(s,time.time(),cfg['repo_minutes']*120,cfg.get('os_lifecycle_warning_days',0),
+                                        limit=limit,offset=offset,evidence_limit=evidence_limit,evidence_offset=evidence_offset)
 
 
 @app.post('/api/settings/service-tokens',status_code=201)
@@ -2271,31 +2283,56 @@ class FreezeInput(BaseModel):
     model_config={'extra':'forbid'}
     freezes:list[dict]=Field(default_factory=list,max_length=50)
     expected_revision:str=Field(default='',pattern=r'^(?:[a-f0-9]{64})?$')
+def freeze_live_servers(s,ids):
+    """Names of the existing, non-deleted servers among ids (one query per 500)."""
+    ids=sorted(set(ids));found={}
+    for start in range(0,len(ids),500):
+        for host_id,name in s.execute(select(Host.id,Host.name).where(Host.id.in_(ids[start:start+500]),Host.deleted_at==0)):found[host_id]=name
+    return found
 def freeze_view(s):
     now=time.time()
     base={'revision':freezes.revision(s),
-          'precedence':'A change freeze blocks scheduled, manual and urgent patch/repair/release-upgrade dispatch until it ends; maintenance windows and holds apply afterwards.'}
+          'precedence':'A change freeze blocks scheduled, manual and urgent patch/repair/release-upgrade dispatch until it ends; maintenance windows and holds apply afterwards. A freeze that lists servers applies only to those servers; one without a server list applies to the whole fleet.'}
     try:
-        rows=freezes.load(s);active=freezes.active(s,now);clear_at=freezes.clear_at(s,now)
+        stored=freezes.load(s);clear_at=freezes.clear_at(s,now)
     except (ValueError,TypeError,OverflowError):
-        return {**base,'freezes':[],'active':[],'clear_at':None,'blocked':True,'policy_valid':False,
+        return {**base,'freezes':[],'ended_by_scope':[],'active':[],'servers':{},'clear_at':None,'blocked':True,'scoped_active':0,'policy_valid':False,
                 'error':'Saved change freeze policy is malformed; dispatch remains blocked until an administrator repairs it.'}
-    return {**base,'freezes':rows,'active':active,'clear_at':clear_at,'blocked':bool(active),'policy_valid':True}
+    servers=freeze_live_servers(s,{value for row in stored for value in row.get('server_ids',[])})
+    rows,ended=freezes.resolve(stored,servers)
+    active=[row for row in rows if row['start']<=now<row['end']]
+    return {**base,'freezes':rows,'ended_by_scope':ended,'active':active,'servers':servers,'clear_at':clear_at,
+            'blocked':any(freezes.fleet_wide(row) for row in active),'scoped_active':sum(not freezes.fleet_wide(row) for row in active),'policy_valid':True}
 @app.get('/api/operations/freezes')
 def get_freezes(user=Depends(admin_user)):
     with Session() as s: return freeze_view(s)
 @app.put('/api/operations/freezes')
 def save_freezes(body:FreezeInput,user=Depends(admin_user)):
-    try: rows=freezes.clean(body.freezes,user['username'])
+    try: freezes.clean(body.freezes,user['username'],freezes.named_ids(body.freezes))
     except ValueError as error: raise HTTPException(400,str(error))
     with worker.Lock('change-freeze-config'),Session() as s:
         if body.expected_revision!=freezes.revision(s):raise HTTPException(409,'Change freeze policy changed; reload it before editing')
+        # Re-validate against servers that exist and are not deleted now, under the policy lock.
+        try: rows=freezes.clean(body.freezes,user['username'],set(freeze_live_servers(s,freezes.named_ids(body.freezes))))
+        except ValueError as error: raise HTTPException(400,str(error))
         old=s.get(Setting,freezes.KEY)
         before=old.value.get('freezes',[]) if old and isinstance(old.value,dict) else []
         s.merge(Setting(key=freezes.KEY,value={'freezes':rows}))
         audit(s,'change freezes',json.dumps({'actor':user['username'],'before':before,'after':rows,'previous_revision':body.expected_revision},sort_keys=True))
         s.commit()
         return freeze_view(s)
+@app.get('/api/operations/{host_id}/freeze')
+def get_host_freeze(host_id:str,user=Depends(admin_user)):
+    """Whether change freezes block dispatch to this server now, and until when."""
+    with Session() as s:
+        host_or_404(s,host_id);now=time.time()
+        try: active=freezes.active(s,now,host_id);clear_at=freezes.clear_at(s,now,host_id)
+        except (ValueError,TypeError,OverflowError):
+            return {'host_id':host_id,'frozen':True,'policy_valid':False,'active':[],'clear_at':None,
+                    'error':'Saved change freeze policy is malformed; dispatch remains blocked until an administrator repairs it.'}
+        return {'host_id':host_id,'frozen':bool(active),'policy_valid':True,'clear_at':clear_at,
+                'active':[{'start':row['start'],'end':row['end'],'reason':row['reason'],'owner':row['owner'],
+                           'scope':'fleet' if freezes.fleet_wide(row) else 'server'} for row in active]}
 
 class NotificationInput(BaseModel):
     enabled:bool=False
@@ -2679,12 +2716,26 @@ def smtp_save(body:SMTPInput,user=Depends(admin_user)):
 class RecoveryPolicy(BaseModel):
     reboot:bool=False
     rollback:bool=False
+ROLLBACK_ADAPTER_GUIDANCE={
+    'missing':'No rollback adapter was found at /etc/mrpatchy/rollback on this server. Install a compatible adapter there.',
+    'symlink':'/etc/mrpatchy/rollback is a symlink. Install the adapter itself at that path.',
+    'not_regular':'/etc/mrpatchy/rollback must be a regular file. Install the adapter itself at that path.',
+    'owner':'/etc/mrpatchy/rollback is not owned by root. Verify the file and install it with root ownership.',
+    'writable':'/etc/mrpatchy/rollback is group- or world-writable. Verify the file and remove group and world write permissions.',
+    'not_executable':'The owner execute permission is missing on /etc/mrpatchy/rollback. Verify the file and make it executable by root.',
+    'unavailable':'The target could not inspect /etc/mrpatchy/rollback. Check the path and access on the managed server.',
+}
+
+
 @app.put('/api/operations/{host_id}/recovery')
 def recovery_policy(host_id:str,body:RecoveryPolicy,user=Depends(admin_user)):
     with host_change(host_id),Session() as s:
         h=host_or_404(s,host_id)
         status=ssh.call(h,{'action':'recovery-status'},lifecycle_blocking=False)
-        if body.rollback and not status['rollback_adapter']:raise HTTPException(409,'Install and validate a root-owned rollback adapter on this target first')
+        if body.rollback and status.get('rollback_adapter') is not True:
+            reason=status.get('rollback_adapter_error')
+            guidance=ROLLBACK_ADAPTER_GUIDANCE.get(reason) if isinstance(reason,str) else None
+            raise HTTPException(409,guidance or 'The target did not confirm a rollback adapter at /etc/mrpatchy/rollback. Check that a root-owned executable is installed on this server.')
         if body.reboot and not status['systemd']:raise HTTPException(409,'Automatic reboot requires systemd')
         s.merge(Setting(key='recovery:'+host_id,value=body.model_dump()));audit(s,'set recovery policy',host_id);s.commit()
     return {'ok':True,'capabilities':status}
