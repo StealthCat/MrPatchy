@@ -602,12 +602,21 @@ button.danger { border-color: var(--red); color: var(--red); }
 #price-catalog-form td code{white-space:nowrap}
 /* Administrator panels for features that were API-only (#1684). */
 .sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
+#fleet-patch-compliance .card-head { flex-wrap:wrap; align-items:flex-start; }
+#fleet-patch-compliance .card-head > div { flex:1 1 22rem; min-width:0; }
+#compliance-download { flex:none; white-space:nowrap; }
+#fleet-patch-compliance .compliance-table th { overflow-wrap:normal; }
+@media(max-width:560px) {
+ #fleet-patch-compliance .compliance-table :is(th,td) { padding-inline:8px; }
+ #fleet-patch-compliance .compliance-table button { padding-inline:6px; }
+}
 #fleet-patch-compliance { min-width:0; }#fleet-patch-compliance h3 { margin:22px 0 8px; }.compliance-table th, .compliance-table td { white-space:normal; overflow-wrap:anywhere; }.compliance-table td small { display:block; color:var(--muted); }.compliance-table td:nth-child(n+2) { font-variant-numeric: tabular-nums; }.compliance-table td:last-child { text-align:right; }
 .compact-list { margin:0; padding-left:18px; }.compact-list li { margin:2px 0; }
 .fleet-query-table td small, .freeze-table td small { display:block; color:var(--muted); }
 #triage-queue-results td { overflow-wrap:anywhere; vertical-align:top; }
 #triage-queue-results a { text-decoration:underline; text-underline-offset:.15em; }
 .fleet-query-table td, .freeze-table td { vertical-align:top; }
+#freeze-form .table-wrap { position:relative; }
 .probe-row, .freeze-add { border:1px solid var(--line); border-radius:14px; padding:14px 16px; margin:0 0 12px; }
 .probe-row legend, .freeze-add legend { padding:0 6px; color:var(--muted); font-size:12px; }
 .inline-form { display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; }.inline-form label { flex:0 1 220px; }
