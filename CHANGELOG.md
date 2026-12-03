@@ -1,3 +1,7 @@
+## 1.184.3 — 2026-12-03
+
+1. [PR #2105](https://github.com/StealthCat/MrPatchy/pull/2105): Keep new low-, medium- and informational-severity notifications visible in the existing overflow summary when all three toast slots are occupied, linking to Notification history while preserving urgent direct actions and earlier overflow counts. Compatibility: notification APIs, account isolation, deduplication, history, permissions and the three-card limit remain unchanged. Limits: this is client-side visibility only; broader notification roadmap #660 remains incomplete. This source update does not publish a Docker image.
+
 ## 1.184.2 — 2026-12-03
 
 1. [PR #2102](https://github.com/StealthCat/MrPatchy/pull/2102): Hardened the pure deployment-topology contract so non-finite or unrepresentable observation times, current clocks and freshness windows cannot establish verified placement or independent failure domains. Invalid automatic evidence becomes unknown and cannot override a valid manual declaration as verified conflict. Compatibility: output shape and valid finite, manual/declared, stale, shared-storage and zero-window behavior remain unchanged. Limits: the classifier remains unwired and does not provide registration discovery, runtime fencing/election or the remaining #444/#1966 scope. This source update does not publish a Docker image.
