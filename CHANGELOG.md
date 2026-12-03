@@ -1,3 +1,7 @@
+## 1.184.1 — 2026-12-03
+
+1. [PR #2099](https://github.com/StealthCat/MrPatchy/pull/2099): Hardened the pure HA ownership contract to reject non-finite or unrepresentable clocks, stored lease deadlines and TTLs, and deadlines that overflow from finite inputs. Existing refusal shapes and ordinary finite lease behavior are preserved. Compatibility: invalid clock values now fail closed; finite representable values remain supported. Limits: this contract remains unwired and establishes no runtime election, fencing, scheduling or schema behavior. This source update does not publish a Docker image.
+
 ## 1.184.0 — 2026-12-03
 
 1. [PR #2068](https://github.com/StealthCat/MrPatchy/pull/2068): Added read-only `GET /readyz` for load-balancer readiness, separate from `/healthz` liveness. The endpoint requires a successful database round trip and the tables and columns mapped by this release, returns only fixed readiness reasons, and caches a successful schema comparison for 60 seconds. Its two-second caller bound uses a single-flight daemon probe, so stalled database I/O cannot keep the controller from shutting down. Compatibility: additive; no schema, authentication, roles, scheduling, Compose healthcheck, TLS or response-authorization changes. Limits: first-time schema inspection may exceed the caller bound; standby/fencing, durable-artifact readiness, Caddy health-check wiring and multi-controller routing remain outside this change. This source update does not publish a Docker image.
