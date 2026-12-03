@@ -3,9 +3,33 @@
 Independent workers implement and test changes; one designated coordinator
 integrates, versions and merges them. This policy follows the user's 2026-10-31
 instruction and replaces version allocation and self-merging by every worker.
-Keep the existing development schedules. Start with two active implementation
-streams; extra runs can resume their stream, review, or report available capacity.
-Ready PRs waiting for integration do not count as active implementation streams.
+Keep the existing development schedules. The maintainer authorizes at most four
+active implementation streams across the repository. Ready handoffs, parked
+streams and read-only review use no slot.
+
+## Implementation capacity
+
+Use issue #1032 to record each stream’s issue, owner/session, PR, exact head,
+state, last substantive progress, blocker and next checkpoint. Treat an owner’s
+explicit freeze at an exact head, with remaining work and a resume trigger, as a
+park that releases capacity. A ready exact-head handoff also releases capacity.
+A green draft still needs its owner’s handoff.
+
+After an owner misses a checkpoint, send one status request asking for a handoff,
+explicit transfer or freeze. The designated coordinator may release stale
+capacity if the request goes unanswered through two subsequent scheduled
+checkpoints and repository evidence shows no substantive commit, validation
+progress, owner checkpoint or in-progress check since the request. A directly
+observed paused or finished session with no newer branch or validation evidence
+also supports a stale designation. Keep the slot if the owner is still active
+or reports unpushed edits. Record the signals, exact head, request and checkpoint
+timestamps, and decision in #1032. Silence, elapsed time, an unchanged head or
+green checks alone do not release a slot.
+
+A capacity-only release preserves the issue owner, PR, branch and history.
+Taking over an existing stream requires an explicit transfer. A returning owner
+posts current state and the next checkpoint, then the coordinator reconciles
+capacity before work resumes.
 
 ## Worker handoff
 
@@ -120,6 +144,12 @@ Refresh all open issues/PRs, ownership checkpoints, comments, reviews, dependenc
 and CI results. Record your session identity and UTC checkpoint in the persistent
 coordination issue. If another coordinator is active, obtain an explicit handoff
 before integrating; never run two integrations concurrently.
+
+Reconcile the four-stream implementation roster in #1032. Follow the Implementation
+capacity section of docs/DEVELOPMENT_COORDINATOR.md for explicit parks, ready
+handoffs and stale slot releases. Preserve the worker's ownership after a
+capacity-only release. Apply the 14-day stall clock using substantive
+implementation evidence, as defined in AGENTS.md.
 
 Process ready PRs one at a time, prioritizing reproducible defects and dependency
 order. Require an exact-head ready handoff before writing a worker branch.
