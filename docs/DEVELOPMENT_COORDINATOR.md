@@ -26,10 +26,34 @@ or reports unpushed edits. Record the signals, exact head, request and checkpoin
 timestamps, and decision in #1032. Silence, elapsed time, an unchanged head or
 green checks alone do not release a slot.
 
-A capacity-only release preserves the issue owner, PR, branch and history.
-Taking over an existing stream requires an explicit transfer. A returning owner
-posts current state and the next checkpoint, then the coordinator reconciles
-capacity before work resumes.
+A capacity-only release preserves the issue owner, PR, branch and history. A
+returning owner posts current state and the next checkpoint before the coordinator
+reconciles capacity and work resumes. Workers need an explicit transfer to take over
+another worker's PR.
+
+## Coordinator-only stale PR recovery
+
+The maintainer authorized the designated coordinator to recover demonstrably
+stale PRs on 2026-12-03. This is a separate decision from releasing a slot.
+At the owner's next missed checkpoint, the coordinator asks once for current
+state and either an exact-head ready handoff, an explicit transfer, or a park
+with edits frozen. Recovery without transfer requires an unanswered request
+through two subsequent scheduled **owner** checkpoints. Verify that there has
+been no substantive branch commit, validation progress, owner checkpoint, or
+required check still in progress since the request. Confirm directly that the
+owner session is inactive and does not have unpushed edits.
+
+Retain the owner and request clarification if any of those facts cannot be
+established, the session is active, or scope, behavior or dependencies remain
+ambiguous. Record the request and checkpoint timestamps, inactivity evidence,
+exact PR head, slot decision and any takeover in #1032 and on the issue or PR.
+A capacity-only release and another worker's comment grant no editing authority.
+
+For an authorized recovery, freeze concurrent edits, preserve owner credit and
+commit history, and continue from the recorded head. Use an expected-head branch
+update and preserve history without force-pushing. Limit changes to the stuck
+issue's accepted scope. Add regression evidence and run every required check.
+Record replacement readiness for the exact recovered head before integration.
 
 ## Worker handoff
 
@@ -148,11 +172,15 @@ before integrating; never run two integrations concurrently.
 Reconcile the four-stream implementation roster in #1032. Follow the Implementation
 capacity section of docs/DEVELOPMENT_COORDINATOR.md for explicit parks, ready
 handoffs and stale slot releases. Preserve the worker's ownership after a
-capacity-only release. Apply the 14-day stall clock using substantive
-implementation evidence, as defined in AGENTS.md.
+capacity-only release. Only the designated coordinator may recover a stuck PR
+under the separate Coordinator-only stale PR recovery procedure, with its direct
+evidence and owner-checkpoint requirements. Apply the 14-day stall clock using
+substantive implementation evidence, as defined in AGENTS.md.
 
 Process ready PRs one at a time, prioritizing reproducible defects and dependency
-order. Require an exact-head ready handoff before writing a worker branch.
+order. Require an exact-head ready handoff before integrating a worker branch.
+Recover unfinished work only with explicit transfer or under the stale PR recovery
+procedure.
 Review actual changes and acceptance criteria. Integrate current main without
 rewriting history or discarding other work; return substantive missing work or
 ambiguous conflicts to the owner.
