@@ -165,6 +165,7 @@ EXPECTED_ROLES = {
     ('PUT','/api/hosts/{host_id}/security/response-monitor'):'admin',
     ('GET','/api/hosts/{host_id}/security/service-monitor'):'admin',
     ('GET','/api/hosts/{host_id}/security/startup-inventory'):'admin',
+    ('GET','/api/hosts/{host_id}/security/automation-conflicts'):'admin',
     ('POST','/api/hosts/{host_id}/security/vendor-inspections'):'admin',
     ('POST','/api/hosts/{host_id}/security/yara'):'admin',
     ('GET','/api/hosts/{host_id}/snapshot'):'admin',
