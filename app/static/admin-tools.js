@@ -307,20 +307,61 @@ const AdminTools=(()=>{
 
  /* ---------- AI provider connection inventory (Settings → AI) ---------- */
  const featureLabels={triage_first:'First-pass behavior triage',triage_followup:'Follow-up triage',update_scoring:'Update scoring',incident_plan:'Incident response plans',startup_plan:'Startup-file plans',release_configuration:'Distribution upgrade planning',connection_test:'Connection test',model_discovery:'Model discovery'};
- async function aiConnections(root,focusEditor=false){
+ const modelSource=f=>!f.billable?'Not billable':f.model_source==='feature'?'Feature override':f.live_routing?'Inherits default':f.scope==='host'?'Default (live routing not yet available)':'Default';
+ async function aiConnections(root,focusEditor=false,notice=''){
   root.innerHTML='<h2>Where AI is used</h2><p class="help">Loading connection inventory…</p>';
   let data;
   try{data=await api('/settings/ai-connections');}catch(error){if(root.isConnected)root.innerHTML='<h2>Where AI is used</h2>'+PatchyUI.error('Unable to load the connection inventory',esc(error.message));return;}
   if(!root.isConnected)return;
   const c=data.connections[0]||{};
-  const staged=data.staged_feature_routes;
+  const staged=data.staged_feature_routes,active=data.active_feature_routes;
   const hostFeatures=data.features.filter(feature=>feature.scope==='host');
+  const routable=active&&staged?data.features.filter(f=>(data.live_routing_features||[]).includes(f.id)):[];
   root.innerHTML=`<h2>AI model configuration</h2><p>Connection: <strong>${esc(c.provider||'none')}</strong> · key ${c.credential_saved?'saved':'not saved'} · default model ${esc(c.default_model||'not set')}</p>
-   ${staged?`<form id="ai-staged-models-form" aria-labelledby="ai-staged-models-title" aria-describedby="ai-staged-models-help"><h3 id="ai-staged-models-title">Staged model overrides</h3><p class="help" id="ai-staged-models-help">Live requests continue to use the models shown below. Use a model ID with verified pricing, or leave a field blank to inherit the default when routing becomes available.</p>
+   ${staged?`<form id="ai-staged-models-form" aria-labelledby="ai-staged-models-title" aria-describedby="ai-staged-models-help"><h3 id="ai-staged-models-title">Staged model overrides</h3><p class="help" id="ai-staged-models-help">Live requests continue to use the models shown below. Saving staged models changes nothing live; activate them under Live model routes. Use a model ID with verified pricing, or leave a field blank to inherit the default.</p>
    <div class="form-grid">${hostFeatures.map(f=>`<label>${esc(featureLabels[f.id]||f.id)}<input name="${esc(f.id)}" value="${esc(staged.overrides[f.id]||'')}" placeholder="Inherit default" maxlength="100" autocomplete="off" autocapitalize="none" spellcheck="false"></label>`).join('')}</div>
    <div class="actions"><button class="primary" type="submit">Save staged models</button><button type="button" id="ai-staged-models-reload" hidden>Discard edits and reload</button></div><p class="help" role="status"></p></form>`:''}
+   ${routable.length?`<form id="ai-live-routes-form" aria-labelledby="ai-live-routes-title" aria-describedby="ai-live-routes-help"><h3 id="ai-live-routes-title">Live model routes</h3><p class="help" id="ai-live-routes-help">Checked features send their saved staged model on new work. Unchecked features inherit the default model (${esc(c.default_model||'not set')}). Activation rechecks pricing, is audited, and fails queued work that was routed to a different model instead of switching it.</p>
+   <fieldset><legend>Use the staged model for</legend><div class="form-grid" data-live-routes></div></fieldset>
+   <div class="actions"><button class="primary" type="submit">Apply live routes</button><button type="button" id="ai-live-routes-reload" hidden>Reload routes</button></div><p class="help" role="status">${esc(notice)}</p></form>`:''}
    <h3 id="ai-live-models-title">Live AI models</h3>
-   <div class="table-wrap" tabindex="0" role="region" aria-labelledby="ai-live-models-title"><table><thead><tr><th scope="col">Feature</th><th scope="col">Live model</th><th scope="col">Scope</th><th scope="col">Enabled</th><th scope="col">Ready</th><th scope="col">Billable</th></tr></thead><tbody>${data.features.map(f=>`<tr><td>${esc(featureLabels[f.id]||f.id)}</td><td><code>${esc(f.model||'None')}</code></td><td>${f.scope==='host'?'Per server':'Connection'}</td><td>${f.enabled_by_settings?'Yes':'No'}</td><td>${badge(f.configuration_complete?'complete':'incomplete')}</td><td>${f.billable?'Yes':'No'}</td></tr>`).join('')}</tbody></table></div>`;
+   <div class="table-wrap" tabindex="0" role="region" aria-labelledby="ai-live-models-title"><table><thead><tr><th scope="col">Feature</th><th scope="col">Live model</th><th scope="col">Model source</th><th scope="col">Scope</th><th scope="col">Enabled</th><th scope="col">Ready</th><th scope="col">Billable</th></tr></thead><tbody>${data.features.map(f=>`<tr><td>${esc(featureLabels[f.id]||f.id)}</td><td><code>${esc(f.model||'None')}</code></td><td>${esc(modelSource(f))}</td><td>${f.scope==='host'?'Per server':'Connection'}</td><td>${f.enabled_by_settings?'Yes':'No'}</td><td>${badge(f.configuration_complete?'complete':'incomplete')}</td><td>${f.billable?'Yes':'No'}</td></tr>`).join('')}</tbody></table></div>`;
+  let stagedRoutes=staged;
+  const routes=root.querySelector('#ai-live-routes-form');
+  const renderRoutes=()=>{
+   if(!routes)return;
+   const grid=routes.querySelector('[data-live-routes]');
+   const checked=new Set([...grid.querySelectorAll('input:checked')].map(input=>input.value));
+   const initial=!grid.childElementCount;
+   grid.innerHTML=routable.map(f=>{
+    const model=stagedRoutes.overrides[f.id]||'',live=active.overrides[f.id];
+    const on=model&&(initial?Boolean(live):checked.has(f.id));
+    const detail=(model?'staged '+model:'no staged model')+' · live now '+(live?live+' (override)':'default');
+    return `<label class="check"><input type="checkbox" name="feature" value="${esc(f.id)}"${on?' checked':''}${model?'':' disabled'} aria-describedby="ai-live-route-${esc(f.id)}"><span>${esc(featureLabels[f.id]||f.id)}<br><span class="help" id="ai-live-route-${esc(f.id)}">${esc(detail)}</span></span></label>`;
+   }).join('');
+  };
+  renderRoutes();
+  if(routes){
+   const status=routes.querySelector('[role=status]'),apply=routes.querySelector('[type=submit]'),reload=routes.querySelector('#ai-live-routes-reload');
+   reload.onclick=()=>aiConnections(root);
+   routes.onsubmit=async event=>{
+    event.preventDefault();
+    if(apply.disabled)return;
+    const features=[...routes.querySelectorAll('input[name=feature]:checked')].map(input=>input.value);
+    apply.disabled=true;status.textContent='Applying live routes…';
+    try{
+     await api('/settings/ai-connections/active','PUT',{expected_revision:active.revision,staged_revision:stagedRoutes.revision,features});
+     if(!routes.isConnected)return;
+     await aiConnections(root,false,'Live routes applied.');
+     root.querySelector('#ai-live-routes-form [type=submit]')?.focus();
+    }catch(error){
+     if(!routes.isConnected)return;
+     status.textContent=error.message;
+     reload.hidden=error.status!==409;
+     apply.disabled=!reload.hidden;
+    }
+   };
+  }
   if(!staged)return;
   const form=root.querySelector('#ai-staged-models-form'),status=form.querySelector('[role=status]');
   const save=form.querySelector('[type=submit]'),reload=form.querySelector('#ai-staged-models-reload');
@@ -335,6 +376,8 @@ const AdminTools=(()=>{
     const result=await api('/settings/ai-connections','PUT',{expected_revision:revision,overrides});
     if(!form.isConnected)return;
     revision=result.staged_feature_routes.revision;
+    stagedRoutes=result.staged_feature_routes;
+    renderRoutes();
     const edited=hostFeatures.some(f=>form.elements.namedItem(f.id).value.trim()!==overrides[f.id]);
     status.textContent=edited?'Staged models saved. You have unsaved edits.':'Staged models saved.';
    }catch(error){
