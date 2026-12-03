@@ -772,5 +772,9 @@ tbody tr:hover { background-color: #a2c8d309; }
 
 .calendar-event .schedule-reason{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 
+.posture-rules{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px}
+.posture-rules>li{min-width:0;margin:0}
+.posture-rules h4{overflow-wrap:anywhere}
+.posture-rules .server-facts{grid-template-columns:repeat(2,minmax(0,1fr))}
 /* Descriptive asset values use the shared fact typography, with responsive columns. */
 .asset-facts{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
