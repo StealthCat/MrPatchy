@@ -148,6 +148,31 @@ def bounded(args,timeout=900,env=None,limit=16_000_000,allowed_codes=(0,),return
             os.killpg(process.pid,signal.SIGKILL);process.wait()
         selector.close();process.stdout.close();process.stderr.close()
 
+SSH_POSTURE_KEYS=('permitrootlogin','passwordauthentication','permitemptypasswords','pubkeyauthentication','x11forwarding','maxauthtries')
+
+
+def ssh_posture():
+    """Fixed global-config test; discard raw stdout/stderr and every other keyword."""
+    result={'version':1,'collected_at':time.time(),'source':'sshd -T','settings':{}}
+    binary=next((name for name in ('/usr/sbin/sshd','/usr/local/sbin/sshd') if Path(name).is_file()),None)
+    if binary is None:return dict(result,error='sshd_unavailable')
+    try:
+        output,errors,code=bounded([binary,'-T'],timeout=10,limit=32768,return_status=True,allowed_codes=tuple(range(256)),stdin=subprocess.DEVNULL,
+            env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'})
+        if code!=0:return dict(result,error='collection_failed')
+        settings={}
+        for line in output.splitlines():
+            parts=line.split()
+            if not parts or parts[0] not in SSH_POSTURE_KEYS:continue
+            if len(parts)!=2 or parts[0] in settings or len(parts[1])>64 or not re.fullmatch('[a-z0-9-]+',parts[1]):
+                return dict(result,error='malformed_output')
+            settings[parts[0]]=parts[1]
+        if set(settings)!=set(SSH_POSTURE_KEYS):return dict(result,error='malformed_output')
+        return dict(result,settings=settings)
+    except (TimeoutError,subprocess.TimeoutExpired):return dict(result,error='collection_timeout')
+    except (OSError,ValueError,RuntimeError):return dict(result,error='collection_failed')
+
+
 def run(args, timeout=1800):
     out,err=bounded(args,timeout=timeout,env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C','DEBIAN_FRONTEND':'noninteractive'})
     return (out+err)[-20000:]
@@ -902,6 +927,9 @@ def handle(req):
         return managed('agent').acknowledge(req.get('ids'))
     if action == 'inventory':
         return managed('agent').inventory()
+    if action == 'ssh-posture':
+        if set(req)!={'action'}:raise ValueError('SSH posture accepts no arguments')
+        return ssh_posture()
     if action == 'upgrade-offer':
         return upgrade_offer()
     if action == 'repository':

@@ -100,6 +100,12 @@ class Audit(Base):
     created: Mapped[float] = mapped_column(Double, default=time.time)
     action: Mapped[str] = mapped_column(String(120))
     detail: Mapped[str] = mapped_column(Text)
+class HostPosture(Base):
+    __tablename__ = 'host_posture'
+    host_id: Mapped[str] = mapped_column(String(36),primary_key=True)
+    evidence: Mapped[dict] = mapped_column(JSON)
+    rule_version: Mapped[int] = mapped_column(Integer)
+
 class InventoryRevision(Base):
     __tablename__ = 'inventory_revisions'
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
