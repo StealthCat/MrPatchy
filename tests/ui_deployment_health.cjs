@@ -10,6 +10,10 @@ module.exports=async(page,capture)=>{
     workers:{counts:counts({offline:2,maintenance:1,healthy:3}),total:6,state:'offline',source:'configuration',gaps:[],error:null},
     endpoint_agents:{counts:counts(),total:0,state:null,source:'servers',gaps:['<img src=x onerror="window.__deployInjected=true">'],error:null}},
    gaps:['GCP integration nodes are not inventoried yet.'],
+   placement:{source:'declared',verified_independent:false,gaps:['Host identity is declared by each process through MRPATCHY_HOST_ID; it is never verified.'],hosts:[],counts:{},components:[
+    {id:'ctl-1',kind:'controller',host_identity:'host-a',state:'declared',co_located:true,co_located_with:['worker:w1']},
+    {id:'w1',kind:'worker',host_identity:'host-a',state:'declared',co_located:true,co_located_with:['controller:ctl-1']},
+    {id:'w2<img src=x onerror="window.__deployInjected=true">',kind:'worker',host_identity:null,state:'unknown',co_located:false,co_located_with:[]}]},
    durable_files:{backend:'local_filesystem',ready:false,declared:[],consumers:[
     {id:'instance_key',class:'authoritative',status:'blocked',missing:['exclusive_create','durable_fsync']},
     {id:'apt_workdirs',class:'cache',status:'satisfied',missing:[]},
@@ -36,6 +40,11 @@ module.exports=async(page,capture)=>{
   await storage.getByRole('row',{name:/APT work directories Rebuildable None/}).waitFor();
   await storage.getByRole('row',{name:/Operation locks Coordination Advisory locks/}).waitFor();
   assert.equal(await storage.getByRole('alert').count(),0);
+  const placement=section.locator('#host-placement .table-wrap');
+  await section.getByText('Declared, not verified',{exact:true}).waitFor();
+  await placement.getByRole('row',{name:/Controller ctl-1 host-a Declared · co-located with worker:w1/}).waitFor();
+  await placement.getByRole('row',{name:/Worker w2.* not declared Unknown host/}).waitFor();
+  assert.equal(await placement.evaluate(el=>el.scrollWidth>el.clientWidth),false);
   assert.equal(await section.locator('img').count(),0);assert.equal(await page.evaluate(()=>window.__deployInjected),undefined);
   await page.locator('#controller-registrations').waitFor();
   for(const width of [320,768,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);assert.equal(await storage.evaluate(el=>el.scrollWidth>el.clientWidth),false);await capture('deployment-health-'+width);}
