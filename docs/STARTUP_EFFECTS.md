@@ -66,7 +66,9 @@ ORM/Index metadata, and shell/Docker startup commands. Full AST fingerprints of 
 cover existing helper changes and newly introduced helper definitions. The worker
 setup prefix is checked with the recurring while-loop body excluded. Function decorators/defaults
 and class bodies remain in module fingerprints. Comments, docstrings, line shifts
-and the coordinator's APP_VERSION update do not force a rebaseline.
+and the coordinator's APP_VERSION update do not force a rebaseline. Python 3.15's
+new false `is_lazy` import field is normalized to the older eager-import shape;
+true lazy imports remain distinct because they change import-time behavior.
 
 Negative fixtures add an unknown lifespan call, a new import-time startup hook,
 a new DDL module, a new mapped table and a shell write; remove a known DDL call;

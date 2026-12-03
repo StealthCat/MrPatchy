@@ -52,6 +52,11 @@ def scope_node(source,name):
 
 def fingerprint(node):
     node=copy.deepcopy(node)
+    # Python 3.15 adds is_lazy=0 to ordinary imports. Normalize that
+    # representation-only default while retaining true lazy import semantics.
+    for item in ast.walk(node):
+        if isinstance(item,(ast.Import,ast.ImportFrom)) and not getattr(item,'is_lazy',0):
+            item._fields=tuple(field for field in item._fields if field!='is_lazy')
     # Documentation-only edits cannot introduce runtime effects.
     for item in ast.walk(node):
         if isinstance(item,(ast.Module,ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)):
@@ -226,3 +231,15 @@ def test_guard_rejects_an_unlisted_write_in_existing_support_helper():
     path='app/worker.py'
     source=(ROOT/path).read_text().replace('def _loop(reporter):','def _loop(reporter):\n    bootstrap_new_state()')
     assert 'changed scope app/worker.py:_loop@bootstrap' in errors(manifest(),overrides={path:source})
+
+
+def test_eager_import_fingerprints_match_python_314_and_315_but_lazy_is_distinct():
+    source='import example\nfrom package import value\n'
+    eager314=ast.parse(source);eager315=ast.parse(source);lazy315=ast.parse(source)
+    for tree,lazy in ((eager315,0),(lazy315,1)):
+        for node in ast.walk(tree):
+            if isinstance(node,(ast.Import,ast.ImportFrom)):
+                node._fields=tuple(field for field in node._fields if field!='is_lazy')+('is_lazy',)
+                node.is_lazy=lazy
+    assert fingerprint(eager314)==fingerprint(eager315)
+    assert fingerprint(eager315)!=fingerprint(lazy315)
