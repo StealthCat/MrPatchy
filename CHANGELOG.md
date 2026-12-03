@@ -1,3 +1,9 @@
+## 1.176.0 — 2026-12-03
+
+1. [PR #2071](https://github.com/StealthCat/MrPatchy/pull/2071): Added a catalog of named, validated rollout ring definitions with ordered canary settings, concurrency, soak, failure and availability limits; administrators can create, revision-check, replace and delete audited definitions, while viewers and operators can read them. Compatibility: adds one controller table through the existing schema-owner startup path; existing staged rollout execution is unchanged, and controllers must prepare the schema before strict workers use this release. Limits: stored definitions are not yet consumed by rollout execution and this slice has no fleet plan preview, exact target membership digest, disabled/deleted target reporting or authoritative service membership; keep #1946 and #339 open.
+
+Integrated through [PR #2071](https://github.com/StealthCat/MrPatchy/pull/2071).
+
 ## 1.175.0 — 2026-12-02
 
 1. [PR #2064](https://github.com/StealthCat/MrPatchy/pull/2064): Added bounded, read-only SSH daemon posture collection during inventory and a protected host-scoped report with six measured/expected checks, evidence freshness and guidance. Compatibility: adds a `host_posture` table through existing initialization; legacy agent/bridge helpers report unknown until updated. No target configuration changes, provider calls, authentication, scheduling or response-authorization changes. Limits: evaluates global sshd defaults only (no `Match` blocks or alternate config files); missing, failed, malformed, stale or rule-version-mismatched evidence remains unknown; broader work stays in #335.
