@@ -321,7 +321,8 @@ def acquire(owner=None):
     try:
         with Session() as s:
             now=time.time();reconcile(s,now);s.commit()
-            keys = ('config', 'openai_key')
+            from . import ai_connection_inventory as routes
+            keys = ('config', 'openai_key', routes.ACTIVE_ROUTES_KEY)
             if owner is not None:
                 from .worker_registry import control_key, record_key
                 keys += (record_key(owner[0]), control_key(owner[0]))
@@ -331,6 +332,15 @@ def acquire(owner=None):
             secret = settings.get('openai_key')
             if not cfg['ai_enabled'] or not cfg['ai_model'] or not secret:
                 return None
+            # One routed model per investigation (#1939): an unsendable route
+            # (such as an unpriced override) admits nothing. Every later use,
+            # including the claim signature the lease revalidates before each
+            # provider call, binds this model.
+            active = settings.get(routes.ACTIVE_ROUTES_KEY)
+            model = ai_retry.triage_model(cfg, active.value if active else None)
+            if not model:
+                return None
+            cfg = {**cfg, 'ai_model': model}
             if not owner_valid(s, owner, admission_settings=settings):
                 return None
             if cfg['ai_control_mode']=='legacy' and _legacy_allowance_reached(s,cfg['ai_hourly_limit'],now):
