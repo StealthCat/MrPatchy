@@ -1,3 +1,9 @@
+## 1.180.0 — 2026-12-03
+
+1. [PR #2078](https://github.com/StealthCat/MrPatchy/pull/2078): Added a pure AWS Systems Manager command-status reconciliation contract. Agent receipts bind account, region, instance and enrollment generation; an invocation that is not yet visible remains accepted within a bounded grace period, and uncertain outcomes never allow replay or an SSH switch. Compatibility: no schema, API, setting, authentication, scheduling, response-authorization or runtime behavior change; the module is not yet wired into runtime. Limits: no live AWS validation or connections, IAM, SSM document authoring, S3 transfer, dispatch, persistence or UI; those remain in #360.
+
+Integrated through [PR #2078](https://github.com/StealthCat/MrPatchy/pull/2078).
+
 ## 1.179.0 — 2026-12-03
 
 1. [PR #2081](https://github.com/StealthCat/MrPatchy/pull/2081): Added a pure fwupd remote inventory contract for metadata freshness, safe hostname-only URI display, and conservative remote trust. Missing, oversized, empty or malformed collection is explicit; failed refreshes retain previously verified cache age. Compatibility: no runtime caller, host collection, schema, API, UI, authorization or deployment dependency is added. Limits: cache mtime is age evidence only, configured signing is not cryptographic verification or authorization, and host collection/refresh/source approval/UI remain in #398.
