@@ -11,6 +11,9 @@ Losing a lock or connection never proves that remote work stopped, so outcomes a
 separately and an uncertain operation is held for reconciliation instead of being replayed.
 """
 
+import math
+
+
 NEVER_SUBMITTED = 'never_submitted'
 SUBMITTED = 'submitted'
 ACCEPTED = 'accepted'
@@ -20,7 +23,13 @@ OUTCOMES = (NEVER_SUBMITTED, SUBMITTED, ACCEPTED, COMPLETED, UNCERTAIN)
 
 
 def _num(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        # Very large integers cannot be represented by a finite lease clock.
+        return False
 
 
 def new_record():
@@ -46,12 +55,15 @@ def acquire(record, member, now, ttl):
     """
     if not _valid(record) or not member or not isinstance(member, str) or not _num(now) or not _num(ttl) or ttl <= 0:
         return record, None, 'invalid_input'
+    expires_at = now + ttl
+    if not _num(expires_at):
+        return record, None, 'invalid_input'
     if held(record, now):
         if record['owner'] != member:
             return record, None, 'held_by_other'
-        return {**record, 'expires_at': now + ttl}, {'owner': member, 'epoch': record['epoch']}, 'renewed'
+        return {**record, 'expires_at': expires_at}, {'owner': member, 'epoch': record['epoch']}, 'renewed'
     epoch = record['epoch'] + 1
-    return ({'epoch': epoch, 'owner': member, 'expires_at': now + ttl, 'revoked': False},
+    return ({'epoch': epoch, 'owner': member, 'expires_at': expires_at, 'revoked': False},
             {'owner': member, 'epoch': epoch}, 'acquired')
 
 
@@ -62,7 +74,10 @@ def renew(record, token, now, ttl):
     verdict = check(record, token, now)
     if not verdict['allowed']:
         return record, verdict['reason']
-    return {**record, 'expires_at': now + ttl}, 'renewed'
+    expires_at = now + ttl
+    if not _num(expires_at):
+        return record, 'invalid_input'
+    return {**record, 'expires_at': expires_at}, 'renewed'
 
 
 def revoke(record):

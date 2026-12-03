@@ -36,7 +36,7 @@ def wants_page(request):
     if request.method not in ('GET', 'HEAD'):
         return False
     path = request.url.path
-    if any(path == prefix or path.startswith(prefix + '/') for prefix in ('/api', '/healthz', '/enroll')):
+    if any(path == prefix or path.startswith(prefix + '/') for prefix in ('/api', '/healthz', '/readyz', '/enroll')):
         return False
     if request.headers.get('sec-fetch-dest', '') not in ('', 'document'):
         return False
