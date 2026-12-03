@@ -1,3 +1,7 @@
+## 1.184.2 — 2026-12-03
+
+1. [PR #2102](https://github.com/StealthCat/MrPatchy/pull/2102): Hardened the pure deployment-topology contract so non-finite or unrepresentable observation times, current clocks and freshness windows cannot establish verified placement or independent failure domains. Invalid automatic evidence becomes unknown and cannot override a valid manual declaration as verified conflict. Compatibility: output shape and valid finite, manual/declared, stale, shared-storage and zero-window behavior remain unchanged. Limits: the classifier remains unwired and does not provide registration discovery, runtime fencing/election or the remaining #444/#1966 scope. This source update does not publish a Docker image.
+
 ## 1.184.1 — 2026-12-03
 
 1. [PR #2099](https://github.com/StealthCat/MrPatchy/pull/2099): Hardened the pure HA ownership contract to reject non-finite or unrepresentable clocks, stored lease deadlines and TTLs, and deadlines that overflow from finite inputs. Existing refusal shapes and ordinary finite lease behavior are preserved. Compatibility: invalid clock values now fail closed; finite representable values remain supported. Limits: this contract remains unwired and establishes no runtime election, fencing, scheduling or schema behavior. This source update does not publish a Docker image.
