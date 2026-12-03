@@ -789,3 +789,6 @@ tbody tr:hover { background-color: #a2c8d309; }
 .posture-rules .server-facts{grid-template-columns:repeat(2,minmax(0,1fr))}
 /* Descriptive asset values use the shared fact typography, with responsive columns. */
 .asset-facts{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
+.ha-readiness { margin-top:12px;padding-top:12px;border-top:1px solid var(--line); }
+.ha-readiness h3 { margin:0 0 6px; }
+.ha-readiness ul { padding-left:20px; }
