@@ -1,3 +1,9 @@
+## 1.182.0 — 2026-12-03
+
+1. [PR #2080](https://github.com/StealthCat/MrPatchy/pull/2080): Added a pure Azure Managed Run Command status reconciliation contract that separates resource provisioning, guest script execution and verified agent completion. It maps unknown or lost outcomes to recovery without authorizing replay or transport switching, and binds receipts to tenant, subscription, full VM resource ID, vmId and enrollment generation. Compatibility: no schema, API, UI, authentication, scheduling, response-authorization or runtime behavior changes; the module is not wired into runtime and adds no dependency. Limits: Azure connections, RBAC, credentials, output transfer, dispatch, persistence and UI remain in #362; cloud adapters remain unsupported in #1954. This source update does not publish a Docker image.
+
+Integrated through [PR #2080](https://github.com/StealthCat/MrPatchy/pull/2080).
+
 ## 1.181.0 — 2026-12-03
 
 1. [PR #2091](https://github.com/StealthCat/MrPatchy/pull/2091): Change freezes can now target selected server IDs, while an absent or empty input scope retains existing fleet-wide behavior. Deleted servers drop out of a scope, and a scope with no remaining servers ends rather than widening. Shared scheduling and queued dispatch checks re-evaluate the host’s scope; the administrator card exposes scope and the server Maintenance tab shows host state. Compatibility: no schema migration, but older controllers treat scoped settings as malformed and block all dispatch, so upgrade all controllers and workers before saving a scoped freeze. Aggregate `blocked` and `clear_at` now describe fleet-wide freezes; `scoped_active` and the new per-host endpoint report scoped state. No authentication, scheduling-ownership or response-authorization change. Limits: group scope, holiday calendars, deferrals and emergency exceptions remain in #340. This source update does not publish a Docker image.
