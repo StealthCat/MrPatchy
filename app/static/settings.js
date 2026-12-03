@@ -262,10 +262,25 @@ function renderAISettings(data,revision,container,page=''){
  if(page==='usage'){container.innerHTML='<section class="card" id="ai-connection-inventory"></section>';AdminTools.aiConnections($('#ai-connection-inventory'));return;}
  return aiConnectionPage(data,revision,container);
 }
+// Critical AI state stays visible from the AI landing page (#1975). The controls that resolve each item
+// live on Usage limits; this only summarizes what /settings already returns.
+function aiAttentionItems(data){
+ const items=[],backoff=data.ai_provider_backoff||{},budget=data.ai_budget||{},blocked=Number(data.ai_scoring_blocked)||0;
+ if(backoff.blocked)items.push({kind:'provider-backoff',html:`<strong>Provider backoff active</strong> · ${esc(backoff.failures)} consecutive transient failure(s) · next eligible ${esc(date(backoff.next_at))}`});
+ if(blocked>0)items.push({kind:'scoring-blocked',html:`<strong>${esc(blocked)} update ${blocked===1?'score is':'scores are'} blocked</strong> by a non-transient AI provider failure; no automatic retry is scheduled`});
+ const remaining=Number(budget.remaining_usd),capped=['daily_cap','rate_and_daily'].includes(data.ai_control_mode);
+ if(capped&&budget.enabled&&budget.remaining_usd!=null&&Number.isFinite(remaining)&&remaining<=0){
+  const boundary=budget.next_reset?(budget.next_reset_authoritative===false?'the recheck at ':'the reset at ')+esc(date(budget.next_reset)):'the next reset';
+  items.push({kind:'cap-reached',html:`<strong>Daily AI spend cap reached</strong> · counted $${esc(budget.counted_usd)} of $${esc(budget.cap_usd||data.ai_daily_cap_usd)}; capped AI work waits for ${boundary}`});
+ }
+ return items;
+}
 // Connection & model: the API key and the model, each saved on its own; plus what AI currently does.
 function aiConnectionPage(data,revision,container){
  const budget=data.ai_budget||{},capped=['daily_cap','rate_and_daily'].includes(data.ai_control_mode);
  const fact=(label,value)=>`<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`;
+ const attention=aiAttentionItems(data);
+ const attentionHtml=attention.length?`<div class="notice ai-attention" id="ai-attention" role="status"><strong>Needs attention</strong><ul>${attention.map(item=>`<li data-attention="${item.kind}">${item.html}</li>`).join('')}</ul><a href="#settings/ai/limits">Review and resolve on Usage limits →</a></div>`:'';
  container.innerHTML=`<form class="card" id="ai-key-form"><h2>API key</h2><p class="help">Save your key independently—even if the old model is invalid. Saving does not call OpenAI.</p><fieldset><label>OpenAI API key <span id="ai-key-state">${data.api_key_configured?'· saved':'· not configured'}</span><input name="api_key" type="password" autocomplete="new-password" placeholder="Enter a new key to replace the saved key" required maxlength="1000"></label><button class="primary" type="submit">Save API key</button></fieldset><p id="ai-key-result" class="help" role="status"></p></form> <form class="card" id="ai-model-form"><h2>Model</h2><p id="ai-saved-model" class="settings-saved">Saved model: ${esc(data.ai_model||'None')}</p><fieldset>${modelPicker(data)}<div class="actions ai-save-actions"><button type="submit" class="primary">Save model</button><button type="submit" id="ai-test">Save and test selected model</button></div><p id="ai-save-result" class="help" role="status"></p><p id="ai-test-result" class="help" role="status"></p><p class="help">Save and test first saves the selected model, then sends one small structured-output request. No server evidence is included. The result identifies the exact model tested. An accessible model may still lack Responses API or JSON-schema support.</p></fieldset></form><section class="card" id="ai-status-summary"><h2>Configured AI use</h2><dl class="server-facts">${fact('Investigations',data.ai_enabled?'On':'Off')}${fact('Update scoring',data.ai_updates_enabled?'On':'Off')}${fact('Admission mode',esc(AI_CONTROL_MODES[data.ai_control_mode]||data.ai_control_mode))}${capped?fact('Daily cap remaining','$'+esc(budget.remaining_usd||data.ai_daily_cap_usd)+' of $'+esc(data.ai_daily_cap_usd)):''}</dl><div class="actions"><a class="button" href="#settings/ai/limits">Change usage limits</a><a class="button" href="#settings/ai/spend">Spend reports</a><a class="button" href="#settings/ai/usage">Where AI is used</a><a class="button" href="#ai-logs">AI run logs</a></div></section>`;
  const keyForm=$('#ai-key-form'),form=$('#ai-model-form'),select=$('#ai-model'),manual=$('#ai-model-manual');
  const keyResult=$('#ai-key-result'),saveResult=$('#ai-save-result'),testResult=$('#ai-test-result'),status=$('#ai-model-status'),refresh=$('#ai-model-refresh');
@@ -276,6 +291,7 @@ function aiConnectionPage(data,revision,container){
   <h2 id="ai-integration-title">AI integration</h2><p id="ai-pause-status" role="status"></p>
   <p class="help">Pausing stops new AI requests across all servers, including connection tests and model discovery. Requests already admitted may finish. Resuming restores your existing settings.</p>
   <button type="button" id="ai-pause-toggle"></button><p class="help" id="ai-pause-feedback" role="status"></p></section>`);
+ if(attentionHtml)container.insertAdjacentHTML('afterbegin',attentionHtml);
  const pauseButton=$('#ai-pause-toggle'),pauseFeedback=$('#ai-pause-feedback');
  function showPauseState(){
   $('#ai-pause-status').textContent=paused?'Paused across the workspace':'Available under configured policies';
