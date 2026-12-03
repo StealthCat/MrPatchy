@@ -69,7 +69,9 @@ def preview(record, servers):
             elif len(live) > 1:
                 reason, server = 'ambiguous', None
             elif not live:
-                reason, server = 'deleted', matches[0]
+                # Host names are not unique: name a deleted server only when exactly
+                # one matches, so identical fleet data always yields one digest.
+                reason, server = 'deleted', matches[0] if len(matches) == 1 else None
             elif not live[0]['enabled']:
                 reason, server = 'disabled', live[0]
             else:

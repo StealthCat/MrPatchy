@@ -42,6 +42,21 @@ def test_targets_only_current_enabled_servers_and_lists_exclusions():
     assert 'Some ring entries are excluded' in result['blockers']
 
 
+def test_entry_matching_several_deleted_hosts_names_none_and_keeps_a_stable_digest():
+    record = deepcopy(RECORD)
+    record['definition']['rings'][1]['hosts'] = ['beta', 'gamma', 'retired']
+    base = [server('h-alpha', 'alpha'), server('h-beta', 'beta'), server('h-gamma', 'gamma', 'west')]
+    olds = [server('old-a', 'retired', deleted=True), server('old-b', 'retired', deleted=True)]
+    forward = rollout_ring_preview.preview(record, base + olds)
+    reverse = rollout_ring_preview.preview(record, base + olds[::-1])
+    assert forward['excluded'] == reverse['excluded'] == [
+        {'ring': 'stable', 'entry': 'retired', 'reason': 'deleted', 'server_id': None, 'server_name': None}]
+    assert forward['digest'] == reverse['digest']
+    # A unique deleted match still names its server.
+    single = rollout_ring_preview.preview(record, base + olds[:1])
+    assert single['excluded'][0]['server_id'] == 'old-a'
+
+
 def test_site_limit_is_satisfied_only_with_known_membership():
     record = deepcopy(RECORD)
     record['definition']['rings'][1]['hosts'] = ['beta', 'gamma']
