@@ -71,7 +71,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION='1.176.1'
+APP_VERSION='1.178.0'
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -640,6 +640,18 @@ def host_asset_update(host_id:str,body:host_assets.AssetUpdate,user=Depends(admi
         result=host_assets.replace(s,host_id,body.expected_revision,body.asset.model_dump(),user['username'])
         s.commit()
         return result
+
+
+@app.get('/api/os-lifecycle/migration-queue')
+def os_migration_queue_view(limit:int=Query(50,ge=1,le=200),offset:int=Query(0,ge=0,le=100000),
+                            evidence_limit:int=Query(50,ge=1,le=200),evidence_offset:int=Query(0,ge=0,le=100000),
+                            user=Depends(viewer_user)):
+    """Report-only migration queue from stored inventory summaries; starts or schedules nothing (#1948)."""
+    from . import os_migration_queue
+    with Session() as s:
+        cfg=config(s)
+        return os_migration_queue.build(s,time.time(),cfg['repo_minutes']*120,cfg.get('os_lifecycle_warning_days',0),
+                                        limit=limit,offset=offset,evidence_limit=evidence_limit,evidence_offset=evidence_offset)
 
 
 @app.post('/api/settings/service-tokens',status_code=201)
