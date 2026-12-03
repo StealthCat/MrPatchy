@@ -608,6 +608,7 @@ button.danger { border-color: var(--red); color: var(--red); }
 #triage-queue-results td { overflow-wrap:anywhere; vertical-align:top; }
 #triage-queue-results a { text-decoration:underline; text-underline-offset:.15em; }
 .fleet-query-table td, .freeze-table td { vertical-align:top; }
+#freeze-form .table-wrap { position:relative; }
 .probe-row, .freeze-add { border:1px solid var(--line); border-radius:14px; padding:14px 16px; margin:0 0 12px; }
 .probe-row legend, .freeze-add legend { padding:0 6px; color:var(--muted); font-size:12px; }
 .inline-form { display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; }.inline-form label { flex:0 1 220px; }
