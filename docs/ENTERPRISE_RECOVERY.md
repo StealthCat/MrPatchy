@@ -39,7 +39,33 @@ Install a validated root-owned executable at /etc/mrpatchy/rollback. It must not
 - snapshot JOB_ID → {"snapshot":"safe-identifier"}
 - rollback SNAPSHOT_ID → {"reboot_required":true}
 
-A Snapper/Btrfs root adapter is included at deploy/adapters/snapper-rollback. Install with mode 0755 only after testing that the target's root snapshot and bootloader layout can actually boot a rollback. ZFS/LVM/VM installations can implement the same fixed adapter contract. The app does not pretend an arbitrary ext4 Raspberry Pi has snapshot rollback. Snapshot scope determines which data is reverted; this is not a universal database/application transaction rollback guarantee.
+### Install and verify the Snapper adapter
+
+Download [`deploy/adapters/snapper-rollback`](../deploy/adapters/snapper-rollback) from the Mr Patchy source and copy it to the **managed Linux server**. Install it separately on each server that needs automatic rollback. Agent installation and updates leave the site-managed adapter installation to the server administrator.
+
+The bundled adapter requires Python 3 at `/usr/bin/python3`, Snapper with a working `root` configuration, and a bootable Btrfs root snapshot layout. On the managed server, check the filesystem and Snapper configuration.
+
+```sh
+findmnt -n -o FSTYPE /
+sudo snapper --config root get-config
+```
+
+The first command should print `btrfs`. The second should succeed and show a `SUBVOLUME` setting for the root configuration. Verify snapshot scope and boot after rollback on a disposable system with the same storage and bootloader layout before relying on automatic rollback.
+
+From the directory containing the downloaded file on the managed server, install and probe it.
+
+```sh
+sudo install -o root -g root -m 0755 ./snapper-rollback /etc/mrpatchy/rollback
+sudo /etc/mrpatchy/rollback probe manual-check
+```
+
+The probe should report `"ready": true`. It checks the filesystem and Snapper configuration. The rollback drill verifies boot and recovery. If the probe fails, check that Python and Snapper are installed on the managed server and revisit the filesystem and Snapper configuration above.
+
+In Mr Patchy, open **Account → Operations → SSO, SMTP & target policies**, select the managed server, enable automatic rollback and save. If the policy still reports a file problem, confirm `/etc/mrpatchy/rollback` is the actual root-owned executable, with mode `0755`. For automatic reboot alone on a systemd server, leave rollback unchecked.
+
+### Other recovery backends
+
+ZFS, LVM and VM-backed deployments can use a site-maintained adapter that implements the same fixed JSON contract against their snapshot backend. An ext4 root needs a working recovery backend such as an underlying volume or VM snapshot. Leave automatic rollback off until the site's adapter and restore procedure have been tested. Snapshot scope determines which data is reverted, and application data or external volumes may require separate recovery procedures.
 
 ## Distributed workers
 

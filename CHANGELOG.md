@@ -1,3 +1,7 @@
+## 1.185.2 — 2026-12-03
+
+1. [PR #2118](https://github.com/StealthCat/MrPatchy/pull/2118): Document where to obtain the bundled Snapper adapter, how to check prerequisites, install it on a managed Linux server, run its readiness probe and enable the recovery policy; clarify site-maintained ZFS/LVM/VM adapter options. Compatibility: documentation-only; runtime behavior, policy, schema and agent installation are unchanged. Limits: a successful probe does not verify boot or rollback recovery, which must be tested on matching disposable hardware/storage; other backends require a site-maintained adapter. This source update does not publish a Docker image.
+
 ## 1.185.1 — 2026-12-03
 
 1. [PR #2088](https://github.com/StealthCat/MrPatchy/pull/2088): Added a read-only shared-storage capability summary for durable-file consumers to the administrator Workers page and existing deployment-health response, including consumer category and unmet requirements; missing or malformed declarations count as unmet. Compatibility: additive administrator-only reporting; no schema, authorization, health-state or alert behavior changes, and a single-controller local filesystem remains supported. Limits: the summary does not inspect files or establish shared-backend correctness, migration readiness or native HA; those remain in #447. This source update does not publish a Docker image.
