@@ -1,3 +1,7 @@
+## 1.184.6 — 2026-12-03
+
+1. [PR #2115](https://github.com/StealthCat/MrPatchy/pull/2115): Download the displayed fleet patch compliance summary as CSV, including aggregate group counts, overdue-age counts and bounds, UTC evaluation time, definition version, denominator, freshness cutoff and priority deadline policy. The browser reuses the authorized displayed snapshot without refetching or navigation; CSV text is escaped and formula-like values are neutralized. Compatibility: client-side addition; existing endpoints, roles, schema and patch behavior are unchanged. Limits: aggregate-only; individual host/package exports, additional dimensions and time-to-effective-fix remain in #344. This source update does not publish a Docker image.
+
 ## 1.184.5 — 2026-12-03
 
 1. [PR #2110](https://github.com/StealthCat/MrPatchy/pull/2110): Align development guidance with the authorized four-stream capacity, exact-head handoff and park accounting, substantive-progress stall review, and the coordinator-only stale-PR recovery safeguards. Compatibility: documentation-only; schedules, runtime behavior, saved automation configuration and response authorization boundaries are unchanged. Limits: stale recovery requires the documented owner checkpoint requests, direct inactivity/no-unpushed-work evidence, frozen edits and expected-head preservation. This source update does not publish a Docker image.
