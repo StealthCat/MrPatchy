@@ -63,6 +63,8 @@ Each server Overview shows validated tags, site, owner, environment and critical
 
 **Settings → AI & models** includes a persistent, audited administrator control to pause new AI provider work across the workspace, including model discovery and connection tests. Requests already admitted may finish. Pausing preserves saved models, keys, budgets, queues and per-server settings; administrators can still edit configuration offline.
 
+Administrators can explicitly activate a staged `startup_plan` model through the audited, revision-checked API. Each queued plan freezes that route and fails before provider transmission if it changes or cannot be priced. Other feature routes and Settings activation controls remain planned in #1939.
+
 Select **Available patches** in the navigation, or the **Updates available** card on **Overview**, to list every available package update across active servers without opening servers one at a time. The list pages on the server, with no per-server cap, and can be searched by package and filtered by server, priority and status. Each row shows the server (linked to its Packages tab), package and architecture, installed and candidate versions, priority, policy deadline, status (available, queued, held or not installable) and repository-check freshness. The unfiltered total matches the Overview count. Switch the scope to list retained candidates on disabled servers separately; deleted servers never appear. The view is read-only: installation is still reviewed and approved per server.
 
 Security scan forms use cards, related evidence and pager actions have consistent spacing, and the File integrity startup-browser action appears below its baseline heading.

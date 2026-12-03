@@ -268,6 +268,7 @@ EXPECTED_ROLES = {
     ('GET','/api/settings/ai-models'):'admin',
     ('GET','/api/settings/ai-connections'):'admin',
     ('PUT','/api/settings/ai-connections'):'admin',
+    ('PUT','/api/settings/ai-connections/active'):'admin',
     ('GET','/api/settings/agent-maintenance'):'admin',
     ('PUT','/api/settings/agent-maintenance'):'admin',
     ('GET','/api/settings/malware-response'):'admin',
