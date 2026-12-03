@@ -1,5 +1,8 @@
 """Readiness endpoint (#1971): bounded, read-only, fixed reason codes, liveness unchanged."""
+import subprocess
+import sys
 import threading
+from pathlib import Path
 
 import pytest
 from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine, event, text
@@ -120,6 +123,66 @@ def test_hung_database_times_out_without_stacking_probes(tmp_path):
     assert first == second == (503, {'ready': False, 'reason': 'database_timeout'})
     readiness._inflight.result(timeout=10)
     assert connects == [1]
+
+
+STALLED_PROBE_CHILD = """
+import threading
+from sqlalchemy import MetaData
+from app import readiness
+entered = threading.Event()
+class StalledDatabase:
+    def connect(self):
+        entered.set()
+        threading.Event().wait()  # never released: models a connect or query stuck in I/O
+print(readiness.check(StalledDatabase(), MetaData(), timeout=0.05), flush=True)
+assert entered.wait(5)
+print(readiness.check(StalledDatabase(), MetaData(), timeout=0.05), flush=True)
+print(sum(t.name.startswith('mrpatchy-readyz') for t in threading.enumerate()), flush=True)
+print('exit requested', flush=True)
+"""
+
+
+def test_timed_out_probe_does_not_block_process_exit():
+    """#2097: a stalled probe must not keep the interpreter alive after the caller timed out."""
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run([sys.executable, '-c', STALLED_PROBE_CHILD], cwd=root, capture_output=True,
+                            text=True, timeout=10)
+    assert result.stdout.split() == ['database_timeout', 'database_timeout', '1', 'exit', 'requested']
+    assert result.returncode == 0, result.stderr
+
+
+MYSQL_SILENT_SERVER_CHILD = """
+import socket, threading
+from sqlalchemy import MetaData, create_engine
+from app import readiness
+server = socket.socket()
+server.bind(('127.0.0.1', 0))
+server.listen(1)
+held = []
+threading.Thread(target=lambda: held.append(server.accept()), daemon=True).start()
+port = server.getsockname()[1]
+# The server accepts but never sends a MySQL greeting; the driver's own connect timeout is far longer.
+engine = create_engine(f'mysql+pymysql://probe:probe@127.0.0.1:{port}/probe', connect_args={'connect_timeout': 30})
+print(readiness.check(engine, MetaData(), timeout=0.2), flush=True)
+print('exit requested', flush=True)
+"""
+
+
+def test_timed_out_real_mysql_driver_connect_does_not_block_process_exit():
+    """#2097 with the real PyMySQL client against a local listener that withholds its greeting."""
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run([sys.executable, '-c', MYSQL_SILENT_SERVER_CHILD], cwd=root, capture_output=True,
+                            text=True, timeout=10)
+    assert result.stdout.split() == ['database_timeout', 'exit', 'requested']
+    assert result.returncode == 0, result.stderr
+
+
+def test_control_child_exits(tmp_path):
+    """The subprocess harness itself exits promptly when no probe is stalled."""
+    root = Path(__file__).resolve().parents[1]
+    child = 'from app import readiness\nprint(readiness.REASONS[1], flush=True)\n'
+    result = subprocess.run([sys.executable, '-c', child], cwd=root, capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0 and result.stdout.strip() == 'database_timeout'
 
 
 def test_verified_schema_is_cached_but_the_database_is_probed_every_time(tmp_path, monkeypatch):

@@ -12,10 +12,14 @@ The verdict goes through the pure ``ingress_routing`` contract with this standal
 text. The probe never migrates, writes, audits or retries. Each call is bounded by ``TIMEOUT_SECONDS``.
 At most one probe runs at a time; a caller that arrives while one is still in flight waits on that same
 probe instead of starting another, so a hung database cannot accumulate probe threads.
+
+The probe runs on its own daemon thread, not a ``ThreadPoolExecutor``: Python joins executor workers at
+interpreter exit, so a connect or query stuck in I/O would keep the controller from shutting down after
+its caller had already timed out (#2097). A daemon thread is abandoned at exit instead.
 """
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from concurrent.futures import Future, TimeoutError as FutureTimeout
 
 from sqlalchemy import inspect, text
 
@@ -26,7 +30,6 @@ TIMEOUT_SECONDS = 2.0
 SCHEMA_RECHECK_SECONDS = 60.0
 REASONS = ('database_unavailable', 'database_timeout', 'schema_incompatible')
 
-_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='mrpatchy-readyz')
 _lock = threading.Lock()
 _inflight = None
 _schema_verified_at = None
@@ -65,12 +68,28 @@ def _probe(engine, expected, now):
     return 'ok'
 
 
+def _start(engine, expected, now):
+    """Run one probe on a daemon thread and return its future."""
+    future = Future()
+
+    def run():
+        if not future.set_running_or_notify_cancel():
+            return
+        try:
+            future.set_result(_probe(engine, expected, now))
+        except BaseException as exc:  # _probe catches Exception; keep the future resolvable regardless
+            future.set_exception(exc)
+
+    threading.Thread(target=run, name='mrpatchy-readyz', daemon=True).start()
+    return future
+
+
 def check(engine, metadata, timeout=TIMEOUT_SECONDS, clock=time.monotonic):
     """Return ``'ok'`` or one reason code from ``REASONS`` within ``timeout`` seconds."""
     global _inflight
     with _lock:
         if _inflight is None or _inflight.done():
-            _inflight = _executor.submit(_probe, engine, expected_schema(metadata), clock())
+            _inflight = _start(engine, expected_schema(metadata), clock())
         future = _inflight
     try:
         return future.result(timeout=timeout)
