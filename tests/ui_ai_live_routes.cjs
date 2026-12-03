@@ -32,9 +32,13 @@ module.exports=async(page,capture)=>{
  assert.match(await routes.textContent(),/staged gpt-4\.1-mini · live now default/);
  assert.deepEqual((await request()).active_feature_routes,baseline.active_feature_routes);
 
+ // An unsaved staged draft survives a successful apply and is not activated.
+ const draft=staged.getByRole('textbox',{name:'Startup-file plans'});
+ await draft.fill('gpt-4.1');
  await startup.check();
  await apply.click();
  await status.filter({hasText:'Live routes applied.'}).waitFor();
+ assert.equal(await draft.inputValue(),'gpt-4.1');
  const applied=await request();
  assert.deepEqual(applied.active_feature_routes.overrides,{startup_plan:'gpt-4.1-mini'});
  assert.equal(await row('Startup-file plans').locator('code').textContent(),'gpt-4.1-mini');
@@ -50,8 +54,19 @@ module.exports=async(page,capture)=>{
  await status.filter({hasText:'The staged model overrides changed'}).waitFor();
  assert.equal(await apply.isDisabled(),true);
  assert.deepEqual((await request()).active_feature_routes,applied.active_feature_routes);
+ assert.equal(await draft.inputValue(),'gpt-4.1');
  await routes.getByRole('button',{name:'Reload routes'}).click();
  await page.waitForFunction(()=>/staged gpt-4o-mini · live now gpt-4\.1-mini \(override\)/.test(document.querySelector('#ai-live-routes-form')?.textContent||''));
+ await status.filter({hasText:'Routes reloaded.'}).waitFor();
+ // Reloading routes must not replace the staged draft, and the staged editor
+ // keeps its own revision: saving the draft over the newer staged edit is a 409.
+ assert.equal(await draft.inputValue(),'gpt-4.1');
+ await staged.getByRole('button',{name:'Save staged models'}).click();
+ await staged.getByRole('status').filter({hasText:'The staged model overrides changed'}).waitFor();
+ assert.equal(await draft.inputValue(),'gpt-4.1');
+ assert.equal((await request()).staged_feature_routes.overrides.startup_plan,'gpt-4o-mini');
+ await staged.getByRole('button',{name:'Discard edits and reload'}).click();
+ await page.waitForFunction(()=>document.querySelector('#ai-staged-models-form [name=startup_plan]')?.value==='gpt-4o-mini');
 
  for(const width of [320,768,1440]){
   await page.setViewportSize({width,height:1000});
