@@ -1,3 +1,7 @@
+## 1.184.5 — 2026-12-03
+
+1. [PR #2110](https://github.com/StealthCat/MrPatchy/pull/2110): Align development guidance with the authorized four-stream capacity, exact-head handoff and park accounting, substantive-progress stall review, and the coordinator-only stale-PR recovery safeguards. Compatibility: documentation-only; schedules, runtime behavior, saved automation configuration and response authorization boundaries are unchanged. Limits: stale recovery requires the documented owner checkpoint requests, direct inactivity/no-unpushed-work evidence, frozen edits and expected-head preservation. This source update does not publish a Docker image.
+
 ## 1.184.4 — 2026-12-03
 
 1. [PR #2112](https://github.com/StealthCat/MrPatchy/pull/2112): Reject malformed owner, revocation and token fields in the pure HA lease contract while preserving valid acquisition, renewal, expiry, revocation, fencing and finite-time behavior. Compatibility: the existing invalid-input result is used for malformed fields; valid lease transitions remain unchanged. Limits: this contract remains unwired to runtime election or scheduling, and broader HA runtime work remains in #1969. This source update does not publish a Docker image.
