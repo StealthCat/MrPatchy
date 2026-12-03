@@ -1,3 +1,7 @@
+## 1.186.0 — 2026-12-03
+
+1. [PR #2113](https://github.com/StealthCat/MrPatchy/pull/2113): Add explicitly activated `incident_plan` AI routing for manual and automatic security plans. Activation is admin-only, audited, revision-checked and price-verified; queued jobs freeze their route and revalidate it before provider transmission, refusing malformed stored routes safely without an AI call. A revision-only change shared with `startup_plan` does not invalidate an unchanged route. Compatibility: additive with no schema change; the default model remains in use without an active override, while a route change after queueing fails the job instead of silently switching models; older queued jobs resolve their route at dispatch. Limits: the other four runtime routes and Settings activation controls remain in #1939. This source update does not publish a Docker image.
+
 ## 1.185.2 — 2026-12-03
 
 1. [PR #2118](https://github.com/StealthCat/MrPatchy/pull/2118): Document where to obtain the bundled Snapper adapter, how to check prerequisites, install it on a managed Linux server, run its readiness probe and enable the recovery policy; clarify site-maintained ZFS/LVM/VM adapter options. Compatibility: documentation-only; runtime behavior, policy, schema and agent installation are unchanged. Limits: a successful probe does not verify boot or rollback recovery, which must be tested on matching disposable hardware/storage; other backends require a site-maintained adapter. This source update does not publish a Docker image.
