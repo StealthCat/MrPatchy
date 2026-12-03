@@ -50,6 +50,61 @@ def test_malformed_input_fails_closed():
     assert ha.acquire(rec, '', 101, 30)[1] is None and ha.acquire(rec, 'b', 101, 0)[1] is None
 
 
+@pytest.mark.parametrize('fields', [
+    {'owner': None},
+    {'owner': ''},
+    {'owner': ' '},
+    {'owner': 42},
+    {'epoch': 0},
+    {'revoked': None},
+    {'revoked': 0},
+    {'revoked': 'false'},
+])
+def test_malformed_record_cannot_participate_in_ownership(fields):
+    record, token, _ = ha.acquire(ha.new_record(), 'a', 100, 30)
+    record.update(fields)
+    original = record.copy()
+    assert not ha.held(record, 110)
+    assert ha.check(record, token, 110) == {'allowed': False, 'reason': 'invalid_input'}
+    assert ha.acquire(record, 'b', 110, 30) == (record, None, 'invalid_input')
+    assert ha.renew(record, token, 110, 30) == (record, 'invalid_input')
+    assert ha.revoke(record) is record
+    assert record == original
+
+
+@pytest.mark.parametrize('field', ['owner', 'revoked'])
+def test_record_fields_must_be_explicit(field):
+    record, token, _ = ha.acquire(ha.new_record(), 'a', 100, 30)
+    del record[field]
+    assert ha.check(record, token, 110) == {'allowed': False, 'reason': 'invalid_input'}
+    assert ha.acquire(record, 'b', 110, 30) == (record, None, 'invalid_input')
+
+
+@pytest.mark.parametrize('token', [
+    {'owner': 'a', 'epoch': 1.0},
+    {'owner': 'a', 'epoch': '1'},
+    {'owner': 'a', 'epoch': True},
+    {'owner': '', 'epoch': 1},
+    {'owner': 42, 'epoch': 1},
+    {'epoch': 1},
+    {'owner': 'a'},
+])
+def test_tokens_require_a_string_owner_and_positive_integer_epoch(token):
+    record, _, _ = ha.acquire(ha.new_record(), 'a', 100, 30)
+    assert ha.check(record, token, 110) == {'allowed': False, 'reason': 'invalid_input'}
+    assert ha.renew(record, token, 110, 30) == (record, 'invalid_input')
+
+
+def test_unowned_record_has_no_lease_but_can_be_acquired():
+    record = ha.new_record()
+    assert not ha.held(record, -1)
+    assert not ha.side_effects_allowed(record, {'owner': 'a', 'epoch': 1}, -1)
+    assert ha.acquire(record, ' ', 100, 30) == (record, None, 'invalid_input')
+    claimed, token, reason = ha.acquire(record, 'a', 100, 30)
+    assert reason == 'acquired' and token == {'owner': 'a', 'epoch': 1}
+    assert ha.held(claimed, 110)
+
+
 def test_outcome_classification_never_assumes_lost():
     assert ha.outcome() == ha.NEVER_SUBMITTED
     assert ha.outcome(submitted_at=5) == ha.UNCERTAIN
