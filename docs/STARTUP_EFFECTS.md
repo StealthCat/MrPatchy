@@ -68,7 +68,9 @@ setup prefix is checked with the recurring while-loop body excluded. Function de
 and class bodies remain in module fingerprints. Comments, docstrings, line shifts
 and the coordinator's APP_VERSION update do not force a rebaseline. Python 3.15's
 new false `is_lazy` import field is normalized to the older eager-import shape;
-true lazy imports remain distinct because they change import-time behavior.
+true lazy imports remain distinct because they change import-time behavior. Dumps
+use explicit full fields (`show_empty=True`) so Python 3.15 does not omit default
+load contexts compared with 3.14. The manifest names this fingerprint format.
 
 Negative fixtures add an unknown lifespan call, a new import-time startup hook,
 a new DDL module, a new mapped table and a shell write; remove a known DDL call;

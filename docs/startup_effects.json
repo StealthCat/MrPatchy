@@ -8,7 +8,7 @@
   "scopes": [
     {
       "location": "app/db.py:<module>",
-      "sha256": "74cc8f65e54efac09d332dd493b9d79afc58aa843324a4023253e98cfde9335a",
+      "sha256": "9a816907a4f3aa33e269454b7dbb52e9f10f398bdd31d2b235b87699e2aef01d",
       "roles": [
         "controller",
         "worker"
@@ -29,7 +29,7 @@
     },
     {
       "location": "app/db.py:register_models",
-      "sha256": "27a0b669df4d4ab86cda1f6df050e1cc7cb255d99627b53030c6f89f1e29399d",
+      "sha256": "85e82b65aba79ee6f610935d7ca5d340e89714f083d8acfbdf19540ab18fc269",
       "roles": [
         "controller",
         "worker"
@@ -44,7 +44,7 @@
     },
     {
       "location": "app/db.py:init",
-      "sha256": "53081245873a32ad2eb6c1dbcca9b60bfd50873d8a97175b5852d06d41ae87b3",
+      "sha256": "308bdc1b7f4b96333d27c6e3b4488b4637c620b6279b81dd5c27dfe51eaf9e54",
       "roles": [
         "controller",
         "worker"
@@ -134,7 +134,7 @@
     },
     {
       "location": "app/db.py:sqlite_setup",
-      "sha256": "544e9a53be28fdfd28e9faf6c815aa82f01f2d44e49ff5462845533bf30a4995",
+      "sha256": "d1f310bf03b9ccff133c563a694a7655b1df2050d6f85e703182484420070e71",
       "roles": [
         "controller",
         "worker"
@@ -159,7 +159,7 @@
     },
     {
       "location": "app/db.py:audit",
-      "sha256": "7dd9a59387db5dc895790d7bacdd1f68a0e9431f6a8cb98125aa36f07b7b915a",
+      "sha256": "77110ec7414a4c6f292be2398980b53bb768d7a220c764b053abb3e83d2a10c6",
       "roles": [
         "controller",
         "worker"
@@ -180,7 +180,7 @@
     },
     {
       "location": "app/database_config.py:runtime_url",
-      "sha256": "b172c23c9b83532b2e95f6d380dcac47c8165f0b11c0dbc5c6b9bb87059d8b26",
+      "sha256": "f3298280abac218d0c545972f9237b594601a8e03ef66b4f633df35e274b87ec",
       "roles": [
         "controller",
         "worker"
@@ -195,7 +195,7 @@
     },
     {
       "location": "app/database_config.py:read_profile",
-      "sha256": "9c75b2b0abc0ffa7d470bb020167c901e0067c8cd1b0c10deb4176303cd675aa",
+      "sha256": "737b7d68aad46682f707e113401010f93b53d58af5fca057df460d82f5e3099b",
       "roles": [
         "controller",
         "worker"
@@ -210,7 +210,7 @@
     },
     {
       "location": "app/database_config.py:runtime_guard",
-      "sha256": "af90082ccf118731b90daca69b2265d8bbe42d1c1aae411879da8de0cd874da3",
+      "sha256": "77e72bbcdbdf395247b5e4600594c58b32f54f85d5a24aab19b243eedddf960a",
       "roles": [
         "controller",
         "worker"
@@ -225,7 +225,7 @@
     },
     {
       "location": "app/database_config.py:maintenance_lock",
-      "sha256": "974137b5a1f7109252cb570bcb10b113da6b93c37cf03e535532c1ac1ab9f78a",
+      "sha256": "70ce4a015ecd8ae885ff09ce14e1b112d474e8c40c98479001c1d36c210424bd",
       "roles": [
         "controller",
         "worker"
@@ -251,7 +251,7 @@
     },
     {
       "location": "app/security.py:_key",
-      "sha256": "6450b5c41e0d23f5d6e20b02375ce47c6cbb89ff25bdeacb3b3d295b4c205e91",
+      "sha256": "739aaea96bd134a6f26e398b2529d481c9e36c1f86b4f0020f0582929548c749",
       "roles": [
         "controller"
       ],
@@ -286,7 +286,7 @@
     },
     {
       "location": "app/security.py:cipher",
-      "sha256": "3e10e50a3b63db49b2aef4a225e7ff9ac95dbaaa8b19eb5b71b13d42a8c0c9cc",
+      "sha256": "b922b7e73fa7d9aed9a7e91e97634cdeea3af2f61e9139946cb32d75cfd49554",
       "roles": [
         "controller"
       ],
@@ -300,7 +300,7 @@
     },
     {
       "location": "app/security.py:derive_key",
-      "sha256": "ebb052b56b2bacd8370c77a498a0c1a46442c709986e3439ac75e79d6276dd94",
+      "sha256": "fd3360c07285bf7cecbbeff9ad54e525bccebe5257ebcac2aed5be6fc5270558",
       "roles": [
         "controller"
       ],
@@ -314,7 +314,7 @@
     },
     {
       "location": "app/security.py:password_hash",
-      "sha256": "0efa048550999b985f34d2ee00ca673c6ef213e71d3efd2306f22a8d328bb355",
+      "sha256": "c08822519ef2505fa41063e46e2642b3cb05cda7a5a0b101b16e0bed1a39106a",
       "roles": [
         "controller"
       ],
@@ -334,7 +334,7 @@
     },
     {
       "location": "app/main.py:<module>",
-      "sha256": "1daef2e82f209afb5878b1fab22016193c18eb60223711b68f40621fe548b12e",
+      "sha256": "787d939ff488c1f76f8f42e73c7034f87264901a2dfd2b81d1e5f6b7c392703e",
       "roles": [
         "controller"
       ],
@@ -391,7 +391,7 @@
     },
     {
       "location": "app/main.py:lifespan",
-      "sha256": "3fa66fe2aec820775fb592acec448c8bd03f0ae747e32e78666325f5a8b09c94",
+      "sha256": "fff2e2a73f533db2b42cb888f92aa284029f1819bed37e6147feebc83b069953",
       "roles": [
         "controller"
       ],
@@ -426,7 +426,7 @@
     },
     {
       "location": "app/host_assets.py:migrate",
-      "sha256": "4f026eb45e837b0fcb85208239e6f18631306fccfa1335e69c44a697aaea682d",
+      "sha256": "12ae891c3795b0737b4283d2c057557af3d4c6d0512c500641d081762c033f21",
       "roles": [
         "controller",
         "worker"
@@ -457,7 +457,7 @@
     },
     {
       "location": "app/update_scores.py:create_scoring_candidate_index",
-      "sha256": "d33c846e76f53f35f4c3419d7d96551f7c4c7cbab94485e62a9e8ddd2efbedf1",
+      "sha256": "fadc52ce004c7c0cc57197de42c1d3a11e0088eba4078090be204e98deaeefec",
       "roles": [
         "controller",
         "worker"
@@ -496,7 +496,7 @@
     },
     {
       "location": "app/os_upgrade.py:backfill",
-      "sha256": "3a61cb5a6f4f4df81385021e8503c01298d21ad560575d528074f90c8504f468",
+      "sha256": "f1059b85d654791c332ffd2ec4dd8bc477865e076e24f9e1f6429ee92b5f9945",
       "roles": [
         "controller",
         "worker"
@@ -522,7 +522,7 @@
     },
     {
       "location": "app/ai_control_migration.py:migrate_implicit_legacy",
-      "sha256": "a89c23abe39cc8295522a865bffaab8d605fa9761acb47d8f00651af20d20632",
+      "sha256": "d4f7f9b23ebabdf47b57f7d421782bee311fdca9ddf26f87ac328764d97cc139",
       "roles": [
         "controller",
         "worker"
@@ -553,7 +553,7 @@
     },
     {
       "location": "app/ai_control_migration.py:_notify",
-      "sha256": "92bb8bfe277b977db6d1fce8b7961ea162e851392c4c1f5e5d3949ac39f35c72",
+      "sha256": "93a2948510d51ab7c772b0ec2d9e409c72c3d6270411571bc5aa7534905866bc",
       "roles": [
         "controller",
         "worker"
@@ -568,7 +568,7 @@
     },
     {
       "location": "app/notifications.py:publish",
-      "sha256": "c778a2e28c8eddd43d2147f71fe10673fb18b1c0756f49a1e1a98212f28229e6",
+      "sha256": "b8ff566060a0b9134c43587fcccad6d31d28f338e56e1a06c4f2bf6c0d44df74",
       "roles": [
         "controller",
         "worker"
@@ -599,7 +599,7 @@
     },
     {
       "location": "app/worker.py:<module>",
-      "sha256": "52775cd2ca399b612a68b350e510d527315ca30fee4d41cb9f25354d15b00f31",
+      "sha256": "3687e0b5c8cab466621a528a92a3fae0f7cf900c7cde3da5523f5b5ece2c814d",
       "roles": [
         "controller",
         "worker"
@@ -614,7 +614,7 @@
     },
     {
       "location": "app/worker.py:start",
-      "sha256": "ca3d27bd31fdd3828dc4bb81aa8074a16ec9a778ffd3dda13f346cae45f4fa6d",
+      "sha256": "d41ff8b37cc7b53f03de07ce948b543936b5fa065fdfe4bf6cfbb61fbaf908b4",
       "roles": [
         "controller",
         "worker"
@@ -629,7 +629,7 @@
     },
     {
       "location": "app/worker.py:loop",
-      "sha256": "efc475606e6961edbd4dffef946c11c28d867a05a44e26814556aca2d02c7982",
+      "sha256": "45d2972c64ef8105eb3df0d909935a94a21a82d00e2659d3d8f9487a4301c59c",
       "roles": [
         "controller",
         "worker"
@@ -644,7 +644,7 @@
     },
     {
       "location": "app/worker_preflight.py:admission",
-      "sha256": "6e733ea539286067750edeeb398d00a45442cf0fd133906a105ddf0dca3372ae",
+      "sha256": "96e2b9311bf8e202d4c28cb8b233951d81991d6baf71f8fd4e6fd67d18479788",
       "roles": [
         "controller",
         "worker"
@@ -659,7 +659,7 @@
     },
     {
       "location": "app/worker_preflight.py:verify",
-      "sha256": "9f8b2bfaa766093bd985b94cb0cb83113aa553fea265a4454d23d16bc6aa3408",
+      "sha256": "ac2e799e14e7377237af7cfe6f93b5451cdf054bcbab7c652c661872716c0fdf",
       "roles": [
         "controller",
         "worker"
@@ -674,7 +674,7 @@
     },
     {
       "location": "app/worker_preflight.py:local_cipher",
-      "sha256": "3420ba49a8ab3a3feb2a61ec67b308c0a57cce2387b7645ede6a6b3286bdfcc3",
+      "sha256": "dcbbe26fc53a7e091da2487f7f0e47f33289fd89e6cdeb4bf45992f796a43231",
       "roles": [
         "controller",
         "worker"
@@ -695,7 +695,7 @@
     },
     {
       "location": "app/worker_preflight.py:schema_requirements",
-      "sha256": "285005ac89355a39f731908f134f7895cd2ecbec90d36dffe99aa8f2835086b3",
+      "sha256": "73c71db559c1fe73b899c64a44ac37b203cf5b1c19083dc1a3d6e45801bd0323",
       "roles": [
         "controller",
         "worker"
@@ -710,7 +710,7 @@
     },
     {
       "location": "app/worker_preflight.py:inspect_structure",
-      "sha256": "5ed4f9c26f3cca2148a9917c8928e69f1f707916fc7648afdf48f6bc88dcbc8f",
+      "sha256": "916fa4f4fe7c24d7e7fa33cb0ad16222be1794145beb53a5305ef9b63d1aca6b",
       "roles": [
         "controller",
         "worker"
@@ -725,7 +725,7 @@
     },
     {
       "location": "app/worker_preflight.py:publish",
-      "sha256": "40d5df7f19c9643966f7fb26e34342f05a17736bb113c13928f90a1f67cc0941",
+      "sha256": "bcee58c81546d4d71f8a399f022d7a74949a6b17bb83b759209d49de60428c58",
       "roles": [
         "controller"
       ],
@@ -750,7 +750,7 @@
     },
     {
       "location": "app/controller_registry.py:Presence.__init__",
-      "sha256": "f459bca5d845f8a898a218a5ba6b612e7754754ae41366f83910f38517fff8f5",
+      "sha256": "4a9b6e65017c34e7eaf22b4ba9b7c7c368500b468c5089e8ae90b2b26f42bbd5",
       "roles": [
         "controller"
       ],
@@ -764,7 +764,7 @@
     },
     {
       "location": "app/controller_registry.py:Presence.start",
-      "sha256": "9c434bd8890ce3f8c982c2017cd9c6c7cf5e87821b07f3ae0b50936517d8ab9b",
+      "sha256": "418252617cd1a884db7066b4d8975ecc976ddb803b987f0e22b4a991782a733c",
       "roles": [
         "controller"
       ],
@@ -784,7 +784,7 @@
     },
     {
       "location": "app/controller_registry.py:Presence.write",
-      "sha256": "9902c6ecffb4d57f1eb43e2bae5c1b93843bd3323af4a899621aeaa4aa8d72a2",
+      "sha256": "3e90cc83bf393c6438818da7790a31d82b80d1d37ba861f720999db519b6c4f2",
       "roles": [
         "controller"
       ],
@@ -809,7 +809,7 @@
     },
     {
       "location": "app/controller_registry.py:prune",
-      "sha256": "a518174262d156d24ef2f8dfbd5dc5f7018084778a95701405852ca90facedf4",
+      "sha256": "077dd5f4e8c9a4d1fa8e8091406c659c16f5855bde55e276bcb88134c8e4ff9b",
       "roles": [
         "controller"
       ],
@@ -834,7 +834,7 @@
     },
     {
       "location": "app/worker_registry.py:Registration.__init__",
-      "sha256": "6bc7cdb81db03f33c9f5aa73242b6ddb99471f1be5dc5dc6f8f4612479e02bb5",
+      "sha256": "bc87123c8beddbbe718b5f2ccbb52e6edc455eb736ec62a2ea4f21c6b591d8e9",
       "roles": [
         "controller",
         "worker"
@@ -849,7 +849,7 @@
     },
     {
       "location": "app/worker_registry.py:Registration.__enter__",
-      "sha256": "40d3e1f29fd05c00f46d58c64eccb321f2fa9a9703a6104df875cf4dfe8cff0a",
+      "sha256": "d40204f9ebe37ecfcc1ca617c6b84e2e96bd70bd9b6bcec85a5ec9447bb923e7",
       "roles": [
         "controller",
         "worker"
@@ -870,7 +870,7 @@
     },
     {
       "location": "app/worker_registry.py:Registration.write",
-      "sha256": "19e390efd15c618d5b03a10f857deeed25fb74609ca6a02e62914526406415dc",
+      "sha256": "99ee0555f256adb6e57d9998e37f5a9ae16d0a7701d0722341a1e5ea64061d94",
       "roles": [
         "controller",
         "worker"
@@ -896,7 +896,7 @@
     },
     {
       "location": "app/worker_registry.py:claim_generated_identity",
-      "sha256": "8dca86eebcbf7412bd4b897f5063b6fc03a4a54440ec64ea85ba65edbeb72c8d",
+      "sha256": "81b2d61f17445a25868cffe0c838054053ef5bf8cd7b85077ca914e33e10c2de",
       "roles": [
         "controller",
         "worker"
@@ -917,7 +917,7 @@
     },
     {
       "location": "app/worker_registry.py:_slot_identity",
-      "sha256": "8d8bad0f9d0d92d30544bf1cdb56e773acab8d3e1e5745cd473a58edd1fe7efd",
+      "sha256": "eb0bce11182bd2f22ac9c063fdbd5fcf1b99b7c7bb9ef96d1cab5d6cbb522b7e",
       "roles": [
         "controller",
         "worker"
@@ -948,7 +948,7 @@
     },
     {
       "location": "app/coordination.py:Lock.acquire",
-      "sha256": "5848525d1e5856054589c240ea2ac9bc8ff56fe92ca6b76eb24ff9def20f2874",
+      "sha256": "a9db88915397d915e0a6f7ae9e97e328801f6f97f5825e5fc598ee8cfac64b84",
       "roles": [
         "controller",
         "worker"
@@ -984,7 +984,7 @@
     },
     {
       "location": "app/worker_health.py:touch",
-      "sha256": "bdebb1c058eaac7d7bb353f5188ae18e1e83372d869d9a7e40253399e7e1b2c5",
+      "sha256": "8f9305d846151958819543ed2618985db1fe785d29a696c48d3b392fbd48fa25",
       "roles": [
         "controller",
         "worker"
@@ -1010,7 +1010,7 @@
     },
     {
       "location": "app/tls.py:<module>",
-      "sha256": "ec5bb03b9b973810856e80134b46f24f492ed5888555b69c70e6916da3d5c176",
+      "sha256": "db0996a8f37ef045840a1cf19401f38068df9516bc51c28172d1c3bfa446c614",
       "roles": [
         "controller"
       ],
@@ -1024,7 +1024,7 @@
     },
     {
       "location": "app/tls.py:bootstrap",
-      "sha256": "836696d2fa8f5f2b30bcb5dd967ea34fcbff7e04cfa1b34e57751a1dc7c86f7d",
+      "sha256": "2a132fd672d866e199eab52b383bad8ee757b4f0873f8ed2dd1a9e89a693179c",
       "roles": [
         "controller"
       ],
@@ -1044,7 +1044,7 @@
     },
     {
       "location": "app/tls.py:read_profiles",
-      "sha256": "6ebcef64c139798dac0eef7fae6bf11f614e20ad50ff3bee97b9c2f2713a023b",
+      "sha256": "aea5ca0cad55572f6928cb108e1fc1a0d08eedc4194912e6955ea79df2fc257f",
       "roles": [
         "controller"
       ],
@@ -1058,7 +1058,7 @@
     },
     {
       "location": "app/tls.py:_prepare",
-      "sha256": "5a7507fa1eed15efadc03b2ed2ddc08669752970ddb2780470ce0640df4e8a19",
+      "sha256": "0a2c8e95c36f1ee35d8966993e40b1991a0b38e0e6805fab20b8f663f1932bf5",
       "roles": [
         "controller"
       ],
@@ -1083,7 +1083,7 @@
     },
     {
       "location": "app/tls.py:_write",
-      "sha256": "6eb57213a7885cd267b33e0681161019ee295cda483f3f4f4b3e1eb4e22431eb",
+      "sha256": "59e2e36638acd7761feb3b11be0ab3b37e3759a9060166b2d51186586db88a0a",
       "roles": [
         "controller"
       ],
@@ -1113,7 +1113,7 @@
     },
     {
       "location": "app/tls.py:_sync_directory",
-      "sha256": "968a8fa290c3cd33e76fdad05952cb5cb085146b287b9abe3c01b0b153fe20aa",
+      "sha256": "d6764c17cf19850200bed89eba3edf39facda98934d5394c7e85fff14d1feffd",
       "roles": [
         "controller"
       ],
@@ -1133,7 +1133,7 @@
     },
     {
       "location": "app/worker.py:_loop@bootstrap",
-      "sha256": "362b3199caa0ec25c225dcae4e179f2e46643d637b329d717ab1bab1cbb609ff",
+      "sha256": "4997ca51429ac05ade8afbafc8df2374d10e1d27ae086b9e9041abe82e742f56",
       "roles": [
         "controller",
         "worker"
@@ -1232,183 +1232,184 @@
   },
   "schema_definitions": {
     "app/advisories.py": {
-      "ExposureHistory": "cbe83d6b39e10a02bec609306ba1bbf5b6413f1867cd7a1237688f2c61190f3d"
+      "ExposureHistory": "f205fa9ebe68d4b429ea26787a68dcde03be8287cd4a650e646fe93b8801ea30"
     },
     "app/ai_admission.py": {
-      "Admission": "20b7900ecb32114de3c0d773d9aef6a75e20011650e8e18e6892e62a5f28350e"
+      "Admission": "aeb01868020895c7872e3ec21b118693468b39f1cf6a3eb930bedbad82a2e077"
     },
     "app/ai_assessments.py": {
-      "Assessment": "bef274082e90aa7c526a185f2999b1842059df120e388d4136d62274f27f407f",
-      "Refresh": "e8b1ca2d3d908feb30479c8170caed68b894fe27ce71ce23c6cb69059a1e1b89",
-      "Index:Index('ix_ai_assessments_subject_state_created', 'subject', 'state_hash', created.desc(), id.desc())": "3b91fde655ef5d97cb19290c32065c389f9edf939997f95fb31412c5afe56f5f",
-      "Index:Index('ix_ai_assessments_subject_host_created', 'subject', 'host_id', created.desc(), id.desc())": "59148570195e1462f3d7a3a5c3a39fb13c6435a9d6b30bcc1b2f3e1fd1181038"
+      "Assessment": "696abc06e392612186d02d5eb299b99d349e7c95d3c118e16ecf93b76fbef150",
+      "Refresh": "03f2183a2e9e682d5b4305a4d9a9fe9ca0644329bf87e6bdc3d0fde3283c011e",
+      "Index:Index('ix_ai_assessments_subject_state_created', 'subject', 'state_hash', created.desc(), id.desc())": "ba2f4849792477a31d83a0ecd75aac62b2137713fce325539f594d8e90dbbc98",
+      "Index:Index('ix_ai_assessments_subject_host_created', 'subject', 'host_id', created.desc(), id.desc())": "433c919705d0c9292cc60420ac873e12da43bb6a48ca0c81007ace13e261c64b"
     },
     "app/ai_budget.py": {
-      "BudgetEntry": "4d2adb272a9a2f768a537e6720acd9b04b7997ee25db180f4c09397d1629b2f1"
+      "BudgetEntry": "2f11a60e56620d7895e636a6a8227b13ddf7f5f384520806988899853bffdcd5"
     },
     "app/ai_claims.py": {
-      "Claim": "14a0084014152d6f43c6cb615e9ce28592f9b5fb359b258064b574cee370e26b",
-      "HostTurn": "28a294e1b1b235ba02d5fe02c96a059706e00c27ebf01748c265fc14871831b9"
+      "Claim": "34538e3c5f2223731f271ef64a08da36a4a82b908b872184a0c44e3db701b1f9",
+      "HostTurn": "6c607988a288ec313d7210c19b578f5e18dc6960eee07141ea6f1078cd416a0c"
     },
     "app/ai_provider_backoff.py": {
-      "ProviderBackoff": "c9e655f3f3075fbc7bdd1b7b35116be451a57d34a681afdee9232a0cad5e897f"
+      "ProviderBackoff": "54cd34fc80bd9a353c1fde787942956010bfdcca460845b06f99a2bee7314205"
     },
     "app/ai_retry.py": {
-      "TriageRetry": "49f2ae8d9d6974d7146abf348a28d51797710452a0ba6401cee531271c2c92b4"
+      "TriageRetry": "b619802ae9d4cd09b31c146df8585f3906db5da934c9e9bd85da03e078e716f1"
     },
     "app/ai_runs.py": {
-      "AIRun": "eba7d778f5bfb612db5c0bf81f6d3716aef2de78c68c1a0d8a36636d9cd6e024",
-      "AIEvent": "d70a4c35989e3eb79d548987ab9409c368fa9f154e2b2b8f8c946cda7c2db134",
-      "AICall": "093052b8a04427f48c6fa9a5583578d4e795613cccac6e34c08d663cfb0fea80",
-      "AIRunHost": "283eba9eb98a7a526b7756276717cf392dcaf6e966f8cdcd5849c5483f61e93f",
-      "Index:Index('ix_ai_runs_purpose_state_started', AIRun.purpose, AIRun.state, AIRun.started)": "1a82cb8281988bb11fb6b9e584edeefd9054dfeaf632f2321d29888178d94e29",
-      "Index:Index('ix_ai_runs_purpose_started', AIRun.purpose, AIRun.started)": "c8766e3d3c67bf3c6d653d01d63a22371b565e25b46fa681586df2b38503f6ff"
+      "AIRun": "a321aa358d4699cb2eaefd1d6abac6f40c31e43818f9f6dead2429991393baa2",
+      "AIEvent": "1ec7150c63e430688615001a92aefab9eef75e58b00c7932584090a46187a7b8",
+      "AICall": "57c8edcc02ba5d2dcda00529e7b14ca176d99a898ccfddc6e252d47d5aa0c521",
+      "AIRunHost": "57a2437eef3f86c01fdb9aa53ff643691b8bf25f92eb412380489fb611eccd29",
+      "Index:Index('ix_ai_runs_purpose_state_started', AIRun.purpose, AIRun.state, AIRun.started)": "c632359c58914dba9dcaa094e9a59dffbbb9b15834b0c50a939c04f9c65fb59a",
+      "Index:Index('ix_ai_runs_purpose_started', AIRun.purpose, AIRun.started)": "67c2e112cbc33d53f8fa88bd74c4bfe8e9edb353fbbe8e899625240652aba8e4"
     },
     "app/db.py": {
-      "Setting": "82c06a8286b866f3bba4fd2d9b15176744ec2b251210b106b7329102dc5593eb",
-      "Host": "f63c45c7a44389d27a788c58afa84b9612bcd7a06148f0a3f43b2ee4d79c0ff1",
-      "Package": "626fcbcb028a1a40004e12d685e42bf0ca3137e14fdf8468444986f88910d9de",
-      "Behavior": "914bc7f51d9b021bea75a1914e0bf970be11f0205aa28756260040ba442ddf15",
-      "Job": "60d3e3c794a073d63d848f18dfd7129b0358a21cbcf6337d3e397ca328db0d7a",
-      "Audit": "15064902330148717930773016cdc849c48d60ff7f966ebca74270012aaf3a28",
-      "HostPosture": "ba9197c3f15d8c85a716b5ff323c773ed651180e74a8ce029ded25b88a59daa9",
-      "InventoryRevision": "531691ce04cd4ad7e96f192791957f8dba9f2d937eaccd472a74ea6d27c62da2",
-      "Observation": "6c7046af2e633cff3fcc0d89691bdf34235c2b2e4e90d27e17d6dc13c63d67f7",
-      "Index:Index('ix_hosts_deleted_name_id', 'deleted_at', 'name', 'id')": "d5a8d07b9447da9c8bd1ca4ee603f676641bd0b4f4ca92a1d16a0d82af8cd359",
-      "Index:Index('ix_behaviors_admission', 'approved', 'verdict', 'first_seen', 'id')": "5147d795674adf2e1af89ea1baac9c6d30c25f800a5735b4047aeb47301cf74b",
-      "Index:Index('ix_behaviors_attempted', 'attempted')": "8700577249de69afd943205ef99b6c43a0f66a3ac74a1f7c9966550192e9516f",
-      "Index:Index('ix_jobs_host_state', 'host_id', 'state')": "85a00e07e24e44bff1310575c25a79f46c7f5037c06fd989f28055ada18456b7",
-      "Index:Index('ix_jobs_host_action_created', 'host_id', 'action', 'created')": "a273fd93cc6e3d45e76e0f56ba7e7e7fdac75a4b6e20be60b1a5a47efda4e9d2",
-      "Index:Index('ix_jobs_host_history', host_id, created.desc(), id.asc())": "d0318c7c62d856e57b36ef000c01f3b114bc429e0682d1e93d6ce02d452e4257",
-      "Index:Index('ix_jobs_history', created.desc(), id.asc())": "25539610dd81ba436792645de49726555cda6f62857b5cb793a5ba069a0fb479",
-      "Index:Index('ix_jobs_state_created', 'state', 'created')": "b31bc9d50708358b30ffd932510c9b3f44e66c85c0bab4b2b95418dfa1f419c3"
+      "Setting": "398474659843ed526c05ff004fca338c94f786bc38a158b47942eef3c7866879",
+      "Host": "99a8e67e708ffa08bbdad45348dc974f3505372afbba4c0d9be45580bcf0f9c8",
+      "Package": "2b01132e31f60bc358a0697e8cebd5f65d1b0962d194dab60d99f4f872d6a640",
+      "Behavior": "4da5e6e4aab85b37aa7a686f601b556263093894202e1e1f06ccf790e9495dd9",
+      "Job": "33f1d35b8a372e87315a2f5fa3d0599c0afe9d96a58a6d37766d937ceac3626c",
+      "Audit": "6d71496fced39f272c1c65bf308c6942576838a62fd7cae6315b85d01a8a60e5",
+      "HostPosture": "3b30ff769fd19a8d007f5e8079d1905fdf4397a56634ca0ab34b526ef30dbdfd",
+      "InventoryRevision": "a09d5c632c95b4acd9131b8cc70d289c10da5997ca0f2bac1af50772d80e60cb",
+      "Observation": "02fcab0bdfac3e22d8b25117cb65edec5d4b4ef4d0a72f4a11eeb92d06df54e4",
+      "Index:Index('ix_hosts_deleted_name_id', 'deleted_at', 'name', 'id')": "8fff029084324348727aee83dcd60c86cb5905b784aed7922fd2b59e8dbe9466",
+      "Index:Index('ix_behaviors_admission', 'approved', 'verdict', 'first_seen', 'id')": "3f5c6a8da9039009d0b54c1d8272b553b3e0ac447db6e272ac37b7a9a47bad43",
+      "Index:Index('ix_behaviors_attempted', 'attempted')": "67f07d44c73ea17bf666d3a349ce663ff6cb193e720881b57d93e4949754d30d",
+      "Index:Index('ix_jobs_host_state', 'host_id', 'state')": "f91b5124952e9784c7dc41c3090dafd4d5f72bd61c8abd9b6fc7839f20e44852",
+      "Index:Index('ix_jobs_host_action_created', 'host_id', 'action', 'created')": "cffdca80077a66d1330d2cb4d21fc0c5b9cf0ae5abf4bd18dbec5c7956d60131",
+      "Index:Index('ix_jobs_host_history', host_id, created.desc(), id.asc())": "6e18b55c4280097df223342d57d6aa2d26caafe7b87f1f48a68abbe913906d00",
+      "Index:Index('ix_jobs_history', created.desc(), id.asc())": "931b10763d6854a01a95d7db3e249c26f43ef0ebdbe87a487d7d1c75aedd31aa",
+      "Index:Index('ix_jobs_state_created', 'state', 'created')": "1ab8f5b8d857bb43437c4e8b80f31fc43e2370dd93e5e60bd4bfdcdb29c5b77c"
     },
     "app/evidence_vault.py": {
-      "EvidenceCopy": "a4376fb55492a77cf1770c8c3b3a1ccd6ea72954ee7050ee748bbf5530e131c4",
-      "EvidenceArchive": "2ad35d26845d058b7c6a9268a108c07682dc51248e791367f911fdaf70021c7a",
-      "ArchiveObservation": "17f0788f1b186f6d2ce81521a43fc9d41690c4cfe227902e30fcfded1c4dcecf"
+      "EvidenceCopy": "3744e111e153cee60928ed81ee07803d65d70a1f91b761ec9aaa77df674f079e",
+      "EvidenceArchive": "fbeea8b8d8e8c7f3f700113bec5dc70086825296a3849be137e9c889535e8471",
+      "ArchiveObservation": "2730e27053b2655d755768f5f8ba7a31f88d829fa961dbac3f3442a9965d024c"
     },
     "app/execution_scans.py": {
-      "Trigger": "52eb92c52bf3a6448cfbc13452faa9f0a1b7d996d9d0392950a532bcb7576d0c",
-      "Index:Index('ix_execution_scan_host_state_created', 'host_id', 'state', 'created')": "ede9a61e66dd920c78b41c9e7c4646fef1e744a9b8c05f4f7c2c55337aaaf8dd"
+      "Trigger": "15ab4012e5e9515177a67dcb40c0e7cedd1bb704c0e433723d63a8075976178a",
+      "Index:Index('ix_execution_scan_host_state_created', 'host_id', 'state', 'created')": "c52f867973ebe67ea127e2917c12239b8e94b9400fcb32205e71d57e59e95f61"
     },
     "app/file_trust.py": {
-      "Trust": "41fc975c8730c0211ef6d580d506e767aed945df33293ebc1d728b4f0290a455",
-      "Index:Index('ix_file_trust_lookup', 'sha256', 'path_sha256', 'source')": "82a5596af28ed7d407475447c92af5a96e9b582ba2ffa54e14bc2ce23286139b"
+      "Trust": "1c54421e2bc797808eabec2bbc65ffee2ae0281385b716a9b3cf2436300a86d0",
+      "Index:Index('ix_file_trust_lookup', 'sha256', 'path_sha256', 'source')": "373156bd6fcdb25d51d0fd7827df2d6befb663925122a29097be82623ac157e4"
     },
     "app/fleet_queries.py": {
-      "SavedFleetQuery": "6a3cd66a523f33e8e798fe353815d23793a8187f0a8000e058f4432c5e836122"
+      "SavedFleetQuery": "45408dd5ca31da24b6cefe31bf0530fb936a49faef5381861b53166372f8062d"
     },
     "app/identity.py": {
-      "User": "413ffcfc46055f5ee225add41d4d399643a517f4e5619985923935f5703a2ae7"
+      "User": "ec39efbf8e1361474221d76edfb6fab0c04e113a1d457bc4947d78568f43b7d2"
     },
     "app/incidents.py": {
-      "Scan": "38fb9373c576e427889e2c7671856723a080ee47744a8fc17eda486d34dc470e",
-      "Inspection": "41918874c597bd097ecf5f1b75021e53f25a7c2b3b0bf30b7ba5ff4e7944ff49",
-      "Incident": "429bd98961bd17bcb963f7981b7b159d2ea3ebe70b10edceed810033d0af1ada",
-      "Plan": "77984d3f444d1907ce879ce53b447fe3d26a935d59880d0b7e834d3a80a204de",
-      "IncidentEvent": "602f6939736164f7452871bca83caec293b1e0ee2a9e5d9e02e9ad60acc85033",
-      "PersistenceBaseline": "c91929682f3ba02e1595c2a5a14bf6751f03eb6bcf9b1270ceed435c92f1d8a8",
-      "PersistenceIncident": "9093baca023562aea715ea2c06bf8c7ad1d0d997068f59c4b7790333f1b6af97",
-      "PersistenceDetection": "a4a0b4bfec9579052c9ef5323e0769d2887f7e5c4f9cf7332bd578bf5b98d733",
-      "PersistenceReview": "a175dd35f39eba17d7406c92793f7e5145d0313b4d7b7eb93eeb133559f8eac9"
+      "Scan": "1fd107440dca9434e84129c1267ac9d5b698a6bc36fde25b724753cf8ccf57cf",
+      "Inspection": "2e00433b059ba145b29908b5fce954d73e012c9194a5159efc811ddcd892d672",
+      "Incident": "d427e0ea955695ac256330b06d5c49c326abf14c586072168dbc80c995fc409d",
+      "Plan": "ba474ce7a2cbf7f19e22ed9f4a3d0d2de71cd1607190f7525cc06b0ca7de47c5",
+      "IncidentEvent": "cfc5730a2a2d7f41efe61c1a910f401c7b07a499ac49d4a374f34753ee64ff78",
+      "PersistenceBaseline": "6c5ea00b3e8fa5e35dece73a4f1d9ca1dc0ea90487a6e2d900e052fe1097d724",
+      "PersistenceIncident": "3dd58132afb24ec8230a66729b255f873fc458a8f5139c7f8501c62e58403aee",
+      "PersistenceDetection": "810f8548576e2f8d00782f162742b80bbfbfe8e4b94fe26969fd26b60d45378c",
+      "PersistenceReview": "8bfd2973262069eb3f9b015073c3ee19dc71766ffdbabc35900640901740c288"
     },
     "app/known_good.py": {
-      "Entry": "2e9ee10056f7a512669067e98d195eb2e21d8789ec688cf4322c1559af41f3ba",
-      "Observation": "95b598004dc9aedfc49e0260160a01f4f4f3ccea8e66a0dd9080ac0f0d3916fc"
+      "Entry": "68fe1004fe3d938d7a3ed69981598032a59f1a54d3e6794c72146b042f75acfe",
+      "Observation": "b39467098871363eb4f89605d86c892dbde3e278afdb34a351ee757a0036ac7c"
     },
     "app/known_good_lookups.py": {
-      "LookupCount": "f5d8f19c67ccae4ca36f93dcd47fb1d1303506706891088f3dde464a6d6baaf2"
+      "LookupCount": "acd6652129cc577a02c5fc48a39fd56ad6b89653629f472a3ff8667a23b54e8e"
     },
     "app/known_good_review.py": {
-      "Review": "d872b33050e500e5c8e8214e7de81548b5d2dbcdda35af906ef3e03b8eb0af96"
+      "Review": "2c3e65dc80e17e8828180a3e0f06966a9d89bc4e0df5d1960173dbc992348e97"
     },
     "app/notifications.py": {
-      "NotificationEvent": "d2657f49d1062a3ee5450eb3a85f361115fc36acd902c3487c2056395e9b94b9",
-      "NotificationRevision": "49e1ffd4a301b7bf6eef5351c9c3a1bd894c4d86b41e10a22d72b9eccc6000b6",
-      "NotificationArrival": "a8a0559ce2d51db764a96480ef54ea5ba0fd9a7238ba70a59beec4a0f189e0df",
-      "NotificationArrivalHead": "ea8648d72fe92e34e335bb245087dbf9fe616faca1a1f648ae0e797b6d273a79",
-      "NotificationUserState": "9b71bc0e941db1d509e857cfe63899e5b030415821cd13176d199d49d480bb02"
+      "NotificationEvent": "135e75120f147d3f66ea4bf31af56629e8bcc6a91bf9e87eaba2ff6670ca32de",
+      "NotificationRevision": "010e5ed324498036330cc16154f5a32b064b4c7aabf6607fbb7911613c19401f",
+      "NotificationArrival": "cdb2673d4418f0367759ecafc4c0ac3a8f9b2418c7f2484b8807f3b076a77751",
+      "NotificationArrivalHead": "9a26382892115703c1d379a20f96b80a84bb0d8f4b20bc31d188c531274a4f5f",
+      "NotificationUserState": "46228afdd6cb60f094cf09871ee1a00d085712c4f49e77463b2462d971da6e1c"
     },
     "app/operations.py": {
-      "Alert": "af08c986905acf3533ae52355fb89a58beb420bcf5285c2b4497ee036a2281a0"
+      "Alert": "15e9540c786deb2bc69b4ad11151158eac326738b624d02e48db02e111729e7d"
     },
     "app/package_history.py": {
-      "PackageEvent": "cb32a1008e37bbcbadafb73a46f092096fcce6ca4058381f8948f89293323904"
+      "PackageEvent": "ed6f832e898ffb67c6496dbb19a4d76439dae1a503f2c4e23091da6d85792fb0"
     },
     "app/process_response.py": {
-      "ProcessResponse": "548d954f618ccb265bde8419e1238d86329554316a27ceea4d25b005971a968b",
-      "Approval": "1e9434d4c57de88648bafa7032c0830ddf6181ab1e8ad10641ad843f8f085098",
-      "Event": "ef212bf1dd355c60c0e28415801bcb70e64278bbabff874d8ef252c41f669b27"
+      "ProcessResponse": "80c28765dc7f23a3254fe9b75b5e30a8978f18e374ff12040261d17ec338703a",
+      "Approval": "636e179d550cfc04ec10a3605f00ec0336d91e2df48b9b7537580623677161cb",
+      "Event": "8a63ad12b85523508a0d6795d4c53f7a805d5d15f9e525c1f65034ab0a0f7b1d"
     },
     "app/quarantine.py": {
-      "Quarantine": "4ad131f36345dbc3b103aacde2586baf246cabdfbc17d73b7ca434dbd6d39599",
-      "Approval": "394737b8b4fc5cae42d148f7cf5836453ec035ebad1d2225b305400a812628c6",
-      "Event": "776a5a49be2b28f37e3e8068117c23af10da2a5433b701e7c582978c0c649945"
+      "Quarantine": "09939d0e2890e6be359a16b5be10e3b53fcc25e4e77de3617a34cd79cd46cf8d",
+      "Approval": "6ff70c1677ea34ed8345617503f5f07b42bcdb7a88e9797e1558397e8cb144ad",
+      "Event": "afe7420ee553bfc629798b7a525b017b017ce2b8e32091e809e3be79c7ef1610"
     },
     "app/releases.py": {
-      "ReleasePlan": "80dd78bfffe1405ad453495809235c9bb6f7273ea0ce1b863bcb0388eeb30650"
+      "ReleasePlan": "88bfc07c442ce3beba164f49f38c72db4e98b59b1be6f3fc39c07b5371b87945"
     },
     "app/repair_preparation.py": {
-      "Preparation": "06f6b915f479b376d2291ec1c2b29311e0142da9822e1375b743a0dccf0dcc03"
+      "Preparation": "1430bfbc4c688a74454d1643a3c39e331c90b7824c95d66f2651f32d485feeea"
     },
     "app/repair_publication.py": {
-      "Publication": "faf2e67d1c09f07cc9a2243c136befa2b3059eb5c1e5d5bcfc686fdc22f06d69",
-      "Event": "bdcdc2becd7689749bb693ddd004bff63e082dbee3af7cb7eef83418d704bc12"
+      "Publication": "6b96b5109ec848be7a8c32a2bfd11583115454a4778eae8495c11a589dc5ae1e",
+      "Event": "be1588a94ed8ff75b998145ee385d65f3ba3a09dd64a54067d1887b32794da18"
     },
     "app/repair_staging.py": {
-      "Stage": "8a015a51df4bb3a2662eae829a59f026ffbad0d33d7ab8f28b5ef758883e3686",
-      "Event": "bc6fe8cf58b655ebc8702cd85d6d115eb899e5cfb2bbd164f5a6d210422f477e"
+      "Stage": "6265b01102cb47f716f8d59945951362a6ccd5538426acf8f50f2033486d6fdb",
+      "Event": "280988908d02e45a2012e09b11687cdc7447b2d9c44a6d3d28d62e16f87ea70b"
     },
     "app/repository_verification.py": {
-      "Check": "d34c4d9005e40f0715b1a4814232376962109c3e3303cb45415f033eb950ee2a",
-      "Artifact": "77f0a6ab5a64d6c4d32c566d1181d809b0cb616ca103889a9efc734d13102263"
+      "Check": "58df57505fcd3c50cbcde55e4c5095af818088aac488002640fa322302759283",
+      "Artifact": "779cdb50b1b992f026d941fe9d0630c87bec78c65ee73775057496c1f71400b0"
     },
     "app/response_health.py": {
-      "Observation": "54e09fa14a1eeacf1b6ce76972a2be4274ccd9fe4fc6826f406ec13371121bed",
-      "Index:Index('ix_response_service_q_created', 'quarantine_id', 'created')": "54fc6d265e0baa0f0c9e6d22df0c66fb2af061422e61321fe5ef76a65e98b76b"
+      "Observation": "d2a7c5870babc27e25bf7d54f6dcf3fde4d5ff54ca3a40696130cb5c7c453b0b",
+      "Index:Index('ix_response_service_q_created', 'quarantine_id', 'created')": "de46b5f34d05e3d9ca4571f56d582515adef7462eba21002f246b12fa78badd5"
     },
     "app/response_monitor.py": {
-      "Check": "a0ef4fbee678d86df1894a7a4261974dc1a127d763078b836f021ece327c36cc",
-      "Index:Index('ix_response_checks_q_created', 'quarantine_id', 'created')": "dc81bc700785ceaf542de1de953bdf3eef5246fed687b43594a1a725d3795977"
+      "Check": "10ae070e8c8de4c5c6ad3e39e0fe5d90f968ed97893471a61e30dd0423c7f156",
+      "Index:Index('ix_response_checks_q_created', 'quarantine_id', 'created')": "016123c2404f9b6bf4a19936416e5d2d11ad48fd67cfa85ccc4b53a1a0029d42"
     },
     "app/response_processes.py": {
-      "Observation": "a5dc44c58a162e19b44211e431d674f161feeec61693dc1c41b1e4f02c25d303",
-      "Index:Index('ix_response_process_q_created', 'quarantine_id', 'created')": "a7f6cb25a0563c9e57624ebe98c98fc46b7339f736877149d368ae83960b6839"
+      "Observation": "559d7e114c4733f2973355a2358690f4fa77f42ff4c0ff8d4df4daf27db853bb",
+      "Index:Index('ix_response_process_q_created', 'quarantine_id', 'created')": "d743ed28de3afd85a7c868988017c9a8a03a5e1d7ff89356bd1f58e61561dff3"
     },
     "app/rollout_ring_store.py": {
-      "RolloutRingDefinition": "c4833eb2b7479276189d270e9eeda9ebfea2d4b2810be9136b09dbcd315584f6"
+      "RolloutRingDefinition": "816977e12ef92532ff7ca3562bc46db71d8026bc8c7b1b7d4f3aff53fe03864e"
     },
     "app/scheduling.py": {
-      "PatchSchedule": "e59f94c7c0ce5a6808ae84e766a1eed96bf9af2ecd9199c79c4fc7a1c6e4d565",
-      "PatchRun": "bd02e6dc8450e4805cc6bba62f350cb8d145c676f5e58a306b10805087096ae1"
+      "PatchSchedule": "7a6d5a5a0c328d6fa0b60c23d2fab3fdb8277eb845851edfa1d5117f2582aa30",
+      "PatchRun": "5a2977532f78439f659165c59140a10620d3349dc07ce2eb0d87ce9acfbc7913"
     },
     "app/service_monitor.py": {
-      "Watch": "cb2df306064edfa6181676e7f9a8787fe29dd843b1d64e8ca0fc4365206a433a"
+      "Watch": "9dfb1b82277e96381baf6a093f5ac8d2ce975b4e8f0d0faa1ae09c35e3433a90"
     },
     "app/service_tokens.py": {
-      "ServiceToken": "0cdd4d2c525caac4cdb95619239942ad1c1c2b74db526dd314b6771a5c3735de"
+      "ServiceToken": "87aaf0c3734be10b07bbfe674b88ce35fe2d52932044f7828a98d3eb8f732312"
     },
     "app/update_scores.py": {
-      "UpdateScore": "d53157c8a015557cba2c5d3c41540e38d042b8c6eec2423c45ef0a60aa96af4c",
-      "Index:Index('ix_update_scores_host_name_state_candidate', UpdateScore.host_id, UpdateScore.name, UpdateScore.state, UpdateScore.candidate)": "2c117dd240eb179fedf1345b22fab3c5a2358efe5e4b2ff8f9744768a370cce7",
-      "Index:Index('ix_update_scores_run_id_host_id', UpdateScore.run_id, UpdateScore.host_id)": "bf038b684c0a681baa09e0bf09a896593035bb62ddd8e3d7678423b3bf21b049"
+      "UpdateScore": "aedaf71342ad18b70f2f165bbf780bbc8dbb5dc429f796e3e97f4ed715e1b8a3",
+      "Index:Index('ix_update_scores_host_name_state_candidate', UpdateScore.host_id, UpdateScore.name, UpdateScore.state, UpdateScore.candidate)": "5c8c022096ccc6f1cb293f99531126dc7ca62c269dea8f96ada4e95f86b1c117",
+      "Index:Index('ix_update_scores_run_id_host_id', UpdateScore.run_id, UpdateScore.host_id)": "7afd437dc0615d5205f96079692acb3632ec2c28522cf4426411056c469d0bc3"
     }
   },
   "support_modules": {
-    "app/ai_control_migration.py": "101809c0c77fd0d53712982e09e0344f0a375b4abb7ea9d7c008c216a9473e6c",
-    "app/controller_registry.py": "cbeb367e1a6f860fa8009a66509228bc302affbb84355b91b5a09907f075c7e0",
-    "app/coordination.py": "94ea3a361a01c5a685a6a0c111bf1b260d7d06f9da9b458f4651dce735111ab3",
-    "app/database_config.py": "58d2c9d3dd0b3c602c2178ad0c5062c0abd3607406ae5c39b63a9a379b553ca6",
-    "app/db.py": "427a66c7972963adc3b38effa3328d2eaa682956f498771721fcec082e349f69",
-    "app/host_assets.py": "25404a01f2d1ff31199825abc635a57f6f7b7ba9f7264f38e3766349e539a50b",
-    "app/notifications.py": "7b57fde6d0fc6afe2aa69c0d11064a390d6f99aedb9c961d7563de4ebe27e71a",
-    "app/os_upgrade.py": "4ef887af37c23b475f8048944776bd7e57f4407321f7c17e9420d36177dba3d9",
-    "app/security.py": "74d2b1cf1282741dd143ea5b6296d4bb2546e7f6309835ada512d8bb4243e655",
-    "app/tls.py": "654276ce9c766544eaad12f5a78391ad445e4bf19fa032bc3afebd447e04ab86",
-    "app/update_scores.py": "8a19cc32f8b66ef9985e8654e72c0b27d25fda9b0802cd0526872febbe648c0f",
-    "app/worker_health.py": "c3f4d203c7594e62f496a43fb56230937670a27a17d87543706a1ba22e8fb163",
-    "app/worker_preflight.py": "82d5cf353d9863f36e072e596d3f5b89bfc3eb96d0649f25c200eb7bf62cf69c",
-    "app/worker_registry.py": "57a0283ac91e7e2bdab3476d62a3d58f59083ce99843b3e43fe6120762ee2cff"
-  }
+    "app/ai_control_migration.py": "42db37fa9cdfa783f32a2871712e34adff2f7d66f832914b96ce59dabf3d7f02",
+    "app/controller_registry.py": "ddc36aad2e4b4db5e56051c81c317984e508dba65b9e0c5e99b26fa9e1cc8508",
+    "app/coordination.py": "822b7db4624d99bc2524c863412bfda0611c4d9d661a900565be66f65babdeb4",
+    "app/database_config.py": "036f7dbe6aef40708a73965f1459eeddcf5c991029b5abc4cc76bc44d4eb1c21",
+    "app/db.py": "84e402ff3121d2f66a7fd6e5a41d08daf8438efc57c6f305583c081e674d9f6f",
+    "app/host_assets.py": "e88262d43292edc23fad5414f42325855a911d1175bc2a856751594e91dbf2fd",
+    "app/notifications.py": "7bbfc070a44077c3ef36eb0d2b0ce60592fc8e81d728ae71796b4a2e86b07ea6",
+    "app/os_upgrade.py": "db6da1a8782582797a9c3383e3ea230b8be48b2bb34af04bdcbbd3d3f3f37ced",
+    "app/security.py": "b951fd3f75b85bb485a08f783eec698d1329557a244b07f75d288f16593eedc1",
+    "app/tls.py": "5d4e48a6ca3d031b8b8b120b686f2672e44f6171f3b7453d537b2b41dfb1022d",
+    "app/update_scores.py": "8256053fd17b6f170cd13ac44aa0196122e35465b1f320a27b93957b263f5903",
+    "app/worker_health.py": "67d4f5a7c45bb4a32c44bf0c14176e95785207f26d084699a48456cdba883a72",
+    "app/worker_preflight.py": "ae54089de8fb9d8ce2747bda995d4457f79e6c54024ec424376ff24b859ae5bf",
+    "app/worker_registry.py": "80c0d03b181fdd5ef133c3c5bde93fc390675b196ea7a97ebc081a80ae40ec3b"
+  },
+  "fingerprint_format": "ast-dump-full-fields-v1; eager is_lazy=0 omitted, true is_lazy retained"
 }

@@ -61,7 +61,7 @@ def fingerprint(node):
     for item in ast.walk(node):
         if isinstance(item,(ast.Module,ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)):
             item.body=[child for child in item.body if not (isinstance(child,ast.Expr) and isinstance(child.value,ast.Constant) and isinstance(child.value.value,str))]
-    return hashlib.sha256(ast.dump(node,include_attributes=False).encode()).hexdigest()
+    return hashlib.sha256(ast.dump(node,include_attributes=False,show_empty=True).encode()).hexdigest()
 
 
 def write_calls(node):
