@@ -292,10 +292,14 @@ def root_filesystem_health(statvfs=os.statvfs,collected=None):
     """Collect one cheap root-filesystem capacity observation without enumerating files."""
     observed=time.time() if collected is None else collected
     base={'version':1,'collected':observed,'source':'statvfs','scope':{'kind':'filesystem','path':'/'},'gaps':[]}
+    return {**base,**_filesystem_capacity('/',statvfs)}
+
+def _filesystem_capacity(path,statvfs):
+    """One statvfs capacity reading for path: applicability, bytes, inodes and gaps. Never enumerates files."""
     unknown={'state':'unknown','unit':'bytes'}
     unknown_inodes={'state':'unknown','unit':'inodes'}
     try:
-        value=statvfs('/')
+        value=statvfs(path)
         fields={name:getattr(value,name) for name in ('f_frsize','f_bsize','f_blocks','f_bfree','f_bavail','f_files','f_ffree','f_favail')}
         if any(type(item) is not int for item in fields.values()):raise ValueError('non-integer capacity value')
         block_size=fields['f_frsize'] or fields['f_bsize']
@@ -304,7 +308,7 @@ def root_filesystem_health(statvfs=os.statvfs,collected=None):
         free=min(fields['f_bfree']*block_size,total)
         available=min(fields['f_bavail']*block_size,total)
         if total>2**63-1:raise ValueError('capacity exceeds supported range')
-        result={**base,'applicability':'supported','bytes':{'state':'collected','unit':'bytes','total':total,'available':available,'used':total-free}}
+        result={'applicability':'supported','gaps':[],'bytes':{'state':'collected','unit':'bytes','total':total,'available':available,'used':total-free}}
         if 0<fields['f_files']<=2**63-1:
             inode_total=fields['f_files'];inode_free=min(fields['f_ffree'],inode_total);inode_available=min(fields['f_favail'],inode_total)
             result['inodes']={'state':'collected','unit':'inodes','total':inode_total,'available':inode_available,'used':inode_total-inode_free}
@@ -317,7 +321,42 @@ def root_filesystem_health(statvfs=os.statvfs,collected=None):
         reason='permission-denied'
     except (OSError,AttributeError,TypeError,ValueError,OverflowError):
         reason='unavailable-or-malformed'
-    return {**base,'applicability':'unknown','bytes':unknown,'inodes':unknown_inodes,'gaps':[{'signal':'filesystem-capacity','reason':reason}]}
+    return {'applicability':'unknown','bytes':unknown,'inodes':unknown_inodes,'gaps':[{'signal':'filesystem-capacity','reason':reason}]}
+
+# Fixed mount points whose separate capacity matters to package installation (#2089): kernels and
+# initramfs images go to /boot (and the EFI loader to /boot/efi); downloads and package databases to /var.
+SEPARATE_MOUNTS=(('/boot','/'),('/boot/efi','/boot'),('/var','/'))
+
+def separate_mounts_health(statvfs=os.statvfs,stat=os.stat,collected=None):
+    """Report capacity for /boot, /boot/efi and /var only when each is a separate mount point.
+
+    Read-only and bounded to the fixed paths above: a path is separate when its device differs from its
+    parent's (or it is the parent's own root inode), the same test os.path.ismount uses. Absent paths and
+    paths on the parent's device are 'not-separate'; an unreadable path stays 'unknown' with a reason."""
+    observed=time.time() if collected is None else collected
+    result={'version':1,'collected':observed,'source':'statvfs','paths':[]}
+    for path,parent in SEPARATE_MOUNTS:
+        entry={'path':path}
+        try:
+            own=stat(path)
+        except FileNotFoundError:
+            entry['mount']='not-separate';result['paths'].append(entry);continue
+        except (OSError,ValueError,TypeError) as error:
+            entry.update({'mount':'unknown','gaps':[{'signal':'mount-point','reason':'permission-denied' if isinstance(error,PermissionError) else 'unavailable-or-malformed'}]})
+            result['paths'].append(entry);continue
+        try:
+            up=stat(parent)
+            if any(type(getattr(item,name,None)) is not int for item in (own,up) for name in ('st_dev','st_ino')):raise ValueError('invalid stat result')
+            separate=own.st_dev!=up.st_dev or own.st_ino==up.st_ino
+        except (OSError,ValueError,TypeError) as error:
+            entry.update({'mount':'unknown','gaps':[{'signal':'mount-point','reason':'permission-denied' if isinstance(error,PermissionError) else 'unavailable-or-malformed'}]})
+            result['paths'].append(entry);continue
+        if not separate:
+            entry['mount']='not-separate'
+        else:
+            entry.update({'mount':'separate',**_filesystem_capacity(path,statvfs)})
+        result['paths'].append(entry)
+    return result
 
 PRESSURE_FILES={'cpu':'/proc/pressure/cpu','memory':'/proc/pressure/memory'}
 _PSI_VALUE=re.compile(r'[0-9]+(?:\.[0-9]+)?')
@@ -434,11 +473,11 @@ def clock_sync(read=_read_adjtimex,collected=None):
     result['gaps'].append({'signal':'clock-sync','reason':reason})
     return result
 
-def telemetry_snapshot(hashed_at,hashes,metadata,processes,errors,clock=time.time,statvfs=os.statvfs,pressure=resource_pressure,sync=clock_sync):
+def telemetry_snapshot(hashed_at,hashes,metadata,processes,errors,clock=time.time,statvfs=os.statvfs,pressure=resource_pressure,sync=clock_sync,mounts=separate_mounts_health):
     collected=clock()
     return {'collected':collected,'hashed_at':hashed_at,'managed':hashes,'managed_metadata':metadata,
             'processes':processes,'errors':errors,'device_health':root_filesystem_health(statvfs,collected),'resource_pressure':pressure(collected=collected),
-            'clock_sync':sync(collected=collected)}
+            'clock_sync':sync(collected=collected),'mount_capacity':mounts(statvfs=statvfs,collected=collected)}
 
 def atomic(path, value):
     """Write value as private JSON through the bridge's one atomic writer (#190).
