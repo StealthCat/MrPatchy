@@ -1,3 +1,9 @@
+## 1.177.0 — 2026-12-03
+
+1. [PR #2072](https://github.com/StealthCat/MrPatchy/pull/2072): Added Fleet overview → OS support with a read-only `/api/os-lifecycle/migration-queue` for verified Debian/Ubuntu releases near or past support end. The queue shows support phases, deadlines and reviewed candidate paths; unknown, stale, unmatched or derivative evidence is separate and never reported safe. Compatibility: additive endpoint and all-role UI, with no schema, scheduling or dispatch change. Limits: no migration execution, new vendors, site grouping, notifications or editable entries. Fixes #1948; #341 remains open.
+
+Integrated through [PR #2072](https://github.com/StealthCat/MrPatchy/pull/2072).
+
 ## 1.176.1 — 2026-12-03
 
 1. [PR #2076](https://github.com/StealthCat/MrPatchy/pull/2076): Added persistent, target-specific guidance when a rollback adapter cannot be enabled. The recovery form links to setup instructions, reports bounded metadata reasons when the bridge supports them, and distinguishes rollback from reboot. Compatibility: older bridges retain their boolean response and receive a generic fallback; the new reason field is additive, and save-time inspection uses lstat metadata without running adapter code. Limits: metadata does not prove bootable restore; automatic rollback still requires a site-compatible adapter and tested snapshot layout. Fixes #2074.

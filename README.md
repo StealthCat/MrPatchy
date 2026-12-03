@@ -335,6 +335,8 @@ One GO authorizes the named release transition, displayed configuration edits, s
 
 Supported paths are Ubuntu **22.04 → 24.04 → 26.04 LTS** (only when offered by Ubuntu) and Debian **11 → 12 → 13**, one hop at a time on amd64/arm64 systemd hosts. Ubuntu uses its official release upgrader; its package list is labeled an estimate. Raspberry Pi OS major versions are flagged as requiring a new-image migration.
 
+Fleet overview → **OS support** lists enabled servers whose verified Debian/Ubuntu release has ended, passed standard support, or is inside the configured warning window. It shows the deadline, days remaining and reviewed upgrade path; missing, stale, unmatched or derivative evidence stays separate. This read-only report never starts an upgrade. API: `GET /api/os-lifecycle/migration-queue`.
+
 ![Release upgrade review and configuration diff](docs/screenshots/release-upgrade.jpg)
 
 A tested release-capable snapshot adapter is mandatory. Generic root-only Snapper snapshots do not automatically qualify. AI review sends configuration text to your API provider and covers package-owned conffiles; custom applications, data migrations and external volumes require site-specific validation/recovery. Blockers disable GO. See [release upgrades, privacy, adapter contracts and limits](docs/RELEASE_UPGRADES.md) before enabling this workflow.
