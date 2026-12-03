@@ -1,3 +1,9 @@
+## 1.178.0 — 2026-12-03
+
+1. [PR #2087](https://github.com/StealthCat/MrPatchy/pull/2087): Added an immutable planning catalog for all 64 dispatched bridge actions, with categories, conservative durable host-mutation metadata, descriptive payload classes and explicit per-transport support. Unknown actions/transports and malformed names fail closed; an AST drift test keeps the catalog aligned with bridge dispatch. Compatibility: planning metadata only; SSH remains the only implemented execution transport, and the catalog does not authorize or change runtime dispatch. Limits: AWS SSM, GCP and Azure execution remain unimplemented; payload classes are not byte limits. Fixes #1954; #359 remains open. Includes worker [PR #2077](https://github.com/StealthCat/MrPatchy/pull/2077).
+
+Integrated through [PR #2087](https://github.com/StealthCat/MrPatchy/pull/2087).
+
 ## 1.177.0 — 2026-12-03
 
 1. [PR #2072](https://github.com/StealthCat/MrPatchy/pull/2072): Added Fleet overview → OS support with a read-only `/api/os-lifecycle/migration-queue` for verified Debian/Ubuntu releases near or past support end. The queue shows support phases, deadlines and reviewed candidate paths; unknown, stale, unmatched or derivative evidence is separate and never reported safe. Compatibility: additive endpoint and all-role UI, with no schema, scheduling or dispatch change. Limits: no migration execution, new vendors, site grouping, notifications or editable entries. Fixes #1948; #341 remains open.
