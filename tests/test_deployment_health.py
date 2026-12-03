@@ -66,6 +66,26 @@ def test_all_healthy_components_report_healthy():
         'controllers': 'healthy', 'workers': 'healthy', 'endpoint_agents': 'healthy'}
 
 
+def test_concurrent_controller_ids_are_visible_without_changing_health(admin, monkeypatch):
+    now = time.time()
+    controller('alpha', now)
+    controller('beta', now)
+    controller('stopped', now, state='stopped')
+    controller('stale', now, age=controller_registry.FRESH_SECONDS + 1)
+    # Expected membership config is independent of observed overlap.
+    monkeypatch.setenv('MRPATCHY_EXPECTED_CONTROLLER_IDS', 'alpha')
+    summary = admin.get('/api/operations/deployment-health').json()
+    assert summary['overall']['state'] == 'healthy'
+    overlap = summary['components']['controllers']['overlap']
+    assert overlap['state'] == 'multiple'
+    assert overlap['ids'] == ['alpha', 'beta'] and overlap['count'] == 2
+    assert 'alpha, beta' in overlap['reason']
+    controller('beta', now, state='stopped')
+    summary = admin.get('/api/operations/deployment-health').json()
+    overlap = summary['components']['controllers']['overlap']
+    assert overlap['state'] == 'clear' and overlap['ids'] == ['alpha'] and overlap['reason'] == ''
+
+
 def test_worker_states_are_normalized_and_worst_wins():
     now = time.time()
     worker('ok', now)

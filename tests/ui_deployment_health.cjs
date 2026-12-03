@@ -6,7 +6,7 @@ module.exports=async(page,capture)=>{
  const summary=route=>{calls.push(route.request().url());if(failure)return route.fulfill({status:500,json:{detail:'Deployment health unavailable'}});
   return route.fulfill({json:{generated_at:Date.now()/1000,states:['offline','degraded','unknown','maintenance','healthy'],
    overall:{state:'offline',reason:'Workers: at least one component is offline, missing or stopped.'},
-   components:{controllers:{counts:counts({healthy:1}),total:1,state:'healthy',source:'registrations',gaps:['MRPATCHY_EXPECTED_CONTROLLER_IDS is not configured, so a missing or stopped controller cannot be detected.'],error:null},
+   components:{controllers:{counts:counts({healthy:1}),total:1,state:'healthy',source:'registrations',overlap:{state:'multiple',reason:'Multiple controllers are reporting. Multi-controller operation is unsupported. Fresh controller IDs: controller-east, controller-west.'},gaps:['MRPATCHY_EXPECTED_CONTROLLER_IDS is not configured, so a missing or stopped controller cannot be detected.'],error:null},
     workers:{counts:counts({offline:2,maintenance:1,healthy:3}),total:6,state:'offline',source:'configuration',gaps:[],error:null},
     endpoint_agents:{counts:counts(),total:0,state:null,source:'servers',gaps:['<img src=x onerror="window.__deployInjected=true">'],error:null}},
    gaps:['GCP integration nodes are not inventoried yet.']}});};
@@ -19,6 +19,8 @@ module.exports=async(page,capture)=>{
   assert.equal(await page.locator('#content .card').first().getAttribute('id'),'deployment-health','Summary leads the Workers page');
   await section.locator('.deployment-health-overall .badge.offline').waitFor();
   await section.getByText('Workers: at least one component is offline',{exact:false}).waitFor();
+  await section.getByText('Multi-controller operation is unsupported.',{exact:false}).waitFor();
+  await section.getByText('controller-east, controller-west.',{exact:false}).waitFor();
   assert.equal(await section.locator('tbody tr').count(),3);
   const workers=section.locator('tbody tr').nth(1);
   await workers.getByText('2 offline',{exact:true}).waitFor();await workers.getByText('1 maintenance',{exact:true}).waitFor();await workers.getByText('3 healthy',{exact:true}).waitFor();
