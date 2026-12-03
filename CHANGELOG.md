@@ -1,3 +1,7 @@
+## 1.184.4 — 2026-12-03
+
+1. [PR #2112](https://github.com/StealthCat/MrPatchy/pull/2112): Reject malformed owner, revocation and token fields in the pure HA lease contract while preserving valid acquisition, renewal, expiry, revocation, fencing and finite-time behavior. Compatibility: the existing invalid-input result is used for malformed fields; valid lease transitions remain unchanged. Limits: this contract remains unwired to runtime election or scheduling, and broader HA runtime work remains in #1969. This source update does not publish a Docker image.
+
 ## 1.184.3 — 2026-12-03
 
 1. [PR #2105](https://github.com/StealthCat/MrPatchy/pull/2105): Keep new low-, medium- and informational-severity notifications visible in the existing overflow summary when all three toast slots are occupied, linking to Notification history while preserving urgent direct actions and earlier overflow counts. Compatibility: notification APIs, account isolation, deduplication, history, permissions and the three-card limit remain unchanged. Limits: this is client-side visibility only; broader notification roadmap #660 remains incomplete. This source update does not publish a Docker image.
