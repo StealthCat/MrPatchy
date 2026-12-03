@@ -411,10 +411,35 @@ def package_owners(paths):
     return {'version':1,'backend':'rpm' if rpm else 'dpkg','owners':owners,'incomplete':incomplete}
 
 
+ROLLBACK_ADAPTER=Path('/etc/mrpatchy/rollback')
+
+
+def rollback_adapter_error(info):
+    if stat.S_ISLNK(info.st_mode):
+        return 'symlink'
+    if not stat.S_ISREG(info.st_mode):
+        return 'not_regular'
+    if info.st_uid != 0:
+        return 'owner'
+    if info.st_mode & 0o022:
+        return 'writable'
+    if not info.st_mode & stat.S_IXUSR:
+        return 'not_executable'
+    return None
+
+
+def rollback_adapter_status():
+    try:
+        return rollback_adapter_error(ROLLBACK_ADAPTER.lstat())
+    except FileNotFoundError:
+        return 'missing'
+    except OSError:
+        return 'unavailable'
+
+
 def recovery_hook(operation,identifier):
-    hook=Path('/etc/mrpatchy/rollback')
-    info=hook.stat()
-    if not hook.is_file() or hook.is_symlink() or info.st_uid!=0 or info.st_mode & 0o022 or not info.st_mode & 0o100:
+    hook=ROLLBACK_ADAPTER
+    if rollback_adapter_error(hook.lstat()):
         raise ValueError('Rollback adapter must be a root-owned, non-writable executable')
     if operation not in ('snapshot','rollback','probe') or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,100}',identifier):raise ValueError('Invalid recovery operation')
     output,_diagnostics=bounded(
@@ -860,7 +885,9 @@ def handle(req):
     if action == 'complete-recovery':return complete_recovery(req)
     if action == 'rollback-patch':return rollback_after_reboot(req)
     if action == 'recovery-status':
-        return {'boot_id':boot_id(),'rollback_adapter':Path('/etc/mrpatchy/rollback').is_file(),'systemd':Path('/run/systemd/system').exists()}
+        adapter_error=rollback_adapter_status()
+        return {'boot_id':boot_id(),'rollback_adapter':adapter_error is None,
+                'rollback_adapter_error':adapter_error,'systemd':Path('/run/systemd/system').exists()}
     if action == 'authorized-keys':
         keys=req.get('keys')
         if not isinstance(keys,list) or not 1<=len(keys)<=2:raise ValueError('One or two Ed25519 keys required')
