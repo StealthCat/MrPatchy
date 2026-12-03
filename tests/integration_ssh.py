@@ -36,6 +36,13 @@ def main():
         assert host.fingerprint in enrolled and enrolled.count('SHA256:')==1
         assert 'then click Finish installation' in enrolled
         ssh.deploy(host)
+        # The fixed posture action uses real sshd on both native distro fixtures.
+        before=run('docker','exec',name,'sha256sum','/etc/ssh/sshd_config','/etc/ssh/ssh_host_ed25519_key')
+        posture=ssh.call(host,{'action':'ssh-posture'})
+        expected={line.split()[0]:line.split()[1] for line in run('docker','exec',name,'/usr/sbin/sshd','-T').splitlines() if line.split()[0] in ('permitrootlogin','passwordauthentication','permitemptypasswords','pubkeyauthentication','x11forwarding','maxauthtries')}
+        assert posture['version']==1 and not posture.get('error') and posture['settings']==expected
+        assert len(posture['settings'])==6 and posture['collected_at']>0
+        assert run('docker','exec',name,'sha256sum','/etc/ssh/sshd_config','/etc/ssh/ssh_host_ed25519_key')==before
         verification=ssh.call(host,{'action':'agent-status'})
         assert verification['files']['/usr/local/lib/mrpatchy/release.py']=={'uid':0,'gid':0,'mode':0o644,'sha256':ssh.hashlib.sha256((ssh.TARGET/'release.py').read_bytes()).hexdigest()}
         assert verification['active'] and verification['files']['/usr/local/lib/mrpatchy/agent.py']['uid']==0
@@ -58,6 +65,7 @@ def main():
             if snapshot.get('telemetry') and snapshot.get('inventory'): break
             time.sleep(.5)
         assert snapshot.get('inventory',{}).get('status'), snapshot.get('collector-error', snapshot)
+        assert snapshot['inventory']['ssh_posture']['settings']==expected
         assert snapshot['telemetry']['managed']['/usr/local/lib/mrpatchy/agent.py']==ssh.hashlib.sha256((ssh.TARGET/'agent.py').read_bytes()).hexdigest()
         assert snapshot['events'] and snapshot['spool']['pending']>0
         ids=[event['id'] for event in snapshot['events']]

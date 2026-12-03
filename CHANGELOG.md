@@ -1,3 +1,86 @@
+## 1.183.0 — 2026-12-03
+
+1. [PR #2079](https://github.com/StealthCat/MrPatchy/pull/2079): Added a pure fwupd host security contract that normalizes bounded `fwupdmgr security --json` evidence from fwupd 1.7+ into per-attribute statuses, validated HSI/version metadata and a disclaimer. Missing, malformed, oversized, denied or stale evidence never counts as a pass; unknown provider fields are discarded. Compatibility: no runtime, schema, API, UI, authentication, scheduling or response-authorization change; no dependency. Limits: this is not wired to host collection or storage and adds no CVE mapping, UI or remediation; fixtures are reconstructed from fwupd source, not physical hosts. This source update does not publish a Docker image.
+
+Integrated through [PR #2079](https://github.com/StealthCat/MrPatchy/pull/2079).
+
+## 1.182.0 — 2026-12-03
+
+1. [PR #2080](https://github.com/StealthCat/MrPatchy/pull/2080): Added a pure Azure Managed Run Command status reconciliation contract that separates resource provisioning, guest script execution and verified agent completion. It maps unknown or lost outcomes to recovery without authorizing replay or transport switching, and binds receipts to tenant, subscription, full VM resource ID, vmId and enrollment generation. Compatibility: no schema, API, UI, authentication, scheduling, response-authorization or runtime behavior changes; the module is not wired into runtime and adds no dependency. Limits: Azure connections, RBAC, credentials, output transfer, dispatch, persistence and UI remain in #362; cloud adapters remain unsupported in #1954. This source update does not publish a Docker image.
+
+Integrated through [PR #2080](https://github.com/StealthCat/MrPatchy/pull/2080).
+
+## 1.181.0 — 2026-12-03
+
+1. [PR #2091](https://github.com/StealthCat/MrPatchy/pull/2091): Change freezes can now target selected server IDs, while an absent or empty input scope retains existing fleet-wide behavior. Deleted servers drop out of a scope, and a scope with no remaining servers ends rather than widening. Shared scheduling and queued dispatch checks re-evaluate the host’s scope; the administrator card exposes scope and the server Maintenance tab shows host state. Compatibility: no schema migration, but older controllers treat scoped settings as malformed and block all dispatch, so upgrade all controllers and workers before saving a scoped freeze. Aggregate `blocked` and `clear_at` now describe fleet-wide freezes; `scoped_active` and the new per-host endpoint report scoped state. No authentication, scheduling-ownership or response-authorization change. Limits: group scope, holiday calendars, deferrals and emergency exceptions remain in #340. This source update does not publish a Docker image.
+
+Integrated through [PR #2091](https://github.com/StealthCat/MrPatchy/pull/2091).
+
+## 1.180.0 — 2026-12-03
+
+1. [PR #2078](https://github.com/StealthCat/MrPatchy/pull/2078): Added a pure AWS Systems Manager command-status reconciliation contract. Agent receipts bind account, region, instance and enrollment generation; an invocation that is not yet visible remains accepted within a bounded grace period, and uncertain outcomes never allow replay or an SSH switch. Compatibility: no schema, API, setting, authentication, scheduling, response-authorization or runtime behavior change; the module is not yet wired into runtime. Limits: no live AWS validation or connections, IAM, SSM document authoring, S3 transfer, dispatch, persistence or UI; those remain in #360.
+
+Integrated through [PR #2078](https://github.com/StealthCat/MrPatchy/pull/2078).
+
+## 1.179.0 — 2026-12-03
+
+1. [PR #2081](https://github.com/StealthCat/MrPatchy/pull/2081): Added a pure fwupd remote inventory contract for metadata freshness, safe hostname-only URI display, and conservative remote trust. Missing, oversized, empty or malformed collection is explicit; failed refreshes retain previously verified cache age. Compatibility: no runtime caller, host collection, schema, API, UI, authorization or deployment dependency is added. Limits: cache mtime is age evidence only, configured signing is not cryptographic verification or authorization, and host collection/refresh/source approval/UI remain in #398.
+
+Integrated through [PR #2081](https://github.com/StealthCat/MrPatchy/pull/2081).
+
+## 1.178.0 — 2026-12-03
+
+1. [PR #2087](https://github.com/StealthCat/MrPatchy/pull/2087): Added an immutable planning catalog for all 64 dispatched bridge actions, with categories, conservative durable host-mutation metadata, descriptive payload classes and explicit per-transport support. Unknown actions/transports and malformed names fail closed; an AST drift test keeps the catalog aligned with bridge dispatch. Compatibility: planning metadata only; SSH remains the only implemented execution transport, and the catalog does not authorize or change runtime dispatch. Limits: AWS SSM, GCP and Azure execution remain unimplemented; payload classes are not byte limits. Fixes #1954; #359 remains open. Includes worker [PR #2077](https://github.com/StealthCat/MrPatchy/pull/2077).
+
+Integrated through [PR #2087](https://github.com/StealthCat/MrPatchy/pull/2087).
+
+## 1.177.0 — 2026-12-03
+
+1. [PR #2072](https://github.com/StealthCat/MrPatchy/pull/2072): Added Fleet overview → OS support with a read-only `/api/os-lifecycle/migration-queue` for verified Debian/Ubuntu releases near or past support end. The queue shows support phases, deadlines and reviewed candidate paths; unknown, stale, unmatched or derivative evidence is separate and never reported safe. Compatibility: additive endpoint and all-role UI, with no schema, scheduling or dispatch change. Limits: no migration execution, new vendors, site grouping, notifications or editable entries. Fixes #1948; #341 remains open.
+
+Integrated through [PR #2072](https://github.com/StealthCat/MrPatchy/pull/2072).
+
+## 1.176.1 — 2026-12-03
+
+1. [PR #2076](https://github.com/StealthCat/MrPatchy/pull/2076): Added persistent, target-specific guidance when a rollback adapter cannot be enabled. The recovery form links to setup instructions, reports bounded metadata reasons when the bridge supports them, and distinguishes rollback from reboot. Compatibility: older bridges retain their boolean response and receive a generic fallback; the new reason field is additive, and save-time inspection uses lstat metadata without running adapter code. Limits: metadata does not prove bootable restore; automatic rollback still requires a site-compatible adapter and tested snapshot layout. Fixes #2074.
+
+Integrated through [PR #2076](https://github.com/StealthCat/MrPatchy/pull/2076).
+
+## 1.176.0 — 2026-12-03
+
+1. [PR #2071](https://github.com/StealthCat/MrPatchy/pull/2071): Added a catalog of named, validated rollout ring definitions with ordered canary settings, concurrency, soak, failure and availability limits; administrators can create, revision-check, replace and delete audited definitions, while viewers and operators can read them. Compatibility: adds one controller table through the existing schema-owner startup path; existing staged rollout execution is unchanged, and controllers must prepare the schema before strict workers use this release. Limits: stored definitions are not yet consumed by rollout execution and this slice has no fleet plan preview, exact target membership digest, disabled/deleted target reporting or authoritative service membership; keep #1946 and #339 open.
+
+Integrated through [PR #2071](https://github.com/StealthCat/MrPatchy/pull/2071).
+
+## 1.175.0 — 2026-12-02
+
+1. [PR #2064](https://github.com/StealthCat/MrPatchy/pull/2064): Added bounded, read-only SSH daemon posture collection during inventory and a protected host-scoped report with six measured/expected checks, evidence freshness and guidance. Compatibility: adds a `host_posture` table through existing initialization; legacy agent/bridge helpers report unknown until updated. No target configuration changes, provider calls, authentication, scheduling or response-authorization changes. Limits: evaluates global sshd defaults only (no `Match` blocks or alternate config files); missing, failed, malformed, stale or rule-version-mismatched evidence remains unknown; broader work stays in #335.
+
+Integrated through [PR #2064](https://github.com/StealthCat/MrPatchy/pull/2064).
+
+## 1.174.0 — 2026-12-02
+
+1. [PR #2069](https://github.com/StealthCat/MrPatchy/pull/2069): Added administrator-managed, named API service tokens with bounded expiry, one-time secret return, hash-only storage, revocation and audited use. Bearer access is limited to three viewer GET routes; it cannot inherit browser-cookie authority or access writes, approvals or deleted-host data. Compatibility: additive forward-only startup table; existing browser sessions and role policy remain unchanged. Limits: no write/idempotency scope, host/group scoping or external ticket/SIEM mapping; the broader integration roadmap remains in #337.
+
+Integrated through [PR #2069](https://github.com/StealthCat/MrPatchy/pull/2069).
+
+## 1.173.1 — 2026-12-02
+
+1. [PR #2067](https://github.com/StealthCat/MrPatchy/pull/2067): Added a bounded, read-only Docker/Podman collector on the target bridge, with explicit runtime gaps and protection against returning container environment or other unselected fields. Compatibility: additive; existing controllers do not call the action, and a newer controller paired with an older bridge must report its unsupported action as an inventory gap (#2066). No schema, API, role, authentication, scheduling, audit or response-authorization behavior changes. Limits: only root runtime stores are visible; the image identifier is a local image ID, not a registry manifest digest; live Podman validation was unavailable. Controller storage and display follow in #2066.
+
+Integrated through [PR #2067](https://github.com/StealthCat/MrPatchy/pull/2067).
+
+## 1.173.0 — 2026-12-02
+
+1. [PR #2052](https://github.com/StealthCat/MrPatchy/pull/2052): Added administrator controls for incident severity and optional response deadlines, server-computed overdue status, and revision-checked audit/timeline history. Compatibility: additive; existing cases start unset and no database migration is required. Deadlines use whole Unix seconds and display in browser-local time. Limits: broader overdue notifications, ticket/recovery links and scoped exceptions remain in #343; these fields do not authorize or execute a response. Fixes #1949.
+
+Integrated through [PR #2052](https://github.com/StealthCat/MrPatchy/pull/2052).
+
+## 1.172.1 — 2026-12-02
+
+1. [PR #2057](https://github.com/StealthCat/MrPatchy/pull/2057): Route database-profile, worker-preflight and recovery-bundle Fernet decryption through `app/security.py`, with a static check preventing stray imports. Compatibility: no key, encrypted-format, schema, authentication, scheduling or response-authorization change; the recovery script uses `app/security.py` from the application checkout. Limits: mp1 envelopes, key identifiers, rotation/retirement and external key providers remain for later steps in #346. Fixes #1952.
+
+Integrated through [PR #2057](https://github.com/StealthCat/MrPatchy/pull/2057).
 ## 1.172.0 — 2026-12-02
 
 1. [PR #2061](https://github.com/StealthCat/MrPatchy/pull/2061): Added validated server asset details—tags, site, owner, environment and criticality—with role-visible Overview facts and audited, revision-checked administrator editing. Compatibility: additive SQLite/MySQL startup migration; legacy rows start empty, with no change to permissions, policy, scheduling or operational authorization. Limits: details are descriptive only; groups, effective policy and scoped permissions remain in #334. Fixes #1941; Fixes #2062; Refs #334.

@@ -78,6 +78,9 @@ def _enqueue_active(s,host_id,action,payload=None):
     job_id=stage_job(s,host_id,action,payload); s.commit(); return job_id
 
 def save_inventory(s,h,inv):
+    from . import posture_evidence
+    posture_evidence.store(s,h.id,inv.get('ssh_posture'))
+    inv={key:value for key,value in inv.items() if key!='ssh_posture'}
     items=package_backend.installed(inv)
     if h.inventory and any(h.inventory.get(key)!=inv.get(key) for key in ('status','files','keys','architecture','foreign_architectures','machine_id','package_manager','rpm_vars','module_platform_id')):
         h.last_repo=0
@@ -92,6 +95,7 @@ def save_inventory(s,h,inv):
     h.inventory=inv
     from . import os_upgrade
     os_upgrade.store(s,h,inv)
+
     changed=[(item,old[item['name']]) for item in items if item['name'] in old and old[item['name']].candidate]
     newer=package_backend.newer_flags(inv,[(p.candidate,item['installed']) for item,p in changed])
     still_newer={item['name']:flag for (item,_),flag in zip(changed,newer)}

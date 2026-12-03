@@ -257,12 +257,46 @@ def review(s,row,state,reason,actor,expected_updated):
     audit(s,'security incident reviewed',row.id+' '+actor+' '+state)
 
 
-def case_state(s,row):
-    """Case ownership derived from the append-only timeline; revision counts owner changes."""
-    owner='';revision=0
-    for e in s.scalars(select(IncidentEvent).where(IncidentEvent.incident_id==row.id,IncidentEvent.kind=='assign').order_by(IncidentEvent.created,IncidentEvent.id)):
-        owner=e.details.get('to','');revision+=1
-    return {'owner':owner,'revision':revision}
+def case_state(s,row,*,now=None):
+    """Project case metadata and its shared edit revision from the timeline."""
+    state={'owner':'','revision':0,'severity':None,'deadline':None}
+    priority_revision=-1
+    events=select(IncidentEvent).where(
+        IncidentEvent.incident_id==row.id,IncidentEvent.kind.in_(('assign','case-priority'))
+    ).order_by(IncidentEvent.created,IncidentEvent.id)
+    for entry in s.scalars(events):
+        state['revision']+=1
+        if entry.kind=='assign':
+            state['owner']=entry.details.get('to','')
+        elif entry.details['expected_revision']>priority_revision:
+            # Revision order also holds if workers' clocks differ.
+            priority_revision=entry.details['expected_revision']
+            state.update(entry.details['to'])
+    deadline=state['deadline']
+    state['overdue']=(deadline is not None and row.state not in CLOSED_STATES
+                      and deadline<(time.time() if now is None else now))
+    return state
+
+
+class CaseRevisionConflict(ValueError):
+    pass
+
+
+def update_case_priority(s,row,severity,deadline,reason,actor,expected_revision):
+    """Record a metadata edit without updating the incident or its response plans."""
+    current=case_state(s,row)
+    if current['revision']!=expected_revision:
+        raise CaseRevisionConflict('Case changed; reopen it before saving')
+    reason=reason.strip()
+    if not 10<=len(reason)<=4000:
+        raise ValueError('Provide a reason of 10–4000 characters')
+    previous={'severity':current['severity'],'deadline':current['deadline']}
+    updated={'severity':severity,'deadline':deadline}
+    if previous==updated:
+        raise ValueError('Severity and response deadline are unchanged')
+    event(s,row.id,actor,'case-priority',{'from':previous,'to':updated,
+        'reason':reason,'expected_revision':expected_revision})
+    audit(s,'security incident case priority updated',row.id+' '+actor+' '+severity)
 
 
 def assign(s,row,owner,reason,actor,expected_revision):

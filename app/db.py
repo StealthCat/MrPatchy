@@ -100,6 +100,12 @@ class Audit(Base):
     created: Mapped[float] = mapped_column(Double, default=time.time)
     action: Mapped[str] = mapped_column(String(120))
     detail: Mapped[str] = mapped_column(Text)
+class HostPosture(Base):
+    __tablename__ = 'host_posture'
+    host_id: Mapped[str] = mapped_column(String(36),primary_key=True)
+    evidence: Mapped[dict] = mapped_column(JSON)
+    rule_version: Mapped[int] = mapped_column(Integer)
+
 class InventoryRevision(Base):
     __tablename__ = 'inventory_revisions'
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -139,8 +145,9 @@ def config_from_setting(item, *, apply_pause=True):
 def audit(s, action, detail): s.add(Audit(action=action, detail=detail))
 def register_models():
     # Imports register mappings only; no DDL or web application bootstrap.
-    from . import identity,operations,notifications,scheduling,releases,package_history,incidents,update_scores,ai_runs,ai_retry,ai_assessments,ai_claims,ai_admission,ai_budget,ai_provider_backoff,known_good,known_good_review,file_trust,fleet_queries,advisories,repository_verification  # noqa: F401
+    from . import identity,service_tokens,operations,notifications,scheduling,releases,package_history,incidents,update_scores,ai_runs,ai_retry,ai_assessments,ai_claims,ai_admission,ai_budget,ai_provider_backoff,known_good,known_good_review,file_trust,fleet_queries,advisories,repository_verification  # noqa: F401
     from . import evidence_vault,quarantine,response_monitor,response_processes,process_response,repair_preparation,repair_staging,repair_publication,response_health,service_monitor,execution_scans  # noqa: F401
+    from . import rollout_ring_store  # noqa: F401
 
 def init():
     register_models()
