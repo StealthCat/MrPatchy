@@ -304,7 +304,7 @@ Queued dispatch reuses matching response-hold and ordinary maintenance-window re
 
 API clients receive HTTP 409 for disabled/deleted-server or busy-state conflicts, and HTTP 429 when the server queue reaches its existing 50-operation limit. Handle these separately from HTTP 400 invalid input; rejected requests do not authorize or enqueue additional work.
 
-Configure each host under **Account → Operations → SSO, SMTP & target policies**. Reboot and rollback default off, and the controls load the saved policy when you select a server.
+Configure each host under **Account → Operations → SSO, SMTP & target policies**. Reboot and rollback default off, and the controls load the saved policy when you select a server. The form links to the [rollback adapter setup guide](docs/ENTERPRISE_RECOVERY.md#automatic-reboot-and-rollback) and keeps target-reported metadata failures visible when the bridge supports them; older bridges show general guidance.
 
 - Rollback requires a validated root-owned `/etc/mrpatchy/rollback` adapter and a bootable snapshot layout. A Snapper/Btrfs adapter is included; arbitrary ext4 systems do not gain snapshot rollback automatically.
 - The target journals reboot intent **before** submitting a reboot. Completion requires a changed boot ID and healthy services.
