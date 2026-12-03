@@ -293,6 +293,7 @@ EXPECTED_ROLES = {
     ('GET','/auth/sso/callback'):'public',
     ('GET','/enroll/{token}'):'public',
     ('GET','/healthz'):'public',
+    ('GET','/readyz'):'public',
 }
 
 

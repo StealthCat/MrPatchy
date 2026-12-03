@@ -1,3 +1,17 @@
+## 1.184.2 — 2026-12-03
+
+1. [PR #2102](https://github.com/StealthCat/MrPatchy/pull/2102): Hardened the pure deployment-topology contract so non-finite or unrepresentable observation times, current clocks and freshness windows cannot establish verified placement or independent failure domains. Invalid automatic evidence becomes unknown and cannot override a valid manual declaration as verified conflict. Compatibility: output shape and valid finite, manual/declared, stale, shared-storage and zero-window behavior remain unchanged. Limits: the classifier remains unwired and does not provide registration discovery, runtime fencing/election or the remaining #444/#1966 scope. This source update does not publish a Docker image.
+
+## 1.184.1 — 2026-12-03
+
+1. [PR #2099](https://github.com/StealthCat/MrPatchy/pull/2099): Hardened the pure HA ownership contract to reject non-finite or unrepresentable clocks, stored lease deadlines and TTLs, and deadlines that overflow from finite inputs. Existing refusal shapes and ordinary finite lease behavior are preserved. Compatibility: invalid clock values now fail closed; finite representable values remain supported. Limits: this contract remains unwired and establishes no runtime election, fencing, scheduling or schema behavior. This source update does not publish a Docker image.
+
+## 1.184.0 — 2026-12-03
+
+1. [PR #2068](https://github.com/StealthCat/MrPatchy/pull/2068): Added read-only `GET /readyz` for load-balancer readiness, separate from `/healthz` liveness. The endpoint requires a successful database round trip and the tables and columns mapped by this release, returns only fixed readiness reasons, and caches a successful schema comparison for 60 seconds. Its two-second caller bound uses a single-flight daemon probe, so stalled database I/O cannot keep the controller from shutting down. Compatibility: additive; no schema, authentication, roles, scheduling, Compose healthcheck, TLS or response-authorization changes. Limits: first-time schema inspection may exceed the caller bound; standby/fencing, durable-artifact readiness, Caddy health-check wiring and multi-controller routing remain outside this change. This source update does not publish a Docker image.
+
+Integrated through [PR #2068](https://github.com/StealthCat/MrPatchy/pull/2068).
+
 ## 1.183.0 — 2026-12-03
 
 1. [PR #2079](https://github.com/StealthCat/MrPatchy/pull/2079): Added a pure fwupd host security contract that normalizes bounded `fwupdmgr security --json` evidence from fwupd 1.7+ into per-attribute statuses, validated HSI/version metadata and a disclaimer. Missing, malformed, oversized, denied or stale evidence never counts as a pass; unknown provider fields are discarded. Compatibility: no runtime, schema, API, UI, authentication, scheduling or response-authorization change; no dependency. Limits: this is not wired to host collection or storage and adds no CVE mapping, UI or remediation; fixtures are reconstructed from fwupd source, not physical hosts. This source update does not publish a Docker image.
