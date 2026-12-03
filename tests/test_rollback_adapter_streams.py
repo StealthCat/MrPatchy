@@ -16,14 +16,8 @@ class TrustedHook:
     def __str__(self):
         return str(self.path)
 
-    def stat(self):
+    def lstat(self):
         return SimpleNamespace(st_uid=0, st_mode=0o100755)
-
-    def is_file(self):
-        return self.path.is_file()
-
-    def is_symlink(self):
-        return self.path.is_symlink()
 
 
 def warning_hook(tmp_path):
@@ -42,14 +36,7 @@ def warning_hook(tmp_path):
 
 
 def use_hook(monkeypatch, hook):
-    real_path = Path
-    monkeypatch.setattr(
-        bridge,
-        'Path',
-        lambda value: TrustedHook(hook)
-        if value == '/etc/mrpatchy/rollback'
-        else real_path(value),
-    )
+    monkeypatch.setattr(bridge, 'ROLLBACK_ADAPTER', TrustedHook(hook))
 
 
 @pytest.mark.parametrize(
@@ -102,7 +89,7 @@ def test_adapter_warnings_do_not_lose_patch_recovery_journal(tmp_path, monkeypat
 
 def test_recovery_hook_rejects_oversized_stdout_without_tail_parsing(monkeypatch):
     hook = TrustedHook(Path(__file__))
-    monkeypatch.setattr(bridge, 'Path', lambda value: hook)
+    monkeypatch.setattr(bridge, 'ROLLBACK_ADAPTER', hook)
     monkeypatch.setattr(
         bridge,
         'bounded',
