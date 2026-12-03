@@ -327,35 +327,40 @@ def _filesystem_capacity(path,statvfs):
 # initramfs images go to /boot (and the EFI loader to /boot/efi); downloads and package databases to /var.
 SEPARATE_MOUNTS=(('/boot','/'),('/boot/efi','/boot'),('/var','/'))
 
-def separate_mounts_health(statvfs=os.statvfs,stat=os.stat,collected=None):
+def separate_mounts_health(statvfs=os.statvfs,stat=os.lstat,collected=None):
     """Report capacity for /boot, /boot/efi and /var only when each is a separate mount point.
 
-    Read-only and bounded to the fixed paths above: a path is separate when its device differs from its
-    parent's (or it is the parent's own root inode), the same test os.path.ismount uses. Absent paths and
-    paths on the parent's device are 'not-separate'; an unreadable path stays 'unknown' with a reason."""
+    Read-only and bounded to the fixed paths above. A path is separate only when its own lstat()
+    device differs from its parent's (the device-change rule of os.path.ismount). A symlink is never
+    a mount point, so it is 'not-separate' (its target's file system is not measured twice); absent
+    paths and paths on the parent's device are 'not-separate' too. An unreadable path or parent stays
+    'unknown' with a reason."""
+    import stat as stat_mode
     observed=time.time() if collected is None else collected
     result={'version':1,'collected':observed,'source':'statvfs','paths':[]}
+    def unknown(entry,error):
+        entry.update({'mount':'unknown','gaps':[{'signal':'mount-point','reason':'permission-denied' if isinstance(error,PermissionError) else 'unavailable-or-malformed'}]})
     for path,parent in SEPARATE_MOUNTS:
         entry={'path':path}
+        result['paths'].append(entry)
         try:
             own=stat(path)
+            if type(getattr(own,'st_mode',None)) is not int:raise ValueError('invalid stat result')
         except FileNotFoundError:
-            entry['mount']='not-separate';result['paths'].append(entry);continue
+            entry['mount']='not-separate';continue
         except (OSError,ValueError,TypeError) as error:
-            entry.update({'mount':'unknown','gaps':[{'signal':'mount-point','reason':'permission-denied' if isinstance(error,PermissionError) else 'unavailable-or-malformed'}]})
-            result['paths'].append(entry);continue
+            unknown(entry,error);continue
+        if stat_mode.S_ISLNK(own.st_mode):
+            entry['mount']='not-separate';continue
         try:
             up=stat(parent)
-            if any(type(getattr(item,name,None)) is not int for item in (own,up) for name in ('st_dev','st_ino')):raise ValueError('invalid stat result')
-            separate=own.st_dev!=up.st_dev or own.st_ino==up.st_ino
+            if any(type(getattr(item,'st_dev',None)) is not int for item in (own,up)):raise ValueError('invalid stat result')
         except (OSError,ValueError,TypeError) as error:
-            entry.update({'mount':'unknown','gaps':[{'signal':'mount-point','reason':'permission-denied' if isinstance(error,PermissionError) else 'unavailable-or-malformed'}]})
-            result['paths'].append(entry);continue
-        if not separate:
+            unknown(entry,error);continue
+        if own.st_dev==up.st_dev:
             entry['mount']='not-separate'
         else:
             entry.update({'mount':'separate',**_filesystem_capacity(path,statvfs)})
-        result['paths'].append(entry)
     return result
 
 PRESSURE_FILES={'cpu':'/proc/pressure/cpu','memory':'/proc/pressure/memory'}

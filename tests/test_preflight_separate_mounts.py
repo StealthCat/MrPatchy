@@ -26,12 +26,14 @@ def statvfs_for(values):
 
 
 def stat_for(devices):
-    """os.stat stub: path -> device number, or an exception instance. Inodes are unique per path."""
+    """os.lstat stub: path -> device number, 'link' for a symlink on the root device, or an exception."""
     def stat(path):
         value = devices.get(path, FileNotFoundError(path))
         if isinstance(value, BaseException):
             raise value
-        return SimpleNamespace(st_dev=value, st_ino=10 + len(path))
+        if value == 'link':
+            return SimpleNamespace(st_dev=ROOT_DEV, st_ino=10 + len(path), st_mode=0o120777)
+        return SimpleNamespace(st_dev=value, st_ino=10 + len(path), st_mode=0o040755)
     return stat
 
 
@@ -53,6 +55,34 @@ def test_agent_reports_only_separate_mount_points_with_capacity():
     assert paths['/boot/efi']['mount'] == 'separate' and paths['/boot/efi']['applicability'] == 'partial'
     assert paths['/boot/efi']['gaps'] == [{'signal': 'inodes', 'reason': 'unsupported'}]
     assert paths['/var'] == {'path': '/var', 'mount': 'not-separate'}
+
+
+def test_agent_same_device_and_same_inode_as_parent_is_not_separate():
+    """Review of 3f55256: a path resolving to its parent's device and inode must not duplicate the root signal."""
+    def stat(path):
+        return SimpleNamespace(st_dev=ROOT_DEV, st_ino=2, st_mode=0o040755)
+    def statvfs(path):
+        raise AssertionError('statvfs must not run for ' + path)
+    record = agent.separate_mounts_health(statvfs, stat, collected=1)
+    assert [entry['mount'] for entry in record['paths']] == ['not-separate'] * 3
+
+
+def test_agent_symlinked_path_is_not_a_mount_point():
+    def statvfs(path):
+        raise AssertionError('statvfs must not run for ' + path)
+    stat = stat_for({'/': ROOT_DEV, '/boot': 'link', '/var': 'link'})
+    paths = by_path(agent.separate_mounts_health(statvfs, stat, collected=1))
+    assert paths['/boot'] == {'path': '/boot', 'mount': 'not-separate'}
+    assert paths['/var'] == {'path': '/var', 'mount': 'not-separate'}
+
+
+def test_agent_real_symlink_to_parent_is_not_separate(tmp_path, monkeypatch):
+    """Real lstat: a symlink pointing at its parent directory is not measured."""
+    (tmp_path / 'boot').symlink_to(tmp_path)
+    (tmp_path / 'var').mkdir()
+    monkeypatch.setattr(agent, 'SEPARATE_MOUNTS', ((str(tmp_path / 'boot'), str(tmp_path)), (str(tmp_path / 'var'), str(tmp_path))))
+    record = agent.separate_mounts_health(collected=1)
+    assert [entry['mount'] for entry in record['paths']] == ['not-separate', 'not-separate']
 
 
 def test_agent_absent_paths_are_not_separate_and_never_read_capacity():
@@ -87,7 +117,7 @@ def test_agent_separate_mount_with_failed_statvfs_keeps_capacity_unknown():
 
 def test_agent_malformed_stat_result_is_unknown():
     def stat(path):
-        return SimpleNamespace(st_dev='x', st_ino=1)
+        return SimpleNamespace(st_dev='x', st_ino=1, st_mode=0o040755)
     paths = by_path(agent.separate_mounts_health(statvfs_for({}), stat, collected=1))
     assert all(entry['mount'] == 'unknown' for entry in paths.values())
 
