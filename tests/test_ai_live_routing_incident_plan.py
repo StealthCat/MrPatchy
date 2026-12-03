@@ -166,3 +166,16 @@ def test_automatic_tick_queues_nothing_for_an_unpriced_override(admin, configure
 def test_activation_route_stays_admin_only(client):
     payload = {'expected_revision': 0, 'staged_revision': 0, 'features': ['incident_plan']}
     assert client.put(ACTIVE, json=payload).status_code == 401
+
+
+def test_activating_another_feature_does_not_fail_a_queued_plan(admin, configured, monkeypatch):
+    staged = stage(admin, {'incident_plan': OVERRIDE, 'startup_plan': OVERRIDE})
+    assert activate(admin, ['incident_plan'], staged).status_code == 200
+    queued = queue(admin, configured)
+    assert queued.status_code == 200
+    # An unrelated activation bumps the shared revision but leaves this route unchanged.
+    assert activate(admin, ['incident_plan', 'startup_plan'], staged, revision=1).status_code == 200
+    calls = capture(monkeypatch, configured)
+    worker.execute(queued.json()['job_id'])
+    assert job(queued.json()['job_id']).state == 'complete'
+    assert calls == [OVERRIDE]
