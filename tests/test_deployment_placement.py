@@ -25,7 +25,7 @@ def test_missing_identity_is_unknown_and_never_counted():
     data = placement.build([c('ctl')], [w('w1'), w('w2', host='')], 1000)
     assert {e['state'] for e in data['components']} == {'unknown'}
     assert data['hosts'] == [] and data['verified_independent'] is False
-    assert data['counts']['workers'] == {'declared_hosts': 0, 'declared': 0, 'unknown': 2, 'stale': 0}
+    assert data['counts']['workers'] == {'declared_hosts': 0, 'declared': 0, 'unknown': 2, 'stale': 0, 'listed': 2, 'complete': True}
 
 
 def test_declared_identities_are_never_verified_or_independent():
@@ -126,3 +126,50 @@ def test_deployment_health_api_reports_placement_read_only_and_admin_only(admin,
         with Session() as s:
             s.query(User).filter_by(username='admin').one().role = 'admin'
             s.commit()
+
+
+def test_build_marks_partial_coverage_and_never_presents_fleet_totals():
+    data = placement.build([c('ctl', 'host-a')], [w('w1', 'host-a')], 1000, coverage={'controllers': True, 'workers': False})
+    assert data['complete'] is False
+    assert data['counts']['workers']['complete'] is False and data['counts']['workers']['listed'] == 1
+    assert data['counts']['controllers']['complete'] is True
+    assert placement.PARTIAL_GAP in data['gaps']
+    whole = placement.build([c('ctl', 'host-a')], [w('w1', 'host-a')], 1000)
+    assert whole['complete'] is True and placement.PARTIAL_GAP not in whole['gaps']
+
+
+def test_collect_reads_every_page_and_reports_bound_and_truncation():
+    def pager(total, truncated=False):
+        def page(offset, now):
+            items = [{'id': 'r%03d' % i} for i in range(offset, min(total, offset + 50))]
+            return {'items': items, 'more': offset + 50 < total, 'truncated': truncated}
+        return page
+    items, complete = placement.collect(pager(51), 0)
+    assert [i['id'] for i in items] == ['r%03d' % i for i in range(51)] and complete is True
+    items, complete = placement.collect(pager(120), 0, limit=100)
+    assert len(items) == 100 and complete is False
+    assert placement.collect(pager(3, truncated=True), 0) == ([{'id': 'r000'}, {'id': 'r001'}, {'id': 'r002'}], False)
+    assert placement.collect(lambda offset, now: {'more': False}, 0) == ([], False)
+
+
+def test_more_than_fifty_registrations_are_all_placed(admin, client):
+    now = time.time()
+    with Session() as s:
+        for prefix in (controller_registry.PREFIX, worker_registry.PREFIX):
+            for row in s.query(Setting).filter(Setting.key.startswith(prefix)).all():
+                s.delete(row)
+        for i in range(51):
+            identity = 'worker-%02d' % i
+            s.merge(Setting(key=worker_registry.record_key(identity), value={
+                'id': identity, 'boot_id': '%032x' % (i + 1), 'role': 'worker', 'state': 'reporting',
+                'heartbeat': now - 5, 'version': worker_registry.source_version(), 'host_identity': 'host-a'}))
+        s.commit()
+    assert worker_registry.page(0, now)['more'] is True
+    data = admin.get('/api/operations/deployment-health').json()['placement']
+    workers = [e for e in data['components'] if e['kind'] == 'worker']
+    assert len(workers) == 51 and data['complete'] is True
+    assert {e['id'] for e in workers} == {'worker-%02d' % i for i in range(51)}
+    assert all(len(e['co_located_with']) == 50 for e in workers)
+    assert data['counts']['workers'] == {'declared_hosts': 1, 'declared': 51, 'unknown': 0, 'stale': 0,
+                                         'listed': 51, 'complete': True}
+    assert placement.PARTIAL_GAP not in data['gaps']

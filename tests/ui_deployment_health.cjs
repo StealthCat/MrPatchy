@@ -10,7 +10,7 @@ module.exports=async(page,capture)=>{
     workers:{counts:counts({offline:2,maintenance:1,healthy:3}),total:6,state:'offline',source:'configuration',gaps:[],error:null},
     endpoint_agents:{counts:counts(),total:0,state:null,source:'servers',gaps:['<img src=x onerror="window.__deployInjected=true">'],error:null}},
    gaps:['GCP integration nodes are not inventoried yet.'],
-   placement:{source:'declared',verified_independent:false,gaps:['Host identity is declared by each process through MRPATCHY_HOST_ID; it is never verified.'],hosts:[],counts:{},components:[
+   placement:{source:'declared',verified_independent:false,complete:false,gaps:['Host identity is declared by each process through MRPATCHY_HOST_ID; it is never verified.'],hosts:[],counts:{controllers:{listed:1,complete:true},workers:{listed:2,complete:false}},components:[
     {id:'ctl-1',kind:'controller',host_identity:'host-a',state:'declared',co_located:true,co_located_with:['worker:w1']},
     {id:'w1',kind:'worker',host_identity:'host-a',state:'declared',co_located:true,co_located_with:['controller:ctl-1']},
     {id:'w2<img src=x onerror="window.__deployInjected=true">',kind:'worker',host_identity:null,state:'unknown',co_located:false,co_located_with:[]}]},
@@ -42,6 +42,8 @@ module.exports=async(page,capture)=>{
   assert.equal(await storage.getByRole('alert').count(),0);
   const placement=section.locator('#host-placement .table-wrap');
   await section.getByText('Declared, not verified',{exact:true}).waitFor();
+  const partial=section.locator('#host-placement .host-placement-partial[role=status]');
+  assert.equal(await partial.innerText(),'Partial placement · Controllers: 1 listed · Workers: 2 listed (more retained, not shown). Counts are not fleet totals.');
   await placement.getByRole('row',{name:/Controller ctl-1 host-a Declared · co-located with worker:w1/}).waitFor();
   await placement.getByRole('row',{name:/Worker w2.* not declared Unknown host/}).waitFor();
   assert.equal(await placement.evaluate(el=>el.scrollWidth>el.clientWidth),false);

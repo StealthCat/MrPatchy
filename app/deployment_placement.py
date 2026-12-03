@@ -15,6 +15,9 @@ from . import deployment_topology
 HOST_ENV = 'MRPATCHY_HOST_ID'
 HOST_PATTERN = r'[A-Za-z0-9_.:-]{1,64}'
 ACTIVE_STATES = ('reporting', 'draining', 'drained', 'version_mismatch')
+MAX_PER_KIND = 500  # bounded read: at most 10 registry pages per component kind
+PARTIAL_GAP = ('Placement is partial: not every retained registration was read, so host and co-location counts '
+               'cover only the listed components and are not fleet totals.')
 GAPS = [
     'Host identity is declared by each process through MRPATCHY_HOST_ID; it is never verified.',
     'Declared placement is not proof of independent failure domains, so no component is counted as host-redundant.',
@@ -37,8 +40,14 @@ def clean_host(value):
     return value if isinstance(value, str) and re.fullmatch(HOST_PATTERN, value) else None
 
 
-def build(controllers, workers, now, fresh_seconds=deployment_topology.FRESH_SECONDS):
-    """Pure placement from registry page items; kept separate so tests can cover every case without a database."""
+def build(controllers, workers, now, fresh_seconds=deployment_topology.FRESH_SECONDS, coverage=None):
+    """Pure placement from registry items; kept separate so tests can cover every case without a database.
+
+    coverage maps 'controllers'/'workers' to whether every retained registration of that kind was read. A kind
+    that is missing from coverage is treated as complete only when the caller passed no coverage at all.
+    """
+    coverage = {'controllers': True, 'workers': True} if coverage is None else coverage
+    complete = {kind: coverage.get(kind) is True for kind in ('controllers', 'workers')}
     components = []
     registry = {}
     for kind, items in (('controller', controllers), ('worker', workers)):
@@ -85,22 +94,47 @@ def build(controllers, workers, now, fresh_seconds=deployment_topology.FRESH_SEC
         return {'declared_hosts': len({e['host_identity'] for e in members if e['state'] == 'declared'}),
                 'declared': sum(e['state'] == 'declared' for e in members),
                 'unknown': sum(e['state'] == 'unknown' for e in members),
-                'stale': sum(e['state'] == 'stale' for e in members)}
+                'stale': sum(e['state'] == 'stale' for e in members),
+                'listed': len(members), 'complete': complete[kind + 's']}
 
+    whole = all(complete.values())
     return {
         'source': 'declared',
         'verified_independent': False,
+        'complete': whole,
         'components': sorted(placed, key=lambda e: (e['kind'], e['id'])),
         'hosts': groups,
         'counts': {'controllers': counts('controller'), 'workers': counts('worker')},
-        'gaps': GAPS,
+        'gaps': GAPS if whole else GAPS + [PARTIAL_GAP],
     }
+
+
+def collect(page, now, limit=MAX_PER_KIND):
+    """Read registry pages until exhausted or the bound is reached; return (items, complete).
+
+    A registry that reports a truncated scan, an unexpected page shape, or more rows past the bound is incomplete.
+    """
+    items, offset, complete = [], 0, True
+    while True:
+        data = page(offset, now)
+        batch = data.get('items') if isinstance(data, dict) else None
+        if not isinstance(batch, list):
+            return items, False
+        if data.get('truncated'):
+            complete = False
+        items.extend(batch)
+        offset += len(batch)
+        if not data.get('more'):
+            return items, complete
+        if not batch or offset >= limit:
+            return items, False
 
 
 def summary(now=None):
     from . import controller_registry, worker_registry
 
     now = time.time() if now is None else now
-    controllers = controller_registry.page(0, now)['items']
-    workers = worker_registry.page(0, now)['items']
-    return build(controllers, workers, now, worker_registry.FRESH_SECONDS)
+    controllers, controllers_complete = collect(controller_registry.page, now)
+    workers, workers_complete = collect(worker_registry.page, now)
+    return build(controllers, workers, now, worker_registry.FRESH_SECONDS,
+                 {'controllers': controllers_complete, 'workers': workers_complete})

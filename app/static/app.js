@@ -612,7 +612,7 @@ function hostPlacement(data){
  const labels={declared:'Declared',unknown:'Unknown host',stale:'Stale'};
  const rows=data.components.map(item=>`<tr><th scope="row">${esc(item.kind==='controller'?'Controller':'Worker')} ${esc(item.id)}</th><td>${item.host_identity?esc(item.host_identity):'<span class="help">not declared</span>'}</td><td>${esc(labels[item.state]??item.state)}${item.co_located?` · co-located with ${esc(item.co_located_with.join(', '))}`:''}</td></tr>`).join('');
  return `<section aria-labelledby="host-placement-title" id="host-placement"><h3 id="host-placement-title">Host placement</h3>
-  <p><strong>Declared, not verified</strong> · no component is counted as host-redundant.</p><ul class="help">${(data.gaps||[]).map(gap=>`<li>${esc(gap)}</li>`).join('')}</ul>
+  <p><strong>Declared, not verified</strong> · no component is counted as host-redundant.</p>${data.complete===false?`<p class="host-placement-partial" role="status"><strong>Partial placement</strong> · ${[['controllers','Controllers'],['workers','Workers']].map(([key,label])=>{const c=(data.counts||{})[key]||{};return `${label}: ${esc(c.listed??0)} listed${c.complete===false?' (more retained, not shown)':''}`;}).join(' · ')}. Counts are not fleet totals.</p>`:''}<ul class="help">${(data.gaps||[]).map(gap=>`<li>${esc(gap)}</li>`).join('')}</ul>
   ${rows?`<div class="table-wrap" tabindex="0" role="region" aria-labelledby="host-placement-title"><table class="host-placement-table"><thead><tr><th scope="col">Component</th><th scope="col">Declared host</th><th scope="col">Placement</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="help">No controller or worker registrations are retained.</p>'}</section>`;
 }
 function deploymentHealth(data){
