@@ -71,7 +71,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION='1.183.0'
+APP_VERSION='1.184.0'
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -260,6 +260,13 @@ def index():
     return HTMLResponse(shell_html, headers={'Cache-Control': 'no-cache'})
 @app.get('/healthz')
 def health(): return {'status':'ok','version':APP_VERSION}
+@app.get('/readyz')
+def ready():
+    # Readiness for load balancers; /healthz stays liveness-only. Fixed reason codes only.
+    from . import readiness
+    from .db import Base
+    status,body=readiness.readiness(engine,Base.metadata)
+    return JSONResponse(body,status_code=status,headers={'Cache-Control':'no-store'})
 class Login(BaseModel):
     username:str=Field(default='admin',pattern=r'^[A-Za-z0-9_.-]{1,64}$')
     password:str=Field(max_length=1024)

@@ -44,6 +44,15 @@ The collector's inventory refresh is five minutes; central explicit operations r
 
 See [AI diagnostics, scoring, timing and package-history operations](AI_AND_PACKAGE_HISTORY.md) for the complete workflow, data sent to the provider and history retention.
 
+## Liveness and readiness probes
+
+The app exposes two unauthenticated probes. Use them for different decisions.
+
+- **`GET /healthz` — liveness.** Returns `{"status": "ok", "version": …}` whenever the process answers. Use it only to decide whether to restart the container; the Compose healthcheck uses it. It says nothing about the database, so never use it to decide whether to send traffic.
+- **`GET /readyz` — readiness.** Returns 200 `{"ready": true}` when a database connection answers within 2 seconds and every table and column this release expects is present. Otherwise it returns 503 `{"ready": false, "reason": …}` with one fixed reason: `database_unavailable`, `database_timeout` or `schema_incompatible`. Point a load balancer or reverse-proxy health check here, so a controller that has lost its database stops receiving traffic without being restarted.
+
+`/readyz` is read-only. It never migrates, writes, audits or retries, and its body never contains hostnames, connection strings, credentials or error text; read `docker compose logs app` for details. Only one probe runs at a time, so frequent checks against a hung database do not pile up. The database is queried on every call. The schema comparison is cached for 60 seconds after it succeeds, so the first check after startup on a large MySQL database is the slowest. A newer schema with extra tables or columns still counts as ready; a missing one (for example after restoring an older backup under a newer release's expectations) does not. Every controller reports itself as a standalone `active` node; standby, fenced and active/active roles are not reported yet.
+
 ## HTTPS changes and recovery
 
 Certificate uploads require a matching private key, an unexpired leaf, and SAN coverage for the configured domain. ACME directory URLs must use HTTPS. Uploaded ACME root CA PEM is passed to Caddy's ACME issuer trust store, not installed globally on targets.

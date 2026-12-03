@@ -131,6 +131,8 @@ private `/tmp` tmpfs, the worker to `/data` and `/tmp`, and Caddy to `/data`,
 path must mount an explicit volume or tmpfs there; do not disable the read-only
 root merely to provide transient or application state.
 
+The controller exposes unauthenticated `GET /healthz` for process liveness and a separate `GET /readyz` for load-balancer readiness. `GET /readyz` returns ready only after a read-only database round trip and verification that this release's mapped tables and columns exist; otherwise it returns HTTP 503 with a fixed reason (`database_unavailable`, `database_timeout` or `schema_incompatible`). It does not migrate, retry, write or audit. Callers wait at most two seconds, and one daemon probe is shared while in flight so stalled database I/O cannot delay controller shutdown. Successful schema checks are reused for up to 60 seconds, while the database round trip still runs on each probe. This is a readiness signal only: the existing Compose healthcheck is unchanged, and it does not check durable artifacts, wire Caddy health checks or establish controller fencing/roles.
+
 The Compose `worker` service publishes a Docker health status from a liveness file
 on its private `/tmp` tmpfs. The worker refreshes that file only after a successful
 registry heartbeat; a missing timestamp, one more than 60 seconds old, or one
