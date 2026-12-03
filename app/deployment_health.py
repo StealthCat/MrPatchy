@@ -6,7 +6,7 @@ drains or authorizes nothing, and every reason is fixed text (reported values ar
 """
 import time
 
-from . import agent_fleet_health, controller_registry, ha_artifacts, ha_readiness, worker_registry
+from . import agent_fleet_health, controller_registry, deployment_placement, ha_artifacts, ha_readiness, worker_registry
 
 STATES = ('offline', 'degraded', 'unknown', 'maintenance', 'healthy')
 _RANK = {name: index for index, name in enumerate(STATES)}
@@ -117,4 +117,5 @@ def summary(now=None):
         'generated_at': now, 'overall': overall, 'components': components,
         'states': list(STATES), 'gaps': GAPS, 'durable_files': durable_file_readiness(),
         'ha_readiness': ha_readiness.summary(now),
+        'placement': deployment_placement.summary(now),
     }
