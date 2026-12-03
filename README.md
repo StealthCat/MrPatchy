@@ -632,9 +632,14 @@ scheduler runtime self-reports: identity/boot ID, source version, configured run
 type, heartbeat, uptime, coordinator flag and actual executor capacity/active work
 at the report time. Periodic reports are written every 15 seconds, with immediate control/state transitions, and become stale
 after 120 seconds. Future heartbeats beyond a five-second tolerance are unknown;
-version mismatch is shown separately. Readiness remains **not assessed**: these
-reports do not verify containers, secrets/shared storage, targets or completed jobs.
-Older workers do not register; an empty list does not mean no worker is running.
+version mismatch is shown separately. Registration reports do not verify containers,
+secrets, targets or completed jobs. Separately, the administrator Workers page and the
+existing deployment-health view report each durable-file consumer's category and the
+current backend's shared-storage capability assessment. The local filesystem's unmet
+requirements are informational for single-controller deployments. This bounded,
+declaration-based report exposes no paths or secret values, does not inspect files, and
+does not verify a shared backend or native HA. Older workers do not register; an empty
+list does not mean no worker is running.
 
 The existing complete Compose deployment sets `MRPATCHY_RUNTIME_ROLE=worker`, so
 its worker entrypoint prepares `/data` and skips `/tls` and `app.tls`; app/Caddy

@@ -9,7 +9,12 @@ module.exports=async(page,capture)=>{
    components:{controllers:{counts:counts({healthy:1}),total:1,state:'healthy',source:'registrations',gaps:['MRPATCHY_EXPECTED_CONTROLLER_IDS is not configured, so a missing or stopped controller cannot be detected.'],error:null},
     workers:{counts:counts({offline:2,maintenance:1,healthy:3}),total:6,state:'offline',source:'configuration',gaps:[],error:null},
     endpoint_agents:{counts:counts(),total:0,state:null,source:'servers',gaps:['<img src=x onerror="window.__deployInjected=true">'],error:null}},
-   gaps:['GCP integration nodes are not inventoried yet.']}});};
+   gaps:['GCP integration nodes are not inventoried yet.'],
+   durable_files:{backend:'local_filesystem',ready:false,declared:[],consumers:[
+    {id:'instance_key',class:'authoritative',status:'blocked',missing:['exclusive_create','durable_fsync']},
+    {id:'apt_workdirs',class:'cache',status:'satisfied',missing:[]},
+    {id:'operation_locks',class:'coordination',status:'blocked',missing:['advisory_locks']}
+   ]}}});};
  const identity=async route=>{const response=await route.fetch();return route.fulfill({response,json:{...await response.json(),role}});};
  await page.route('**/api/operations/deployment-health',summary);await page.route('**/api/identity',identity);
  try{
@@ -19,13 +24,21 @@ module.exports=async(page,capture)=>{
   assert.equal(await page.locator('#content .card').first().getAttribute('id'),'deployment-health','Summary leads the Workers page');
   await section.locator('.deployment-health-overall .badge.offline').waitFor();
   await section.getByText('Workers: at least one component is offline',{exact:false}).waitFor();
-  assert.equal(await section.locator('tbody tr').count(),3);
-  const workers=section.locator('tbody tr').nth(1);
+  const componentRows=section.locator('.deployment-health-table tbody tr');
+  assert.equal(await componentRows.count(),3);
+  const workers=componentRows.nth(1);
   await workers.getByText('2 offline',{exact:true}).waitFor();await workers.getByText('1 maintenance',{exact:true}).waitFor();await workers.getByText('3 healthy',{exact:true}).waitFor();
-  await section.locator('tbody tr').nth(2).getByText('none counted',{exact:true}).waitFor();
+  await componentRows.nth(2).getByText('none counted',{exact:true}).waitFor();
+  const storage=section.getByRole('region',{name:'Durable-file readiness'}).first();
+  await section.getByText('Not HA-ready',{exact:true}).waitFor();
+  await section.getByText('Local filesystem',{exact:false}).waitFor();
+  await storage.getByRole('row',{name:/Instance encryption key Authoritative Exclusive creation, Durable writes/}).waitFor();
+  await storage.getByRole('row',{name:/APT work directories Rebuildable None/}).waitFor();
+  await storage.getByRole('row',{name:/Operation locks Coordination Advisory locks/}).waitFor();
+  assert.equal(await storage.getByRole('alert').count(),0);
   assert.equal(await section.locator('img').count(),0);assert.equal(await page.evaluate(()=>window.__deployInjected),undefined);
   await page.locator('#controller-registrations').waitFor();
-  for(const width of [320,768,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await capture('deployment-health-'+width);}
+  for(const width of [320,768,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);assert.equal(await storage.evaluate(el=>el.scrollWidth>el.clientWidth),false);await capture('deployment-health-'+width);}
   await page.setViewportSize({width:1440,height:1000});
   failure=true;await page.locator('#refresh-page').click();await page.locator('#deployment-health [role=alert]').filter({hasText:'Deployment health unavailable'}).waitFor();
   await page.locator('#controller-registrations').waitFor();

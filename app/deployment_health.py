@@ -6,7 +6,7 @@ drains or authorizes nothing, and every reason is fixed text (reported values ar
 """
 import time
 
-from . import agent_fleet_health, controller_registry, ha_readiness, worker_registry
+from . import agent_fleet_health, controller_registry, ha_artifacts, ha_readiness, worker_registry
 
 STATES = ('offline', 'degraded', 'unknown', 'maintenance', 'healthy')
 _RANK = {name: index for index, name in enumerate(STATES)}
@@ -86,6 +86,18 @@ def endpoint_agents(now):
     return _component(counts, 'servers', ['Only enabled, non-deleted servers are counted.'])
 
 
+def durable_file_readiness(backend=None):
+    # Local storage does not establish that these capabilities are available
+    # across controllers. A future shared backend must provide explicit evidence.
+    assessment = ha_artifacts.assess(backend)
+    return {
+        'backend': 'local_filesystem' if backend is None else 'declared',
+        'ready': assessment['ready'],
+        'declared': assessment['declared'],
+        'consumers': assessment['consumers'],
+    }
+
+
 def summary(now=None):
     now = time.time() if now is None else now
     components = {'controllers': controllers(now), 'workers': workers(now), 'endpoint_agents': endpoint_agents(now)}
@@ -101,5 +113,8 @@ def summary(now=None):
         elif affected > 1:
             reason += f' {affected} component groups share this state.'
         overall = {'state': state, 'reason': reason}
-    return {'generated_at': now, 'overall': overall, 'components': components, 'states': list(STATES), 'gaps': GAPS,
-            'ha_readiness': ha_readiness.summary(now)}
+    return {
+        'generated_at': now, 'overall': overall, 'components': components,
+        'states': list(STATES), 'gaps': GAPS, 'durable_files': durable_file_readiness(),
+        'ha_readiness': ha_readiness.summary(now),
+    }
