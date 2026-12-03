@@ -13,6 +13,7 @@ PASSWORD = os.environ['ADMIN_PASSWORD']
 # Minimum role every route declares. Adding a route without an entry here fails
 # test_every_route_has_an_expected_role, so each new route forces a role decision.
 EXPECTED_ROLES = {
+    ('GET','/api/hosts/{host_id}/posture'):'viewer',
     ('PUT','/api/hosts/{host_id}/asset'):'admin',
     ('GET','/'):'public',
     ('GET','/api/ai/known-good/summary'):'admin',
@@ -42,6 +43,7 @@ EXPECTED_ROLES = {
     ('GET','/api/dashboard'):'viewer',
     ('GET','/api/fleet/updates'):'viewer',
     ('GET','/api/hosts'):'viewer',
+    ('GET','/api/os-lifecycle/migration-queue'):'viewer',
     ('POST','/api/hosts'):'admin',
     ('DELETE','/api/hosts/{host_id}'):'admin',
     ('POST','/api/hosts/{host_id}/actions/refresh'):'operator',
@@ -211,6 +213,11 @@ EXPECTED_ROLES = {
     ('GET','/api/operations/alert-delivery-threshold'):'admin',
     ('PUT','/api/operations/alert-delivery-threshold'):'admin',
     ('POST','/api/operations/rollouts'):'admin',
+    ('GET','/api/operations/rollout-ring-definitions'):'viewer',
+    ('GET','/api/operations/rollout-ring-definitions/{ring_id}'):'viewer',
+    ('POST','/api/operations/rollout-ring-definitions'):'admin',
+    ('PUT','/api/operations/rollout-ring-definitions/{ring_id}'):'admin',
+    ('DELETE','/api/operations/rollout-ring-definitions/{ring_id}'):'admin',
     ('PUT','/api/operations/smtp'):'admin',
     ('PUT','/api/operations/sso-binding'):'admin',
     ('GET','/api/operations/sso-bindings'):'admin',
@@ -272,6 +279,9 @@ EXPECTED_ROLES = {
     ('POST','/api/settings/database/test'):'admin',
     ('PUT','/api/settings/history'):'admin',
     ('PUT','/api/settings/patching'):'admin',
+    ('POST','/api/settings/service-tokens'):'admin',
+    ('GET','/api/settings/service-tokens'):'admin',
+    ('DELETE','/api/settings/service-tokens/{token_id}'):'admin',
     ('GET','/api/sso'):'public',
     ('GET','/api/tls'):'admin',
     ('PUT','/api/tls'):'admin',

@@ -1,0 +1,28 @@
+{
+  "Remotes": [
+    {
+      "Id": "vendor-directory",
+      "Kind": "directory",
+      "FilenameCache": "/usr/share/fwupd/remotes.d/vendor/firmware",
+      "FilenameCacheSig": "/usr/share/fwupd/remotes.d/vendor/firmware.jcat",
+      "Enabled": true,
+      "Mtime": 1773361631
+    },
+    {
+      "Id": "lvfs-testing",
+      "Kind": "download",
+      "MetadataUri": "https://cdn.fwupd.org/downloads/firmware-testing.xml.zst",
+      "MetadataUriSig": "https://cdn.fwupd.org/downloads/firmware-testing.xml.zst.jcat",
+      "Enabled": false,
+      "Mtime": -1
+    },
+    {
+      "Id": "lvfs",
+      "Kind": "download",
+      "MetadataUri": "https://cdn.fwupd.org/downloads/firmware.xml.zst",
+      "MetadataUriSig": "https://cdn.fwupd.org/downloads/firmware.xml.zst.jcat",
+      "Enabled": true,
+      "Mtime": 1773362109
+    }
+  ]
+}

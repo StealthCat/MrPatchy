@@ -26,16 +26,21 @@ from .security import password_hash, verify, token_hash, seal, needs_rehash, der
 from . import ssh, apt, worker, tls, scheduling, ai, ai_runs, update_scores, install_times, package_history, packages as package_backend
 from . import ai_connection_inventory as ai_connections
 from . import asset_groups, host_assets
+from . import service_tokens
+from starlette.concurrency import run_in_threadpool
 from .http_security import RequestSizeLimit
 from . import fleet_queries, operations, incidents, connections, host_lifecycle, notifications as notification_events, agent_spool_health, os_upgrade, os_lifecycle, recovery_readiness, freezes, reboot_status, resource_attention_notifications, integrity_sweep_notifications
 from .identity import User,consume_otp,new_secret
 from .security import unseal
+from . import rollout_ring_store
 
 @asynccontextmanager
 async def lifespan(app):
     from .database_config import runtime_guard
     from . import route_roles
-    route_roles.inventory(app,ROLE_DEPENDENCIES)  # fail closed if any route declares no role
+    roles=route_roles.inventory(app,ROLE_DEPENDENCIES)  # fail closed if any route declares no role
+    if any(roles.get(('GET',path))!='viewer' for path in service_tokens.READ_ROUTES):
+        raise RuntimeError('Service token allowlist requires viewer GET routes')
     with runtime_guard():
         init()
         from .ai_control_migration import migrate_implicit_legacy
@@ -66,7 +71,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION='1.173.1'
+APP_VERSION='1.179.0'
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -111,7 +116,12 @@ app.mount('/static',StaticFiles(directory=static),name='static')
 
 @app.middleware('http')
 async def guard(request,call_next):
-    try: response=await call_next(request)
+    try:
+        if service_tokens.has_bearer(request.headers) and not service_tokens.may_dispatch(request):
+            await run_in_threadpool(service_tokens.denied_route)
+            response=JSONResponse({'detail':'Service token cannot access that route'},status_code=403)
+        else:
+            response=await call_next(request)
     except Exception:
         # Unhandled errors would otherwise be answered outside this middleware, without the security headers.
         logging.getLogger('mrpatchy').exception('Unhandled error for %s %s',request.method,request.url.path)
@@ -142,7 +152,30 @@ def role_dependency(role,self_service=False):
     ROLE_DEPENDENCIES[dependency]=dependency.required_role
     return dependency
 
+def authenticate_service(request, minimum):
+    route_path=getattr(request.scope.get('route'),'path',None)
+    if minimum!='viewer' or request.method!='GET' or route_path not in service_tokens.READ_ROUTES:
+        service_tokens.denied_route()
+        raise HTTPException(403,'Service token cannot access that route')
+    with Session() as s:
+        token_id=service_tokens.identify(s,request.headers)
+        if token_id is None:
+            raise HTTPException(401,'Invalid service token')
+        host_id=request.path_params.get('host_id')
+        if host_id:
+            host=s.get(Host,host_id,options=[load_only(Host.id,Host.deleted_at)])
+            if host and host.deleted_at:
+                audit(s,'service token denied',f'{token_id} deleted server access')
+                s.commit()
+                raise HTTPException(403,'Deleted server records require administrator access')
+        if not service_tokens.record_use(s,token_id,route_path):
+            raise HTTPException(401,'Invalid service token')
+        return {'username':f'service-token:{token_id}','role':'viewer','mfa':False}
+
+
 def authenticate(request:Request,minimum):
+    if service_tokens.has_bearer(request.headers):
+        return authenticate_service(request,minimum)
     token=request.cookies.get('mrpatchy','')
     with Session() as s:
         row=s.get(Setting,'session:'+token_hash(token))
@@ -609,6 +642,43 @@ def host_asset_update(host_id:str,body:host_assets.AssetUpdate,user=Depends(admi
         return result
 
 
+@app.get('/api/os-lifecycle/migration-queue')
+def os_migration_queue_view(limit:int=Query(50,ge=1,le=200),offset:int=Query(0,ge=0,le=100000),
+                            evidence_limit:int=Query(50,ge=1,le=200),evidence_offset:int=Query(0,ge=0,le=100000),
+                            user=Depends(viewer_user)):
+    """Report-only migration queue from stored inventory summaries; starts or schedules nothing (#1948)."""
+    from . import os_migration_queue
+    with Session() as s:
+        cfg=config(s)
+        return os_migration_queue.build(s,time.time(),cfg['repo_minutes']*120,cfg.get('os_lifecycle_warning_days',0),
+                                        limit=limit,offset=offset,evidence_limit=evidence_limit,evidence_offset=evidence_offset)
+
+
+@app.post('/api/settings/service-tokens',status_code=201)
+def issue_service_token(body:service_tokens.IssueToken,user=Depends(admin_user)):
+    with Session() as s:
+        result=service_tokens.issue(s,body,user['username'])
+        s.commit()
+        return result
+
+
+@app.get('/api/settings/service-tokens')
+def list_service_tokens(limit:int=Query(default=50,ge=1,le=100),
+                        offset:int=Query(default=0,ge=0,le=2**31-1),user=Depends(admin_user)):
+    with Session() as s:
+        return service_tokens.list_tokens(s,limit,offset)
+
+
+@app.delete('/api/settings/service-tokens/{token_id}')
+def revoke_service_token(token_id:str,user=Depends(admin_user)):
+    with Session() as s:
+        result=service_tokens.revoke(s,token_id,user['username'])
+        if result is None:
+            raise HTTPException(404,'Service token not found')
+        s.commit()
+        return result
+
+
 @app.get('/api/hosts')
 def hosts(deleted:bool=False,user=Depends(viewer_user)):
     if deleted and user['role']!='admin':raise HTTPException(403,'Administrator access required')
@@ -825,6 +895,14 @@ def fleet_spool_health(user=Depends(viewer_user)):
         query=select(Host).options(load_only(Host.id,Host.name,Host.enabled,Host.deleted_at,Host.telemetry)).where(Host.deleted_at==0,Host.enabled==True)  # noqa: E712
         rows=s.scalars(readable_host_records(query,Host.id,user)).all()
         return agent_spool_health.fleet(rows)
+
+@app.get('/api/hosts/{host_id}/posture')
+def host_posture(host_id:str,user=Depends(viewer_user)):
+    from . import posture_evidence
+    with Session() as s:
+        host=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at)])
+        require_host_read(s,host.id,user)
+        return posture_evidence.report(s,host.id)
 
 @app.get('/api/hosts/{host_id}/spool-health')
 def host_spool_health(host_id:str,user=Depends(viewer_user)):
@@ -2453,6 +2531,57 @@ def metrics(user=Depends(viewer_user)):
         counts={'hosts':s.scalar(select(func.count()).select_from(Host).where(Host.deleted_at==0)),'queued_jobs':s.scalar(select(func.count()).select_from(Job).where(Job.state=='queued')),'open_alerts':s.scalar(select(func.count()).select_from(operations.Alert).where(operations.Alert.state=='open'))}
         return PlainTextResponse(''.join('mrpatchy_'+name+' '+str(value)+'\n' for name,value in counts.items()))
 
+@app.get('/api/operations/rollout-ring-definitions')
+def ring_definition_list(limit:int=Query(default=50,ge=1,le=100),
+                         offset:int=Query(default=0,ge=0,le=2**31-1),user=Depends(viewer_user)):
+    with Session() as s:
+        return rollout_ring_store.summaries(s,limit,offset)
+
+
+@app.get('/api/operations/rollout-ring-definitions/{ring_id}')
+def ring_definition_get(ring_id:str,user=Depends(viewer_user)):
+    with Session() as s:
+        result=rollout_ring_store.get(s,ring_id)
+        if result is None:raise HTTPException(404,'Ring definition not found')
+        return result
+
+
+@app.post('/api/operations/rollout-ring-definitions',status_code=201)
+def ring_definition_create(body:rollout_ring_store.DefinitionInput,user=Depends(admin_user)):
+    with Session() as s:
+        result=rollout_ring_store.create(s,body,user['username'])
+        try:s.commit()
+        except IntegrityError as error:
+            raise HTTPException(409,'Ring definition name is already in use') from error
+        return result
+
+
+@app.put('/api/operations/rollout-ring-definitions/{ring_id}')
+def ring_definition_replace(ring_id:str,body:rollout_ring_store.RevisionInput,user=Depends(admin_user)):
+    with Session() as s:
+        try:
+            result=rollout_ring_store.replace(s,ring_id,body,user['username'])
+            if result is None:raise HTTPException(404,'Ring definition not found')
+            s.commit()
+        except rollout_ring_store.RevisionConflict as error:
+            raise HTTPException(409,str(error)) from error
+        except IntegrityError as error:
+            raise HTTPException(409,'Ring definition name is already in use') from error
+        return result
+
+
+@app.delete('/api/operations/rollout-ring-definitions/{ring_id}',status_code=204)
+def ring_definition_delete(ring_id:str,expected_revision:int=Query(ge=1,le=2**31-1),user=Depends(admin_user)):
+    with Session() as s:
+        try:
+            if not rollout_ring_store.remove(s,ring_id,expected_revision,user['username']):
+                raise HTTPException(404,'Ring definition not found')
+            s.commit()
+        except rollout_ring_store.RevisionConflict as error:
+            raise HTTPException(409,str(error)) from error
+        return Response(status_code=204)
+
+
 class RolloutInput(BaseModel):
     hosts:list[str]=Field(min_length=2,max_length=50)
     packages:list[str]=Field(min_length=1,max_length=500)
@@ -2587,12 +2716,26 @@ def smtp_save(body:SMTPInput,user=Depends(admin_user)):
 class RecoveryPolicy(BaseModel):
     reboot:bool=False
     rollback:bool=False
+ROLLBACK_ADAPTER_GUIDANCE={
+    'missing':'No rollback adapter was found at /etc/mrpatchy/rollback on this server. Install a compatible adapter there.',
+    'symlink':'/etc/mrpatchy/rollback is a symlink. Install the adapter itself at that path.',
+    'not_regular':'/etc/mrpatchy/rollback must be a regular file. Install the adapter itself at that path.',
+    'owner':'/etc/mrpatchy/rollback is not owned by root. Verify the file and install it with root ownership.',
+    'writable':'/etc/mrpatchy/rollback is group- or world-writable. Verify the file and remove group and world write permissions.',
+    'not_executable':'The owner execute permission is missing on /etc/mrpatchy/rollback. Verify the file and make it executable by root.',
+    'unavailable':'The target could not inspect /etc/mrpatchy/rollback. Check the path and access on the managed server.',
+}
+
+
 @app.put('/api/operations/{host_id}/recovery')
 def recovery_policy(host_id:str,body:RecoveryPolicy,user=Depends(admin_user)):
     with host_change(host_id),Session() as s:
         h=host_or_404(s,host_id)
         status=ssh.call(h,{'action':'recovery-status'},lifecycle_blocking=False)
-        if body.rollback and not status['rollback_adapter']:raise HTTPException(409,'Install and validate a root-owned rollback adapter on this target first')
+        if body.rollback and status.get('rollback_adapter') is not True:
+            reason=status.get('rollback_adapter_error')
+            guidance=ROLLBACK_ADAPTER_GUIDANCE.get(reason) if isinstance(reason,str) else None
+            raise HTTPException(409,guidance or 'The target did not confirm a rollback adapter at /etc/mrpatchy/rollback. Check that a root-owned executable is installed on this server.')
         if body.reboot and not status['systemd']:raise HTTPException(409,'Automatic reboot requires systemd')
         s.merge(Setting(key='recovery:'+host_id,value=body.model_dump()));audit(s,'set recovery policy',host_id);s.commit()
     return {'ok':True,'capabilities':status}

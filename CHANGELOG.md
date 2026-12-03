@@ -1,3 +1,45 @@
+## 1.179.0 — 2026-12-03
+
+1. [PR #2081](https://github.com/StealthCat/MrPatchy/pull/2081): Added a pure fwupd remote inventory contract for metadata freshness, safe hostname-only URI display, and conservative remote trust. Missing, oversized, empty or malformed collection is explicit; failed refreshes retain previously verified cache age. Compatibility: no runtime caller, host collection, schema, API, UI, authorization or deployment dependency is added. Limits: cache mtime is age evidence only, configured signing is not cryptographic verification or authorization, and host collection/refresh/source approval/UI remain in #398.
+
+Integrated through [PR #2081](https://github.com/StealthCat/MrPatchy/pull/2081).
+
+## 1.178.0 — 2026-12-03
+
+1. [PR #2087](https://github.com/StealthCat/MrPatchy/pull/2087): Added an immutable planning catalog for all 64 dispatched bridge actions, with categories, conservative durable host-mutation metadata, descriptive payload classes and explicit per-transport support. Unknown actions/transports and malformed names fail closed; an AST drift test keeps the catalog aligned with bridge dispatch. Compatibility: planning metadata only; SSH remains the only implemented execution transport, and the catalog does not authorize or change runtime dispatch. Limits: AWS SSM, GCP and Azure execution remain unimplemented; payload classes are not byte limits. Fixes #1954; #359 remains open. Includes worker [PR #2077](https://github.com/StealthCat/MrPatchy/pull/2077).
+
+Integrated through [PR #2087](https://github.com/StealthCat/MrPatchy/pull/2087).
+
+## 1.177.0 — 2026-12-03
+
+1. [PR #2072](https://github.com/StealthCat/MrPatchy/pull/2072): Added Fleet overview → OS support with a read-only `/api/os-lifecycle/migration-queue` for verified Debian/Ubuntu releases near or past support end. The queue shows support phases, deadlines and reviewed candidate paths; unknown, stale, unmatched or derivative evidence is separate and never reported safe. Compatibility: additive endpoint and all-role UI, with no schema, scheduling or dispatch change. Limits: no migration execution, new vendors, site grouping, notifications or editable entries. Fixes #1948; #341 remains open.
+
+Integrated through [PR #2072](https://github.com/StealthCat/MrPatchy/pull/2072).
+
+## 1.176.1 — 2026-12-03
+
+1. [PR #2076](https://github.com/StealthCat/MrPatchy/pull/2076): Added persistent, target-specific guidance when a rollback adapter cannot be enabled. The recovery form links to setup instructions, reports bounded metadata reasons when the bridge supports them, and distinguishes rollback from reboot. Compatibility: older bridges retain their boolean response and receive a generic fallback; the new reason field is additive, and save-time inspection uses lstat metadata without running adapter code. Limits: metadata does not prove bootable restore; automatic rollback still requires a site-compatible adapter and tested snapshot layout. Fixes #2074.
+
+Integrated through [PR #2076](https://github.com/StealthCat/MrPatchy/pull/2076).
+
+## 1.176.0 — 2026-12-03
+
+1. [PR #2071](https://github.com/StealthCat/MrPatchy/pull/2071): Added a catalog of named, validated rollout ring definitions with ordered canary settings, concurrency, soak, failure and availability limits; administrators can create, revision-check, replace and delete audited definitions, while viewers and operators can read them. Compatibility: adds one controller table through the existing schema-owner startup path; existing staged rollout execution is unchanged, and controllers must prepare the schema before strict workers use this release. Limits: stored definitions are not yet consumed by rollout execution and this slice has no fleet plan preview, exact target membership digest, disabled/deleted target reporting or authoritative service membership; keep #1946 and #339 open.
+
+Integrated through [PR #2071](https://github.com/StealthCat/MrPatchy/pull/2071).
+
+## 1.175.0 — 2026-12-02
+
+1. [PR #2064](https://github.com/StealthCat/MrPatchy/pull/2064): Added bounded, read-only SSH daemon posture collection during inventory and a protected host-scoped report with six measured/expected checks, evidence freshness and guidance. Compatibility: adds a `host_posture` table through existing initialization; legacy agent/bridge helpers report unknown until updated. No target configuration changes, provider calls, authentication, scheduling or response-authorization changes. Limits: evaluates global sshd defaults only (no `Match` blocks or alternate config files); missing, failed, malformed, stale or rule-version-mismatched evidence remains unknown; broader work stays in #335.
+
+Integrated through [PR #2064](https://github.com/StealthCat/MrPatchy/pull/2064).
+
+## 1.174.0 — 2026-12-02
+
+1. [PR #2069](https://github.com/StealthCat/MrPatchy/pull/2069): Added administrator-managed, named API service tokens with bounded expiry, one-time secret return, hash-only storage, revocation and audited use. Bearer access is limited to three viewer GET routes; it cannot inherit browser-cookie authority or access writes, approvals or deleted-host data. Compatibility: additive forward-only startup table; existing browser sessions and role policy remain unchanged. Limits: no write/idempotency scope, host/group scoping or external ticket/SIEM mapping; the broader integration roadmap remains in #337.
+
+Integrated through [PR #2069](https://github.com/StealthCat/MrPatchy/pull/2069).
+
 ## 1.173.1 — 2026-12-02
 
 1. [PR #2067](https://github.com/StealthCat/MrPatchy/pull/2067): Added a bounded, read-only Docker/Podman collector on the target bridge, with explicit runtime gaps and protection against returning container environment or other unselected fields. Compatibility: additive; existing controllers do not call the action, and a newer controller paired with an older bridge must report its unsupported action as an inventory gap (#2066). No schema, API, role, authentication, scheduling, audit or response-authorization behavior changes. Limits: only root runtime stores are visible; the image identifier is a local image ID, not a registry manifest digest; live Podman validation was unavailable. Controller storage and display follow in #2066.

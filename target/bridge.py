@@ -148,6 +148,31 @@ def bounded(args,timeout=900,env=None,limit=16_000_000,allowed_codes=(0,),return
             os.killpg(process.pid,signal.SIGKILL);process.wait()
         selector.close();process.stdout.close();process.stderr.close()
 
+SSH_POSTURE_KEYS=('permitrootlogin','passwordauthentication','permitemptypasswords','pubkeyauthentication','x11forwarding','maxauthtries')
+
+
+def ssh_posture():
+    """Fixed global-config test; discard raw stdout/stderr and every other keyword."""
+    result={'version':1,'collected_at':time.time(),'source':'sshd -T','settings':{}}
+    binary=next((name for name in ('/usr/sbin/sshd','/usr/local/sbin/sshd') if Path(name).is_file()),None)
+    if binary is None:return dict(result,error='sshd_unavailable')
+    try:
+        output,errors,code=bounded([binary,'-T'],timeout=10,limit=32768,return_status=True,allowed_codes=tuple(range(256)),stdin=subprocess.DEVNULL,
+            env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'})
+        if code!=0:return dict(result,error='collection_failed')
+        settings={}
+        for line in output.splitlines():
+            parts=line.split()
+            if not parts or parts[0] not in SSH_POSTURE_KEYS:continue
+            if len(parts)!=2 or parts[0] in settings or len(parts[1])>64 or not re.fullmatch('[a-z0-9-]+',parts[1]):
+                return dict(result,error='malformed_output')
+            settings[parts[0]]=parts[1]
+        if set(settings)!=set(SSH_POSTURE_KEYS):return dict(result,error='malformed_output')
+        return dict(result,settings=settings)
+    except (TimeoutError,subprocess.TimeoutExpired):return dict(result,error='collection_timeout')
+    except (OSError,ValueError,RuntimeError):return dict(result,error='collection_failed')
+
+
 def run(args, timeout=1800):
     out,err=bounded(args,timeout=timeout,env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C','DEBIAN_FRONTEND':'noninteractive'})
     return (out+err)[-20000:]
@@ -386,10 +411,35 @@ def package_owners(paths):
     return {'version':1,'backend':'rpm' if rpm else 'dpkg','owners':owners,'incomplete':incomplete}
 
 
+ROLLBACK_ADAPTER=Path('/etc/mrpatchy/rollback')
+
+
+def rollback_adapter_error(info):
+    if stat.S_ISLNK(info.st_mode):
+        return 'symlink'
+    if not stat.S_ISREG(info.st_mode):
+        return 'not_regular'
+    if info.st_uid != 0:
+        return 'owner'
+    if info.st_mode & 0o022:
+        return 'writable'
+    if not info.st_mode & stat.S_IXUSR:
+        return 'not_executable'
+    return None
+
+
+def rollback_adapter_status():
+    try:
+        return rollback_adapter_error(ROLLBACK_ADAPTER.lstat())
+    except FileNotFoundError:
+        return 'missing'
+    except OSError:
+        return 'unavailable'
+
+
 def recovery_hook(operation,identifier):
-    hook=Path('/etc/mrpatchy/rollback')
-    info=hook.stat()
-    if not hook.is_file() or hook.is_symlink() or info.st_uid!=0 or info.st_mode & 0o022 or not info.st_mode & 0o100:
+    hook=ROLLBACK_ADAPTER
+    if rollback_adapter_error(hook.lstat()):
         raise ValueError('Rollback adapter must be a root-owned, non-writable executable')
     if operation not in ('snapshot','rollback','probe') or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,100}',identifier):raise ValueError('Invalid recovery operation')
     output,_diagnostics=bounded(
@@ -835,7 +885,9 @@ def handle(req):
     if action == 'complete-recovery':return complete_recovery(req)
     if action == 'rollback-patch':return rollback_after_reboot(req)
     if action == 'recovery-status':
-        return {'boot_id':boot_id(),'rollback_adapter':Path('/etc/mrpatchy/rollback').is_file(),'systemd':Path('/run/systemd/system').exists()}
+        adapter_error=rollback_adapter_status()
+        return {'boot_id':boot_id(),'rollback_adapter':adapter_error is None,
+                'rollback_adapter_error':adapter_error,'systemd':Path('/run/systemd/system').exists()}
     if action == 'authorized-keys':
         keys=req.get('keys')
         if not isinstance(keys,list) or not 1<=len(keys)<=2:raise ValueError('One or two Ed25519 keys required')
@@ -902,6 +954,9 @@ def handle(req):
         return managed('agent').acknowledge(req.get('ids'))
     if action == 'inventory':
         return managed('agent').inventory()
+    if action == 'ssh-posture':
+        if set(req)!={'action'}:raise ValueError('SSH posture accepts no arguments')
+        return ssh_posture()
     if action == 'upgrade-offer':
         return upgrade_offer()
     if action == 'repository':
