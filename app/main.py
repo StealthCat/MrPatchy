@@ -71,7 +71,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION='1.184.5'
+APP_VERSION='1.185.1'
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -1557,8 +1557,11 @@ def settings(user=Depends(admin_user)):
 def ai_connection_inventory(user=Depends(admin_user)):
     with Session() as session:
         credential_saved = session.scalar(select(Setting.key).where(Setting.key == 'openai_key')) is not None
-        return ai_connections.inventory(config(session), credential_saved) | {
-            'staged_feature_routes': ai_connections.staged_routes(session)}
+        active = ai_connections.active_routes(session)
+        return ai_connections.inventory(config(session), credential_saved, active) | {
+            'staged_feature_routes': ai_connections.staged_routes(session),
+            'active_feature_routes': active,
+            'live_routing_features': list(ai_connections.RUNTIME_ROUTED_FEATURES)}
 
 
 class StagedAIModelsInput(BaseModel):
@@ -1590,6 +1593,39 @@ def stage_ai_feature_models(body: StagedAIModelsInput, user=Depends(admin_user))
               + f' at revision {proposed["revision"]}. Live routing is unchanged.')
         session.commit()
         return {'staged_feature_routes': proposed}
+
+class ActiveAIModelsInput(BaseModel):
+    model_config = {'extra': 'forbid'}
+    expected_revision: int = Field(ge=0, strict=True)
+    staged_revision: int = Field(ge=0, strict=True)
+    features: list[str] = Field(max_length=len(ai_connections.RUNTIME_ROUTED_FEATURES))
+
+
+@app.put('/api/settings/ai-connections/active')
+def activate_ai_feature_models(body: ActiveAIModelsInput, user=Depends(admin_user)):
+    with worker.Lock('settings-config'), Session() as session:
+        previous = ai_connections.active_routes(session)
+        if body.expected_revision != previous['revision']:
+            raise HTTPException(409, 'The live model routes changed. Reload the AI connection inventory before activating.')
+        staged = ai_connections.staged_routes(session)
+        if body.staged_revision != staged['revision']:
+            raise HTTPException(409, 'The staged model overrides changed. Review them before activating.')
+        try:
+            overrides = ai_connections.activated_overrides(staged, body.features)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+        if overrides == previous['overrides']:
+            return {'active_feature_routes': previous}
+        proposed = {'revision': previous['revision'] + 1, 'overrides': overrides}
+        session.merge(Setting(key=ai_connections.ACTIVE_ROUTES_KEY, value=proposed))
+        before = previous['overrides']
+        changes = [f'{feature} ({before.get(feature, "inherit")} → {overrides.get(feature, "inherit")})'
+                   for feature in sorted(before.keys() | overrides.keys()) if before.get(feature) != overrides.get(feature)]
+        audit(session, 'activate AI feature models',
+              user['username'] + ' set live model routes for ' + ', '.join(changes)
+              + f' at revision {proposed["revision"]} from staged revision {staged["revision"]}.')
+        session.commit()
+        return {'active_feature_routes': proposed}
 
 @app.get('/api/settings/ai-spend-history')
 def ai_spend_history(days:int=30,timezone:str|None=None,user=Depends(admin_user)):
@@ -4321,8 +4357,14 @@ def queue_startup_plan(host_id:str,incident_id:str,body:StartupPlanRequest,user=
         if config(s)['ai_control_mode']=='legacy':
             count=s.scalar(select(func.count()).select_from(Job).where(Job.action.in_(['security-plan','startup-plan']),Job.created>time.time()-3600))
             if count>=10:raise HTTPException(429,'Legacy incident plan limit is 10 per hour across the fleet')
+        payload={'incident_id':row.id,'expected_updated':repr(row.updated)}
+        current=ai_connections.resolve(config(s),ai_connections.active_routes(s),'startup_plan')
+        if current['ok']:
+            # Freeze the model route so a later settings change cannot redirect this job.
+            try:payload['ai_route']=startup_ai.route(s)
+            except ValueError as error:raise HTTPException(409,str(error)) from error
         # Preserve the exact revision through MySQL's JSON number serialization.
-        return {'job_id':worker.enqueue(s,host_id,'startup-plan',{'incident_id':row.id,'expected_updated':repr(row.updated)})}
+        return {'job_id':worker.enqueue(s,host_id,'startup-plan',payload)}
 
 @app.post('/api/hosts/{host_id}/security/persistence-incidents/{incident_id}/plans/{plan_id}/approve')
 def approve_startup_plan(host_id:str,incident_id:str,plan_id:str,body:SecurityPlanApproval,user=Depends(admin_user)):

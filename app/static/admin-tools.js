@@ -91,18 +91,50 @@ const AdminTools=(()=>{
 
  /* ---------- Fleet patch compliance (Servers page, #1950) ---------- */
  const hoursText=seconds=>{const h=Math.round(seconds/3600);return h===1?'1 hour':h+' hours';};
+ function complianceCsvCell(value){
+  let text=String(value??'');
+  // Treat formula-like text as literal when a spreadsheet opens the report.
+  if(typeof value==='string'&&(/^[=+\-@]/.test(text.trimStart())||/^[\t\r\n]/.test(text)))text="'"+text;
+  return /[",\r\n]/.test(text)?'"'+text.replaceAll('"','""')+'"':text;
+ }
+ function downloadCompliance(data){
+  const evaluatedAt=new Date(data.as_of*1000).toISOString();
+  const freshAfter=new Date(data.freshness.fresh_after*1000).toISOString();
+  const metadata=(key,value)=>['Report',key,'','','','','',value];
+  const rows=[
+   ['Section','Key','Label','Servers','Packages','Lower bound days (exclusive)','Upper bound days (inclusive)','Value'],
+   metadata('evaluated_at_utc',evaluatedAt),metadata('definition_version',data.definition_version),
+   metadata('enabled_servers',data.denominator.servers),metadata('population',data.denominator.description),
+   metadata('freshness_window_seconds',data.freshness.window_seconds),metadata('fresh_after_utc',freshAfter),
+   metadata('freshness_rule',data.freshness.description),metadata('bucket_scope',data.bucket_scope),
+   ...Object.keys(data.deadlines_hours).sort().map(priority=>['Priority deadline (hours)',priority,'','','','','',data.deadlines_hours[priority]]),
+   ...data.groups.map(group=>['Compliance',group.key,group.label,group.servers,'','','','']),
+   ...data.overdue_age_buckets.map(bucket=>['Overdue age',bucket.key,bucket.label,bucket.servers,
+    bucket.packages,bucket.min_days_overdue,bucket.max_days_overdue,'']),
+  ];
+  const csv=rows.map(row=>row.map(complianceCsvCell).join(',')).join('\r\n')+'\r\n';
+  const url=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));
+  const link=document.createElement('a');
+  link.href=url;
+  link.download='mrpatchy-patch-compliance-'+evaluatedAt.slice(0,10)+'.csv';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+ }
  async function patchCompliance(root){
-  const head='<div class="card-head"><div><h2>Patch compliance</h2><p class="help">Enabled servers grouped by update deadlines. A server without a fresh observation is counted as unknown, never as compliant.</p></div></div>';
-  root.innerHTML=head+'<p class="help" role="status">Loading patch compliance…</p>';
+  const head=(withDownload=false)=>`<div class="card-head"><div><h2>Patch compliance</h2><p class="help">Enabled servers grouped by update deadlines. A server without a fresh observation is counted as unknown, never as compliant.</p></div>${withDownload?'<button type="button" id="compliance-download">Download CSV</button>':''}</div>`;
+  root.innerHTML=head()+'<p class="help" role="status">Loading patch compliance…</p>';
   let data;
-  try{data=await api('/fleet/patch-compliance');}catch(error){if(root.isConnected)root.innerHTML=head+PatchyUI.error('Unable to load patch compliance',esc(error.message));return;}
+  try{data=await api('/fleet/patch-compliance');}catch(error){if(root.isConnected)root.innerHTML=head()+PatchyUI.error('Unable to load patch compliance',esc(error.message));return;}
   if(!root.isConnected)return;
   const total=data.denominator.servers,drill=new Map();
   const view=(item,label,summary)=>{drill.set(item.results,{label,summary});return item.servers?`<button type="button" data-compliance-results="${esc(item.results)}" aria-label="View ${item.servers} ${esc(label)} servers">View servers</button>`:'';};
   const share=n=>total?` <small>${Math.round(100*n/total)}%</small>`:'';
-  root.innerHTML=head+`<div class="table-wrap"><table class="compliance-table"><thead><tr><th>Group</th><th>Servers</th><th><span class="sr-only">Drill down</span></th></tr></thead><tbody>${data.groups.map(g=>`<tr><td><strong>${esc(g.label)}</strong><small>${esc(g.description)}</small></td><td>${g.servers}${share(g.servers)}</td><td>${view(g,g.label.toLowerCase(),g.description)}</td></tr>`).join('')}</tbody></table></div>
+  root.innerHTML=head(true)+`<div class="table-wrap"><table class="compliance-table"><thead><tr><th>Group</th><th>Servers</th><th><span class="sr-only">Drill down</span></th></tr></thead><tbody>${data.groups.map(g=>`<tr><td><strong>${esc(g.label)}</strong><small>${esc(g.description)}</small></td><td>${g.servers}${share(g.servers)}</td><td>${view(g,g.label.toLowerCase(),g.description)}</td></tr>`).join('')}</tbody></table></div>
    <h3>Overdue updates by time past deadline</h3><div class="table-wrap"><table class="compliance-table"><thead><tr><th>Past deadline</th><th>Packages</th><th>Servers</th><th><span class="sr-only">Drill down</span></th></tr></thead><tbody>${data.overdue_age_buckets.map(b=>`<tr><td>${esc(b.label)}</td><td>${b.packages}</td><td>${b.servers}</td><td>${view(b,b.label.toLowerCase(),'Overdue servers with at least one update '+b.label.toLowerCase())}</td></tr>`).join('')}</tbody></table></div>
    <p class="help">Out of <strong>${total}</strong> enabled servers · fresh means contact and inventory within ${esc(hoursText(data.freshness.window_seconds))} · ${esc(data.bucket_scope)} · definition v${data.definition_version} · evaluated ${esc(when(data.as_of))}</p>`;
+  root.querySelector('#compliance-download').onclick=()=>downloadCompliance(data);
   root.querySelectorAll('[data-compliance-results]').forEach(button=>button.onclick=()=>{
    const link=button.dataset.complianceResults,item=drill.get(link),sep=link.includes('?')?'&':'?';
    fleetResults('Patch compliance · '+item.label,item.summary,(offset,size)=>link.replace(/^\/api/,'')+`${sep}offset=${offset}&limit=${size}`);

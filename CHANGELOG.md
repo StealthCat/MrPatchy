@@ -1,3 +1,15 @@
+## 1.185.1 — 2026-12-03
+
+1. [PR #2088](https://github.com/StealthCat/MrPatchy/pull/2088): Added a read-only shared-storage capability summary for durable-file consumers to the administrator Workers page and existing deployment-health response, including consumer category and unmet requirements; missing or malformed declarations count as unmet. Compatibility: additive administrator-only reporting; no schema, authorization, health-state or alert behavior changes, and a single-controller local filesystem remains supported. Limits: the summary does not inspect files or establish shared-backend correctness, migration readiness or native HA; those remain in #447. This source update does not publish a Docker image.
+
+## 1.185.0 — 2026-12-03
+
+1. [PR #2094](https://github.com/StealthCat/MrPatchy/pull/2094): Startup-plan generation can use an explicitly activated feature model. Administrators activate the staged `startup_plan` model through a CSRF-protected, audited, revision-checked API that rechecks pricing; queued jobs freeze the effective route and revalidate it before provider transmission, failing closed without a call if the route drifts or its feature price is unavailable. Compatibility: the endpoint and active-setting key are additive, no schema change is required, and the default model path is unchanged when no override is active; admission prices the selected route. Limits: only `startup_plan` is live-routed in this slice; the other five feature routes and Settings activation controls remain in #1939, and jobs queued before this change resolve their route at dispatch. This source update does not publish a Docker image.
+
+## 1.184.6 — 2026-12-03
+
+1. [PR #2115](https://github.com/StealthCat/MrPatchy/pull/2115): Download the displayed fleet patch compliance summary as CSV, including aggregate group counts, overdue-age counts and bounds, UTC evaluation time, definition version, denominator, freshness cutoff and priority deadline policy. The browser reuses the authorized displayed snapshot without refetching or navigation; CSV text is escaped and formula-like values are neutralized. Compatibility: client-side addition; existing endpoints, roles, schema and patch behavior are unchanged. Limits: aggregate-only; individual host/package exports, additional dimensions and time-to-effective-fix remain in #344. This source update does not publish a Docker image.
+
 ## 1.184.5 — 2026-12-03
 
 1. [PR #2110](https://github.com/StealthCat/MrPatchy/pull/2110): Align development guidance with the authorized four-stream capacity, exact-head handoff and park accounting, substantive-progress stall review, and the coordinator-only stale-PR recovery safeguards. Compatibility: documentation-only; schedules, runtime behavior, saved automation configuration and response authorization boundaries are unchanged. Limits: stale recovery requires the documented owner checkpoint requests, direct inactivity/no-unpushed-work evidence, frozen edits and expected-head preservation. This source update does not publish a Docker image.
