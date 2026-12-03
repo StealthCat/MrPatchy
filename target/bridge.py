@@ -286,7 +286,40 @@ FIRMWARE_LIMIT=4_000_000
 # Listing only: get-updates reads the cached catalog and --no-metadata-check stops
 # it offering a refresh. No refresh, download, install or report upload command runs.
 FIRMWARE_COMMANDS={'devices':('get-devices','--json'),'updates':('get-updates','--json','--no-metadata-check')}
-FIRMWARE_PRIVATE=frozenset({'Serial'})
+# Public fields only: serials, instance IDs, URIs and every other provider field stay on
+# the target. Names match fwupd JSON and what firmware_inventory.normalize_* reads.
+FIRMWARE_DEVICE_TEXT=('DeviceId','Name','Vendor','Plugin','Version','VersionFormat','VersionLowest','ParentDeviceId')
+FIRMWARE_DEVICE_LISTS=(('Guid',32),('Flags',64))
+FIRMWARE_RELEASE_TEXT=('Version','Summary','RemoteId','Remote','Branch','Urgency')
+FIRMWARE_RELEASE_LISTS=(('Checksum',8),('Flags',64),('TrustFlags',64))
+FIRMWARE_MAX_DEVICES=512
+FIRMWARE_MAX_RELEASES=64
+FIRMWARE_TEXT=256
+
+
+def _firmware_fields(raw,text,lists):
+    item={key:raw[key][:FIRMWARE_TEXT] for key in text if isinstance(raw.get(key),str)}
+    for key,limit in lists:
+        value=raw.get(key)
+        if isinstance(value,str):value=[value]
+        if isinstance(value,list):item[key]=[entry[:FIRMWARE_TEXT] for entry in value[:limit] if isinstance(entry,str)]
+    return item
+
+
+def _firmware_project(payload):
+    """Typed public-field projection of one fwupd listing, including nested releases."""
+    devices=[]
+    for raw in payload['Devices'][:FIRMWARE_MAX_DEVICES]:
+        if not isinstance(raw,dict):continue
+        device=_firmware_fields(raw,FIRMWARE_DEVICE_TEXT,FIRMWARE_DEVICE_LISTS)
+        releases=raw.get('Releases')
+        if isinstance(releases,list):
+            device['Releases']=[dict(_firmware_fields(release,FIRMWARE_RELEASE_TEXT,FIRMWARE_RELEASE_LISTS),
+                **({'InstallDuration':release['InstallDuration']} if type(release.get('InstallDuration')) is int else {}))
+                for release in releases[:FIRMWARE_MAX_RELEASES] if isinstance(release,dict)]
+        elif releases is not None:device['Releases']='malformed'
+        devices.append(device)
+    return {'Devices':devices}
 
 
 def _firmware_failure(errors):
@@ -297,7 +330,7 @@ def _firmware_failure(errors):
 
 
 def _firmware_section(binary,kind):
-    """Run one fixed listing; return its status, exit code and serial-free payload."""
+    """Run one fixed listing; return its status, exit code and projected public payload."""
     env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'}
     try:out,err,code=bounded([binary,*FIRMWARE_COMMANDS[kind]],timeout=FIRMWARE_TIMEOUT,limit=FIRMWARE_LIMIT,env=env,
         allowed_codes=tuple(range(256)),return_status=True,stdin=subprocess.DEVNULL)
@@ -311,17 +344,14 @@ def _firmware_section(binary,kind):
     except ValueError:return {'status':'invalid_json','exit_code':code,'payload':None}
     if not isinstance(payload,dict) or not isinstance(payload.get('Devices'),list):
         return {'status':'malformed_output','exit_code':code,'payload':None}
-    for device in payload['Devices']:
-        if isinstance(device,dict):
-            for key in FIRMWARE_PRIVATE:device.pop(key,None)
-    return {'status':'ok','exit_code':code,'payload':{'Devices':payload['Devices']}}
+    return {'status':'ok','exit_code':code,'payload':_firmware_project(payload)}
 
 
 def firmware_inventory():
     """Fixed read-only fwupd listing for ``firmware_collection.summarize`` (#1959).
 
     Only ``get-devices`` and ``get-updates`` run, without a metadata refresh, so
-    nothing is downloaded, staged or installed. Device serials never leave the target.
+    nothing is downloaded, staged or installed. Only allowlisted public fields leave the target.
     """
     report={'version':1,'collected_at':time.time(),'tool_present':False,'devices':None,'updates':None}
     binary=next((name for name in FIRMWARE_BINARIES if Path(name).is_file()),None)

@@ -61,6 +61,49 @@ def test_recorded_listing_classifies_devices_and_strips_serials(monkeypatch):
     assert result['capabilities']['execute'] is False and result['capabilities']['stage'] is False
 
 
+CANARIES = ('SERIAL-CANARY', 'INSTANCE-CANARY', 'TOKEN-CANARY', 'user:pass-CANARY', 'EXTRA-CANARY')
+
+
+def private_listing():
+    """fwupd-shaped device whose private and unknown fields each carry a canary."""
+    return json.dumps({'Devices': [{
+        'DeviceId': 'dev-1', 'Guid': ['g-1'], 'Name': 'System Firmware', 'Version': '1.0',
+        'Flags': ['updatable', 'internal'], 'Serial': 'SERIAL-CANARY',
+        'InstanceIds': ['NVME\\VEN_144D&SN_INSTANCE-CANARY'], 'VendorIds': ['EXTRA-CANARY'],
+        'Releases': [{'Version': '2.0', 'RemoteId': 'lvfs', 'Flags': ['is-upgrade'],
+                      'Uri': 'https://user:pass-CANARY@example.invalid/fw.cab?token=TOKEN-CANARY',
+                      'Locations': ['https://example.invalid/?TOKEN-CANARY'], 'Description': 'EXTRA-CANARY'}],
+    }]})
+
+
+def test_only_allowlisted_public_fields_cross_the_bridge_or_reach_the_api(monkeypatch):
+    listing = private_listing()
+    report = collect(monkeypatch, **{'get-devices': (listing, '', 0), 'get-updates': (listing, '', 0)})
+    wire = json.dumps(report)
+    assert not [c for c in CANARIES if c in wire]
+    device = report['devices']['payload']['Devices'][0]
+    assert set(device) <= {*bridge.FIRMWARE_DEVICE_TEXT, 'Guid', 'Flags', 'Releases'}
+    assert set(device['Releases'][0]) <= {*bridge.FIRMWARE_RELEASE_TEXT, 'Checksum', 'Flags', 'TrustFlags', 'InstallDuration'}
+    result = fc.summarize(report, now=NOW)
+    assert not [c for c in CANARIES if c in json.dumps(result)]
+    assert result['classification']['devices'][0]['status'] == 'update_available'
+
+
+def test_controller_drops_release_uris_from_an_unprojected_target():
+    payload = json.loads(private_listing())
+    report = {'version': 1, 'tool_present': True,
+              'devices': {'status': 'ok', 'exit_code': 0, 'payload': payload},
+              'updates': {'status': 'ok', 'exit_code': 0, 'payload': payload}}
+    result = json.dumps(fc.summarize(report, now=NOW))
+    assert not [c for c in CANARIES if c in result]
+
+
+def test_malformed_release_lists_stay_non_healthy(monkeypatch):
+    listing = json.dumps({'Devices': [{'DeviceId': 'd', 'Guid': ['g'], 'Flags': ['updatable'], 'Releases': {'Version': '2'}}]})
+    report = collect(monkeypatch, **{'get-devices': (listing, '', 0), 'get-updates': ('{"Devices": []}', '', 0)})
+    assert fc.summarize(report, now=NOW)['classification']['status'] == 'collection_failed'
+
+
 def test_only_fixed_listing_commands_run_with_pinned_environment(monkeypatch):
     fake = Fwupd(monkeypatch, responses={'get-devices': (DEVICES, '', 0), 'get-updates': (UPDATES, '', 0)})
     bridge.firmware_inventory()

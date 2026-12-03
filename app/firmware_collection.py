@@ -75,6 +75,11 @@ def summarize(report: Any, *, now: float | None = None) -> dict[str, Any]:
         'observed_at': now,
         'error': None if collected else 'collection ' + status + ': ' + REASONS.get(status, 'failed'),
     }, now=now)
+    # Defense in depth: a release URI can carry credentials or tokens, so none is
+    # returned even when an older or altered target sends one.
+    for device in classification['devices']:
+        for release in device.get('releases', []):
+            release['uri'] = None
     return {
         'provider': 'fwupd',
         'observed_at': now,
