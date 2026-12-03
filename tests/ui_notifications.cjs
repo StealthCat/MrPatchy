@@ -261,6 +261,22 @@ module.exports=async(page,capture)=>{
   items.unshift(urgentArrival('m',1700000730,'Third critical'));
   await page.evaluate(()=>window.NotificationShell.refresh());
   await toasts.filter({hasText:'Third critical'}).waitFor();
+  items.unshift({...urgentArrival('x',1700000735,'Medium arrival with a full stack'),severity:'medium'});
+  await page.evaluate(()=>window.NotificationShell.refresh());
+  const mediumOverflow=toasts.filter({hasText:'1 new notification: 1 medium. 1 earlier toast still needs attention: 1 critical.'});
+  assert.equal(await mediumOverflow.count(),1,'a new medium arrival at capacity is counted in the summary');
+  assert.equal(await mediumOverflow.getByRole('link',{name:'Open notification center'}).getAttribute('href'),'#notifications');
+  assert.equal(await mediumOverflow.getAttribute('data-persistent'),'true');
+  assert.equal(await toasts.filter({hasText:'Second critical'}).count(),1);
+  assert.equal(await toasts.filter({hasText:'Third critical'}).count(),1);
+  assert.equal(await toasts.count(),3);
+  for(const width of [320,768,1440]){
+   await page.setViewportSize({width,height:1000});
+   const bounds=await mediumOverflow.boundingBox();
+   assert.ok(bounds&&bounds.x>=0&&bounds.x+bounds.width<=width,'the summary fits at '+width+' px');
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   await capture('notification-toast-full-stack-'+width,false);
+  }
   quietBurst('n',1700000740);
   await page.evaluate(()=>window.NotificationShell.refresh());
   const foldedSummary=toasts.filter({hasText:'4 new notifications: 2 low, 2 info. 1 earlier toast still needs attention: 1 critical.'});
