@@ -173,6 +173,69 @@ def ssh_posture():
     except (OSError,ValueError,RuntimeError):return dict(result,error='collection_failed')
 
 
+
+# Raspberry Pi boot-EEPROM status (#1964, part of #402). Only status reads run:
+# `rpi-eeprom-update` without any flag (no -a/-d/-f/-r/-u, so nothing is staged,
+# applied or cancelled), `vcgencmd bootloader_version` and `systemctl is-active` /
+# `is-enabled` for the auto-update unit. The board model gates every command.
+RPI_EEPROM_BINARIES=('/usr/bin/rpi-eeprom-update','/usr/sbin/rpi-eeprom-update')
+RPI_VCGENCMD_BINARIES=('/usr/bin/vcgencmd','/opt/vc/bin/vcgencmd')
+RPI_MODEL_PATHS=('/proc/device-tree/model','/sys/firmware/devicetree/base/model')
+RPI_EEPROM_UNIT='rpi-eeprom-update.service'
+RPI_EEPROM_TIMEOUT=30
+RPI_EEPROM_LIMIT=16384
+RPI_MODEL_LIMIT=256
+# Boards with an SPI boot EEPROM; CM4S and earlier boards boot from the SD card's firmware.
+RPI_EEPROM_MODEL=re.compile(r'Raspberry Pi (?:(?:4|400|5|500)(?![0-9A-Za-z])|Compute Module (?:4|5)(?![0-9A-Za-z]))')
+RPI_UNIT_STATES=frozenset({'active','inactive','failed','activating','deactivating','reloading','enabled','disabled',
+    'static','masked','masked-runtime','enabled-runtime','linked','linked-runtime','alias','indirect','generated',
+    'transient','bad','not-found','unknown'})
+
+
+def _rpi_model():
+    for name in RPI_MODEL_PATHS:
+        try:
+            with open(name,'rb') as handle:raw=handle.read(RPI_MODEL_LIMIT+1)
+        except OSError:continue
+        text=raw[:RPI_MODEL_LIMIT].split(b'\0',1)[0].decode('ascii','replace').strip()
+        return ''.join(ch for ch in text if ch.isprintable())[:128] or None
+    return None
+
+
+def _rpi_command(args,timeout=RPI_EEPROM_TIMEOUT):
+    """Run one fixed status read; return a bounded section, never raising."""
+    env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'}
+    try:out,err,code=bounded(list(args),timeout=timeout,limit=RPI_EEPROM_LIMIT,env=env,
+        allowed_codes=tuple(range(256)),return_status=True,stdin=subprocess.DEVNULL)
+    except (TimeoutError,subprocess.TimeoutExpired):return {'status':'timeout','exit_code':None,'output':None}
+    except RuntimeError as error:return {'status':'output_limit' if 'exceeded' in str(error) else 'failed','exit_code':None,'output':None}
+    except OSError:return {'status':'failed','exit_code':None,'output':None}
+    return {'status':'completed','exit_code':code,'output':(out+err)[:RPI_EEPROM_LIMIT]}
+
+
+def _rpi_unit_state(verb):
+    binary=next((name for name in ('/usr/bin/systemctl','/bin/systemctl') if Path(name).is_file()),None)
+    if binary is None:return None
+    section=_rpi_command((binary,verb,RPI_EEPROM_UNIT),timeout=5)
+    words=(section.get('output') or '').split()
+    return words[0] if section['status']=='completed' and len(words)==1 and words[0] in RPI_UNIT_STATES else None
+
+
+def rpi_eeprom_status():
+    """Fixed read-only Raspberry Pi boot-EEPROM status for ``rpi_eeprom_collection.summarize``."""
+    report={'version':1,'collected_at':time.time(),'model':_rpi_model(),'supported_model':False,
+            'tool_present':False,'status':None,'bootloader_version':None,'service':None}
+    if not report['model'] or not RPI_EEPROM_MODEL.match(report['model']):return report
+    report['supported_model']=True
+    report['service']={'active':_rpi_unit_state('is-active'),'enabled':_rpi_unit_state('is-enabled')}
+    binary=next((name for name in RPI_EEPROM_BINARIES if Path(name).is_file()),None)
+    if binary is not None:
+        report['tool_present']=True
+        report['status']=_rpi_command((binary,))
+    vcgencmd=next((name for name in RPI_VCGENCMD_BINARIES if Path(name).is_file()),None)
+    report['bootloader_version']=_rpi_command((vcgencmd,'bootloader_version'),timeout=10) if vcgencmd else {'status':'missing_tool','exit_code':None,'output':None}
+    return report
+
 def run(args, timeout=1800):
     out,err=bounded(args,timeout=timeout,env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C','DEBIAN_FRONTEND':'noninteractive'})
     return (out+err)[-20000:]
@@ -957,6 +1020,9 @@ def handle(req):
     if action == 'ssh-posture':
         if set(req)!={'action'}:raise ValueError('SSH posture accepts no arguments')
         return ssh_posture()
+    if action == 'rpi-eeprom-status':
+        if set(req)!={'action'}:raise ValueError('Raspberry Pi EEPROM status accepts no arguments')
+        return rpi_eeprom_status()
     if action == 'upgrade-offer':
         return upgrade_offer()
     if action == 'repository':

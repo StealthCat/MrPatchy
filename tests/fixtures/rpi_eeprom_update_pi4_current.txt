@@ -1,0 +1,10 @@
+BOOTLOADER: up to date
+   CURRENT: Thu 29 Apr 2021 04:11:25 PM UTC (1619712685)
+    LATEST: Thu 29 Apr 2021 04:11:25 PM UTC (1619712685)
+   RELEASE: default (/lib/firmware/raspberrypi/bootloader/default)
+            Use raspi-config to change the release.
+
+  VL805_FW: Using bootloader EEPROM
+     VL805: up to date
+   CURRENT: 000138a1
+    LATEST: 000138a1
