@@ -215,6 +215,7 @@ EXPECTED_ROLES = {
     ('POST','/api/operations/rollouts'):'admin',
     ('GET','/api/operations/rollout-ring-definitions'):'viewer',
     ('GET','/api/operations/rollout-ring-definitions/{ring_id}'):'viewer',
+    ('GET','/api/operations/rollout-ring-definitions/{ring_id}/preview'):'viewer',
     ('POST','/api/operations/rollout-ring-definitions'):'admin',
     ('PUT','/api/operations/rollout-ring-definitions/{ring_id}'):'admin',
     ('DELETE','/api/operations/rollout-ring-definitions/{ring_id}'):'admin',
