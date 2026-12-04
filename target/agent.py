@@ -1362,18 +1362,22 @@ PERSISTENCE_ROOTS = ('/etc/systemd/system','/etc/cron.d','/etc/cron.daily',
                      '/etc/kdump',
                      '/etc/squid',
                      '/etc/haproxy',
+                     '/etc/ifplugd',
                      '/etc/dkms',
                      '/etc/exim4','/var/lib/exim4','/etc/exim',
+                     '/etc/gdm3','/etc/gdm',
                      '/etc/security/namespace.d')+DBUS_SERVICE_DIRS
 PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/anacrontab',
                      '/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
                      '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/freshclam.conf',
                      '/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf',
+                     '/etc/autofs.conf','/etc/default/autofs','/etc/sysconfig/autofs',
                      '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
                      '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                      '/etc/collectd.conf',
                      '/etc/sysconfig/samba',
                      '/etc/default/haproxy','/etc/sysconfig/haproxy',
+                     '/etc/default/ifplugd',
                      '/etc/security/namespace.conf','/etc/security/namespace.init',
                      '/etc/strongswan.conf','/etc/ipsec.conf')
 # Built-in files inside a directory an administrator could previously select as a custom path
@@ -1388,15 +1392,21 @@ PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/a
 # is built-in the same way: /etc/ltsp holds the rest of the LTSP configuration.
 # The syslog-ng command-line defaults files (#1570) are built-in the same way: /etc/default and
 # /etc/sysconfig hold every package's defaults.
+# The autofs service environment files (#1375 increment 4) are built-in the same way: the packaged unit
+# passes their OPTIONS to automount, and automount reads settings such as MASTER_MAP_NAME from them.
+# /etc/autofs.conf sits directly under /etc, like /etc/auto.master, so it is a promoted file, not a nested one.
 # The RPM-family Samba options file (#1580) is built-in the same way: /etc/sysconfig holds every
 # package's options.
 # The HAProxy unit environment files (#1555) are built-in the same way: the packaged units read
 # CONFIG and EXTRAOPTS (Debian family) or OPTIONS (RPM family) from them and pass those to haproxy.
+# The ifplugd defaults file (#1377 increment 4) is sourced by its init and udev agents as root shell code.
 NESTED_PERSISTENCE_FILES = ('/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf',
+                            '/etc/default/autofs','/etc/sysconfig/autofs',
                             '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
                             '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                             '/etc/sysconfig/samba',
                             '/etc/default/haproxy','/etc/sysconfig/haproxy',
+                            '/etc/default/ifplugd',
                             '/etc/security/namespace.conf','/etc/security/namespace.init')
 # pam_namespace (#1564) reads /etc/security/namespace.conf, the namespace.d/*.conf drop-ins and runs
 # namespace.init. /etc/security also holds limits.conf, access.conf and every other PAM module's
@@ -1410,11 +1420,13 @@ NESTED_PERSISTENCE_ROOTS = ('/etc/security/namespace.d',)
 PROMOTED_PERSISTENCE_FILES = ('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf',
                               '/etc/gitconfig','/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf',
                               '/etc/freshclam.conf','/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf',
+                              '/etc/autofs.conf','/etc/default/autofs','/etc/sysconfig/autofs',
                               '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
                               '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                               '/etc/collectd.conf',
                               '/etc/sysconfig/samba',
                               '/etc/default/haproxy','/etc/sysconfig/haproxy',
+                              '/etc/default/ifplugd',
                               '/etc/security/namespace.conf','/etc/security/namespace.init',
                               '/etc/strongswan.conf','/etc/ipsec.conf')
 # Built-in directories that administrators could previously select, or select files inside,
@@ -1435,8 +1447,14 @@ PROMOTED_PERSISTENCE_ROOTS = ('/etc/request-key.d','/etc/mercurial','/etc/clamav
                               '/etc/kdump',
                               '/etc/squid',
                               '/etc/haproxy',
+                              # ifplugd (#1377 increment 4): ifplugd.action and action.d, which ifplugd runs as
+                              # root through run-parts on every link up and down.
+                              '/etc/ifplugd',
                               '/etc/dkms',
                               '/etc/exim4','/etc/exim',
+                              # GDM (#1405 increment 2): the Init, PostLogin, PreSession and PostSession script
+                              # directories and custom.conf/daemon.conf; gdm runs those scripts as root.
+                              '/etc/gdm3','/etc/gdm',
                               '/etc/security/namespace.d')
 # Built-in roots that may themselves be a symlink by design. runit's /etc/service is a directory
 # on some layouts and, on Debian and Ubuntu, the symlink runit/runsvdir/current (#1628). A
