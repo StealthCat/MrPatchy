@@ -71,7 +71,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = '1.187.0'
+APP_VERSION = '1.187.2'
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -757,6 +757,7 @@ def fleet_query_results(query_id:str,offset:int=0,limit:int=50,user=Depends(view
 @app.get('/api/fleet/patch-compliance')
 def fleet_patch_compliance(user=Depends(viewer_user)):
     with Session() as s:return fleet_queries.compliance_summary(s)
+
 
 @app.get('/api/fleet/patch-compliance/servers.csv')
 def fleet_patch_compliance_servers_csv(user=Depends(viewer_user)):
