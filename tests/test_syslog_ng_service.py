@@ -262,9 +262,20 @@ def test_environment_file_grammar_matches_systemd(systemd):
 def test_opts_expansion_matches_systemd(systemd):
     _, expand = systemd
     rng = random.Random(15701)
-    words = [' ', '\t', '\n', '-u', 'x', '--no-caps', '-f', '/a', '--user=r']
+    words = [' ', '\t', '\n', '\r', '\u00a0', '\u2003', '\x0b', '\x0c', '-u', 'x', '--no-caps', '-f', '/a', '--user=r']
     for _ in range(2000):
         value = ''.join(rng.choice(words) for _ in range(rng.randint(0, 8)))
         gaps = ss._Gaps()
-        assert ss.expand_exec_start(value, gaps) == expand(value), repr(value)
+        mine = ss.expand_exec_start(value, gaps)
+        if mine is None:  # control characters (VT, FF) fail closed instead of being split
+            assert [g['kind'] for g in gaps.items] == ['opts_quoting'], repr(value)
+            continue
+        assert mine == expand(value), repr(value)
         assert gaps.items == []
+
+
+def test_unicode_space_does_not_split_an_argument():
+    r = run('SYSLOGNG_OPTS=-u\u00a0-g adm\n')
+    assert r['argv'] == ['/usr/sbin/syslog-ng', '-F', '-u\u00a0-g', 'adm']
+    # One argument, read as a short-option group with a value, so it fails closed; no group is set.
+    assert r['status'] == 'unresolved' and r['account']['group'] is None and r['complete'] is False

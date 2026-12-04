@@ -55,6 +55,7 @@ always false and no result is a safety verdict.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -264,7 +265,8 @@ def expand_exec_start(value: str | None, gaps: _Gaps) -> list[str] | None:
     if any(ch in value for ch in '\'"\\') or any(ord(ch) < 32 and ch not in _WHITESPACE or ord(ch) == 127 for ch in value):
         gaps.add('opts_quoting', 'SYSLOGNG_OPTS holds quotes, backslashes or control characters; systemd\'s quote-aware word splitting is not modelled.')
         return None
-    words = value.split()
+    # systemd splits only at ASCII space, tab, LF and CR (WHITESPACE); str.split() would also split Unicode spaces.
+    words = [w for w in re.split('[ \t\n\r]+', value) if w]
     if len(words) > MAX_ARGS:
         gaps.add('over_limit', 'SYSLOGNG_OPTS holds more words than the contract reads.')
         return None
