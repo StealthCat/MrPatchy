@@ -191,7 +191,9 @@ _MECHANISMS: tuple[dict[str, Any], ...] = (
     {'id': 'mercurial_system', 'label': 'System Mercurial hooks, extensions and shell aliases', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/mercurial'),)},
     {'id': 'kdump', 'label': 'kdump crash-capture pre, post and emergency hooks and core collector', 'trigger': 'event',
-     'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/kdump.conf', ('rpm',)),)},
+     'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/kdump.conf', ('rpm',)),
+                                                            # Hook directories (#1538 increment 4).
+                                                            _loc('/etc/kdump', ('rpm',)))},
     {'id': 'autofs', 'label': 'autofs master map and program maps', 'trigger': 'event', 'scope': 'system',
      'parse': 'metadata', 'locations': (_loc('/etc/auto.master'), _loc('/etc/autofs.conf'),
                                          _loc('/etc/default/autofs', ('debian',)),

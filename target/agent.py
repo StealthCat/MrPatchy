@@ -1359,6 +1359,7 @@ PERSISTENCE_ROOTS = ('/etc/systemd/system','/etc/cron.d','/etc/cron.daily',
                      '/etc/samba',
                      '/etc/cups',
                      '/etc/fail2ban',
+                     '/etc/kdump',
                      '/etc/squid',
                      '/etc/haproxy',
                      '/etc/ifplugd',
@@ -1441,6 +1442,9 @@ PROMOTED_PERSISTENCE_ROOTS = ('/etc/request-key.d','/etc/mercurial','/etc/clamav
                               '/etc/cups',
                               # fail2ban paths remain valid custom scope when overlapping the promoted root.
                               '/etc/fail2ban',
+                              # kdump hook directories (#1538 increment 4): pre.d, post.d and emergency.d, whose
+                              # executable entries the kdump-utils capture environment runs as root after a crash.
+                              '/etc/kdump',
                               '/etc/squid',
                               '/etc/haproxy',
                               # ifplugd (#1377 increment 4): ifplugd.action and action.d, which ifplugd runs as
