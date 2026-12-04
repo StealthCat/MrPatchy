@@ -20,11 +20,12 @@ PAGE_MAX=100
 PACKAGES_PER_HOST=20
 EXPOSURES_PER_HOST=20
 CVE_ID=re.compile(r'CVE-[0-9]{4}-[0-9]{4,19}')
-CVE_COVERAGE=('A CVE filter matches servers with an open exposure in the CVE exposure history: the latest manual '
-    'advisory scan that included the package classified that CVE as affecting the installed version. Servers never '
-    'scanned, or whose scans did not include the package, do not match, so an empty result is not proof that no '
-    'server is exposed. An open exposure is version applicability from that scan, not proof of the current state, '
-    'of a missing restart, or of exploitation.')
+CVE_COVERAGE=('A CVE filter matches servers with an open exposure in the CVE exposure history: a manual advisory scan '
+    'previously classified that CVE as affecting the installed version and no later scan of the package has resolved it '
+    '(found it fixed, unaffected or no longer listed). A later scan whose result was uncertain leaves the exposure open, '
+    'so check each exposure\'s latest scan status and time. Servers never scanned, or whose scans did not include the '
+    'package, do not match, so an empty result is not proof that no server is exposed. An open exposure is version '
+    'applicability, not proof of the current state, of a missing restart, or of exploitation.')
 COMPLIANCE_DEFINITION_VERSION=1
 DAY=86400
 # Overdue age is the time since a package's priority deadline passed: (low, high] days.
@@ -185,7 +186,7 @@ def cve_evidence(s,cve,ids):
     for host_id,total in s.execute(select(ExposureHistory.host_id,func.count()).where(*condition).group_by(ExposureHistory.host_id)):counts[host_id]=total
     ranked=(select(ExposureHistory.host_id,ExposureHistory.advisory_id,ExposureHistory.package,ExposureHistory.ecosystem,
         ExposureHistory.first_affected_at,ExposureHistory.first_affected_version,ExposureHistory.last_affected_at,
-        ExposureHistory.last_affected_version,ExposureHistory.last_observed_at,ExposureHistory.fixed_version,ExposureHistory.reopened,
+        ExposureHistory.last_affected_version,ExposureHistory.last_observed_at,ExposureHistory.last_status,ExposureHistory.fixed_version,ExposureHistory.reopened,
         func.row_number().over(partition_by=ExposureHistory.host_id,
             order_by=(ExposureHistory.package,ExposureHistory.advisory_id,ExposureHistory.id)).label('position'))
         .where(*condition).subquery())
@@ -193,7 +194,7 @@ def cve_evidence(s,cve,ids):
         evidence[e.host_id].append({'advisory_id':e.advisory_id,'package':e.package,'ecosystem':e.ecosystem or '',
             'first_affected_at':e.first_affected_at,'first_affected_version':e.first_affected_version,
             'last_affected_at':e.last_affected_at,'last_affected_version':e.last_affected_version,
-            'last_observed_at':e.last_observed_at,'fixed_version':e.fixed_version or None,'reopened':e.reopened or 0})
+            'last_observed_at':e.last_observed_at,'last_status':e.last_status or '','fixed_version':e.fixed_version or None,'reopened':e.reopened or 0})
     return counts,evidence
 
 def drilldown_filter(group,age=''):

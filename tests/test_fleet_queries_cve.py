@@ -37,12 +37,12 @@ def test_cve_filter_matches_exact_open_exposures_only(admin):
     assert q['filter']['cve']=='CVE-2024-1000'
     body=results(admin,q)
     assert [h['name'] for h in body['hosts']]==['exact','listed'] and body['matched_hosts']==2
-    assert 'not proof' in body['cve_coverage']
+    assert 'not proof' in body['cve_coverage'] and 'uncertain leaves the exposure open' in body['cve_coverage']
     row=body['hosts'][0]
     assert row['matching_exposure_count']==1
     assert row['matching_exposures'][0]|{'first_affected_at':0,'last_affected_at':0,'last_observed_at':0}=={
         'advisory_id':'USN-1','package':'openssl','ecosystem':'Ubuntu:24.04','first_affected_at':0,'first_affected_version':'1.0',
-        'last_affected_at':0,'last_affected_version':'1.0','last_observed_at':0,'fixed_version':'1.1','reopened':0}
+        'last_affected_at':0,'last_affected_version':'1.0','last_observed_at':0,'last_status':'affected','fixed_version':'1.1','reopened':0}
     assert never not in [h['id'] for h in body['hosts']]
 
 
@@ -99,3 +99,19 @@ def test_exposure_evidence_is_bounded_in_sql(admin):
     assert [e['package'] for e in row['matching_exposures']]==[f'pkg-{i:04d}' for i in range(EXPOSURES_PER_HOST)]
     assert loaded==[]
 
+
+
+def test_a_later_uncertain_scan_keeps_an_unresolved_exposure_and_says_so(admin):
+    # Review of d7e54eb: record_history() keeps an affected exposure open when a later scan is uncertain.
+    from app.advisories import record_history
+    host=add_host('uncertain')
+    def scan(status,at):
+        with Session() as s:
+            record_history(s,host,{'ecosystem':'Ubuntu:24.04','results':[{'package':{'name':'openssl'},'version':'1.0',
+                'applicability':[{'advisory_id':'USN-9','status':status,'cve_ids':['CVE-2024-4444']}]}]},now=at)
+            s.commit()
+    scan('affected',10.0);scan('uncertain',20.0)
+    body=results(admin,save(admin,'Uncertain',cve='CVE-2024-4444'))
+    exposure=body['hosts'][0]['matching_exposures'][0]
+    assert (exposure['last_affected_at'],exposure['last_observed_at'],exposure['last_status'])==(10.0,20.0,'uncertain')
+    assert 'previously classified' in body['cve_coverage'] and 'uncertain leaves the exposure open' in body['cve_coverage']
