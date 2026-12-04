@@ -259,6 +259,11 @@ _MECHANISMS: tuple[dict[str, Any], ...] = (
     {'id': 'exim', 'label': 'Exim pipe-transport, queryprogram and ${run} commands', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata',
      'locations': (_loc('/etc/exim4', ('debian',)), _loc('/var/lib/exim4', ('debian',)), _loc('/etc/exim', ('rpm',)))},
+    # gdm runs the Init, PostLogin, PreSession and PostSession display-manager scripts as root; a failing PostLogin
+    # or PreSession script blocks the login (#1405 increment 2).
+    {'id': 'gdm', 'label': 'GDM Init, PostLogin, PreSession and PostSession scripts run as root', 'trigger': 'login',
+     'scope': 'system', 'parse': 'metadata',
+     'locations': (_loc('/etc/gdm3', ('debian',)), _loc('/etc/gdm', ('rpm',)))},
     {'id': 'dbus_system', 'label': 'D-Bus system-bus activation services started on demand', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata',
      'locations': (_loc('/usr/local/share/dbus-1/system-services'), _loc('/usr/share/dbus-1/system-services'),
