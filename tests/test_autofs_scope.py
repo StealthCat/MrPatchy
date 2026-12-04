@@ -96,8 +96,10 @@ def test_master_removal_is_reported_once_both_inventories_cover_it():
     assert [(c['path'], c['kind']) for c in persistence.compare(before, after)['changes']] == [(MASTER, 'removed')]
 
 
-@pytest.mark.parametrize('extra', ['/etc/auto.master.d', '/etc/auto_master', '/etc/auto.misc', '/etc/autofs.conf',
-                                   '/etc/default/autofs', '/etc/sysconfig/autofs', '/etc/auto.master.rpmnew'])
+# /etc/autofs.conf and the service environment files are reviewed additive scope since #1375 increment 4
+# (tests/test_autofs_conf_scope.py); the credentials file stays out of scope.
+@pytest.mark.parametrize('extra', ['/etc/auto.master.d', '/etc/auto_master', '/etc/auto.misc',
+                                   '/etc/autofs_ldap_auth.conf', '/etc/auto.master.rpmnew'])
 def test_unreviewed_neighbouring_paths_remain_non_additive(extra):
     before = inventory()
     after = upgraded(before)
@@ -127,7 +129,7 @@ def test_catalogs_label_master_and_state_the_gap():
     assert rows['autofs']['observed_files'] == 1
     mechanism = next(m for m in startup_catalog._MECHANISMS if m['id'] == 'autofs')
     assert mechanism['parse'] == 'metadata' and mechanism['trigger'] == 'event' and mechanism['scope'] == 'system'
-    assert [(loc['path'], loc['families']) for loc in mechanism['locations']] == [(MASTER, ('debian', 'rpm'))]
+    assert [(loc['path'], loc['families']) for loc in mechanism['locations']][0] == (MASTER, ('debian', 'rpm'))
     assert all(MASTER in startup_catalog._all_locations(family) for family in ('debian', 'rpm'))
     assert any(MASTER in gap and 'is therefore not resolved' in gap and 'never looks up the map paths' in gap and 'auto.master.d' in gap and 'never complete' in gap
                for gap in startup_inventory.GAPS)
