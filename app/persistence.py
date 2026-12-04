@@ -1773,6 +1773,9 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         # runs its [hooks] shell commands, loads its [extensions] and offers its ! shell aliases.
                         # Metadata and SHA-256 only.
                         '/etc/mercurial',
+                        # Mercurial prefix configuration (#1932 increment 3): <prefix>/etc/mercurial beside an hg
+                        # in /usr/local/bin or /usr/bin, read before /etc/mercurial. Metadata and SHA-256 only.
+                        '/usr/local/etc/mercurial','/usr/etc/mercurial',
                         '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/request-key.d',
                         '/etc/clamav','/etc/clamd.d','/etc/freshclam.conf','/etc/dovecot',
                         '/etc/swanctl','/etc/strongswan','/etc/strongswan.conf','/etc/strongswan.d','/etc/ipsec.conf','/etc/ipsec.d','/etc/service','/etc/runit','/etc/sv','/etc/lighttpd',

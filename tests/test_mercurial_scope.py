@@ -107,8 +107,8 @@ def test_earlier_custom_mercurial_path_is_still_compared_after_promotion(stored,
     assert [(c['path'], c['kind']) for c in result['changes']] == [(customs[0]['path'], 'changed')]
 
 
-@pytest.mark.parametrize('extra', ['/etc/mercurial.bak', '/etc/mercurial-old', '/usr/local/etc/mercurial',
-                                   '/etc/hgrc', '/root/.hgrc', '/usr/lib/python3/dist-packages/mercurial'])
+@pytest.mark.parametrize('extra', ['/etc/mercurial.bak', '/etc/mercurial-old', '/opt/hg/etc/mercurial',
+                                   '/usr/local/etc/mercurial.bak', '/etc/hgrc', '/root/.hgrc', '/usr/lib/python3/dist-packages/mercurial'])
 def test_unreviewed_neighbouring_paths_remain_non_additive(extra):
     before = inventory()
     after = upgraded(before)
@@ -150,7 +150,7 @@ def test_duplicate_promoted_paths_are_rejected():
 
 
 @pytest.mark.parametrize('value', ['/etc/mercurial.bak', '/etc/mercurial-old/hgrc', '/etc/mercurialx/hgrc',
-                                   '/usr/local/etc/mercurial', '/etc/hgrc'])
+                                   '/opt/hg/etc/mercurial', '/etc/hgrc'])
 def test_sibling_paths_are_not_promoted_and_stay_additional_scope(value):
     assert not agent.promoted_custom_path(value)
     assert agent.validate_custom_paths([value])[-1] == value
@@ -168,15 +168,17 @@ def test_catalogs_label_paths_and_state_the_gap():
     assert startup_inventory.mechanism(ROOT + '/hgrc') == label
     assert startup_inventory.mechanism(ROOT + '/hgrc.d/hgext.rc') == label
     assert startup_inventory.mechanism('/etc/mercurial.bak/hgrc') == ('additional', 'Additional inventory scope')
-    assert startup_inventory.mechanism('/usr/local/etc/mercurial/hgrc') == ('additional', 'Additional inventory scope')
+    assert startup_inventory.mechanism('/opt/hg/etc/mercurial/hgrc') == ('additional', 'Additional inventory scope')
     rows = {r['id']: r for r in startup_inventory.catalog_rows(upgraded(inventory()))}
     assert rows['mercurial_system']['observed_files'] == 2
     mechanism = next(m for m in startup_catalog._MECHANISMS if m['id'] == 'mercurial_system')
     assert mechanism['parse'] == 'metadata' and mechanism['trigger'] == 'event' and mechanism['scope'] == 'system'
-    assert [(loc['path'], loc['families']) for loc in mechanism['locations']] == [(ROOT, ('debian', 'rpm'))]
+    assert [(loc['path'], loc['families']) for loc in mechanism['locations']] == [
+        (p, ('debian', 'rpm')) for p in ('/usr/local/etc/mercurial', '/usr/etc/mercurial', ROOT)]
     assert ROOT in startup_catalog._all_locations('debian') and ROOT in startup_catalog._all_locations('rpm')
     assert any(ROOT + ' ' in gap and 'hgrc.d' in gap and '[hooks]' in gap and 'not yet parsed' in gap
-               and '/usr/local/etc/mercurial' in gap and '.hg/hgrc' in gap for gap in startup_inventory.GAPS)
+               and '/usr/local/etc/mercurial' in gap and '/usr/etc/mercurial' in gap and 'PATH' in gap
+               and '.hg/hgrc' in gap for gap in startup_inventory.GAPS)
     # The contract from increment 1 reads what this directory holds.
     assert mercurial_system_config is not None
 
