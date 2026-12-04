@@ -218,16 +218,27 @@ const AdminTools=(()=>{
   };
  }
 
- /* ---------- Agent spool batch limit (server Agent health tab) ---------- */
+ /* ---------- Agent spool settings (server Agent health tab, #519/#1937) ---------- */
  function spoolBatchLimit(root,hostId){
-  root.innerHTML=`<h3>Event spool batch size</h3><p class="help">Sets the largest event batch the agent sends in one delivery (16–1024 KiB). Saving contacts the agent over SSH and checks the result by reading it back. Nothing is saved if the agent does not confirm the change.</p><form id="spool-limit-form" class="inline-form"><label>Batch limit · KiB<input name="kib" type="number" min="16" max="1024" step="1" required value="256"></label><button class="primary">Apply to agent</button></form><p class="help" role="status" id="spool-limit-status"></p>`;
+  const MB=1000000;
+  root.innerHTML=`<h3>Event spool settings</h3><p class="help">The batch limit sets the largest event batch the agent sends in one delivery (16–1024 KiB). Capacity caps the queued events kept on the server while the controller cannot collect them (8–1000 MB, default 48). The free-space reserve keeps that much disk free on the spool's filesystem (0–64000 MB, 0 turns it off). When either limit is reached the agent removes the oldest queued batches first and counts them as capacity loss. Saving contacts the agent over SSH and checks the result by reading it back. Nothing is saved if the agent does not confirm the change.</p><form id="spool-limit-form" class="inline-form"><label>Batch limit · KiB<input name="kib" type="number" min="16" max="1024" step="1" required value="256"></label><label>Capacity · MB<input name="capacity" type="number" min="8" max="1000" step="1" required value="48"></label><label>Free-space reserve · MB<input name="reserve" type="number" min="0" max="64000" step="1" required value="0"></label><button class="primary">Apply to agent</button></form><p class="help" role="status" id="spool-limit-status"></p>`;
   const form=root.querySelector('#spool-limit-form');
+  // Prefill from the last reported agent values so saving one field keeps the others.
+  api('/hosts/'+encodeURIComponent(hostId)+'/spool-health').then(health=>{
+   const q=health&&health.queue;if(!q||!form.isConnected||form.dataset.edited)return;
+   if(Number.isInteger(q.batch_limit_bytes))form.elements.kib.value=Math.round(q.batch_limit_bytes/1024);
+   if(Number.isInteger(q.capacity_bytes)&&q.capacity_bytes%MB===0)form.elements.capacity.value=q.capacity_bytes/MB;
+   if(q.reserve&&Number.isInteger(q.reserve.reserve_bytes)&&q.reserve.reserve_bytes%MB===0)form.elements.reserve.value=q.reserve.reserve_bytes/MB;
+  }).catch(()=>{});
+  form.oninput=()=>{form.dataset.edited='1';};
   form.onsubmit=async event=>{
-   event.preventDefault();const kib=Number(form.elements.kib.value);
+   event.preventDefault();const kib=Number(form.elements.kib.value),capacity=Number(form.elements.capacity.value),reserve=Number(form.elements.reserve.value);
    const status=root.querySelector('#spool-limit-status');
-   if(!Number.isInteger(kib)||kib<16||kib>1024){status.textContent='Enter a whole number from 16 to 1024.';return;}
-   const result=await run(form.querySelector('button'),status,()=>api('/operations/'+encodeURIComponent(hostId)+'/spool','PUT',{batch_limit_bytes:kib*1024}));
-   if(result&&status.isConnected)status.textContent=`The agent confirmed a ${Math.round(result.batch_limit_bytes/1024)} KiB batch limit.`;
+   if(!Number.isInteger(kib)||kib<16||kib>1024){status.textContent='Enter a batch limit from 16 to 1024 KiB.';return;}
+   if(!Number.isInteger(capacity)||capacity<8||capacity>1000){status.textContent='Enter a capacity from 8 to 1000 MB.';return;}
+   if(!Number.isInteger(reserve)||reserve<0||reserve>64000){status.textContent='Enter a free-space reserve from 0 to 64000 MB.';return;}
+   const result=await run(form.querySelector('button'),status,()=>api('/operations/'+encodeURIComponent(hostId)+'/spool','PUT',{batch_limit_bytes:kib*1024,capacity_bytes:capacity*MB,reserve_bytes:reserve*MB}));
+   if(result&&status.isConnected)status.textContent=`The agent confirmed a ${Math.round(result.batch_limit_bytes/1024)} KiB batch limit, ${Math.round(result.capacity_bytes/MB)} MB capacity and ${result.reserve_bytes?Math.round(result.reserve_bytes/MB)+' MB free-space reserve':'no free-space reserve'}.`;
   };
  }
 

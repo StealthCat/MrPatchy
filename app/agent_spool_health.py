@@ -53,6 +53,13 @@ def lifecycle(host):
     return 'enabled' if getattr(host,'enabled',True) else 'disabled'
 
 
+def reserve(value):
+    """Validated free-space reserve counters (#1937); None for agents that predate them."""
+    if not isinstance(value,dict):return None
+    return {'reserve_bytes':count(value.get('reserve_bytes')),'free_bytes':count(value.get('free_bytes')),
+            'evicted_batches':count(value.get('evicted_batches')),'unmeasured':count(value.get('unmeasured'))}
+
+
 def health(host,now=None):
     now=time.time() if now is None else now
     telemetry=host.telemetry if isinstance(host.telemetry,dict) else {}
@@ -83,7 +90,7 @@ def health(host,now=None):
     return {**result,**age,'status':'stale' if stale else 'fresh','pressure':pressure(utilization),
             'thresholds':{'warning_percent':WARNING_PERCENT,'critical_percent':CRITICAL_PERCENT},
             'queue':{'pending_batches':pending,'queued_bytes':queued,'capacity_bytes':capacity,'utilization_percent':utilization,
-                     'batch_limit_bytes':count(spool.get('batch_limit_bytes'))},
+                     'batch_limit_bytes':count(spool.get('batch_limit_bytes')),'reserve':reserve(spool.get('reserve'))},
             'loss':{'dropped_batches':dropped,'lost_observations':lost_observations,'by_reason':loss,'unclassified_batches':unclassified}}
 
 

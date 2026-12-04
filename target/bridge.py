@@ -748,13 +748,20 @@ def agent_status():
             'active':active_code==0 and active=='active','enabled':enabled_code==0 and enabled=='enabled',
             'unit_path':values.get('FragmentPath'),'dropins':values.get('DropInPaths','').split()}
 
-def spool_configuration(path):
+def spool_settings(path):
+    """Return the stored spool.json bytes (None when absent) and effective settings."""
     agent=managed('agent')
     try:
         info = path.lstat()
     except FileNotFoundError:
-        return None, agent.DEFAULT_SPOOL_BATCH_BYTES
-    return agent.read_spool_config(path, info)
+        return None, {'batch_limit_bytes': agent.DEFAULT_SPOOL_BATCH_BYTES,
+                      'capacity_bytes': agent.SPOOL_CAPACITY_BYTES,
+                      'reserve_bytes': agent.DEFAULT_SPOOL_RESERVE_BYTES}
+    return agent.read_spool_settings(path, info)
+
+def spool_configuration(path):
+    data, settings = spool_settings(path)
+    return data, settings['batch_limit_bytes']
 
 def spool_service_active():
     state, diagnostics = bounded(
@@ -767,13 +774,21 @@ def spool_service_active():
     return state == 'active'
 
 def spool_config_status():
-    _, limit = spool_configuration(ROOT / 'spool.json')
-    return {'version': 1, 'batch_limit_bytes': limit, 'active': spool_service_active()}
+    _, settings = spool_settings(ROOT / 'spool.json')
+    return {'version': 1, **settings, 'active': spool_service_active()}
 
-def configure_spool(batch_limit_bytes):
+def configure_spool(batch_limit_bytes, capacity_bytes=None, reserve_bytes=None):
+    """Persist validated spool settings and restart the collector (#519, #1937).
+
+    Omitted capacity and reserve mean the defaults, as for requests from older controllers."""
     if type(batch_limit_bytes) is not int or not 16*1024<=batch_limit_bytes<=1024*1024:
         raise ValueError('Spool batch limit must be an integer from 16384 through 1048576 bytes')
-    config={'version':1,'batch_limit_bytes':batch_limit_bytes}
+    agent = managed('agent')
+    try:
+        config = agent.spool_config_document(batch_limit_bytes, capacity_bytes, reserve_bytes)
+    except ValueError:
+        raise ValueError('Spool capacity must be an integer from %d through %d bytes and the free-space reserve from 0 through %d bytes'
+                         % (agent.MIN_SPOOL_CAPACITY_BYTES, agent.MAX_SPOOL_CAPACITY_BYTES, agent.MAX_SPOOL_RESERVE_BYTES)) from None
     path = ROOT / 'spool.json'
     previous, _ = spool_configuration(path)
     was_active = spool_service_active()
@@ -802,7 +817,9 @@ def configure_spool(batch_limit_bytes):
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
             raise RuntimeError('Spool configuration failed and recovery could not be verified') from None
         raise RuntimeError('Spool configuration failed: previous configuration and service state restored') from None
-    return {'configured':True,**config}
+    return {'configured':True,'version':1,'batch_limit_bytes':batch_limit_bytes,
+            'capacity_bytes':config.get('capacity_bytes',agent.SPOOL_CAPACITY_BYTES),
+            'reserve_bytes':config.get('reserve_bytes',agent.DEFAULT_SPOOL_RESERVE_BYTES)}
 
 def handle(req):
     action = req.get('action')
@@ -868,7 +885,7 @@ def handle(req):
             try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             except BlockingIOError:return {'busy':True}
             return {'busy':False}
-    if action == 'spool-config':return configure_spool(req.get('batch_limit_bytes'))
+    if action == 'spool-config':return configure_spool(req.get('batch_limit_bytes'),req.get('capacity_bytes'),req.get('reserve_bytes'))
     if action == 'spool-config-status':return spool_config_status()
     if action == 'observability':
         if type(req.get('ebpf')) is not bool:raise ValueError('Boolean eBPF setting required')
