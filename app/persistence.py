@@ -1784,6 +1784,10 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         # kdump-utils capture environment runs their executable entries as root after a kernel
                         # crash. Metadata and SHA-256 only.
                         '/etc/kdump',
+                        # PAM service stacks (#1564 increment 5): /etc/pam.d, which every PAM-using program reads
+                        # to choose the modules (pam_exec.so, pam_namespace.so) it loads and runs on each
+                        # authentication and session. Metadata and SHA-256 only.
+                        '/etc/pam.d',
                         '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/request-key.d',
                         '/etc/clamav','/etc/clamd.d','/etc/freshclam.conf','/etc/dovecot',
                         '/etc/swanctl','/etc/strongswan','/etc/strongswan.conf','/etc/strongswan.d','/etc/ipsec.conf','/etc/ipsec.d','/etc/service','/etc/runit','/etc/sv','/etc/lighttpd',
