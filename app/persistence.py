@@ -1746,6 +1746,9 @@ def validate(inventory):
 # HAProxy configuration (#1555): the master forks program sections and runs lua-load files while it parses
 # haproxy.cfg, as root under the packaged unit, and workers fork external-check commands; /etc/haproxy on
 # both families, and the /etc/default/haproxy (Debian) or /etc/sysconfig/haproxy (RPM) unit environment files only.
+# ifplugd (#1377 increment 4): ifplugd runs /etc/ifplugd/ifplugd.action, and through run-parts every
+# action.d program, as root on every link up and down; the init script and the udev hotplug agent source
+# /etc/default/ifplugd as root shell code. /etc/ifplugd and /etc/default/ifplugd only, metadata and SHA-256.
 # DKMS (#1524): dkms sources /etc/dkms/framework.conf, framework.conf.d/*.conf and per-module overrides
 # such as /etc/dkms/<module>.conf with bash as root on every add, build, install and status; /etc/dkms only.
 # The /usr/src listing (#1524 increment 4) captures only each /usr/src/<module>-<version>/dkms.conf, which dkms
@@ -1779,6 +1782,7 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         '/etc/cups',
                         '/etc/squid',
                         '/etc/haproxy','/etc/default/haproxy','/etc/sysconfig/haproxy',
+                        '/etc/ifplugd','/etc/default/ifplugd',
                         '/etc/dkms','/usr/src',
                         '/etc/exim4','/var/lib/exim4','/etc/exim',
                         '/etc/security/namespace.conf','/etc/security/namespace.d','/etc/security/namespace.init')+DBUS_SERVICE_DIRS
