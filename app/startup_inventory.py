@@ -1,5 +1,5 @@
 """Read-only review of bounded stored startup metadata and parsed cron jobs, never job/default attestation."""
-from . import autofs_program_maps, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_command_line, dhcpd_execute, dovecot_services, git_system_config, haproxy_programs, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_ipsec_conf, strongswan_updown
+from . import autofs_program_maps, dbus_system_activation, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_command_line, dhcpd_execute, dovecot_services, git_system_config, haproxy_programs, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_ipsec_conf, strongswan_updown
 from .db import Host
 from .incidents import digest
 import fnmatch
@@ -96,7 +96,7 @@ GAPS=[
     'DKMS: the /etc/dkms directory (framework.conf, the framework.conf.d drop-ins, per-module overrides such as <module>.conf or <module>-<version>.conf, and any other files it holds, such as signing helpers or packaging templates) is hashed as startup files by agents that report it. dkms sources framework.conf, every framework.conf.d/*.conf file and each matching per-module override with bash as root on every add, build, install, status and remove, including when a kernel package or module package triggers it, so any line in them runs as root. Agents that report them also reduce framework.conf, each non-hidden framework.conf.d/*.conf drop-in and each top-level /etc/dkms/*.conf override, from the hashed bytes, to their non-comment lines (a line the best-effort credential redaction would change or over 4096 characters is withheld by number, and more than 1024 lines truncate; either makes the view incomplete). This view evaluates them with the dkms 3.0.11 rules: the framework files in source order, whether each holds only literal assignments, the dkms_tree and sign_file they set, and each override\'s POST_ADD, PRE_BUILD, POST_BUILD, PRE_INSTALL, POST_INSTALL and POST_REMOVE hook and MAKE, MAKE_MATCH and CLEAN values, including values dkms re-parses and command substitutions that run when it sources them. Agents that report it also list /usr/src once (never walking the source trees) and reduce each /usr/src/<module>-<version>/dkms.conf the same way; when the file\'s literal PACKAGE_NAME and PACKAGE_VERSION name its directory, this view evaluates that module\'s chain (dkms.conf, then its /etc/dkms overrides) and shows where each hook program would run from. Modules whose source tree is elsewhere, which modules are actually added to the dkms tree (/var/lib/dkms) and for which kernels, the hook scripts and their executable bits, which MAKE a kernel selects, the kernel postinst.d hooks that start dkms, whether dkms is installed and the programs themselves are not observed or evaluated, so the result is never complete.',
     'pam_namespace: /etc/security/namespace.conf, the /etc/security/namespace.d drop-in directory and the default init script /etc/security/namespace.init are hashed as startup files, as metadata and SHA-256 only, by agents that report them. The mode shows whether namespace.init is executable. Agents that report them also reduce namespace.conf and each non-hidden namespace.d/*.conf drop-in, from the hashed bytes, to the lines pam_namespace reads (comments and blank lines dropped; a line over 8192 characters is withheld and more than 1024 lines truncate, either making the view incomplete). This view evaluates which polyinstantiated directories they configure, which init script (namespace.init or a per-directory iscript=) runs as root on every session open with which argv, whether the script state from the recorded mode makes the session fail, and whether a configuration error fails every session. The Linux-PAM version that decides the argv form is not verified. Which PAM services load pam_namespace.so and with which arguments, iscript= programs outside /etc/security/namespace.d, the rest of /etc/security, the polyinstantiated instance directories, whether any session uses pam_namespace and the scripts\' behaviour are not observed or evaluated. A custom /etc/security path saved earlier keeps its own scope and leaves these three paths to built-in scope.',
     'HAProxy: the /etc/haproxy directory (haproxy.cfg, the RPM-family conf.d directory, error pages, Lua files and any other files it holds, including certificates and keys, as metadata and SHA-256 only) and the Debian-family /etc/default/haproxy or RPM-family /etc/sysconfig/haproxy unit environment files (which supply CONFIG, EXTRAOPTS and OPTIONS) are hashed as startup files. Agents that report it tokenize /etc/haproxy/haproxy.cfg and each .cfg file the RPM-family unit loads from /etc/haproxy/conf.d, from the hashed bytes, with the HAProxy 2.8 parse_line rules and keep only the words the evaluation reads (section headers, dot directives, check-type options, external-check, master-worker, chroot, lua-load, default-path and program command lines in full; server, user and group lines with their first value; every other line as its keyword alone, so userlist passwords and stats credentials stay on the host). This view shows which program sections the master process starts with which argv and as which user, which external-check commands workers fork for health checks, and which lua-load and lua-load-per-thread files run as root while the configuration is parsed. command and lua-load values use the same best-effort redaction as cron commands, and kept text is bounded to 512 characters; either makes the view incomplete, as does a line using $.SECTION. The conf.d files are evaluated after haproxy.cfg as one configuration, in the order HAProxy loads them: entries whose name does not start with a dot and whose first .cfg ends the name, sorted by byte value (HAProxy does not set a locale); directories and other non-regular entries are skipped, as HAProxy skips them. The Debian-family unit loads haproxy.cfg only, so entries from conf.d run there only when the unit is changed. A conf.d file from an older agent, not UTF-8 or behind a symlink, a symlinked conf.d directory and an incomplete /etc/haproxy inventory are blocking gaps. Configuration files and Lua files outside /etc/haproxy, the -f arguments set in the service unit or a drop-in, the startup working directory, whether haproxy runs and the programs, check commands and Lua code themselves are not observed or evaluated. A custom /etc/default or /etc/sysconfig path saved earlier keeps its own scope and leaves these files to built-in scope.',
-    'D-Bus system bus: agents that report them list /usr/local/share/dbus-1/system-services, /usr/share/dbus-1/system-services and /lib/dbus-1/system-services once each and hash their top-level *.service files, as metadata and SHA-256 only (symlinked files are recorded, not followed, and at most 128 files per directory are captured). When any client asks for a name that is not yet owned, dbus-daemon --system either asks systemd to start the file\'s SystemdService= unit or has the setuid-root dbus-daemon-launch-helper run its Exec= command as its User=, usually root. On merged-usr hosts /lib is a symlink to usr/lib and is not followed: the /lib directory is reported missing when /usr/lib/dbus-1/system-services is also absent, and is a coverage gap otherwise. A saved custom path that equals, contains or is inside one of these directories keeps its own walk instead of the listing. The files are not yet parsed, so which name each file activates, its Exec command, User and SystemdService, <servicedir> entries in /etc/dbus-1/system.conf, /usr/share/dbus-1/system.conf and system.d, session-bus services, whether dbus-daemon runs and the programs themselves are not evaluated.',
+    'D-Bus system bus: agents that report them list /usr/local/share/dbus-1/system-services, /usr/share/dbus-1/system-services and /lib/dbus-1/system-services once each and hash their top-level *.service files, as metadata and SHA-256 only (symlinked files are recorded, not followed, and at most 128 files per directory are captured). When any client asks for a name that is not yet owned, dbus-daemon --system either asks systemd to start the file\'s SystemdService= unit or has the setuid-root dbus-daemon-launch-helper run its Exec= command as its User=, usually root. On merged-usr hosts /lib is a symlink to usr/lib and is not followed: the /lib directory is reported missing when /usr/lib/dbus-1/system-services is also absent, and is a coverage gap otherwise. A saved custom path that equals, contains or is inside one of these directories keeps its own walk instead of the listing. Agents that report them also reduce each captured regular file, from the hashed bytes, to the first [D-BUS Service] Name, Exec, User, SystemdService and AssumedAppArmorLabel values, with the same best-effort Exec redaction as cron commands, and report each fully listed directory\'s readdir() order. This view evaluates them with the dbus 1.14.10 rules: which file dbus-daemon loads first for each name, whether activation hands off to a systemd unit, waits for systemd or runs dbus-daemon-launch-helper, which <Name>.service file the helper reads, and the exact argv and User it runs. A directory without a recorded order, a symlinked or truncated file and a redacted Exec are gaps. The view assumes the packaged default <servicedir> list and --systemd-activation, because the <servicedir> entries in /etc/dbus-1/system.conf, /usr/share/dbus-1/system.conf and system.d and the dbus-daemon command line are not observed, so the result is never complete. Session-bus services, whether dbus-daemon runs, whether the User account exists, bus security policy, the systemd units named by SystemdService and the programs themselves are not evaluated.',
     'Symlink targets are recorded, not followed. Custom scope does not imply individual jobs or referenced scripts were inspected.',
     'Package ownership/default authenticity and custom-versus-vendor origin are not assessed; no AI classification is made.',
     'Exception for at queues: Debian-family at job files in /var/spool/cron/atjobs are parsed into a queue, job number, scheduled time, owner and up to 32 command lines from the hashed bytes by agents that report them. Exported environment values are counted, never stored; commands use the same best-effort redaction; unrecognized layouts are shown as unparsed. Whether atd runs is not evaluated, and the RHEL-family /var/spool/at queue is outside built-in scope.',
@@ -2113,6 +2113,70 @@ def runit_view(inventory):
             'limits':{'services':RUNIT_MAX_SERVICES,'programs_per_service':RUNIT_MAX_PROGRAMS,'gaps':RUNIT_MAX_GAPS},
             'complete':False,'gaps':gaps[:RUNIT_MAX_GAPS],'gaps_omitted':gaps_omitted,'origin':'not_assessed','authorizes_response':False,
             'contract_version':result['contract_version']}
+# D-Bus system-bus activation (#1874 increment 4): one evaluation of the reduced service keys agents report.
+DBUS_ROOTS=dbus_system_activation.DEFAULT_SERVICE_DIRS
+DBUS_MECHANISMS=('dbus_system_local','dbus_system','dbus_system_lib')
+# Display limits: the view lists at most this many services, skipped files and gaps, and reports what it omits.
+DBUS_MAX_SERVICES=200
+DBUS_MAX_SKIPPED=100
+DBUS_MAX_GAPS=100
+_DBUS_SERVICE_KEYS=('name','route','runs','reason','unit','run_as','argv','exec','helper_argv','helper_file','helper_name',
+                    'detail','account_resolution','executable_absolute','differs_from_daemon_entry')
+_DBUS_GAP_TEXT={'unobserved_directory':'This agent did not report a complete readdir() order for this directory, so the files dbus-daemon loads from it are not known.',
+                'unobserved_file':'This file is a symlink, was truncated by the agent or was not reduced, so its keys are not known.',
+                'input_limit':'More service files than the contract evaluates.',
+                'exec_redacted':'The Exec line was redacted by the agent, so the argv shown is not exact.'}
+
+
+def dbus_text_search(entry):
+    keys=(entry.get('dbus_service') or {}).get('keys') or {}
+    return ' '.join(str(keys.get(k) or '') for k in ('Name','Exec','User','SystemdService'))
+
+
+def dbus_system_view(inventory):
+    """Evaluate app/dbus_system_activation over the reduced service keys and readdir order agents report.
+
+    Nothing is read from the host. The packaged default <servicedir> list and --systemd-activation are assumed and
+    disclosed as blocking gaps, because system.conf, system.d and the dbus-daemon command line are not observed.
+    Never a safety verdict and never authorizes a response."""
+    inputs=dbus_system_activation.inputs_from_inventory(inventory)
+    result=dbus_system_activation.assess(**inputs)
+    gaps=[{'code':'service_dirs_not_observed','blocking':True,
+           'detail':'The <servicedir> entries in /etc/dbus-1/system.conf, /usr/share/dbus-1/system.conf and system.d are not observed; the packaged default directories are assumed.'},
+          {'code':'daemon_not_observed','blocking':True,
+           'detail':'Whether dbus-daemon --system runs, and with --systemd-activation as the packaged unit starts it, is not observed. Without it, SystemdService= hand-offs would run through the launch helper instead.'}]
+    if inventory['state']!='collected':
+        gaps.append({'code':'collection_incomplete','blocking':True,'detail':'The stored collection is incomplete, so a file that was not recorded may still exist.'})
+    for g in result['gaps']:
+        gaps.append({'code':g['code'],'blocking':g['code'] in dbus_system_activation.BLOCKING_GAPS,'path':str(g.get('path',''))[:300],
+                     'detail':_DBUS_GAP_TEXT.get(g['code'],'')})
+    def service(s):
+        entry=s['daemon_entry']
+        item={k:(list(s[k]) if isinstance(s[k],list) else s[k]) for k in _DBUS_SERVICE_KEYS if k in s}
+        item['daemon_entry']={'path':entry['path'],'user':entry['user'],'systemd_service':entry['systemd_service'],
+                              'assumed_apparmor_label':entry['assumed_apparmor_label'],'canonical_file_name':entry['canonical_file_name']}
+        if 'helper_tried' in s:item['helper_tried']=[{k:t[k] for k in ('path','state','detail') if k in t} for t in s['helper_tried']]
+        return item
+    services=[service(s) for s in result['services'][:DBUS_MAX_SERVICES]]
+    skipped=[{k:x[k] for k in ('path','reason','detail','name','winner') if k in x} for x in result['skipped_files'][:DBUS_MAX_SKIPPED]]
+    services_omitted=max(0,len(result['services'])-DBUS_MAX_SERVICES)
+    skipped_omitted=max(0,len(result['skipped_files'])-DBUS_MAX_SKIPPED)
+    runs=sum(s['runs'] is True for s in result['services'])
+    runs_listed=sum(s['runs'] is True for s in services)
+    if services_omitted or skipped_omitted:
+        gaps.append({'code':'display_truncated','blocking':False,
+                     'detail':f'This view lists at most {DBUS_MAX_SERVICES} services and {DBUS_MAX_SKIPPED} skipped files; '
+                              f'{services_omitted} services ({runs-runs_listed} that start a program) and {skipped_omitted} skipped files were evaluated but are not listed.'})
+    gaps_omitted=max(0,len(gaps)-DBUS_MAX_GAPS)
+    return {'service_dirs':list(result['service_dirs']),'observed_dirs':[d for d,names in inputs['directories'].items() if names is not None],
+            'services':services,'service_count':len(result['services']),'services_omitted':services_omitted,
+            'runs':runs,'runs_listed':runs_listed,'skipped_files':skipped,'skipped_count':len(result['skipped_files']),'skipped_omitted':skipped_omitted,
+            'limits':{'services':DBUS_MAX_SERVICES,'skipped_files':DBUS_MAX_SKIPPED,'gaps':DBUS_MAX_GAPS},
+            'helper':dbus_system_activation.HELPER,'systemd_activation_assumed':True,'not_modeled':list(result['not_modeled']),
+            'complete':False,'gaps':gaps[:DBUS_MAX_GAPS],'gaps_omitted':gaps_omitted,'origin':'not_assessed','authorizes_response':False,
+            'contract_version':result['contract_version'],'fingerprint':result['fingerprint']}
+
+
 # lighttpd configuration (#1603): agents report each /etc/lighttpd/**/*.conf file as the contract's tokens.
 LIGHTTPD_ROOT='/etc/lighttpd'
 # Strings the agent did not retain are rebuilt as this marker; a command that contains it is not trusted.
@@ -2464,7 +2528,7 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         jobs=' '.join(str(j['account'] or '')+' '+j['command'] for j in entry.get('cron',{}).get('jobs',()))
         # Built-in paths added after the baseline was collected were never compared, so they are not "unchanged".
         if changes is not None and within(entry['path'],newly) and not within(entry['path'],earlier):row['change']='not_in_baseline'
-        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+ipsec_conf_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+git_system_text_search(entry)+' '+samba_text_search(entry)+' '+collectd_text_search(entry)+' '+cups_text_search(entry)+' '+pam_namespace_text_search(entry)+' '+squid_text_search(entry)+' '+haproxy_text_search(entry)+' '+dkms_text_search(entry)).casefold():rows.append(row)
+        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+ipsec_conf_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+git_system_text_search(entry)+' '+samba_text_search(entry)+' '+collectd_text_search(entry)+' '+cups_text_search(entry)+' '+pam_namespace_text_search(entry)+' '+squid_text_search(entry)+' '+haproxy_text_search(entry)+' '+dkms_text_search(entry)+' '+dbus_text_search(entry)).casefold():rows.append(row)
     rows.sort(key=lambda r:r['path'])
     rows=with_at_jobs(rows,inventory,q,changes)
     # One runit evaluation (#1628), on the first matching runit row: /etc/service itself when it was recorded.
@@ -2490,6 +2554,14 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
     if persistence.DKMS_DIR in inventory['scope']:
         holder=next((r for r in rows if r['path']==persistence.DKMS_FRAMEWORK),None) or next((r for r in rows if r['mechanism'] in ('dkms','dkms_modules')),None)
         if holder is not None:holder['dkms']=dkms_view(inventory)
+    # One D-Bus activation evaluation (#1874), on the first listed service-file row; with no matching row, on the first
+    # page when a default service directory is in scope and the search matches it.
+    dbus=None
+    if any(root in inventory['scope'] for root in DBUS_ROOTS):
+        holder=next((r for r in rows if r['mechanism'] in DBUS_MECHANISMS),None)
+        if holder is not None:holder['dbus_system']=dbus_system_view(inventory)
+        elif offset==0 and any(q.casefold() in (prefix+' '+label).casefold() for key,label,prefix in CATALOG if key in DBUS_MECHANISMS and prefix in inventory['scope']):
+            dbus=dbus_system_view(inventory)
     catalog=catalog_rows(inventory)
     parsed=[e for e in inventory['entries'] if 'cron' in e]
     cron={'files':len(parsed),'jobs':sum(len(e['cron']['jobs']) for e in parsed),'unparsed':sum(e['cron']['unparsed'] for e in parsed),
@@ -2500,4 +2572,5 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         'inspection_id':latest['id'],'created':latest['created'],'baseline_state':assessment['state'],'catalog':catalog,'scope':inventory['scope'],
         'missing_roots':inventory['missing_roots'],'newly_in_scope':newly,'skipped':inventory['skipped'],'gaps':GAPS+inventory['gaps'],
         **({'runit': runit} if runit is not None and offset == 0 else {}),
+        **({'dbus_system':dbus} if dbus is not None else {}),
         'note':'Only files present in this bounded stored receipt. Missing files/mechanisms are not proof of absence or safety; removed files remain in baseline differences.'}

@@ -293,6 +293,7 @@ const assert=require('assert/strict');
     await require('./ui_startup_strongswan.cjs')(page,capture);
     await require('./ui_startup_ipsec_conf.cjs')(page,capture);
     await require('./ui_startup_runit.cjs')(page,capture);
+    await require('./ui_startup_dbus.cjs')(page,capture);
     await require('./ui_startup_lighttpd.cjs')(page,capture);
     await require('./ui_server_directory.cjs')(page,capture);
     await require('./ui_server_directory_ai.cjs')(page,capture);
