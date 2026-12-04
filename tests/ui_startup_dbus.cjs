@@ -33,7 +33,7 @@ module.exports=async(page,capture)=>{
   assert.match(text,/Hands off to systemd unit dbus-org\.freedesktop\.hostname1\.service/);
   assert.match(text,/Waits for systemd/);
   assert.match(text,/file name differs from Name=[\s\S]*Does not run: No User= in the loaded file/);
-  assert.match(text,/<img src=x onerror=window\.__dbusInjected=true>[\s\S]*<script>window\.__dbusInjected=1<\/script> as <b>nobody<\/b>[\s\S]*not the file the daemon loaded · relative executable/);
+  assert.match(text,/<img src=x onerror=window\.__dbusInjected=true>[\s\S]*<script>window\.__dbusInjected=1<\/script> as <b>nobody<\/b>[\s\S]*not the file the daemon loaded\) · relative executable/);
   await page.locator('.startup-dbus-skipped summary').click();
   const skipped=await page.locator('.startup-dbus-skipped').innerText();
   assert.match(skipped,/org\.example\.Broken\.service Not loaded · invalid_escape/);assert.match(skipped,/Name already loaded from \/usr\/local\/share/);
