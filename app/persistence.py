@@ -1783,6 +1783,10 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         '/etc/cups',
                         # fail2ban (#1263 increment 2): hash all configuration as metadata and SHA-256 only.
                         '/etc/fail2ban',
+                        # kdump hook directories (#1538 increment 4): /etc/kdump/pre.d, post.d and emergency.d; the
+                        # kdump-utils capture environment runs their executable entries as root after a kernel
+                        # crash. Metadata and SHA-256 only.
+                        '/etc/kdump',
                         '/etc/squid',
                         '/etc/haproxy','/etc/default/haproxy','/etc/sysconfig/haproxy',
                         '/etc/dkms','/usr/src',
