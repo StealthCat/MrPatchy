@@ -38,4 +38,36 @@ module.exports=async(page,capture)=>{
  await page.getByRole('button',{name:'Save patch policy'}).click();
  await page.locator('#section-save-result').filter({hasText:'Patch policy saved'}).waitFor();
  assert.equal((await settings()).resource_attention_percent,before);
+
+ const warning=page.getByLabel('Agent spool warning · % used');
+ const critical=page.getByLabel('Agent spool critical · % used');
+ const save=page.getByRole('button',{name:'Save patch policy'});
+ const status=page.locator('#section-save-result');
+ const saved=await settings();
+ assert.equal(await warning.inputValue(),String(saved.spool_warning_percent));
+ assert.equal(await critical.inputValue(),String(saved.spool_critical_percent));
+ await warning.fill('60');
+ await critical.fill('60');
+ await save.click();
+ await status.filter({hasText:'Spool warning percentage must be lower'}).waitFor();
+ assert.equal((await settings()).spool_warning_percent,saved.spool_warning_percent);
+ await critical.fill('75');
+ await save.click();
+ await status.filter({hasText:'Patch policy saved'}).waitFor();
+ await page.reload();
+ await warning.waitFor();
+ assert.equal(await warning.inputValue(),'60');
+ assert.equal(await critical.inputValue(),'75');
+ for(const width of [320,768,1440]){
+  await page.setViewportSize({width,height:1000});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'spool thresholds overflow at '+width);
+  await capture?.('settings-patching-spool-'+width);
+ }
+ await warning.fill(String(saved.spool_warning_percent));
+ await critical.fill(String(saved.spool_critical_percent));
+ await save.click();
+ await status.filter({hasText:'Patch policy saved'}).waitFor();
+ const restored=await settings();
+ assert.equal(restored.spool_warning_percent,saved.spool_warning_percent);
+ assert.equal(restored.spool_critical_percent,saved.spool_critical_percent);
 };
