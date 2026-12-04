@@ -1,3 +1,7 @@
+## 1.188.4 — 2026-12-04
+
+1. [PR #2137](https://github.com/StealthCat/MrPatchy/pull/2137): Add GDM display-manager script and configuration directories (`/etc/gdm3` and `/etc/gdm`) to Startup Files as metadata and SHA-256 only. Both are additive built-in scope, so earlier baselines keep comparing and list the new roots as newly in scope; saved custom paths inside them remain valid. Limits: files are not parsed or executed, and which script GDM selects for a display or its login effects are not evaluated; follow-up remains in #1405. No schema, route, authentication, scheduling, AI or response-authorization change. (Refs #1405)
+
 ## 1.188.3 — 2026-12-04
 
 1. [PR #2138](https://github.com/StealthCat/MrPatchy/pull/2138): Add `/etc/ifplugd` and Debian `/etc/default/ifplugd` to built-in startup inventory as metadata and SHA-256 only, with Startup Files labels and a coverage-gap note. Compatibility: ifplugd hosts report additional inventory after agent update; earlier baselines list the new roots as newly in scope, and saved custom paths inside the promoted paths remain valid. Limits: configuration and command contents are not parsed or evaluated, and action scripts are not run; follow-up scope remains tracked under #1377. No schema, route, authentication, scheduling, AI or response-authorization change.
