@@ -1,3 +1,7 @@
+## 1.188.7 — 2026-12-04
+
+1. [PR #2141](https://github.com/StealthCat/MrPatchy/pull/2141): Add `/etc/kdump` and its crash-capture hook directories to Startup Files as additive built-in scope, with metadata and SHA-256 only. Earlier baselines list the root as newly in scope; saved custom paths within it remain valid. Limits: hook files are not read, parsed or run, empty directories are not inventoried, and hook evaluation remains in #1538. No schema, route, authentication, scheduling, AI or response-authorization change. (Refs #1538)
+
 ## 1.188.6 — 2026-12-04
 
 1. [PR #2140](https://github.com/StealthCat/MrPatchy/pull/2140): Add `/etc/autofs.conf` and the platform service environment file (`/etc/default/autofs` on Debian/Ubuntu, `/etc/sysconfig/autofs` on RHEL-family) to Startup Files as metadata and SHA-256 only. Earlier baselines list the paths as newly in scope, not as added files; update agents to collect them. Limits: the files are not parsed, and master maps or programs they name are neither read nor run. No schema, authentication, scheduling, AI, API or response-authorization change. (Refs #1375)
