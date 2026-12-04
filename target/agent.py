@@ -1349,7 +1349,7 @@ def parse_dbus_service(data):
 # Explicit scope only: this inventory is not a complete enumeration of persistence.
 PERSISTENCE_ROOTS = ('/etc/systemd/system','/etc/cron.d','/etc/cron.daily',
                      '/etc/cron.hourly','/etc/cron.weekly','/etc/cron.monthly',
-                     '/var/spool/cron','/etc/init.d','/etc/profile.d','/etc/request-key.d',
+                     '/var/spool/cron','/etc/init.d','/etc/profile.d','/etc/request-key.d','/etc/mercurial',
                      '/etc/clamav','/etc/clamd.d','/etc/dovecot','/etc/swanctl','/etc/strongswan',
                      '/etc/strongswan.d','/etc/ipsec.d',
                      '/etc/sv','/etc/runit','/etc/service','/etc/lighttpd','/etc/postgresql',
@@ -1419,7 +1419,9 @@ PROMOTED_PERSISTENCE_FILES = ('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.d
 # Built-in directories that administrators could previously select, or select files inside,
 # as custom paths. Such a stored path is covered by the built-in directory, so it is
 # accepted and inventoried once instead of failing saved policies after an upgrade.
-PROMOTED_PERSISTENCE_ROOTS = ('/etc/request-key.d','/etc/clamav','/etc/clamd.d','/etc/dovecot','/etc/swanctl',
+# The system Mercurial configuration directory (#1932 increment 2): hgrc and hgrc.d/*.rc, whose
+# [hooks], [extensions] and ! aliases every hg invocation runs or loads.
+PROMOTED_PERSISTENCE_ROOTS = ('/etc/request-key.d','/etc/mercurial','/etc/clamav','/etc/clamd.d','/etc/dovecot','/etc/swanctl',
                               '/etc/strongswan','/etc/strongswan.d','/etc/ipsec.d','/etc/sv','/etc/runit','/etc/service','/etc/lighttpd','/etc/postgresql',
                               '/etc/syslog-ng',
                               '/etc/collectd','/etc/collectd.d',

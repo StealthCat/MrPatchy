@@ -1,3 +1,7 @@
+## 1.188.2 — 2026-12-04
+
+1. [PR #2129](https://github.com/StealthCat/MrPatchy/pull/2129): Add system Mercurial `/etc/mercurial` as built-in startup inventory, hashing file metadata and SHA-256 and labeling it in Startup Files. Compatibility: Mercurial hosts gain inventory entries; earlier baselines list the root as newly in scope, and saved custom paths inside remain valid. Limits: configuration is not parsed, so hooks, extensions, aliases, prefix-specific and per-user, repository or bundled settings are not evaluated. No schema, route, authentication, scheduling or response-authorization change; #1932 remains open for follow-up.
+
 ## 1.188.1 — 2026-12-04
 
 1. [PR #2134](https://github.com/StealthCat/MrPatchy/pull/2134): Add `/etc/fail2ban` as built-in startup inventory scope, recording file metadata and SHA-256 only; Startup Files labels the files and earlier baselines report the directory as newly in scope. Compatibility: fail2ban hosts gain inventory entries after the agent update; no schema, route, authentication, scheduling or response-authorization change. Limits: jail, filter and action configuration is not parsed, and shell or Python actions are neither executed nor evaluated; alternate configuration directories and watched log files remain unmodeled. Also fix the intermittent notification-toast browser test by waiting for its summary before counting it (#2135); #1263 remains open for its follow-up scope.

@@ -1767,6 +1767,10 @@ def validate(inventory):
 # /etc/exim; pipe transports, queryprogram routers and ${run} expansions in them run commands while Exim
 # handles mail. Metadata and SHA-256 only.
 ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
+                        # System Mercurial configuration (#1932 increment 2): hgrc and hgrc.d/*.rc; every hg invocation
+                        # runs its [hooks] shell commands, loads its [extensions] and offers its ! shell aliases.
+                        # Metadata and SHA-256 only.
+                        '/etc/mercurial',
                         '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/request-key.d',
                         '/etc/clamav','/etc/clamd.d','/etc/freshclam.conf','/etc/dovecot',
                         '/etc/swanctl','/etc/strongswan','/etc/strongswan.conf','/etc/strongswan.d','/etc/ipsec.conf','/etc/ipsec.d','/etc/service','/etc/runit','/etc/sv','/etc/lighttpd',
