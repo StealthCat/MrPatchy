@@ -551,6 +551,29 @@ def spool_free_bytes(statvfs=None):
         return None
     return free if type(free) is int and free>=0 else None
 
+def spool_reusable_bytes(db):
+    """Bytes of free database pages SQLite reuses before growing the spool file."""
+    try:
+        pages=db.execute('PRAGMA freelist_count').fetchone()[0]
+        size=db.execute('PRAGMA page_size').fetchone()[0]
+    except (sqlite3.Error,TypeError,IndexError):
+        return 0
+    return pages*size if type(pages) is int and type(size) is int and pages>0 and size>0 else 0
+
+def spool_evict_oldest(db,cause):
+    """Drop the oldest queued batch; return its bytes, or None when the queue is empty.
+
+    Reserve evictions are also counted separately; every eviction stays under the
+    capacity drop reason so existing counters keep their meaning (#1937)."""
+    row=db.execute('SELECT id,payload,length(CAST(payload AS BLOB)) FROM events ORDER BY rowid LIMIT 1').fetchone()
+    if row is None:return None
+    db.execute('DELETE FROM events WHERE id=?',(row[0],))
+    if cause=='reserve':spool_counter(db,'dropped_reserve_batches')
+    try:lost=len(json.loads(row[1]).get('processes',[]))
+    except (AttributeError,TypeError,ValueError):lost=0
+    spool_drop(db,'capacity',1,lost)
+    return row[2]
+
 def spool(processes, observed):
     # Bounded durable batches. Individual records stay atomic; overflow is explicit.
     settings=spool_settings()
@@ -559,26 +582,36 @@ def spool(processes, observed):
         payloads,oversize=spool_payloads(processes,settings['batch_limit_bytes'])
         if oversize:spool_drop(db,'oversize',oversize,oversize)
         incoming=sum(len(x.encode()) for x in payloads)
-        # Free-space reserve (#1937): project free space after this append and evict
-        # oldest-first until the projection keeps the reserve. SQLite reuses the
-        # pages of deleted rows, so evicted bytes bound the spool's further growth.
+        size=spool_total(db,'queued_bytes')
+        count=spool_total(db,'queued_count')
+        # Free-space reserve (#1937): evict oldest-first only to stop the spool's own
+        # growth into the reserve. SQLite keeps deleted rows' pages in its freelist
+        # rather than returning them to the filesystem, so the append's projected
+        # growth is what the free pages cannot absorb. Evicting before the append
+        # lets it reuse those pages, and an external deficit that eviction cannot
+        # relieve does not drain the queue on every tick.
         shortfall=0
         if reserve:
             free=spool_free_bytes()
             if free is None:spool_counter(db,'reserve_unmeasured')
-            else:shortfall=max(0,reserve-(free-incoming))
+            else:
+                def reserve_shortfall():
+                    growth=max(0,incoming-spool_reusable_bytes(db))
+                    return min(growth,max(0,reserve-(free-growth)))
+                shortfall=reserve_shortfall()
+                while shortfall>0:
+                    evicted=spool_evict_oldest(db,'reserve')
+                    if evicted is None:break
+                    size-=evicted;count-=1
+                    shortfall=reserve_shortfall()
         db.executemany('INSERT INTO events VALUES (?,?,?)',[(str(uuid.uuid4()),observed,payload) for payload in payloads])
-        size=spool_total(db,'queued_bytes')+incoming
-        count=spool_total(db,'queued_count')+len(payloads)
+        size+=incoming;count+=len(payloads)
+        # Capacity, and a reserve shortfall left when no older batch remained: the
+        # new batches themselves are dropped, counted and never silent.
         while size>capacity or shortfall>0:
-            row=db.execute('SELECT id,payload,length(CAST(payload AS BLOB)) FROM events ORDER BY rowid LIMIT 1').fetchone()
-            if row is None:break
-            db.execute('DELETE FROM events WHERE id=?',(row[0],))
-            if size<=capacity:spool_counter(db,'dropped_reserve_batches')
-            size-=row[2];count-=1;shortfall-=row[2]
-            try:lost=len(json.loads(row[1]).get('processes',[]))
-            except (AttributeError,TypeError,ValueError):lost=0
-            spool_drop(db,'capacity',1,lost)
+            evicted=spool_evict_oldest(db,'capacity' if size>capacity else 'reserve')
+            if evicted is None:break
+            size-=evicted;count-=1;shortfall-=evicted
         db.executemany('INSERT INTO counters VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',
                        [('queued_bytes',max(0,size)),('queued_count',max(0,count))])
 

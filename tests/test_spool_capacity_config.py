@@ -91,8 +91,10 @@ def test_reserve_shortfall_evicts_oldest_first_under_capacity_reason(tmp_path, m
         agent.spool(batch(pid, 40_000), time.time())
     assert all_queued_pids(tmp_path) == [0, 1, 2, 3]
 
-    # Another process fills the disk to 20 kB below the reserve. With this ~40 kB
-    # append the projected shortfall is ~60 kB, so the two oldest batches go.
+    # Another process fills the disk to 20 kB below the reserve. The ~40 kB append
+    # has no free database pages to reuse, so it would grow the file into the
+    # reserve: the oldest batch goes to offset that growth. Evicting more would
+    # not free disk space, because SQLite keeps deleted pages for reuse.
     free["bytes"] = 10 * MB - 20_000
     agent.spool(batch(4, 40_000), time.time())
 
@@ -101,12 +103,78 @@ def test_reserve_shortfall_evicts_oldest_first_under_capacity_reason(tmp_path, m
     remaining = all_queued_pids(tmp_path)
     assert remaining == list(range(5))[-len(remaining):]  # oldest first
     evicted = 5 - len(remaining)
-    assert evicted == 2
+    assert evicted == 1
     assert spool["drop_reasons"]["capacity"] == {"batches": evicted, "observations": evicted}
     assert spool["reserve"]["evicted_batches"] == evicted
     assert spool["reserve"]["reserve_bytes"] == 10 * MB
     assert spool["pending"] == len(remaining)
     assert spool["queued_bytes"] == sum(len(json.dumps({"processes": batch(pid, 40_000)}, separators=(",", ":")).encode()) for pid in remaining)
+
+
+def test_reserve_rotates_instead_of_draining_under_an_external_deficit(tmp_path, monkeypatch):
+    """An external deficit below the reserve must not drain the queue tick after tick.
+
+    Review of c984f4e: deleted rows' pages stay in SQLite's freelist, so after the
+    first eviction the file stopped growing while every tick still evicted two
+    batches until the queue was empty, without freeing any disk space.
+    """
+    import sqlite3
+    reset_agent(tmp_path, monkeypatch)
+    write_config(tmp_path, {"version": 2, "batch_limit_bytes": 64 * 1024, "capacity_bytes": DEFAULT_CAPACITY, "reserve_bytes": 10 * MB})
+    free = {"bytes": 20 * MB}
+    monkeypatch.setattr(agent, "spool_free_bytes", lambda statvfs=None: free["bytes"])
+    for pid in range(8):
+        agent.spool(batch(pid, 40_000), time.time())
+    assert agent.pending_events()["spool"]["pending"] == 8
+
+    # Another process holds free space just below the reserve from now on.
+    free["bytes"] = 10 * MB - 20_000
+    path = tmp_path / "events.db"
+
+    def file_bytes():
+        with sqlite3.connect(path) as db:
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            return db.execute("PRAGMA page_count").fetchone()[0] * db.execute("PRAGMA page_size").fetchone()[0]
+
+    agent.spool(batch(100, 40_000), time.time())
+    after_first = file_bytes()
+    pending = [agent.pending_events()["spool"]["pending"]]
+    for tick in range(1, 8):
+        agent.spool(batch(100 + tick, 40_000), time.time())
+        pending.append(agent.pending_events()["spool"]["pending"])
+
+    spool = agent.pending_events()["spool"]
+    # The queue rotates at constant length instead of draining: each append evicts
+    # one batch whose freed pages it reuses, never two (c984f4e lost two per tick).
+    assert pending == [8] * 8, pending
+    lost = 16 - spool["pending"]
+    assert lost == 8
+    # The file does not grow into the reserve.
+    assert file_bytes() <= after_first
+    remaining = all_queued_pids(tmp_path)
+    assert remaining == list(range(100, 108))  # oldest first
+    assert spool["drop_reasons"]["capacity"] == {"batches": lost, "observations": lost}
+    assert spool["reserve"]["evicted_batches"] == lost
+
+
+def test_reserve_evicts_nothing_when_free_pages_already_absorb_the_append(tmp_path, monkeypatch):
+    reset_agent(tmp_path, monkeypatch)
+    write_config(tmp_path, {"version": 2, "batch_limit_bytes": 64 * 1024, "capacity_bytes": DEFAULT_CAPACITY, "reserve_bytes": 10 * MB})
+    free = {"bytes": 20 * MB}
+    monkeypatch.setattr(agent, "spool_free_bytes", lambda statvfs=None: free["bytes"])
+    for pid in range(6):
+        agent.spool(batch(pid, 40_000), time.time())
+    # Delivery acknowledges two batches; their pages stay reusable inside the file.
+    delivered = [event["id"] for event in agent.pending_events()["events"][:2]]
+    agent.acknowledge(delivered)
+
+    free["bytes"] = 10 * MB - 20_000
+    for pid in (6, 7):
+        agent.spool(batch(pid, 40_000), time.time())
+
+    spool = agent.pending_events()["spool"]
+    assert all_queued_pids(tmp_path) == [2, 3, 4, 5, 6, 7]
+    assert spool["dropped"] == 0 and spool["reserve"]["evicted_batches"] == 0
 
 
 def test_reserve_drops_new_batches_too_when_disk_stays_below_reserve(tmp_path, monkeypatch):
