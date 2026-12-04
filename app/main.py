@@ -71,7 +71,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = '1.187.0'
+APP_VERSION = '1.188.0'
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -757,6 +757,18 @@ def fleet_query_results(query_id:str,offset:int=0,limit:int=50,user=Depends(view
 @app.get('/api/fleet/patch-compliance')
 def fleet_patch_compliance(user=Depends(viewer_user)):
     with Session() as s:return fleet_queries.compliance_summary(s)
+
+
+@app.get('/api/fleet/patch-compliance/servers.csv')
+def fleet_patch_compliance_servers_csv(user=Depends(viewer_user)):
+    """One CSV row per server in the compliance population, consistent with the summary at the same time."""
+    with Session() as s:result=fleet_queries.compliance_servers(s)
+    stamp=time.strftime('%Y-%m-%d',time.gmtime(result['as_of']))
+    return PlainTextResponse(fleet_queries.compliance_servers_csv(result),media_type='text/csv; charset=utf-8',headers={
+        'Content-Disposition':f'attachment; filename="mrpatchy-patch-compliance-servers-{stamp}.csv"',
+        'Cache-Control':'no-store','X-MrPatchy-Compliance-Definition-Version':str(result['definition_version']),
+        'X-MrPatchy-Compliance-Export-Truncated':'true' if result['truncated'] else 'false',
+        'X-MrPatchy-Compliance-Export-Max-Servers':str(result['limit'])})
 
 @app.get('/api/fleet/patch-compliance/servers')
 def fleet_patch_compliance_servers(group:str,age:str='',offset:int=0,limit:int=50,user=Depends(viewer_user)):

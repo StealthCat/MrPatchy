@@ -43,6 +43,54 @@ module.exports=async(page,capture)=>{
   assert.ok(csv.includes('Overdue age,31+,Over 30 days overdue,1,2,30,,'));
   assert.equal(summaryReads,snapshotReads,'download uses the displayed report without refetching');
   assert.equal(page.url(),urlBeforeDownload,'download stays on the Servers page');
+  // Per-server rows (#2130) come from the server-side export, with its truncation flag shown.
+  let exportCsrf=null,truncatedExport=false;
+  const rowsCsv='as_of_utc,definition_version,server_id,server_name,compliance_group\r\n2026-12-04T00:00:00Z,1,h1,old-web,overdue\r\n';
+  const exportRoute=r=>{exportCsrf=r.request().headers()['x-csrf-token']||'';r.fulfill({status:200,body:rowsCsv,headers:{'content-type':'text/csv; charset=utf-8',
+   'x-mrpatchy-compliance-export-truncated':String(truncatedExport),'x-mrpatchy-compliance-export-max-servers':'10000'}});};
+  await page.route('**/api/fleet/patch-compliance/servers.csv',exportRoute);
+  try{
+   const rowsButton=card.getByRole('button',{name:'Download server rows'});
+   const [rowsDownload]=await Promise.all([page.waitForEvent('download'),rowsButton.click()]);
+   assert.match(rowsDownload.suggestedFilename(),/^mrpatchy-patch-compliance-servers-\d{4}-\d{2}-\d{2}\.csv$/);
+   assert.equal(await fs.readFile(await rowsDownload.path(),'utf8'),rowsCsv);
+   assert.ok(exportCsrf,'export sends the session CSRF header');
+   await card.getByText('Per-server compliance CSV downloaded',{exact:false}).waitFor();
+   truncatedExport=true;
+   await Promise.all([page.waitForEvent('download'),rowsButton.click()]);
+   await card.getByText('Downloaded the first 10000 servers by name',{exact:false}).waitFor();
+   assert.equal(await rowsButton.isEnabled(),true);
+  }finally{await page.unroute('**/api/fleet/patch-compliance/servers.csv',exportRoute);}
+  // A 401 whose error body arrives after the session changed must not sign the newer session out;
+  // a 401 for the current session still shows the sign-in prompt.
+  const expired=r=>r.fulfill({status:401,json:{detail:'Not signed in'}});
+  await page.route('**/api/fleet/patch-compliance/servers.csv',expired);
+  await page.evaluate(()=>{
+   window.__exportLogins=[];window.__realShowLogin=window.showLogin;window.showLogin=reason=>window.__exportLogins.push(reason);
+   window.__realJson=Response.prototype.json;
+   Response.prototype.json=function(){const body=window.__realJson.call(this);if(!new URL(this.url).pathname.endsWith('/servers.csv'))return body;
+    window.__jsonPending=true;return new Promise(resolve=>{window.__releaseJson=()=>resolve(body);});};
+  });
+  try{
+   const rowsButton=card.getByRole('button',{name:'Download server rows'});
+   for(const changeSession of [true,false]){
+    await page.evaluate(()=>{window.__jsonPending=false;window.__exportLogins=[];});
+    await rowsButton.click();
+    await page.waitForFunction(()=>window.__jsonPending===true);
+    await page.evaluate(change=>{if(change)sessionRevision++;window.__releaseJson();},changeSession);
+    if(changeSession){
+     await page.waitForTimeout(200);
+     assert.deepEqual(await page.evaluate(()=>window.__exportLogins),[],'a stale 401 never signs out the newer session');
+     assert.doesNotMatch(await card.innerText(),/Download failed/);
+    }else{
+     await page.waitForFunction(()=>window.__exportLogins.length===1);
+     await card.getByText('Download failed: Not signed in',{exact:false}).waitFor();
+    }
+   }
+  }finally{
+   await page.evaluate(()=>{window.showLogin=window.__realShowLogin;Response.prototype.json=window.__realJson;});
+   await page.unroute('**/api/fleet/patch-compliance/servers.csv',expired);
+  }
   // A zero count offers no drill-down; the others do.
   assert.equal(await card.locator('[data-compliance-results]').count(),5);
   await card.getByRole('button',{name:'View 1 over 30 days overdue servers'}).click();
