@@ -35,7 +35,7 @@ the complete single-machine `compose.yaml`:
 
 `compose.controller.yaml` extends the `app` and `caddy` services from `compose.yaml`.
 It therefore keeps the same environment, health checks, capability limits, read-only
-roots, memory/PID limits, networks and volume names. `compose.worker.yaml` repeats
+roots, memory/PID limits, CPU weights and ceilings, networks and volume names. `compose.worker.yaml` repeats
 the `compose.yaml` worker definition without the dependency on a local app, and a
 test keeps the two in sync. It has no Caddy, TLS mount, published port, admin
 password or fixed container name. `MRPATCHY_WORKER_ID` is always empty in this file,
@@ -56,7 +56,7 @@ docker compose -p mrpatchy-workers --env-file .env.worker -f compose.worker.yaml
 
 `.env.worker.example` lists exactly the variables the worker role files read:
 the required controller data volume, `DATABASE_URL`, the per-replica pool limits,
-the drain window, the memory limit, the expected controller inventory and the GCP
+the drain window, the memory limit, the optional CPU ceiling, the expected controller inventory and the GCP
 project/zone for the GCP worker overlay. Its values equal the worker file defaults.
 It deliberately has no administrator password, domain, ports, OIDC, control-network
 or fixed worker-ID settings, which belong to the controller's `.env` (`.env.example`).
@@ -66,17 +66,31 @@ leaking those settings into the worker project. Exporting
 `tests/test_compose_roles.py` fails if a worker file gains a variable the example
 does not document.
 
+### CPU weight and optional CPU ceilings
+
+Every production service sets a relative CPU weight: `cpu_shares` is 1024 for
+`app` and `caddy` and 512 for each `worker`. The weight only matters when the
+host's CPUs are saturated; then scan, patch and AI fan-out in the workers cannot
+starve the web UI, API or TLS proxy. An idle host gives any container all of its
+CPU.
+
+A hard ceiling is opt-in. `MRPATCHY_APP_CPUS`, `MRPATCHY_WORKER_CPUS` and
+`MRPATCHY_CADDY_CPUS` default to `0`, which leaves the service unlimited. Set a
+number of cores, such as `1.5`, to cap a service. Docker refuses to start a
+container whose ceiling exceeds the host's CPU count, which is why no fixed
+default is shipped. The worker ceiling applies to each replica.
+
 ### Controller environment file
 
 Copy `.env.controller.example` to the controller's `.env` and set the
 administrator password, domain and public URL before the first start. The
 template lists the variables the app and Caddy services read, including web/TLS
 bind and port settings, database, OIDC, control-network addresses, the app's AI
-HTTP connection ceiling, memory limits, expected inventory and the GCP project
+HTTP connection ceiling, memory limits, optional CPU ceilings, expected inventory and the GCP project
 and zone for `compose.controller.gcp.yaml`. Rendering it gives the same
 configuration as `.env.example`.
 
-It omits worker pool limits, worker ID, drain window, worker memory limit and
+It omits worker pool limits, worker ID, drain window, worker memory and CPU limits and
 controller data-volume name. It leaves `MRPATCHY_EXPECTED_WORKER_IDS` empty,
 because role-file worker replicas do not take fixed IDs. `.env.example` remains
 the template for the complete installation. Tests check its variables and values,

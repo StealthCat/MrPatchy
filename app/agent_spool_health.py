@@ -21,6 +21,26 @@ def count(value):
     return int(value)
 
 
+
+def backlog_age(spool, pending, stale=False):
+    """Subtract timestamps from the same agent report; controller clock is not evidence of queue age."""
+    result = {'oldest_age_seconds': None, 'oldest_age_status': UNAVAILABLE,
+              'oldest_age_reason': 'This agent did not report a usable backlog timestamp and report clock.'}
+    def timestamp(value):
+        return type(value) in (int, float) and 0 <= value <= 2**53 and (type(value) is int or math.isfinite(value))
+    if not isinstance(spool, dict) or 'oldest_observed' not in spool or not timestamp(spool.get('reported_at')):
+        return result
+    oldest, reported = spool['oldest_observed'], spool['reported_at']
+    if stale:
+        return {**result, 'oldest_age_status': 'stale', 'oldest_age_reason': 'Stored agent telemetry is stale; refresh before assessing backlog age.'}
+    if pending == 0 and oldest is None:
+        return {**result, 'oldest_age_status': 'empty', 'oldest_age_reason': 'No observations were pending at the agent report.'}
+    if pending is None or pending == 0 or not timestamp(oldest) or oldest > reported:
+        return {**result, 'oldest_age_reason': 'The backlog timestamp or queue count is missing, malformed or later than the agent report clock.'}
+    return {'oldest_age_seconds': reported-oldest, 'oldest_age_status': 'available',
+            'oldest_age_reason': 'Age at the agent report, using the agent clock for both timestamps.'}
+
+
 def pressure(utilization):
     if utilization is None:return UNAVAILABLE
     if utilization>=CRITICAL_PERCENT:return 'critical'
@@ -47,7 +67,8 @@ def health(host,now=None):
     collected=telemetry.get('collected')
     collected=collected if isinstance(collected,(int,float)) and not isinstance(collected,bool) and math.isfinite(collected) else None
     result={'host_id':host.id,'lifecycle':lifecycle(host),'collected':collected,
-            'unavailable_metrics':['oldest_observation_age','ingest_rate','flush_rate','delivery_latency','retries']}
+            'unavailable_metrics':['oldest_observation_age','ingest_rate','flush_rate','delivery_latency','retries'],
+            **backlog_age(None,None)}
     if not isinstance(spool,dict) or not spool:
         return {**result,'status':UNAVAILABLE,'reason':'No spool counters have been collected from this server.','pressure':UNAVAILABLE}
     pending,queued,capacity=count(spool.get('pending')),count(spool.get('queued_bytes')),count(spool.get('capacity_bytes'))
@@ -63,7 +84,10 @@ def health(host,now=None):
     lost_observations=count(spool.get('dropped_observations'))
     unclassified=count(reasons.get('unclassified_batches'))
     stale=collected is None or now-collected>STALE_SECONDS
-    return {**result,'status':'stale' if stale else 'fresh','pressure':pressure(utilization),
+    age=backlog_age(spool,pending,stale)
+    if age['oldest_age_status'] in ('available','empty'):
+        result['unavailable_metrics'].remove('oldest_observation_age')
+    return {**result,**age,'status':'stale' if stale else 'fresh','pressure':pressure(utilization),
             'thresholds':{'warning_percent':WARNING_PERCENT,'critical_percent':CRITICAL_PERCENT},
             'queue':{'pending_batches':pending,'queued_bytes':queued,'capacity_bytes':capacity,'utilization_percent':utilization,
                      'batch_limit_bytes':count(spool.get('batch_limit_bytes')),'reserve':reserve(spool.get('reserve'))},
@@ -82,10 +106,16 @@ def fleet(hosts,now=None):
     """
     counts={'total':0,'ok':0,'warning':0,'critical':0,'stale':0,'unavailable':0}
     batches=observations=with_loss=0
+    maximum_age=None
+    age_coverage={'available':0,'empty':0,'stale':0,'unavailable':0}
     listed=[]
     for host in hosts:
         if lifecycle(host)!='enabled':continue
         item=health(host,now);counts['total']+=1
+        age_coverage[item['oldest_age_status']]+=1
+        if item['oldest_age_status']=='available':
+            age=item['oldest_age_seconds']
+            maximum_age=age if maximum_age is None else max(maximum_age,age)
         if item['status']==UNAVAILABLE:counts['unavailable']+=1;continue
         if item['status']=='stale':counts['stale']+=1
         elif item['pressure']=='ok':counts['ok']+=1
@@ -96,9 +126,9 @@ def fleet(hosts,now=None):
             listed.append({'host_id':host.id,'name':host.name,'status':item['status'],'pressure':item['pressure'],
                            'utilization_percent':item['queue']['utilization_percent'],'dropped_batches':lost_b,'lost_observations':lost_o})
     listed.sort(key=lambda row:(_RANK.get(row['pressure'],2),row['status']!='stale',-row['lost_observations'],-row['dropped_batches'],row['name'] or '',row['host_id']))
-    return {'counts':counts,'loss':{'dropped_batches':batches,'lost_observations':observations,'servers_with_loss':with_loss},
+    return {'counts':counts,'oldest_age_seconds':maximum_age,'oldest_age_coverage':age_coverage,'loss':{'dropped_batches':batches,'lost_observations':observations,'servers_with_loss':with_loss},
             'servers':listed[:FLEET_LIMIT],'more':max(0,len(listed)-FLEET_LIMIT),
-            'unavailable_metrics':['oldest_observation_age','ingest_rate','flush_rate','delivery_latency','retries']}
+            'unavailable_metrics':(['oldest_observation_age'] if age_coverage['unavailable'] or age_coverage['stale'] or not counts['total'] else [])+['ingest_rate','flush_rate','delivery_latency','retries']}
 
 
 # In-app attention for spool pressure and newly observed loss (roadmap J, #108).

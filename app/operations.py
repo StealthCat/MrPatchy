@@ -8,7 +8,7 @@ import httpx
 from sqlalchemy import String,Text,Double,select,func,or_
 from sqlalchemy.orm import Mapped,mapped_column
 from . import ai_policy_repair_notifications
-from . import ai_budget,ai_control_migration,ai_credential_notifications,ai_pricing,budget_headroom_notifications,host_lifecycle,notifications,scoring_block_notifications,triage_block_notifications
+from . import ai_budget,ai_control_migration,ai_credential_notifications,ai_pricing,budget_headroom_notifications,host_lifecycle,notifications,os_upgrade,scoring_block_notifications,triage_block_notifications
 from .db import Base,Session,Setting,Host,Package,Job,config
 from .security import unseal
 
@@ -142,10 +142,10 @@ def eligible(s,job,window_cache=None):
             job.state='blocked';job.output='Canary requires recovery reconciliation';s.commit();return False
         if previous.state!='complete':return False
     from . import freezes
-    if window_cache is None:frozen=freezes.blocked(s)
+    if window_cache is None:frozen=freezes.blocked(s,host_id=job.host_id)
     else:
-        if '*freeze' not in window_cache:window_cache['*freeze']=freezes.blocked(s)
-        frozen=window_cache['*freeze']
+        if '*freeze' not in window_cache:window_cache['*freeze']=freezes.in_force(s)
+        frozen=freezes.host_blocked(window_cache['*freeze'],job.host_id)
     if frozen:return False
     if window_cache is not None and job.host_id in window_cache:return window_cache[job.host_id]
     row=s.get(Setting,'window:'+job.host_id)
@@ -342,7 +342,7 @@ def collect_alerts(now=None,observing_since=None):
             for owner,job_id in s.execute(select(Job.host_id,Job.id).where(Job.host_id.in_(chunk),Job.state=='recovery_required')):recoveries.setdefault(owner,[]).append(job_id)
             overdue_hosts.update(s.scalars(select(Package.host_id).where(Package.host_id.in_(chunk),Package.candidate!='',Package.available_since>0,
                 Package.available_since<now- min(cfg['deadlines'].values())*3600).distinct()))
-        settings={row.key:row for row in s.scalars(select(Setting).where(Setting.key.in_([prefix+owner for owner in ids for prefix in ('agent-status:','persistence-baseline:')])))} if ids else {}
+        settings={row.key:row for row in s.scalars(select(Setting).where(Setting.key.in_([prefix+owner for owner in ids for prefix in ('agent-status:','persistence-baseline:',os_upgrade.PREFIX)])))} if ids else {}
         from . import agent_integrity_notifications
         agent_integrity_notifications.publish(hosts,now,lambda *args:_operational_notification(s,*args),published)
         from . import resource_attention_notifications
@@ -420,6 +420,10 @@ def collect_alerts(now=None,observing_since=None):
         from . import os_lifecycle_notifications
         try:os_lifecycle_notifications.publish(s,hosts,now,cfg['repo_minutes']*120,cfg.get('os_lifecycle_warning_days',0))
         except ValueError:logging.getLogger(__name__).warning('Skipped in-app OS lifecycle notifications')
+        # In-app only: reads stored os-upgrade snapshots, never inventories; text comes from reviewed transitions.
+        from . import os_upgrade_notifications
+        try:os_upgrade_notifications.publish(s,hosts,now,{host.id:settings[os_upgrade.PREFIX+host.id].value for host in hosts if os_upgrade.PREFIX+host.id in settings})
+        except ValueError:logging.getLogger(__name__).warning('Skipped in-app OS upgrade notifications')
         # In-app only: stored advisory applicability; counts only, never advisory or package text.
         from . import advisory_exposure_notifications
         try:advisory_exposure_notifications.publish(s,hosts,now)

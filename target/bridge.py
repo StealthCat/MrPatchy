@@ -16,6 +16,14 @@ import tempfile
 
 ROOT = Path('/opt/drpatch')
 LIB='/usr/local/lib/mrpatchy'
+# The one managed-file list (#190). The collector, patch evidence, agent status and the
+# controller (worker, ssh, agent maintenance) all read these. The bridge owns them because
+# agent_status must still name every file when agent.py itself is damaged or missing.
+AGENT_FILES=('/usr/local/lib/mrpatchy/rpm_support.py','/usr/local/lib/mrpatchy/release.py',
+             '/usr/local/lib/mrpatchy/agent.py','/usr/local/lib/mrpatchy/bridge.py',
+             '/etc/systemd/system/mrpatchy-agent.service','/etc/sudoers.d/mrpatchy',
+             '/opt/drpatch/.ssh/authorized_keys')
+AGENT_DROPIN='/etc/systemd/system/mrpatchy-agent.service.d/observability.conf'
 
 
 def managed(name):
@@ -109,10 +117,10 @@ def atomic(path, data, mode=0o600):
 import selectors
 import signal
 
-def bounded(args,timeout=900,env=None,limit=16_000_000,allowed_codes=(0,),return_status=False,pass_fds=(),memory_limit=None):
+def bounded(args,timeout=900,env=None,limit=16_000_000,allowed_codes=(0,),return_status=False,pass_fds=(),memory_limit=None,stdin=None):
     import resource
     def limits():resource.setrlimit(resource.RLIMIT_AS,(memory_limit,memory_limit))
-    process=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,start_new_session=True,pass_fds=pass_fds,preexec_fn=limits if memory_limit is not None else None)
+    process=subprocess.Popen(args,stdin=stdin,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,start_new_session=True,pass_fds=pass_fds,preexec_fn=limits if memory_limit is not None else None)
     output=bytearray();errors=bytearray();selector=selectors.DefaultSelector()
     selector.register(process.stdout,selectors.EVENT_READ,output)
     selector.register(process.stderr,selectors.EVENT_READ,errors)
@@ -140,9 +148,138 @@ def bounded(args,timeout=900,env=None,limit=16_000_000,allowed_codes=(0,),return
             os.killpg(process.pid,signal.SIGKILL);process.wait()
         selector.close();process.stdout.close();process.stderr.close()
 
+SSH_POSTURE_KEYS=('permitrootlogin','passwordauthentication','permitemptypasswords','pubkeyauthentication','x11forwarding','maxauthtries')
+
+
+def ssh_posture():
+    """Fixed global-config test; discard raw stdout/stderr and every other keyword."""
+    result={'version':1,'collected_at':time.time(),'source':'sshd -T','settings':{}}
+    binary=next((name for name in ('/usr/sbin/sshd','/usr/local/sbin/sshd') if Path(name).is_file()),None)
+    if binary is None:return dict(result,error='sshd_unavailable')
+    try:
+        output,errors,code=bounded([binary,'-T'],timeout=10,limit=32768,return_status=True,allowed_codes=tuple(range(256)),stdin=subprocess.DEVNULL,
+            env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'})
+        if code!=0:return dict(result,error='collection_failed')
+        settings={}
+        for line in output.splitlines():
+            parts=line.split()
+            if not parts or parts[0] not in SSH_POSTURE_KEYS:continue
+            if len(parts)!=2 or parts[0] in settings or len(parts[1])>64 or not re.fullmatch('[a-z0-9-]+',parts[1]):
+                return dict(result,error='malformed_output')
+            settings[parts[0]]=parts[1]
+        if set(settings)!=set(SSH_POSTURE_KEYS):return dict(result,error='malformed_output')
+        return dict(result,settings=settings)
+    except (TimeoutError,subprocess.TimeoutExpired):return dict(result,error='collection_timeout')
+    except (OSError,ValueError,RuntimeError):return dict(result,error='collection_failed')
+
+
 def run(args, timeout=1800):
     out,err=bounded(args,timeout=timeout,env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C','DEBIAN_FRONTEND':'noninteractive'})
     return (out+err)[-20000:]
+# Ubuntu release-offer probe (#1940). Only the check-only `-c` mode is ever run:
+# no upgrade, frontend or non-interactive mode, and no package or APT state change.
+UPGRADE_OFFER_COMMAND=('do-release-upgrade','-c')
+UPGRADE_OFFER_TIMEOUT=60
+UPGRADE_OFFER_LIMIT=65536
+UPGRADE_OFFER_TAIL=4096
+def upgrade_offer():
+    """Run the bounded Ubuntu offer check and return its raw outcome for the controller to classify."""
+    if rpm_backend():return {'result':'unsupported'}
+    if not any(Path(folder,UPGRADE_OFFER_COMMAND[0]).is_file() for folder in ('/usr/sbin','/usr/bin','/sbin','/bin')):
+        return {'result':'missing_tool'}
+    try:
+        out,err,code=bounded(list(UPGRADE_OFFER_COMMAND),timeout=UPGRADE_OFFER_TIMEOUT,limit=UPGRADE_OFFER_LIMIT,
+            env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'},allowed_codes=tuple(range(256)),
+            return_status=True,stdin=subprocess.DEVNULL)
+    except FileNotFoundError:return {'result':'missing_tool'}
+    except (TimeoutError,subprocess.TimeoutExpired):return {'result':'timeout'}
+    except RuntimeError as error:
+        return {'result':'output_limit' if 'exceeded' in str(error) else 'failed'}
+    return {'result':'completed','exit':code,'output':(out+err)[-UPGRADE_OFFER_TAIL:]}
+WORKLOAD_BINARIES={'docker':('/usr/bin/docker','/usr/local/bin/docker'),'podman':('/usr/bin/podman','/usr/local/bin/podman')}
+WORKLOAD_MAX_CONTAINERS=512
+WORKLOAD_TIMEOUT=10
+WORKLOAD_LIMIT=1_000_000
+WORKLOAD_TEXT=256
+# Only these six fields leave the runtime; environment, mounts, labels and
+# credentials are never selected, so they cannot reach the controller.
+WORKLOAD_TEMPLATE='[{{json .Id}},{{json .Name}},{{json .State.Status}},{{json .State.Pid}},{{json .Image}},{{json .Config.Image}}]'
+WORKLOAD_RUNNING=('running','paused','restarting')
+
+
+def _workload_failure(errors):
+    text=errors.lower()
+    if 'permission denied' in text:return 'permission_denied'
+    if 'cannot connect' in text or 'daemon running' in text or 'no such file or directory' in text:return 'daemon_unavailable'
+    return 'failed'
+
+
+def _workload_text(value):
+    return value if isinstance(value,str) and 0<len(value)<=WORKLOAD_TEXT else None
+
+
+def _workload_record(runtime,line):
+    try:item=json.loads(line)
+    except ValueError:return None
+    if not isinstance(item,list) or len(item)!=6:return None
+    cid,name,status,pid,image,reference=item
+    cid=_workload_text(cid);name=_workload_text(name);image=_workload_text(image);reference=_workload_text(reference)
+    if cid is None or name is None or image is None or not isinstance(status,str):return None
+    name=name[1:] if name.startswith('/') else name
+    if re.fullmatch('[0-9a-f]{64}',image):image='sha256:'+image
+    running=status in WORKLOAD_RUNNING
+    tag=reference if reference and not re.fullmatch('(sha256:)?[0-9a-f]{12,64}',reference) else None
+    pids=[pid] if running and type(pid) is int and 0<pid<2**22 else []
+    return {'runtime':runtime,'id':cid,'name':name,'state':'running' if running else 'stopped',
+            'image_digest':image,'image_tag':tag,'pids':pids}
+
+
+def _workload_run(binary,args):
+    # DOCKER_HOST pins the local socket so a root CLI context cannot redirect the query elsewhere.
+    env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C','DOCKER_HOST':'unix:///var/run/docker.sock'}
+    return bounded([binary,*args],timeout=WORKLOAD_TIMEOUT,limit=WORKLOAD_LIMIT,env=env,
+        allowed_codes=tuple(range(256)),return_status=True,stdin=subprocess.DEVNULL)
+
+
+def _runtime_workloads(runtime):
+    binary=next((name for name in WORKLOAD_BINARIES[runtime] if Path(name).is_file()),None)
+    if binary is None:return {'accessible':False,'reason':'not_installed'},[],False
+    try:
+        out,err,code=_workload_run(binary,['ps','-aq','--no-trunc'])
+        if code!=0:return {'accessible':False,'reason':_workload_failure(err)},[],False
+        ids=[line.strip() for line in out.splitlines() if line.strip()]
+        if any(not re.fullmatch('[0-9a-f]{12,64}',cid) for cid in ids):return {'accessible':False,'reason':'malformed_output'},[],False
+        ids=list(dict.fromkeys(ids));truncated=len(ids)>WORKLOAD_MAX_CONTAINERS;ids=ids[:WORKLOAD_MAX_CONTAINERS]
+        if not ids:return {'accessible':True},[],False
+        out,err,code=_workload_run(binary,['container','inspect','--format',WORKLOAD_TEMPLATE,*ids])
+    except (TimeoutError,subprocess.TimeoutExpired):return {'accessible':False,'reason':'timeout'},[],False
+    except RuntimeError as error:
+        return {'accessible':False,'reason':'output_limit' if 'exceeded' in str(error) else 'failed'},[],False
+    except OSError:return {'accessible':False,'reason':'failed'},[],False
+    lines=[line for line in out.splitlines() if line.strip()]
+    containers=[record for record in (_workload_record(runtime,line) for line in lines) if record]
+    if code!=0 and not containers and 'no such' not in err.lower():return {'accessible':False,'reason':_workload_failure(err)},[],False
+    status={'accessible':True}
+    # A container removed between listing and inspection is a coverage note, not a failure.
+    if len(containers)<len(ids):status['incomplete']='changed_during_collection' if code!=0 else 'malformed_output'
+    return status,containers,truncated
+
+
+def container_workloads():
+    """Fixed read-only Docker/Podman listing for ``workload_inventory.normalize``.
+
+    Only ``ps`` and ``container inspect`` with a fixed field template run. Nothing
+    is pulled, started, stopped or executed inside a container. Only the root
+    runtime stores are visible; rootless per-user stores are not covered.
+    """
+    report={'version':1,'collected_at':time.time(),'runtimes':{},'not_installed':[],'containers':[],'truncated':False}
+    for runtime in WORKLOAD_BINARIES:
+        status,containers,truncated=_runtime_workloads(runtime)
+        # An absent runtime is left out of ``runtimes`` so it reads as "did not report", not "inaccessible".
+        if status.get('reason')=='not_installed':report['not_installed'].append(runtime);continue
+        report['runtimes'][runtime]=status;report['containers'].extend(containers)
+        report['truncated']=report['truncated'] or truncated
+    return report
 def rpm_backend():
     return not Path('/var/lib/dpkg/status').exists()
 
@@ -274,10 +411,35 @@ def package_owners(paths):
     return {'version':1,'backend':'rpm' if rpm else 'dpkg','owners':owners,'incomplete':incomplete}
 
 
+ROLLBACK_ADAPTER=Path('/etc/mrpatchy/rollback')
+
+
+def rollback_adapter_error(info):
+    if stat.S_ISLNK(info.st_mode):
+        return 'symlink'
+    if not stat.S_ISREG(info.st_mode):
+        return 'not_regular'
+    if info.st_uid != 0:
+        return 'owner'
+    if info.st_mode & 0o022:
+        return 'writable'
+    if not info.st_mode & stat.S_IXUSR:
+        return 'not_executable'
+    return None
+
+
+def rollback_adapter_status():
+    try:
+        return rollback_adapter_error(ROLLBACK_ADAPTER.lstat())
+    except FileNotFoundError:
+        return 'missing'
+    except OSError:
+        return 'unavailable'
+
+
 def recovery_hook(operation,identifier):
-    hook=Path('/etc/mrpatchy/rollback')
-    info=hook.stat()
-    if not hook.is_file() or hook.is_symlink() or info.st_uid!=0 or info.st_mode & 0o022 or not info.st_mode & 0o100:
+    hook=ROLLBACK_ADAPTER
+    if rollback_adapter_error(hook.lstat()):
         raise ValueError('Rollback adapter must be a root-owned, non-writable executable')
     if operation not in ('snapshot','rollback','probe') or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,100}',identifier):raise ValueError('Invalid recovery operation')
     output,_diagnostics=bounded(
@@ -377,7 +539,7 @@ def patch_evidence():
     services=release.service_inventory(run(['systemctl','list-units','--type=service','--state=running','--no-legend','--plain'],timeout=30))
     health=handle({'action':'health'})
     if health.get('failed_units') or not health.get('collector_active'):raise ValueError('Service health must be clean before recovery verification')
-    names=(set() if rpm_backend() else set(release.conffiles(inv['status']))) | set(agent.MANAGED)
+    names=(set() if rpm_backend() else set(release.conffiles(inv['status']))) | set(AGENT_FILES)
     deadline=time.monotonic()+30
     def walk_error(error):raise error
     for directory,dirs,files in os.walk(PATCH_CONFIG_ROOT,followlinks=False,onerror=walk_error):
@@ -491,12 +653,6 @@ def protected_patch(req):
         return schedule_reboot(journal,state)
     state['state']='complete';state['result']['outcome']='complete'
     atomic(journal,json.dumps(state).encode());return state['result']
-
-AGENT_FILES=('/usr/local/lib/mrpatchy/rpm_support.py','/usr/local/lib/mrpatchy/release.py',
-             '/usr/local/lib/mrpatchy/agent.py','/usr/local/lib/mrpatchy/bridge.py',
-             '/etc/systemd/system/mrpatchy-agent.service','/etc/sudoers.d/mrpatchy',
-             '/opt/drpatch/.ssh/authorized_keys')
-AGENT_DROPIN='/etc/systemd/system/mrpatchy-agent.service.d/observability.conf'
 
 @contextmanager
 def nofollow_directory(parts,check=None,create=None,check_root=False):
@@ -691,6 +847,9 @@ def handle(req):
         agent=managed('agent')
         if action=='process-prepare':return agent.process_prepare(req.get('quarantine_id'),req.get('quarantine_plan'),req.get('expected'),req.get('boot_id'),req.get('pid_namespace'))
         return agent.process_response(req.get('id'),req.get('plan'),req.get('approval'),status_only=action=='process-status',resume=action=='process-resume')
+    if action=='container-workloads':
+        if set(req)!={'action'}:raise ValueError('Container inventory accepts no arguments')
+        return container_workloads()
     if action=='app-probe':return app_probe(req.get('probes'))
     if action=='response-service-health':
         return managed('agent').response_service_health(req.get('id'),req.get('plan_digest'),req.get('units'))
@@ -732,8 +891,7 @@ def handle(req):
         if type(req.get('ebpf')) is not bool:raise ValueError('Boolean eBPF setting required')
         atomic(ROOT/'observability.json',json.dumps({'ebpf':req['ebpf']}).encode())
         # BPF needs kernel access; the optional collector runs outside restrictive service sandbox.
-        overrides=Path('/etc/systemd/system/mrpatchy-agent.service.d');overrides.mkdir(exist_ok=True)
-        dropin=overrides/'observability.conf'
+        dropin=Path(AGENT_DROPIN);overrides=dropin.parent;overrides.mkdir(exist_ok=True)
         if req['ebpf']:atomic(dropin,b'[Service]\nProtectSystem=false\nNoNewPrivileges=false\nRestrictAddressFamilies=AF_UNIX AF_NETLINK\n',0o644)
         else:dropin.unlink(missing_ok=True)
         run(['systemctl','daemon-reload']);run(['systemctl','restart','mrpatchy-agent'])
@@ -744,7 +902,9 @@ def handle(req):
     if action == 'complete-recovery':return complete_recovery(req)
     if action == 'rollback-patch':return rollback_after_reboot(req)
     if action == 'recovery-status':
-        return {'boot_id':boot_id(),'rollback_adapter':Path('/etc/mrpatchy/rollback').is_file(),'systemd':Path('/run/systemd/system').exists()}
+        adapter_error=rollback_adapter_status()
+        return {'boot_id':boot_id(),'rollback_adapter':adapter_error is None,
+                'rollback_adapter_error':adapter_error,'systemd':Path('/run/systemd/system').exists()}
     if action == 'authorized-keys':
         keys=req.get('keys')
         if not isinstance(keys,list) or not 1<=len(keys)<=2:raise ValueError('One or two Ed25519 keys required')
@@ -811,6 +971,11 @@ def handle(req):
         return managed('agent').acknowledge(req.get('ids'))
     if action == 'inventory':
         return managed('agent').inventory()
+    if action == 'ssh-posture':
+        if set(req)!={'action'}:raise ValueError('SSH posture accepts no arguments')
+        return ssh_posture()
+    if action == 'upgrade-offer':
+        return upgrade_offer()
     if action == 'repository':
         p = repo_path(req['path']); content = req['content'].encode()
         if p.is_symlink(): raise ValueError('Refusing symlink source file')

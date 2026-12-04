@@ -18,7 +18,7 @@ function apiErrorMessage(detail){
  if(detail&&typeof detail==='object'&&typeof detail.msg==='string')return detail.msg.slice(0,200);
  return '';
 }
-async function api(path,method='GET',body){const session=sessionRevision;const r=await fetch('/api'+path,{method,headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:body===undefined?undefined:JSON.stringify(body)});const text=await r.text();let data={},parsed=true;if(text){try{data=JSON.parse(text);}catch{parsed=false;}}if(session!==sessionRevision&&path!=='/sso')throw Error('Session changed; previous response discarded');if(!r.ok){if(r.status===401)showLogin(csrf?'Session expired. Sign in again.':'');throw Object.assign(Error(apiErrorMessage(parsed&&data?data.detail:undefined)||`Request failed (HTTP ${r.status}${r.statusText?' '+r.statusText:''})`),{status:r.status});}if(!parsed)throw Error(`Unexpected non-JSON response (HTTP ${r.status})`);return data;}
+async function api(path,method='GET',body,signal){const session=sessionRevision;const r=await fetch('/api'+path,{method,signal,headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:body===undefined?undefined:JSON.stringify(body)});const text=await r.text();let data={},parsed=true;if(text){try{data=JSON.parse(text);}catch{parsed=false;}}if(session!==sessionRevision&&path!=='/sso')throw Error('Session changed; previous response discarded');if(!r.ok){if(r.status===401)showLogin(csrf?'Session expired. Sign in again.':'');throw Object.assign(Error(apiErrorMessage(parsed&&data?data.detail:undefined)||`Request failed (HTTP ${r.status}${r.statusText?' '+r.statusText:''})`),{status:r.status});}if(!parsed)throw Error(`Unexpected non-JSON response (HTTP ${r.status})`);return data;}
 function toast(message,global=false){
  const target=global?$('#toast'):$('#modal').open?$('#modal-message'):$('#toast');
  target.textContent=message;target.classList.remove('hidden');target.style.display='block';
@@ -61,10 +61,11 @@ function modalRequest(){
  const sameSession=()=>session===sessionRevision;
  return {active,sameSession,close(message){if(!sameSession())return false;if(active())$('#modal').close();toast(message,true);return true;},error(error){if(!sameSession())return false;toast(error.message,!active());return true;}};
 }
-let quietRender=false;
+let quietRender=false, activeRender=0;
 async function render(){
  const quiet=quietRender;quietRender=false;
  const revision=++renderRevision;
+ activeRender=revision;
  const startHash=location.hash;
  let requested=location.hash.slice(1)||'overview';
  requested=requested.split('?')[0];
@@ -74,7 +75,7 @@ async function render(){
  if(requested.startsWith('activity/'))requested='activity';
  if(requested.startsWith('settings/'))requested='settings';
  if(requested.startsWith('servers/'))requested='servers';
- if(!['files','security','overview','servers','packages','updates','repositories','investigations','activity','schedules','settings','history','users','ai-logs','notifications'].includes(requested))requested='overview';
+ if(!['files','security','overview','servers','packages','updates','repositories','investigations','triage-queue','activity','schedules','settings','history','users','ai-logs','notifications'].includes(requested))requested='overview';
  try{
   const [me,list]=await Promise.all([api('/identity'),api('/hosts')]);
   if(revision!==renderRevision)return;
@@ -97,9 +98,10 @@ async function render(){
   document.title=PatchyUI.pages[page]+' · Mr Patchy';
   if(!hosts.some(h=>h.id===selected))selected=hosts[0]?.id||'';
   if(!quiet)$('#content').innerHTML=PatchyUI.loading();
-  await ({files:fleetFileStatus,security:fleetSecurityCoverage,overview,servers,packages,updates:fleetUpdates,repositories,investigations,activity,schedules,settings,history:packageHistory,users,'ai-logs':aiDiagnostics,notifications:revision=>NotificationShell.center(revision)}[page])(revision);
+  await ({files:fleetFileStatus,security:fleetSecurityCoverage,overview,servers:rev=>servers(rev,quiet),packages,updates:fleetUpdates,repositories,investigations,'triage-queue':triageQueue,activity,schedules,settings,history:packageHistory,users,'ai-logs':aiDiagnostics,notifications:revision=>NotificationShell.center(revision)}[page])(revision);
   flushNavToast(revision);
  }catch(error){if(revision===renderRevision)pendingNavToast=null;if(revision===renderRevision&&!$('#shell').classList.contains('hidden')){$('#content').innerHTML='<h1 id="page-title" tabindex="-1">Unable to load this view.</h1>'+PatchyUI.error('Let’s try that again.',esc(error.message),'<button id="retry-view" class="primary">Retry loading</button>');$('#retry-view').onclick=render;}}
+ finally{if(activeRender===revision)activeRender=0;}
 }
 // Background refresh: keep the old view while fetching, then restore scroll and focus.
 function focusKey(el){
@@ -115,13 +117,13 @@ function restoreFocus(key){
 }
 async function refreshInBackground(){
  const root=$('#content');
- if(root.querySelector('details[open]'))return;
+ if(activeRender===renderRevision || root.querySelector('details[open], [data-overview-panel][aria-busy=true]'))return;
  const y=window.scrollY,active=document.activeElement,key=focusKey(active),before=renderRevision,nodes=[...root.childNodes],html=root.innerHTML;
  quietRender=true;
  await render();
  if(renderRevision!==before+1)return;
  // Unchanged data: put the original nodes back so DOM, focus and assistive-technology context survive.
- if(root.innerHTML===html){root.replaceChildren(...nodes);if(key&&active&&root.contains(active))active.focus({preventScroll:true});window.scrollTo(0,y);return;}
+ if(!root.querySelector('[data-overview-panel]')&&root.innerHTML===html){root.replaceChildren(...nodes);if(key&&active&&root.contains(active))active.focus({preventScroll:true});window.scrollTo(0,y);return;}
  window.scrollTo(0,y);restoreFocus(key);
 }
 // Fleet contact is an observation, never a component readiness or protection claim.
@@ -136,16 +138,20 @@ function fleetObservation(host,now){
 }
 async function overview(revision=renderRevision){
  const requested=location.hash.slice(1)||'overview';
+ if(requested==='overview/files'&&isAdmin()){
+  $('#breadcrumb').textContent='Workspace / Overview / File status';
+  document.title='File status · Fleet Overview · Mr Patchy';
+  await fleetFileStatus(revision,$('#content'),'overview');return;
+ }
  const snapshot=[...hosts];
- const [d,spool]=requested==='overview/findings'?[]:await Promise.all([api('/dashboard'),api('/spool-health').catch(()=>null)]);
+ const [d,spool]=['overview/findings','overview/lifecycle'].includes(requested)?[]:await Promise.all([api('/dashboard'),api('/spool-health').catch(()=>null)]);
  if(!currentView(revision,'overview'))return;
  // A navigation that landed while the dashboard loaded owns the address; never rewrite it to #overview.
  const addressUnchanged=(location.hash.slice(1)||'overview')===requested;
  const root=$('#content'),now=Date.now()/1000,observations=snapshot.map(host=>({host,...fleetObservation(host,now)}));
- if(requested==='overview/files'&&isAdmin()){await fleetFileStatus(revision,$('#content'),'overview');return;}
- const section=requested==='overview/attention'?'attention':requested==='overview/monitoring'?'monitoring':requested==='overview/findings'?'findings':'summary';
- if(addressUnchanged&&!['overview','overview/attention','overview/monitoring','overview/findings'].includes(requested))history.replaceState(null,'','#overview');
- const entries=[['summary','Summary'],['attention','Server attention'],['monitoring','Monitoring'],['findings','Integrity findings'],...(isAdmin()?[['files','File status']]:[])];
+ const section=requested==='overview/attention'?'attention':requested==='overview/monitoring'?'monitoring':requested==='overview/findings'?'findings':requested==='overview/lifecycle'?'lifecycle':'summary';
+ if(addressUnchanged&&!['overview','overview/attention','overview/monitoring','overview/findings','overview/lifecycle'].includes(requested))history.replaceState(null,'','#overview');
+ const entries=[['summary','Summary'],['attention','Server attention'],['monitoring','Monitoring'],['findings','Integrity findings'],['lifecycle','OS support'],...(isAdmin()?[['files','File status']]:[])];
  const labels=Object.fromEntries(entries),link=key=>key==='summary'?'#overview':'#overview/'+key;
  $('#breadcrumb').textContent='Workspace / Overview / '+labels[section];document.title=labels[section]+' · Fleet Overview · Mr Patchy';
  const navigation='<nav class="overview-sections" aria-label="Fleet overview pages">'+PatchyUI.sectionNavigation(entries,section,link,entries.map(item=>item[0]),[])+'</nav>';
@@ -162,6 +168,8 @@ async function overview(revision=renderRevision){
  const stat=(label,value,detail,icon,style='',href='')=>`<${href?'a href="'+href+'"':'div'} class="stat ${style}">${PatchyUI.icon(icon)}<label>${label}</label><strong>${esc(value)}</strong><small>${detail}</small></${href?'a':'div'}>`;
  const intro=section==='findings'
   ?heading('Fleet integrity findings','Latest stored findings for enabled servers. Open a server to review its available records.')
+  :section==='lifecycle'
+  ?heading('OS support and migration','Servers whose verified release has ended, has passed standard support, or is inside the configured warning window. This report starts or schedules nothing.')
   :heading(section==='summary'?'Fleet overview':section==='attention'?'Server attention':'Monitoring coverage',section==='summary'?'Server contact, pending updates and patch deadlines.':section==='attention'?'Review contact gaps and stored findings before deciding what to do.':'Expected timing does not prove that a check succeeded.','<button class="primary" data-admin data-action="add">+ Add server</button>');
  const notice='<p class="help fleet-snapshot-note">This page combines stored snapshots, not a live health probe. Disabled servers are excluded from package totals. Contact freshness does not verify individual collectors, Docker readiness or malware protection.</p>';
  const tile=row=>`<article class="fleet-observation"><div class="fleet-observation-title">${PatchyUI.icon('servers')}<h3><a href="${serverLink(row.host.id)}">${esc(row.host.name)}</a></h3>${badge(row.kind)}</div><p class="help">${esc(row.host.address)} · ${esc(row.host.architecture||'Architecture not reported')}</p><strong>${esc(row.label)}</strong><p>${esc(row.reason)}</p><p class="help">Last contact: ${date(row.host.last_seen)}</p><a class="button" href="${serverLink(row.host.id)}">Open server →</a></article>`;
@@ -180,6 +188,8 @@ async function overview(revision=renderRevision){
   content=`<section class="card fleet-reading"><div class="toolbar" id="fleet-review-controls"><label>Find a server<input type="search" id="fleet-review-search" value="${esc(fleetReviewContext.q)}" placeholder="Name or address"></label><label>Review group<select id="fleet-review-filter"><option value="attention">Needs review</option><option value="all">All servers</option><option value="stale">Expired contact</option><option value="unknown">Unknown freshness</option><option value="disabled">Management disabled</option><option value="recent">Recent contact</option></select></label><button id="fleet-review-reset">Reset filters</button></div><p class="help" id="fleet-review-count" role="status"></p><div id="fleet-review-cards"></div><div class="actions"><button id="fleet-review-prev">Previous</button><span class="help" id="fleet-review-page"></span><button id="fleet-review-next">Next</button></div></section>`;
  }else if(section==='findings'){
   content='<section class="card" id="fleet-integrity-findings"></section>';
+ }else if(section==='lifecycle'){
+  content='<section class="card fleet-reading" id="fleet-os-migration" aria-live="polite"><p class="help">Loading the migration queue…</p></section>';
  }else{
   content=`<div class="fleet-summary-grid"><section class="card fleet-reading"><h2>Collection & timing</h2><dl class="fleet-coverage-list"><div><dt>Repository checks</dt><dd>Configured every ${esc(d.repo_minutes)} minutes; package candidates come from central signed metadata.</dd></div><div><dt>Process observations</dt><dd>Normally sampled every 30 seconds. Short-lived activity can be missed.</dd></div><div><dt>Integrity observations</dt><dd>Managed files are normally checked every five minutes. This is bounded coverage, not a full filesystem scan.</dd></div><div><dt>Contact freshness</dt><dd>This view uses a two-minute window. Missing, expired or future timestamps cannot certify availability. Check each server's System & collector page for independent collection times.</dd></div></dl></section><section class="hero fleet-guide"><div><h2>AI and collection coverage</h2><p>AI triage is optional. Per-server pause and global policy govern provider calls; deterministic collection continues. Historical findings remain available.</p><a class="button" href="#servers">Choose a server →</a></div>${PatchyUI.mascot('inspect')}</section></div>
    <section class="card fleet-reading"><h2>Coverage has boundaries</h2><p>Recent contact is not proof that patching succeeded, a reboot took effect, an endpoint is clean, or every collector is current. Package totals describe retained inventory for enabled servers; held packages may still have candidates.</p><p>Review target errors, individual collection timestamps and operation outcomes. The deployment-health dashboard, remote readiness and expanded automatic protection remain unfinished.</p><div class="quick-links"><a href="#activity">${PatchyUI.icon('activity')} Review operation outcomes</a><a href="#servers">${PatchyUI.icon('servers')} Open server details</a>${isAdmin()?'<a href="#security">'+PatchyUI.icon('shield')+' Review security coverage</a><a href="#activity/workers">'+PatchyUI.icon('activity')+' Inspect worker reports</a>':''}</div></section>`;
@@ -190,6 +200,7 @@ async function overview(revision=renderRevision){
   renderFleetIntegrityFindings(root.querySelector('#fleet-integrity-findings'),integrityRows());
   return;
  }
+ if(section==='lifecycle'){renderOsMigrationQueue(root.querySelector('#fleet-os-migration'),revision);return;}
  if(section!=='attention')return;
  const state=fleetReviewContext,search=$('#fleet-review-search'),filter=$('#fleet-review-filter');filter.value=state.filter;
  const draw=()=>{
@@ -202,6 +213,29 @@ async function overview(revision=renderRevision){
  $('#fleet-review-reset').onclick=()=>{Object.assign(state,{q:'',filter:'attention',offset:0});search.value='';filter.value='attention';draw();search.focus();};
  bindPager(state,12,'#fleet-review',draw);
  draw();
+}
+const osMigrationContext={offset:0,evidence:0};
+async function renderOsMigrationQueue(root,revision){
+ const size=50,state=osMigrationContext;
+ let result;
+ try{result=await api('/os-lifecycle/migration-queue?'+new URLSearchParams({limit:size,offset:state.offset,evidence_limit:size,evidence_offset:state.evidence}));}
+ catch(error){if(currentView(revision,'overview')&&root.isConnected){root.innerHTML=empty('Migration queue could not be loaded',esc(error.message),'<button id="os-migration-retry">Retry</button>');root.querySelector('#os-migration-retry').onclick=()=>renderOsMigrationQueue(root,revision);}return;}
+ if(!currentView(revision,'overview')||!root.isConnected)return;
+ const days=n=>n<0?Math.abs(n).toLocaleString()+' day'+(n===-1?'':'s')+' ago':n===0?'today':'in '+n.toLocaleString()+' day'+(n===1?'':'s');
+ const path=c=>c?esc(c.label)+' <span class="help">('+esc(c.method)+')</span>':'<span class="help">None known</span>';
+ const windowNote=result.warning_days?'Warning window: '+esc(result.warning_days)+' days.':'The advance warning window is off; only ended or past-standard releases are listed.';
+ const groups=result.groups.map(g=>`<section class="os-migration-group" aria-label="${esc(g.label)}"><h3>${esc(g.label)}</h3><p class="help">Earliest deadline ${esc(g.deadline)} · Supported path: ${path(g.candidate)}</p><div class="table-wrap"><table><thead><tr><th>Server</th><th>Phase</th><th>Deadline</th><th>Days remaining</th><th>Last contact</th></tr></thead><tbody>${g.servers.map(r=>`<tr><td><a href="${serverLink(r.host_id)}">${esc(r.name)}</a></td><td>${esc(r.phase_label)}${r.coverage_gaps.length?'<br><span class="help">'+r.coverage_gaps.map(esc).join(' ')+'</span>':''}</td><td>${esc(r.deadline)}</td><td>${esc(days(r.days_remaining))}</td><td>${date(r.last_seen)}</td></tr>`).join('')}</tbody></table></div></section>`).join('');
+ const ev=result.needs_evidence,evidence=ev.items.map(r=>`<tr><td><a href="${serverLink(r.host_id)}">${esc(r.name)}</a></td><td>${esc([r.vendor,r.release].filter(Boolean).join(' ')||'Not identified')}</td><td>${esc(r.reason)}</td></tr>`).join('');
+ const pager=(prefix,offset,total)=>total>size?`<div class="actions"><button id="${prefix}-prev"${offset?'':' disabled'}>Previous</button><span class="help">Page ${offset/size+1} of ${Math.ceil(total/size)}</span><button id="${prefix}-next"${offset+size>=total?' disabled':''}>Next</button></div>`:'';
+ root.innerHTML=`<div class="card-head"><div><h2>Migration queue</h2><p class="help" role="status">${result.total.toLocaleString()} server${result.total===1?'':'s'} to plan, sorted by deadline. ${windowNote} Lifecycle catalog reviewed ${esc(result.catalog_reviewed)}.</p></div></div>
+  ${groups||empty('No verified release needs migrating','No enabled server with verified lifecycle evidence is past standard support or inside the warning window. Servers listed under Needs evidence are not included.')}
+  ${pager('os-migration',state.offset,result.total)}
+  <h2>Needs evidence (${ev.total.toLocaleString()})</h2><p class="help">Missing, stale, unmatched or unsupported releases. These are not verified as supported and are never counted as safe.</p>
+  ${evidence?`<div class="table-wrap"><table><thead><tr><th>Server</th><th>Reported release</th><th>Why</th></tr></thead><tbody>${evidence}</tbody></table></div>`:'<p class="help">Every enabled server has current, matched lifecycle evidence.</p>'}
+  ${pager('os-evidence',state.evidence,ev.total)}
+  <p class="help">This page is a report. It never starts, schedules or approves an upgrade; open a server to prepare a reviewed release plan.</p>`;
+ const move=(id,key,delta)=>{const button=root.querySelector('#'+id);if(button)button.onclick=()=>{state[key]=Math.max(0,state[key]+delta);renderOsMigrationQueue(root,revision);};};
+ move('os-migration-prev','offset',-size);move('os-migration-next','offset',size);move('os-evidence-prev','evidence',-size);move('os-evidence-next','evidence',size);
 }
 const fleetIntegrityContext={offset:0};
 function renderFleetIntegrityFindings(root,rows){
@@ -260,12 +294,12 @@ function pagedRows(state,rows,size,prefix){
 function bindPager(state,size,prefix,draw){
  for(const [suffix,step] of [['prev',-size],['next',size]])$(prefix+'-'+suffix).onclick=()=>{state.offset+=step;draw();$(prefix+'-count').scrollIntoView({block:'nearest'});};
 }
-async function servers(revision=renderRevision){
+async function servers(revision=renderRevision,quiet=false){
  if(location.hash==='#servers/deleted')return deletedServers(revision);
- if(location.hash.startsWith('#servers/'))return serverWorkspace(revision);
+ if(location.hash.startsWith('#servers/'))return serverWorkspace(revision,quiet);
  const root=$('#content'),state=serverListContext;
  root.innerHTML=heading('Server inventory','Filter managed servers by name, address or status.','<button class="primary" data-admin data-action="add">+ Add server</button>'+(isAdmin()?'<a class="button" href="#servers/deleted">Deleted servers</a>':''))+`
- <section class="card server-directory" aria-label="Managed servers"><div class="toolbar" id="server-list-controls"><label>Find a server<input id="server-list-search" type="search" placeholder="Name, address or architecture" value="${esc(state.q)}"></label><label>Management<select id="server-list-state"><option value="all">All servers</option><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select></label>${isAdmin()?'<label>Server AI<select id="server-list-ai"><option value="all">All servers</option><option value="paused">AI paused</option><option value="active">AI not paused</option></select></label>':''}<button id="server-list-clear">Reset filters</button></div>${isAdmin()?'<p class="help">Server AI shows each server\'s stored pause setting. A server that is not paused still needs global AI to be enabled and configured.</p>':''}<p class="help" id="server-list-count" role="status"></p><div id="server-list-cards"></div><div class="actions server-list-pagination"><button id="server-list-prev">Previous</button><span id="server-list-page" class="help"></span><button id="server-list-next">Next</button></div></section><section class="card" id="saved-fleet-queries"></section>`;
+ <section class="card server-directory" aria-label="Managed servers"><div class="toolbar" id="server-list-controls"><label>Find a server<input id="server-list-search" type="search" placeholder="Name, address or architecture" value="${esc(state.q)}"></label><label>Management<select id="server-list-state"><option value="all">All servers</option><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select></label>${isAdmin()?'<label>Server AI<select id="server-list-ai"><option value="all">All servers</option><option value="paused">AI paused</option><option value="active">AI not paused</option></select></label>':''}<button id="server-list-clear">Reset filters</button></div>${isAdmin()?'<p class="help">Server AI shows each server\'s stored pause setting. A server that is not paused still needs global AI to be enabled and configured.</p>':''}<p class="help" id="server-list-count" role="status"></p><div id="server-list-cards"></div><div class="actions server-list-pagination"><button id="server-list-prev">Previous</button><span id="server-list-page" class="help"></span><button id="server-list-next">Next</button></div></section><section class="card" id="fleet-patch-compliance" aria-label="Patch compliance"></section><section class="card" id="saved-fleet-queries"></section>`;
  const search=$('#server-list-search'),filter=$('#server-list-state'),aiFilter=$('#server-list-ai');filter.value=state.state;
  // Only administrators receive ai_paused; never let a stale AI filter hide servers from other roles.
  if(!aiFilter)state.ai='all';else aiFilter.value=state.ai;
@@ -281,6 +315,7 @@ async function servers(revision=renderRevision){
  $('#server-list-clear').onclick=()=>{Object.assign(state,{q:'',state:'all',ai:'all',offset:0});search.value='';filter.value='all';if(aiFilter)aiFilter.value='all';draw();search.focus();};
  bindPager(state,24,'#server-list',draw);
  draw();
+ AdminTools.patchCompliance($('#fleet-patch-compliance'));
  AdminTools.savedFleetQueries($('#saved-fleet-queries'));
 }
 function serverDirectoryCard(h){
@@ -443,8 +478,57 @@ function investigationLocation(base){const hash=location.hash;if(hash!==base&&!h
 function investigationCard(r,base,canChange,selection){return `<div class="card investigation"><div>${isAdmin()&&canChange&&selection&&retriageEligible(r)?retriageCheckbox(r,selection):''}<div class="eyebrow">${esc(hostName(r.host_id))}</div><h3><code>${esc(r.evidence.executable)}</code></h3><p class="help">UID ${esc(r.evidence.uid)} · Last seen ${date(r.last_seen)}</p>${badge(r.approved?'approved':r.verdict)}${cachedKnownGood(r,base)}</div>${canChange?`<button data-admin data-action="trust" data-id="${r.id}" data-approved="${r.approved}" data-revision="${esc(r.revision)}">${r.approved?'Revoke approval':'Review & approve'}</button>`:''}<div class="description">${esc(r.analysis)}</div><div class="actions" data-admin><a class="button" href="${base}/item/${encodeURIComponent(r.id)}/history">Assessment history</a>${canChange&&['low','medium','high','unknown'].includes(r.verdict)?`<button data-action="retriage-investigation" data-id="${esc(r.id)}">Re-triage</button>`:''}</div>${r.retry?`<p class="help">Retry: ${esc(r.retry.state.replaceAll('_',' '))} · ${r.retry.attempts} attempt${r.retry.attempts===1?'':'s'}${r.retry.next_at?' · Eligibility: '+date(r.retry.next_at):''}${r.retry.reason?'<br>'+esc(r.retry.reason):''}</p>`:''}${canChange&&!r.approved&&['error','pending'].includes(r.verdict)?`<button data-admin data-action="retry-investigation" data-id="${r.id}">Retry investigation</button>`:''}<details><summary>Evidence &amp; SHA-256</summary><pre>${esc(JSON.stringify(r.evidence,null,2))}</pre></details></div>`;}
 // Exact finding opened from a notification (#1979): one row through the same
 // list API and card renderer, so role gating and actions are unchanged.
-async function investigationFinding(revision,context,base,canChange){const root=context.root;let id='';try{id=decodeURIComponent(location.hash.slice((base+'/finding/').length));}catch{id='';}const back=`<a class="button" href="${investigationListAddress.get(context.hostId)||base}">← All investigations for this server</a>`;if(!id||id.length>64||id.includes('/')){root.innerHTML=PatchyUI.error('Invalid finding link','The link does not name a single finding. Open the server investigations list instead.',back);return;}let rows;try{rows=await api('/investigations?host_id='+encodeURIComponent(context.hostId)+'&id='+encodeURIComponent(id)+'&limit=1');}catch(error){if(currentView(revision,'servers')&&root.isConnected){root.innerHTML=PatchyUI.error('Unable to open finding',esc(error.message),back+'<button id="retry-finding-view">Retry</button>');const retry=root.querySelector('#retry-finding-view');if(retry)retry.onclick=render;}return;}if(!currentView(revision,'servers')||!root.isConnected)return;if(!rows.length){root.innerHTML=PatchyUI.error('Finding unavailable','This finding no longer exists on this server or is not visible to your account. It may have been removed after the notification was sent.',back);return;}const r=rows[0];document.title='Investigation finding · Mr Patchy';root.innerHTML=`<p class="help">Exact finding from a notification. Approvals apply to this executable identity and behavior only; AI assessments remain advisory.</p><p>${back}</p><section aria-label="Investigation finding" id="investigation-finding">${investigationCard(r,base,canChange,null)}</section>`;const card=root.querySelector('#investigation-finding .card');if(card){card.classList.add('investigation-target');card.tabIndex=-1;card.focus({preventScroll:true});}}
+async function investigationFinding(revision,context,base,canChange){const root=context.root;let id='';try{id=decodeURIComponent(location.hash.slice((base+'/finding/').length));}catch{id='';}const back=`<a class="button" href="${investigationListAddress.get(context.hostId)||base}">← All investigations for this server</a>`;if(!id||id.length>64||id.includes('/')){root.innerHTML=PatchyUI.error('Invalid finding link','The link does not name a single finding. Open the server investigations list instead.',back);return;}let rows;try{rows=await api('/investigations?host_id='+encodeURIComponent(context.hostId)+'&id='+encodeURIComponent(id)+'&limit=1');}catch(error){if(currentView(revision,'servers')&&root.isConnected){root.innerHTML=PatchyUI.error('Unable to open finding',esc(error.message),back+'<button id="retry-finding-view">Retry</button>');const retry=root.querySelector('#retry-finding-view');if(retry)retry.onclick=render;}return;}if(!currentView(revision,'servers')||!root.isConnected)return;if(!rows.length){root.innerHTML=PatchyUI.error('Finding unavailable','This finding no longer exists on this server or is not visible to your account. It may have been removed after the notification was sent.',back);return;}const r=rows[0];document.title='Investigation finding · Mr Patchy';root.innerHTML=`<p class="help">Approvals apply to this executable identity and behavior only; AI assessments remain advisory.</p><p>${back}</p><section aria-label="Investigation finding" id="investigation-finding">${investigationCard(r,base,canChange,null)}</section>`;const card=root.querySelector('#investigation-finding .card');if(card){card.classList.add('investigation-target');card.tabIndex=-1;card.focus({preventScroll:true});}}
 async function investigations(revision=renderRevision,context=null){const key=context?.hostId||'fleet';const root=context?.root||$('#content');const base=context?serverLink(context.hostId,'investigations'):'#investigations';const canChange=!context||(context.host.enabled!==false&&!context.host.deleted_at);if(location.hash.startsWith(base+'/item/'))return investigationAssessmentPage(revision,context,base);if(context&&location.hash.startsWith(base+'/finding/'))return investigationFinding(revision,context,base,canChange);const {cachedOnly,offset,address}=investigationLocation(base);const [rows,status]=await Promise.all([api('/investigations?'+(context?'host_id='+encodeURIComponent(context.hostId)+'&':'')+(cachedOnly?'cached=true&':'')+'offset='+offset+'&limit=50'),context?(isAdmin()&&canChange?api('/hosts/'+encodeURIComponent(context.hostId)+'/investigations/blocked').catch(()=>null):Promise.resolve(null)):api('/investigation-status')]);if(!currentView(revision,context?'servers':'investigations')||!root.isConnected)return;investigationListAddress.set(key,address);const selection=isAdmin()&&canChange?reconcileRetriageSelection(key,rows):new Map();root.innerHTML=(context?'<p class="help">Investigations for this server only. Approvals apply to the exact executable identity and behavior; AI assessments remain advisory.</p>'+retryBlockedInvestigations(status,context.hostId):heading('Behavior investigations','Host-specific executable hashes, identities, and connection patterns.')+(isAdmin()?triageStatus(status)+'<section class="card" id="ai-control-gates" aria-labelledby="ai-control-gates-title" aria-live="polite"><div class="card-head"><h2 id="ai-control-gates-title">Shared AI start gates</h2></div><p class="help" role="status">Loading shared AI start gates…</p></section>':'')+`<div class="notice">Queue: ${status.pending} pending${isAdmin()?' · '+esc(aiAdmissionControl(status)):''} · ${status.enabled?'enabled':'disabled'}. Oldest pending: ${date(status.oldest)}. AI assessments are advisory. A known-good approval applies only to this exact executable hash, user, and connection pattern on this host. Changed behavior creates a new investigation.</div>`+retryBlockedInvestigations(status))+investigationFilter(cachedOnly)+(isAdmin()&&canChange&&(rows.some(retriageEligible)||selection.size)?bulkRetriageBar():'')+(rows.length?rows.map(r=>investigationCard(r,base,canChange,selection)).join(''):offset?empty('Nothing on this page','This page is past the end of the list. Choose Previous, or return to the first page.')+`<a class="button" href="${investigationAddress(base,cachedOnly)}">First page</a>`:cachedOnly?empty('No cached known-good verdicts','No investigation in this view currently shows an exact known-good reuse. Choose All investigations to see every result.'):empty('Nothing to investigate yet','New executable hashes and connection patterns appear here after a server starts reporting.'));serverPagination(root,offset,rows.length===50,n=>{location.hash=investigationAddress(base,cachedOnly,n);},50);const refocused=bindInvestigationFilter(root,base);bindBulkRetriage(root,key);if(!context&&isAdmin()){await loadAiControlGates(root,revision);if(refocused&&document.activeElement===refocused)refocused.scrollIntoView({block:'nearest'});}}
+const TRIAGE_FILTERS={open:'All open',pending:'Pending',failed:'Triage failed',review:'Needs review'};
+const TRIAGE_STATE_LABELS={pending:'Pending',error:'Triage failed',high:'High risk',medium:'Medium risk',unknown:'Unknown risk'};
+const TRIAGE_RETRY_LABELS={running:'In progress',paused:'AI paused',blocked:'Retry blocked',
+ deferred:'Retry deferred',legacy_wait:'Waiting to retry',interrupted:'Interrupted'};
+
+function triageQueueAddress(status,offset=0){
+ const query=new URLSearchParams();
+ if(status!=='open')query.set('status',status);
+ if(offset)query.set('page',String(offset/50+1));
+ return '#triage-queue'+(query.size?'?'+query:'');
+}
+
+async function triageQueue(revision){
+ const root=$('#content');
+ const query=new URLSearchParams(location.hash.split('?')[1]||'');
+ const status=Object.hasOwn(TRIAGE_FILTERS,query.get('status'))?query.get('status'):'open';
+ const pageValue=query.get('page')||'';
+ const offset=/^[1-9]\d{0,4}$/.test(pageValue)?(Number(pageValue)-1)*50:0;
+ const address=triageQueueAddress(status,offset);
+ if(location.hash!==address)history.replaceState(null,'',address);
+ const rows=await api('/investigations?'+new URLSearchParams({queue:status,offset,limit:51}));
+ if(!currentView(revision,'triage-queue')||!root.isConnected)return;
+ const list=rows.slice(0,50);
+ const table=`<div class="card table-wrap" id="triage-queue-results"><table aria-label="Open triage findings">
+  <thead><tr><th scope="col">Executable</th><th scope="col">Server</th><th scope="col">Status</th></tr></thead>
+  <tbody>${list.map(row=>{
+   const host=hostName(row.host_id), executable=row.executable||'Executable unavailable';
+   const details=serverLink(row.host_id,'investigations/finding/'+encodeURIComponent(row.id));
+   const retry=TRIAGE_RETRY_LABELS[row.retry_state];
+   return `<tr><td><a class="mint" href="${esc(details)}" aria-label="Open ${esc(executable)} on ${esc(host)}"><code>${esc(executable)}</code></a></td>
+    <td>${esc(host)}<small>Last seen ${esc(date(row.last_seen))}</small></td>
+    <td>${esc(TRIAGE_STATE_LABELS[row.verdict]||'Status unavailable')}${retry?`<small>${esc(retry)}${row.next_at?' · '+esc(date(row.next_at)):''}</small>`:''}</td></tr>`;
+  }).join('')}</tbody></table></div>`;
+ root.innerHTML=heading('Triage queue','Pending, failed and unreviewed findings on managed servers.',
+   '<a class="button" href="#investigations">Investigation history</a>')+
+  `<form class="toolbar" id="triage-queue-filters"><label>Status<select name="status">
+   ${Object.entries(TRIAGE_FILTERS).map(([value,label])=>`<option value="${value}" ${value===status?'selected':''}>${label}</option>`).join('')}
+  </select></label><button>Apply filters</button></form>`+
+  (list.length?table:offset?empty('No findings on this page','The queue may have changed. Return to the first page.',
+   `<a class="button" href="${triageQueueAddress(status)}">First page</a>`):
+   empty('No matching open findings','New findings appear here when they need triage or review.'));
+ root.querySelector('#triage-queue-filters').onsubmit=event=>{
+  event.preventDefault();
+  const next=new FormData(event.currentTarget).get('status');
+  location.hash=triageQueueAddress(Object.hasOwn(TRIAGE_FILTERS,next)?next:'open');
+ };
+ serverPagination(root,offset,rows.length>50,next=>{location.hash=triageQueueAddress(status,next);});
+}
+
 async function activity(revision=renderRevision,context=null,offset=null){
  if(!context&&location.hash==='#activity/workers')return workerRegistrations(revision);
  if(!context&&location.hash==='#activity/delivery')return alertDelivery(revision);
@@ -499,13 +583,37 @@ function controllerRegistrations(data){
  const table=data.items.length?`<div class="table-wrap"><table class="controller-registry-table"><thead><tr><th>Identity / runtime</th><th>Liveness</th><th>Version / scheduler</th><th>Last report</th></tr></thead><tbody>${data.items.map(row=>`<tr><td><strong>${field(row.id)}</strong><small>controller · ${field(row.deployment_type)}<br>Boot ${field(row.boot_id)}</small></td><td>${badge(row.state)}<small>${field(row.reason)}</small><small>Readiness: not assessed</small></td><td>${field(row.version)}<small>Scheduler: ${row.scheduler==='embedded'?'embedded in this process':row.scheduler==='disabled'?'disabled in this process':'not reported'}</small></td><td>${row.heartbeat?date(row.heartbeat):'Not reported'}<small>Reported uptime: ${row.uptime_seconds===null||row.uptime_seconds===undefined?'unavailable':field(Math.floor(row.uptime_seconds))+' seconds'}</small></td></tr>`).join('')}</tbody></table></div>${data.more?'<p class="help">Showing the 50 most recently reporting controller registrations; older history is not listed.</p>':''}${data.truncated?'<p class="help controller-registry-truncated">Retained registration history exceeds the scan limit. This instance and expected controllers are always included; other controllers may be missing from this list.</p>':''}`:empty('No controllers registered yet','Restart controllers on this version to begin reporting.');
  return `<section class="card" id="controller-registrations"><h2>Controllers</h2><p class="help">Web instances that recently wrote to the shared database. A fresh report does not verify HTTPS serving, Caddy routing or readiness, and carries no failover or response authority.</p><ul class="help">${(data.gaps||[]).map(gap=>`<li>${esc(gap)}</li>`).join('')}</ul>${expected}${table}</section>`;
 }
+function durableFileReadiness(data){
+ if(!data)return '';
+ const categories={authoritative:'Authoritative',cache:'Rebuildable',coordination:'Coordination'};
+ const requirements={
+  atomic_publish:'Atomic publication',read_after_publish:'Read after publication',exclusive_create:'Exclusive creation',
+  owner_only_permissions:'Owner-only access',symlink_safe_directories:'Symlink-safe directories',
+  durable_fsync:'Durable writes',advisory_locks:'Advisory locks'
+ };
+ const names={
+  instance_key:'Instance encryption key',ssh_keys:'SSH keys',ssh_rotation_journal:'SSH rotation journal',
+  database_profiles:'Database profiles',evidence_archive:'Evidence archive',vendor_packages:'Vendor package bundles',
+  yara_rules:'YARA rules',tls_material:'TLS material',apt_workdirs:'APT work directories',rpm_workdirs:'RPM work directories',
+  operation_locks:'Operation locks',database_maintenance_lock:'Database maintenance lock'
+ };
+ const rows=data.consumers.map(item=>{
+  const missing=item.missing.map(key=>requirements[key]??key).join(', ');
+  return `<tr><th scope="row">${esc(names[item.id]??item.id)}</th><td>${esc(categories[item.class]??item.class)}</td><td>${missing?esc(missing):'None'}</td></tr>`;
+ }).join('');
+ const backend=data.backend==='local_filesystem'?'Local filesystem':'Declared backend';
+ const status=data.ready?'Declared storage requirements met':'Not HA-ready';
+ return `<section aria-labelledby="durable-file-title"><h3 id="durable-file-title">Durable-file readiness</h3>
+  <p><strong>${status}</strong> · ${backend}</p><p class="help">This assessment covers shared storage across controllers. Local storage is expected in a single-controller deployment. Missing capabilities are unverified for shared use.</p>
+  <div class="table-wrap" tabindex="0" role="region" aria-labelledby="durable-file-title"><table class="durable-files-table"><thead><tr><th scope="col">Consumer</th><th scope="col">Category</th><th scope="col">Unmet requirements</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+}
 function deploymentHealth(data){
  if(data.error)return `<section class="card" id="deployment-health"><h2>Deployment health</h2><p role="alert">${esc(data.error)}</p></section>`;
  const states=Array.isArray(data.states)?data.states:['offline','degraded','unknown','maintenance','healthy'],labels={controllers:'Controllers',workers:'Workers',endpoint_agents:'Endpoint agents'},sources={configuration:'expected list from controller configuration',registrations:'retained registrations',servers:'enabled servers'};
  const overall=data.overall||{state:'unknown',reason:'Deployment health is unavailable.'};
  const rows=Object.keys(labels).map(key=>{const row=(data.components||{})[key]||{counts:{},total:0,state:null,gaps:[]};
   return `<tr><th scope="row">${labels[key]}<small>${esc(sources[row.source]||'source not reported')}</small></th><td>${row.state?badge(row.state):'<span class="help">none counted</span>'}${row.error?`<small role="alert">${esc(row.error)}</small>`:''}</td><td><span class="deployment-health-counts">${states.filter(state=>(row.counts||{})[state]).map(state=>`<span>${esc(row.counts[state])} ${esc(state)}</span>`).join('')||'<span>0 counted</span>'}</span>${(row.gaps||[]).map(gap=>`<small>${esc(gap)}</small>`).join('')}</td></tr>`;}).join('');
- return `<section class="card" id="deployment-health"><h2>Deployment health</h2><p class="deployment-health-overall">${badge(overall.state)} <span>${esc(overall.reason)}</span></p><div class="table-wrap"><table class="deployment-health-table"><thead><tr><th>Component</th><th>Worst state</th><th>Counts</th></tr></thead><tbody>${rows}</tbody></table></div><ul class="help">${(data.gaps||[]).map(gap=>`<li>${esc(gap)}</li>`).join('')}</ul><p class="help">Details for each component are listed below.</p></section>`;
+ return `<section class="card" id="deployment-health"><h2>Deployment health</h2><p class="deployment-health-overall">${badge(overall.state)} <span>${esc(overall.reason)}</span></p><div class="table-wrap"><table class="deployment-health-table"><thead><tr><th>Component</th><th>Worst state</th><th>Counts</th></tr></thead><tbody>${rows}</tbody></table></div><ul class="help">${(data.gaps||[]).map(gap=>`<li>${esc(gap)}</li>`).join('')}</ul><p class="help">Details for each component are listed below.</p>${durableFileReadiness(data.durable_files)}</section>`;
 }
 async function loadDeploymentHealth(revision){
  const data=await api('/operations/deployment-health').catch(error=>({error:error.message||'Deployment health is unavailable.'}));
@@ -748,17 +856,46 @@ function advisoryApplicability(result){const labels={affected:'Affected',fixed:'
  return `<div class="status-facts">${facts}</div><p class="help">${esc(result.coverage||'')}</p>${packages}`;}
 async function advancedControls(){
  const revision=modalRevision;let notification;try{notification=await api('/operations/notifications');}catch(error){toast(error.message);return;}if(revision!==modalRevision)return;
- modal('Enterprise and recovery controls',`<h3>SSO account binding</h3><p class="help">Configure OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET in the deployment first. Bind the immutable provider subject to a pre-created account; email matching never grants access.</p><form id="sso-binding"><label>Provider subject<input name="subject" required></label><label>Existing username<input name="username" required></label><button>Bind identity</button></form><h3>SMTP alerts</h3><form id="smtp-form"><label>Mail server<input name="host" required></label><div class="form-grid"><label>Port<input name="port" type="number" value="587"></label><label>Encryption<select name="mode"><option value="starttls">STARTTLS</option><option value="tls">TLS</option></select></label></div><label>Sender<input name="sender" type="email" required></label><label>Recipients (comma separated)<input name="recipients" required></label><label>Username<input name="username"></label><label>Password<input name="password" type="password" autocomplete="new-password" placeholder="Leave blank to keep the existing password"></label><label class="check"><input name="clear_password" type="checkbox">Clear saved SMTP password</label><p class="help" id="smtp-secret-status"></p><label>Private CA PEM (optional)<textarea name="ca"></textarea></label><label class="check"><input name="enabled" type="checkbox">Enable SMTP delivery (replaces webhook delivery)</label><button>Save SMTP configuration</button></form><h3>Target controls</h3><label>Server<select id="advanced-host">${hosts.map(h=>`<option value="${h.id}">${esc(h.name)}</option>`).join('')}</select></label><div class="actions"><button id="rotate-key">Rotate SSH identity</button><button id="enable-ebpf">Enable eBPF</button><button id="disable-ebpf">Disable eBPF</button></div><p class="help">eBPF requires bpftrace/kernel support and relaxes the collector service sandbox to permit kernel tracing. Script/library hashes are sampled without exporting command-line arguments.</p><form id="recovery-policy"><label class="check"><input name="reboot" type="checkbox">Automatically reboot when required after approved patches</label><label class="check"><input name="rollback" type="checkbox">Automatically roll back failed patches using the validated root-owned adapter</label><p class="help">Rollback requires /etc/mrpatchy/rollback on the target and a tested bootable snapshot layout. Enabling reboot can interrupt services. Reboots must be observed and health verified before advancing a rollout.</p><button>Save recovery policy</button></form>`);
+ modal('Enterprise and recovery controls',`<h3>SSO account binding</h3><p class="help">Configure OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET in the deployment first. Bind the immutable provider subject to a pre-created account; email matching never grants access.</p><form id="sso-binding"><label>Provider subject<input name="subject" required></label><label>Existing username<input name="username" required></label><button>Bind identity</button></form><h3>SMTP alerts</h3><form id="smtp-form"><label>Mail server<input name="host" required></label><div class="form-grid"><label>Port<input name="port" type="number" value="587"></label><label>Encryption<select name="mode"><option value="starttls">STARTTLS</option><option value="tls">TLS</option></select></label></div><label>Sender<input name="sender" type="email" required></label><label>Recipients (comma separated)<input name="recipients" required></label><label>Username<input name="username"></label><label>Password<input name="password" type="password" autocomplete="new-password" placeholder="Leave blank to keep the existing password"></label><label class="check"><input name="clear_password" type="checkbox">Clear saved SMTP password</label><p class="help" id="smtp-secret-status"></p><label>Private CA PEM (optional)<textarea name="ca"></textarea></label><label class="check"><input name="enabled" type="checkbox">Enable SMTP delivery (replaces webhook delivery)</label><button>Save SMTP configuration</button></form><h3>Target controls</h3><label>Server<select id="advanced-host">${hosts.map(h=>`<option value="${h.id}">${esc(h.name)}</option>`).join('')}</select></label><div class="actions"><button id="rotate-key">Rotate SSH identity</button><button id="enable-ebpf">Enable eBPF</button><button id="disable-ebpf">Disable eBPF</button></div><p class="help">eBPF requires bpftrace/kernel support and relaxes the collector service sandbox to permit kernel tracing. Script/library hashes are sampled without exporting command-line arguments.</p><form id="recovery-policy"><label class="check"><input name="reboot" type="checkbox">Automatically reboot when required after approved patches</label><label class="check"><input name="rollback" type="checkbox">Automatically roll back failed patches using the validated root-owned adapter</label><p class="help">Install the adapter separately on the managed server at <code>/etc/mrpatchy/rollback</code>. The supplied adapter requires a tested, bootable Snapper/Btrfs root. Other layouts need a compatible site adapter. <a href="https://github.com/StealthCat/MrPatchy/blob/main/docs/ENTERPRISE_RECOVERY.md#automatic-reboot-and-rollback" target="_blank" rel="noopener noreferrer">Rollback adapter setup guide</a></p><p class="help">For automatic reboot only, leave rollback unchecked. Enabling reboot can interrupt services. Reboots must be observed and health verified before advancing a rollout.</p><p id="recovery-policy-error" class="error-text" role="alert"></p><button>Save recovery policy</button></form>`);
  const smtpForm=$('#smtp-form');
  if(notification.channel==='smtp'){for(const key of ['host','port','mode','sender','username','ca'])smtpForm.elements[key].value=notification[key]??'';smtpForm.elements.recipients.value=(notification.recipients||[]).join(', ');smtpForm.elements.enabled.checked=!!notification.enabled;$('#smtp-secret-status').textContent=notification.password_configured?'A password is configured. It is never returned to the browser.':'No SMTP password is configured.';}
  $('#sso-binding').onsubmit=async e=>{e.preventDefault();try{await api('/operations/sso-binding','PUT',Object.fromEntries(new FormData(e.target)));toast('SSO identity bound');}catch(error){toast(error.message);}};
  $('#smtp-form').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);try{await api('/operations/smtp','PUT',{host:f.get('host'),port:+f.get('port'),mode:f.get('mode'),sender:f.get('sender'),recipients:f.get('recipients').split(',').map(x=>x.trim()),username:f.get('username'),password:f.get('password'),clear_password:f.has('clear_password'),ca:f.get('ca'),enabled:f.has('enabled')});toast('SMTP settings saved');}catch(error){toast(error.message);}};
  $('#rotate-key').onclick=async()=>{const id=$('#advanced-host').value;try{await api('/hosts/'+id+'/actions/rotate-key','POST');toast('Rotation queued. Follow Activity for verification.');}catch(error){toast(error.message);}};
  for(const [name,enabled] of [['enable-ebpf',true],['disable-ebpf',false]])$('#'+name).onclick=async()=>{const id=$('#advanced-host').value;try{await api('/operations/'+id+'/observability','PUT',{ebpf:enabled});toast('Collector configuration updated');}catch(error){toast(error.message);}};
+ const recoveryForm=$('#recovery-policy'),recoveryHost=$('#advanced-host');
+ const recoveryError=$('#recovery-policy-error'),recoverySave=recoveryForm.querySelector('button');
  let policyRequest=0;
- const loadRecoveryPolicy=async()=>{const request=++policyRequest,id=$('#advanced-host').value,form=$('#recovery-policy');form.querySelectorAll('input,button').forEach(x=>x.disabled=true);if(!id)return;try{const policy=await api('/hosts/'+id+'/patch-policy');if(request!==policyRequest||!form.isConnected)return;for(const name of ['reboot','rollback'])form.elements[name].checked=policy[name];form.querySelectorAll('input,button').forEach(x=>x.disabled=false);}catch(error){toast(error.message);}};
- $('#advanced-host').onchange=loadRecoveryPolicy;
- $('#recovery-policy').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target),id=$('#advanced-host').value;try{await api('/operations/'+id+'/recovery','PUT',{reboot:f.has('reboot'),rollback:f.has('rollback')});toast('Recovery policy saved');}catch(error){toast(error.message);}};
+ const currentPolicyRequest=request=>request===policyRequest&&recoveryForm.isConnected;
+ const loadRecoveryPolicy=async()=>{
+  const request=++policyRequest,id=recoveryHost.value;
+  recoveryError.textContent='';
+  recoveryForm.querySelectorAll('input,button').forEach(control=>control.disabled=true);
+  if(!id)return;
+  try{
+   const policy=await api('/hosts/'+id+'/patch-policy');
+   if(!currentPolicyRequest(request))return;
+   for(const name of ['reboot','rollback'])recoveryForm.elements[name].checked=policy[name];
+   recoveryForm.querySelectorAll('input,button').forEach(control=>control.disabled=false);
+  }catch(error){if(currentPolicyRequest(request))recoveryError.textContent=error.message;}
+ };
+ recoveryHost.onchange=loadRecoveryPolicy;
+ recoveryForm.onsubmit=async event=>{
+  event.preventDefault();
+  if(recoverySave.disabled)return;
+  const request=policyRequest,id=recoveryHost.value;
+  const form=new FormData(recoveryForm);
+  recoveryError.textContent='';
+  recoverySave.disabled=true;
+  try{
+   await api('/operations/'+id+'/recovery','PUT',{reboot:form.has('reboot'),rollback:form.has('rollback')});
+   if(currentPolicyRequest(request))toast('Recovery policy saved');
+  }catch(error){
+   if(currentPolicyRequest(request))recoveryError.textContent=error.message;
+  }finally{
+   if(currentPolicyRequest(request))recoverySave.disabled=false;
+  }
+ };
  await loadRecoveryPolicy();
 }
 
@@ -826,4 +963,4 @@ workspaceNav.addEventListener('keydown', event => {
   navigationToggle.focus();
  }
 });
-$('.skip-link').onclick=event=>{event.preventDefault();const target=$('#shell').classList.contains('hidden')?$('#login-form [name=username]'):$('#page-title');target?.focus();target?.scrollIntoView({block:'start'});};
+$('.skip-link').onclick=event=>{event.preventDefault();const target=$('#shell').classList.contains('hidden')?$('#login-form [name=username]'):($('#page-title')||$('#content'));target?.focus();target?.scrollIntoView({block:'start'});};

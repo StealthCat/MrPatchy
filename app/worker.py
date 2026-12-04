@@ -13,7 +13,7 @@ from sqlalchemy import select, delete, update
 from . import host_lifecycle,response_status,worker_health, app_probes, notifications
 from .db import Session, Host, Package, Behavior, Job, Setting, InventoryRevision, Observation, config, audit
 from . import ai_transport, ai_policy, incidents, apt, ssh, operations, releases, scheduling, ai, ai_runs, ai_retry, package_history, update_scores, packages as package_backend  # noqa: F401 (tests reach worker.incidents and worker.apt)
-from target.agent import MANAGED, MANAGED_DROPIN
+from target.bridge import AGENT_FILES, AGENT_DROPIN
 from .security import unseal
 from .coordination import Lock
 log=logging.getLogger(__name__)
@@ -78,6 +78,9 @@ def _enqueue_active(s,host_id,action,payload=None):
     job_id=stage_job(s,host_id,action,payload); s.commit(); return job_id
 
 def save_inventory(s,h,inv):
+    from . import posture_evidence
+    posture_evidence.store(s,h.id,inv.get('ssh_posture'))
+    inv={key:value for key,value in inv.items() if key!='ssh_posture'}
     items=package_backend.installed(inv)
     if h.inventory and any(h.inventory.get(key)!=inv.get(key) for key in ('status','files','keys','architecture','foreign_architectures','machine_id','package_manager','rpm_vars','module_platform_id')):
         h.last_repo=0
@@ -92,6 +95,7 @@ def save_inventory(s,h,inv):
     h.inventory=inv
     from . import os_upgrade
     os_upgrade.store(s,h,inv)
+
     changed=[(item,old[item['name']]) for item in items if item['name'] in old and old[item['name']].candidate]
     newer=package_backend.newer_flags(inv,[(p.candidate,item['installed']) for item,p in changed])
     still_newer={item['name']:flag for (item,_),flag in zip(changed,newer)}
@@ -111,6 +115,20 @@ def save_inventory(s,h,inv):
         if name not in names:
             audit(s,'package removed',h.name+' '+p.name+' '+p.installed); s.delete(p)
 
+def probe_upgrade_offer(s,h,inv):
+    """Run the read-only Ubuntu offer check (#1940) after inventory is committed.
+
+    Only servers with a supported Ubuntu path are probed. The probe runs outside
+    any open write transaction, so a slow check never holds a database lock.
+    """
+    from . import os_upgrade
+    if not os_upgrade.probe_applicable(inv):return
+    try:raw=ssh.call(h,{'action':'upgrade-offer'},timeout=90)
+    except host_lifecycle.Inactive:return
+    except Exception:raw={'result':'probe_failed'}
+    os_upgrade.record_offer(s,h,raw,time.time())
+    s.commit()
+
 def update_repos(s,h):
     # Repository resolution does not depend on a live SSH connection.
     inv=h.inventory
@@ -123,6 +141,7 @@ def update_repos(s,h):
             audit(s,'repository check uses cached inventory',h.id+' '+type(e).__name__)
         else:
             save_inventory(s,h,inv);s.commit()
+            probe_upgrade_offer(s,h,inv)
     packages,output=package_backend.refresh(h.id,inv,repository_access(s,h.id))
     known={p.name:p for p in s.scalars(select(Package).where(Package.host_id==h.id))}
     for item in packages:
@@ -262,7 +281,7 @@ def ingest(s,h,snapshot,include_inventory=True):
     issues.extend(collector_finding(error) for error in t.get('errors',[]))
     for name,expected in h.baseline.items():
         if t.get('managed',{}).get(name)!=expected: issues.append({'path':name,'issue':'SHA-256 differs from enrolled version or file is missing'})
-        if name in MANAGED or name==MANAGED_DROPIN:
+        if name in AGENT_FILES or name==AGENT_DROPIN:
             expected_mode=0o440 if name=='/etc/sudoers.d/mrpatchy' else 0o644
             if t.get('managed_metadata',{}).get(name)!={'uid':0,'gid':0,'mode':expected_mode}:
                 issues.append({'path':name,'issue':'Managed file ownership/permissions changed or metadata is missing; upgrade the collector if needed'})
@@ -512,7 +531,7 @@ def execute_locked(job_id):
                 from . import startup_ai,incidents
                 incident=s.get(incidents.PersistenceIncident,job.payload['incident_id'])
                 if not incident or incident.host_id!=h.id:raise ValueError('Startup incident not found')
-                plan=startup_ai.generate(s,incident,float(job.payload['expected_updated']))
+                plan=startup_ai.generate(s,incident,float(job.payload['expected_updated']),job.payload.get('ai_route'))
                 job.output=json.dumps({'plan_id':plan.id,'execution':'manual_only'})
             elif job.action=='security-plan':
                 from . import incidents,job_notifications
@@ -522,7 +541,7 @@ def execute_locked(job_id):
                     policy=s.get(Setting,'security-policy:'+h.id)
                     if not policy or not policy.value.get('auto_ai_plan'):raise ValueError(job_notifications.AUTOMATIC_PLAN_DISABLED)
                     if incident.state!='open' or incident.scan_id!=job.payload.get('scan_id'):raise ValueError(job_notifications.AUTOMATIC_PLAN_STALE)
-                plan=incidents.generate(s,incident,include_related=job.payload.get('include_related') is True and not job.payload.get('automatic'))
+                plan=incidents.generate(s,incident,include_related=job.payload.get('include_related') is True and not job.payload.get('automatic'),frozen=job.payload.get('ai_route'))
                 job.output=json.dumps({'plan_id':plan.id,'execution':'manual_only'})
             elif job.action=='vendor-inspect':
                 from . import vendor,incidents

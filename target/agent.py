@@ -33,6 +33,7 @@ MIN_SPOOL_CAPACITY_BYTES = 8_000_000
 MAX_SPOOL_CAPACITY_BYTES = 1_000_000_000
 DEFAULT_SPOOL_RESERVE_BYTES = 0  # 0 keeps the pre-#1937 behaviour: no free-space reserve.
 MAX_SPOOL_RESERVE_BYTES = 64_000_000_000
+EVENT_RESPONSE_BUDGET_BYTES = 2*1024*1024
 SPOOL_CONFIG_CACHE = {'identity':object(),'batch_limit_bytes':DEFAULT_SPOOL_BATCH_BYTES}
 SPOOL_CONFIG_LOCK = threading.Lock()
 SPOOL_CONFIG_V1_KEYS = {'version', 'batch_limit_bytes'}
@@ -196,8 +197,6 @@ def response_service_health(identifier,plan_digest,units):
     state='unavailable' if gaps or not rechecked else ('problem' if any(row['state']=='problem' for row in services) else 'healthy')
     return {'version':1,'id':identifier,'plan_digest':plan_digest,'units':units,'boot_id':boot,'boot_rechecked':rechecked,'services':services,'gaps':sorted(set(gaps)),'state':state}
 
-MANAGED = ['/usr/local/lib/mrpatchy/rpm_support.py', '/usr/local/lib/mrpatchy/release.py', '/usr/local/lib/mrpatchy/agent.py', '/usr/local/lib/mrpatchy/bridge.py', '/etc/systemd/system/mrpatchy-agent.service', '/etc/sudoers.d/mrpatchy', '/opt/drpatch/.ssh/authorized_keys']
-MANAGED_DROPIN = '/etc/systemd/system/mrpatchy-agent.service.d/observability.conf'
 def digest(path):
     return hash_artifact(path,{})
 def read(path):
@@ -227,11 +226,16 @@ def reboot_state(flag=Path('/var/run/reboot-required'),packages=Path('/var/run/r
     return {'required':required,'packages':names,'packages_truncated':truncated}
 
 
+def inventory_posture(bridge):
+    try:return bridge.ssh_posture()
+    except Exception:return {'version':1,'collected_at':time.time(),'source':'sshd -T','settings':{},'error':'helper_unavailable'}
+
+
 def inventory():
     # The bridge holds the one rpm/dpkg detection and rpm_support loader (#190).
     bridge=_bridge()
     if bridge.rpm_backend():
-        return {**bridge.rpm_module().local_inventory(),'reboot':reboot_state()}
+        return {**bridge.rpm_module().local_inventory(),'reboot':reboot_state(),'ssh_posture':inventory_posture(bridge)}
     files = {}
     for pattern in ['/etc/apt/sources.list', '/etc/apt/sources.list.d/*', '/etc/apt/preferences', '/etc/apt/preferences.d/*']:
         for name in glob.glob(pattern):
@@ -251,7 +255,7 @@ def inventory():
                 keys[name]=base64.b64encode(p.read_bytes()).decode()
     arch = subprocess.check_output(['dpkg', '--print-architecture'], text=True).strip()
     foreign = subprocess.check_output(['dpkg', '--print-foreign-architectures'], text=True).split()
-    return {'os': read('/etc/os-release'), 'architecture': arch, 'foreign_architectures': foreign, 'status': read('/var/lib/dpkg/status'), 'files': files, 'keys': keys, 'machine_id': read('/etc/machine-id').strip(), 'reboot': reboot_state(), 'collected': time.time()}
+    return {'os': read('/etc/os-release'), 'architecture': arch, 'foreign_architectures': foreign, 'status': read('/var/lib/dpkg/status'), 'files': files, 'keys': keys, 'machine_id': read('/etc/machine-id').strip(), 'reboot': reboot_state(), 'collected': time.time(), 'ssh_posture':inventory_posture(bridge)}
 def address(value, ipv6):
     ip, port = value.split(':')
     raw = bytes.fromhex(ip)
@@ -619,13 +623,18 @@ def pending_events():
     settings=spool_settings()
     batch_limit_bytes=settings['batch_limit_bytes']
     with spool_db() as db:
+        # Keep rows, counters and backlog age in one WAL read snapshot while ACKs proceed.
+        db.execute('BEGIN')
         rows=db.execute('SELECT id,observed,payload FROM events ORDER BY rowid LIMIT 8').fetchall()
+        oldest=db.execute('SELECT MIN(observed) FROM events').fetchone()[0]
         counters=dict(db.execute('SELECT name,value FROM counters').fetchall())
         count=counters.get('queued_count',0);queued_bytes=counters.get('queued_bytes',0)
     oversize_batches=counters.get('dropped_oversize_batches',0);capacity_batches=counters.get('dropped_capacity_batches',0)
     dropped=counters.get('dropped',0)
-    return {'events':[{'id':r[0],'observed':r[1],**json.loads(r[2])} for r in rows],
-            'spool':{'pending':count,'queued_bytes':queued_bytes,'capacity_bytes':settings['capacity_bytes'],
+    report = {'events':[],
+            'spool':{'response_bytes':0,'response_budget_bytes':EVENT_RESPONSE_BUDGET_BYTES,
+                     'oldest_observed':oldest,'reported_at':time.time(),
+                     'pending':count,'queued_bytes':queued_bytes,'capacity_bytes':settings['capacity_bytes'],
                      'batch_limit_bytes':batch_limit_bytes,'dropped':dropped,
                      'dropped_observations':counters.get('dropped_oversize_observations',0)+counters.get('dropped_capacity_observations',0),
                      'reserve':{'reserve_bytes':settings['reserve_bytes'],
@@ -635,6 +644,22 @@ def pending_events():
                      'drop_reasons':{'oversize':{'batches':oversize_batches,'observations':counters.get('dropped_oversize_observations',0)},
                                      'capacity':{'batches':capacity_batches,'observations':counters.get('dropped_capacity_observations',0)},
                                      'unclassified_batches':max(0,dropped-oversize_batches-capacity_batches)}}}
+    def response_size():
+        # Match bridge.main's default JSON encoding, including escaping, spaces
+        # and the envelope. Account for the byte counter's own decimal digits.
+        while True:
+            size=len(json.dumps(report).encode())
+            if report['spool']['response_bytes']==size:return size
+            report['spool']['response_bytes']=size
+    for row in rows:
+        report['events'].append({'id':row[0],'observed':row[1],**json.loads(row[2])})
+        if response_size()>EVENT_RESPONSE_BUDGET_BYTES and len(report['events'])>1:
+            report['events'].pop()
+            break
+    # Always send the first whole batch, including an oversized legacy batch,
+    # so a retained observation cannot permanently block delivery.
+    response_size()
+    return report
 
 def acknowledge(ids):
     if not isinstance(ids,list) or len(ids)>8 or any(not isinstance(x,str) or len(x)!=36 for x in ids):
@@ -896,7 +921,8 @@ def main():
         try:
             if started >= next_hash:
                 cache = {}; hashes = {}; metadata = {}
-                for p in MANAGED+([MANAGED_DROPIN] if Path(MANAGED_DROPIN).exists() else []):
+                bridge=_bridge()  # the one managed-file list (#190)
+                for p in (*bridge.AGENT_FILES,*([bridge.AGENT_DROPIN] if Path(bridge.AGENT_DROPIN).exists() else [])):
                     try:
                         # One descriptor yields hash and ownership, so a swap cannot split them.
                         found={};hashes[p] = hash_artifact(p,{},metadata=found)

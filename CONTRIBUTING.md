@@ -31,10 +31,11 @@ include live credentials, customer data or private endpoint evidence in a patch.
 
 
 Independent workers may develop in parallel in isolated issue-owned branches,
-initially with at most two active implementation streams. Workers submit focused,
-tested PRs and record change notes and compatibility impacts in the PR body. They
-leave application versioning and all README.md/CHANGELOG.md notes and updates to
-the single integration coordinator;
+with at most four active implementation streams across the repository. Ready
+handoffs, parked streams and read-only review use no slot. See [AGENTS.md](AGENTS.md)
+for ownership, priority and the 14-day substantive-progress rule. Workers submit
+focused, tested PRs and record change notes and compatibility impacts in the PR body.
+The single integration coordinator handles versioning and README.md/CHANGELOG.md updates.
 README has no current-version field. Worker commits and draft PR titles do not
 require version prefixes.
 
