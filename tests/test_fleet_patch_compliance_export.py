@@ -68,8 +68,11 @@ def test_unknown_servers_never_report_stale_evidence_as_counts(admin):
 
 
 def test_text_cells_cannot_become_spreadsheet_formulas(admin):
-    add_host('=HYPERLINK("http://example.invalid")')
-    add_host(' -2+3')
+    # Short IDs: MySQL host IDs are bounded, and only the names carry the formula text.
+    for host_id,name in (('h-formula','=HYPERLINK("http://example.invalid")'),('h-minus',' -2+3')):
+        with Session() as s:
+            s.add(Host(id=host_id,name=name,address='192.0.2.9',fingerprint='',state='online',last_seen=time.time(),enabled=True,
+                deleted_at=0,inventory={'os':'Ubuntu 24.04','collected':time.time()}));s.commit()
     names=[r['server_name'] for r in rows(admin.get(URL))]
     assert names==["' -2+3","'=HYPERLINK(\"http://example.invalid\")"]
 
