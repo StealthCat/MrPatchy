@@ -1,3 +1,7 @@
+## 1.188.9 — 2026-12-04
+
+1. [PR #2144](https://github.com/StealthCat/MrPatchy/pull/2144): Add a pure syslog-ng service command-line contract that applies systemd 255 environment-file rules and precedence to `SYSLOGNG_OPTS`, then models syslog-ng 4.3.1 account, configuration, chroot, module-path, capability and exit options. Unsupported and uncertain forms fail closed. Compatibility: additive pure-module functionality only; no schema, route, agent behavior, authentication, scheduling or response-authorization change. Limits: unit drop-ins, overrides and alternate init systems are not observed; several argument forms/options remain unresolved, and the contract is not yet wired into Startup Files. (Refs #1570, increment 3)
+
 ## 1.188.8 — 2026-12-04
 
 1. [PR #2142](https://github.com/StealthCat/MrPatchy/pull/2142): Resolve collectd Exec and NotificationExec account names through agent NSS lookups, so Startup Files shows each program's uid, gid and effective gid, whether collectd refuses it or ignores its group, and whether it keeps the root group. Older agents retain the blocking accounts-not-captured gap. Compatibility: additive agent report fields; upgrade the controller before new agents because older controllers reject the additional key. Limits: lookups are a collection-time snapshot, and collectd's root service identity remains based on the packaged service assumption. No schema, route, authentication, scheduling, AI or response-authorization change. (Refs #1551, increment 4)
