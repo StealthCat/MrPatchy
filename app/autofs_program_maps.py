@@ -969,7 +969,7 @@ def _scan_config(text: str, path: str, setting: str, gaps: list[dict[str, Any]],
     values: list[str] = []
     section: str | None = ''  # '' is the implicit leading autofs section; None is unknown.
     for lineno, raw in enumerate(text.split('\n'), 1):
-        if len(raw) >= CONFIG_LINE_MAX - 1:
+        if len(raw.encode('utf-8', 'surrogatepass')) >= CONFIG_LINE_MAX - 1:  # fgets counts bytes
             _sgap(gaps, 'config_line_over_limit',
                   f'{path} line {lineno} reaches the {CONFIG_LINE_MAX}-byte line limit; automount may split it '
                   'and read its tail as another setting.', path=path, line=lineno)

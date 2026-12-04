@@ -135,6 +135,7 @@ def test_an_empty_options_is_accepted():
     (txt('[ a b ]\n'), MISSING, 'section_not_modelled'),
     (txt('x' * 300 + 'master_map_name=/tmp/evil\n'), MISSING, 'config_line_over_limit'),
     (txt('x' * 255 + '\n'), MISSING, 'config_line_over_limit'),
+    (txt('master_map_name=' + '\u00e9' * 120 + '\n'), MISSING, 'config_line_over_limit'),
     (MISSING, txt('MASTER_MAP_NAME="auto.env"\n'), 'precedence_not_verified'),
     (txt('master_map_name = a\n'), txt('MASTER_MAP_NAME=b\n'), 'precedence_not_verified'),
     (MISSING, txt('OPTIONS="-t 300"\n'), 'command_line_not_modelled'),
