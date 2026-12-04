@@ -1,3 +1,7 @@
+## 1.188.9 — 2026-12-04
+
+1. [PR #2154](https://github.com/StealthCat/MrPatchy/pull/2154): Pin opentelemetry-api to the hash-locked 1.45.2 in requirements.txt so fresh development and CI installs remain compatible with FastAPI 0.165.0. Compatibility: requirements.txt now matches the already hash-locked runtime version; runtime image dependencies and hashes are unchanged. Limit: defer an opentelemetry-api upgrade until a FastAPI release accepts 1.46.0.
+
 ## 1.188.8 — 2026-12-04
 
 1. [PR #2142](https://github.com/StealthCat/MrPatchy/pull/2142): Resolve collectd Exec and NotificationExec account names through agent NSS lookups, so Startup Files shows each program's uid, gid and effective gid, whether collectd refuses it or ignores its group, and whether it keeps the root group. Older agents retain the blocking accounts-not-captured gap. Compatibility: additive agent report fields; upgrade the controller before new agents because older controllers reject the additional key. Limits: lookups are a collection-time snapshot, and collectd's root service identity remains based on the packaged service assumption. No schema, route, authentication, scheduling, AI or response-authorization change. (Refs #1551, increment 4)
