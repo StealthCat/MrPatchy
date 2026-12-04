@@ -1,3 +1,7 @@
+## 1.188.3 — 2026-12-04
+
+1. [PR #2138](https://github.com/StealthCat/MrPatchy/pull/2138): Add `/etc/ifplugd` and Debian `/etc/default/ifplugd` to built-in startup inventory as metadata and SHA-256 only, with Startup Files labels and a coverage-gap note. Compatibility: ifplugd hosts report additional inventory after agent update; earlier baselines list the new roots as newly in scope, and saved custom paths inside the promoted paths remain valid. Limits: configuration and command contents are not parsed or evaluated, and action scripts are not run; follow-up scope remains tracked under #1377. No schema, route, authentication, scheduling, AI or response-authorization change.
+
 ## 1.188.2 — 2026-12-04
 
 1. [PR #2129](https://github.com/StealthCat/MrPatchy/pull/2129): Add system Mercurial `/etc/mercurial` as built-in startup inventory, hashing file metadata and SHA-256 and labeling it in Startup Files. Compatibility: Mercurial hosts gain inventory entries; earlier baselines list the root as newly in scope, and saved custom paths inside remain valid. Limits: configuration is not parsed, so hooks, extensions, aliases, prefix-specific and per-user, repository or bundled settings are not evaluated. No schema, route, authentication, scheduling or response-authorization change; #1932 remains open for follow-up.

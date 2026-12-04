@@ -1436,6 +1436,8 @@ PROMOTED_PERSISTENCE_ROOTS = ('/etc/request-key.d','/etc/mercurial','/etc/clamav
                               '/etc/fail2ban',
                               '/etc/squid',
                               '/etc/haproxy',
+                              # ifplugd (#1377 increment 4): ifplugd.action and action.d, which ifplugd runs as
+                              # root through run-parts on every link up and down.
                               '/etc/ifplugd',
                               '/etc/dkms',
                               '/etc/exim4','/etc/exim',
