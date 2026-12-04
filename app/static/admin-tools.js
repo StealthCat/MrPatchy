@@ -131,6 +131,8 @@ const AdminTools=(()=>{
    if(session!==sessionRevision||!button.isConnected)return;
    if(!response.ok){
     let detail;try{detail=(await response.json()).detail;}catch{}
+    // The error body can arrive after a sign-out or new sign-in; never act for a newer session.
+    if(session!==sessionRevision||!button.isConnected)return;
     if(response.status===401)showLogin(csrf?'Session expired. Sign in again.':'');
     throw Error(apiErrorMessage(detail)||`Compliance export failed (HTTP ${response.status})`);
    }

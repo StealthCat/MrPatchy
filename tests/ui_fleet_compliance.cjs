@@ -61,6 +61,36 @@ module.exports=async(page,capture)=>{
    await card.getByText('Downloaded the first 10000 servers by name',{exact:false}).waitFor();
    assert.equal(await rowsButton.isEnabled(),true);
   }finally{await page.unroute('**/api/fleet/patch-compliance/servers.csv',exportRoute);}
+  // A 401 whose error body arrives after the session changed must not sign the newer session out;
+  // a 401 for the current session still shows the sign-in prompt.
+  const expired=r=>r.fulfill({status:401,json:{detail:'Not signed in'}});
+  await page.route('**/api/fleet/patch-compliance/servers.csv',expired);
+  await page.evaluate(()=>{
+   window.__exportLogins=[];window.__realShowLogin=window.showLogin;window.showLogin=reason=>window.__exportLogins.push(reason);
+   window.__realJson=Response.prototype.json;
+   Response.prototype.json=function(){const body=window.__realJson.call(this);if(!new URL(this.url).pathname.endsWith('/servers.csv'))return body;
+    window.__jsonPending=true;return new Promise(resolve=>{window.__releaseJson=()=>resolve(body);});};
+  });
+  try{
+   const rowsButton=card.getByRole('button',{name:'Download server rows'});
+   for(const changeSession of [true,false]){
+    await page.evaluate(()=>{window.__jsonPending=false;window.__exportLogins=[];});
+    await rowsButton.click();
+    await page.waitForFunction(()=>window.__jsonPending===true);
+    await page.evaluate(change=>{if(change)sessionRevision++;window.__releaseJson();},changeSession);
+    if(changeSession){
+     await page.waitForTimeout(200);
+     assert.deepEqual(await page.evaluate(()=>window.__exportLogins),[],'a stale 401 never signs out the newer session');
+     assert.doesNotMatch(await card.innerText(),/Download failed/);
+    }else{
+     await page.waitForFunction(()=>window.__exportLogins.length===1);
+     await card.getByText('Download failed: Not signed in',{exact:false}).waitFor();
+    }
+   }
+  }finally{
+   await page.evaluate(()=>{window.showLogin=window.__realShowLogin;Response.prototype.json=window.__realJson;});
+   await page.unroute('**/api/fleet/patch-compliance/servers.csv',expired);
+  }
   // A zero count offers no drill-down; the others do.
   assert.equal(await card.locator('[data-compliance-results]').count(),5);
   await card.getByRole('button',{name:'View 1 over 30 days overdue servers'}).click();
