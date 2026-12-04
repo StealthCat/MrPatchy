@@ -1554,6 +1554,24 @@ def validate_systemctl_release(report):
     raise ValueError('Invalid systemctl release report')
 
 
+# Installed Linux-PAM build (#1564 increment 4): target/agent.py inspect_linux_pam_release queries the package
+# that ships pam_namespace.so (libpam-modules with dpkg, pam with rpm) only when namespace.conf is in scope.
+LINUX_PAM_PACKAGES=('libpam-modules','pam')
+LINUX_PAM_VERSION=re.compile(r'[0-9A-Za-z][0-9A-Za-z.+~^:_-]{0,127}')
+
+
+def validate_linux_pam_release(report):
+    if not isinstance(report,dict):raise ValueError('Invalid Linux-PAM release report')
+    state=report.get('state')
+    if state=='observed':
+        if (set(report)=={'state','package','version'} and report['package'] in LINUX_PAM_PACKAGES
+                and isinstance(report['version'],str) and LINUX_PAM_VERSION.fullmatch(report['version'])):return
+    elif state=='not_installed':
+        if set(report)=={'state','package'} and report['package'] in LINUX_PAM_PACKAGES:return
+    elif state in ('unavailable','unrecognized') and set(report)=={'state'}:return
+    raise ValueError('Invalid Linux-PAM release report')
+
+
 # 50 built-in paths plus 16 custom paths exceeded 64 when pam_namespace joined built-in scope (#1564).
 MAX_SCOPE=128
 RUNIT_DIRECTORY_ROOTS = ('/etc/service', '/etc/runit', '/etc/sv')
@@ -1590,6 +1608,10 @@ def validate(inventory):
         if '/etc/systemd/system' not in scope:
             raise ValueError('Unscoped systemctl release report')
         validate_systemctl_release(inventory['systemctl_release'])
+    if 'linux_pam_release' in inventory:
+        if PAM_NAMESPACE_CONF not in scope:
+            raise ValueError('Unscoped Linux-PAM release report')
+        validate_linux_pam_release(inventory['linux_pam_release'])
     if not isinstance(entries,list) or len(entries)>256 or not isinstance(gaps,list) or len(gaps)>50 or not all(isinstance(g,str) and len(g)<=8192 for g in gaps):
         raise ValueError('Invalid persistence coverage')
     if not isinstance(missing,list) or any(p not in scope for p in missing):raise ValueError('Invalid missing persistence roots')
