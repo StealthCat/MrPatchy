@@ -1,3 +1,23 @@
+## 1.188.6 — 2026-12-04
+
+1. [PR #2140](https://github.com/StealthCat/MrPatchy/pull/2140): Add `/etc/autofs.conf` and the platform service environment file (`/etc/default/autofs` on Debian/Ubuntu, `/etc/sysconfig/autofs` on RHEL-family) to Startup Files as metadata and SHA-256 only. Earlier baselines list the paths as newly in scope, not as added files; update agents to collect them. Limits: the files are not parsed, and master maps or programs they name are neither read nor run. No schema, authentication, scheduling, AI, API or response-authorization change. (Refs #1375)
+
+## 1.188.5 — 2026-12-04
+
+1. [PR #2139](https://github.com/StealthCat/MrPatchy/pull/2139): Add a live differential that checks the TCP wrappers `hosts.allow`/`hosts.deny` contract against compiled Debian/Ubuntu libwrap (`tcpdmatch`, tcpd 7.6.q-33) using fixed and seeded random rule sets. CI installs `tcpd` in the SQLite shards. This change adds tests and CI tooling only; it changes no runtime behavior or product dependencies. Limits: `tcpdmatch` is a dry run, so command execution and non-zero `aclexec` effects are not exercised; `user`/`group` and `%` expansions are outside the differential. (Refs #1390)
+
+## 1.188.4 — 2026-12-04
+
+1. [PR #2137](https://github.com/StealthCat/MrPatchy/pull/2137): Add GDM display-manager script and configuration directories (`/etc/gdm3` and `/etc/gdm`) to Startup Files as metadata and SHA-256 only. Both are additive built-in scope, so earlier baselines keep comparing and list the new roots as newly in scope; saved custom paths inside them remain valid. Limits: files are not parsed or executed, and which script GDM selects for a display or its login effects are not evaluated; follow-up remains in #1405. No schema, route, authentication, scheduling, AI or response-authorization change. (Refs #1405)
+
+## 1.188.3 — 2026-12-04
+
+1. [PR #2138](https://github.com/StealthCat/MrPatchy/pull/2138): Add `/etc/ifplugd` and Debian `/etc/default/ifplugd` to built-in startup inventory as metadata and SHA-256 only, with Startup Files labels and a coverage-gap note. Compatibility: ifplugd hosts report additional inventory after agent update; earlier baselines list the new roots as newly in scope, and saved custom paths inside the promoted paths remain valid. Limits: configuration and command contents are not parsed or evaluated, and action scripts are not run; follow-up scope remains tracked under #1377. No schema, route, authentication, scheduling, AI or response-authorization change.
+
+## 1.188.2 — 2026-12-04
+
+1. [PR #2129](https://github.com/StealthCat/MrPatchy/pull/2129): Add system Mercurial `/etc/mercurial` as built-in startup inventory, hashing file metadata and SHA-256 and labeling it in Startup Files. Compatibility: Mercurial hosts gain inventory entries; earlier baselines list the root as newly in scope, and saved custom paths inside remain valid. Limits: configuration is not parsed, so hooks, extensions, aliases, prefix-specific and per-user, repository or bundled settings are not evaluated. No schema, route, authentication, scheduling or response-authorization change; #1932 remains open for follow-up.
+
 ## 1.188.1 — 2026-12-04
 
 1. [PR #2134](https://github.com/StealthCat/MrPatchy/pull/2134): Add `/etc/fail2ban` as built-in startup inventory scope, recording file metadata and SHA-256 only; Startup Files labels the files and earlier baselines report the directory as newly in scope. Compatibility: fail2ban hosts gain inventory entries after the agent update; no schema, route, authentication, scheduling or response-authorization change. Limits: jail, filter and action configuration is not parsed, and shell or Python actions are neither executed nor evaluated; alternate configuration directories and watched log files remain unmodeled. Also fix the intermittent notification-toast browser test by waiting for its summary before counting it (#2135); #1263 remains open for its follow-up scope.
