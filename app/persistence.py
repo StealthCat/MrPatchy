@@ -1759,9 +1759,10 @@ def validate(inventory):
 # *.service file's SystemdService= unit or has the setuid-root launch helper run its Exec= as User=;
 # /usr/local/share, /usr/share and the pre-usrmerge /lib dbus-1/system-services, top-level *.service files only,
 # each listed only while no saved custom path overlaps it.
-# System Mercurial configuration (#1932 increment 2): /etc/mercurial (hgrc, hgrc.d/*.rc); every hg invocation runs
-# its [hooks] shell commands, loads its [extensions] and offers its ! shell aliases. Metadata and SHA-256 only.
 ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
+                        # System Mercurial configuration (#1932 increment 2): hgrc and hgrc.d/*.rc; every hg invocation
+                        # runs its [hooks] shell commands, loads its [extensions] and offers its ! shell aliases.
+                        # Metadata and SHA-256 only.
                         '/etc/mercurial',
                         '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/request-key.d',
                         '/etc/clamav','/etc/clamd.d','/etc/freshclam.conf','/etc/dovecot',
