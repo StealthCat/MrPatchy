@@ -1,3 +1,7 @@
+## 1.188.6 — 2026-12-04
+
+1. [PR #2140](https://github.com/StealthCat/MrPatchy/pull/2140): Add `/etc/autofs.conf` and the platform service environment file (`/etc/default/autofs` on Debian/Ubuntu, `/etc/sysconfig/autofs` on RHEL-family) to Startup Files as metadata and SHA-256 only. Earlier baselines list the paths as newly in scope, not as added files; update agents to collect them. Limits: the files are not parsed, and master maps or programs they name are neither read nor run. No schema, authentication, scheduling, AI, API or response-authorization change. (Refs #1375)
+
 ## 1.188.5 — 2026-12-04
 
 1. [PR #2139](https://github.com/StealthCat/MrPatchy/pull/2139): Add a live differential that checks the TCP wrappers `hosts.allow`/`hosts.deny` contract against compiled Debian/Ubuntu libwrap (`tcpdmatch`, tcpd 7.6.q-33) using fixed and seeded random rule sets. CI installs `tcpd` in the SQLite shards. This change adds tests and CI tooling only; it changes no runtime behavior or product dependencies. Limits: `tcpdmatch` is a dry run, so command execution and non-zero `aclexec` effects are not exercised; `user`/`group` and `%` expansions are outside the differential. (Refs #1390)
