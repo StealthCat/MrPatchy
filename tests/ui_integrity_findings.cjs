@@ -11,7 +11,7 @@ module.exports=async function integrityFindingsUI(page,capture){
   {id:'integrity-b',name:'Integrity B',enabled:true,last_seen:now,integrity:[]},
   {id:'integrity-c',name:'Integrity C',enabled:false,last_seen:now,integrity:[{path:'/etc/disabled',issue:'Changed'}]},
  ].map(host=>({address:'192.0.2.15',port:22,state:'online',...host}));
- let role='admin',inspectionReads=0;
+ let role='admin';const inspectionPaths=[];
  const pkg={package:'example',state:'different',findings:[{path:'/etc/example',status:'modified',checks:'digest'}]};
  const routes=[
   ['**/api/hosts',route=>route.fulfill({json:hosts})],
@@ -26,7 +26,7 @@ module.exports=async function integrityFindingsUI(page,capture){
    return route.fulfill({json:{items:host.integrity,hashed_at:host.integrity.length?now-600:null,last_seen:host.last_seen,inactive:!host.enabled,...(role==='admin'?{resolved_alert}:{})}});
   }],
   ['**/api/hosts/*/security/inspections?offset=*',route=>{
-   inspectionReads++;
+   inspectionPaths.push(new URL(route.request().url()).pathname);
    const first=new URL(route.request().url()).searchParams.get('offset')==='0';
    const packageResult=first?pkg:{...pkg,package:'older package'};
    return route.fulfill({json:{items:[{created:now,report:{state:'different',packages:[packageResult]}}],more:first}});
@@ -84,14 +84,14 @@ module.exports=async function integrityFindingsUI(page,capture){
   assert.equal(await count.locator('strong').innerText(),'0');
   await count.press('Enter');
   await tab.getByText('No findings in the latest stored snapshot.',{exact:false}).waitFor();
-  const adminReads=inspectionReads;
   role='viewer';
   await open('#servers/integrity-c/overview');
   await page.locator('.server-tabs').getByRole('link',{name:'Integrity findings'}).click();
   await tab.getByText('/etc/disabled',{exact:true}).waitFor();
   await tab.getByText('Management is inactive. This is retained telemetry.').waitFor();
   assert.equal(await tab.getByRole('heading',{name:'Recorded inspection findings'}).count(),0);
-  assert.equal(inspectionReads,adminReads);
+  // Path-specific: a late admin read for another server may still reach the mock after the role switch (#2125).
+  assert.deepEqual(inspectionPaths.filter(path=>path==='/api/hosts/integrity-c/security/inspections'),[]);
  }finally{
   for(const [pattern,handler] of routes)await page.unroute(pattern,handler);
   await page.setViewportSize({width:1440,height:1000});
