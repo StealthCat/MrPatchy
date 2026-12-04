@@ -223,6 +223,10 @@ _MECHANISMS: tuple[dict[str, Any], ...] = (
     {'id': 'postgresql', 'label': 'PostgreSQL archive, recovery and passphrase commands and preload libraries',
      'trigger': 'event', 'scope': 'system', 'parse': 'metadata',
      'locations': (_loc('/etc/postgresql', ('debian',)), _loc('/var/lib/pgsql', ('rpm',)))},
+    # cloud-init's final stage runs per-boot scripts on every boot and per-instance and per-once scripts
+    # once, as root (#1271 increment 2); vendor holds scripts_vendor output from vendor-data.
+    {'id': 'cloud_init_scripts', 'label': 'cloud-init per-boot, per-instance and per-once scripts run as root',
+     'trigger': 'boot', 'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/var/lib/cloud/scripts'),)},
     {'id': 'syslog_ng', 'label': 'syslog-ng program(), hook-commands() and confgen commands', 'trigger': 'boot',
      'scope': 'system', 'parse': 'metadata',
      'locations': (_loc('/etc/syslog-ng'), _loc('/etc/default/syslog-ng', ('debian',)),
@@ -236,6 +240,9 @@ _MECHANISMS: tuple[dict[str, Any], ...] = (
      'locations': (_loc('/etc/samba'), _loc('/etc/sysconfig/samba', ('rpm',)))},
     {'id': 'cups', 'label': 'CUPS printer DeviceURI backend programs', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/cups'),)},
+    # fail2ban-server runs enabled jail actions and loads Python actions as root (#1263 increment 2).
+    {'id': 'fail2ban', 'label': 'fail2ban jail actions run as root', 'trigger': 'event',
+     'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/fail2ban'),)},
     {'id': 'squid', 'label': 'Squid url_rewrite, store_id, auth and external ACL helper programs', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/squid'),)},
     {'id': 'haproxy', 'label': 'HAProxy program sections, external-check commands and lua-load files', 'trigger': 'boot',
@@ -244,6 +251,9 @@ _MECHANISMS: tuple[dict[str, Any], ...] = (
                    _loc('/etc/sysconfig/haproxy', ('rpm',)))},
     {'id': 'dkms', 'label': 'DKMS framework and per-module configuration sourced by dkms as root', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/dkms'),)},
+    {'id': 'exim', 'label': 'Exim pipe-transport, queryprogram and ${run} commands', 'trigger': 'event',
+     'scope': 'system', 'parse': 'metadata',
+     'locations': (_loc('/etc/exim4', ('debian',)), _loc('/var/lib/exim4', ('debian',)), _loc('/etc/exim', ('rpm',)))},
     {'id': 'dbus_system', 'label': 'D-Bus system-bus activation services started on demand', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata',
      'locations': (_loc('/usr/local/share/dbus-1/system-services'), _loc('/usr/share/dbus-1/system-services'),

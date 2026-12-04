@@ -137,20 +137,34 @@ module.exports=async(page,capture)=>{
  assert.deepEqual(savedProbes.probes,[{name:'web-health',kind:'http',port:8080,timeout:5,required:true,reason:'Storefront must answer after patching',path:'/healthz',expect_status:200},{name:'db',kind:'tcp',port:5432,timeout:5,required:false,reason:'Database listener'}]);
  if(capture)await capture('application-probes');
 
- // Spool batch size on Agent health: success and an unconfirmed target are both reported.
- let spoolReply={status:200,json:{configured:true,version:1,batch_limit_bytes:131072}},spoolBody=null;
+ // Spool settings on Agent health (#519/#1937): the form starts from the last reported
+ // capacity and reserve, so changing the batch size keeps them; success and an
+ // unconfirmed target are both reported.
+ let spoolReply={status:200,json:{configured:true,version:1,batch_limit_bytes:131072,capacity_bytes:200000000,reserve_bytes:5000000}},spoolBody=null;
  await page.route('**/api/operations/*/spool',route=>{spoolBody=route.request().postDataJSON();return route.fulfill(spoolReply);});
+ await page.route('**/api/hosts/*/spool-health',route=>route.fulfill({json:{status:'fresh',pressure:'ok',queue:{pending_batches:0,queued_bytes:0,capacity_bytes:200000000,utilization_percent:0,batch_limit_bytes:262144,reserve:{reserve_bytes:5000000,free_bytes:9000000000,evicted_batches:0,unmeasured:0}},loss:{dropped_batches:0,lost_observations:0,by_reason:{},unclassified_batches:0}}}));
  await page.goto(url('/#servers/'+encodeURIComponent(host)+'/agent'));
  const spool=page.locator('#server-spool-limit');
  await spool.locator('[name=kib]').waitFor();
+ await page.waitForFunction(()=>document.querySelector('#server-spool-limit [name=capacity]')?.value==='200'&&document.querySelector('#server-spool-limit [name=reserve]')?.value==='5');
+ assert.equal(await spool.locator('[name=kib]').inputValue(),'256');
  await spool.locator('[name=kib]').fill('128');
  await spool.getByRole('button',{name:'Apply to agent'}).click();
- await spool.locator('#spool-limit-status').filter({hasText:'confirmed a 128 KiB'}).waitFor();
- assert.deepEqual(spoolBody,{batch_limit_bytes:131072});
+ await spool.locator('#spool-limit-status').filter({hasText:'confirmed a 128 KiB batch limit, 200 MB capacity and 5 MB free-space reserve'}).waitFor();
+ assert.deepEqual(spoolBody,{batch_limit_bytes:131072,capacity_bytes:200000000,reserve_bytes:5000000});
+ // Out-of-range capacity is refused in the browser and never sent.
+ spoolBody=null;
+ await spool.locator('[name=capacity]').fill('7');
+ await spool.getByRole('button',{name:'Apply to agent'}).click();
+ assert.equal(await spool.locator('[name=capacity]').evaluate(input=>input.validity.rangeUnderflow),true);
+ assert.equal(spoolBody,null);
+ await spool.locator('[name=capacity]').fill('200');
+ if(capture)await capture('agent-spool-settings');
  spoolReply={status:502,json:{detail:'Target did not confirm the requested spool configuration. Check collector state before retrying.'}};
  await spool.getByRole('button',{name:'Apply to agent'}).click();
  await spool.locator('#spool-limit-status').filter({hasText:'did not confirm'}).waitFor();
  await page.unroute('**/api/operations/*/spool');
+ await page.unroute('**/api/hosts/*/spool-health');
 
  // SSO identities on Users: list, unbind, and confirm a replacement after a conflict.
  let bindings=[{subject_digest:'0123456789abcdef',username:'admin'}],bindRequests=[],holdNext=null;

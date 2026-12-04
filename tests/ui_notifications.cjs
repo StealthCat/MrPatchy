@@ -264,6 +264,8 @@ module.exports=async(page,capture)=>{
   items.unshift({...urgentArrival('x',1700000735,'Medium arrival with a full stack'),severity:'medium'});
   await page.evaluate(()=>window.NotificationShell.refresh());
   const mediumOverflow=toasts.filter({hasText:'1 new notification: 1 medium. 1 earlier toast still needs attention: 1 critical.'});
+  // count() does not wait: let the summary render first, as every other arrival above does (#2135).
+  await mediumOverflow.waitFor();
   assert.equal(await mediumOverflow.count(),1,'a new medium arrival at capacity is counted in the summary');
   assert.equal(await mediumOverflow.getByRole('link',{name:'Open notification center'}).getAttribute('href'),'#notifications');
   assert.equal(await mediumOverflow.getAttribute('data-persistent'),'true');

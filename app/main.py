@@ -71,7 +71,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = '1.186.1'
+APP_VERSION = '1.188.1'
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -757,6 +757,18 @@ def fleet_query_results(query_id:str,offset:int=0,limit:int=50,user=Depends(view
 @app.get('/api/fleet/patch-compliance')
 def fleet_patch_compliance(user=Depends(viewer_user)):
     with Session() as s:return fleet_queries.compliance_summary(s)
+
+
+@app.get('/api/fleet/patch-compliance/servers.csv')
+def fleet_patch_compliance_servers_csv(user=Depends(viewer_user)):
+    """One CSV row per server in the compliance population, consistent with the summary at the same time."""
+    with Session() as s:result=fleet_queries.compliance_servers(s)
+    stamp=time.strftime('%Y-%m-%d',time.gmtime(result['as_of']))
+    return PlainTextResponse(fleet_queries.compliance_servers_csv(result),media_type='text/csv; charset=utf-8',headers={
+        'Content-Disposition':f'attachment; filename="mrpatchy-patch-compliance-servers-{stamp}.csv"',
+        'Cache-Control':'no-store','X-MrPatchy-Compliance-Definition-Version':str(result['definition_version']),
+        'X-MrPatchy-Compliance-Export-Truncated':'true' if result['truncated'] else 'false',
+        'X-MrPatchy-Compliance-Export-Max-Servers':str(result['limit'])})
 
 @app.get('/api/fleet/patch-compliance/servers')
 def fleet_patch_compliance_servers(group:str,age:str='',offset:int=0,limit:int=50,user=Depends(viewer_user)):
@@ -2816,46 +2828,77 @@ def observability(host_id:str,body:ObservabilityInput,user=Depends(admin_user)):
         audit(s,'configure eBPF',host_id+' '+str(body.ebpf));s.commit()
     return result
 
+SPOOL_DEFAULT_CAPACITY_BYTES=48_000_000
+SPOOL_DEFAULT_RESERVE_BYTES=0
 class SpoolBatchInput(BaseModel):
     batch_limit_bytes:int=Field(ge=16*1024,le=1024*1024,strict=True)
+    # Omitted capacity/reserve keep the controller's last confirmed value (#1937), so
+    # changing only the batch size never silently resets them.
+    capacity_bytes:int|None=Field(default=None,ge=8_000_000,le=1_000_000_000,strict=True)
+    reserve_bytes:int|None=Field(default=None,ge=0,le=64_000_000_000,strict=True)
+
+def _spool_setting(value):
+    stored=value if isinstance(value,dict) else {}
+    def pick(key,default):
+        item=stored.get(key)
+        return item if type(item) is int else default
+    return {'capacity_bytes':pick('capacity_bytes',SPOOL_DEFAULT_CAPACITY_BYTES),
+            'reserve_bytes':pick('reserve_bytes',SPOOL_DEFAULT_RESERVE_BYTES)}
 
 @app.put('/api/operations/{host_id}/spool')
 def configure_spool(host_id:str,body:SpoolBatchInput,user=Depends(admin_user)):
     limit = body.batch_limit_bytes
-    expected = {'configured': True, 'version': 1, 'batch_limit_bytes': limit}
     with host_change(host_id),Session() as s:
         h = host_or_404(s, host_id)
+        current = s.get(Setting, 'spool:'+host_id)
+        settings = _spool_setting(current.value if current else None)
+        if body.capacity_bytes is not None: settings['capacity_bytes'] = body.capacity_bytes
+        if body.reserve_bytes is not None: settings['reserve_bytes'] = body.reserve_bytes
+        capacity, reserve = settings['capacity_bytes'], settings['reserve_bytes']
+        expected = {'configured': True, 'version': 1, 'batch_limit_bytes': limit, 'capacity_bytes': capacity, 'reserve_bytes': reserve}
+        request = {'action': 'spool-config', 'batch_limit_bytes': limit}
+        # Defaults are sent implicitly so a bridge from before #1937 can still apply them.
+        if capacity != SPOOL_DEFAULT_CAPACITY_BYTES or reserve != SPOOL_DEFAULT_RESERVE_BYTES:
+            request.update(capacity_bytes=capacity, reserve_bytes=reserve)
         rejected = False
         try:
-            result = ssh.call(h, {'action': 'spool-config', 'batch_limit_bytes': limit}, lifecycle_blocking=False)
+            result = ssh.call(h, request, lifecycle_blocking=False)
         except Exception as error:
             if ssh.request_unstarted(error):
                 raise
             rejected = isinstance(error, ssh.RemoteFailure)
             result = None
-        detail = f'{host_id} batch_limit_bytes={limit}'
-        if (result != expected or result['configured'] is not True
-                or type(result['version']) is not int or type(result['batch_limit_bytes']) is not int):
+        if isinstance(result, dict) and 'capacity_bytes' not in result and 'reserve_bytes' not in result:
+            # A bridge from before #1937 reports only the batch limit and applies the defaults.
+            result = {**result, 'capacity_bytes': SPOOL_DEFAULT_CAPACITY_BYTES, 'reserve_bytes': SPOOL_DEFAULT_RESERVE_BYTES}
+        detail = f'{host_id} batch_limit_bytes={limit} capacity_bytes={capacity} reserve_bytes={reserve}'
+        if (result != expected or result['configured'] is not True or type(result['version']) is not int
+                or any(type(result[key]) is not int for key in ('batch_limit_bytes', 'capacity_bytes', 'reserve_bytes'))):
             # The bridge lock serializes this observation with the original request.
             # A lost receipt must never cause a second configuration mutation.
             try:
                 observed = ssh.call(h, {'action': 'spool-config-status'}, timeout=10, lifecycle_blocking=False)
             except Exception:
                 observed = None
+            if isinstance(observed, dict) and 'capacity_bytes' not in observed and 'reserve_bytes' not in observed:
+                observed = {**observed, 'capacity_bytes': SPOOL_DEFAULT_CAPACITY_BYTES, 'reserve_bytes': SPOOL_DEFAULT_RESERVE_BYTES}
             if (isinstance(observed, dict) and type(observed.get('version')) is int and observed['version'] == 1
                     and type(observed.get('batch_limit_bytes')) is int
                     and 16*1024 <= observed['batch_limit_bytes'] <= 1024*1024
+                    and type(observed.get('capacity_bytes')) is int and type(observed.get('reserve_bytes')) is int
                     and type(observed.get('active')) is bool):
-                detail += f" observed_batch_limit_bytes={observed['batch_limit_bytes']} active={observed['active']}"
+                detail += (f" observed_batch_limit_bytes={observed['batch_limit_bytes']} observed_capacity_bytes={observed['capacity_bytes']}"
+                           f" observed_reserve_bytes={observed['reserve_bytes']} active={observed['active']}")
             else:
                 observed = None
                 detail += ' target state unverified'
-            if rejected or observed is None or not observed['active'] or observed['batch_limit_bytes'] != limit:
+            if (rejected or observed is None or not observed['active'] or observed['batch_limit_bytes'] != limit
+                    or observed['capacity_bytes'] != capacity or observed['reserve_bytes'] != reserve):
                 audit(s, 'configure agent spool failed', detail)
                 s.commit()
                 raise HTTPException(502, 'Target did not confirm the requested spool configuration. Check collector state before retrying.')
             detail += ' verified by readback'
-        s.merge(Setting(key='spool:'+host_id, value={'version': 1, 'batch_limit_bytes': limit}))
+        s.merge(Setting(key='spool:'+host_id, value={'version': 1, 'batch_limit_bytes': limit, 'capacity_bytes': capacity, 'reserve_bytes': reserve}))
         audit(s, 'configure agent spool', detail)
         s.commit()
     return expected
