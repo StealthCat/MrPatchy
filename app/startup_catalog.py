@@ -262,6 +262,7 @@ _MECHANISMS: tuple[dict[str, Any], ...] = (
     # gdm runs the Init, PostLogin, PreSession and PostSession display-manager scripts as root; a failing PostLogin
     # or PreSession script blocks the login (#1405 increment 2).
     {'id': 'gdm', 'label': 'GDM Init, PostLogin, PreSession and PostSession scripts run as root', 'trigger': 'login',
+     'scope': 'system', 'parse': 'metadata',
      'locations': (_loc('/etc/gdm3', ('debian',)), _loc('/etc/gdm', ('rpm',)))},
     {'id': 'dbus_system', 'label': 'D-Bus system-bus activation services started on demand', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata',
