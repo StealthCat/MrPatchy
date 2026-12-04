@@ -276,7 +276,23 @@ def validate_request_key(report,path):
     return len(rules)
 
 
-CLAMAV_FILES={'/etc/clamav/clamd.conf':'clamd','/etc/clamav/freshclam.conf':'freshclam'}
+CLAMAV_FILES={'/etc/clamav/clamd.conf':'clamd','/etc/clamav/freshclam.conf':'freshclam','/etc/freshclam.conf':'freshclam'}
+CLAMAV_INSTANCE_DIR='/etc/clamd.d'
+
+
+def clamav_tool(path):
+    """'clamd' or 'freshclam' for a parsed ClamAV file: the Debian files, the RPM /etc/freshclam.conf, or an
+    RPM clamd@<instance> file /etc/clamd.d/<instance>.conf (#1607). None for every other path."""
+    tool=CLAMAV_FILES.get(path)
+    if tool:return tool
+    parent,_,name=path.rpartition('/')
+    return 'clamd' if parent==CLAMAV_INSTANCE_DIR and name.endswith('.conf') and len(name)>len('.conf') else None
+
+
+def clamav_instance(path):
+    """The clamd@ instance name an RPM /etc/clamd.d/<instance>.conf belongs to, else None."""
+    parent,_,name=path.rpartition('/')
+    return name[:-len('.conf')] if parent==CLAMAV_INSTANCE_DIR and clamav_tool(path)=='clamd' else None
 CLAMAV_KEYS={'parsed','accepted','error','values','redacted'}
 CLAMAV_VALUE_KEYS={'line','value','truncated','redacted'}
 CLAMAV_REASONS=('example_config','missing_argument','missing_closing_quote','empty_argument','unknown_option',
@@ -292,8 +308,8 @@ CLAMAV_LINES=1024*1024
 
 
 def validate_clamav(report,path):
-    """Strictly validate an optional parsed clamd.conf or freshclam.conf reported by newer agents (#1607)."""
-    tool=CLAMAV_FILES.get(path)
+    """Strictly validate an optional parsed clamd.conf, clamd.d instance or freshclam.conf reported by newer agents (#1607)."""
+    tool=clamav_tool(path)
     if tool is None:raise ValueError('ClamAV options outside the parsed configuration files')
     if not isinstance(report,dict) or set(report)!=CLAMAV_KEYS:raise ValueError('Invalid ClamAV options')
     if any(type(report[k]) is not bool for k in ('parsed','accepted','redacted')):raise ValueError('Invalid ClamAV options')

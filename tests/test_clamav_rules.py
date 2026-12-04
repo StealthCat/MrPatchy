@@ -142,7 +142,7 @@ def entry(path, text, parsed=True, kind='regular'):
     else:
         row['target'] = '/x'
     if parsed:
-        row['clamav'] = agent.parse_clamav_conf(text.encode(), persistence.CLAMAV_FILES[path])
+        row['clamav'] = agent.parse_clamav_conf(text.encode(), persistence.clamav_tool(path))
     return row
 
 
@@ -208,7 +208,9 @@ def test_controller_rejects_malformed_reports(mutate):
 
 
 def test_controller_rejects_options_on_other_files_and_symlinks():
-    for path in ('/etc/clamav/other.conf', '/etc/clamd.d/scan.conf', '/etc/freshclam.conf'):
+    # /etc/freshclam.conf is parsed, but as freshclam: a clamd VirusEvent report on it is rejected.
+    for path in ('/etc/clamav/other.conf', '/etc/freshclam.conf', '/etc/clamd.d/.conf', '/etc/clamd.d/scan.conf.rpmnew',
+                 '/etc/clamd.d/sub/scan.conf', '/etc/clamd.d', '/etc/clamd.conf', '/etc/clamd.d.conf'):
         row = entry(CLAMD, 'VirusEvent x\n')
         row['path'] = path
         with pytest.raises(ValueError):
@@ -253,7 +255,8 @@ def test_startup_view_shows_commands_accounts_counts_and_search(admin):
     assert fresh['OnUpdateExecute']['account'] == {'name': 'bob', 'source': 'DatabaseOwner', 'line': 1}
     assert fresh['OnUpdateExecute']['exit_status_outside_daemon'] == 1
     assert fresh['OnOutdatedExecute']['command_source'] == 'depends_on_daemon_mode' and not fresh['OnOutdatedExecute']['runs']
-    assert rows['/etc/clamd.d/scan.conf']['clamav_state'] == 'not_parsed_family'
+    # An older agent that hashed the RPM instance file without parsing it (#1607 increment 4).
+    assert rows['/etc/clamd.d/scan.conf']['clamav_state'] == 'not_reported'
     assert 'clamav_state' not in rows['/etc/clamav/linked.conf']
     labels = {c['id']: c['label'] for c in view['catalog']}
     assert labels['clamav'].endswith('· 3 parsed event commands')
@@ -289,3 +292,90 @@ def test_foreground_exit_follows_the_contract_substitution_order(admin):
                 clamav_event_commands.resolve(freshclam_conf=text, freshclam_daemon=False)['commands']}
     assert contract == {'OnUpdateExecute': None, 'OnErrorExecute': None, 'OnOutdatedExecute': 7}
     assert {d: c['exit_status_outside_daemon'] for d, c in fresh.items()} == contract
+
+
+# --- #1607 increment 4: RPM-family /etc/freshclam.conf and /etc/clamd.d/<instance>.conf -------------
+
+RPM_FRESHCLAM = '/etc/freshclam.conf'
+SCAN = '/etc/clamd.d/scan.conf'
+
+
+@pytest.mark.parametrize('path,tool', [
+    (CLAMD, 'clamd'), (FRESHCLAM, 'freshclam'), (RPM_FRESHCLAM, 'freshclam'), (SCAN, 'clamd'),
+    ('/etc/clamd.d/amavisd.conf', 'clamd'), ('/etc/clamd.d/a.b.conf', 'clamd'),
+    ('/etc/clamd.d/.conf', None), ('/etc/clamd.d/scan.conf.rpmnew', None), ('/etc/clamd.d/scan.conf~', None),
+    ('/etc/clamd.d/sub/scan.conf', None), ('/etc/clamd.d', None), ('/etc/clamd.conf', None),
+    ('/etc/clamav/other.conf', None), ('/etc/freshclam.conf.d/x.conf', None), ('/etc/clamd.d.conf', None),
+])
+def test_agent_and_controller_agree_on_the_parsed_files(path, tool):
+    assert agent.clamav_tool(path) == persistence.clamav_tool(path) == tool
+    assert persistence.clamav_instance(path) == (path.rpartition('/')[2][:-5] if path.startswith('/etc/clamd.d/') and tool else None)
+
+
+def test_inventory_parses_the_rpm_files_and_never_runs_commands(tmp_path, monkeypatch):
+    marker = tmp_path / 'ran'
+    etc = tmp_path / 'etc'
+    instances = etc / 'clamd.d'
+    instances.mkdir(parents=True)
+    (instances / 'scan.conf').write_text(f'User clamscan\nVirusEvent /usr/bin/touch {marker}\n')
+    (instances / 'scan.conf.rpmnew').write_text(f'VirusEvent /usr/bin/touch {marker}\n')
+    (instances / 'linked.conf').symlink_to(instances / 'scan.conf')
+    (instances / 'nested').mkdir()
+    (instances / 'nested' / 'deep.conf').write_text(f'VirusEvent /usr/bin/touch {marker}\n')
+    (etc / 'freshclam.conf').write_text(f'DatabaseOwner clamupdate\nOnUpdateExecute /usr/bin/touch {marker}\n')
+    monkeypatch.setattr(agent, 'PERSISTENCE_ROOTS', (str(instances),))
+    monkeypatch.setattr(agent, 'PERSISTENCE_FILES', (str(etc / 'freshclam.conf'),))
+    monkeypatch.setattr(agent, 'CLAMAV_FILES', {str(etc / 'freshclam.conf'): 'freshclam'})
+    monkeypatch.setattr(agent, 'CLAMAV_INSTANCE_DIR', str(instances))
+    rows = {r['path']: r for r in agent.persistence_inventory(time.monotonic() + 5, cron_jobs=True)['entries']}
+    assert sorted(p for p, r in rows.items() if 'clamav' in r) == sorted([str(etc / 'freshclam.conf'), str(instances / 'scan.conf')])
+    scan = rows[str(instances / 'scan.conf')]['clamav']
+    assert scan['accepted'] and scan['values']['User']['value'] == 'clamscan'
+    assert scan['values']['VirusEvent']['value'] == f'/usr/bin/touch {marker}'
+    fresh = rows[str(etc / 'freshclam.conf')]['clamav']
+    assert set(fresh['values']) == {'DatabaseOwner', 'OnUpdateExecute'}
+    assert rows[str(instances / 'linked.conf')]['kind'] == 'symlink' and 'clamav' not in rows[str(instances / 'linked.conf')]
+    assert not marker.exists()
+
+
+def test_rpm_reports_are_validated_with_their_own_tool():
+    persistence.validate(stored_inventory({SCAN: 'User clamscan\nVirusEvent /bin/v\n',
+                                           RPM_FRESHCLAM: 'DatabaseOwner clamupdate\nOnErrorExecute /bin/e\n'}))
+    wrong = entry(SCAN, '', parsed=False)
+    wrong['clamav'] = agent.parse_clamav_conf(b'OnUpdateExecute /bin/u\n', 'freshclam')
+    with pytest.raises(ValueError):
+        persistence.validate(stored_inventory({}, others=[wrong]))
+    linked = entry(SCAN, '', parsed=False, kind='symlink')
+    linked['clamav'] = agent.parse_clamav_conf(b'', 'clamd')
+    with pytest.raises(ValueError):
+        persistence.validate(stored_inventory({}, others=[linked]))
+
+
+def test_startup_view_shows_rpm_commands_with_the_instance(admin):
+    store(stored_inventory({SCAN: 'User clamscan\nVirusEvent /usr/local/bin/alert %v\n',
+                            '/etc/clamd.d/amavisd.conf': 'Example\nVirusEvent /bin/never\n',
+                            RPM_FRESHCLAM: 'DatabaseOwner clamupdate\nOnUpdateExecute /bin/updated\n'},
+                           others=[entry('/etc/clamd.d/linked.conf', '', parsed=False, kind='symlink')]))
+    view = admin.get('/api/hosts/one/security/startup-inventory').json()
+    rows = {r['path']: r for r in view['items']}
+    scan = rows[SCAN]['clamav']
+    assert rows[SCAN]['clamav_state'] == 'parsed' and scan['tool'] == 'clamd' and scan['instance'] == 'scan'
+    [virus] = scan['commands']
+    assert virus['account'] == {'name': 'clamscan', 'source': 'User', 'line': 1} and virus['runs'] and virus['waits'] is True
+    assert scan['authorizes_response'] is False and scan['origin'] == 'not_assessed'
+    amavisd = rows['/etc/clamd.d/amavisd.conf']['clamav']
+    assert amavisd['instance'] == 'amavisd' and amavisd['error'] == {'line': 1, 'reason': 'example_config'}
+    assert [c['runs'] for c in amavisd['commands']] == []
+    fresh = rows[RPM_FRESHCLAM]['clamav']
+    assert fresh['tool'] == 'freshclam' and fresh['instance'] is None
+    [update] = fresh['commands']
+    assert update['account'] == {'name': 'clamupdate', 'source': 'DatabaseOwner', 'line': 1}
+    assert update['command'] == '/bin/updated'
+    assert rows['/etc/clamd.d/linked.conf']['clamav_state'] == 'not_followed'
+    labels = {c['id']: c['label'] for c in view['catalog']}
+    assert labels['clamav_clamd_d'].endswith('· 1 parsed event command · rejected by the option parser')
+    assert labels['clamav_freshclam'].endswith('· 1 parsed event command')
+    gap = next(g for g in view['gaps'] if 'ClamAV 1.5.4 option-parser rules' in g)
+    assert '/etc/clamd.d/<instance>.conf' in gap and 'not yet parsed' not in gap
+    assert [r['path'] for r in admin.get('/api/hosts/one/security/startup-inventory?q=/usr/local/bin/alert').json()['items']] == [SCAN]
+    assert [r['path'] for r in admin.get('/api/hosts/one/security/startup-inventory?q=clamupdate').json()['items']] == [RPM_FRESHCLAM]

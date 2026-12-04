@@ -2168,12 +2168,23 @@ def parse_request_key(data):
     return result
 
 
-# ClamAV event commands (#1607): /etc/clamav/clamd.conf and /etc/clamav/freshclam.conf are parsed
+# ClamAV event commands (#1607): /etc/clamav/clamd.conf and /etc/clamav/freshclam.conf (Debian), and
+# /etc/freshclam.conf and /etc/clamd.d/<instance>.conf (RPM) are parsed
 # as data exactly as app/clamav_event_commands.parse does (ClamAV 1.5.4 optparse). Nothing is run.
 # Only whether the file loads, the reject reason and line, and the VirusEvent, On*Execute (best-effort
 # redaction), User, DatabaseOwner and daemon values are stored; every other value, including proxy
 # passwords, is dropped.
-CLAMAV_FILES = {'/etc/clamav/clamd.conf':'clamd','/etc/clamav/freshclam.conf':'freshclam'}
+CLAMAV_FILES = {'/etc/clamav/clamd.conf':'clamd','/etc/clamav/freshclam.conf':'freshclam','/etc/freshclam.conf':'freshclam'}
+# RPM-family clamd instances: clamd@<instance> loads /etc/clamd.d/<instance>.conf (#1607 increment 4).
+CLAMAV_INSTANCE_DIR = '/etc/clamd.d'
+
+
+def clamav_tool(path):
+    """'clamd' or 'freshclam' for a ClamAV configuration file the agent parses, else None."""
+    tool=CLAMAV_FILES.get(path)
+    if tool:return tool
+    parent,_,name=path.rpartition('/')
+    return 'clamd' if parent==CLAMAV_INSTANCE_DIR and name.endswith('.conf') and len(name)>len('.conf') else None
 CLAMAV_CHUNK = 1023
 CLAMAV_VALUE_LIMIT = 256
 CLAMAV_COMMANDS = frozenset(('VirusEvent','OnUpdateExecute','on-update-execute','OnErrorExecute','on-error-execute',
@@ -4821,7 +4832,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         runit_directories['entries'].append({'path': path_text, 'mode': stat.S_IMODE(os.fstat(fd).st_mode)})
 
     def capture(directory_fd,directory,name):
-        path=directory/name;fd=None;form=cron_format(path) if cron_jobs else None;at_name=at_job_name(path) if cron_jobs else None;anacron=cron_jobs and str(path)==ANACRONTAB;tcpw=cron_jobs and str(path) in TCP_WRAPPERS_FILES;kdump=cron_jobs and str(path)==KDUMP_CONF;request_key=cron_jobs and request_key_reads(str(path));autofs=cron_jobs and str(path)==AUTOFS_MASTER;clamav=CLAMAV_FILES.get(str(path)) if cron_jobs else None;lvm=cron_jobs and lvm_reads(str(path));rsnapshot=cron_jobs and str(path)==RSNAPSHOT_CONF;content=bytearray() if form or at_name or anacron or tcpw or kdump or request_key or autofs or clamav or lvm or rsnapshot else None
+        path=directory/name;fd=None;form=cron_format(path) if cron_jobs else None;at_name=at_job_name(path) if cron_jobs else None;anacron=cron_jobs and str(path)==ANACRONTAB;tcpw=cron_jobs and str(path) in TCP_WRAPPERS_FILES;kdump=cron_jobs and str(path)==KDUMP_CONF;request_key=cron_jobs and request_key_reads(str(path));autofs=cron_jobs and str(path)==AUTOFS_MASTER;clamav=clamav_tool(str(path)) if cron_jobs else None;lvm=cron_jobs and lvm_reads(str(path));rsnapshot=cron_jobs and str(path)==RSNAPSHOT_CONF;content=bytearray() if form or at_name or anacron or tcpw or kdump or request_key or autofs or clamav or lvm or rsnapshot else None
         dovecot=cron_jobs and dovecot_reads(str(path))
         if dovecot and content is None:content=bytearray()
         swanctl=cron_jobs and swanctl_reads(str(path))
