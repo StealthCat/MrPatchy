@@ -1,3 +1,15 @@
+## 1.188.3 — 2026-12-04
+
+1. [PR #2138](https://github.com/StealthCat/MrPatchy/pull/2138): Add `/etc/ifplugd` and Debian `/etc/default/ifplugd` to built-in startup inventory as metadata and SHA-256 only, with Startup Files labels and a coverage-gap note. Compatibility: ifplugd hosts report additional inventory after agent update; earlier baselines list the new roots as newly in scope, and saved custom paths inside the promoted paths remain valid. Limits: configuration and command contents are not parsed or evaluated, and action scripts are not run; follow-up scope remains tracked under #1377. No schema, route, authentication, scheduling, AI or response-authorization change.
+
+## 1.188.2 — 2026-12-04
+
+1. [PR #2129](https://github.com/StealthCat/MrPatchy/pull/2129): Add system Mercurial `/etc/mercurial` as built-in startup inventory, hashing file metadata and SHA-256 and labeling it in Startup Files. Compatibility: Mercurial hosts gain inventory entries; earlier baselines list the root as newly in scope, and saved custom paths inside remain valid. Limits: configuration is not parsed, so hooks, extensions, aliases, prefix-specific and per-user, repository or bundled settings are not evaluated. No schema, route, authentication, scheduling or response-authorization change; #1932 remains open for follow-up.
+
+## 1.188.1 — 2026-12-04
+
+1. [PR #2134](https://github.com/StealthCat/MrPatchy/pull/2134): Add `/etc/fail2ban` as built-in startup inventory scope, recording file metadata and SHA-256 only; Startup Files labels the files and earlier baselines report the directory as newly in scope. Compatibility: fail2ban hosts gain inventory entries after the agent update; no schema, route, authentication, scheduling or response-authorization change. Limits: jail, filter and action configuration is not parsed, and shell or Python actions are neither executed nor evaluated; alternate configuration directories and watched log files remain unmodeled. Also fix the intermittent notification-toast browser test by waiting for its summary before counting it (#2135); #1263 remains open for its follow-up scope.
+
 ## 1.188.0 — 2026-12-04
 
 1. [PR #2131](https://github.com/StealthCat/MrPatchy/pull/2131): Add an authenticated per-server patch-compliance CSV export. A bounded aggregate query returns rows consistent with the summary, including evaluation-time, definition and freshness metadata; unknown servers have blank overdue counts, formula-like cells are neutralized, and the 10,000-server cap is signaled in response headers. Compatibility: additive read-only endpoint and Servers-page button for signed-in viewers and above; no schema or authentication changes. Limits: the export is evaluated at download time and may differ from the displayed summary; it is truncated beyond 10,000 servers (with a flag) and has no pagination. CVE/hash dimensions, owner/site grouping and time-to-effective-fix remain outside this increment in #344.

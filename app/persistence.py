@@ -1746,6 +1746,8 @@ def validate(inventory):
 # HAProxy configuration (#1555): the master forks program sections and runs lua-load files while it parses
 # haproxy.cfg, as root under the packaged unit, and workers fork external-check commands; /etc/haproxy on
 # both families, and the /etc/default/haproxy (Debian) or /etc/sysconfig/haproxy (RPM) unit environment files only.
+# ifplugd (#1377 increment 4): ifplugd runs /etc/ifplugd/ifplugd.action and the action.d programs through run-parts
+# as root on link up/down; the init script and udev agent source /etc/default/ifplugd as root shell. Metadata/SHA-256 only.
 # DKMS (#1524): dkms sources /etc/dkms/framework.conf, framework.conf.d/*.conf and per-module overrides
 # such as /etc/dkms/<module>.conf with bash as root on every add, build, install and status; /etc/dkms only.
 # The /usr/src listing (#1524 increment 4) captures only each /usr/src/<module>-<version>/dkms.conf, which dkms
@@ -1770,6 +1772,10 @@ def validate(inventory):
 # Init, PostLogin, PreSession and PostSession scripts there as root, and a failing PostLogin or PreSession
 # script blocks the login. custom.conf/daemon.conf selects Wayland and XDMCP. Metadata and SHA-256 only.
 ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
+                        # System Mercurial configuration (#1932 increment 2): hgrc and hgrc.d/*.rc; every hg invocation
+                        # runs its [hooks] shell commands, loads its [extensions] and offers its ! shell aliases.
+                        # Metadata and SHA-256 only.
+                        '/etc/mercurial',
                         '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/request-key.d',
                         '/etc/clamav','/etc/clamd.d','/etc/freshclam.conf','/etc/dovecot',
                         '/etc/swanctl','/etc/strongswan','/etc/strongswan.conf','/etc/strongswan.d','/etc/ipsec.conf','/etc/ipsec.d','/etc/service','/etc/runit','/etc/sv','/etc/lighttpd',
@@ -1780,8 +1786,11 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         '/etc/collectd','/etc/collectd.conf','/etc/collectd.d',
                         '/etc/samba','/etc/sysconfig/samba',
                         '/etc/cups',
+                        # fail2ban (#1263 increment 2): hash all configuration as metadata and SHA-256 only.
+                        '/etc/fail2ban',
                         '/etc/squid',
                         '/etc/haproxy','/etc/default/haproxy','/etc/sysconfig/haproxy',
+                        '/etc/ifplugd','/etc/default/ifplugd',
                         '/etc/dkms','/usr/src',
                         '/etc/exim4','/var/lib/exim4','/etc/exim',
                         '/etc/gdm3','/etc/gdm',

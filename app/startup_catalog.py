@@ -188,6 +188,8 @@ _MECHANISMS: tuple[dict[str, Any], ...] = (
      'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/rsnapshot.conf'),)},
     {'id': 'git_system', 'label': 'System git aliases, pagers, helpers, hooks and drivers', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/gitconfig'),)},
+    {'id': 'mercurial_system', 'label': 'System Mercurial hooks, extensions and shell aliases', 'trigger': 'event',
+     'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/mercurial'),)},
     {'id': 'kdump', 'label': 'kdump crash-capture pre, post and emergency hooks and core collector', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/kdump.conf', ('rpm',)),)},
     {'id': 'autofs', 'label': 'autofs master map and program maps', 'trigger': 'event', 'scope': 'system',
@@ -238,12 +240,20 @@ _MECHANISMS: tuple[dict[str, Any], ...] = (
      'locations': (_loc('/etc/samba'), _loc('/etc/sysconfig/samba', ('rpm',)))},
     {'id': 'cups', 'label': 'CUPS printer DeviceURI backend programs', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/cups'),)},
+    # fail2ban-server runs enabled jail actions and loads Python actions as root (#1263 increment 2).
+    {'id': 'fail2ban', 'label': 'fail2ban jail actions run as root', 'trigger': 'event',
+     'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/fail2ban'),)},
     {'id': 'squid', 'label': 'Squid url_rewrite, store_id, auth and external ACL helper programs', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/squid'),)},
     {'id': 'haproxy', 'label': 'HAProxy program sections, external-check commands and lua-load files', 'trigger': 'boot',
      'scope': 'system', 'parse': 'metadata',
      'locations': (_loc('/etc/haproxy'), _loc('/etc/default/haproxy', ('debian',)),
                    _loc('/etc/sysconfig/haproxy', ('rpm',)))},
+    # ifplugd runs ifplugd.action, and through run-parts each action.d program, as root on every link up
+    # and down; its init script and udev hotplug agent source /etc/default/ifplugd as root (#1377 increment 4).
+    {'id': 'ifplugd', 'label': 'ifplugd link up/down action programs run as root', 'trigger': 'event',
+     'scope': 'system', 'parse': 'metadata',
+     'locations': (_loc('/etc/ifplugd', ('debian',)), _loc('/etc/default/ifplugd', ('debian',)))},
     {'id': 'dkms', 'label': 'DKMS framework and per-module configuration sourced by dkms as root', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/dkms'),)},
     {'id': 'exim', 'label': 'Exim pipe-transport, queryprogram and ${run} commands', 'trigger': 'event',
@@ -252,7 +262,6 @@ _MECHANISMS: tuple[dict[str, Any], ...] = (
     # gdm runs the Init, PostLogin, PreSession and PostSession display-manager scripts as root; a failing PostLogin
     # or PreSession script blocks the login (#1405 increment 2).
     {'id': 'gdm', 'label': 'GDM Init, PostLogin, PreSession and PostSession scripts run as root', 'trigger': 'login',
-     'scope': 'system', 'parse': 'metadata',
      'locations': (_loc('/etc/gdm3', ('debian',)), _loc('/etc/gdm', ('rpm',)))},
     {'id': 'dbus_system', 'label': 'D-Bus system-bus activation services started on demand', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata',
