@@ -290,6 +290,7 @@ const assert=require('assert/strict');
     await require('./ui_startup_cups.cjs')(page,capture);
     await require('./ui_startup_pam_namespace.cjs')(page,capture);
     await require('./ui_startup_dkms.cjs')(page,capture);
+    await require('./ui_startup_gdm.cjs')(page,capture);
     await require('./ui_startup_strongswan.cjs')(page,capture);
     await require('./ui_startup_ipsec_conf.cjs')(page,capture);
     await require('./ui_startup_runit.cjs')(page,capture);

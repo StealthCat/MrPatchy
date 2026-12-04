@@ -204,7 +204,7 @@ def test_catalogs_label_paths_and_state_the_gap():
     assert [(loc['path'], loc['families']) for loc in mechanism['locations']] == [(DEBIAN, ('debian',)), (RPM, ('rpm',))]
     assert DEBIAN in startup_catalog._all_locations('debian') and RPM in startup_catalog._all_locations('rpm')
     assert any(DEBIAN + ' ' in gap and RPM + ' ' in gap and 'PostLogin' in gap and 'PreSession' in gap
-               and 'blocks the login' in gap and 'not yet evaluated' in gap for gap in startup_inventory.GAPS)
+               and 'blocks the login' in gap and 'This view evaluates' in gap for gap in startup_inventory.GAPS)
     # The contract from increment 1 reads what these directories hold.
     assert set(gdm_scripts.PHASES) >= {'Init', 'PostLogin', 'PreSession', 'PostSession'}
 
