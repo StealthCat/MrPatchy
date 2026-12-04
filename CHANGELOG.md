@@ -1,3 +1,7 @@
+## 1.188.5 — 2026-12-04
+
+1. [PR #2139](https://github.com/StealthCat/MrPatchy/pull/2139): Add a live differential that checks the TCP wrappers `hosts.allow`/`hosts.deny` contract against compiled Debian/Ubuntu libwrap (`tcpdmatch`, tcpd 7.6.q-33) using fixed and seeded random rule sets. CI installs `tcpd` in the SQLite shards. This change adds tests and CI tooling only; it changes no runtime behavior or product dependencies. Limits: `tcpdmatch` is a dry run, so command execution and non-zero `aclexec` effects are not exercised; `user`/`group` and `%` expansions are outside the differential. (Refs #1390)
+
 ## 1.188.4 — 2026-12-04
 
 1. [PR #2137](https://github.com/StealthCat/MrPatchy/pull/2137): Add GDM display-manager script and configuration directories (`/etc/gdm3` and `/etc/gdm`) to Startup Files as metadata and SHA-256 only. Both are additive built-in scope, so earlier baselines keep comparing and list the new roots as newly in scope; saved custom paths inside them remain valid. Limits: files are not parsed or executed, and which script GDM selects for a display or its login effects are not evaluated; follow-up remains in #1405. No schema, route, authentication, scheduling, AI or response-authorization change. (Refs #1405)
