@@ -157,12 +157,14 @@ jobs:
           cache: pip
           cache-dependency-path: requirements*.txt
       # restic enables the encrypted backup/restore drills in tests/test_final_features.py,
-      # which otherwise skip; this replaces the former separate recovery job.
+      # which otherwise skip; this replaces the former separate recovery job. tcpd provides
+      # tcpdmatch for the compiled-libwrap differential in
+      # tests/test_tcp_wrappers_libwrap_differential.py, which otherwise skips.
       - name: Native encrypted SQLite recovery tools
         timeout-minutes: 5
         run: |
           bash .github/scripts/configure-ci-apt.sh
-          sudo sh tests/fixtures/ci-apt-update.sh && sudo apt-get install -y --no-install-recommends restic
+          sudo sh tests/fixtures/ci-apt-update.sh && sudo apt-get install -y --no-install-recommends restic tcpd
       - run: pip install -r requirements-dev.txt
       # --durations keeps the slowest tests in the log so shard imbalance stays visible.
       - name: SQLite test suite
