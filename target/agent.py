@@ -28,13 +28,39 @@ SERVICE_PROPERTIES = ('Id','LoadState','ActiveState','SubState','Result','ExecMa
 DEFAULT_SPOOL_BATCH_BYTES = 256*1024
 MIN_SPOOL_BATCH_BYTES = 16*1024
 MAX_SPOOL_BATCH_BYTES = 1024*1024
-SPOOL_CAPACITY_BYTES = 48_000_000
+SPOOL_CAPACITY_BYTES = 48_000_000  # Default logical queue capacity (#1937).
+MIN_SPOOL_CAPACITY_BYTES = 8_000_000
+MAX_SPOOL_CAPACITY_BYTES = 1_000_000_000
+DEFAULT_SPOOL_RESERVE_BYTES = 0  # 0 keeps the pre-#1937 behaviour: no free-space reserve.
+MAX_SPOOL_RESERVE_BYTES = 64_000_000_000
 EVENT_RESPONSE_BUDGET_BYTES = 2*1024*1024
 SPOOL_CONFIG_CACHE = {'identity':object(),'batch_limit_bytes':DEFAULT_SPOOL_BATCH_BYTES}
 SPOOL_CONFIG_LOCK = threading.Lock()
+SPOOL_CONFIG_V1_KEYS = {'version', 'batch_limit_bytes'}
+SPOOL_CONFIG_V2_KEYS = {'version', 'batch_limit_bytes', 'capacity_bytes', 'reserve_bytes'}
 
-def read_spool_config(path, info):
-    """Return verified configuration bytes and cap from a bounded file read."""
+def validate_spool_settings(batch_limit_bytes, capacity_bytes, reserve_bytes):
+    """Raise ValueError unless every spool setting is an integer within its bounds."""
+    if type(batch_limit_bytes) is not int or not MIN_SPOOL_BATCH_BYTES <= batch_limit_bytes <= MAX_SPOOL_BATCH_BYTES:
+        raise ValueError('Invalid agent spool batch limit')
+    if type(capacity_bytes) is not int or not MIN_SPOOL_CAPACITY_BYTES <= capacity_bytes <= MAX_SPOOL_CAPACITY_BYTES:
+        raise ValueError('Invalid agent spool capacity')
+    if type(reserve_bytes) is not int or not 0 <= reserve_bytes <= MAX_SPOOL_RESERVE_BYTES:
+        raise ValueError('Invalid agent spool free-space reserve')
+
+def spool_config_document(batch_limit_bytes, capacity_bytes=None, reserve_bytes=None):
+    """Canonical spool.json content. Default capacity and reserve keep the version 1
+    layout, so an agent from before #1937 can still read the file after a rollback."""
+    capacity_bytes = SPOOL_CAPACITY_BYTES if capacity_bytes is None else capacity_bytes
+    reserve_bytes = DEFAULT_SPOOL_RESERVE_BYTES if reserve_bytes is None else reserve_bytes
+    validate_spool_settings(batch_limit_bytes, capacity_bytes, reserve_bytes)
+    if capacity_bytes == SPOOL_CAPACITY_BYTES and reserve_bytes == DEFAULT_SPOOL_RESERVE_BYTES:
+        return {'version': 1, 'batch_limit_bytes': batch_limit_bytes}
+    return {'version': 2, 'batch_limit_bytes': batch_limit_bytes,
+            'capacity_bytes': capacity_bytes, 'reserve_bytes': reserve_bytes}
+
+def read_spool_settings(path, info):
+    """Return verified configuration bytes and effective settings from a bounded file read."""
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
             or info.st_mode & 0o077 or info.st_size > 1024):
         raise ValueError('Unsafe agent spool configuration')
@@ -54,26 +80,43 @@ def read_spool_config(path, info):
         config = json.loads(data)
     except (UnicodeDecodeError, ValueError):
         raise ValueError('Invalid agent spool configuration') from None
-    if (not isinstance(config, dict) or set(config) != {'version', 'batch_limit_bytes'}
-            or type(config['version']) is not int or config['version'] != 1):
+    if not isinstance(config, dict) or type(config.get('version')) is not int:
         raise ValueError('Invalid agent spool configuration')
-    value = config['batch_limit_bytes']
-    if type(value) is not int or not MIN_SPOOL_BATCH_BYTES <= value <= MAX_SPOOL_BATCH_BYTES:
-        raise ValueError('Invalid agent spool batch limit')
-    return data, value
+    if not ((config['version'] == 1 and set(config) == SPOOL_CONFIG_V1_KEYS)
+            or (config['version'] == 2 and set(config) == SPOOL_CONFIG_V2_KEYS)):
+        raise ValueError('Invalid agent spool configuration')
+    settings = {'batch_limit_bytes': config['batch_limit_bytes'],
+                'capacity_bytes': config.get('capacity_bytes', SPOOL_CAPACITY_BYTES),
+                'reserve_bytes': config.get('reserve_bytes', DEFAULT_SPOOL_RESERVE_BYTES)}
+    validate_spool_settings(**settings)
+    return data, settings
 
-def spool_batch_limit():
-    """Read the root-owned, bridge-written batch cap without per-event file reads."""
+def read_spool_config(path, info):
+    """Return verified configuration bytes and batch cap (pre-#1937 interface)."""
+    data, settings = read_spool_settings(path, info)
+    return data, settings['batch_limit_bytes']
+
+def spool_settings():
+    """Read the root-owned, bridge-written spool settings without per-event file reads.
+
+    An absent file means the defaults. A file that is unsafe or invalid raises, so a
+    bad configuration is never silently replaced by defaults."""
     path=ROOT/'spool.json'
     try:info=path.lstat();identity=(str(path),info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
     except FileNotFoundError:identity=(str(path),None)
     with SPOOL_CONFIG_LOCK:
-        if SPOOL_CONFIG_CACHE['identity']==identity:return SPOOL_CONFIG_CACHE['batch_limit_bytes']
-        if identity[1] is None:value=DEFAULT_SPOOL_BATCH_BYTES
+        if SPOOL_CONFIG_CACHE['identity']==identity and 'capacity_bytes' in SPOOL_CONFIG_CACHE:
+            return {key:SPOOL_CONFIG_CACHE[key] for key in ('batch_limit_bytes','capacity_bytes','reserve_bytes')}
+        if identity[1] is None:
+            settings={'batch_limit_bytes':DEFAULT_SPOOL_BATCH_BYTES,'capacity_bytes':SPOOL_CAPACITY_BYTES,
+                      'reserve_bytes':DEFAULT_SPOOL_RESERVE_BYTES}
         else:
-            _, value = read_spool_config(path, info)
-        SPOOL_CONFIG_CACHE.update(identity=identity,batch_limit_bytes=value)
-        return value
+            _, settings = read_spool_settings(path, info)
+        SPOOL_CONFIG_CACHE.clear();SPOOL_CONFIG_CACHE.update(identity=identity,**settings)
+        return dict(settings)
+
+def spool_batch_limit():
+    return spool_settings()['batch_limit_bytes']
 
 def response_service_units(units):
     if (not isinstance(units,list) or not 1<=len(units)<=16 or
@@ -503,25 +546,82 @@ def spool_payloads(processes,batch_limit_bytes=None):
     if current or not processes:batches.append(prefix+','.join(current)+suffix)
     return batches,oversize
 
+def spool_free_bytes(statvfs=None):
+    """Free bytes available to the agent on the spool filesystem, or None when unmeasurable."""
+    try:
+        value=(statvfs or os.statvfs)(str(ROOT))
+        free=value.f_bavail*value.f_frsize
+    except (OSError,AttributeError,TypeError,ValueError):
+        return None
+    return free if type(free) is int and free>=0 else None
+
+def spool_reusable_bytes(db):
+    """Bytes of free database pages SQLite reuses before growing the spool file."""
+    try:
+        pages=db.execute('PRAGMA freelist_count').fetchone()[0]
+        size=db.execute('PRAGMA page_size').fetchone()[0]
+    except (sqlite3.Error,TypeError,IndexError):
+        return 0
+    return pages*size if type(pages) is int and type(size) is int and pages>0 and size>0 else 0
+
+def spool_evict_oldest(db,cause):
+    """Drop the oldest queued batch; return its bytes, or None when the queue is empty.
+
+    Reserve evictions are also counted separately; every eviction stays under the
+    capacity drop reason so existing counters keep their meaning (#1937)."""
+    row=db.execute('SELECT id,payload,length(CAST(payload AS BLOB)) FROM events ORDER BY rowid LIMIT 1').fetchone()
+    if row is None:return None
+    db.execute('DELETE FROM events WHERE id=?',(row[0],))
+    if cause=='reserve':spool_counter(db,'dropped_reserve_batches')
+    try:lost=len(json.loads(row[1]).get('processes',[]))
+    except (AttributeError,TypeError,ValueError):lost=0
+    spool_drop(db,'capacity',1,lost)
+    return row[2]
+
 def spool(processes, observed):
     # Bounded durable batches. Individual records stay atomic; overflow is explicit.
+    settings=spool_settings()
+    capacity,reserve=settings['capacity_bytes'],settings['reserve_bytes']
     with spool_db() as db:
-        payloads,oversize=spool_payloads(processes)
+        payloads,oversize=spool_payloads(processes,settings['batch_limit_bytes'])
         if oversize:spool_drop(db,'oversize',oversize,oversize)
+        incoming=sum(len(x.encode()) for x in payloads)
+        size=spool_total(db,'queued_bytes')
+        count=spool_total(db,'queued_count')
+        # Free-space reserve (#1937): evict oldest-first only to stop the spool's own
+        # growth into the reserve. SQLite keeps deleted rows' pages in its freelist
+        # rather than returning them to the filesystem, so the append's projected
+        # growth is what the free pages cannot absorb. Evicting before the append
+        # lets it reuse those pages, and an external deficit that eviction cannot
+        # relieve does not drain the queue on every tick.
+        shortfall=0
+        if reserve:
+            free=spool_free_bytes()
+            if free is None:spool_counter(db,'reserve_unmeasured')
+            else:
+                def reserve_shortfall():
+                    growth=max(0,incoming-spool_reusable_bytes(db))
+                    return min(growth,max(0,reserve-(free-growth)))
+                shortfall=reserve_shortfall()
+                while shortfall>0:
+                    evicted=spool_evict_oldest(db,'reserve')
+                    if evicted is None:break
+                    size-=evicted;count-=1
+                    shortfall=reserve_shortfall()
         db.executemany('INSERT INTO events VALUES (?,?,?)',[(str(uuid.uuid4()),observed,payload) for payload in payloads])
-        size=spool_total(db,'queued_bytes')+sum(len(x.encode()) for x in payloads)
-        count=spool_total(db,'queued_count')+len(payloads)
-        while size>SPOOL_CAPACITY_BYTES:
-            row=db.execute('SELECT id,payload,length(CAST(payload AS BLOB)) FROM events ORDER BY rowid LIMIT 1').fetchone()
-            db.execute('DELETE FROM events WHERE id=?',(row[0],));size-=row[2];count-=1
-            try:lost=len(json.loads(row[1]).get('processes',[]))
-            except (AttributeError,TypeError,ValueError):lost=0
-            spool_drop(db,'capacity',1,lost)
+        size+=incoming;count+=len(payloads)
+        # Capacity, and a reserve shortfall left when no older batch remained: the
+        # new batches themselves are dropped, counted and never silent.
+        while size>capacity or shortfall>0:
+            evicted=spool_evict_oldest(db,'capacity' if size>capacity else 'reserve')
+            if evicted is None:break
+            size-=evicted;count-=1;shortfall-=evicted
         db.executemany('INSERT INTO counters VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',
-                       [('queued_bytes',size),('queued_count',count)])
+                       [('queued_bytes',max(0,size)),('queued_count',max(0,count))])
 
 def pending_events():
-    batch_limit_bytes=spool_batch_limit()
+    settings=spool_settings()
+    batch_limit_bytes=settings['batch_limit_bytes']
     with spool_db() as db:
         # Keep rows, counters and backlog age in one WAL read snapshot while ACKs proceed.
         db.execute('BEGIN')
@@ -534,9 +634,13 @@ def pending_events():
     report = {'events':[],
             'spool':{'response_bytes':0,'response_budget_bytes':EVENT_RESPONSE_BUDGET_BYTES,
                      'oldest_observed':oldest,'reported_at':time.time(),
-                     'pending':count,'queued_bytes':queued_bytes,'capacity_bytes':SPOOL_CAPACITY_BYTES,
+                     'pending':count,'queued_bytes':queued_bytes,'capacity_bytes':settings['capacity_bytes'],
                      'batch_limit_bytes':batch_limit_bytes,'dropped':dropped,
                      'dropped_observations':counters.get('dropped_oversize_observations',0)+counters.get('dropped_capacity_observations',0),
+                     'reserve':{'reserve_bytes':settings['reserve_bytes'],
+                                'free_bytes':spool_free_bytes() if settings['reserve_bytes'] else None,
+                                'evicted_batches':counters.get('dropped_reserve_batches',0),
+                                'unmeasured':counters.get('reserve_unmeasured',0)},
                      'drop_reasons':{'oversize':{'batches':oversize_batches,'observations':counters.get('dropped_oversize_observations',0)},
                                      'capacity':{'batches':capacity_batches,'observations':counters.get('dropped_capacity_observations',0)},
                                      'unclassified_batches':max(0,dropped-oversize_batches-capacity_batches)}}}
@@ -1357,8 +1461,6 @@ def validate_custom_paths(paths):
     # /var/lib/pgsql/data or /var/lib/pgsql/data/postgresql.conf keeps its own walk.
     # The D-Bus system service directories (#1874 increment 2) step aside the same way, so a saved custom
     # /usr, /usr/share or /usr/local keeps its own walk.
-    # The generated Exim directory /var/lib/exim4 (#1887 increment 2) steps aside the same way, so a saved
-    # custom /var/lib or /var/lib/exim4/config.autogenerated keeps its own walk.
     step_aside=(POSTGRESQL_DATA_ROOT,POSTGRESQL_RPM_ROOT,EXIM_GENERATED_ROOT)+DBUS_SERVICE_DIRS
     selected=[p for p in PERSISTENCE_ROOTS if p not in step_aside]+list(PERSISTENCE_FILES)
     for value in paths:
