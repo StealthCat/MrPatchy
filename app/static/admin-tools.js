@@ -122,8 +122,33 @@ const AdminTools=(()=>{
   link.remove();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
+ // Server-side per-server rows (#2130), evaluated fresh with the summary's definition.
+ async function downloadComplianceServers(button,status){
+  const session=sessionRevision;
+  button.disabled=true;status.textContent='Preparing per-server compliance CSV…';
+  try{
+   const response=await fetch('/api/fleet/patch-compliance/servers.csv',{headers:{'X-CSRF-Token':csrf}});
+   if(session!==sessionRevision||!button.isConnected)return;
+   if(!response.ok){
+    let detail;try{detail=(await response.json()).detail;}catch{}
+    // The error body can arrive after a sign-out or new sign-in; never act for a newer session.
+    if(session!==sessionRevision||!button.isConnected)return;
+    if(response.status===401)showLogin(csrf?'Session expired. Sign in again.':'');
+    throw Error(apiErrorMessage(detail)||`Compliance export failed (HTTP ${response.status})`);
+   }
+   const truncated=response.headers.get('X-MrPatchy-Compliance-Export-Truncated')==='true';
+   const limit=response.headers.get('X-MrPatchy-Compliance-Export-Max-Servers')||'';
+   const blob=await response.blob();
+   if(session!==sessionRevision||!button.isConnected)return;
+   const url=URL.createObjectURL(new Blob([blob],{type:'text/csv'})),link=document.createElement('a');
+   link.href=url;link.download='mrpatchy-patch-compliance-servers-'+new Date().toISOString().slice(0,10)+'.csv';
+   document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+   status.textContent=truncated?`Downloaded the first ${limit} servers by name. More servers exist and are not in the file.`:'Per-server compliance CSV downloaded. It was evaluated when downloaded, so counts can differ from the summary shown above.';
+  }catch(error){if(session===sessionRevision&&button.isConnected)status.textContent='Download failed: '+error.message;}
+  finally{if(button.isConnected)button.disabled=false;}
+ }
  async function patchCompliance(root){
-  const head=(withDownload=false)=>`<div class="card-head"><div><h2>Patch compliance</h2><p class="help">Enabled servers grouped by update deadlines. A server without a fresh observation is counted as unknown, never as compliant.</p></div>${withDownload?'<button type="button" id="compliance-download">Download CSV</button>':''}</div>`;
+  const head=(withDownload=false)=>`<div class="card-head"><div><h2>Patch compliance</h2><p class="help">Enabled servers grouped by update deadlines. A server without a fresh observation is counted as unknown, never as compliant.</p></div>${withDownload?'<div class="actions"><button type="button" id="compliance-download">Download CSV</button><button type="button" id="compliance-servers-download">Download server rows</button></div>':''}</div>`;
   root.innerHTML=head()+'<p class="help" role="status">Loading patch compliance…</p>';
   let data;
   try{data=await api('/fleet/patch-compliance');}catch(error){if(root.isConnected)root.innerHTML=head()+PatchyUI.error('Unable to load patch compliance',esc(error.message));return;}
@@ -133,8 +158,10 @@ const AdminTools=(()=>{
   const share=n=>total?` <small>${Math.round(100*n/total)}%</small>`:'';
   root.innerHTML=head(true)+`<div class="table-wrap"><table class="compliance-table"><thead><tr><th>Group</th><th>Servers</th><th><span class="sr-only">Drill down</span></th></tr></thead><tbody>${data.groups.map(g=>`<tr><td><strong>${esc(g.label)}</strong><small>${esc(g.description)}</small></td><td>${g.servers}${share(g.servers)}</td><td>${view(g,g.label.toLowerCase(),g.description)}</td></tr>`).join('')}</tbody></table></div>
    <h3>Overdue updates by time past deadline</h3><div class="table-wrap"><table class="compliance-table"><thead><tr><th>Past deadline</th><th>Packages</th><th>Servers</th><th><span class="sr-only">Drill down</span></th></tr></thead><tbody>${data.overdue_age_buckets.map(b=>`<tr><td>${esc(b.label)}</td><td>${b.packages}</td><td>${b.servers}</td><td>${view(b,b.label.toLowerCase(),'Overdue servers with at least one update '+b.label.toLowerCase())}</td></tr>`).join('')}</tbody></table></div>
+   <p class="help" id="compliance-servers-download-status" role="status"></p>
    <p class="help">Out of <strong>${total}</strong> enabled servers · fresh means contact and inventory within ${esc(hoursText(data.freshness.window_seconds))} · ${esc(data.bucket_scope)} · definition v${data.definition_version} · evaluated ${esc(when(data.as_of))}</p>`;
   root.querySelector('#compliance-download').onclick=()=>downloadCompliance(data);
+  root.querySelector('#compliance-servers-download').onclick=event=>downloadComplianceServers(event.currentTarget,root.querySelector('#compliance-servers-download-status'));
   root.querySelectorAll('[data-compliance-results]').forEach(button=>button.onclick=()=>{
    const link=button.dataset.complianceResults,item=drill.get(link),sep=link.includes('?')?'&':'?';
    fleetResults('Patch compliance · '+item.label,item.summary,(offset,size)=>link.replace(/^\/api/,'')+`${sep}offset=${offset}&limit=${size}`);
