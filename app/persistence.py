@@ -1777,6 +1777,8 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         '/etc/collectd','/etc/collectd.conf','/etc/collectd.d',
                         '/etc/samba','/etc/sysconfig/samba',
                         '/etc/cups',
+                        # fail2ban (#1263 increment 2): hash all configuration as metadata and SHA-256 only.
+                        '/etc/fail2ban',
                         '/etc/squid',
                         '/etc/haproxy','/etc/default/haproxy','/etc/sysconfig/haproxy',
                         '/etc/dkms','/usr/src',

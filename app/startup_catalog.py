@@ -238,6 +238,9 @@ _MECHANISMS: tuple[dict[str, Any], ...] = (
      'locations': (_loc('/etc/samba'), _loc('/etc/sysconfig/samba', ('rpm',)))},
     {'id': 'cups', 'label': 'CUPS printer DeviceURI backend programs', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/cups'),)},
+    # fail2ban-server runs enabled jail actions and loads Python actions as root (#1263 increment 2).
+    {'id': 'fail2ban', 'label': 'fail2ban jail actions run as root', 'trigger': 'event',
+     'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/fail2ban'),)},
     {'id': 'squid', 'label': 'Squid url_rewrite, store_id, auth and external ACL helper programs', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/squid'),)},
     {'id': 'haproxy', 'label': 'HAProxy program sections, external-check commands and lua-load files', 'trigger': 'boot',
