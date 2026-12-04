@@ -23,7 +23,7 @@ HOST_FEATURES = (
 STAGED_ROUTES_KEY = 'ai_staged_feature_models'
 ACTIVE_ROUTES_KEY = 'ai_active_feature_models'
 # Features whose call site resolves its model through app.ai_routing (#1939).
-RUNTIME_ROUTED_FEATURES = ('startup_plan',)
+RUNTIME_ROUTED_FEATURES = ('startup_plan', 'incident_plan')
 CONNECTION_ID = 'legacy-openai'
 MODEL_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}')
 
@@ -82,7 +82,14 @@ def check_transmission(config, active, feature, frozen=None):
     current = resolve(config, active, feature)
     if frozen is not None:
         checked = ai_routing.revalidate(frozen, routing_config(config, active))
-        if not checked['ok'] or checked['drift'] or frozen.get('feature') != feature:
+        # A failed revalidation (including a non-object persisted route) is
+        # rejected before the frozen route is read field by field.
+        # Features share one activation revision, so activating another
+        # feature changes only the revision; that alone is not a route change.
+        unchanged = checked['ok'] and current['ok'] and all(
+            current['route'].get(key) == frozen.get(key)
+            for key in ('feature', 'provider', 'connection', 'model', 'source'))
+        if not checked['ok'] or (checked['drift'] and not unchanged) or frozen.get('feature') != feature:
             raise ValueError('The AI model route changed after this work was queued; no AI call sent. '
                              'Request it again to use the current route.')
     if not current['ok']:

@@ -71,7 +71,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION='1.185.2'
+APP_VERSION='1.186.0'
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -3880,6 +3880,10 @@ def security_plan_queue(host_id:str,incident_id:str,body:SecurityPlanInput|None=
                 if recent>=10:raise HTTPException(429,'Legacy incident plan limit is 10 per hour across the fleet')
             payload={'incident_id':row.id}
             if body and body.include_related:payload['include_related']=True
+            # Freeze the model route so a later settings change cannot redirect this job (#1939).
+            try:ai_route=incidents.frozen_route(s)
+            except ValueError as error:raise HTTPException(409,str(error)) from error
+            if ai_route:payload['ai_route']=ai_route
             job_id=worker.enqueue(s,host_id,'security-plan',payload)
             audit(s,'security AI evidence scope selected',host_id+' '+row.id+' '+user['username']+' related='+str(bool(payload.get('include_related'))));s.commit()
             return {'job_id':job_id}
