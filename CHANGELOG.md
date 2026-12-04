@@ -1,3 +1,7 @@
+## 1.188.8 — 2026-12-04
+
+1. [PR #2142](https://github.com/StealthCat/MrPatchy/pull/2142): Resolve collectd Exec and NotificationExec account names through agent NSS lookups, so Startup Files shows each program's uid, gid and effective gid, whether collectd refuses it or ignores its group, and whether it keeps the root group. Older agents retain the blocking accounts-not-captured gap. Compatibility: additive agent report fields; upgrade the controller before new agents because older controllers reject the additional key. Limits: lookups are a collection-time snapshot, and collectd's root service identity remains based on the packaged service assumption. No schema, route, authentication, scheduling, AI or response-authorization change. (Refs #1551, increment 4)
+
 ## 1.188.7 — 2026-12-04
 
 1. [PR #2141](https://github.com/StealthCat/MrPatchy/pull/2141): Add `/etc/kdump` and its crash-capture hook directories to Startup Files as additive built-in scope, with metadata and SHA-256 only. Earlier baselines list the root as newly in scope; saved custom paths within it remain valid. Limits: hook files are not read, parsed or run, empty directories are not inventoried, and hook evaluation remains in #1538. No schema, route, authentication, scheduling, AI or response-authorization change. (Refs #1538)

@@ -1303,6 +1303,8 @@ COLLECTD_ERRORS=('nul_byte','invalid_utf8','too_deep')
 COLLECTD_ITEM_LIMIT=2000
 COLLECTD_VALUE_LIMIT=4096
 COLLECTD_VALUES=64
+COLLECTD_ACCOUNTS=128
+COLLECTD_ID_MAX=2**32-2
 COLLECTD_LINES=1024*1024+1
 COLLECTD_TOP=('include','loadplugin','autoloadplugin','plugindir','plugin')
 COLLECTD_SYNTAX=('option_without_value','expecting_eol','unexpected_block_end','block_name_expected',
@@ -1344,7 +1346,8 @@ COLLECTD_OPTION_BLOCKS=('loadplugin','autoloadplugin','plugindir')
 def validate_collectd(report,path):
     """Strictly validate the collectd configuration items reported by newer agents (#1551)."""
     if not collectd_reads(path):raise ValueError('collectd items outside the collectd configuration')
-    if not isinstance(report,dict) or set(report)!=COLLECTD_KEYS:raise ValueError('Invalid collectd items')
+    # Agents from increment 4 also report the NSS lookups of the Exec account names; older agents do not.
+    if not isinstance(report,dict) or set(report)-{'accounts'}!=COLLECTD_KEYS:raise ValueError('Invalid collectd items')
     for key in ('parsed','truncated','redacted'):
         if type(report[key]) is not bool:raise ValueError('Invalid collectd items')
     items=report['items']
@@ -1353,6 +1356,7 @@ def validate_collectd(report,path):
     if not report['parsed']:
         if report['error'] not in COLLECTD_ERRORS or items or report['syntax_error'] is not None or report['dropped'] or report['truncated'] or report['redacted']:
             raise ValueError('Invalid collectd error')
+        _collectd_accounts(report,set(),set())
         return 0
     if report['error'] is not None:raise ValueError('Invalid collectd error')
     error=report['syntax_error']
@@ -1360,6 +1364,7 @@ def validate_collectd(report,path):
         if (not isinstance(error,dict) or set(error)!={'line','reason'} or error['reason'] not in COLLECTD_SYNTAX
                 or type(error['line']) is not int or not 0<error['line']<=COLLECTD_LINES or items or report['dropped'] or report['truncated'] or report['redacted']):
             raise ValueError('Invalid collectd syntax error')
+        _collectd_accounts(report,set(),set())
         return 0
     total=0;previous=0
     for item in items:
@@ -1382,7 +1387,33 @@ def validate_collectd(report,path):
             if child['children']!=[] or not item['line']<child['line']:raise ValueError('Invalid collectd child')
         total+=1+len(children)
     if total>COLLECTD_ITEM_LIMIT:raise ValueError('Too many collectd items')
+    users=set();groups=set()
+    for item in items:
+        if item['key'].lower()!='plugin':continue
+        for child in item['children']:
+            values=child['values']
+            if child['key'].lower() in ('exec','notificationexec') and values and values[0][0]=='string':
+                user,sep,group=values[0][1].partition(':');users.add(user)
+                if sep and group:groups.add(group)
+    # A truncated report is not evaluated, so it carries no lookups.
+    _collectd_accounts(report,set() if report['truncated'] else users,set() if report['truncated'] else groups)
     return len(items)
+
+
+def _collectd_accounts(report,users,groups):
+    """Only the user and group names the file's Exec lines name may be looked up (no other passwd/group entry leaves the host)."""
+    if 'accounts' not in report:return
+    accounts=report['accounts']
+    if not isinstance(accounts,dict) or set(accounts)!={'passwd','group','complete'} or type(accounts['complete']) is not bool:raise ValueError('Invalid collectd accounts')
+    passwd,table=accounts['passwd'],accounts['group']
+    # Lookups cut short by the inventory deadline report nothing, so no name is mistaken for a missing account.
+    if not accounts['complete'] and (passwd or table):raise ValueError('Invalid collectd accounts')
+    if not isinstance(passwd,dict) or not isinstance(table,dict) or len(passwd)>COLLECTD_ACCOUNTS or len(table)>COLLECTD_ACCOUNTS:raise ValueError('Invalid collectd accounts')
+    if not set(passwd)<=users or not set(table)<=groups:raise ValueError('collectd account not named by an Exec line')
+    def number(value):return type(value) is int and 0<=value<=COLLECTD_ID_MAX
+    for entry in passwd.values():
+        if not isinstance(entry,list) or len(entry)!=2 or not all(number(v) for v in entry):raise ValueError('Invalid collectd accounts')
+    if not all(number(v) for v in table.values()):raise ValueError('Invalid collectd accounts')
 
 
 # Squid (#1519): the agent splits /etc/squid/squid.conf and every other regular file under /etc/squid into the logical lines Squid 6.10 reads (target/agent.py
