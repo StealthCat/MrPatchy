@@ -7,6 +7,9 @@ entry was sent before it hands the lookups to app/collectd_exec. Older agents ke
 """
 import collections
 import copy
+import inspect
+import threading
+import time
 from unittest import mock
 
 import pytest
@@ -71,7 +74,7 @@ def test_agent_looks_up_only_the_exec_account_names():
     assert sorted({name for _, name in calls if _ == 'passwd'}) == ['collectd-run', 'ghost', 'root', 'svc']
     assert sorted({name for _, name in calls if _ == 'group'}) == ['adm', 'missing', 'root']
     assert result['accounts'] == {'passwd': {'collectd-run': [998, 997], 'root': [0, 0], 'svc': [1001, 1001]},
-                                  'group': {'root': 0, 'adm': 4}}
+                                  'group': {'root': 0, 'adm': 4}, 'complete': True}
     assert 'netuser' not in repr(result)
     persistence.validate_collectd(result, DEB)
 
@@ -135,7 +138,7 @@ def test_conflicting_lookups_are_not_guessed():
 def test_group_name_with_a_colon_is_not_written_into_group_text():
     text = 'LoadPlugin exec\n<Plugin exec>\n Exec "svc:a:b" "/opt/x"\n</Plugin>\n'
     result, _ = parse(text, groups={'a:b': Gr(0)})
-    assert result['accounts']['group'] == {'a:b': 0}
+    assert result['accounts']['group'] == {'a:b': 0} and result['accounts']['complete'] is True
     tab = view({DEB: result})
     assert tab['accounts_resolved'] is False
     assert any(g['code'] == 'account_name_unrepresentable' for g in tab['gaps'])
@@ -145,7 +148,7 @@ def test_too_many_names_truncates_without_lookups():
     lines = ''.join(f' Exec "u{i}" "/opt/p"\n' for i in range(agent.COLLECTD_ACCOUNTS + 1))
     result, calls = parse('LoadPlugin exec\n<Plugin exec>\n' + lines + '</Plugin>\n')
     assert result['truncated'] is True and calls == []
-    assert result['accounts'] == {'passwd': {}, 'group': {}}
+    assert result['accounts'] == {'passwd': {}, 'group': {}, 'complete': True}
     persistence.validate_collectd(result, DEB)
     assert any(g['code'] == 'items_truncated' for g in view({DEB: result})['gaps'])
 
@@ -155,7 +158,7 @@ def test_unparsed_and_rejected_files_carry_no_lookups():
         calls, pw, gr = lookups()
         with pw, gr:
             result = agent.parse_collectd(data)
-        assert calls == [] and result['accounts'] == {'passwd': {}, 'group': {}}
+        assert calls == [] and result['accounts'] == {'passwd': {}, 'group': {}, 'complete': True}
         persistence.validate_collectd(result, DEB)
         bad = copy.deepcopy(result)
         bad['accounts']['passwd']['root'] = [0, 0]
@@ -175,6 +178,9 @@ def test_unparsed_and_rejected_files_carry_no_lookups():
     lambda a: a['group'].__setitem__('adm', '4'),
     lambda a: a.__setitem__('shadow', {}),
     lambda a: a.pop('group'),
+    lambda a: a.pop('complete'),
+    lambda a: a.__setitem__('complete', 1),
+    lambda a: a.__setitem__('complete', False),                   # an incomplete lookup reports no names
 ])
 def test_validator_rejects_reports_agents_never_produce(mutate):
     result, _ = parse(CONF)
@@ -197,3 +203,77 @@ def test_accounts_stay_out_of_comparison_metadata():
     result, _ = parse(CONF)
     row = {'path': DEB, 'kind': 'regular', 'collectd': result}
     assert 'collectd' not in persistence.metadata(row)
+
+
+class Clock:
+    """A monotonic clock that each NSS lookup advances, like a slow LDAP/SSSD backend."""
+
+    def __init__(self, step):
+        self.now, self.step = 1000.0, step
+
+    def __call__(self):
+        return self.now
+
+
+def test_slow_nss_stops_at_the_inventory_deadline_and_reports_incomplete():
+    # Review of e181801: ten Exec users with a two-second lookup each must not run past a 15 s inventory budget.
+    clock = Clock(2.0)
+    calls = []
+
+    def getpwnam(name):
+        calls.append(name)
+        clock.now += clock.step
+        return Pw(2000 + len(calls), 2000)
+    text = 'LoadPlugin exec\n<Plugin exec>\n' + ''.join(f' Exec "u{i}" "/opt/p{i}"\n' for i in range(10)) + '</Plugin>\n'
+    with mock.patch('pwd.getpwnam', getpwnam), mock.patch.object(agent.time, 'monotonic', clock), \
+            mock.patch.object(agent.threading, 'Thread', InlineThread):
+        result = agent.parse_collectd(text.encode(), clock.now + 15)
+    assert len(calls) == 8  # the lookup that starts at 14 s ends at 16 s; the ninth never starts
+    assert result['accounts'] == {'passwd': {}, 'group': {}, 'complete': False}
+    persistence.validate_collectd(result, DEB)
+    tab = view({DEB: result})
+    assert tab['accounts_resolved'] is False and all(p['uid'] is None and p['starts'] is None for p in tab['programs'])
+    assert any(g['code'] == 'account_lookup_incomplete' and g['blocking'] for g in tab['gaps'])
+
+
+class InlineThread:
+    """Runs the lookup worker synchronously so the fake clock decides when the queue stops."""
+
+    def __init__(self, target, name=None, daemon=None):
+        self.target = target
+
+    def start(self):
+        self.target()
+
+    def join(self, timeout=None):
+        pass
+
+
+def test_a_hung_nss_lookup_does_not_hold_the_capture_past_the_deadline():
+    release = threading.Event()
+
+    def getpwnam(name):
+        release.wait(10)
+        return Pw(1, 1)
+    try:
+        with mock.patch('pwd.getpwnam', getpwnam):
+            started = time.monotonic()
+            result = agent.parse_collectd(CONF.encode(), started + 0.3)
+            elapsed = time.monotonic() - started
+    finally:
+        release.set()
+    assert elapsed < 2
+    assert result['accounts'] == {'passwd': {}, 'group': {}, 'complete': False}
+    persistence.validate_collectd(result, DEB)
+
+
+def test_lookups_within_the_deadline_are_complete():
+    calls, pw, gr = lookups()
+    with pw, gr:
+        result = agent.parse_collectd(CONF.encode(), time.monotonic() + 30)
+    assert result['accounts']['complete'] is True and result['accounts']['passwd']['svc'] == [1001, 1001]
+
+
+def test_inventory_capture_passes_its_deadline_to_the_lookups():
+    source = inspect.getsource(agent.persistence_inventory)
+    assert 'parse_collectd(bytes(content),deadline)' in source

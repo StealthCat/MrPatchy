@@ -961,6 +961,9 @@ def collectd_account_text(entries):
         if 'accounts' not in report:
             return None,None,{'code':'passwd_group_not_captured','blocking':True,'path':entry['path'],
                               'detail':'This agent version does not look up the Exec account names, so each program shows the user[:group] it names, without UID, GID or whether collectd refuses it. Update the agent and collect a new integrity inspection.'}
+        if not report['accounts']['complete']:
+            return None,None,{'code':'account_lookup_incomplete','blocking':True,'path':entry['path'],
+                              'detail':'The agent ran out of inventory time before it finished the Exec account lookups, so accounts are shown by name only.'}
         for table,found in ((passwd,{k:tuple(v) for k,v in report['accounts']['passwd'].items()}),(groups,report['accounts']['group'])):
             for name,value in found.items():
                 # A name the contract's passwd/group reader cannot hold is not guessed.

@@ -4125,10 +4125,11 @@ def _cd_parse(text):
     return statements(False)
 
 
-def parse_collectd(data):
-    """Reduce one collectd configuration file to the items app/collectd_exec evaluates. Nothing is executed."""
+def parse_collectd(data,deadline=None):
+    """Reduce one collectd configuration file to the items app/collectd_exec evaluates. Nothing is executed.
+    ``deadline`` (time.monotonic()) bounds the account lookups; past it the accounts are reported incomplete."""
     result={'parsed':False,'error':None,'syntax_error':None,'items':[],'dropped':0,'truncated':False,'redacted':False,
-            'accounts':{'passwd':{},'group':{}}}
+            'accounts':{'passwd':{},'group':{},'complete':True}}
     if b'\x00' in data:result['error']='nul_byte';return result
     try:text=data.decode('utf-8')
     except UnicodeDecodeError:result['error']='invalid_utf8';return result
@@ -4176,12 +4177,12 @@ def parse_collectd(data):
         else:result['dropped']+=1;continue
         if kept is None:break
         result['items'].append(kept)
-    if not result['truncated']:collectd_accounts(result)
+    if not result['truncated']:collectd_accounts(result,deadline)
     return result
 
 
-def collectd_accounts(result):
-    """NSS lookups of the user[:group] each kept Exec/NotificationExec line names, as the exec plugin resolves them
+def collectd_accounts(result,deadline=None):
+    """NSS lookups, bounded by the inventory deadline, of the user[:group] each kept Exec/NotificationExec line names, as the exec plugin resolves them
     with getpwnam_r/getgrnam_r (#1551). Only those names are looked up; a name without an entry is left out."""
     import grp,pwd
     users=[];groups=[]
@@ -4194,13 +4195,27 @@ def collectd_accounts(result):
             if user not in users:users.append(user)
             if sep and group and group not in groups:groups.append(group)
     if len(users)>COLLECTD_ACCOUNTS or len(groups)>COLLECTD_ACCOUNTS:result['truncated']=True;return
-    passwd=result['accounts']['passwd'];table=result['accounts']['group']
-    for name in users:
-        try:entry=pwd.getpwnam(name);passwd[name]=[entry.pw_uid,entry.pw_gid]
-        except (KeyError,UnicodeError,ValueError,OverflowError):pass
-    for name in groups:
-        try:table[name]=grp.getgrnam(name).gr_gid
-        except (KeyError,UnicodeError,ValueError,OverflowError):pass
+    passwd={};table={};state={'done':False,'stop':False}
+    def expired():return deadline is not None and (state['stop'] or time.monotonic()>deadline)
+    def work():
+        for name in users:
+            if expired():return
+            try:entry=pwd.getpwnam(name);passwd[name]=[entry.pw_uid,entry.pw_gid]
+            except (KeyError,UnicodeError,ValueError,OverflowError):pass
+        for name in groups:
+            if expired():return
+            try:table[name]=grp.getgrnam(name).gr_gid
+            except (KeyError,UnicodeError,ValueError,OverflowError):pass
+        state['done']=not expired()
+    if deadline is None:work()
+    elif users or groups:
+        # A slow NSS backend (LDAP, SSSD) cannot be interrupted, so the lookups run on a daemon thread and the
+        # capture waits only until the inventory deadline. Past it nothing is reported as found or missing.
+        worker=threading.Thread(target=work,name='collectd-nss',daemon=True);worker.start()
+        worker.join(max(0.0,deadline-time.monotonic()));state['stop']=True
+    else:state['done']=True
+    if state['done']:result['accounts']={'passwd':dict(passwd),'group':dict(table),'complete':True}
+    else:result['accounts']={'passwd':{},'group':{},'complete':False}
 
 
 # ISC dhcpd (#1593): /etc/dhcp/dhcpd.conf is reduced, from the exact hashed bytes, to the token stream
@@ -4930,7 +4945,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
             if postgresql and row['kind']=='regular':
                 row['postgresql']=parse_postgresql(bytes(content),str(path))
             if collectd and row['kind']=='regular':
-                row['collectd']=parse_collectd(bytes(content))
+                row['collectd']=parse_collectd(bytes(content),deadline)
             if dhcpd and row['kind']=='regular':
                 row['dhcpd']=parse_dhcpd(bytes(content))
             if dhcpd_defaults and row['kind']=='regular':

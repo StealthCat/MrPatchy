@@ -1404,8 +1404,10 @@ def _collectd_accounts(report,users,groups):
     """Only the user and group names the file's Exec lines name may be looked up (no other passwd/group entry leaves the host)."""
     if 'accounts' not in report:return
     accounts=report['accounts']
-    if not isinstance(accounts,dict) or set(accounts)!={'passwd','group'}:raise ValueError('Invalid collectd accounts')
+    if not isinstance(accounts,dict) or set(accounts)!={'passwd','group','complete'} or type(accounts['complete']) is not bool:raise ValueError('Invalid collectd accounts')
     passwd,table=accounts['passwd'],accounts['group']
+    # Lookups cut short by the inventory deadline report nothing, so no name is mistaken for a missing account.
+    if not accounts['complete'] and (passwd or table):raise ValueError('Invalid collectd accounts')
     if not isinstance(passwd,dict) or not isinstance(table,dict) or len(passwd)>COLLECTD_ACCOUNTS or len(table)>COLLECTD_ACCOUNTS:raise ValueError('Invalid collectd accounts')
     if not set(passwd)<=users or not set(table)<=groups:raise ValueError('collectd account not named by an Exec line')
     def number(value):return type(value) is int and 0<=value<=COLLECTD_ID_MAX
