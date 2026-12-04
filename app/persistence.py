@@ -1753,6 +1753,9 @@ def validate(inventory):
 # PostgreSQL data directories (#1597): /var/lib/postgresql/<version>/<cluster>/postgresql.auto.conf only,
 # written by ALTER SYSTEM and read last by the server; and the RPM-family /var/lib/pgsql/data and
 # /var/lib/pgsql/<version>/data postgresql.conf and postgresql.auto.conf only (increment 5).
+# cloud-init script directories (#1271 increment 2): the final-stage scripts_per_boot, scripts_per_instance,
+# scripts_per_once and scripts_vendor modules run every executable regular file in per-boot, per-instance,
+# per-once and vendor as root; /var/lib/cloud/scripts only, listed only while no saved custom path overlaps it.
 # pam_namespace (#1564): every login session that polyinstantiates a directory runs namespace.init or a
 # per-directory iscript= as root; /etc/security/namespace.conf, namespace.d and namespace.init only.
 # D-Bus system service directories (#1874 increment 2): on demand, dbus-daemon --system asks systemd to start a
@@ -1768,7 +1771,7 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         '/etc/clamav','/etc/clamd.d','/etc/freshclam.conf','/etc/dovecot',
                         '/etc/swanctl','/etc/strongswan','/etc/strongswan.conf','/etc/strongswan.d','/etc/ipsec.conf','/etc/ipsec.d','/etc/service','/etc/runit','/etc/sv','/etc/lighttpd',
                         '/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf','/etc/lvm',
-                        '/etc/postgresql','/var/lib/postgresql','/var/lib/pgsql',
+                        '/etc/postgresql','/var/lib/postgresql','/var/lib/pgsql','/var/lib/cloud/scripts',
                         '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
                         '/etc/syslog-ng','/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                         '/etc/collectd','/etc/collectd.conf','/etc/collectd.d',

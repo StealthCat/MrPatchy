@@ -221,6 +221,10 @@ _MECHANISMS: tuple[dict[str, Any], ...] = (
     {'id': 'postgresql', 'label': 'PostgreSQL archive, recovery and passphrase commands and preload libraries',
      'trigger': 'event', 'scope': 'system', 'parse': 'metadata',
      'locations': (_loc('/etc/postgresql', ('debian',)), _loc('/var/lib/pgsql', ('rpm',)))},
+    # cloud-init's final stage runs per-boot scripts on every boot and per-instance and per-once scripts
+    # once, as root (#1271 increment 2); vendor holds scripts_vendor output from vendor-data.
+    {'id': 'cloud_init_scripts', 'label': 'cloud-init per-boot, per-instance and per-once scripts run as root',
+     'trigger': 'boot', 'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/var/lib/cloud/scripts'),)},
     {'id': 'syslog_ng', 'label': 'syslog-ng program(), hook-commands() and confgen commands', 'trigger': 'boot',
      'scope': 'system', 'parse': 'metadata',
      'locations': (_loc('/etc/syslog-ng'), _loc('/etc/default/syslog-ng', ('debian',)),

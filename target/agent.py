@@ -1353,7 +1353,7 @@ PERSISTENCE_ROOTS = ('/etc/systemd/system','/etc/cron.d','/etc/cron.daily',
                      '/etc/clamav','/etc/clamd.d','/etc/dovecot','/etc/swanctl','/etc/strongswan',
                      '/etc/strongswan.d','/etc/ipsec.d',
                      '/etc/sv','/etc/runit','/etc/service','/etc/lighttpd','/etc/postgresql',
-                     '/var/lib/postgresql','/var/lib/pgsql',
+                     '/var/lib/postgresql','/var/lib/pgsql','/var/lib/cloud/scripts',
                      '/etc/syslog-ng',
                      '/etc/collectd','/etc/collectd.d',
                      '/etc/samba',
@@ -1461,7 +1461,10 @@ def validate_custom_paths(paths):
     # /var/lib/pgsql/data or /var/lib/pgsql/data/postgresql.conf keeps its own walk.
     # The D-Bus system service directories (#1874 increment 2) step aside the same way, so a saved custom
     # /usr, /usr/share or /usr/local keeps its own walk.
+    # The cloud-init script directories (#1271 increment 2) step aside the same way, so a saved custom
+    # /var/lib or /var/lib/cloud keeps its own walk.
     step_aside=(POSTGRESQL_DATA_ROOT,POSTGRESQL_RPM_ROOT,EXIM_GENERATED_ROOT)+DBUS_SERVICE_DIRS
+    step_aside+=(CLOUD_INIT_SCRIPTS_ROOT,)
     selected=[p for p in PERSISTENCE_ROOTS if p not in step_aside]+list(PERSISTENCE_FILES)
     for value in paths:
         if promoted_custom_path(value):
@@ -3157,6 +3160,14 @@ POSTGRESQL_RPM_ROOT = '/var/lib/pgsql'
 POSTGRESQL_RPM_DATA = 'data'
 POSTGRESQL_RPM_VERSION = r'[0-9]{1,3}(?:\.[0-9]{1,2})?'
 POSTGRESQL_RPM_FILES = ('postgresql.conf',POSTGRESQL_AUTO_CONF)
+
+
+# cloud-init script directories (#1271 increment 2): the scripts_per_boot, scripts_per_instance and
+# scripts_per_once final-stage modules run every executable regular file in per-boot, per-instance and
+# per-once as root, and scripts_vendor runs vendor; /var/lib/cloud/scripts only, as metadata and
+# SHA-256, never the rest of /var/lib/cloud (instance user-data and semaphores). Built-in only while no
+# saved custom path overlaps it, so a saved custom /var/lib or /var/lib/cloud keeps its own walk.
+CLOUD_INIT_SCRIPTS_ROOT = '/var/lib/cloud/scripts'
 
 
 def postgresql_rpm_file(path):
@@ -4926,6 +4937,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 # Only RPM-family data-directory postgresql.conf and postgresql.auto.conf (#1597 increment 5).
                 if value in scope and value not in paths:postgresql_rpm_clusters(report,deadline,gap,capture)
                 continue
+            # A saved custom path at, inside or above it walks the cloud-init script directories instead.
+            if value==CLOUD_INIT_SCRIPTS_ROOT and (value not in scope or value in paths):continue
             if value in DBUS_SERVICE_DIRS:
                 # Only top-level *.service files, never a walk of /usr or /lib (#1874 increment 2).
                 if value in scope and value not in paths:dbus_service_files(report,deadline,gap,capture,value,cron_jobs)
