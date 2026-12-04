@@ -234,6 +234,8 @@ _MECHANISMS: tuple[dict[str, Any], ...] = (
      'locations': (_loc('/etc/samba'), _loc('/etc/sysconfig/samba', ('rpm',)))},
     {'id': 'cups', 'label': 'CUPS printer DeviceURI backend programs', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/cups'),)},
+    {'id': 'fail2ban', 'label': 'fail2ban enabled jails and the action commands they run as root', 'trigger': 'event',
+     'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/fail2ban'),)},
     {'id': 'squid', 'label': 'Squid url_rewrite, store_id, auth and external ACL helper programs', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/squid'),)},
     {'id': 'haproxy', 'label': 'HAProxy program sections, external-check commands and lua-load files', 'trigger': 'boot',
