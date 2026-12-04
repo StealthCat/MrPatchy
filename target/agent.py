@@ -1359,16 +1359,19 @@ PERSISTENCE_ROOTS = ('/etc/systemd/system','/etc/cron.d','/etc/cron.daily',
                      '/etc/samba',
                      '/etc/cups',
                      '/etc/fail2ban',
+                     '/etc/kdump',
                      '/etc/squid',
                      '/etc/haproxy',
                      '/etc/ifplugd',
                      '/etc/dkms',
                      '/etc/exim4','/var/lib/exim4','/etc/exim',
+                     '/etc/gdm3','/etc/gdm',
                      '/etc/security/namespace.d')+DBUS_SERVICE_DIRS
 PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/anacrontab',
                      '/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
                      '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/freshclam.conf',
                      '/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf',
+                     '/etc/autofs.conf','/etc/default/autofs','/etc/sysconfig/autofs',
                      '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
                      '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                      '/etc/collectd.conf',
@@ -1389,12 +1392,16 @@ PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/a
 # is built-in the same way: /etc/ltsp holds the rest of the LTSP configuration.
 # The syslog-ng command-line defaults files (#1570) are built-in the same way: /etc/default and
 # /etc/sysconfig hold every package's defaults.
+# The autofs service environment files (#1375 increment 4) are built-in the same way: the packaged unit
+# passes their OPTIONS to automount, and automount reads settings such as MASTER_MAP_NAME from them.
+# /etc/autofs.conf sits directly under /etc, like /etc/auto.master, so it is a promoted file, not a nested one.
 # The RPM-family Samba options file (#1580) is built-in the same way: /etc/sysconfig holds every
 # package's options.
 # The HAProxy unit environment files (#1555) are built-in the same way: the packaged units read
 # CONFIG and EXTRAOPTS (Debian family) or OPTIONS (RPM family) from them and pass those to haproxy.
 # The ifplugd defaults file (#1377 increment 4) is sourced by its init and udev agents as root shell code.
 NESTED_PERSISTENCE_FILES = ('/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf',
+                            '/etc/default/autofs','/etc/sysconfig/autofs',
                             '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
                             '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                             '/etc/sysconfig/samba',
@@ -1413,6 +1420,7 @@ NESTED_PERSISTENCE_ROOTS = ('/etc/security/namespace.d',)
 PROMOTED_PERSISTENCE_FILES = ('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf',
                               '/etc/gitconfig','/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf',
                               '/etc/freshclam.conf','/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf',
+                              '/etc/autofs.conf','/etc/default/autofs','/etc/sysconfig/autofs',
                               '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
                               '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                               '/etc/collectd.conf',
@@ -1434,6 +1442,9 @@ PROMOTED_PERSISTENCE_ROOTS = ('/etc/request-key.d','/etc/mercurial','/etc/clamav
                               '/etc/cups',
                               # fail2ban paths remain valid custom scope when overlapping the promoted root.
                               '/etc/fail2ban',
+                              # kdump hook directories (#1538 increment 4): pre.d, post.d and emergency.d, whose
+                              # executable entries the kdump-utils capture environment runs as root after a crash.
+                              '/etc/kdump',
                               '/etc/squid',
                               '/etc/haproxy',
                               # ifplugd (#1377 increment 4): ifplugd.action and action.d, which ifplugd runs as
@@ -1441,6 +1452,9 @@ PROMOTED_PERSISTENCE_ROOTS = ('/etc/request-key.d','/etc/mercurial','/etc/clamav
                               '/etc/ifplugd',
                               '/etc/dkms',
                               '/etc/exim4','/etc/exim',
+                              # GDM (#1405 increment 2): the Init, PostLogin, PreSession and PostSession script
+                              # directories and custom.conf/daemon.conf; gdm runs those scripts as root.
+                              '/etc/gdm3','/etc/gdm',
                               '/etc/security/namespace.d')
 # Built-in roots that may themselves be a symlink by design. runit's /etc/service is a directory
 # on some layouts and, on Debian and Ubuntu, the symlink runit/runsvdir/current (#1628). A
@@ -3969,6 +3983,7 @@ COLLECTD_DIRS = ('/etc/collectd','/etc/collectd.d')
 COLLECTD_ITEM_LIMIT = 2000
 COLLECTD_VALUE_LIMIT = 4096
 COLLECTD_VALUES = 64
+COLLECTD_ACCOUNTS = 128
 _CD_IP_BYTE = r'(?:2(?:5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9])'
 _CD_PORT = (r'(?:6(?:5(?:5(?:3[0-5]|[0-2][0-9])|[0-4][0-9][0-9])|[0-4][0-9][0-9][0-9])'
             r'|[1-5][0-9][0-9][0-9][0-9]|[1-9][0-9]?[0-9]?[0-9]?)')
@@ -4132,9 +4147,11 @@ def _cd_parse(text):
     return statements(False)
 
 
-def parse_collectd(data):
-    """Reduce one collectd configuration file to the items app/collectd_exec evaluates. Nothing is executed."""
-    result={'parsed':False,'error':None,'syntax_error':None,'items':[],'dropped':0,'truncated':False,'redacted':False}
+def parse_collectd(data,deadline=None):
+    """Reduce one collectd configuration file to the items app/collectd_exec evaluates. Nothing is executed.
+    ``deadline`` (time.monotonic()) bounds the account lookups; past it the accounts are reported incomplete."""
+    result={'parsed':False,'error':None,'syntax_error':None,'items':[],'dropped':0,'truncated':False,'redacted':False,
+            'accounts':{'passwd':{},'group':{},'complete':True}}
     if b'\x00' in data:result['error']='nul_byte';return result
     try:text=data.decode('utf-8')
     except UnicodeDecodeError:result['error']='invalid_utf8';return result
@@ -4182,7 +4199,45 @@ def parse_collectd(data):
         else:result['dropped']+=1;continue
         if kept is None:break
         result['items'].append(kept)
+    if not result['truncated']:collectd_accounts(result,deadline)
     return result
+
+
+def collectd_accounts(result,deadline=None):
+    """NSS lookups, bounded by the inventory deadline, of the user[:group] each kept Exec/NotificationExec line names, as the exec plugin resolves them
+    with getpwnam_r/getgrnam_r (#1551). Only those names are looked up; a name without an entry is left out."""
+    import grp,pwd
+    users=[];groups=[]
+    for item in result['items']:
+        if item['key'].lower()!='plugin':continue
+        for child in item['children']:
+            values=child['values'] or []
+            if child['key'].lower() not in ('exec','notificationexec') or not values or values[0][0]!='string':continue
+            user,sep,group=values[0][1].partition(':')
+            if user not in users:users.append(user)
+            if sep and group and group not in groups:groups.append(group)
+    if len(users)>COLLECTD_ACCOUNTS or len(groups)>COLLECTD_ACCOUNTS:result['truncated']=True;return
+    passwd={};table={};state={'done':False,'stop':False}
+    def expired():return deadline is not None and (state['stop'] or time.monotonic()>deadline)
+    def work():
+        for name in users:
+            if expired():return
+            try:entry=pwd.getpwnam(name);passwd[name]=[entry.pw_uid,entry.pw_gid]
+            except (KeyError,UnicodeError,ValueError,OverflowError):pass
+        for name in groups:
+            if expired():return
+            try:table[name]=grp.getgrnam(name).gr_gid
+            except (KeyError,UnicodeError,ValueError,OverflowError):pass
+        state['done']=not expired()
+    if deadline is None:work()
+    elif users or groups:
+        # A slow NSS backend (LDAP, SSSD) cannot be interrupted, so the lookups run on a daemon thread and the
+        # capture waits only until the inventory deadline. Past it nothing is reported as found or missing.
+        worker=threading.Thread(target=work,name='collectd-nss',daemon=True);worker.start()
+        worker.join(max(0.0,deadline-time.monotonic()));state['stop']=True
+    else:state['done']=True
+    if state['done']:result['accounts']={'passwd':dict(passwd),'group':dict(table),'complete':True}
+    else:result['accounts']={'passwd':{},'group':{},'complete':False}
 
 
 # ISC dhcpd (#1593): /etc/dhcp/dhcpd.conf is reduced, from the exact hashed bytes, to the token stream
@@ -4912,7 +4967,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
             if postgresql and row['kind']=='regular':
                 row['postgresql']=parse_postgresql(bytes(content),str(path))
             if collectd and row['kind']=='regular':
-                row['collectd']=parse_collectd(bytes(content))
+                row['collectd']=parse_collectd(bytes(content),deadline)
             if dhcpd and row['kind']=='regular':
                 row['dhcpd']=parse_dhcpd(bytes(content))
             if dhcpd_defaults and row['kind']=='regular':

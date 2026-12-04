@@ -1303,6 +1303,8 @@ COLLECTD_ERRORS=('nul_byte','invalid_utf8','too_deep')
 COLLECTD_ITEM_LIMIT=2000
 COLLECTD_VALUE_LIMIT=4096
 COLLECTD_VALUES=64
+COLLECTD_ACCOUNTS=128
+COLLECTD_ID_MAX=2**32-2
 COLLECTD_LINES=1024*1024+1
 COLLECTD_TOP=('include','loadplugin','autoloadplugin','plugindir','plugin')
 COLLECTD_SYNTAX=('option_without_value','expecting_eol','unexpected_block_end','block_name_expected',
@@ -1344,7 +1346,8 @@ COLLECTD_OPTION_BLOCKS=('loadplugin','autoloadplugin','plugindir')
 def validate_collectd(report,path):
     """Strictly validate the collectd configuration items reported by newer agents (#1551)."""
     if not collectd_reads(path):raise ValueError('collectd items outside the collectd configuration')
-    if not isinstance(report,dict) or set(report)!=COLLECTD_KEYS:raise ValueError('Invalid collectd items')
+    # Agents from increment 4 also report the NSS lookups of the Exec account names; older agents do not.
+    if not isinstance(report,dict) or set(report)-{'accounts'}!=COLLECTD_KEYS:raise ValueError('Invalid collectd items')
     for key in ('parsed','truncated','redacted'):
         if type(report[key]) is not bool:raise ValueError('Invalid collectd items')
     items=report['items']
@@ -1353,6 +1356,7 @@ def validate_collectd(report,path):
     if not report['parsed']:
         if report['error'] not in COLLECTD_ERRORS or items or report['syntax_error'] is not None or report['dropped'] or report['truncated'] or report['redacted']:
             raise ValueError('Invalid collectd error')
+        _collectd_accounts(report,set(),set())
         return 0
     if report['error'] is not None:raise ValueError('Invalid collectd error')
     error=report['syntax_error']
@@ -1360,6 +1364,7 @@ def validate_collectd(report,path):
         if (not isinstance(error,dict) or set(error)!={'line','reason'} or error['reason'] not in COLLECTD_SYNTAX
                 or type(error['line']) is not int or not 0<error['line']<=COLLECTD_LINES or items or report['dropped'] or report['truncated'] or report['redacted']):
             raise ValueError('Invalid collectd syntax error')
+        _collectd_accounts(report,set(),set())
         return 0
     total=0;previous=0
     for item in items:
@@ -1382,7 +1387,33 @@ def validate_collectd(report,path):
             if child['children']!=[] or not item['line']<child['line']:raise ValueError('Invalid collectd child')
         total+=1+len(children)
     if total>COLLECTD_ITEM_LIMIT:raise ValueError('Too many collectd items')
+    users=set();groups=set()
+    for item in items:
+        if item['key'].lower()!='plugin':continue
+        for child in item['children']:
+            values=child['values']
+            if child['key'].lower() in ('exec','notificationexec') and values and values[0][0]=='string':
+                user,sep,group=values[0][1].partition(':');users.add(user)
+                if sep and group:groups.add(group)
+    # A truncated report is not evaluated, so it carries no lookups.
+    _collectd_accounts(report,set() if report['truncated'] else users,set() if report['truncated'] else groups)
     return len(items)
+
+
+def _collectd_accounts(report,users,groups):
+    """Only the user and group names the file's Exec lines name may be looked up (no other passwd/group entry leaves the host)."""
+    if 'accounts' not in report:return
+    accounts=report['accounts']
+    if not isinstance(accounts,dict) or set(accounts)!={'passwd','group','complete'} or type(accounts['complete']) is not bool:raise ValueError('Invalid collectd accounts')
+    passwd,table=accounts['passwd'],accounts['group']
+    # Lookups cut short by the inventory deadline report nothing, so no name is mistaken for a missing account.
+    if not accounts['complete'] and (passwd or table):raise ValueError('Invalid collectd accounts')
+    if not isinstance(passwd,dict) or not isinstance(table,dict) or len(passwd)>COLLECTD_ACCOUNTS or len(table)>COLLECTD_ACCOUNTS:raise ValueError('Invalid collectd accounts')
+    if not set(passwd)<=users or not set(table)<=groups:raise ValueError('collectd account not named by an Exec line')
+    def number(value):return type(value) is int and 0<=value<=COLLECTD_ID_MAX
+    for entry in passwd.values():
+        if not isinstance(entry,list) or len(entry)!=2 or not all(number(v) for v in entry):raise ValueError('Invalid collectd accounts')
+    if not all(number(v) for v in table.values()):raise ValueError('Invalid collectd accounts')
 
 
 # Squid (#1519): the agent splits /etc/squid/squid.conf and every other regular file under /etc/squid into the logical lines Squid 6.10 reads (target/agent.py
@@ -1704,6 +1735,10 @@ def validate(inventory):
 # kdump configuration (#1538): kdump_pre, kdump_post, kdump_emergency and core_collector run as
 # root in the crash-capture environment after a kernel crash.
 # autofs master map (#1375): automount runs program maps it names as root on every key lookup.
+# autofs configuration (#1375 increment 4): automount reads master_map_name and the other [autofs] settings
+# from /etc/autofs.conf, and the packaged unit passes OPTIONS from /etc/default/autofs (Debian family) or
+# /etc/sysconfig/autofs (RPM family), which automount also reads for settings such as MASTER_MAP_NAME.
+# These three files only (not autofs_ldap_auth.conf or the map files), metadata and SHA-256.
 # keyutils request-key configuration (#1632): the kernel's key upcall runs /sbin/request-key as
 # root, which runs the program the best-matching rule names with requester-chosen arguments.
 # ClamAV configuration (#1607): clamd runs VirusEvent on every detection and freshclam runs its
@@ -1768,15 +1803,23 @@ def validate(inventory):
 # the generated /var/lib/exim4 (config.autogenerated, the file exim4 actually reads there) and the RPM-family
 # /etc/exim; pipe transports, queryprogram routers and ${run} expansions in them run commands while Exim
 # handles mail. Metadata and SHA-256 only.
+# GDM (#1405 increment 2): the Debian-family /etc/gdm3 and the upstream/RPM-family /etc/gdm; gdm runs the
+# Init, PostLogin, PreSession and PostSession scripts there as root, and a failing PostLogin or PreSession
+# script blocks the login. custom.conf/daemon.conf selects Wayland and XDMCP. Metadata and SHA-256 only.
 ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
                         # System Mercurial configuration (#1932 increment 2): hgrc and hgrc.d/*.rc; every hg invocation
                         # runs its [hooks] shell commands, loads its [extensions] and offers its ! shell aliases.
                         # Metadata and SHA-256 only.
                         '/etc/mercurial',
+                        # kdump hook directories (#1538 increment 4): /etc/kdump/pre.d, post.d and emergency.d; the
+                        # kdump-utils capture environment runs their executable entries as root after a kernel
+                        # crash. Metadata and SHA-256 only.
+                        '/etc/kdump',
                         '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/request-key.d',
                         '/etc/clamav','/etc/clamd.d','/etc/freshclam.conf','/etc/dovecot',
                         '/etc/swanctl','/etc/strongswan','/etc/strongswan.conf','/etc/strongswan.d','/etc/ipsec.conf','/etc/ipsec.d','/etc/service','/etc/runit','/etc/sv','/etc/lighttpd',
                         '/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf','/etc/lvm',
+                        '/etc/autofs.conf','/etc/default/autofs','/etc/sysconfig/autofs',
                         '/etc/postgresql','/var/lib/postgresql','/var/lib/pgsql','/var/lib/cloud/scripts',
                         '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
                         '/etc/syslog-ng','/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
@@ -1790,6 +1833,7 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         '/etc/ifplugd','/etc/default/ifplugd',
                         '/etc/dkms','/usr/src',
                         '/etc/exim4','/var/lib/exim4','/etc/exim',
+                        '/etc/gdm3','/etc/gdm',
                         '/etc/security/namespace.conf','/etc/security/namespace.d','/etc/security/namespace.init')+DBUS_SERVICE_DIRS
 NEWLY_IN_SCOPE_NOTE=(' Newly covered built-in paths are not in the earlier inventory, so they are listed separately '
                      'and not reported as added; collect a new baseline to include them in future comparisons.')
