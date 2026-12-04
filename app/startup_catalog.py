@@ -249,6 +249,11 @@ _MECHANISMS: tuple[dict[str, Any], ...] = (
      'scope': 'system', 'parse': 'metadata',
      'locations': (_loc('/etc/haproxy'), _loc('/etc/default/haproxy', ('debian',)),
                    _loc('/etc/sysconfig/haproxy', ('rpm',)))},
+    # ifplugd runs ifplugd.action, and through run-parts each action.d program, as root on every link up
+    # and down; its init script and udev hotplug agent source /etc/default/ifplugd as root (#1377 increment 4).
+    {'id': 'ifplugd', 'label': 'ifplugd link up/down action programs run as root', 'trigger': 'event',
+     'scope': 'system', 'parse': 'metadata',
+     'locations': (_loc('/etc/ifplugd', ('debian',)), _loc('/etc/default/ifplugd', ('debian',)))},
     {'id': 'dkms', 'label': 'DKMS framework and per-module configuration sourced by dkms as root', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/dkms'),)},
     {'id': 'exim', 'label': 'Exim pipe-transport, queryprogram and ${run} commands', 'trigger': 'event',

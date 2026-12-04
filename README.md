@@ -378,6 +378,8 @@ Startup inventory also includes fail2ban's `/etc/fail2ban` configuration as file
 
 Startup inventory also includes the system Mercurial configuration directory `/etc/mercurial` (`hgrc`, `hgrc.d/*.rc` and other files) as metadata and SHA-256 only. Earlier baselines report the directory as newly in scope, and saved custom paths inside it remain valid. Configuration is not parsed, so hooks, extensions, aliases, prefix-specific and per-user or repository settings remain unobserved (#1932).
 
+Startup Files also covers ifplugd link-change actions (`/etc/ifplugd`, `/etc/default/ifplugd`) as hashed metadata; their contents are not yet evaluated.
+
 
 Before a manual startup-baseline approval, the baseline review resolves retained authenticated artifact hashes first and then applies the strict known-good eligibility rules. Startup metadata without the complete verified process context remains an explicit cache miss, and a hash mismatch bypasses reuse. The browser submits a digest of the displayed provenance review and requires a refresh if that evidence changes. Existing API clients may omit this additive digest and keep the inventory-bound approval contract. An explicitly requested startup advisory plan receives bounded assessments for the current and approved inventories; omitted entries remain bound through a digest, and changed provenance invalidates the generated plan. These checks never turn authentic bytes into safe behavior, approve a baseline, invoke AI while merely viewing the review, or authorize a response action.
 
