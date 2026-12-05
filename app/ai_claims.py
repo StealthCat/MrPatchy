@@ -508,9 +508,10 @@ class Lease:
             from .worker_registry import record_key
             keys+=(record_key(self.owner[0]),)
         settings={item.key:item for item in s.scalars(select(Setting).where(Setting.key.in_(keys)))}
-        key=settings.get('openai_key')
-        configuration=ai_retry.configuration_signature(
-            config_from_setting(settings.get('config'))['ai_model'],key.value if key else None)
+        # Keep ai_retry.configuration the one definition of the claim signature.
+        # The credential row loaded above is in this session's identity map, so
+        # its lookup there issues no further statement.
+        configuration=ai_retry.configuration(s,settings=config_from_setting(settings.get('config')))
         # Recheck expiry and the heartbeat fence after database I/O.
         if (self.lost.is_set() or claim.expires<=time.time() or configuration!=claim.configuration or
             not _lease_owner_valid(settings.get(keys[-1]) if self.owner is not None else None,self.owner)):
