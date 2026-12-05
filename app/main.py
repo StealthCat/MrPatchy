@@ -71,7 +71,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.188.17"
+APP_VERSION = "1.188.18"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -250,6 +250,8 @@ def public_job(job):
     """Return operation metadata without exposing its internal execution payload."""
     result=object_dict(job,('payload',))
     result['ai_deferred']=isinstance(job.payload,dict) and job.payload.get('_ai_deferred') is True
+    attention=job.payload.get('_probe_attention') if isinstance(job.payload,dict) else None
+    result['probe_attention']=[name for name in attention if isinstance(name,str)] if isinstance(attention,list) else []
     return result
 # A fresh shell must request the scripts and styles that belong to its release.
 shell_html = re.sub(r'((?:src|href)="/static/[^"]+\.(?:js|css))"', rf'\1?v={APP_VERSION}"',
