@@ -1,0 +1,85 @@
+{
+  "SecurityAttributes" : [
+    {
+      "AppstreamId" : "org.fwupd.hsi.Uefi.SecureBoot",
+      "Created" : 1712000000,
+      "HsiLevel" : 1,
+      "HsiResult" : "enabled",
+      "HsiResultSuccess" : "enabled",
+      "Name" : "UEFI secure boot",
+      "Summary" : "UEFI Secure Boot",
+      "Description" : "UEFI Secure boot prevents malicious software from being loaded when the device boots.",
+      "Plugin" : "uefi_capsule",
+      "Uri" : "https://fwupd.github.io/libfwupdplugin/hsi.html#org.fwupd.hsi.Uefi.SecureBoot",
+      "Flags" : [
+        "success",
+        "action-config-fw"
+      ],
+      "Guid" : [
+        "5e8a2d9a-2b0c-56d7-a1b8-0e6b27b8b4c1"
+      ]
+    },
+    {
+      "AppstreamId" : "org.fwupd.hsi.Iommu",
+      "Created" : 1712000000,
+      "HsiLevel" : 3,
+      "HsiResult" : "not-found",
+      "HsiResultSuccess" : "enabled",
+      "Name" : "IOMMU",
+      "Plugin" : "iommu",
+      "BiosSettingId" : "com.thinkpad.Iommu",
+      "Flags" : [
+        "action-config-fw",
+        "can-fix"
+      ]
+    },
+    {
+      "AppstreamId" : "org.fwupd.hsi.Tpm.ReconstructionPcr0",
+      "Created" : 1712000000,
+      "HsiLevel" : 2,
+      "Name" : "TPM PCR0 reconstruction",
+      "Plugin" : "tpm",
+      "Flags" : [
+        "missing-data"
+      ]
+    },
+    {
+      "AppstreamId" : "org.fwupd.hsi.EncryptedRam",
+      "Created" : 1712000000,
+      "HsiLevel" : 4,
+      "HsiResult" : "not-supported",
+      "HsiResultSuccess" : "encrypted",
+      "Name" : "Encrypted RAM",
+      "Plugin" : "cpu",
+      "Flags" : [
+        "action-contact-oem"
+      ]
+    },
+    {
+      "AppstreamId" : "org.fwupd.hsi.Kernel.Lockdown",
+      "Created" : 1712000000,
+      "HsiLevel" : 0,
+      "HsiResult" : "not-enabled",
+      "HsiResultSuccess" : "enabled",
+      "Name" : "Linux kernel lockdown",
+      "Plugin" : "linux_lockdown",
+      "KernelCurrentValue" : "none",
+      "KernelTargetValue" : "integrity",
+      "Flags" : [
+        "runtime-issue",
+        "action-config-os"
+      ]
+    },
+    {
+      "AppstreamId" : "org.fwupd.hsi.SuspendToIdle",
+      "Created" : 1712000000,
+      "HsiLevel" : 3,
+      "HsiResult" : "enabled",
+      "Name" : "Suspend to idle",
+      "Plugin" : "linux_sleep",
+      "Flags" : [
+        "success"
+      ]
+    }
+  ]
+}

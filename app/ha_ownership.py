@@ -11,6 +11,9 @@ Losing a lock or connection never proves that remote work stopped, so outcomes a
 separately and an uncertain operation is held for reconciliation instead of being replayed.
 """
 
+import math
+
+
 NEVER_SUBMITTED = 'never_submitted'
 SUBMITTED = 'submitted'
 ACCEPTED = 'accepted'
@@ -20,7 +23,13 @@ OUTCOMES = (NEVER_SUBMITTED, SUBMITTED, ACCEPTED, COMPLETED, UNCERTAIN)
 
 
 def _num(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        # Very large integers cannot be represented by a finite lease clock.
+        return False
 
 
 def new_record():
@@ -28,14 +37,25 @@ def new_record():
     return {'epoch': 0, 'owner': None, 'expires_at': 0, 'revoked': False}
 
 
+def _member(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
 def _valid(record):
-    return (isinstance(record, dict) and isinstance(record.get('epoch'), int) and not isinstance(record.get('epoch'), bool)
-            and record['epoch'] >= 0 and _num(record.get('expires_at')))
+    if (not isinstance(record, dict) or type(record.get('epoch')) is not int
+            or not _num(record.get('expires_at')) or type(record.get('revoked')) is not bool
+            or 'owner' not in record):
+        return False
+    epoch, owner = record['epoch'], record['owner']
+    if epoch == 0:
+        return owner is None and record['expires_at'] == 0
+    return epoch > 0 and _member(owner)
 
 
 def held(record, now):
     """True while the record names an owner whose lease is live and not revoked."""
-    return bool(_valid(record) and record.get('owner') and not record.get('revoked') and _num(now) and now < record['expires_at'])
+    return (_valid(record) and record['owner'] is not None and not record['revoked']
+            and _num(now) and now < record['expires_at'])
 
 
 def acquire(record, member, now, ttl):
@@ -44,14 +64,17 @@ def acquire(record, member, now, ttl):
     A takeover always increments the epoch, so a paused former owner can never match again. A live
     lease held by another member refuses; the current owner re-acquiring keeps its epoch (renewal).
     """
-    if not _valid(record) or not member or not isinstance(member, str) or not _num(now) or not _num(ttl) or ttl <= 0:
+    if not _valid(record) or not _member(member) or not _num(now) or not _num(ttl) or ttl <= 0:
+        return record, None, 'invalid_input'
+    expires_at = now + ttl
+    if not _num(expires_at):
         return record, None, 'invalid_input'
     if held(record, now):
         if record['owner'] != member:
             return record, None, 'held_by_other'
-        return {**record, 'expires_at': now + ttl}, {'owner': member, 'epoch': record['epoch']}, 'renewed'
+        return {**record, 'expires_at': expires_at}, {'owner': member, 'epoch': record['epoch']}, 'renewed'
     epoch = record['epoch'] + 1
-    return ({'epoch': epoch, 'owner': member, 'expires_at': now + ttl, 'revoked': False},
+    return ({'epoch': epoch, 'owner': member, 'expires_at': expires_at, 'revoked': False},
             {'owner': member, 'epoch': epoch}, 'acquired')
 
 
@@ -62,7 +85,10 @@ def renew(record, token, now, ttl):
     verdict = check(record, token, now)
     if not verdict['allowed']:
         return record, verdict['reason']
-    return {**record, 'expires_at': now + ttl}, 'renewed'
+    expires_at = now + ttl
+    if not _num(expires_at):
+        return record, 'invalid_input'
+    return {**record, 'expires_at': expires_at}, 'renewed'
 
 
 def revoke(record):
@@ -74,11 +100,13 @@ def revoke(record):
 
 def check(record, token, now):
     """Decide whether the token may still produce side effects. Fails closed on any malformed input."""
-    if not _valid(record) or not isinstance(token, dict) or not _num(now):
+    if (not _valid(record) or not _num(now) or not isinstance(token, dict)
+            or not _member(token.get('owner')) or type(token.get('epoch')) is not int
+            or token['epoch'] <= 0):
         return {'allowed': False, 'reason': 'invalid_input'}
-    if token.get('epoch') != record['epoch'] or token.get('owner') != record.get('owner') or isinstance(token.get('epoch'), bool):
+    if token['epoch'] != record['epoch'] or token['owner'] != record['owner']:
         return {'allowed': False, 'reason': 'superseded'}
-    if record.get('revoked'):
+    if record['revoked']:
         return {'allowed': False, 'reason': 'revoked'}
     if now >= record['expires_at']:
         return {'allowed': False, 'reason': 'expired'}

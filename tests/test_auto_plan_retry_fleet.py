@@ -124,6 +124,8 @@ def test_released_fleet_attempts_are_replanned_by_the_ordinary_tick(admin, monke
     assert queued == []
     release_fleet(now)
     incidents.auto_plan_tick(now)
+    # The fresh attempt freezes the current default model route (#1939).
+    assert [payload.pop('ai_route')['source'] for payload in queued] == ['default']
     assert queued == [{'incident_id': 'tried', 'scan_id': 's2', 'automatic': True}]
 
 

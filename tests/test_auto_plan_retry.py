@@ -67,7 +67,10 @@ def test_failed_attempt_is_counted_released_and_replanned_by_the_tick(admin, mon
         assert s.scalar(select(func.count()).select_from(Audit).where(
             Audit.action == 'automatic AI plan retry released')) == 1
     # The ordinary tick re-plans it as a fresh automatic attempt for the same scan.
-    assert tick(now, monkeypatch) == [{'incident_id': 'tried', 'scan_id': 's2', 'automatic': True}]
+    replanned = tick(now, monkeypatch)
+    # The fresh attempt freezes the current default model route (#1939).
+    assert [payload.pop('ai_route')['source'] for payload in replanned] == ['default']
+    assert replanned == [{'incident_id': 'tried', 'scan_id': 's2', 'automatic': True}]
 
 
 def test_a_new_failure_blocks_again_until_released_again(admin):

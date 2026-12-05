@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from app.main import app,login_attempts
 from app.db import Base,engine
 from tests.pricing_catalog import pin_fresh_pricing_catalog
+from tests.sharding import partition_items
 @pytest.fixture(autouse=True)
 def fresh_pricing_catalog(request):
     """Keep capped-AI tests independent of the bundled catalog's calendar expiry.
@@ -55,11 +56,14 @@ def admin(client):
     assert result.status_code==200
     client.headers['X-CSRF-Token']=result.json()['csrf']
     return client
-def pytest_collection_modifyitems(config,items):
-    """Split whole test files across CI jobs: MRPATCHY_TEST_SHARD=INDEX/TOTAL (1-based).
 
-    Files are balanced greedily by test count; every shard computes the same assignment
-    from the same collection, so each file runs in exactly one shard in its original order.
+
+def pytest_collection_modifyitems(config,items):
+    """Assign whole files to deterministic shards, preserving order within each shard.
+
+    MRPATCHY_TEST_SHARD is INDEX/TOTAL (1-based). The MySQL estimate weights
+    repeated application/database setup and measured slow calls. Other backends
+    retain count-based assignment. Every shard uses the same collection.
     """
     spec=os.getenv('MRPATCHY_TEST_SHARD','').strip()
     if not spec:return
@@ -67,11 +71,7 @@ def pytest_collection_modifyitems(config,items):
         index,total=(int(part) for part in spec.split('/'))
         if not 1<=index<=total:raise ValueError
     except ValueError:raise pytest.UsageError(f'MRPATCHY_TEST_SHARD must be INDEX/TOTAL with 1<=INDEX<=TOTAL, not {spec!r}')
-    files={}
-    for item in items:files.setdefault(item.nodeid.split('::',1)[0],[]).append(item)
-    loads=[0]*total;owner={}
-    for name in sorted(files,key=lambda name:(-len(files[name]),name)):
-        shard=min(range(total),key=lambda n:(loads[n],n));owner[name]=shard;loads[shard]+=len(files[name])
-    keep=[item for item in items if owner[item.nodeid.split('::',1)[0]]==index-1]
-    config.hook.pytest_deselected(items=[item for item in items if owner[item.nodeid.split('::',1)[0]]!=index-1])
-    items[:]=keep
+    mysql=engine.dialect.name in ('mysql','mariadb')
+    selected,deselected=partition_items(items,index,total,mysql=mysql)
+    config.hook.pytest_deselected(items=deselected)
+    items[:]=selected
