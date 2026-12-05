@@ -13,7 +13,7 @@ from sqlalchemy import and_, func, select, update
 
 from . import ai_policy, ai_retry, host_lifecycle, notifications
 from .db import Package, Setting
-from .update_scores import UpdateScore
+from .update_scores import UpdateScore, scoring_model as update_scoring_model
 
 IDENTITY = dict(source='ai-scoring', kind='configuration-blocked',
                 subject_type='scoring-configuration', subject_id='update-scoring')
@@ -34,7 +34,8 @@ def _blocked_query(session, cfg, columns):
     key = session.get(Setting, 'openai_key')
     if not (cfg.get('ai_enabled') and cfg.get('ai_updates_enabled') and cfg.get('ai_model') and key):
         return None, ''
-    signature = ai_retry.configuration_signature(cfg['ai_model'], key.value)
+    # Match the model the scoring pass binds into blocked signatures (#1939).
+    signature = ai_retry.configuration_signature(update_scoring_model(session, cfg), key.value)
     # Only the exact installed/candidate pair still pending counts; superseded
     # evidence is rescored under a new identity and is not blocked.
     current = and_(UpdateScore.host_id == Package.host_id, UpdateScore.name == Package.name,

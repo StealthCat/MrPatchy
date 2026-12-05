@@ -108,7 +108,8 @@ def test_claim_loads_candidate_evidence_only_after_the_queue_gate(admin, error_s
         assert lease.subject==expected and lease.work.evidence==expected_evidence
         assert len(evidence_queries)==1
         # The credential still reloads after the transaction restarts at the queue gate.
-        assert settings_reads == [{'config', 'openai_key'}, {'openai_key'}]
+        # Active model routes are read in the same admission snapshot (#1939).
+        assert settings_reads == [{'config', 'openai_key', 'ai_active_feature_models'}, {'openai_key'}]
 
 
 def test_atomic_hourly_admission_and_no_duplicate_subject(admin,monkeypatch):
@@ -695,7 +696,8 @@ def test_registered_claim_reads_admission_settings_together(admin):
         with lease:
             assert lease.subject == 'subject-0'
             # The credential still reloads later, after entering the host queue gate.
-            assert reads == [keys, {'openai_key'}]
+            # Active model routes are read in the same admission snapshot (#1939).
+            assert reads == [keys | {'ai_active_feature_models'}, {'openai_key'}]
 
 
 @pytest.mark.parametrize('state', ['stale', 'replaced-boot', 'previous-drain', 'invalid-control'])
