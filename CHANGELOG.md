@@ -1,3 +1,7 @@
+## 1.188.30 — 2026-12-05
+
+1. [PR #2204](https://github.com/StealthCat/MrPatchy/pull/2204): pre-admission verification now selects only the six identity and state fields it checks, and diagnostic timing flush selects only the run ID. Existing identity comparisons, terminal timing history, and buffer cleanup behavior are unchanged. Compatibility: no schema, API, scheduling, authorization, or runtime-policy change; reported projection counts measure local SQLite query shape, not end-to-end performance. This source update does not publish a Docker image.
+
 ## 1.188.29 — 2026-12-05
 
 1. [PR #2208](https://github.com/StealthCat/MrPatchy/pull/2208): clearing the shared AI provider backoff now waits at most five seconds for AI admission and commits the floor reset, provider-only wait revocation, and audit row together. A busy lock returns 409 with no state change; failures roll back the complete clear. Compatibility: internal only; no schema, API shape, authentication, scheduling, budget, pause, or response-authorization changes. The busy route may take up to five seconds before 409; provider-call paths and existing revision/expiry checks remain unchanged. This source update does not publish a Docker image.
