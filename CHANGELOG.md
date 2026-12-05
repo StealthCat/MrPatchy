@@ -1,3 +1,23 @@
+## 1.188.29 — 2026-12-05
+
+1. [PR #2208](https://github.com/StealthCat/MrPatchy/pull/2208): clearing the shared AI provider backoff now waits at most five seconds for AI admission and commits the floor reset, provider-only wait revocation, and audit row together. A busy lock returns 409 with no state change; failures roll back the complete clear. Compatibility: internal only; no schema, API shape, authentication, scheduling, budget, pause, or response-authorization changes. The busy route may take up to five seconds before 409; provider-call paths and existing revision/expiry checks remain unchanged. This source update does not publish a Docker image.
+
+## 1.188.28 — 2026-12-05
+
+1. [PR #2207](https://github.com/StealthCat/MrPatchy/pull/2207): server AI pause, resume and concurrency saves now wait at most five seconds total for the per-server policy-change and fleet AI-admission locks. If either remains busy, the existing 409 response is returned without a policy or audit write; a released lock allows the save to continue. Compatibility: internal only; no schema, API shape, authentication, scheduling, budget, pause semantics, role or response-authorization changes. A busy save may take up to five seconds before 409. Existing provider-in-flight, revision and audit behavior remain unchanged; this route’s wait constant remains independently defined and may be unified later. This source update does not publish a Docker image.
+
+## 1.188.27 — 2026-12-05
+
+1. [PR #2202](https://github.com/StealthCat/MrPatchy/pull/2202): server enable, disable and delete operations now wait up to five seconds for the fleet AI admission lock instead of refusing immediately during another worker’s short critical section. If the lock remains busy, the existing 409 response is returned without changing lifecycle state; a refused lock is no longer incorrectly released, which had caused HTTP 500. Compatibility: internal only; no schema, API shape, authentication, scheduling, budget, pause or response-authorization changes. A busy lifecycle request may take up to five seconds before returning 409. Per-server AI policy saves and worker-side AI triage sections retain their existing unbounded waits. This source update does not publish a Docker image.
+
+## 1.188.26 — 2026-12-05
+
+1. [PR #2198](https://github.com/StealthCat/MrPatchy/pull/2198): live AI triage lease renewal now validates and extends its own claim with a token- and expiry-fenced update without waiting for the fleet-wide admission lock; fenced, replaced and near-expiry claims retain the locked fallback, and renewal preserves concurrent mutation revisions. Compatibility: internal only; no schema, API, role, lifecycle, scheduling or response-authorization changes. `Lease.mutation()` still uses the admission lock; no production throughput figure is claimed. This source update does not publish a Docker image.
+
+## 1.188.25 — 2026-12-05
+
+1. [PR #2191](https://github.com/StealthCat/MrPatchy/pull/2191): a finished AI investigation releases its own live claim with a token- and expiry-fenced delete without waiting for the fleet-wide triage admission lock; lost, replaced, recovered, fenced and near-expiry claims retain the locked recovery path, and owner shutdown fences claims before reading run IDs. Compatibility: internal only; no schema, API, lifecycle, authorization or scheduling changes. `Lease.renew()` and `Lease.mutation()` still use the admission lock; no production throughput figure is claimed. This source update does not publish a Docker image.
+
 ## 1.188.24 — 2026-12-05
 
 1. [PR #2186](https://github.com/StealthCat/MrPatchy/pull/2186): initialized spool readers now skip repeated payload-scan counter backfills and the epoch insert when required metadata already exists, avoiding a write lock on the normal read path. Missing metadata still uses guarded inserts. Compatibility: no schema, controller/API, event ordering, accounting, or authorization changes; legacy or incomplete metadata still needs initialization writes. The 12,000-row timing is a local SQLite initialization measurement, not end-to-end delivery. This source update does not publish a Docker image.

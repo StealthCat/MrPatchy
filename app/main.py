@@ -2,7 +2,7 @@ import base64
 import asyncio
 import json
 import logging
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 import hashlib
 import os
 from pathlib import Path
@@ -71,7 +71,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.188.24"
+APP_VERSION = "1.188.29"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -828,24 +828,31 @@ def server_ai_policy(host_id:str,user=Depends(admin_user)):
 @app.put('/api/hosts/{host_id}/security/ai-policy')
 def save_server_ai_policy(host_id:str,body:ServerAIInput,user=Depends(admin_user)):
     from . import ai_policy,ai_claims
-    with worker.Lock('ai-policy-change:'+host_id):
-        with worker.Lock('ai-triage'):
+    # Wait briefly, with one shared budget, for the short policy-change and
+    # admission sections instead of blocking a request thread indefinitely.
+    deadline=time.monotonic()+ai_policy.CHANGE_LOCK_WAIT
+    busy='AI settings are being changed or an investigation is being admitted; retry shortly. State has not changed.'
+    with ExitStack() as held:
+        for name in ('ai-policy-change:'+host_id,'ai-triage'):
+            gate=worker.Lock(name)
+            if not gate.acquire(wait=max(0,deadline-time.monotonic())):raise HTTPException(409,busy)
+            held.callback(gate.release)
+        with Session() as s:
+            host_or_404(s,host_id);current=ai_policy.status(s,host_id)
+            pause_change=body.paused!=current['paused']
+            if pause_change and s.scalar(select(ai_claims.Claim.subject).where(
+                ai_claims.Claim.host_id==host_id,ai_claims.Claim.expires>time.time()).limit(1)):
+                raise HTTPException(409,'AI investigation is active; retry after it finishes. State has not changed.')
+        lock=worker.Lock('ai-provider:'+host_id) if pause_change else None
+        if lock and not lock.acquire(False):raise HTTPException(409,'AI request is in flight; retry after it finishes. State has not changed.')
+        try:
             with Session() as s:
-                host_or_404(s,host_id);current=ai_policy.status(s,host_id)
-                pause_change=body.paused!=current['paused']
-                if pause_change and s.scalar(select(ai_claims.Claim.subject).where(
-                    ai_claims.Claim.host_id==host_id,ai_claims.Claim.expires>time.time()).limit(1)):
-                    raise HTTPException(409,'AI investigation is active; retry after it finishes. State has not changed.')
-            lock=worker.Lock('ai-provider:'+host_id) if pause_change else None
-            if lock and not lock.acquire(False):raise HTTPException(409,'AI request is in flight; retry after it finishes. State has not changed.')
-            try:
-                with Session() as s:
-                    host=host_or_404(s,host_id)
-                    occupancy=ai_claims.occupancy(s,host_id)
-                    return ai_policy.save(s,host,body.paused,body.expected_revision,body.reason,
-                        user['username'],body.concurrency_limit)|occupancy
-            finally:
-                if lock:lock.release()
+                host=host_or_404(s,host_id)
+                occupancy=ai_claims.occupancy(s,host_id)
+                return ai_policy.save(s,host,body.paused,body.expected_revision,body.reason,
+                    user['username'],body.concurrency_limit)|occupancy
+        finally:
+            if lock:lock.release()
 
 @app.get('/api/hosts/{host_id}/summary')
 def host_summary(host_id:str,user=Depends(viewer_user)):
@@ -1918,10 +1925,11 @@ class ProviderBackoffClearInput(BaseModel):
 @app.post('/api/ai/provider-backoff/clear')
 def clear_provider_backoff(body:ProviderBackoffClearInput,user=Depends(admin_user)):
     from . import ai_provider_backoff
-    try:active=ai_provider_backoff.clear(expected_revision=body.expected_revision)
-    except ai_provider_backoff.ReviewConflict as error:raise HTTPException(409,str(error)) from error
-    with Session() as s:
-        audit(s,'clear AI provider backoff',user['username']+' cleared reviewed active floor: '+body.reason.strip());s.commit()
+    # The audit row commits with the reset itself (#2206): no unaudited clear.
+    detail=user['username']+' cleared reviewed active floor: '+body.reason.strip()
+    try:active=ai_provider_backoff.clear(expected_revision=body.expected_revision,
+            record=lambda s:audit(s,'clear AI provider backoff',detail))
+    except (ai_provider_backoff.ReviewConflict,ai_provider_backoff.Busy) as error:raise HTTPException(409,str(error)) from error
     return {'cleared':active}
 
 class PriceCatalogConfirmInput(BaseModel):
