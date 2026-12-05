@@ -1,3 +1,7 @@
+## 1.188.15 — 2026-12-05
+
+1. [PR #2056](https://github.com/StealthCat/MrPatchy/pull/2056): administrator single, bulk and known-good re-triage paths clear eligible triage-retry state with one guarded database `DELETE`, atomically checking the provider Retry-After deadline. Compatibility: refusal text and retry behavior remain unchanged; no schema, API, UI, role, audit, pause, lifecycle or admission change. Limits: an eligible retry row takes one statement, while a missing row takes a zero-row `DELETE` plus deadline read-back; this measures statement count, not production latency. Broader Roadmap A throughput acceptance remains open. (Fixes #2055)
+
 ## 1.188.14 — 2026-12-05
 
 1. [PR #2157](https://github.com/StealthCat/MrPatchy/pull/2157): administrators can configure fleet-wide agent-spool warning and critical pressure thresholds in Settings → Patch policy; host/fleet health and the existing in-app notice use those values. Defaults remain 70%/90%; validation requires warning below critical, omitted values are retained, and changes are audited. Compatibility: the defaults preserve prior behavior, older agents need no update, and no schema or migration is added. Limits: this changes pressure classification and notification thresholds only; agent collection, queue admission and loss accounting are unchanged, while ingest/flush rates, retries and delivery latency remain open under #108. No change to response authorization. (Refs #108)
