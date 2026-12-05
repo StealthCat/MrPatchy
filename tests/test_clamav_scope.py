@@ -175,8 +175,8 @@ def test_catalogs_label_paths_and_state_the_gap():
     assert [(loc['path'], loc['families']) for loc in mechanism['locations']] == [
         (DEBIAN, ('debian',)), (CLAMD_D, ('rpm',)), (FRESHCLAM, ('rpm',))]
     assert DEBIAN in startup_catalog._all_locations('debian') and CLAMD_D in startup_catalog._all_locations('rpm')
-    assert any(DEBIAN in gap and CLAMD_D in gap and FRESHCLAM in gap and 'VirusEvent' in gap and 'not yet parsed' in gap
-               for gap in startup_inventory.GAPS)
+    assert any(DEBIAN in gap and CLAMD_D in gap and FRESHCLAM in gap and 'VirusEvent' in gap
+               and 'not yet parsed' not in gap and 'clamd@<instance>' in gap for gap in startup_inventory.GAPS)
 
 
 def test_saved_monitor_policy_with_promoted_paths_is_accepted(admin):
