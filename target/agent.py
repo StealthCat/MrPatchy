@@ -504,7 +504,9 @@ def spool_db():
                 db.execute('PRAGMA journal_mode=WAL')
                 db.execute('CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, observed REAL, payload TEXT)')
                 db.execute('CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER)')
+                db.execute('CREATE TABLE IF NOT EXISTS spool_identity (singleton INTEGER PRIMARY KEY CHECK (singleton=1), epoch TEXT NOT NULL)')
                 with db:
+                    db.execute('INSERT OR IGNORE INTO spool_identity VALUES (1,?)', (uuid.uuid4().hex,))
                     # Spools created before the running totals existed are measured once.
                     db.execute("INSERT OR IGNORE INTO counters SELECT 'queued_bytes',COALESCE(SUM(length(CAST(payload AS BLOB))),0) FROM events")
                     db.execute("INSERT OR IGNORE INTO counters SELECT 'queued_count',count(*) FROM events")
@@ -627,6 +629,7 @@ def pending_events():
         db.execute('BEGIN')
         rows=db.execute('SELECT id,observed,payload FROM events ORDER BY rowid LIMIT 8').fetchall()
         oldest=db.execute('SELECT MIN(observed) FROM events').fetchone()[0]
+        counter_epoch = db.execute('SELECT epoch FROM spool_identity WHERE singleton=1').fetchone()[0]
         counters=dict(db.execute('SELECT name,value FROM counters').fetchall())
         count=counters.get('queued_count',0);queued_bytes=counters.get('queued_bytes',0)
     oversize_batches=counters.get('dropped_oversize_batches',0);capacity_batches=counters.get('dropped_capacity_batches',0)
@@ -636,6 +639,7 @@ def pending_events():
                      'oldest_observed':oldest,'reported_at':time.time(),
                      'pending':count,'queued_bytes':queued_bytes,'capacity_bytes':settings['capacity_bytes'],
                      'batch_limit_bytes':batch_limit_bytes,'dropped':dropped,
+                     'counter_epoch':counter_epoch,
                      'dropped_observations':counters.get('dropped_oversize_observations',0)+counters.get('dropped_capacity_observations',0),
                      'reserve':{'reserve_bytes':settings['reserve_bytes'],
                                 'free_bytes':spool_free_bytes() if settings['reserve_bytes'] else None,

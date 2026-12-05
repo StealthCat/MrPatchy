@@ -14,6 +14,7 @@ from . import host_lifecycle,response_status,worker_health, app_probes, notifica
 from .db import Session, Host, Package, Behavior, Job, Setting, InventoryRevision, Observation, config, audit
 from . import ai_transport, ai_policy, incidents, apt, ssh, operations, releases, scheduling, ai, ai_runs, ai_retry, package_history, update_scores, packages as package_backend  # noqa: F401 (tests reach worker.incidents and worker.apt)
 from target.bridge import AGENT_FILES, AGENT_DROPIN
+from .agent_spool_health import counter_epoch
 from .security import unseal
 from .coordination import Lock
 log=logging.getLogger(__name__)
@@ -213,6 +214,11 @@ def spool_loss_issue(current,previous):
     """Describe only newly observed loss while retaining cumulative target counters."""
     if not isinstance(current,dict):return None
     previous=previous if isinstance(previous,dict) else {}
+    current_epoch = counter_epoch(current.get('counter_epoch'))
+    previous_epoch = counter_epoch(previous.get('counter_epoch'))
+    if current_epoch and previous_epoch and current_epoch != previous_epoch:
+        # Counters from a replacement spool have no common baseline.
+        previous = {}
     def counter(value):return value if type(value) is int and value>=0 else 0
     def delta(value,old):
         value=counter(value);old=counter(old)
