@@ -10,7 +10,10 @@ module.exports=async(page,capture)=>{
    {name:'<img src=x onerror=window.__runitInjected=true>',path:'/etc/service/x',outcome:'supervised',reason:'s',wanted_down:true,has_log:false,programs:[]},
    {name:'gone',path:'/etc/service/gone',outcome:'stat_failed',reason:'The entry cannot be followed (for example a dangling symlink), so runsvdir skips it.',programs:[]}],
   gaps:[{code:'supervisor_not_observed',blocking:true,detail:'Whether runsvdir runs is not observed.'},{code:'mount_flags_unobserved',blocking:false,detail:'noexec'},
-   {code:'symlink_target_unobserved',blocking:true,path:'/etc/service/ext'}]};
+   {code:'symlink_target_unobserved',blocking:true,path:'/etc/service/ext'}],
+  boot:{unit:'runit.service',directory:'/etc/systemd/system',state:'linked',directory_observed:true,complete:true,authorizes_response:false,
+   links:[{path:'/etc/systemd/system/multi-user.target.wants/runit.service',directory:'multi-user.target.wants',kind:'symlink',target:'<img src=x onerror=window.__runitInjected=true>'}],links_omitted:1,
+   local_unit:'fragment',dropins:['/etc/systemd/system/runit.service.d/override.conf'],dropins_omitted:0,not_evaluated:'runit run as PID 1 (init=) is not evaluated.'}};
  const row=(path,extra)=>({path,mechanism:'runit',mechanism_label:'runit service directory',kind:'symlink',uid:0,gid:0,mode:511,target:'runit/runsvdir/current',change:'not_compared',jobs_state:'not_crontab',...extra});
  const body={inspection_id:'rn-receipt',created:Date.now()/1000,state:'collected',baseline_state:'not_compared',digest:'rn-digest',total:1,more:false,cron:{files:0,jobs:0,unparsed:0,truncated:false,not_reported:0},scope:['/etc/service'],
   catalog:[{id:'runit',label:'runit service directory',observed_files:1}],missing_roots:[],skipped:0,gaps:['runit gap'],note:'Bounded stored metadata.',items:[row('/etc/service',{runit:view})]};
@@ -24,6 +27,12 @@ module.exports=async(page,capture)=>{
   assert.match(text,/\/etc\/service\/ssh\/run\s+Runs · Unknown: runsvdir not observed/);assert.match(text,/\/etc\/service\/ssh\/finish\s+No: not executable/);
   assert.match(text,/\/etc\/service\/ssh\/control\/t\s+Runs · Only on an sv command or shutdown/);
   assert.match(text,/<img src=x onerror=window\.__runitInjected=true>\s+Wanted down/);assert.match(text,/dangling symlink/);
+  // Boot enablement is recorded configuration only; link targets stay text.
+  const bootText=await page.locator('.startup-runit-boot').innerText();
+  assert.match(bootText,/Boot: runit\.service in \/etc\/systemd\/system · Enablement link recorded/);
+  assert.match(bootText,/multi-user\.target\.wants\/runit\.service → <img src=x onerror=window\.__runitInjected=true>/);
+  assert.match(bootText,/1 more links not listed/);assert.match(bootText,/A local unit file replaces the packaged one; its ExecStart is not read\./);
+  assert.match(bootText,/runit\.service\.d\/override\.conf/);assert.match(bootText,/PID 1 \(init=\) is not evaluated/);
   await page.locator('.startup-runit-gaps summary').click();
   const gaps=await page.locator('.startup-runit-gaps').innerText();
   assert.match(gaps,/Blocking: runsvdir not observed/);assert.match(gaps,/Blocking: Link target not observed \/etc\/service\/ext/);assert.match(gaps,/Mount flags not observed/);
