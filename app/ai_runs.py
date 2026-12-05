@@ -207,7 +207,7 @@ def flush_timings():
     if not buffer or not run_id:return
     try:
         with Session() as s:
-            if not s.get(AIRun,run_id):return
+            if s.scalar(select(AIRun.id).where(AIRun.id == run_id)) is None:return
             s.add_all(AIEvent(run_id=run_id,stage='timing_'+stage,message=message,created=created) for stage,message,created in buffer)
             s.commit()
     except Exception:
@@ -313,7 +313,9 @@ def track(purpose, model, host_id='', subject='', host_ids=None, run_id=None, *,
         raise ValueError('An existing run ID and a new run ID are mutually exclusive')
     with Session() as s:
         if run_id:
-            row=s.get(AIRun,run_id)
+            row = s.execute(select(
+                AIRun.id, AIRun.purpose, AIRun.model, AIRun.host_id, AIRun.subject, AIRun.state,
+            ).where(AIRun.id == run_id)).one_or_none()
             if not row or (row.purpose,row.model,row.host_id,row.subject,row.state)!=(purpose,model,host_id,subject,'running'):
                 raise ValueError('Pre-admitted AI run changed; refusing execution')
         else:
