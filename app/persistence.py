@@ -1157,9 +1157,35 @@ def dkms_reads(path):
     return False
 
 
+# Hook program bits (#1524 increment 5): mirrors target/agent.py dkms_hook_paths/dkms_hook_bits. Only a parsed
+# module dkms.conf may carry them: the relative paths its literal hook assignments name, sorted and unique, with
+# the lstat kind and, for a regular file only, whether an execute bit is set.
+DKMS_HOOK_PATH=re.compile(r'[A-Za-z0-9_.+-]+(?:/[A-Za-z0-9_.+-]+){0,15}')
+DKMS_HOOK_KINDS=('regular','symlink','directory','other','absent','unreadable')
+DKMS_HOOK_LIMIT=16
+
+
+def validate_dkms_hook_programs(items):
+    if not isinstance(items,list) or len(items)>DKMS_HOOK_LIMIT:raise ValueError('Invalid DKMS hook programs')
+    previous=None
+    for item in items:
+        if not isinstance(item,dict) or set(item)!={'path','kind','executable'}:raise ValueError('Invalid DKMS hook program')
+        rel,kind,executable=item['path'],item['kind'],item['executable']
+        if not isinstance(rel,str) or len(rel)>1024 or not DKMS_HOOK_PATH.fullmatch(rel) or any(p in ('.','..') for p in rel.split('/')):
+            raise ValueError('Invalid DKMS hook program path')
+        if previous is not None and rel<=previous:raise ValueError('Unsorted DKMS hook programs')
+        if kind not in DKMS_HOOK_KINDS or (type(executable) is not bool if kind=='regular' else executable is not None):
+            raise ValueError('Invalid DKMS hook program kind')
+        previous=rel
+
+
 def validate_dkms(report,path):
     """Strictly validate the /etc/dkms lines reported by newer agents (#1524)."""
     if not dkms_reads(path):raise ValueError('DKMS lines outside the /etc/dkms and module dkms.conf files dkms sources')
+    if isinstance(report,dict) and 'hook_programs' in report:
+        if not dkms_module_conf(path) or report.get('parsed') is not True:raise ValueError('DKMS hook programs outside a parsed module dkms.conf')
+        validate_dkms_hook_programs(report['hook_programs'])
+        report={k:v for k,v in report.items() if k!='hook_programs'}
     if not isinstance(report,dict) or set(report)!=DKMS_KEYS or type(report['parsed']) is not bool or type(report['truncated']) is not bool:
         raise ValueError('Invalid DKMS lines')
     lines,withheld=report['lines'],report['withheld']
