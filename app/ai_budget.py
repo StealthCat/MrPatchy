@@ -154,6 +154,9 @@ def reserve(payload):
     with Session() as session:
         if config(session)['ai_control_mode'] not in ai_pricing.CAP_MODES:
             return None
+    # The input bound depends only on this payload, so measure it before waiting:
+    # serializing large evidence no longer extends the fleet-wide hold (#2183).
+    ceiling=ai_pricing.input_ceiling(payload)
 
     with _timed_budget_lock('reserve'):
         # Read again after waiting: the preflight does not authorize a capped reservation.
@@ -162,8 +165,9 @@ def reserve(payload):
             if cfg['ai_control_mode'] not in ai_pricing.CAP_MODES:return None
             # Bind this call's price snapshot at admission, under the budget lock:
             # a confirmation that completed while this call waited is used (#1488 review).
-            ai_pricing.pin_call_catalog()
-            quote=ai_pricing.reservation(payload)
+            # It is read through this session, so the hold opens no second connection.
+            ai_pricing.pin_call_catalog(session=session)
+            quote=ai_pricing.reservation(payload,ceiling=ceiling)
             if not quote['ok']:
                 raise AIError(quote['reason']+' Capped AI admission was blocked; no provider request was sent.')
             now=time.time();enabled,name,start,reset,groups,counted,cap,_reconciliation=_state(session,cfg,now)
