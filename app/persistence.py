@@ -1669,6 +1669,72 @@ def validate_runit_directories(report, scope, missing, files):
         seen.add(path)
 
 
+CLOUD_INIT_SCRIPTS_ROOT = '/var/lib/cloud/scripts'
+CLOUD_INIT_SCRIPT_DIRS = ('per-boot', 'per-instance', 'per-once')
+CLOUD_INIT_ENTRY_LIMIT = 256
+
+
+def _cloud_init_mode(value):
+    return type(value) is int and 0 <= value <= 0o7777
+
+
+def _cloud_init_noexec(value):
+    return value is None or type(value) is bool
+
+
+def _cloud_init_text(value, limit):
+    return (isinstance(value, str) and 1 <= len(value) <= limit and value.isprintable()
+            and len(value.encode('utf-8', 'surrogatepass')) <= limit)
+
+
+def validate_cloud_init_scripts(report, scope):
+    """The agent's metadata-only listing of the cloud-init script directories (#1271 increment 3).
+
+    Exact shapes only, bounded, so app/cloud_init_scripts.assess can evaluate it. A directory the
+    agent did not reach is simply absent and the contract reports it as not observed."""
+    if CLOUD_INIT_SCRIPTS_ROOT not in scope:
+        raise ValueError('Unscoped cloud-init script listing')
+    if not isinstance(report, dict) or not set(report) <= set(CLOUD_INIT_SCRIPT_DIRS):
+        raise ValueError('Invalid cloud-init script listing')
+    for observed in report.values():
+        if not isinstance(observed, dict) or observed.get('state') not in ('listed', 'absent', 'not_directory', 'unreadable'):
+            raise ValueError('Invalid cloud-init script directory')
+        if observed['state'] != 'listed':
+            if set(observed) != {'state'}:
+                raise ValueError('Invalid cloud-init script directory')
+            continue
+        entries = observed.get('entries')
+        if (set(observed) != {'state', 'complete', 'noexec', 'entries'} or type(observed['complete']) is not bool
+                or not _cloud_init_noexec(observed['noexec']) or not isinstance(entries, list)
+                or len(entries) > CLOUD_INIT_ENTRY_LIMIT):
+            raise ValueError('Invalid cloud-init script directory')
+        names = set()
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise ValueError('Invalid cloud-init script entry')
+            name, kind = entry.get('name'), entry.get('type')
+            if (not _cloud_init_text(name, 255) or name in ('.', '..') or '/' in name or name in names):
+                raise ValueError('Invalid cloud-init script entry')
+            names.add(name)
+            if kind == 'file':
+                ok = set(entry) == {'name', 'type', 'mode'} and _cloud_init_mode(entry['mode'])
+            elif kind in ('directory', 'other'):
+                ok = set(entry) == {'name', 'type'}
+            elif kind == 'symlink':
+                ok = set(entry) <= {'name', 'type', 'link_target', 'target'}
+                if ok and 'link_target' in entry:
+                    ok = _cloud_init_text(entry['link_target'], 4096)
+                target = entry.get('target')
+                if ok and target is not None:
+                    ok = (isinstance(target, dict) and set(target) == {'type', 'mode', 'noexec'}
+                          and target['type'] in ('file', 'directory', 'other') and _cloud_init_mode(target['mode'])
+                          and _cloud_init_noexec(target['noexec']))
+            else:
+                ok = False
+            if not ok:
+                raise ValueError('Invalid cloud-init script entry')
+
+
 def validate(inventory):
     if not isinstance(inventory,dict) or inventory.get('state') not in ('collected','incomplete'):
         raise ValueError('Invalid persistence inventory')
@@ -1782,6 +1848,8 @@ def validate(inventory):
             validate_dbus_service(row['dbus_service'],path)
     if 'runit_directories' in inventory:
         validate_runit_directories(inventory['runit_directories'], scope, missing, seen)
+    if 'cloud_init_scripts' in inventory:
+        validate_cloud_init_scripts(inventory['cloud_init_scripts'], scope)
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
     if 'request_key_order' in inventory:validate_request_key_order(inventory['request_key_order'],entries)
     if 'dbus_service_order' in inventory:validate_dbus_service_order(inventory['dbus_service_order'],entries,missing,scope)

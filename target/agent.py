@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Root-owned, outbound-network-free collector. RPM inventory uses the system RPM bindings."""
 import base64
+import errno
 import glob
 import hashlib
 import json
@@ -3270,6 +3271,70 @@ POSTGRESQL_RPM_FILES = ('postgresql.conf',POSTGRESQL_AUTO_CONF)
 # SHA-256, never the rest of /var/lib/cloud (instance user-data and semaphores). Built-in only while no
 # saved custom path overlaps it, so a saved custom /var/lib or /var/lib/cloud keeps its own walk.
 CLOUD_INIT_SCRIPTS_ROOT = '/var/lib/cloud/scripts'
+# The directories app/cloud_init_scripts.assess evaluates (#1271 increment 3) and the per-directory bound.
+CLOUD_INIT_SCRIPT_DIRS = ('per-boot','per-instance','per-once')
+CLOUD_INIT_ENTRY_LIMIT = 256
+
+
+def _cloud_init_noexec(path):
+    """The ST_NOEXEC flag of the mount holding path (following symlinks), or None when not observed."""
+    try:return bool(os.statvfs(path).f_flag & os.ST_NOEXEC)
+    except (OSError,AttributeError):return None
+
+
+def _cloud_init_followed(path):
+    """What os.path.isfile/os.access see through a symlink: the followed stat, None when it does not resolve,
+    or False when the stat failed for another reason (unobserved)."""
+    try:info=os.stat(path)
+    except (FileNotFoundError,NotADirectoryError):return None
+    except OSError as error:
+        return None if error.errno==errno.ELOOP else False
+    kind='file' if stat.S_ISREG(info.st_mode) else 'directory' if stat.S_ISDIR(info.st_mode) else 'other'
+    return {'type':kind,'mode':stat.S_IMODE(info.st_mode),'noexec':_cloud_init_noexec(path)}
+
+
+def cloud_init_script_listing(deadline):
+    """Observe per-boot, per-instance and per-once as cloud-init's runparts() would see them (#1271 increment 3).
+
+    Metadata only: the followed directory state, its noexec mount flag, the sorted entry names with their lstat
+    type and mode, and for a symlink its text and followed stat. No file is opened, read or run, and nothing
+    outside the three directories is listed. More than CLOUD_INIT_ENTRY_LIMIT entries, a name that is not
+    printable UTF-8 or an entry that changes during the listing leaves the listing incomplete, and the controller's
+    contract reports that as a blocking gap."""
+    result={}
+    for name in CLOUD_INIT_SCRIPT_DIRS:
+        if time.monotonic()>deadline:break
+        base=CLOUD_INIT_SCRIPTS_ROOT+'/'+name
+        try:info=os.stat(base)
+        except (FileNotFoundError,NotADirectoryError):result[name]={'state':'absent'};continue
+        except OSError as error:
+            result[name]={'state':'absent'} if error.errno==errno.ELOOP else {'state':'unreadable'};continue
+        if not stat.S_ISDIR(info.st_mode):result[name]={'state':'not_directory'};continue
+        try:names=sorted(os.listdir(base))
+        except OSError:result[name]={'state':'unreadable'};continue
+        complete=len(names)<=CLOUD_INIT_ENTRY_LIMIT;entries=[]
+        for item in names[:CLOUD_INIT_ENTRY_LIMIT]:
+            if time.monotonic()>deadline:complete=False;break
+            # Unprintable or non-UTF-8 names are withheld, which leaves the listing incomplete.
+            if not item.isprintable():complete=False;continue
+            path=base+'/'+item
+            try:own=os.lstat(path)
+            except OSError:complete=False;continue
+            mode=own.st_mode
+            if stat.S_ISLNK(mode):
+                entry={'name':item,'type':'symlink'}
+                try:
+                    link=os.readlink(path)
+                    if 1<=len(link)<=4096 and link.isprintable():entry['link_target']=link
+                except (OSError,ValueError):pass
+                target=_cloud_init_followed(path)
+                if target is not False:entry['target']=target
+            elif stat.S_ISREG(mode):entry={'name':item,'type':'file','mode':stat.S_IMODE(mode)}
+            elif stat.S_ISDIR(mode):entry={'name':item,'type':'directory'}
+            else:entry={'name':item,'type':'other'}
+            entries.append(entry)
+        result[name]={'state':'listed','complete':complete,'noexec':_cloud_init_noexec(base),'entries':entries}
+    return result
 
 
 def postgresql_rpm_file(path):
@@ -5219,6 +5284,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 else:report['missing_roots'].append(value)
             except (OSError,ValueError):gap(path,'Custom path inaccessible, symlinked ancestor or replaced directory')
     except TimeoutError:gap('Inventory','Persistence inventory budget exhausted')
+    # The cloud-init script directories as runparts() sees them (#1271 increment 3); metadata only.
+    if cron_jobs and CLOUD_INIT_SCRIPTS_ROOT in scope:report['cloud_init_scripts']=cloud_init_script_listing(deadline)
     report['state']='incomplete' if report['gaps'] else 'collected'
     return report
 
@@ -5287,6 +5354,9 @@ def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False
         del context['systemctl_release']
     report['finished']=time.time()
     inventory = report['persistence']
+    if inventory is not None and 'cloud_init_scripts' in inventory and len(json.dumps(report)) > SECURITY_INSPECTION_REPORT_LIMIT:
+        # The optional cloud-init listing (#1271) never displaces the file receipt either.
+        del inventory['cloud_init_scripts']
     if inventory is not None and 'runit_directories' in inventory and len(json.dumps(report)) > SECURITY_INSPECTION_REPORT_LIMIT:
         # The optional directory report must not displace the existing file receipt.
         inventory['runit_directories'] = {'entries': [], 'truncated': True}
