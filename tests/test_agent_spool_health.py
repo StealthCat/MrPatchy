@@ -190,6 +190,7 @@ def test_agent_acknowledged_delivery_is_visible_through_host_endpoint(admin):
     report = admin.get("/api/hosts/h/spool-health").json()
     assert report["delivery"] == {
         "status": "available", "acknowledged_batches": 4, "last_acknowledged_at": int(now)-30,
+        "oldest_batch_delay_ms": None,
     }
 
 
@@ -209,3 +210,14 @@ def test_delivery_receipt_coverage(extra, stale, status):
     assert receipt["last_acknowledged_at"] == (99 if stale else None)
     if status == "unavailable":
         assert receipt["acknowledged_batches"] is None
+
+
+@pytest.mark.parametrize("sample,expected", [(4250, 4250), (0, 0), (None, None), (-1, None), (True, None)])
+def test_delivery_delay_api_reports_only_valid_samples(admin, sample, expected):
+    now = time.time()
+    add_host(telemetry={"collected": now, "spool": spool(
+        acknowledged_batches=2, last_acknowledged_at=int(now), reported_at=now,
+        last_acknowledged_oldest_delay_ms=sample,
+    )})
+    delivery = admin.get("/api/hosts/h/spool-health").json()["delivery"]
+    assert delivery["oldest_batch_delay_ms"] == expected
