@@ -1,3 +1,7 @@
+## 1.188.21 — 2026-12-05
+
+1. [PR #2177](https://github.com/StealthCat/MrPatchy/pull/2177): lighttpd Startup Files evaluation scopes variables to the conditional block that assigns them, matching native behavior; conditional values no longer leak into later blocks, and block-local keys resolve inside their block (contract version 3). Compatibility: contract/scanner-only; no runtime command execution or authorization changes. Remaining #1603 scope includes `include_shell` output capture, passwd/group capture for `server.username`, package provenance and AI classification.
+
 ## 1.188.20 — 2026-12-05
 
 1. [PR #2180](https://github.com/StealthCat/MrPatchy/pull/2180): the fleet spool endpoint now returns the effective warning and critical thresholds, and Fleet Overview labels pressure counts with that pair (70%/90% by default). Legacy or malformed threshold data keeps the counts but omits asserted percentages. Compatibility: additive fleet API `thresholds` object; no schema, agent, classification, notification or authorization change. Values reflect stored telemetry, not a live probe. This source update does not publish a Docker image.
