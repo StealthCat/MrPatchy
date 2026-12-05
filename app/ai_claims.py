@@ -407,6 +407,21 @@ def _subject_with_lifecycle(s, subject, host_id):
     ).one_or_none()
 
 
+def _admission_subject(s, subject, host_id):
+    """Read the candidate, its server lifecycle and its retry row together.
+
+    Admission writes the retry row on every claim. Loading it here, under the
+    host queue gate, saves `ai_retry.begin` a separate read (#2162). A missing
+    row comes back as None, which the retry helpers treat as "no state yet".
+    """
+    return s.execute(
+        select(Behavior, ai_retry.TriageRetry, Host.id.label('managed_host_id'), Host.enabled, Host.deleted_at)
+        .outerjoin(Host, Host.id == Behavior.host_id)
+        .outerjoin(ai_retry.TriageRetry, ai_retry.TriageRetry.subject == Behavior.id)
+        .where(Behavior.id == subject, Behavior.host_id == host_id)
+    ).one_or_none()
+
+
 def _admit(s,subject,host_id,cfg,secret,owner,signature,now,free_only,claim_lock_wait):
     from . import ai_budget,ai_pricing,known_good
     # Approval writes use this host queue gate. Re-read after acquiring
@@ -415,9 +430,10 @@ def _admit(s,subject,host_id,cfg,secret,owner,signature,now,free_only,claim_lock
         with host_lifecycle.activity([host_id],'queue'):
             s.rollback()
             # The candidate must still belong to the server whose queue we locked.
-            selected = _subject_with_lifecycle(s, subject, host_id)
+            selected = _admission_subject(s, subject, host_id)
             if selected is None:return None
             row = selected.Behavior
+            retry = selected.TriageRetry
             if row.approved or row.verdict not in ('pending','error'):return None
             # Legacy/test behavior rows may predate a retained Host row;
             # only a present host can carry a lifecycle transition.
@@ -434,8 +450,8 @@ def _admit(s,subject,host_id,cfg,secret,owner,signature,now,free_only,claim_lock
                     # uncapped attempt records instead of leaving it at the
                     # head of the queue, where it would stall every host.
                     # Nothing is reserved or sent.
-                    ai_retry.begin(s,row,signature,now)
-                    retry=ai_retry.failed(s,row,error,now)
+                    retry=ai_retry.begin(s,row,signature,now,retry)
+                    retry=ai_retry.failed(s,row,error,now,retry)
                     row.verdict='error';row.attempted=now
                     row.analysis='Investigation failed. '+retry.reason+' '+ai_runs.safe_error(error)
                     s.commit();return None
@@ -452,10 +468,10 @@ def _admit(s,subject,host_id,cfg,secret,owner,signature,now,free_only,claim_lock
                 over=quote['ok'] and quote['amount_usd']>cap
                 if ((over or ai_budget.waiting(s,now,quote=quote)) and
                     not known_good.exact_hit_available(s,row,cfg['ai_model'])):
-                    if over:ai_retry.over_cap(s,row,signature,quote['amount_usd'],cap);s.commit();return None
+                    if over:ai_retry.over_cap(s,row,signature,quote['amount_usd'],cap,retry);s.commit();return None
                     # Leave it queued and unchanged; the caller probes for a free hit.
                     return _UNFUNDED
-            row.attempted=now;ai_retry.begin(s,row,signature,now)
+            row.attempted=now;ai_retry.begin(s,row,signature,now,retry)
             run=ai_runs.AIRun(id=str(uuid.uuid4()),purpose='triage',model=cfg['ai_model'],host_id=host_id,subject=subject)
             s.add(run);s.add(ai_runs.AIRunHost(run_id=run.id,host_id=host_id))
             claim=Claim(subject=subject,host_id=host_id,token=str(uuid.uuid4()),worker_id=owner[0] if owner else 'process-'+str(os.getpid()),
