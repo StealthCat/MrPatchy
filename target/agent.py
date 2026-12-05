@@ -504,10 +504,25 @@ def spool_db():
                 db.execute('PRAGMA journal_mode=WAL')
                 db.execute('CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, observed REAL, payload TEXT)')
                 db.execute('CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER)')
-                with db:
-                    # Spools created before the running totals existed are measured once.
-                    db.execute("INSERT OR IGNORE INTO counters SELECT 'queued_bytes',COALESCE(SUM(length(CAST(payload AS BLOB))),0) FROM events")
-                    db.execute("INSERT OR IGNORE INTO counters SELECT 'queued_count',count(*) FROM events")
+                db.execute('CREATE TABLE IF NOT EXISTS spool_identity (singleton INTEGER PRIMARY KEY CHECK (singleton=1), epoch TEXT NOT NULL)')
+                # Initialized spools only need reads here. Seed missing metadata
+                # with guarded inserts so another process's work is preserved.
+                totals = db.execute("SELECT count(*) FROM counters WHERE name IN ('queued_bytes','queued_count')").fetchone()[0]
+                has_epoch = db.execute('SELECT 1 FROM spool_identity WHERE singleton=1').fetchone() is not None
+                if totals != 2 or not has_epoch:
+                    with db:
+                        if not has_epoch:
+                            db.execute('INSERT OR IGNORE INTO spool_identity VALUES (1,?)', (uuid.uuid4().hex,))
+                        if totals != 2:
+                            db.execute("INSERT OR IGNORE INTO counters SELECT 'queued_bytes',COALESCE(SUM(length(CAST(payload AS BLOB))),0) FROM events")
+                            db.execute("INSERT OR IGNORE INTO counters SELECT 'queued_count',count(*) FROM events")
+                try:
+                    db.execute('CREATE INDEX IF NOT EXISTS events_observed_idx ON events(observed)')
+                except sqlite3.OperationalError as error:
+                    # A full spool can still report its backlog using the original table scan.
+                    # Python 3.8's sqlite3 exceptions expose the message only.
+                    if str(error) != 'database or disk is full':
+                        raise
                 SPOOL_READY.add(str(path))
         with db: yield db
     finally: db.close()
@@ -627,6 +642,7 @@ def pending_events():
         db.execute('BEGIN')
         rows=db.execute('SELECT id,observed,payload FROM events ORDER BY rowid LIMIT 8').fetchall()
         oldest=db.execute('SELECT MIN(observed) FROM events').fetchone()[0]
+        counter_epoch = db.execute('SELECT epoch FROM spool_identity WHERE singleton=1').fetchone()[0]
         counters=dict(db.execute('SELECT name,value FROM counters').fetchall())
         count=counters.get('queued_count',0);queued_bytes=counters.get('queued_bytes',0)
     oversize_batches=counters.get('dropped_oversize_batches',0);capacity_batches=counters.get('dropped_capacity_batches',0)
@@ -634,8 +650,11 @@ def pending_events():
     report = {'events':[],
             'spool':{'response_bytes':0,'response_budget_bytes':EVENT_RESPONSE_BUDGET_BYTES,
                      'oldest_observed':oldest,'reported_at':time.time(),
+                     'acknowledged_batches':counters.get('acknowledged_batches',0),
+                     'last_acknowledged_at':counters.get('last_acknowledged_at'),
                      'pending':count,'queued_bytes':queued_bytes,'capacity_bytes':settings['capacity_bytes'],
                      'batch_limit_bytes':batch_limit_bytes,'dropped':dropped,
+                     'counter_epoch':counter_epoch,
                      'dropped_observations':counters.get('dropped_oversize_observations',0)+counters.get('dropped_capacity_observations',0),
                      'reserve':{'reserve_bytes':settings['reserve_bytes'],
                                 'free_bytes':spool_free_bytes() if settings['reserve_bytes'] else None,
@@ -665,6 +684,7 @@ def acknowledge(ids):
     if not isinstance(ids,list) or len(ids)>8 or any(not isinstance(x,str) or len(x)!=36 for x in ids):
         raise ValueError('Invalid event acknowledgement')
     with spool_db() as db:
+        removed = 0
         for x in ids:
             row=db.execute('SELECT length(CAST(payload AS BLOB)) FROM events WHERE id=?',(x,)).fetchone()
             if row:
@@ -673,6 +693,11 @@ def acknowledge(ids):
                 if db.execute('DELETE FROM events WHERE id=?',(x,)).rowcount==1:
                     db.execute("UPDATE counters SET value=MAX(0,value-?) WHERE name='queued_bytes'",(row[0],))
                     db.execute("UPDATE counters SET value=MAX(0,value-1) WHERE name='queued_count'")
+                    removed += 1
+        if removed:
+            spool_counter(db, 'acknowledged_batches', removed)
+            db.execute('INSERT INTO counters VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',
+                       ('last_acknowledged_at', int(time.time())))
     return {'acknowledged':len(ids)}
 
 def hash_artifact(path,cache,expected=None,deadline=None,metadata=None):
@@ -4482,7 +4507,8 @@ def parse_dhcpd_defaults(data):
 # lighttpd (#1603): every regular *.conf file under /etc/lighttpd is reduced, from the exact hashed bytes,
 # to the token stream app/lighttpd_commands reads (lighttpd 1.4.74 configuration lexing). Nothing is run.
 # Keys, references, operators, conditionals and integers are kept. Strings are kept only where the contract
-# reads them: include/include_shell targets, conditional selector fields and patterns, var.* values,
+# reads them: include/include_shell targets, conditional selector fields and patterns, var.* values (a key
+# without a '.' is a var.* key, as lighttpd reads it),
 # server.username and server.groupname, the piped-logger and syslog keys, keys this file references, and
 # FastCGI/SCGI extension, host and option names with their bin-path and max-procs values. A bare string
 # anywhere else (including in a file lighttpd would reject) is dropped. Every other string, including socket paths,
@@ -4511,6 +4537,11 @@ LIGHTTPD_EXPRESSION = ('=','+=',':=','+','(',',','=>','==','!=','=~','!~','=^','
 _LIGHTTPD_KEY = re.compile(r'[A-Za-z_][A-Za-z0-9_.\-]*')
 _LIGHTTPD_COND = re.compile(r'\$[A-Z_]+')
 _LIGHTTPD_OPS = ('=>','+=',':=','==','!=','=~','!~','=^','=$')
+
+
+def _lighttpd_name(word):
+    """lighttpd prefixes var. to a key without a '.', as app/lighttpd_commands.key_name does."""
+    return word if '.' in word else 'var.'+word
 
 
 def lighttpd_reads(path):
@@ -4570,7 +4601,7 @@ def parse_lighttpd(data):
     if isinstance(tokens,tuple):
         result['tokens'].append(list(tokens));return result
     if len(tokens)>LIGHTTPD_TOKEN_LIMIT:result['truncated']=True;tokens=tokens[:LIGHTTPD_TOKEN_LIMIT]
-    referenced={value for index,(kind,value,_) in enumerate(tokens) if kind=='word' and index and
+    referenced={_lighttpd_name(value) for index,(kind,value,_) in enumerate(tokens) if kind=='word' and index and
                 (tokens[index-1][0]=='op' and tokens[index-1][1] in LIGHTTPD_EXPRESSION or
                  tokens[index-1][:2] in (['word','include'],['word','include_shell']))}
     # Names a credential-named key's value is built from (bind-pw = var.x, pass = "a" + server.tag) carry that
@@ -4580,11 +4611,11 @@ def parse_lighttpd(data):
         return tokens[at][0]=='word' and at+1<len(tokens) and tokens[at+1][0]=='op' and tokens[at+1][1] in LIGHTTPD_ASSIGN
     for index in range(len(tokens)):
         if not assigned(index):continue
-        names=sources.setdefault(tokens[index][1],set())
+        names=sources.setdefault(_lighttpd_name(tokens[index][1]),set())
         for at in range(index+2,len(tokens)):
             kind,value,_=tokens[at]
             if assigned(at) or kind=='op' and value not in LIGHTTPD_EXPRESSION and value!=')':break
-            if kind=='word':names.add(value)
+            if kind=='word':names.add(_lighttpd_name(value))
     tainted=set();pending=[name for name in sources if LIGHTTPD_CREDENTIAL_KEY.search(name)]
     while pending:
         for name in sources.get(pending.pop(),()):
@@ -4641,8 +4672,9 @@ def parse_lighttpd(data):
                 rhs['depth']-=1;out.append(token);continue
             rhs=None
         if kind=='word' and nxt is not None and nxt[0]=='op' and nxt[1] in LIGHTTPD_ASSIGN:
-            mode=('drop' if value in tainted else
-                  'keep' if value in LIGHTTPD_KEPT_KEYS or ((value.startswith('var.') or value in referenced) and not LIGHTTPD_CREDENTIAL_KEY.search(value))
+            name=_lighttpd_name(value)
+            mode=('drop' if name in tainted else
+                  'keep' if name in LIGHTTPD_KEPT_KEYS or ((name.startswith('var.') or name in referenced) and not LIGHTTPD_CREDENTIAL_KEY.search(name))
                   else 'backend' if value in LIGHTTPD_BACKEND_KEYS else 'drop')
             rhs={'mode':mode,'depth':0,'expect':None,'bin':None};stmt=None;out.append(token);continue
         if kind=='str':

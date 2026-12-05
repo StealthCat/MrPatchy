@@ -1,3 +1,67 @@
+## 1.188.32 — 2026-12-05
+
+1. [PR #2215](https://github.com/StealthCat/MrPatchy/pull/2215): update-score writes are conditionally bound to the exact scoring attempt, so a stale pass cannot overwrite a successor’s score or retry state. Compatibility: internal only; no schema, API, configuration, model, budget, pause, scheduling, authentication or response-authorization change. The fleet scoring lock and serial dispatch remain in place; this prerequisite does not yet deliver parallel scoring or its throughput acceptance. This source update does not publish a Docker image.
+
+## 1.188.31 — 2026-12-05
+
+1. [PR #2213](https://github.com/StealthCat/MrPatchy/pull/2213): scoring recovery now preserves attempts with a live owner and requeues abandoned attempts using existing retry behavior. New attempts acquire one of sixteen stable owner-lock buckets before their run is published; recovery keeps the existing transaction and fleet scoring lock. Compatibility: internal only; no schema, provider, budget, retry, API, serial-dispatch, or response-authorization change. A held bucket can defer recovery of another run in the same bucket. Parallel dispatch and full failover acceptance remain in #2209. This source update does not publish a Docker image.
+
+## 1.188.30 — 2026-12-05
+
+1. [PR #2204](https://github.com/StealthCat/MrPatchy/pull/2204): pre-admission verification now selects only the six identity and state fields it checks, and diagnostic timing flush selects only the run ID. Existing identity comparisons, terminal timing history, and buffer cleanup behavior are unchanged. Compatibility: no schema, API, scheduling, authorization, or runtime-policy change; reported projection counts measure local SQLite query shape, not end-to-end performance. This source update does not publish a Docker image.
+
+## 1.188.29 — 2026-12-05
+
+1. [PR #2208](https://github.com/StealthCat/MrPatchy/pull/2208): clearing the shared AI provider backoff now waits at most five seconds for AI admission and commits the floor reset, provider-only wait revocation, and audit row together. A busy lock returns 409 with no state change; failures roll back the complete clear. Compatibility: internal only; no schema, API shape, authentication, scheduling, budget, pause, or response-authorization changes. The busy route may take up to five seconds before 409; provider-call paths and existing revision/expiry checks remain unchanged. This source update does not publish a Docker image.
+
+## 1.188.28 — 2026-12-05
+
+1. [PR #2207](https://github.com/StealthCat/MrPatchy/pull/2207): server AI pause, resume and concurrency saves now wait at most five seconds total for the per-server policy-change and fleet AI-admission locks. If either remains busy, the existing 409 response is returned without a policy or audit write; a released lock allows the save to continue. Compatibility: internal only; no schema, API shape, authentication, scheduling, budget, pause semantics, role or response-authorization changes. A busy save may take up to five seconds before 409. Existing provider-in-flight, revision and audit behavior remain unchanged; this route’s wait constant remains independently defined and may be unified later. This source update does not publish a Docker image.
+
+## 1.188.27 — 2026-12-05
+
+1. [PR #2202](https://github.com/StealthCat/MrPatchy/pull/2202): server enable, disable and delete operations now wait up to five seconds for the fleet AI admission lock instead of refusing immediately during another worker’s short critical section. If the lock remains busy, the existing 409 response is returned without changing lifecycle state; a refused lock is no longer incorrectly released, which had caused HTTP 500. Compatibility: internal only; no schema, API shape, authentication, scheduling, budget, pause or response-authorization changes. A busy lifecycle request may take up to five seconds before returning 409. Per-server AI policy saves and worker-side AI triage sections retain their existing unbounded waits. This source update does not publish a Docker image.
+
+## 1.188.26 — 2026-12-05
+
+1. [PR #2198](https://github.com/StealthCat/MrPatchy/pull/2198): live AI triage lease renewal now validates and extends its own claim with a token- and expiry-fenced update without waiting for the fleet-wide admission lock; fenced, replaced and near-expiry claims retain the locked fallback, and renewal preserves concurrent mutation revisions. Compatibility: internal only; no schema, API, role, lifecycle, scheduling or response-authorization changes. `Lease.mutation()` still uses the admission lock; no production throughput figure is claimed. This source update does not publish a Docker image.
+
+## 1.188.25 — 2026-12-05
+
+1. [PR #2191](https://github.com/StealthCat/MrPatchy/pull/2191): a finished AI investigation releases its own live claim with a token- and expiry-fenced delete without waiting for the fleet-wide triage admission lock; lost, replaced, recovered, fenced and near-expiry claims retain the locked recovery path, and owner shutdown fences claims before reading run IDs. Compatibility: internal only; no schema, API, lifecycle, authorization or scheduling changes. `Lease.renew()` and `Lease.mutation()` still use the admission lock; no production throughput figure is claimed. This source update does not publish a Docker image.
+
+## 1.188.24 — 2026-12-05
+
+1. [PR #2186](https://github.com/StealthCat/MrPatchy/pull/2186): initialized spool readers now skip repeated payload-scan counter backfills and the epoch insert when required metadata already exists, avoiding a write lock on the normal read path. Missing metadata still uses guarded inserts. Compatibility: no schema, controller/API, event ordering, accounting, or authorization changes; legacy or incomplete metadata still needs initialization writes. The 12,000-row timing is a local SQLite initialization measurement, not end-to-end delivery. This source update does not publish a Docker image.
+
+## 1.188.23 — 2026-12-05
+
+1. [PR #2182](https://github.com/StealthCat/MrPatchy/pull/2182): index the agent spool's observation timestamp so oldest-backlog lookup uses a covering SQLite index while event delivery order and accounting stay unchanged. Existing databases create the index during initialization; a disk-full error falls back to the table scan. Compatibility: local SQLite index only; no controller migration or API change. The reported 12,000-row benchmark measures lookup/insertion only, not full drain throughput. This source update does not publish a Docker image.
+
+## 1.188.22 — 2026-12-05
+
+1. [PR #2167](https://github.com/StealthCat/MrPatchy/pull/2167): agent spool telemetry now includes a stable opaque epoch for each spool database; the identifier survives restarts and changes when the database is recreated, so the controller treats replacement loss counters as newly observed. Compatibility: additive telemetry field and local SQLite identity table; no controller migration or remote operation changes. Restoring the same database restores its epoch; broader loss history, retry policy and dashboard display remain in #107/#108. This source update does not publish a Docker image.
+
+## 1.188.21 — 2026-12-05
+
+1. [PR #2177](https://github.com/StealthCat/MrPatchy/pull/2177): lighttpd Startup Files evaluation scopes variables to the conditional block that assigns them, matching native behavior; conditional values no longer leak into later blocks, and block-local keys resolve inside their block (contract version 3). Compatibility: contract/scanner-only; no runtime command execution or authorization changes. Remaining #1603 scope includes `include_shell` output capture, passwd/group capture for `server.username`, package provenance and AI classification.
+
+## 1.188.20 — 2026-12-05
+
+1. [PR #2180](https://github.com/StealthCat/MrPatchy/pull/2180): the fleet spool endpoint now returns the effective warning and critical thresholds, and Fleet Overview labels pressure counts with that pair (70%/90% by default). Legacy or malformed threshold data keeps the counts but omits asserted percentages. Compatibility: additive fleet API `thresholds` object; no schema, agent, classification, notification or authorization change. Values reflect stored telemetry, not a live probe. This source update does not publish a Docker image.
+
+## 1.188.19 — 2026-12-05
+
+1. [PR #2173](https://github.com/StealthCat/MrPatchy/pull/2173): lighttpd configuration keys without a period now resolve as `var.` variables in assignments and references, matching native lighttpd behavior and enabling Fedora's stock include layout. Startup Files keeps ordinary bare-key values and drops credentials reached through either alias spelling. Compatibility: the lighttpd parser contract advances to version 2; the report envelope, schema, API, roles and response-authorization behavior are unchanged. Limits: conditional-block variable scope, `include_shell` output and account-file capture remain open under #1603. This source update does not publish a Docker image.
+
+## 1.188.18 — 2026-12-05
+
+1. [PR #2070](https://github.com/StealthCat/MrPatchy/pull/2070): ordinary patch jobs on servers with reviewed application probes now collect a trusted baseline before package changes and store a fresh comparison afterwards. An untrustworthy baseline stops the job before patching; newly failing required probes are named and flagged for attention without rollback, restart or job failure. Rollouts and servers without probes retain their behavior. Compatibility: servers with probes receive additional read-only probe calls, and patches are blocked when the baseline is unavailable. No schema, authentication, scheduling or response-authorization changes. This source update does not publish a Docker image.
+
+## 1.188.17 — 2026-12-05
+
+1. [PR #2166](https://github.com/StealthCat/MrPatchy/pull/2166): The existing per-server spool-health API now reports the agent's last acknowledged batch time and cumulative acknowledged-batch count for its current spool. Receipt updates commit with queue-row removal and persist across agent restarts; duplicate or unknown acknowledgments do not advance them. Compatibility: additive agent spool fields and an API `delivery` object; older agents, stale readings and absent receipts are distinguished, while existing acknowledgment behavior and schema remain unchanged. Limits: timestamps use the agent clock and receipts reset when the spool database is replaced; the controller must commit an observation before acknowledging it. Rates, retries, delivery lag and dashboard presentation remain under #108. This source update does not publish a Docker image.
+
 ## 1.188.16 — 2026-12-05
 
 1. [PR #2048](https://github.com/StealthCat/MrPatchy/pull/2048): recovery `check` and staged `restore` can write version-2 readiness receipts locally with `--receipt`, accepted unchanged by the readiness API; failed drills record failed receipts. Compatibility: additive CLI options, with prior behavior unchanged when `--receipt` is omitted; the writer only attests the restic adapter and does not contact the controller or alter service state. Limits: receipt upload remains a separate administrator action, the script does not attest key custody or declared backup scope, and boot/application recovery checks and other adapters are outside this change. (Fixes #1951; Refs #345)

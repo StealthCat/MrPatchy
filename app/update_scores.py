@@ -3,6 +3,8 @@ import hashlib
 import json
 import math
 import time
+import uuid
+from contextlib import ExitStack
 from operator import itemgetter
 from time import perf_counter
 from typing import NamedTuple
@@ -312,6 +314,22 @@ def _batch_scores(s, ids):
     ).where(UpdateScore.id.in_(ids)))}
 
 
+def _attempt_rows(ids, attempted, run_id=''):
+    # A score row belongs to this pass only while it still carries the exact
+    # reserved attempt: pending before linkage, then running under this run.
+    # A successor or recovery changes state, attempted or run_id, so a stale
+    # pass's conditional write matches nothing and leaves the successor intact.
+    owned = (UpdateScore.id.in_(ids), UpdateScore.attempted == attempted)
+    if run_id:
+        return owned + (UpdateScore.state == 'running', UpdateScore.run_id == run_id)
+    return owned + (UpdateScore.state == 'pending',)
+
+
+def _write_owned(s, ids, attempted, owner, /, **values):
+    return s.execute(update(UpdateScore).where(*_attempt_rows(ids, attempted, owner)).values(**values)
+                     .execution_options(synchronize_session=False)).rowcount
+
+
 def _running_score_exists():
     run = ai_runs.AIRun
     return select(run.id).where(
@@ -358,6 +376,22 @@ def needs_dispatch(session):
     return bool(_MEMO) or _cold_scoring_work(session)
 
 
+def _scoring_owner(run_id):
+    # Fixed buckets bound the number of lock files on SQLite. A busy bucket
+    # conservatively protects all of its runs until the owner releases it.
+    bucket = hashlib.sha256(run_id.encode()).hexdigest()[0]
+    return Lock('ai-update-scoring-run:' + bucket)
+
+
+def _scoring_run_is_live(run_id):
+    owner = _scoring_owner(run_id)
+    if not owner.acquire(False):
+        return True
+    owner.release()
+    # The ID is never reused, and a live owner acquires before publishing.
+    return False
+
+
 def run_one():
     if not _MEMO:
         # A warm memo still uses the locked pass so an exhausted walk can prune
@@ -368,9 +402,10 @@ def run_one():
                 return
     lock=Lock('ai-update-scoring')
     if not lock.acquire(False):return
-    try:
+    with ExitStack() as locks:
+        locks.callback(lock.release)
         with Session() as s:
-            for run in ai_runs.reconcile(s, 'update_scoring'):
+            for run in ai_runs.reconcile(s, 'update_scoring', is_live=_scoring_run_is_live):
                 # A new attempt can temporarily retain the previous run link.
                 s.execute(update(UpdateScore).where(
                     UpdateScore.run_id == run.id, UpdateScore.state == 'running',
@@ -416,15 +451,22 @@ def run_one():
                 # Persist stale deferred identities even when current exact evidence
                 # is already complete and no provider batch needs to start.
                 s.commit();return
+            new_run_id = str(uuid.uuid4())
+            owner = _scoring_owner(new_run_id)
+            if not owner.acquire(False):
+                return
+            locks.callback(owner.release)
             s.commit()
             admission_seconds = perf_counter() - admission_started
             encrypted=secret.value['encrypted']
         ids=[item['id'] for item in batch]
         run_id=None
+        linked_run=''
         try:
             ai_policy.require(host_ids)
             with host_lifecycle.activity(host_ids,'ai'):
-                with ai_runs.track('update_scoring',cfg['ai_model'],subject=str(len(batch))+' pending updates',host_ids=host_ids) as run_id:
+                with ai_runs.track('update_scoring', cfg['ai_model'], subject=str(len(batch))+' pending updates',
+                                   host_ids=host_ids, new_run_id=new_run_id) as run_id:
                     ai_runs.timing('admission', admission_seconds)
                     # An unknown timestamp could belong to the oldest update.
                     # Capture only diagnostic age, separate from provider evidence.
@@ -432,12 +474,11 @@ def run_one():
                         ai_runs.timing('oldest_update_age', now - min(availability))
                     key=unseal(encrypted)
                     with Session() as s:
-                        linked = s.execute(
-                            update(UpdateScore).where(UpdateScore.id.in_(ids)).values(state='running', run_id=run_id)
-                        )
-                        if linked.rowcount != len(ids):
+                        linked = _write_owned(s, ids, now, '', state='running', run_id=run_id)
+                        if linked != len(ids):
                             raise RuntimeError('Could not link every admitted package score to its run.')
                         s.commit()
+                    linked_run=run_id
                     result=ai.request({'model':cfg['ai_model'],'store':False,'max_output_tokens':4000,'instructions':INSTRUCTIONS,
                         'input':json.dumps(batch),'text':{'format':{'type':'json_schema','name':'update_importance','strict':True,'schema':SCHEMA}}},key)
                     rows=result.get('assessments')
@@ -474,8 +515,13 @@ def run_one():
                             package = packages.get(package_ids[row.id])
                             host = hosts.get(row.host_id)
                             if not package or not host or not package.candidate or identity(host,package)!=row.id:
-                                row.state='superseded';row.next_at=0;row.explanation='Package evidence changed while scoring; a new assessment will be requested.';continue
-                            row.score=item['score'];row.confidence='low';row.explanation=item['explanation'];row.limitations='Metadata-only estimate; CVE/advisory applicability and changelogs are not verified. '+item['limitations'];row.state='complete';row.next_at=0;row.completed=time.time()
+                                _write_owned(s, [row.id], now, linked_run, state='superseded', next_at=0,
+                                    explanation='Package evidence changed while scoring; a new assessment will be requested.')
+                                continue
+                            _write_owned(s, [row.id], now, linked_run, score=item['score'], confidence='low',
+                                explanation=item['explanation'],
+                                limitations='Metadata-only estimate; CVE/advisory applicability and changelogs are not verified. '+item['limitations'],
+                                state='complete', next_at=0, completed=time.time())
                         s.commit()
         except Exception as error:
             delay=getattr(error,'retry_after',0) if isinstance(error,ai.AIError) else 0
@@ -484,16 +530,14 @@ def run_one():
             next_at = ai.defer_until(error) if deferred else 0
             blocked=not deferred and blocked_by(error)
             with Session() as s:
-                scores=_batch_scores(s,ids)
-                for identifier in ids:
-                    row=scores[identifier]
-                    row.state='deferred' if deferred else 'blocked' if blocked else 'error';row.next_at=next_at
-                    row.configuration=signature if blocked else ''
-                    row.explanation=('Queued until shared AI eligibility; no evidence was discarded.' if deferred else
-                        blocked_explanation(error) if blocked else ai_runs.safe_error(error))
+                # Only rows still owned by this exact attempt take its outcome.
+                _write_owned(s, ids, now, linked_run,
+                    state='deferred' if deferred else 'blocked' if blocked else 'error', next_at=next_at,
+                    configuration=signature if blocked else '',
+                    explanation=('Queued until shared AI eligibility; no evidence was discarded.' if deferred else
+                        blocked_explanation(error) if blocked else ai_runs.safe_error(error)))
                 s.commit()
             if deferred:ai_runs.defer(run_id,next_at)
-    finally:lock.release()
 
 
 def historical(s,host_id,name,after,before=None,observed=None,cache=None):

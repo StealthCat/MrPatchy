@@ -164,14 +164,15 @@ def test_superseded_revalidation_is_still_one_complete_persistence(admin, monkey
 def test_failed_result_write_records_error_and_keeps_retry_behavior(admin, monkeypatch):
     seed()
     monkeypatch.setattr(ai, 'request', reply)
-    def refuse_completion(session, context, instances):
-        if any(isinstance(row, update_scores.UpdateScore) and row.state == 'complete' for row in session.dirty):
+    write_owned = update_scores._write_owned
+
+    def refuse_completion(session, ids, attempted, owner, /, **values):
+        # Fail the attempt-fenced completion write (#2214) before it reaches the database.
+        if values.get('state') == 'complete':
             raise RuntimeError('fixture database write failure')
-    event.listen(sqlalchemy.orm.Session, 'before_flush', refuse_completion)
-    try:
-        update_scores.run_one()
-    finally:
-        event.remove(sqlalchemy.orm.Session, 'before_flush', refuse_completion)
+        return write_owned(session, ids, attempted, owner, **values)
+    monkeypatch.setattr(update_scores, '_write_owned', refuse_completion)
+    update_scores.run_one()
     run, persisted, _ = outcomes()
     assert run.state == 'error'
     assert persisted == ['error']

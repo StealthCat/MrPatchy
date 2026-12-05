@@ -71,6 +71,9 @@ _FRAGMENTS = (
     'url.rewrite-once = ( "^/(.*)" => "/index.php?$1" )\n', 'server.max-fds = 2048\n',
     'ref.x = server.document-root + "/x"\n', 'server.errorlog = server.document-root\n',
     '# comment "with quotes"\n', '\n\n',
+    'conf_dir = "/etc/lighttpd"\n', 'var.conf_dir = "/etc/x"\n', 'conf_dir += "/sub"\n',
+    'accesslog.filename = "|" + conf_dir + "/rot.sh"\n', 'server.errorlog = "|/bin/e " + var.conf_dir + CWD\n',
+    'include conf_dir + "/missing.conf"\n',
 )
 _BROKEN = ('server.port = 80 ;\n', 'x = "unterminated\n', '$ = 1\n', "x = 'single'\n", 'server.port = = 1\n',
            'server.port = 80\nserver.port = 81\n', '}\n', '$HTTP["host"] == "a" {\n', 'x = ( "a" "b" )\n')
@@ -328,11 +331,43 @@ def test_rpm_layout_resolves_variable_includes_and_nested_globs():
     view = startup_inventory.lighttpd_view(inventory)
     assert [c['command'] for c in view['commands']] == ['/usr/bin/php-cgi', '/usr/bin/logger -t lighttpd']
     assert view['config_complete'] and [f['path'] for f in view['files']] == [CONF, '/etc/lighttpd/modules.conf', '/etc/lighttpd/conf.d/fastcgi.conf']
-    # Fedora's stock file writes conf_dir for var.conf_dir. The #1603 contract resolves only the literal key, so
-    # that is reported as an unresolved, blocking reference rather than guessed (follow-up on #1603).
-    short = startup_inventory.lighttpd_view(_inventory({CONF: conf.replace('include var.conf_dir', 'include conf_dir'),
-                                                        '/etc/lighttpd/modules.conf': modules}))
-    assert any(g['code'] == 'unresolved_reference' and g['blocking'] and g['name'] == 'conf_dir' for g in short['gaps'])
+    # Fedora's stock file writes conf_dir for var.conf_dir; lighttpd reads a key without a '.' as var.<key>.
+    fedora = {CONF: conf.replace('include var.conf_dir', 'include conf_dir'), '/etc/lighttpd/modules.conf': modules,
+              '/etc/lighttpd/conf.d/fastcgi.conf': fcgi.replace('var.log_root', 'log_root')}
+    short = startup_inventory.lighttpd_view(_inventory(fedora))
+    assert not any(g['code'] == 'unresolved_reference' for g in short['gaps']), short['gaps']
+    assert [c['command'] for c in short['commands']] == ['/usr/bin/php-cgi', '/usr/bin/logger -t lighttpd']
+    assert short['config_complete'] and [f['path'] for f in short['files']] == [f['path'] for f in view['files']]
+
+
+def test_keys_without_a_dot_keep_var_values_and_drop_credentials():
+    # A bare key is the var. key of that name, so its value is kept like var.* and referenced through either form.
+    text = ('socket_dir = "/run/lt"\nvar.home_dir = "/var/lib/lighttpd"\n'
+            'accesslog.filename = "|/bin/log " + var.socket_dir + home_dir\n')
+    report = agent.parse_lighttpd(text.encode())
+    persistence.validate_lighttpd(report, CONF)
+    assert strings(report)[:2] == ['/run/lt', '/var/lib/lighttpd'] and report['dropped'] == 0
+    view = startup_inventory.lighttpd_view(_inventory({CONF: text}))
+    assert view['commands'][0]['command'] == '/bin/log /run/lt/var/lib/lighttpd' and view['config_complete']
+
+
+# A credential-named bare key, or one aliased through the other spelling of the same variable, keeps its value out.
+BARE_CREDENTIALS = [
+    f'db_password = "{SECRET}"\naccesslog.filename = "|/bin/log " + var.db_password\n',
+    f'var.x = "{SECRET}"\nbind_pw = x\naccesslog.filename = "|/bin/log " + var.x\n',
+    f'x = "{SECRET}"\nauth.backend.ldap.bind-pw = var.x\naccesslog.filename = "|/bin/log " + x\n',
+]
+
+
+@pytest.mark.parametrize('text', BARE_CREDENTIALS)
+def test_bare_and_prefixed_spellings_of_a_credential_variable_are_not_retained(text):
+    report = agent.parse_lighttpd(text.encode())
+    persistence.validate_lighttpd(report, CONF)
+    assert SECRET not in repr(report) and report['dropped'] >= 1
+    view = startup_inventory.lighttpd_view(_inventory({CONF: text}))
+    assert SECRET not in repr(view)
+    assert view['commands'][0]['command'] == '/bin/log ' + startup_inventory.LIGHTTPD_DROPPED
+    assert any(g['code'] == 'value_not_retained' and g['blocking'] for g in view['gaps'])
 
 
 def test_incomplete_collections_outside_paths_and_unresolved_links_stay_unobserved():
