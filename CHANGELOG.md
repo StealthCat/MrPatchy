@@ -1,3 +1,7 @@
+## 1.188.22 — 2026-12-05
+
+1. [PR #2167](https://github.com/StealthCat/MrPatchy/pull/2167): agent spool telemetry now includes a stable opaque epoch for each spool database; the identifier survives restarts and changes when the database is recreated, so the controller treats replacement loss counters as newly observed. Compatibility: additive telemetry field and local SQLite identity table; no controller migration or remote operation changes. Restoring the same database restores its epoch; broader loss history, retry policy and dashboard display remain in #107/#108. This source update does not publish a Docker image.
+
 ## 1.188.21 — 2026-12-05
 
 1. [PR #2177](https://github.com/StealthCat/MrPatchy/pull/2177): lighttpd Startup Files evaluation scopes variables to the conditional block that assigns them, matching native behavior; conditional values no longer leak into later blocks, and block-local keys resolve inside their block (contract version 3). Compatibility: contract/scanner-only; no runtime command execution or authorization changes. Remaining #1603 scope includes `include_shell` output capture, passwd/group capture for `server.username`, package provenance and AI classification.
