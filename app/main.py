@@ -2949,8 +2949,14 @@ def plan_release(host_id:str,user=Depends(admin_user)):
             raise HTTPException(409,'Finish / verify installation to install the current release runner first')
         if s.scalar(select(Job.id).where(Job.host_id==host_id,Job.state.in_(['queued','running'])).limit(1)):
             raise HTTPException(409,'Wait for existing host operations before preparing a release plan')
-        row=releases.ReleasePlan(id=str(uuid.uuid4()),host_id=host_id)
-        job=Job(id=str(uuid.uuid4()),host_id=host_id,action='release-plan',payload={'plan_id':row.id,'_host_revision':h.lifecycle_revision})
+        row_id=str(uuid.uuid4())
+        payload={'plan_id':row_id,'_host_revision':h.lifecycle_revision}
+        # Freeze the model route so a later settings change cannot redirect this plan's reviews (#1939).
+        try:ai_route=releases.frozen_route(s)
+        except ValueError as error:raise HTTPException(409,str(error)) from error
+        if ai_route:payload['ai_route']=ai_route
+        row=releases.ReleasePlan(id=row_id,host_id=host_id)
+        job=Job(id=str(uuid.uuid4()),host_id=host_id,action='release-plan',payload=payload)
         row.job_id=job.id;s.add_all([row,job]);audit(s,'plan distribution upgrade',user['username']+' '+host_id);s.commit()
         return {'plan_id':row.id,'job_id':job.id}
 

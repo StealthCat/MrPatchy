@@ -333,6 +333,26 @@ def _legacy_scoring_blocked(settings, now):
     ).offset(limit - 1).limit(1).exists()
 
 
+class RouteBlocked(ValueError):
+    """The batch's checked model route changed or became unsendable; nothing was sent."""
+
+
+def route(session, cfg, frozen=None):
+    """The checked update_scoring model route; raises ValueError before any AI call (#1939)."""
+    from . import ai_connection_inventory as connections
+    return connections.check_transmission(cfg, connections.active_routes(session), 'update_scoring', frozen)
+
+
+def scoring_model(session, cfg):
+    """The model new update-scoring batches use: an active feature override, else ``ai_model``.
+
+    Blocked-score signatures bind this model, so activating or removing an
+    override makes scores blocked under the previous model eligible again."""
+    from . import ai_connection_inventory as connections
+    resolved = connections.resolve(cfg, connections.active_routes(session), 'update_scoring')
+    return resolved['route']['model'] if resolved['ok'] else cfg.get('ai_model')
+
+
 def _scoring_configured(settings, credential_saved):
     return bool(settings['ai_enabled'] and settings['ai_updates_enabled']
                 and settings['ai_model'] and credential_saved)
@@ -382,7 +402,12 @@ def run_one():
             secret = settings.get('openai_key')
             now = time.time()
             if not _scoring_configured(cfg, bool(secret)):return
-            signature=ai_retry.configuration_signature(cfg['ai_model'],secret.value)
+            # Resolve and check the model route once per batch. An unsendable
+            # route (such as an unpriced override) admits nothing this pass (#1939).
+            try:frozen=route(s,cfg)
+            except ValueError:return
+            model=frozen['model']
+            signature=ai_retry.configuration_signature(model,secret.value)
             if cfg['ai_control_mode'] == 'legacy' and s.scalar(select(_legacy_scoring_blocked(cfg, now))):
                 return
             admission_started = perf_counter()
@@ -404,7 +429,7 @@ def run_one():
                 host_ids.add(host.id)
                 # A stopped worker may leave this attempt without a run link.
                 # It is eligible at the normal retry time and only runs after linkage.
-                row.state='pending';row.attempted=now;row.next_at=0;row.model=cfg['ai_model'];row.score=None;row.configuration=''
+                row.state='pending';row.attempted=now;row.next_at=0;row.model=model;row.score=None;row.configuration=''
                 batch.append({'id':key,**evidence(host,package)})
                 availability.append(package.available_since)
                 if len(batch)>=5:break
@@ -420,7 +445,12 @@ def run_one():
         try:
             ai_policy.require(host_ids)
             with host_lifecycle.activity(host_ids,'ai'):
-                with ai_runs.track('update_scoring',cfg['ai_model'],subject=str(len(batch))+' pending updates',host_ids=host_ids) as run_id:
+                with Session() as s:
+                    # Recheck the frozen route against current settings before the run
+                    # starts; any change fails this batch with no provider call (#1939).
+                    try:route(s,config_from_setting(s.get(Setting,'config')),frozen)
+                    except ValueError as error:raise RouteBlocked(str(error)) from error
+                with ai_runs.track('update_scoring',model,subject=str(len(batch))+' pending updates',host_ids=host_ids) as run_id:
                     ai_runs.timing('admission', admission_seconds)
                     # An unknown timestamp could belong to the oldest update.
                     # Capture only diagnostic age, separate from provider evidence.
@@ -434,7 +464,7 @@ def run_one():
                         if linked.rowcount != len(ids):
                             raise RuntimeError('Could not link every admitted package score to its run.')
                         s.commit()
-                    result=ai.request({'model':cfg['ai_model'],'store':False,'max_output_tokens':4000,'instructions':INSTRUCTIONS,
+                    result=ai.request({'model':model,'store':False,'max_output_tokens':4000,'instructions':INSTRUCTIONS,
                         'input':json.dumps(batch),'text':{'format':{'type':'json_schema','name':'update_importance','strict':True,'schema':SCHEMA}}},key)
                     rows=result.get('assessments')
                     if not isinstance(rows,list) or len(rows)!=len(ids) or any(not isinstance(row,dict) for row in rows):raise ai.AIError('Update scoring returned an incomplete assessment batch.')
@@ -486,7 +516,8 @@ def run_one():
                     row.state='deferred' if deferred else 'blocked' if blocked else 'error';row.next_at=next_at
                     row.configuration=signature if blocked else ''
                     row.explanation=('Queued until shared AI eligibility; no evidence was discarded.' if deferred else
-                        blocked_explanation(error) if blocked else ai_runs.safe_error(error))
+                        blocked_explanation(error) if blocked else
+                        str(error)[:2000] if isinstance(error,RouteBlocked) else ai_runs.safe_error(error))
                 s.commit()
             if deferred:ai_runs.defer(run_id,next_at)
     finally:lock.release()
