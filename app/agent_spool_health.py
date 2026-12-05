@@ -156,7 +156,9 @@ def fleet(hosts,now=None,*,limits=DEFAULT_THRESHOLDS):
             listed.append({'host_id':host.id,'name':host.name,'status':item['status'],'pressure':item['pressure'],
                            'utilization_percent':item['queue']['utilization_percent'],'dropped_batches':lost_b,'lost_observations':lost_o})
     listed.sort(key=lambda row:(_RANK.get(row['pressure'],2),row['status']!='stale',-row['lost_observations'],-row['dropped_batches'],row['name'] or '',row['host_id']))
-    return {'counts':counts,'oldest_age_seconds':maximum_age,'oldest_age_coverage':age_coverage,'loss':{'dropped_batches':batches,'lost_observations':observations,'servers_with_loss':with_loss},
+    return {'counts':counts,
+            'thresholds':{'warning_percent':limits[0],'critical_percent':limits[1]},
+            'oldest_age_seconds':maximum_age,'oldest_age_coverage':age_coverage,'loss':{'dropped_batches':batches,'lost_observations':observations,'servers_with_loss':with_loss},
             'servers':listed[:FLEET_LIMIT],'more':max(0,len(listed)-FLEET_LIMIT),
             'unavailable_metrics':(['oldest_observation_age'] if age_coverage['unavailable'] or age_coverage['stale'] or not counts['total'] else [])+['ingest_rate','flush_rate','delivery_latency','retries']}
 

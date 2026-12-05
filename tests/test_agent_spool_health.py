@@ -154,13 +154,16 @@ def test_fleet_rollup_does_not_select_or_lazy_load_unused_host_blobs(admin):
 def test_configured_spool_thresholds_affect_host_and_fleet_health(admin):
     add_host(telemetry={'collected':time.time(),'spool':spool(queued=int(CAPACITY*.55),pending=1)})
     assert admin.get('/api/settings').json()['spool_warning_percent']==70
+    assert admin.get('/api/spool-health').json()['thresholds']=={'warning_percent':70,'critical_percent':90}
     body={'repo_minutes':60,'deadlines':{'critical':24,'high':72,'normal':168,'low':720},
           'spool_warning_percent':40,'spool_critical_percent':55}
     assert admin.put('/api/settings/patching',json=body).status_code==200
     report=admin.get('/api/hosts/h/spool-health').json()
     assert report['pressure']=='critical'
     assert report['thresholds']=={'warning_percent':40,'critical_percent':55}
-    assert admin.get('/api/spool-health').json()['counts']['critical']==1
+    fleet=admin.get('/api/spool-health').json()
+    assert fleet['counts']['critical']==1
+    assert fleet['thresholds']==report['thresholds']
     body.pop('spool_warning_percent')
     body['spool_critical_percent']=40
     assert admin.put('/api/settings/patching',json=body).status_code==400
