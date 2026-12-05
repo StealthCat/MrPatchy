@@ -1,3 +1,7 @@
+## 1.188.12 — 2026-12-05
+
+1. [PR #2155](https://github.com/StealthCat/MrPatchy/pull/2155): adds a pure, fail-closed contract for selecting the autofs master map from `/etc/autofs.conf` and the service environment file, and evaluates a map only when selection is determined. Compatibility: additive contract only; no agent, controller, schema, route, UI, authentication, scheduling or response-authorization behavior changes. Limits: unusual, conflicting, unobserved or near-line-limit settings and non-empty `OPTIONS` remain undetermined; only known environment files and plain settings are modelled. No native differential, agent collection, Startup Files integration, includes or `auto.master.d` support is delivered yet. (Refs #1375, increment 5)
+
 ## 1.188.11 — 2026-12-05
 
 1. [PR #2156](https://github.com/StealthCat/MrPatchy/pull/2156): Startup Files now reports whether literal DKMS module hook programs run or are skipped, using lstat kind and execute-bit metadata for paths named in captured `/usr/src/<module>-<version>/dkms.conf` files. Compatibility: older agent reports remain accepted, but new agents require a controller that validates the optional hook metadata. No schema, route, authentication, scheduling or response-authorization change. Limits: mapping assumes the default `source_tree`, DKMS's source link and `cp -a` build copy; symlinks, override-set hooks and unresolved values stay unknown, and module registration/kernel mapping remain unobserved. Hook contents are never read and no command is run. (Refs #1524, increment 5)
