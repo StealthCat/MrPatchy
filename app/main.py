@@ -26,16 +26,21 @@ from .security import password_hash, verify, token_hash, seal, needs_rehash, der
 from . import ssh, apt, worker, tls, scheduling, ai, ai_runs, update_scores, install_times, package_history, packages as package_backend
 from . import ai_connection_inventory as ai_connections
 from . import asset_groups, host_assets
+from . import service_tokens
+from starlette.concurrency import run_in_threadpool
 from .http_security import RequestSizeLimit
 from . import fleet_queries, operations, incidents, connections, host_lifecycle, notifications as notification_events, agent_spool_health, os_upgrade, os_lifecycle, recovery_readiness, freezes, reboot_status, resource_attention_notifications, integrity_sweep_notifications
 from .identity import User,consume_otp,new_secret
 from .security import unseal
+from . import rollout_ring_store
 
 @asynccontextmanager
 async def lifespan(app):
     from .database_config import runtime_guard
     from . import route_roles
-    route_roles.inventory(app,ROLE_DEPENDENCIES)  # fail closed if any route declares no role
+    roles=route_roles.inventory(app,ROLE_DEPENDENCIES)  # fail closed if any route declares no role
+    if any(roles.get(('GET',path))!='viewer' for path in service_tokens.READ_ROUTES):
+        raise RuntimeError('Service token allowlist requires viewer GET routes')
     with runtime_guard():
         init()
         from .ai_control_migration import migrate_implicit_legacy
@@ -66,7 +71,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION='1.173.0'
+APP_VERSION = "1.188.17"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -111,7 +116,12 @@ app.mount('/static',StaticFiles(directory=static),name='static')
 
 @app.middleware('http')
 async def guard(request,call_next):
-    try: response=await call_next(request)
+    try:
+        if service_tokens.has_bearer(request.headers) and not service_tokens.may_dispatch(request):
+            await run_in_threadpool(service_tokens.denied_route)
+            response=JSONResponse({'detail':'Service token cannot access that route'},status_code=403)
+        else:
+            response=await call_next(request)
     except Exception:
         # Unhandled errors would otherwise be answered outside this middleware, without the security headers.
         logging.getLogger('mrpatchy').exception('Unhandled error for %s %s',request.method,request.url.path)
@@ -142,7 +152,30 @@ def role_dependency(role,self_service=False):
     ROLE_DEPENDENCIES[dependency]=dependency.required_role
     return dependency
 
+def authenticate_service(request, minimum):
+    route_path=getattr(request.scope.get('route'),'path',None)
+    if minimum!='viewer' or request.method!='GET' or route_path not in service_tokens.READ_ROUTES:
+        service_tokens.denied_route()
+        raise HTTPException(403,'Service token cannot access that route')
+    with Session() as s:
+        token_id=service_tokens.identify(s,request.headers)
+        if token_id is None:
+            raise HTTPException(401,'Invalid service token')
+        host_id=request.path_params.get('host_id')
+        if host_id:
+            host=s.get(Host,host_id,options=[load_only(Host.id,Host.deleted_at)])
+            if host and host.deleted_at:
+                audit(s,'service token denied',f'{token_id} deleted server access')
+                s.commit()
+                raise HTTPException(403,'Deleted server records require administrator access')
+        if not service_tokens.record_use(s,token_id,route_path):
+            raise HTTPException(401,'Invalid service token')
+        return {'username':f'service-token:{token_id}','role':'viewer','mfa':False}
+
+
 def authenticate(request:Request,minimum):
+    if service_tokens.has_bearer(request.headers):
+        return authenticate_service(request,minimum)
     token=request.cookies.get('mrpatchy','')
     with Session() as s:
         row=s.get(Setting,'session:'+token_hash(token))
@@ -229,6 +262,13 @@ def index():
     return HTMLResponse(shell_html, headers={'Cache-Control': 'no-cache'})
 @app.get('/healthz')
 def health(): return {'status':'ok','version':APP_VERSION}
+@app.get('/readyz')
+def ready():
+    # Readiness for load balancers; /healthz stays liveness-only. Fixed reason codes only.
+    from . import readiness
+    from .db import Base
+    status,body=readiness.readiness(engine,Base.metadata)
+    return JSONResponse(body,status_code=status,headers={'Cache-Control':'no-store'})
 class Login(BaseModel):
     username:str=Field(default='admin',pattern=r'^[A-Za-z0-9_.-]{1,64}$')
     password:str=Field(max_length=1024)
@@ -611,6 +651,43 @@ def host_asset_update(host_id:str,body:host_assets.AssetUpdate,user=Depends(admi
         return result
 
 
+@app.get('/api/os-lifecycle/migration-queue')
+def os_migration_queue_view(limit:int=Query(50,ge=1,le=200),offset:int=Query(0,ge=0,le=100000),
+                            evidence_limit:int=Query(50,ge=1,le=200),evidence_offset:int=Query(0,ge=0,le=100000),
+                            user=Depends(viewer_user)):
+    """Report-only migration queue from stored inventory summaries; starts or schedules nothing (#1948)."""
+    from . import os_migration_queue
+    with Session() as s:
+        cfg=config(s)
+        return os_migration_queue.build(s,time.time(),cfg['repo_minutes']*120,cfg.get('os_lifecycle_warning_days',0),
+                                        limit=limit,offset=offset,evidence_limit=evidence_limit,evidence_offset=evidence_offset)
+
+
+@app.post('/api/settings/service-tokens',status_code=201)
+def issue_service_token(body:service_tokens.IssueToken,user=Depends(admin_user)):
+    with Session() as s:
+        result=service_tokens.issue(s,body,user['username'])
+        s.commit()
+        return result
+
+
+@app.get('/api/settings/service-tokens')
+def list_service_tokens(limit:int=Query(default=50,ge=1,le=100),
+                        offset:int=Query(default=0,ge=0,le=2**31-1),user=Depends(admin_user)):
+    with Session() as s:
+        return service_tokens.list_tokens(s,limit,offset)
+
+
+@app.delete('/api/settings/service-tokens/{token_id}')
+def revoke_service_token(token_id:str,user=Depends(admin_user)):
+    with Session() as s:
+        result=service_tokens.revoke(s,token_id,user['username'])
+        if result is None:
+            raise HTTPException(404,'Service token not found')
+        s.commit()
+        return result
+
+
 @app.get('/api/hosts')
 def hosts(deleted:bool=False,user=Depends(viewer_user)):
     if deleted and user['role']!='admin':raise HTTPException(403,'Administrator access required')
@@ -682,6 +759,18 @@ def fleet_query_results(query_id:str,offset:int=0,limit:int=50,user=Depends(view
 @app.get('/api/fleet/patch-compliance')
 def fleet_patch_compliance(user=Depends(viewer_user)):
     with Session() as s:return fleet_queries.compliance_summary(s)
+
+
+@app.get('/api/fleet/patch-compliance/servers.csv')
+def fleet_patch_compliance_servers_csv(user=Depends(viewer_user)):
+    """One CSV row per server in the compliance population, consistent with the summary at the same time."""
+    with Session() as s:result=fleet_queries.compliance_servers(s)
+    stamp=time.strftime('%Y-%m-%d',time.gmtime(result['as_of']))
+    return PlainTextResponse(fleet_queries.compliance_servers_csv(result),media_type='text/csv; charset=utf-8',headers={
+        'Content-Disposition':f'attachment; filename="mrpatchy-patch-compliance-servers-{stamp}.csv"',
+        'Cache-Control':'no-store','X-MrPatchy-Compliance-Definition-Version':str(result['definition_version']),
+        'X-MrPatchy-Compliance-Export-Truncated':'true' if result['truncated'] else 'false',
+        'X-MrPatchy-Compliance-Export-Max-Servers':str(result['limit'])})
 
 @app.get('/api/fleet/patch-compliance/servers')
 def fleet_patch_compliance_servers(group:str,age:str='',offset:int=0,limit:int=50,user=Depends(viewer_user)):
@@ -826,14 +915,22 @@ def fleet_spool_health(user=Depends(viewer_user)):
         # The rollup reads only these columns; load nothing else per server.
         query=select(Host).options(load_only(Host.id,Host.name,Host.enabled,Host.deleted_at,Host.telemetry)).where(Host.deleted_at==0,Host.enabled==True)  # noqa: E712
         rows=s.scalars(readable_host_records(query,Host.id,user)).all()
-        return agent_spool_health.fleet(rows)
+        return agent_spool_health.fleet(rows,limits=agent_spool_health.thresholds(config(s)))
+
+@app.get('/api/hosts/{host_id}/posture')
+def host_posture(host_id:str,user=Depends(viewer_user)):
+    from . import posture_evidence
+    with Session() as s:
+        host=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at)])
+        require_host_read(s,host.id,user)
+        return posture_evidence.report(s,host.id)
 
 @app.get('/api/hosts/{host_id}/spool-health')
 def host_spool_health(host_id:str,user=Depends(viewer_user)):
     with Session() as s:
         h=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at,Host.telemetry)])
         require_host_read(s,host_id,user)
-        return agent_spool_health.health(h)
+        return agent_spool_health.health(h,limits=agent_spool_health.thresholds(config(s)))
 
 RECOVERY_RECEIPTS='recovery-receipts'
 @app.get('/api/recovery/readiness')
@@ -1462,7 +1559,9 @@ def settings(user=Depends(admin_user)):
     from . import ai_budget,ai_control_preview,ai_provider_backoff,scoring_block_notifications
     with Session() as s:
         cfg=configured_settings(s)
-        return cfg|{'ai_controls_revision':ai_controls_revision(cfg),'api_key_configured':s.get(Setting,'openai_key') is not None,'api_key_revision':ai_key_revision(s.get(Setting,'openai_key')),'tls':tls.public_state(),
+        spool_warning,spool_critical=agent_spool_health.thresholds(cfg)
+        return cfg|{'spool_warning_percent':spool_warning,'spool_critical_percent':spool_critical,
+            'ai_controls_revision':ai_controls_revision(cfg),'api_key_configured':s.get(Setting,'openai_key') is not None,'api_key_revision':ai_key_revision(s.get(Setting,'openai_key')),'tls':tls.public_state(),
             'ai_budget':ai_budget.status(s, settings=cfg),'ai_provider_backoff':ai_provider_backoff.status(s),
             'ai_scoring_blocked':scoring_block_notifications.blocked_count(s,cfg)[0],
             'ai_control_migration':ai_control_preview.legacy_migration(cfg),
@@ -1474,8 +1573,11 @@ def settings(user=Depends(admin_user)):
 def ai_connection_inventory(user=Depends(admin_user)):
     with Session() as session:
         credential_saved = session.scalar(select(Setting.key).where(Setting.key == 'openai_key')) is not None
-        return ai_connections.inventory(config(session), credential_saved) | {
-            'staged_feature_routes': ai_connections.staged_routes(session)}
+        active = ai_connections.active_routes(session)
+        return ai_connections.inventory(config(session), credential_saved, active) | {
+            'staged_feature_routes': ai_connections.staged_routes(session),
+            'active_feature_routes': active,
+            'live_routing_features': list(ai_connections.RUNTIME_ROUTED_FEATURES)}
 
 
 class StagedAIModelsInput(BaseModel):
@@ -1507,6 +1609,39 @@ def stage_ai_feature_models(body: StagedAIModelsInput, user=Depends(admin_user))
               + f' at revision {proposed["revision"]}. Live routing is unchanged.')
         session.commit()
         return {'staged_feature_routes': proposed}
+
+class ActiveAIModelsInput(BaseModel):
+    model_config = {'extra': 'forbid'}
+    expected_revision: int = Field(ge=0, strict=True)
+    staged_revision: int = Field(ge=0, strict=True)
+    features: list[str] = Field(max_length=len(ai_connections.RUNTIME_ROUTED_FEATURES))
+
+
+@app.put('/api/settings/ai-connections/active')
+def activate_ai_feature_models(body: ActiveAIModelsInput, user=Depends(admin_user)):
+    with worker.Lock('settings-config'), Session() as session:
+        previous = ai_connections.active_routes(session)
+        if body.expected_revision != previous['revision']:
+            raise HTTPException(409, 'The live model routes changed. Reload the AI connection inventory before activating.')
+        staged = ai_connections.staged_routes(session)
+        if body.staged_revision != staged['revision']:
+            raise HTTPException(409, 'The staged model overrides changed. Review them before activating.')
+        try:
+            overrides = ai_connections.activated_overrides(staged, body.features)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+        if overrides == previous['overrides']:
+            return {'active_feature_routes': previous}
+        proposed = {'revision': previous['revision'] + 1, 'overrides': overrides}
+        session.merge(Setting(key=ai_connections.ACTIVE_ROUTES_KEY, value=proposed))
+        before = previous['overrides']
+        changes = [f'{feature} ({before.get(feature, "inherit")} → {overrides.get(feature, "inherit")})'
+                   for feature in sorted(before.keys() | overrides.keys()) if before.get(feature) != overrides.get(feature)]
+        audit(session, 'activate AI feature models',
+              user['username'] + ' set live model routes for ' + ', '.join(changes)
+              + f' at revision {proposed["revision"]} from staged revision {staged["revision"]}.')
+        session.commit()
+        return {'active_feature_routes': proposed}
 
 @app.get('/api/settings/ai-spend-history')
 def ai_spend_history(days:int=30,timezone:str|None=None,user=Depends(admin_user)):
@@ -1669,6 +1804,8 @@ class PatchSettingsInput(BaseModel):
     resource_attention_percent:int|None=Field(default=None,ge=1,le=50,strict=True)
     # Optional for the same reason; whole minutes before the in-app hash-sweep stall notice (#1265).
     integrity_sweep_stalled_minutes:int|None=Field(default=None,ge=10,le=1440,strict=True)
+    spool_warning_percent:int|None=Field(default=None,ge=1,le=99,strict=True)
+    spool_critical_percent:int|None=Field(default=None,ge=2,le=100,strict=True)
 
 class HistorySettingsInput(BaseModel):
     model_config={'extra':'forbid'}
@@ -1686,8 +1823,18 @@ def save_settings_section(values,section,expected_ai_controls_revision=None,conf
                 check_ai_expansion_confirmed(previous,values,confirm_ai_expansion)
             if section=='ai' and values['ai_enabled'] and (not values['ai_model'] or not s.get(Setting,'openai_key')):
                 raise HTTPException(400,'Save an API key and select a model before enabling AI. You can save a key independently above.')
+            previous_spool=None
+            if section=='patching' and {'spool_warning_percent','spool_critical_percent'}&values.keys():
+                previous_spool=agent_spool_health.thresholds(previous)
+                warning=values.get('spool_warning_percent',previous_spool[0])
+                critical=values.get('spool_critical_percent',previous_spool[1])
+                if not agent_spool_health.valid_thresholds(warning,critical):
+                    raise HTTPException(400,'Spool warning percentage must be lower than the critical percentage.')
+                values=values|{'spool_warning_percent':warning,'spool_critical_percent':critical}
             s.merge(Setting(key='config',value=previous|values))
             detail='Saved '+section+' configuration; no provider test was performed'
+            if previous_spool is not None and previous_spool!=(warning,critical):
+                detail+=f'; spool warning and critical thresholds changed from {previous_spool[0]}%/{previous_spool[1]}% to {warning}%/{critical}%'
             from . import ai_control_preview;detail+=ai_control_preview.audit_suffix(previous,values) if section=='ai' else ''
             if section=='ai' and previous['ai_control_mode']!=values['ai_control_mode']:
                 detail+='; AI admission changed from '+previous['ai_control_mode']+' to '+values['ai_control_mode']
@@ -2207,31 +2354,56 @@ class FreezeInput(BaseModel):
     model_config={'extra':'forbid'}
     freezes:list[dict]=Field(default_factory=list,max_length=50)
     expected_revision:str=Field(default='',pattern=r'^(?:[a-f0-9]{64})?$')
+def freeze_live_servers(s,ids):
+    """Names of the existing, non-deleted servers among ids (one query per 500)."""
+    ids=sorted(set(ids));found={}
+    for start in range(0,len(ids),500):
+        for host_id,name in s.execute(select(Host.id,Host.name).where(Host.id.in_(ids[start:start+500]),Host.deleted_at==0)):found[host_id]=name
+    return found
 def freeze_view(s):
     now=time.time()
     base={'revision':freezes.revision(s),
-          'precedence':'A change freeze blocks scheduled, manual and urgent patch/repair/release-upgrade dispatch until it ends; maintenance windows and holds apply afterwards.'}
+          'precedence':'A change freeze blocks scheduled, manual and urgent patch/repair/release-upgrade dispatch until it ends; maintenance windows and holds apply afterwards. A freeze that lists servers applies only to those servers; one without a server list applies to the whole fleet.'}
     try:
-        rows=freezes.load(s);active=freezes.active(s,now);clear_at=freezes.clear_at(s,now)
+        stored=freezes.load(s);clear_at=freezes.clear_at(s,now)
     except (ValueError,TypeError,OverflowError):
-        return {**base,'freezes':[],'active':[],'clear_at':None,'blocked':True,'policy_valid':False,
+        return {**base,'freezes':[],'ended_by_scope':[],'active':[],'servers':{},'clear_at':None,'blocked':True,'scoped_active':0,'policy_valid':False,
                 'error':'Saved change freeze policy is malformed; dispatch remains blocked until an administrator repairs it.'}
-    return {**base,'freezes':rows,'active':active,'clear_at':clear_at,'blocked':bool(active),'policy_valid':True}
+    servers=freeze_live_servers(s,{value for row in stored for value in row.get('server_ids',[])})
+    rows,ended=freezes.resolve(stored,servers)
+    active=[row for row in rows if row['start']<=now<row['end']]
+    return {**base,'freezes':rows,'ended_by_scope':ended,'active':active,'servers':servers,'clear_at':clear_at,
+            'blocked':any(freezes.fleet_wide(row) for row in active),'scoped_active':sum(not freezes.fleet_wide(row) for row in active),'policy_valid':True}
 @app.get('/api/operations/freezes')
 def get_freezes(user=Depends(admin_user)):
     with Session() as s: return freeze_view(s)
 @app.put('/api/operations/freezes')
 def save_freezes(body:FreezeInput,user=Depends(admin_user)):
-    try: rows=freezes.clean(body.freezes,user['username'])
+    try: freezes.clean(body.freezes,user['username'],freezes.named_ids(body.freezes))
     except ValueError as error: raise HTTPException(400,str(error))
     with worker.Lock('change-freeze-config'),Session() as s:
         if body.expected_revision!=freezes.revision(s):raise HTTPException(409,'Change freeze policy changed; reload it before editing')
+        # Re-validate against servers that exist and are not deleted now, under the policy lock.
+        try: rows=freezes.clean(body.freezes,user['username'],set(freeze_live_servers(s,freezes.named_ids(body.freezes))))
+        except ValueError as error: raise HTTPException(400,str(error))
         old=s.get(Setting,freezes.KEY)
         before=old.value.get('freezes',[]) if old and isinstance(old.value,dict) else []
         s.merge(Setting(key=freezes.KEY,value={'freezes':rows}))
         audit(s,'change freezes',json.dumps({'actor':user['username'],'before':before,'after':rows,'previous_revision':body.expected_revision},sort_keys=True))
         s.commit()
         return freeze_view(s)
+@app.get('/api/operations/{host_id}/freeze')
+def get_host_freeze(host_id:str,user=Depends(admin_user)):
+    """Whether change freezes block dispatch to this server now, and until when."""
+    with Session() as s:
+        host_or_404(s,host_id);now=time.time()
+        try: active=freezes.active(s,now,host_id);clear_at=freezes.clear_at(s,now,host_id)
+        except (ValueError,TypeError,OverflowError):
+            return {'host_id':host_id,'frozen':True,'policy_valid':False,'active':[],'clear_at':None,
+                    'error':'Saved change freeze policy is malformed; dispatch remains blocked until an administrator repairs it.'}
+        return {'host_id':host_id,'frozen':bool(active),'policy_valid':True,'clear_at':clear_at,
+                'active':[{'start':row['start'],'end':row['end'],'reason':row['reason'],'owner':row['owner'],
+                           'scope':'fleet' if freezes.fleet_wide(row) else 'server'} for row in active]}
 
 class NotificationInput(BaseModel):
     enabled:bool=False
@@ -2430,6 +2602,57 @@ def metrics(user=Depends(viewer_user)):
         counts={'hosts':s.scalar(select(func.count()).select_from(Host).where(Host.deleted_at==0)),'queued_jobs':s.scalar(select(func.count()).select_from(Job).where(Job.state=='queued')),'open_alerts':s.scalar(select(func.count()).select_from(operations.Alert).where(operations.Alert.state=='open'))}
         return PlainTextResponse(''.join('mrpatchy_'+name+' '+str(value)+'\n' for name,value in counts.items()))
 
+@app.get('/api/operations/rollout-ring-definitions')
+def ring_definition_list(limit:int=Query(default=50,ge=1,le=100),
+                         offset:int=Query(default=0,ge=0,le=2**31-1),user=Depends(viewer_user)):
+    with Session() as s:
+        return rollout_ring_store.summaries(s,limit,offset)
+
+
+@app.get('/api/operations/rollout-ring-definitions/{ring_id}')
+def ring_definition_get(ring_id:str,user=Depends(viewer_user)):
+    with Session() as s:
+        result=rollout_ring_store.get(s,ring_id)
+        if result is None:raise HTTPException(404,'Ring definition not found')
+        return result
+
+
+@app.post('/api/operations/rollout-ring-definitions',status_code=201)
+def ring_definition_create(body:rollout_ring_store.DefinitionInput,user=Depends(admin_user)):
+    with Session() as s:
+        result=rollout_ring_store.create(s,body,user['username'])
+        try:s.commit()
+        except IntegrityError as error:
+            raise HTTPException(409,'Ring definition name is already in use') from error
+        return result
+
+
+@app.put('/api/operations/rollout-ring-definitions/{ring_id}')
+def ring_definition_replace(ring_id:str,body:rollout_ring_store.RevisionInput,user=Depends(admin_user)):
+    with Session() as s:
+        try:
+            result=rollout_ring_store.replace(s,ring_id,body,user['username'])
+            if result is None:raise HTTPException(404,'Ring definition not found')
+            s.commit()
+        except rollout_ring_store.RevisionConflict as error:
+            raise HTTPException(409,str(error)) from error
+        except IntegrityError as error:
+            raise HTTPException(409,'Ring definition name is already in use') from error
+        return result
+
+
+@app.delete('/api/operations/rollout-ring-definitions/{ring_id}',status_code=204)
+def ring_definition_delete(ring_id:str,expected_revision:int=Query(ge=1,le=2**31-1),user=Depends(admin_user)):
+    with Session() as s:
+        try:
+            if not rollout_ring_store.remove(s,ring_id,expected_revision,user['username']):
+                raise HTTPException(404,'Ring definition not found')
+            s.commit()
+        except rollout_ring_store.RevisionConflict as error:
+            raise HTTPException(409,str(error)) from error
+        return Response(status_code=204)
+
+
 class RolloutInput(BaseModel):
     hosts:list[str]=Field(min_length=2,max_length=50)
     packages:list[str]=Field(min_length=1,max_length=500)
@@ -2564,12 +2787,26 @@ def smtp_save(body:SMTPInput,user=Depends(admin_user)):
 class RecoveryPolicy(BaseModel):
     reboot:bool=False
     rollback:bool=False
+ROLLBACK_ADAPTER_GUIDANCE={
+    'missing':'No rollback adapter was found at /etc/mrpatchy/rollback on this server. Install a compatible adapter there.',
+    'symlink':'/etc/mrpatchy/rollback is a symlink. Install the adapter itself at that path.',
+    'not_regular':'/etc/mrpatchy/rollback must be a regular file. Install the adapter itself at that path.',
+    'owner':'/etc/mrpatchy/rollback is not owned by root. Verify the file and install it with root ownership.',
+    'writable':'/etc/mrpatchy/rollback is group- or world-writable. Verify the file and remove group and world write permissions.',
+    'not_executable':'The owner execute permission is missing on /etc/mrpatchy/rollback. Verify the file and make it executable by root.',
+    'unavailable':'The target could not inspect /etc/mrpatchy/rollback. Check the path and access on the managed server.',
+}
+
+
 @app.put('/api/operations/{host_id}/recovery')
 def recovery_policy(host_id:str,body:RecoveryPolicy,user=Depends(admin_user)):
     with host_change(host_id),Session() as s:
         h=host_or_404(s,host_id)
         status=ssh.call(h,{'action':'recovery-status'},lifecycle_blocking=False)
-        if body.rollback and not status['rollback_adapter']:raise HTTPException(409,'Install and validate a root-owned rollback adapter on this target first')
+        if body.rollback and status.get('rollback_adapter') is not True:
+            reason=status.get('rollback_adapter_error')
+            guidance=ROLLBACK_ADAPTER_GUIDANCE.get(reason) if isinstance(reason,str) else None
+            raise HTTPException(409,guidance or 'The target did not confirm a rollback adapter at /etc/mrpatchy/rollback. Check that a root-owned executable is installed on this server.')
         if body.reboot and not status['systemd']:raise HTTPException(409,'Automatic reboot requires systemd')
         s.merge(Setting(key='recovery:'+host_id,value=body.model_dump()));audit(s,'set recovery policy',host_id);s.commit()
     return {'ok':True,'capabilities':status}
@@ -2607,46 +2844,77 @@ def observability(host_id:str,body:ObservabilityInput,user=Depends(admin_user)):
         audit(s,'configure eBPF',host_id+' '+str(body.ebpf));s.commit()
     return result
 
+SPOOL_DEFAULT_CAPACITY_BYTES=48_000_000
+SPOOL_DEFAULT_RESERVE_BYTES=0
 class SpoolBatchInput(BaseModel):
     batch_limit_bytes:int=Field(ge=16*1024,le=1024*1024,strict=True)
+    # Omitted capacity/reserve keep the controller's last confirmed value (#1937), so
+    # changing only the batch size never silently resets them.
+    capacity_bytes:int|None=Field(default=None,ge=8_000_000,le=1_000_000_000,strict=True)
+    reserve_bytes:int|None=Field(default=None,ge=0,le=64_000_000_000,strict=True)
+
+def _spool_setting(value):
+    stored=value if isinstance(value,dict) else {}
+    def pick(key,default):
+        item=stored.get(key)
+        return item if type(item) is int else default
+    return {'capacity_bytes':pick('capacity_bytes',SPOOL_DEFAULT_CAPACITY_BYTES),
+            'reserve_bytes':pick('reserve_bytes',SPOOL_DEFAULT_RESERVE_BYTES)}
 
 @app.put('/api/operations/{host_id}/spool')
 def configure_spool(host_id:str,body:SpoolBatchInput,user=Depends(admin_user)):
     limit = body.batch_limit_bytes
-    expected = {'configured': True, 'version': 1, 'batch_limit_bytes': limit}
     with host_change(host_id),Session() as s:
         h = host_or_404(s, host_id)
+        current = s.get(Setting, 'spool:'+host_id)
+        settings = _spool_setting(current.value if current else None)
+        if body.capacity_bytes is not None: settings['capacity_bytes'] = body.capacity_bytes
+        if body.reserve_bytes is not None: settings['reserve_bytes'] = body.reserve_bytes
+        capacity, reserve = settings['capacity_bytes'], settings['reserve_bytes']
+        expected = {'configured': True, 'version': 1, 'batch_limit_bytes': limit, 'capacity_bytes': capacity, 'reserve_bytes': reserve}
+        request = {'action': 'spool-config', 'batch_limit_bytes': limit}
+        # Defaults are sent implicitly so a bridge from before #1937 can still apply them.
+        if capacity != SPOOL_DEFAULT_CAPACITY_BYTES or reserve != SPOOL_DEFAULT_RESERVE_BYTES:
+            request.update(capacity_bytes=capacity, reserve_bytes=reserve)
         rejected = False
         try:
-            result = ssh.call(h, {'action': 'spool-config', 'batch_limit_bytes': limit}, lifecycle_blocking=False)
+            result = ssh.call(h, request, lifecycle_blocking=False)
         except Exception as error:
             if ssh.request_unstarted(error):
                 raise
             rejected = isinstance(error, ssh.RemoteFailure)
             result = None
-        detail = f'{host_id} batch_limit_bytes={limit}'
-        if (result != expected or result['configured'] is not True
-                or type(result['version']) is not int or type(result['batch_limit_bytes']) is not int):
+        if isinstance(result, dict) and 'capacity_bytes' not in result and 'reserve_bytes' not in result:
+            # A bridge from before #1937 reports only the batch limit and applies the defaults.
+            result = {**result, 'capacity_bytes': SPOOL_DEFAULT_CAPACITY_BYTES, 'reserve_bytes': SPOOL_DEFAULT_RESERVE_BYTES}
+        detail = f'{host_id} batch_limit_bytes={limit} capacity_bytes={capacity} reserve_bytes={reserve}'
+        if (result != expected or result['configured'] is not True or type(result['version']) is not int
+                or any(type(result[key]) is not int for key in ('batch_limit_bytes', 'capacity_bytes', 'reserve_bytes'))):
             # The bridge lock serializes this observation with the original request.
             # A lost receipt must never cause a second configuration mutation.
             try:
                 observed = ssh.call(h, {'action': 'spool-config-status'}, timeout=10, lifecycle_blocking=False)
             except Exception:
                 observed = None
+            if isinstance(observed, dict) and 'capacity_bytes' not in observed and 'reserve_bytes' not in observed:
+                observed = {**observed, 'capacity_bytes': SPOOL_DEFAULT_CAPACITY_BYTES, 'reserve_bytes': SPOOL_DEFAULT_RESERVE_BYTES}
             if (isinstance(observed, dict) and type(observed.get('version')) is int and observed['version'] == 1
                     and type(observed.get('batch_limit_bytes')) is int
                     and 16*1024 <= observed['batch_limit_bytes'] <= 1024*1024
+                    and type(observed.get('capacity_bytes')) is int and type(observed.get('reserve_bytes')) is int
                     and type(observed.get('active')) is bool):
-                detail += f" observed_batch_limit_bytes={observed['batch_limit_bytes']} active={observed['active']}"
+                detail += (f" observed_batch_limit_bytes={observed['batch_limit_bytes']} observed_capacity_bytes={observed['capacity_bytes']}"
+                           f" observed_reserve_bytes={observed['reserve_bytes']} active={observed['active']}")
             else:
                 observed = None
                 detail += ' target state unverified'
-            if rejected or observed is None or not observed['active'] or observed['batch_limit_bytes'] != limit:
+            if (rejected or observed is None or not observed['active'] or observed['batch_limit_bytes'] != limit
+                    or observed['capacity_bytes'] != capacity or observed['reserve_bytes'] != reserve):
                 audit(s, 'configure agent spool failed', detail)
                 s.commit()
                 raise HTTPException(502, 'Target did not confirm the requested spool configuration. Check collector state before retrying.')
             detail += ' verified by readback'
-        s.merge(Setting(key='spool:'+host_id, value={'version': 1, 'batch_limit_bytes': limit}))
+        s.merge(Setting(key='spool:'+host_id, value={'version': 1, 'batch_limit_bytes': limit, 'capacity_bytes': capacity, 'reserve_bytes': reserve}))
         audit(s, 'configure agent spool', detail)
         s.commit()
     return expected
@@ -3671,6 +3939,10 @@ def security_plan_queue(host_id:str,incident_id:str,body:SecurityPlanInput|None=
                 if recent>=10:raise HTTPException(429,'Legacy incident plan limit is 10 per hour across the fleet')
             payload={'incident_id':row.id}
             if body and body.include_related:payload['include_related']=True
+            # Freeze the model route so a later settings change cannot redirect this job (#1939).
+            try:ai_route=incidents.frozen_route(s)
+            except ValueError as error:raise HTTPException(409,str(error)) from error
+            if ai_route:payload['ai_route']=ai_route
             job_id=worker.enqueue(s,host_id,'security-plan',payload)
             audit(s,'security AI evidence scope selected',host_id+' '+row.id+' '+user['username']+' related='+str(bool(payload.get('include_related'))));s.commit()
             return {'job_id':job_id}
@@ -4148,8 +4420,14 @@ def queue_startup_plan(host_id:str,incident_id:str,body:StartupPlanRequest,user=
         if config(s)['ai_control_mode']=='legacy':
             count=s.scalar(select(func.count()).select_from(Job).where(Job.action.in_(['security-plan','startup-plan']),Job.created>time.time()-3600))
             if count>=10:raise HTTPException(429,'Legacy incident plan limit is 10 per hour across the fleet')
+        payload={'incident_id':row.id,'expected_updated':repr(row.updated)}
+        current=ai_connections.resolve(config(s),ai_connections.active_routes(s),'startup_plan')
+        if current['ok']:
+            # Freeze the model route so a later settings change cannot redirect this job.
+            try:payload['ai_route']=startup_ai.route(s)
+            except ValueError as error:raise HTTPException(409,str(error)) from error
         # Preserve the exact revision through MySQL's JSON number serialization.
-        return {'job_id':worker.enqueue(s,host_id,'startup-plan',{'incident_id':row.id,'expected_updated':repr(row.updated)})}
+        return {'job_id':worker.enqueue(s,host_id,'startup-plan',payload)}
 
 @app.post('/api/hosts/{host_id}/security/persistence-incidents/{incident_id}/plans/{plan_id}/approve')
 def approve_startup_plan(host_id:str,incident_id:str,plan_id:str,body:SecurityPlanApproval,user=Depends(admin_user)):

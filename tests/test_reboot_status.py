@@ -34,11 +34,13 @@ def test_agent_counts_rpm_marker_only_for_the_current_boot(tmp_path):
 
 
 def test_agent_inventory_includes_reboot_report(monkeypatch):
+    posture = {'version': 1, 'collected_at': 123, 'settings': {}}
+    monkeypatch.setattr(agent, 'inventory_posture', lambda bridge: posture)
     monkeypatch.setattr(agent, 'reboot_state', lambda: {'required': True, 'packages': [], 'packages_truncated': False})
     monkeypatch.setattr(agent.Path, 'exists', lambda self: False)
     import target.rpm_support as rpm_support
     monkeypatch.setattr(rpm_support, 'local_inventory', lambda: {'package_manager': 'rpm'})
-    assert agent.inventory() == {'package_manager': 'rpm', 'reboot': {'required': True, 'packages': [], 'packages_truncated': False}}
+    assert agent.inventory() == {'package_manager': 'rpm', 'reboot': {'required': True, 'packages': [], 'packages_truncated': False}, 'ssh_posture': posture}
 
 
 @pytest.mark.parametrize('value', [

@@ -83,12 +83,12 @@ def test_bridge_persists_validated_configuration_before_restart(tmp_path, monkey
 
     result = bridge.handle({"action": "spool-config", "batch_limit_bytes": 32 * 1024})
 
-    assert result == {"configured": True, "version": 1, "batch_limit_bytes": 32 * 1024}
+    assert result == {"configured": True, "version": 1, "batch_limit_bytes": 32 * 1024, "capacity_bytes": 48_000_000, "reserve_bytes": 0}
     assert json.loads((tmp_path / "spool.json").read_text()) == {"version": 1, "batch_limit_bytes": 32 * 1024}
     assert (tmp_path / "spool.json").stat().st_mode & 0o777 == 0o600
     assert calls == [["systemctl", "restart", "mrpatchy-agent"]]
     assert bridge.handle({"action": "spool-config-status"}) == {
-        "version": 1, "batch_limit_bytes": 32 * 1024, "active": True,
+        "version": 1, "batch_limit_bytes": 32 * 1024, "capacity_bytes": 48_000_000, "reserve_bytes": 0, "active": True,
     }
     assert len(calls) == 1
 
@@ -163,12 +163,12 @@ def test_admin_api_confirms_persists_and_audits_target_setting(admin, monkeypatc
     monkeypatch.setattr(main.ssh, "call", remote)
     response = admin.put(f"/api/operations/{host_id}/spool", json={"batch_limit_bytes": 32 * 1024})
     assert response.status_code == 200
-    assert response.json() == {"configured": True, "version": 1, "batch_limit_bytes": 32 * 1024}
+    assert response.json() == {"configured": True, "version": 1, "batch_limit_bytes": 32 * 1024, "capacity_bytes": 48_000_000, "reserve_bytes": 0}
     assert calls == [(host_id, {"action": "spool-config", "batch_limit_bytes": 32 * 1024}, {"lifecycle_blocking": False})]
     with Session() as session:
-        assert session.get(Setting, "spool:" + host_id).value == {"version": 1, "batch_limit_bytes": 32 * 1024}
+        assert session.get(Setting, "spool:" + host_id).value == {"version": 1, "batch_limit_bytes": 32 * 1024, "capacity_bytes": 48_000_000, "reserve_bytes": 0}
         record = session.query(Audit).filter_by(action="configure agent spool").one()
-        assert record.detail == host_id + " batch_limit_bytes=32768"
+        assert record.detail == host_id + " batch_limit_bytes=32768 capacity_bytes=48000000 reserve_bytes=0"
 
 
 def test_admin_api_rejects_invalid_values_roles_and_unconfirmed_receipts(admin, monkeypatch):
@@ -215,7 +215,7 @@ def test_lost_spool_receipt_uses_readback_without_replay(admin, monkeypatch, obs
     with Session() as session:
         setting = session.get(Setting, "spool:" + host_id)
         if expected_status == 200:
-            assert setting.value == {"version": 1, "batch_limit_bytes": MINIMUM}
+            assert setting.value == {"version": 1, "batch_limit_bytes": MINIMUM, "capacity_bytes": 48_000_000, "reserve_bytes": 0}
             assert "verified by readback" in session.query(Audit).filter_by(action="configure agent spool").one().detail
         else:
             assert setting is None

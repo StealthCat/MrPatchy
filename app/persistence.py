@@ -339,6 +339,40 @@ def validate_autofs(autofs,path):
     return 1
 
 
+# autofs master-map selection inputs (#1375 increment 6): the agent reduces autofs.conf and the service
+# environment file to the lines app/autofs_program_maps.select_master_map reads. Every line must be one of
+# the reduced forms; anything else (another setting, a comment, a secret) is rejected.
+AUTOFS_CONF='/etc/autofs.conf'
+AUTOFS_ENVIRONMENT_FILES=('/etc/default/autofs','/etc/sysconfig/autofs')
+AUTOFS_CONFIG_ERRORS=('over_limit','binary','not_utf8')
+AUTOFS_OVER_LIMIT_LINE='#'*255
+_AUTOFS_SECTION=re.compile(r'\[[ \t]*[A-Za-z0-9_./-]+[ \t]*\][ \t]*')
+_AUTOFS_VALUE=re.compile(r'[^\s"\'#\\$`]+')
+
+
+def _autofs_config_line(line,setting,environment):
+    if line in ('','[',AUTOFS_OVER_LIMIT_LINE,setting,setting+'=') or _AUTOFS_SECTION.fullmatch(line):return True
+    if environment and line in ('OPTIONS','OPTIONS='):return True
+    key,sep,value=line.partition('=')
+    return bool(sep) and key.lower()==setting.lower() and bool(_AUTOFS_VALUE.fullmatch(value))
+
+
+def validate_autofs_config(report,path):
+    """Strictly validate reduced autofs.conf or autofs environment-file text (#1375 increment 6)."""
+    if path!=AUTOFS_CONF and path not in AUTOFS_ENVIRONMENT_FILES:raise ValueError('autofs configuration outside its files')
+    if not isinstance(report,dict) or set(report)!=AUTOFS_KEYS:raise ValueError('Invalid autofs configuration')
+    text,error=report['text'],report['error']
+    if error is not None:
+        if error not in AUTOFS_CONFIG_ERRORS or text is not None:raise ValueError('Invalid autofs configuration')
+        return 0
+    if type(text) is not str or len(text)>AUTOFS_TEXT_LIMIT or '\x00' in text or any(0xd800<=ord(c)<=0xdfff for c in text):
+        raise ValueError('Invalid autofs configuration')
+    environment=path!=AUTOFS_CONF
+    setting='MASTER_MAP_NAME' if environment else 'master_map_name'
+    if not all(_autofs_config_line(line,setting,environment) for line in text.split('\n')):raise ValueError('Invalid autofs configuration line')
+    return 1
+
+
 # Dovecot (#1620): the agent reduces every regular file under /etc/dovecot to the statement stream
 # app/dovecot_services reads. Only section headers, include patterns and the global/service keys the
 # contract evaluates keep values; every other value is dropped by the agent.
@@ -1157,9 +1191,35 @@ def dkms_reads(path):
     return False
 
 
+# Hook program bits (#1524 increment 5): mirrors target/agent.py dkms_hook_paths/dkms_hook_bits. Only a parsed
+# module dkms.conf may carry them: the relative paths its literal hook assignments name, sorted and unique, with
+# the lstat kind and, for a regular file only, whether an execute bit is set.
+DKMS_HOOK_PATH=re.compile(r'[A-Za-z0-9_.+-]+(?:/[A-Za-z0-9_.+-]+){0,15}')
+DKMS_HOOK_KINDS=('regular','symlink','directory','other','absent','unreadable')
+DKMS_HOOK_LIMIT=16
+
+
+def validate_dkms_hook_programs(items):
+    if not isinstance(items,list) or len(items)>DKMS_HOOK_LIMIT:raise ValueError('Invalid DKMS hook programs')
+    previous=None
+    for item in items:
+        if not isinstance(item,dict) or set(item)!={'path','kind','executable'}:raise ValueError('Invalid DKMS hook program')
+        rel,kind,executable=item['path'],item['kind'],item['executable']
+        if not isinstance(rel,str) or len(rel)>1024 or not DKMS_HOOK_PATH.fullmatch(rel) or any(p in ('.','..') for p in rel.split('/')):
+            raise ValueError('Invalid DKMS hook program path')
+        if previous is not None and rel<=previous:raise ValueError('Unsorted DKMS hook programs')
+        if kind not in DKMS_HOOK_KINDS or (type(executable) is not bool if kind=='regular' else executable is not None):
+            raise ValueError('Invalid DKMS hook program kind')
+        previous=rel
+
+
 def validate_dkms(report,path):
     """Strictly validate the /etc/dkms lines reported by newer agents (#1524)."""
     if not dkms_reads(path):raise ValueError('DKMS lines outside the /etc/dkms and module dkms.conf files dkms sources')
+    if isinstance(report,dict) and 'hook_programs' in report:
+        if not dkms_module_conf(path) or report.get('parsed') is not True:raise ValueError('DKMS hook programs outside a parsed module dkms.conf')
+        validate_dkms_hook_programs(report['hook_programs'])
+        report={k:v for k,v in report.items() if k!='hook_programs'}
     if not isinstance(report,dict) or set(report)!=DKMS_KEYS or type(report['parsed']) is not bool or type(report['truncated']) is not bool:
         raise ValueError('Invalid DKMS lines')
     lines,withheld=report['lines'],report['withheld']
@@ -1303,6 +1363,8 @@ COLLECTD_ERRORS=('nul_byte','invalid_utf8','too_deep')
 COLLECTD_ITEM_LIMIT=2000
 COLLECTD_VALUE_LIMIT=4096
 COLLECTD_VALUES=64
+COLLECTD_ACCOUNTS=128
+COLLECTD_ID_MAX=2**32-2
 COLLECTD_LINES=1024*1024+1
 COLLECTD_TOP=('include','loadplugin','autoloadplugin','plugindir','plugin')
 COLLECTD_SYNTAX=('option_without_value','expecting_eol','unexpected_block_end','block_name_expected',
@@ -1344,7 +1406,8 @@ COLLECTD_OPTION_BLOCKS=('loadplugin','autoloadplugin','plugindir')
 def validate_collectd(report,path):
     """Strictly validate the collectd configuration items reported by newer agents (#1551)."""
     if not collectd_reads(path):raise ValueError('collectd items outside the collectd configuration')
-    if not isinstance(report,dict) or set(report)!=COLLECTD_KEYS:raise ValueError('Invalid collectd items')
+    # Agents from increment 4 also report the NSS lookups of the Exec account names; older agents do not.
+    if not isinstance(report,dict) or set(report)-{'accounts'}!=COLLECTD_KEYS:raise ValueError('Invalid collectd items')
     for key in ('parsed','truncated','redacted'):
         if type(report[key]) is not bool:raise ValueError('Invalid collectd items')
     items=report['items']
@@ -1353,6 +1416,7 @@ def validate_collectd(report,path):
     if not report['parsed']:
         if report['error'] not in COLLECTD_ERRORS or items or report['syntax_error'] is not None or report['dropped'] or report['truncated'] or report['redacted']:
             raise ValueError('Invalid collectd error')
+        _collectd_accounts(report,set(),set())
         return 0
     if report['error'] is not None:raise ValueError('Invalid collectd error')
     error=report['syntax_error']
@@ -1360,6 +1424,7 @@ def validate_collectd(report,path):
         if (not isinstance(error,dict) or set(error)!={'line','reason'} or error['reason'] not in COLLECTD_SYNTAX
                 or type(error['line']) is not int or not 0<error['line']<=COLLECTD_LINES or items or report['dropped'] or report['truncated'] or report['redacted']):
             raise ValueError('Invalid collectd syntax error')
+        _collectd_accounts(report,set(),set())
         return 0
     total=0;previous=0
     for item in items:
@@ -1382,7 +1447,33 @@ def validate_collectd(report,path):
             if child['children']!=[] or not item['line']<child['line']:raise ValueError('Invalid collectd child')
         total+=1+len(children)
     if total>COLLECTD_ITEM_LIMIT:raise ValueError('Too many collectd items')
+    users=set();groups=set()
+    for item in items:
+        if item['key'].lower()!='plugin':continue
+        for child in item['children']:
+            values=child['values']
+            if child['key'].lower() in ('exec','notificationexec') and values and values[0][0]=='string':
+                user,sep,group=values[0][1].partition(':');users.add(user)
+                if sep and group:groups.add(group)
+    # A truncated report is not evaluated, so it carries no lookups.
+    _collectd_accounts(report,set() if report['truncated'] else users,set() if report['truncated'] else groups)
     return len(items)
+
+
+def _collectd_accounts(report,users,groups):
+    """Only the user and group names the file's Exec lines name may be looked up (no other passwd/group entry leaves the host)."""
+    if 'accounts' not in report:return
+    accounts=report['accounts']
+    if not isinstance(accounts,dict) or set(accounts)!={'passwd','group','complete'} or type(accounts['complete']) is not bool:raise ValueError('Invalid collectd accounts')
+    passwd,table=accounts['passwd'],accounts['group']
+    # Lookups cut short by the inventory deadline report nothing, so no name is mistaken for a missing account.
+    if not accounts['complete'] and (passwd or table):raise ValueError('Invalid collectd accounts')
+    if not isinstance(passwd,dict) or not isinstance(table,dict) or len(passwd)>COLLECTD_ACCOUNTS or len(table)>COLLECTD_ACCOUNTS:raise ValueError('Invalid collectd accounts')
+    if not set(passwd)<=users or not set(table)<=groups:raise ValueError('collectd account not named by an Exec line')
+    def number(value):return type(value) is int and 0<=value<=COLLECTD_ID_MAX
+    for entry in passwd.values():
+        if not isinstance(entry,list) or len(entry)!=2 or not all(number(v) for v in entry):raise ValueError('Invalid collectd accounts')
+    if not all(number(v) for v in table.values()):raise ValueError('Invalid collectd accounts')
 
 
 # Squid (#1519): the agent splits /etc/squid/squid.conf and every other regular file under /etc/squid into the logical lines Squid 6.10 reads (target/agent.py
@@ -1537,8 +1628,8 @@ def validate_haproxy(report,path):
 
 
 def metadata(row):
-    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git/D-Bus service detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service')} if row is not None else None
+    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/autofs configuration/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git/D-Bus service detail, for comparisons and incident evidence."""
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service')} if row is not None else None
 
 
 def validate_systemctl_release(report):
@@ -1629,6 +1720,9 @@ def validate(inventory):
         if 'autofs' in row:
             if row['kind']!='regular':raise ValueError('autofs master map requires a regular file')
             validate_autofs(row['autofs'],path)
+        if 'autofs_config' in row:
+            if row['kind']!='regular':raise ValueError('autofs configuration requires a regular file')
+            validate_autofs_config(row['autofs_config'],path)
         if 'clamav' in row:
             if row['kind']!='regular':raise ValueError('ClamAV options require a regular file')
             validate_clamav(row['clamav'],path)
@@ -1704,6 +1798,10 @@ def validate(inventory):
 # kdump configuration (#1538): kdump_pre, kdump_post, kdump_emergency and core_collector run as
 # root in the crash-capture environment after a kernel crash.
 # autofs master map (#1375): automount runs program maps it names as root on every key lookup.
+# autofs configuration (#1375 increment 4): automount reads master_map_name and the other [autofs] settings
+# from /etc/autofs.conf, and the packaged unit passes OPTIONS from /etc/default/autofs (Debian family) or
+# /etc/sysconfig/autofs (RPM family), which automount also reads for settings such as MASTER_MAP_NAME.
+# These three files only (not autofs_ldap_auth.conf or the map files), metadata and SHA-256.
 # keyutils request-key configuration (#1632): the kernel's key upcall runs /sbin/request-key as
 # root, which runs the program the best-matching rule names with requester-chosen arguments.
 # ClamAV configuration (#1607): clamd runs VirusEvent on every detection and freshclam runs its
@@ -1746,6 +1844,8 @@ def validate(inventory):
 # HAProxy configuration (#1555): the master forks program sections and runs lua-load files while it parses
 # haproxy.cfg, as root under the packaged unit, and workers fork external-check commands; /etc/haproxy on
 # both families, and the /etc/default/haproxy (Debian) or /etc/sysconfig/haproxy (RPM) unit environment files only.
+# ifplugd (#1377 increment 4): ifplugd runs /etc/ifplugd/ifplugd.action and the action.d programs through run-parts
+# as root on link up/down; the init script and udev agent source /etc/default/ifplugd as root shell. Metadata/SHA-256 only.
 # DKMS (#1524): dkms sources /etc/dkms/framework.conf, framework.conf.d/*.conf and per-module overrides
 # such as /etc/dkms/<module>.conf with bash as root on every add, build, install and status; /etc/dkms only.
 # The /usr/src listing (#1524 increment 4) captures only each /usr/src/<module>-<version>/dkms.conf, which dkms
@@ -1753,26 +1853,50 @@ def validate(inventory):
 # PostgreSQL data directories (#1597): /var/lib/postgresql/<version>/<cluster>/postgresql.auto.conf only,
 # written by ALTER SYSTEM and read last by the server; and the RPM-family /var/lib/pgsql/data and
 # /var/lib/pgsql/<version>/data postgresql.conf and postgresql.auto.conf only (increment 5).
+# cloud-init script directories (#1271 increment 2): the final-stage scripts_per_boot, scripts_per_instance,
+# scripts_per_once and scripts_vendor modules run every executable regular file in per-boot, per-instance,
+# per-once and vendor as root; /var/lib/cloud/scripts only, listed only while no saved custom path overlaps it.
 # pam_namespace (#1564): every login session that polyinstantiates a directory runs namespace.init or a
 # per-directory iscript= as root; /etc/security/namespace.conf, namespace.d and namespace.init only.
 # D-Bus system service directories (#1874 increment 2): on demand, dbus-daemon --system asks systemd to start a
 # *.service file's SystemdService= unit or has the setuid-root launch helper run its Exec= as User=;
 # /usr/local/share, /usr/share and the pre-usrmerge /lib dbus-1/system-services, top-level *.service files only,
 # each listed only while no saved custom path overlaps it.
+# Exim (#1887 increment 2): the Debian-family /etc/exim4 (conf.d, exim4.conf.template, update-exim4.conf.conf),
+# the generated /var/lib/exim4 (config.autogenerated, the file exim4 actually reads there) and the RPM-family
+# /etc/exim; pipe transports, queryprogram routers and ${run} expansions in them run commands while Exim
+# handles mail. Metadata and SHA-256 only.
+# GDM (#1405 increment 2): the Debian-family /etc/gdm3 and the upstream/RPM-family /etc/gdm; gdm runs the
+# Init, PostLogin, PreSession and PostSession scripts there as root, and a failing PostLogin or PreSession
+# script blocks the login. custom.conf/daemon.conf selects Wayland and XDMCP. Metadata and SHA-256 only.
 ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
+                        # System Mercurial configuration (#1932 increment 2): hgrc and hgrc.d/*.rc; every hg invocation
+                        # runs its [hooks] shell commands, loads its [extensions] and offers its ! shell aliases.
+                        # Metadata and SHA-256 only.
+                        '/etc/mercurial',
+                        # kdump hook directories (#1538 increment 4): /etc/kdump/pre.d, post.d and emergency.d; the
+                        # kdump-utils capture environment runs their executable entries as root after a kernel
+                        # crash. Metadata and SHA-256 only.
+                        '/etc/kdump',
                         '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/request-key.d',
                         '/etc/clamav','/etc/clamd.d','/etc/freshclam.conf','/etc/dovecot',
                         '/etc/swanctl','/etc/strongswan','/etc/strongswan.conf','/etc/strongswan.d','/etc/ipsec.conf','/etc/ipsec.d','/etc/service','/etc/runit','/etc/sv','/etc/lighttpd',
                         '/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf','/etc/lvm',
-                        '/etc/postgresql','/var/lib/postgresql','/var/lib/pgsql',
+                        '/etc/autofs.conf','/etc/default/autofs','/etc/sysconfig/autofs',
+                        '/etc/postgresql','/var/lib/postgresql','/var/lib/pgsql','/var/lib/cloud/scripts',
                         '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
                         '/etc/syslog-ng','/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                         '/etc/collectd','/etc/collectd.conf','/etc/collectd.d',
                         '/etc/samba','/etc/sysconfig/samba',
                         '/etc/cups',
+                        # fail2ban (#1263 increment 2): hash all configuration as metadata and SHA-256 only.
+                        '/etc/fail2ban',
                         '/etc/squid',
                         '/etc/haproxy','/etc/default/haproxy','/etc/sysconfig/haproxy',
+                        '/etc/ifplugd','/etc/default/ifplugd',
                         '/etc/dkms','/usr/src',
+                        '/etc/exim4','/var/lib/exim4','/etc/exim',
+                        '/etc/gdm3','/etc/gdm',
                         '/etc/security/namespace.conf','/etc/security/namespace.d','/etc/security/namespace.init')+DBUS_SERVICE_DIRS
 NEWLY_IN_SCOPE_NOTE=(' Newly covered built-in paths are not in the earlier inventory, so they are listed separately '
                      'and not reported as added; collect a new baseline to include them in future comparisons.')

@@ -144,14 +144,14 @@ async function overview(revision=renderRevision){
   await fleetFileStatus(revision,$('#content'),'overview');return;
  }
  const snapshot=[...hosts];
- const [d,spool]=requested==='overview/findings'?[]:await Promise.all([api('/dashboard'),api('/spool-health').catch(()=>null)]);
+ const [d,spool]=['overview/findings','overview/lifecycle'].includes(requested)?[]:await Promise.all([api('/dashboard'),api('/spool-health').catch(()=>null)]);
  if(!currentView(revision,'overview'))return;
  // A navigation that landed while the dashboard loaded owns the address; never rewrite it to #overview.
  const addressUnchanged=(location.hash.slice(1)||'overview')===requested;
  const root=$('#content'),now=Date.now()/1000,observations=snapshot.map(host=>({host,...fleetObservation(host,now)}));
- const section=requested==='overview/attention'?'attention':requested==='overview/monitoring'?'monitoring':requested==='overview/findings'?'findings':'summary';
- if(addressUnchanged&&!['overview','overview/attention','overview/monitoring','overview/findings'].includes(requested))history.replaceState(null,'','#overview');
- const entries=[['summary','Summary'],['attention','Server attention'],['monitoring','Monitoring'],['findings','Integrity findings'],...(isAdmin()?[['files','File status']]:[])];
+ const section=requested==='overview/attention'?'attention':requested==='overview/monitoring'?'monitoring':requested==='overview/findings'?'findings':requested==='overview/lifecycle'?'lifecycle':'summary';
+ if(addressUnchanged&&!['overview','overview/attention','overview/monitoring','overview/findings','overview/lifecycle'].includes(requested))history.replaceState(null,'','#overview');
+ const entries=[['summary','Summary'],['attention','Server attention'],['monitoring','Monitoring'],['findings','Integrity findings'],['lifecycle','OS support'],...(isAdmin()?[['files','File status']]:[])];
  const labels=Object.fromEntries(entries),link=key=>key==='summary'?'#overview':'#overview/'+key;
  $('#breadcrumb').textContent='Workspace / Overview / '+labels[section];document.title=labels[section]+' · Fleet Overview · Mr Patchy';
  const navigation='<nav class="overview-sections" aria-label="Fleet overview pages">'+PatchyUI.sectionNavigation(entries,section,link,entries.map(item=>item[0]),[])+'</nav>';
@@ -168,6 +168,8 @@ async function overview(revision=renderRevision){
  const stat=(label,value,detail,icon,style='',href='')=>`<${href?'a href="'+href+'"':'div'} class="stat ${style}">${PatchyUI.icon(icon)}<label>${label}</label><strong>${esc(value)}</strong><small>${detail}</small></${href?'a':'div'}>`;
  const intro=section==='findings'
   ?heading('Fleet integrity findings','Latest stored findings for enabled servers. Open a server to review its available records.')
+  :section==='lifecycle'
+  ?heading('OS support and migration','Servers whose verified release has ended, has passed standard support, or is inside the configured warning window. This report starts or schedules nothing.')
   :heading(section==='summary'?'Fleet overview':section==='attention'?'Server attention':'Monitoring coverage',section==='summary'?'Server contact, pending updates and patch deadlines.':section==='attention'?'Review contact gaps and stored findings before deciding what to do.':'Expected timing does not prove that a check succeeded.','<button class="primary" data-admin data-action="add">+ Add server</button>');
  const notice='<p class="help fleet-snapshot-note">This page combines stored snapshots, not a live health probe. Disabled servers are excluded from package totals. Contact freshness does not verify individual collectors, Docker readiness or malware protection.</p>';
  const tile=row=>`<article class="fleet-observation"><div class="fleet-observation-title">${PatchyUI.icon('servers')}<h3><a href="${serverLink(row.host.id)}">${esc(row.host.name)}</a></h3>${badge(row.kind)}</div><p class="help">${esc(row.host.address)} · ${esc(row.host.architecture||'Architecture not reported')}</p><strong>${esc(row.label)}</strong><p>${esc(row.reason)}</p><p class="help">Last contact: ${date(row.host.last_seen)}</p><a class="button" href="${serverLink(row.host.id)}">Open server →</a></article>`;
@@ -186,6 +188,8 @@ async function overview(revision=renderRevision){
   content=`<section class="card fleet-reading"><div class="toolbar" id="fleet-review-controls"><label>Find a server<input type="search" id="fleet-review-search" value="${esc(fleetReviewContext.q)}" placeholder="Name or address"></label><label>Review group<select id="fleet-review-filter"><option value="attention">Needs review</option><option value="all">All servers</option><option value="stale">Expired contact</option><option value="unknown">Unknown freshness</option><option value="disabled">Management disabled</option><option value="recent">Recent contact</option></select></label><button id="fleet-review-reset">Reset filters</button></div><p class="help" id="fleet-review-count" role="status"></p><div id="fleet-review-cards"></div><div class="actions"><button id="fleet-review-prev">Previous</button><span class="help" id="fleet-review-page"></span><button id="fleet-review-next">Next</button></div></section>`;
  }else if(section==='findings'){
   content='<section class="card" id="fleet-integrity-findings"></section>';
+ }else if(section==='lifecycle'){
+  content='<section class="card fleet-reading" id="fleet-os-migration" aria-live="polite"><p class="help">Loading the migration queue…</p></section>';
  }else{
   content=`<div class="fleet-summary-grid"><section class="card fleet-reading"><h2>Collection & timing</h2><dl class="fleet-coverage-list"><div><dt>Repository checks</dt><dd>Configured every ${esc(d.repo_minutes)} minutes; package candidates come from central signed metadata.</dd></div><div><dt>Process observations</dt><dd>Normally sampled every 30 seconds. Short-lived activity can be missed.</dd></div><div><dt>Integrity observations</dt><dd>Managed files are normally checked every five minutes. This is bounded coverage, not a full filesystem scan.</dd></div><div><dt>Contact freshness</dt><dd>This view uses a two-minute window. Missing, expired or future timestamps cannot certify availability. Check each server's System & collector page for independent collection times.</dd></div></dl></section><section class="hero fleet-guide"><div><h2>AI and collection coverage</h2><p>AI triage is optional. Per-server pause and global policy govern provider calls; deterministic collection continues. Historical findings remain available.</p><a class="button" href="#servers">Choose a server →</a></div>${PatchyUI.mascot('inspect')}</section></div>
    <section class="card fleet-reading"><h2>Coverage has boundaries</h2><p>Recent contact is not proof that patching succeeded, a reboot took effect, an endpoint is clean, or every collector is current. Package totals describe retained inventory for enabled servers; held packages may still have candidates.</p><p>Review target errors, individual collection timestamps and operation outcomes. The deployment-health dashboard, remote readiness and expanded automatic protection remain unfinished.</p><div class="quick-links"><a href="#activity">${PatchyUI.icon('activity')} Review operation outcomes</a><a href="#servers">${PatchyUI.icon('servers')} Open server details</a>${isAdmin()?'<a href="#security">'+PatchyUI.icon('shield')+' Review security coverage</a><a href="#activity/workers">'+PatchyUI.icon('activity')+' Inspect worker reports</a>':''}</div></section>`;
@@ -196,6 +200,7 @@ async function overview(revision=renderRevision){
   renderFleetIntegrityFindings(root.querySelector('#fleet-integrity-findings'),integrityRows());
   return;
  }
+ if(section==='lifecycle'){renderOsMigrationQueue(root.querySelector('#fleet-os-migration'),revision);return;}
  if(section!=='attention')return;
  const state=fleetReviewContext,search=$('#fleet-review-search'),filter=$('#fleet-review-filter');filter.value=state.filter;
  const draw=()=>{
@@ -208,6 +213,29 @@ async function overview(revision=renderRevision){
  $('#fleet-review-reset').onclick=()=>{Object.assign(state,{q:'',filter:'attention',offset:0});search.value='';filter.value='attention';draw();search.focus();};
  bindPager(state,12,'#fleet-review',draw);
  draw();
+}
+const osMigrationContext={offset:0,evidence:0};
+async function renderOsMigrationQueue(root,revision){
+ const size=50,state=osMigrationContext;
+ let result;
+ try{result=await api('/os-lifecycle/migration-queue?'+new URLSearchParams({limit:size,offset:state.offset,evidence_limit:size,evidence_offset:state.evidence}));}
+ catch(error){if(currentView(revision,'overview')&&root.isConnected){root.innerHTML=empty('Migration queue could not be loaded',esc(error.message),'<button id="os-migration-retry">Retry</button>');root.querySelector('#os-migration-retry').onclick=()=>renderOsMigrationQueue(root,revision);}return;}
+ if(!currentView(revision,'overview')||!root.isConnected)return;
+ const days=n=>n<0?Math.abs(n).toLocaleString()+' day'+(n===-1?'':'s')+' ago':n===0?'today':'in '+n.toLocaleString()+' day'+(n===1?'':'s');
+ const path=c=>c?esc(c.label)+' <span class="help">('+esc(c.method)+')</span>':'<span class="help">None known</span>';
+ const windowNote=result.warning_days?'Warning window: '+esc(result.warning_days)+' days.':'The advance warning window is off; only ended or past-standard releases are listed.';
+ const groups=result.groups.map(g=>`<section class="os-migration-group" aria-label="${esc(g.label)}"><h3>${esc(g.label)}</h3><p class="help">Earliest deadline ${esc(g.deadline)} · Supported path: ${path(g.candidate)}</p><div class="table-wrap"><table><thead><tr><th>Server</th><th>Phase</th><th>Deadline</th><th>Days remaining</th><th>Last contact</th></tr></thead><tbody>${g.servers.map(r=>`<tr><td><a href="${serverLink(r.host_id)}">${esc(r.name)}</a></td><td>${esc(r.phase_label)}${r.coverage_gaps.length?'<br><span class="help">'+r.coverage_gaps.map(esc).join(' ')+'</span>':''}</td><td>${esc(r.deadline)}</td><td>${esc(days(r.days_remaining))}</td><td>${date(r.last_seen)}</td></tr>`).join('')}</tbody></table></div></section>`).join('');
+ const ev=result.needs_evidence,evidence=ev.items.map(r=>`<tr><td><a href="${serverLink(r.host_id)}">${esc(r.name)}</a></td><td>${esc([r.vendor,r.release].filter(Boolean).join(' ')||'Not identified')}</td><td>${esc(r.reason)}</td></tr>`).join('');
+ const pager=(prefix,offset,total)=>total>size?`<div class="actions"><button id="${prefix}-prev"${offset?'':' disabled'}>Previous</button><span class="help">Page ${offset/size+1} of ${Math.ceil(total/size)}</span><button id="${prefix}-next"${offset+size>=total?' disabled':''}>Next</button></div>`:'';
+ root.innerHTML=`<div class="card-head"><div><h2>Migration queue</h2><p class="help" role="status">${result.total.toLocaleString()} server${result.total===1?'':'s'} to plan, sorted by deadline. ${windowNote} Lifecycle catalog reviewed ${esc(result.catalog_reviewed)}.</p></div></div>
+  ${groups||empty('No verified release needs migrating','No enabled server with verified lifecycle evidence is past standard support or inside the warning window. Servers listed under Needs evidence are not included.')}
+  ${pager('os-migration',state.offset,result.total)}
+  <h2>Needs evidence (${ev.total.toLocaleString()})</h2><p class="help">Missing, stale, unmatched or unsupported releases. These are not verified as supported and are never counted as safe.</p>
+  ${evidence?`<div class="table-wrap"><table><thead><tr><th>Server</th><th>Reported release</th><th>Why</th></tr></thead><tbody>${evidence}</tbody></table></div>`:'<p class="help">Every enabled server has current, matched lifecycle evidence.</p>'}
+  ${pager('os-evidence',state.evidence,ev.total)}
+  <p class="help">This page is a report. It never starts, schedules or approves an upgrade; open a server to prepare a reviewed release plan.</p>`;
+ const move=(id,key,delta)=>{const button=root.querySelector('#'+id);if(button)button.onclick=()=>{state[key]=Math.max(0,state[key]+delta);renderOsMigrationQueue(root,revision);};};
+ move('os-migration-prev','offset',-size);move('os-migration-next','offset',size);move('os-evidence-prev','evidence',-size);move('os-evidence-next','evidence',size);
 }
 const fleetIntegrityContext={offset:0};
 function renderFleetIntegrityFindings(root,rows){
@@ -555,13 +583,37 @@ function controllerRegistrations(data){
  const table=data.items.length?`<div class="table-wrap"><table class="controller-registry-table"><thead><tr><th>Identity / runtime</th><th>Liveness</th><th>Version / scheduler</th><th>Last report</th></tr></thead><tbody>${data.items.map(row=>`<tr><td><strong>${field(row.id)}</strong><small>controller · ${field(row.deployment_type)}<br>Boot ${field(row.boot_id)}</small></td><td>${badge(row.state)}<small>${field(row.reason)}</small><small>Readiness: not assessed</small></td><td>${field(row.version)}<small>Scheduler: ${row.scheduler==='embedded'?'embedded in this process':row.scheduler==='disabled'?'disabled in this process':'not reported'}</small></td><td>${row.heartbeat?date(row.heartbeat):'Not reported'}<small>Reported uptime: ${row.uptime_seconds===null||row.uptime_seconds===undefined?'unavailable':field(Math.floor(row.uptime_seconds))+' seconds'}</small></td></tr>`).join('')}</tbody></table></div>${data.more?'<p class="help">Showing the 50 most recently reporting controller registrations; older history is not listed.</p>':''}${data.truncated?'<p class="help controller-registry-truncated">Retained registration history exceeds the scan limit. This instance and expected controllers are always included; other controllers may be missing from this list.</p>':''}`:empty('No controllers registered yet','Restart controllers on this version to begin reporting.');
  return `<section class="card" id="controller-registrations"><h2>Controllers</h2><p class="help">Web instances that recently wrote to the shared database. A fresh report does not verify HTTPS serving, Caddy routing or readiness, and carries no failover or response authority.</p><ul class="help">${(data.gaps||[]).map(gap=>`<li>${esc(gap)}</li>`).join('')}</ul>${expected}${table}</section>`;
 }
+function durableFileReadiness(data){
+ if(!data)return '';
+ const categories={authoritative:'Authoritative',cache:'Rebuildable',coordination:'Coordination'};
+ const requirements={
+  atomic_publish:'Atomic publication',read_after_publish:'Read after publication',exclusive_create:'Exclusive creation',
+  owner_only_permissions:'Owner-only access',symlink_safe_directories:'Symlink-safe directories',
+  durable_fsync:'Durable writes',advisory_locks:'Advisory locks'
+ };
+ const names={
+  instance_key:'Instance encryption key',ssh_keys:'SSH keys',ssh_rotation_journal:'SSH rotation journal',
+  database_profiles:'Database profiles',evidence_archive:'Evidence archive',vendor_packages:'Vendor package bundles',
+  yara_rules:'YARA rules',tls_material:'TLS material',apt_workdirs:'APT work directories',rpm_workdirs:'RPM work directories',
+  operation_locks:'Operation locks',database_maintenance_lock:'Database maintenance lock'
+ };
+ const rows=data.consumers.map(item=>{
+  const missing=item.missing.map(key=>requirements[key]??key).join(', ');
+  return `<tr><th scope="row">${esc(names[item.id]??item.id)}</th><td>${esc(categories[item.class]??item.class)}</td><td>${missing?esc(missing):'None'}</td></tr>`;
+ }).join('');
+ const backend=data.backend==='local_filesystem'?'Local filesystem':'Declared backend';
+ const status=data.ready?'Declared storage requirements met':'Not HA-ready';
+ return `<section aria-labelledby="durable-file-title"><h3 id="durable-file-title">Durable-file readiness</h3>
+  <p><strong>${status}</strong> · ${backend}</p><p class="help">This assessment covers shared storage across controllers. Local storage is expected in a single-controller deployment. Missing capabilities are unverified for shared use.</p>
+  <div class="table-wrap" tabindex="0" role="region" aria-labelledby="durable-file-title"><table class="durable-files-table"><thead><tr><th scope="col">Consumer</th><th scope="col">Category</th><th scope="col">Unmet requirements</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+}
 function deploymentHealth(data){
  if(data.error)return `<section class="card" id="deployment-health"><h2>Deployment health</h2><p role="alert">${esc(data.error)}</p></section>`;
  const states=Array.isArray(data.states)?data.states:['offline','degraded','unknown','maintenance','healthy'],labels={controllers:'Controllers',workers:'Workers',endpoint_agents:'Endpoint agents'},sources={configuration:'expected list from controller configuration',registrations:'retained registrations',servers:'enabled servers'};
  const overall=data.overall||{state:'unknown',reason:'Deployment health is unavailable.'};
  const rows=Object.keys(labels).map(key=>{const row=(data.components||{})[key]||{counts:{},total:0,state:null,gaps:[]};
   return `<tr><th scope="row">${labels[key]}<small>${esc(sources[row.source]||'source not reported')}</small></th><td>${row.state?badge(row.state):'<span class="help">none counted</span>'}${row.error?`<small role="alert">${esc(row.error)}</small>`:''}</td><td><span class="deployment-health-counts">${states.filter(state=>(row.counts||{})[state]).map(state=>`<span>${esc(row.counts[state])} ${esc(state)}</span>`).join('')||'<span>0 counted</span>'}</span>${(row.gaps||[]).map(gap=>`<small>${esc(gap)}</small>`).join('')}</td></tr>`;}).join('');
- return `<section class="card" id="deployment-health"><h2>Deployment health</h2><p class="deployment-health-overall">${badge(overall.state)} <span>${esc(overall.reason)}</span></p><div class="table-wrap"><table class="deployment-health-table"><thead><tr><th>Component</th><th>Worst state</th><th>Counts</th></tr></thead><tbody>${rows}</tbody></table></div><ul class="help">${(data.gaps||[]).map(gap=>`<li>${esc(gap)}</li>`).join('')}</ul><p class="help">Details for each component are listed below.</p></section>`;
+ return `<section class="card" id="deployment-health"><h2>Deployment health</h2><p class="deployment-health-overall">${badge(overall.state)} <span>${esc(overall.reason)}</span></p><div class="table-wrap"><table class="deployment-health-table"><thead><tr><th>Component</th><th>Worst state</th><th>Counts</th></tr></thead><tbody>${rows}</tbody></table></div><ul class="help">${(data.gaps||[]).map(gap=>`<li>${esc(gap)}</li>`).join('')}</ul><p class="help">Details for each component are listed below.</p>${durableFileReadiness(data.durable_files)}</section>`;
 }
 async function loadDeploymentHealth(revision){
  const data=await api('/operations/deployment-health').catch(error=>({error:error.message||'Deployment health is unavailable.'}));
@@ -804,17 +856,46 @@ function advisoryApplicability(result){const labels={affected:'Affected',fixed:'
  return `<div class="status-facts">${facts}</div><p class="help">${esc(result.coverage||'')}</p>${packages}`;}
 async function advancedControls(){
  const revision=modalRevision;let notification;try{notification=await api('/operations/notifications');}catch(error){toast(error.message);return;}if(revision!==modalRevision)return;
- modal('Enterprise and recovery controls',`<h3>SSO account binding</h3><p class="help">Configure OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET in the deployment first. Bind the immutable provider subject to a pre-created account; email matching never grants access.</p><form id="sso-binding"><label>Provider subject<input name="subject" required></label><label>Existing username<input name="username" required></label><button>Bind identity</button></form><h3>SMTP alerts</h3><form id="smtp-form"><label>Mail server<input name="host" required></label><div class="form-grid"><label>Port<input name="port" type="number" value="587"></label><label>Encryption<select name="mode"><option value="starttls">STARTTLS</option><option value="tls">TLS</option></select></label></div><label>Sender<input name="sender" type="email" required></label><label>Recipients (comma separated)<input name="recipients" required></label><label>Username<input name="username"></label><label>Password<input name="password" type="password" autocomplete="new-password" placeholder="Leave blank to keep the existing password"></label><label class="check"><input name="clear_password" type="checkbox">Clear saved SMTP password</label><p class="help" id="smtp-secret-status"></p><label>Private CA PEM (optional)<textarea name="ca"></textarea></label><label class="check"><input name="enabled" type="checkbox">Enable SMTP delivery (replaces webhook delivery)</label><button>Save SMTP configuration</button></form><h3>Target controls</h3><label>Server<select id="advanced-host">${hosts.map(h=>`<option value="${h.id}">${esc(h.name)}</option>`).join('')}</select></label><div class="actions"><button id="rotate-key">Rotate SSH identity</button><button id="enable-ebpf">Enable eBPF</button><button id="disable-ebpf">Disable eBPF</button></div><p class="help">eBPF requires bpftrace/kernel support and relaxes the collector service sandbox to permit kernel tracing. Script/library hashes are sampled without exporting command-line arguments.</p><form id="recovery-policy"><label class="check"><input name="reboot" type="checkbox">Automatically reboot when required after approved patches</label><label class="check"><input name="rollback" type="checkbox">Automatically roll back failed patches using the validated root-owned adapter</label><p class="help">Rollback requires /etc/mrpatchy/rollback on the target and a tested bootable snapshot layout. Enabling reboot can interrupt services. Reboots must be observed and health verified before advancing a rollout.</p><button>Save recovery policy</button></form>`);
+ modal('Enterprise and recovery controls',`<h3>SSO account binding</h3><p class="help">Configure OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET in the deployment first. Bind the immutable provider subject to a pre-created account; email matching never grants access.</p><form id="sso-binding"><label>Provider subject<input name="subject" required></label><label>Existing username<input name="username" required></label><button>Bind identity</button></form><h3>SMTP alerts</h3><form id="smtp-form"><label>Mail server<input name="host" required></label><div class="form-grid"><label>Port<input name="port" type="number" value="587"></label><label>Encryption<select name="mode"><option value="starttls">STARTTLS</option><option value="tls">TLS</option></select></label></div><label>Sender<input name="sender" type="email" required></label><label>Recipients (comma separated)<input name="recipients" required></label><label>Username<input name="username"></label><label>Password<input name="password" type="password" autocomplete="new-password" placeholder="Leave blank to keep the existing password"></label><label class="check"><input name="clear_password" type="checkbox">Clear saved SMTP password</label><p class="help" id="smtp-secret-status"></p><label>Private CA PEM (optional)<textarea name="ca"></textarea></label><label class="check"><input name="enabled" type="checkbox">Enable SMTP delivery (replaces webhook delivery)</label><button>Save SMTP configuration</button></form><h3>Target controls</h3><label>Server<select id="advanced-host">${hosts.map(h=>`<option value="${h.id}">${esc(h.name)}</option>`).join('')}</select></label><div class="actions"><button id="rotate-key">Rotate SSH identity</button><button id="enable-ebpf">Enable eBPF</button><button id="disable-ebpf">Disable eBPF</button></div><p class="help">eBPF requires bpftrace/kernel support and relaxes the collector service sandbox to permit kernel tracing. Script/library hashes are sampled without exporting command-line arguments.</p><form id="recovery-policy"><label class="check"><input name="reboot" type="checkbox">Automatically reboot when required after approved patches</label><label class="check"><input name="rollback" type="checkbox">Automatically roll back failed patches using the validated root-owned adapter</label><p class="help">Install the adapter separately on the managed server at <code>/etc/mrpatchy/rollback</code>. The supplied adapter requires a tested, bootable Snapper/Btrfs root. Other layouts need a compatible site adapter. <a href="https://github.com/StealthCat/MrPatchy/blob/main/docs/ENTERPRISE_RECOVERY.md#automatic-reboot-and-rollback" target="_blank" rel="noopener noreferrer">Rollback adapter setup guide</a></p><p class="help">For automatic reboot only, leave rollback unchecked. Enabling reboot can interrupt services. Reboots must be observed and health verified before advancing a rollout.</p><p id="recovery-policy-error" class="error-text" role="alert"></p><button>Save recovery policy</button></form>`);
  const smtpForm=$('#smtp-form');
  if(notification.channel==='smtp'){for(const key of ['host','port','mode','sender','username','ca'])smtpForm.elements[key].value=notification[key]??'';smtpForm.elements.recipients.value=(notification.recipients||[]).join(', ');smtpForm.elements.enabled.checked=!!notification.enabled;$('#smtp-secret-status').textContent=notification.password_configured?'A password is configured. It is never returned to the browser.':'No SMTP password is configured.';}
  $('#sso-binding').onsubmit=async e=>{e.preventDefault();try{await api('/operations/sso-binding','PUT',Object.fromEntries(new FormData(e.target)));toast('SSO identity bound');}catch(error){toast(error.message);}};
  $('#smtp-form').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);try{await api('/operations/smtp','PUT',{host:f.get('host'),port:+f.get('port'),mode:f.get('mode'),sender:f.get('sender'),recipients:f.get('recipients').split(',').map(x=>x.trim()),username:f.get('username'),password:f.get('password'),clear_password:f.has('clear_password'),ca:f.get('ca'),enabled:f.has('enabled')});toast('SMTP settings saved');}catch(error){toast(error.message);}};
  $('#rotate-key').onclick=async()=>{const id=$('#advanced-host').value;try{await api('/hosts/'+id+'/actions/rotate-key','POST');toast('Rotation queued. Follow Activity for verification.');}catch(error){toast(error.message);}};
  for(const [name,enabled] of [['enable-ebpf',true],['disable-ebpf',false]])$('#'+name).onclick=async()=>{const id=$('#advanced-host').value;try{await api('/operations/'+id+'/observability','PUT',{ebpf:enabled});toast('Collector configuration updated');}catch(error){toast(error.message);}};
+ const recoveryForm=$('#recovery-policy'),recoveryHost=$('#advanced-host');
+ const recoveryError=$('#recovery-policy-error'),recoverySave=recoveryForm.querySelector('button');
  let policyRequest=0;
- const loadRecoveryPolicy=async()=>{const request=++policyRequest,id=$('#advanced-host').value,form=$('#recovery-policy');form.querySelectorAll('input,button').forEach(x=>x.disabled=true);if(!id)return;try{const policy=await api('/hosts/'+id+'/patch-policy');if(request!==policyRequest||!form.isConnected)return;for(const name of ['reboot','rollback'])form.elements[name].checked=policy[name];form.querySelectorAll('input,button').forEach(x=>x.disabled=false);}catch(error){toast(error.message);}};
- $('#advanced-host').onchange=loadRecoveryPolicy;
- $('#recovery-policy').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target),id=$('#advanced-host').value;try{await api('/operations/'+id+'/recovery','PUT',{reboot:f.has('reboot'),rollback:f.has('rollback')});toast('Recovery policy saved');}catch(error){toast(error.message);}};
+ const currentPolicyRequest=request=>request===policyRequest&&recoveryForm.isConnected;
+ const loadRecoveryPolicy=async()=>{
+  const request=++policyRequest,id=recoveryHost.value;
+  recoveryError.textContent='';
+  recoveryForm.querySelectorAll('input,button').forEach(control=>control.disabled=true);
+  if(!id)return;
+  try{
+   const policy=await api('/hosts/'+id+'/patch-policy');
+   if(!currentPolicyRequest(request))return;
+   for(const name of ['reboot','rollback'])recoveryForm.elements[name].checked=policy[name];
+   recoveryForm.querySelectorAll('input,button').forEach(control=>control.disabled=false);
+  }catch(error){if(currentPolicyRequest(request))recoveryError.textContent=error.message;}
+ };
+ recoveryHost.onchange=loadRecoveryPolicy;
+ recoveryForm.onsubmit=async event=>{
+  event.preventDefault();
+  if(recoverySave.disabled)return;
+  const request=policyRequest,id=recoveryHost.value;
+  const form=new FormData(recoveryForm);
+  recoveryError.textContent='';
+  recoverySave.disabled=true;
+  try{
+   await api('/operations/'+id+'/recovery','PUT',{reboot:form.has('reboot'),rollback:form.has('rollback')});
+   if(currentPolicyRequest(request))toast('Recovery policy saved');
+  }catch(error){
+   if(currentPolicyRequest(request))recoveryError.textContent=error.message;
+  }finally{
+   if(currentPolicyRequest(request))recoverySave.disabled=false;
+  }
+ };
  await loadRecoveryPolicy();
 }
 

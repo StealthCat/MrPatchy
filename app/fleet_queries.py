@@ -187,4 +187,70 @@ def compliance_summary(s,now=None):
         'groups':groups,'overdue_age_buckets':buckets,
         'bucket_scope':'Overdue packages on servers in the overdue group; a server can appear in more than one bucket'}
 
+EXPORT_MAX_SERVERS=10000
+EXPORT_COLUMNS=('as_of_utc','definition_version','freshness_window_seconds','server_id','server_name','state',
+    'last_contact_utc','inventory_collected_utc','compliance_group','overdue_packages',
+    *('overdue_packages_'+key for key,*_ in OVERDUE_AGE_BUCKETS))
+
+def compliance_servers(s,now=None,limit=EXPORT_MAX_SERVERS):
+    """Per-server rows behind compliance_summary(), evaluated at one ``now`` with bounded SQL.
+
+    One aggregate over overdue packages grouped by server is joined to the same enabled, not
+    removed population the summary counts, so per-group row counts and per-bucket package sums
+    match the summary at the same time. Package rows are never loaded. Unknown servers report no
+    overdue counts, because their evidence is stale or missing.
+    """
+    now=time.time() if now is None else now
+    cfg=config(s)
+    window=freshness_window(cfg); fresh_after=now-window
+    is_fresh=fresh_condition(s,now,fresh_after)
+    tally=lambda condition:func.coalesce(func.sum(case((condition,1),else_=0)),0)
+    overdue=(select(Package.host_id.label('host_id'),func.count().label('total'),
+        *(tally(overdue_condition(cfg,now,low,high)).label('b%d'%i) for i,(_k,_l,low,high) in enumerate(OVERDUE_AGE_BUCKETS)))
+        .where(overdue_condition(cfg,now)).group_by(Package.host_id).subquery())
+    collected=Host.inventory['collected'].as_float()
+    fresh=case((is_fresh,True),else_=False)
+    rows=s.execute(select(Host.id,Host.name,Host.state,Host.last_seen,collected.label('collected'),fresh.label('fresh'),
+            overdue.c.total,*(overdue.c['b%d'%i] for i in range(len(OVERDUE_AGE_BUCKETS))))
+        .outerjoin(overdue,overdue.c.host_id==Host.id)
+        .where(Host.deleted_at==0,Host.enabled==True)  # noqa: E712
+        .order_by(Host.name,Host.id).limit(limit+1)).all()
+    servers=[]
+    for r in rows[:limit]:
+        if not r.fresh:group,counts='unknown',None
+        else:
+            total=int(r.total or 0)
+            group='overdue' if total else 'compliant'
+            counts=[total,*(int(r[7+i] or 0) for i in range(len(OVERDUE_AGE_BUCKETS)))]
+        servers.append({'id':r.id,'name':r.name,'state':r.state,'last_seen':r.last_seen,'collected':r.collected,
+            'group':group,'overdue_packages':counts})
+    return {'as_of':now,'definition_version':COMPLIANCE_DEFINITION_VERSION,'freshness_window_seconds':window,
+        'servers':servers,'truncated':len(rows)>limit,'limit':limit}
+
+def _csv_time(value):
+    try:
+        if value is None or float(value)<=0:return ''
+        return time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(float(value)))
+    except (TypeError,ValueError,OverflowError,OSError):return ''
+
+def _csv_cell(value):
+    text='' if value is None else str(value)
+    # Server names and states are operator-controlled text; neutralise spreadsheet formulas.
+    if text and (text.lstrip()[:1] in ('=','+','-','@') or text[0] in '\t\r\n'):text="'"+text
+    return text
+
+def compliance_servers_csv(result):
+    """Serialize compliance_servers() without reading the database again."""
+    import csv
+    import io
+    buffer=io.StringIO()
+    writer=csv.writer(buffer,lineterminator='\r\n')
+    writer.writerow(EXPORT_COLUMNS)
+    meta=(_csv_time(result['as_of']),result['definition_version'],result['freshness_window_seconds'])
+    for row in result['servers']:
+        counts=row['overdue_packages'] or ['']*(1+len(OVERDUE_AGE_BUCKETS))
+        writer.writerow([_csv_cell(value) for value in (*meta,row['id'],row['name'],row['state'],
+            _csv_time(row['last_seen']),_csv_time(row['collected']),row['group'],*counts)])
+    return buffer.getvalue()
+
 def new_id():return str(uuid.uuid4())

@@ -30,7 +30,7 @@ def test_fresh_report_has_queue_pressure_and_loss_by_reason(admin):
     add_host(telemetry={'collected':time.time(),'spool':spool(queued=int(CAPACITY*.5),pending=4)})
     body=admin.get('/api/hosts/h/spool-health').json()
     assert body['status']=='fresh' and body['pressure']=='ok' and body['lifecycle']=='enabled'
-    assert body['queue']=={'pending_batches':4,'queued_bytes':CAPACITY//2,'capacity_bytes':CAPACITY,'utilization_percent':50.0,'batch_limit_bytes':262_144}
+    assert body['queue']=={'pending_batches':4,'queued_bytes':CAPACITY//2,'capacity_bytes':CAPACITY,'utilization_percent':50.0,'batch_limit_bytes':262_144,'reserve':None}
     assert body['loss']['by_reason']['capacity']=={'batches':3,'observations':5}
     assert body['loss']['dropped_batches']==5 and body['loss']['unclassified_batches']==1
     assert 'oldest_observation_age' in body['unavailable_metrics']
@@ -149,3 +149,60 @@ def test_fleet_rollup_does_not_select_or_lazy_load_unused_host_blobs(admin):
     selected=set(re.findall(r'hosts\.(\w+)',hosts[0].split(' FROM ')[0]))
     assert selected=={'id','name','enabled','deleted_at','telemetry'}
     assert not any('FROM hosts' in q and q not in hosts and 'hosts.id =' in q for q in statements)
+
+
+def test_configured_spool_thresholds_affect_host_and_fleet_health(admin):
+    add_host(telemetry={'collected':time.time(),'spool':spool(queued=int(CAPACITY*.55),pending=1)})
+    assert admin.get('/api/settings').json()['spool_warning_percent']==70
+    body={'repo_minutes':60,'deadlines':{'critical':24,'high':72,'normal':168,'low':720},
+          'spool_warning_percent':40,'spool_critical_percent':55}
+    assert admin.put('/api/settings/patching',json=body).status_code==200
+    report=admin.get('/api/hosts/h/spool-health').json()
+    assert report['pressure']=='critical'
+    assert report['thresholds']=={'warning_percent':40,'critical_percent':55}
+    assert admin.get('/api/spool-health').json()['counts']['critical']==1
+    body.pop('spool_warning_percent')
+    body['spool_critical_percent']=40
+    assert admin.put('/api/settings/patching',json=body).status_code==400
+    assert admin.get('/api/settings').json()['spool_critical_percent']==55
+    body.pop('spool_critical_percent')
+    assert admin.put('/api/settings/patching',json=body).status_code==200
+    assert admin.get('/api/settings').json()['spool_warning_percent']==40
+    set_role('viewer')
+    assert admin.put('/api/settings/patching',json=body|{'spool_warning_percent':10}).status_code==403
+    assert admin.get('/api/hosts/h/spool-health').json()['thresholds']['warning_percent']==40
+
+
+def test_invalid_stored_spool_thresholds_fall_back_to_default():
+    host=Host(id='x',telemetry={'collected':time.time(),'spool':spool(queued=int(CAPACITY*.80),pending=1)})
+    invalid={'spool_warning_percent':True,'spool_critical_percent':40}
+    assert health.health(host,limits=health.thresholds(invalid))['pressure']=='warning'
+
+
+def test_agent_acknowledged_delivery_is_visible_through_host_endpoint(admin):
+    now = time.time()
+    add_host(telemetry={"collected": now, "spool": spool(
+        acknowledged_batches=4, last_acknowledged_at=int(now)-30, reported_at=now,
+    )})
+    report = admin.get("/api/hosts/h/spool-health").json()
+    assert report["delivery"] == {
+        "status": "available", "acknowledged_batches": 4, "last_acknowledged_at": int(now)-30,
+    }
+
+
+@pytest.mark.parametrize("extra,stale,status", [
+    ({}, False, "unavailable"),
+    ({"acknowledged_batches": 0, "last_acknowledged_at": None}, False, "no_receipt"),
+    ({"acknowledged_batches": 1, "last_acknowledged_at": 99}, True, "stale"),
+    ({"acknowledged_batches": 1, "last_acknowledged_at": 101}, False, "unavailable"),
+    ({"acknowledged_batches": True, "last_acknowledged_at": 99}, False, "unavailable"),
+    ({"acknowledged_batches": 0, "last_acknowledged_at": 99}, False, "unavailable"),
+])
+def test_delivery_receipt_coverage(extra, stale, status):
+    host = Host(id="x", telemetry={"collected": 100, "spool": spool(reported_at=100, **extra)})
+    report = health.health(host, now=1100 if stale else 100)
+    receipt = report["delivery"]
+    assert receipt["status"] == status
+    assert receipt["last_acknowledged_at"] == (99 if stale else None)
+    if status == "unavailable":
+        assert receipt["acknowledged_batches"] is None

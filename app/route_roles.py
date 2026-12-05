@@ -10,7 +10,7 @@ from fastapi.routing import APIRoute
 
 # (method, path template) of routes that do not require a session.
 PUBLIC_ROUTES=frozenset({
-    ('GET','/'),('GET','/healthz'),('POST','/api/login'),('GET','/enroll/{token}'),
+    ('GET','/'),('GET','/healthz'),('GET','/readyz'),('POST','/api/login'),('GET','/enroll/{token}'),
     ('GET','/api/sso'),('GET','/auth/sso'),('GET','/auth/sso/callback'),
 })
 # Mounts that serve static files only.
