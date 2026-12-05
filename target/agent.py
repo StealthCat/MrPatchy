@@ -3727,6 +3727,19 @@ def cups_uri_disclosable(argv0):
     return all(part.split('=',1)[0].lower() in CUPS_URI_QUERY_KEYS for part in re.split(r'[&+]',argv0[query+1:]))
 
 
+CUPS_SCHEME = re.compile(r'[A-Za-z][A-Za-z0-9+.-]{0,63}')
+
+
+def cups_withheld_scheme(uri):
+    """'<scheme>:' for a withheld DeviceURI when the scheme cupsd reads (sscanf %254[^:]) is a plain URI scheme with
+    an existing backend under the packaged ServerBin; otherwise None, and the whole value stays on the host."""
+    colon=uri.find(':')
+    if colon<1:return None
+    scheme=uri[:colon]
+    if not CUPS_SCHEME.fullmatch(scheme) or scheme.lower()=='file':return None
+    return scheme+':' if _cups_stat(CUPS_SERVER_BIN+'/backend/'+scheme) is not None else None
+
+
 def _cups_stat(path):
     try:info=os.stat(path)
     except FileNotFoundError:return None
@@ -3776,8 +3789,11 @@ def parse_cups_conf(data,role):
             # of a credential in the bounded argv[0], so only the line number leaves the host.
             # A remaining '@', a fragment or an unknown query option can still carry a credential that a backend
             # honours outside the stripped user:password@ part, so that value is withheld the same way.
+            # Only the scheme of a withheld value may still leave the host (as '<scheme>:'), and only when it is
+            # a URI scheme whose backend exists under the packaged ServerBin, so the queue's backend program and
+            # run-as account stay visible without its argv[0].
             if oversized or cups_device_argv0(argv0)!=argv0 or not cups_uri_disclosable(argv0):
-                result['inexact'].append(number);value=None
+                result['inexact'].append(number);value=cups_withheld_scheme(value)
             else:
                 if argv0!=value:result['credentials_removed'].append(number)
                 value=argv0
