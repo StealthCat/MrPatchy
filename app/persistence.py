@@ -1201,6 +1201,53 @@ RSNAPSHOT_LINES=1024*1024+1
 RSNAPSHOT_CONTINUATION=re.compile(r'[\t ]+\S')
 
 
+# include_conf files (#1530 increment 6): agents read, one level deep, up to 16 files that /etc/rsnapshot.conf names
+# with an exact, normalised absolute include_conf path below /etc, without following symlinks. In those files every
+# directive rsnapshot 1.4.5 does not know, and every line with no tab, is masked as "unknown_directive" (inexact).
+RSNAPSHOT_INCLUDES=16
+RSNAPSHOT_INCLUDE_ROOT='/etc/'
+RSNAPSHOT_INCLUDE_STATES=('regular','absent','not_regular','unknown')
+RSNAPSHOT_MASKED='unknown_directive'
+RSNAPSHOT_KNOWN=RSNAPSHOT_KEPT|frozenset(('config_version','no_create_root','link_dest','verbose','loglevel','logfile',
+                                          'lockfile','stop_on_stale_lockfile','rsync_short_args','rsync_long_args',
+                                          'ssh_args','du_args','one_fs','include','exclude','include_file',
+                                          'exclude_file','use_lazy_deletes','rsync_numtries','linux_lvm_snapshotsize',
+                                          'linux_lvm_snapshotname','linux_lvm_vgpath','linux_lvm_mountpath'))
+
+
+def rsnapshot_include_path(value):
+    """The include_conf value as a path agents open, or None when it is outside the collected scope."""
+    if not isinstance(value,str) or not value.startswith(RSNAPSHOT_INCLUDE_ROOT) or len(value)>4096 or '\x00' in value:return None
+    parts=value.split('/')[1:]
+    if len(parts)<2 or any(p in ('','.','..') for p in parts):return None
+    return value
+
+
+def rsnapshot_include_paths(report):
+    """The include_conf paths agents open for a parsed main report, in first-use order and bounded."""
+    out=[]
+    if not report.get('parsed'):return out
+    for item in report['statements']:
+        if item['directive']!='include_conf' or not item['values'] or item['line'] in report['inexact']:continue
+        path=rsnapshot_include_path(item['values'][0])
+        if path is not None and path not in out:out.append(path)
+    return out[:RSNAPSHOT_INCLUDES]
+
+
+def validate_rsnapshot_includes(includes,report,path):
+    """Strictly validate the include_conf files agents report beside /etc/rsnapshot.conf (#1530 increment 6)."""
+    if path!=RSNAPSHOT_CONF or not isinstance(includes,list):raise ValueError('Invalid rsnapshot includes')
+    if [i.get('path') if isinstance(i,dict) else None for i in includes]!=rsnapshot_include_paths(report):
+        raise ValueError('rsnapshot includes do not match the include_conf lines')
+    for item in includes:
+        if set(item)!={'path','state','rsnapshot'} or item['state'] not in RSNAPSHOT_INCLUDE_STATES:raise ValueError('Invalid rsnapshot include')
+        if item['state']!='regular':
+            if item['rsnapshot'] is not None:raise ValueError('Invalid rsnapshot include')
+            continue
+        if not isinstance(item['rsnapshot'],dict) or item['rsnapshot'].get('parsed') is not True:raise ValueError('Invalid rsnapshot include')
+        validate_rsnapshot(item['rsnapshot'],item['path'],included=True)
+
+
 def rsnapshot_line(statement):
     """The single configuration line a reported statement stands for (app/startup_inventory rebuilds text with it)."""
     values=statement['values']
@@ -1208,9 +1255,10 @@ def rsnapshot_line(statement):
     return '\t'.join([statement['directive'],*values])
 
 
-def validate_rsnapshot(report,path):
-    """Strictly validate the logical rsnapshot.conf lines reported by newer agents (#1530)."""
-    if path!=RSNAPSHOT_CONF:raise ValueError('rsnapshot statements outside /etc/rsnapshot.conf')
+def validate_rsnapshot(report,path,included=False):
+    """Strictly validate the logical rsnapshot.conf lines reported by newer agents (#1530), or with ``included`` the
+    lines of one include_conf file (increment 6), whose unknown directive names agents mask."""
+    if path!=RSNAPSHOT_CONF and not included:raise ValueError('rsnapshot statements outside /etc/rsnapshot.conf')
     if not isinstance(report,dict) or set(report)!=RSNAPSHOT_KEYS or type(report['parsed']) is not bool or type(report['truncated']) is not bool:
         raise ValueError('Invalid rsnapshot statements')
     statements=report['statements'];inexact=report['inexact']
@@ -1236,6 +1284,7 @@ def validate_rsnapshot(report,path):
                 if not isinstance(value,str) or len(value)>CRON_COMMAND_LIMIT or any(c in value for c in '\n\x00'):raise ValueError('Invalid rsnapshot value')
                 # Only the fourth field can hold tabs (split at most three times), and only the last field can be empty.
                 if ('\t' in value and not (index==2 and value[:1]!='\t')) or (not value and not last):raise ValueError('Invalid rsnapshot value')
+        if included and directive not in RSNAPSHOT_KNOWN and (directive!=RSNAPSHOT_MASKED or line not in inexact):raise ValueError('rsnapshot directive not masked by agents')
         text=rsnapshot_line(item)
         if text.startswith('#') or not re.search(r'\S',text):raise ValueError('Invalid rsnapshot statement')
         # A line led by whitespace right after a statement would be a continuation of it.
@@ -1569,7 +1618,7 @@ def validate_haproxy(report,path):
 
 def metadata(row):
     """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git/D-Bus service detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service')} if row is not None else None
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','rsnapshot_includes','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service')} if row is not None else None
 
 
 def validate_systemctl_release(report):
@@ -1693,6 +1742,9 @@ def validate(inventory):
         if 'rsnapshot' in row:
             if row['kind']!='regular':raise ValueError('rsnapshot statements require a regular file')
             validate_rsnapshot(row['rsnapshot'],path)
+        if 'rsnapshot_includes' in row:
+            if 'rsnapshot' not in row:raise ValueError('rsnapshot includes require parsed rsnapshot statements')
+            validate_rsnapshot_includes(row['rsnapshot_includes'],row['rsnapshot'],path)
         if 'git_config' in row:
             if row['kind']!='regular':raise ValueError('git configuration entries require a regular file')
             validate_git_config(row['git_config'],path)

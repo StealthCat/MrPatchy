@@ -2578,8 +2578,9 @@ RSNAPSHOT_NAME_LIMIT = 120
 RSNAPSHOT_SPACE = ' \t\n\r\f\v'
 
 
-def parse_rsnapshot_conf(data):
-    """Reduce the hashed /etc/rsnapshot.conf to the logical lines app/rsnapshot_commands evaluates."""
+def parse_rsnapshot_conf(data,known=None):
+    """Reduce the hashed /etc/rsnapshot.conf to the logical lines app/rsnapshot_commands evaluates. With ``known``
+    (included files), a directive name outside it, or a line with no tab, is masked as RSNAPSHOT_MASKED."""
     result={'parsed':False,'error':None,'statements':[],'inexact':[],'truncated':False}
     if b'\x00' in data:result['error']='nul_byte';return result
     try:text=data.decode('utf-8')
@@ -2602,7 +2603,10 @@ def parse_rsnapshot_conf(data):
             line=line+'\t'+configs[i].strip(RSNAPSHOT_SPACE);i+=1
         if len(result['statements'])>=RSNAPSHOT_STATEMENTS:result['truncated']=True;break
         fields=re.split(r'\t+',line,maxsplit=3);var=fields[0]
-        if len(fields)==1:
+        if known is not None and (len(fields)==1 or var not in known):
+            values=[] if len(fields)==1 else None;var=RSNAPSHOT_MASKED
+            if first not in result['inexact']:result['inexact'].append(first)
+        elif len(fields)==1:
             # No tab: rsnapshot rejects the line. Keep the (redacted, bounded) text it names in its error.
             values=[];var=field(var,first,True)
         elif var in RSNAPSHOT_KEPT:
@@ -2615,6 +2619,74 @@ def parse_rsnapshot_conf(data):
             if first not in result['inexact']:result['inexact'].append(first)
         result['statements'].append({'line':first,'end':i,'directive':var,'values':values})
     return result
+
+# rsnapshot include_conf files (#1530 increment 6). For each include_conf line of /etc/rsnapshot.conf whose value
+# is an exact (not redacted or cut), normalised absolute path below /etc, the agent opens that one file read-only
+# (every ancestor and the file itself with O_NOFOLLOW, identity re-checked, 1 MiB limit) and reduces it with
+# parse_rsnapshot_conf. Included files are read one level deep only: an include_conf inside an included file is
+# reported but not opened. Nothing is run, so backtick includes stay commands. Because an include can name any file
+# below /etc, every directive name rsnapshot 1.4.5 does not know, and the whole text of a line with no tab, is
+# replaced by the fixed marker "unknown_directive" and flagged as inexact. rsnapshot rejects such a line either way,
+# so the verdict is unchanged, and a file such as /etc/shadow named by mistake never leaves the server.
+RSNAPSHOT_INCLUDES = 16
+RSNAPSHOT_INCLUDE_ROOT = '/etc/'
+RSNAPSHOT_MASKED = 'unknown_directive'
+RSNAPSHOT_KNOWN = RSNAPSHOT_KEPT|frozenset(('config_version','no_create_root','link_dest','verbose','loglevel','logfile',
+                                            'lockfile','stop_on_stale_lockfile','rsync_short_args','rsync_long_args',
+                                            'ssh_args','du_args','one_fs','include','exclude','include_file',
+                                            'exclude_file','use_lazy_deletes','rsync_numtries',
+                                            'linux_lvm_snapshotsize','linux_lvm_snapshotname','linux_lvm_vgpath',
+                                            'linux_lvm_mountpath'))
+RSNAPSHOT_INCLUDE_STATES = ('regular','absent','not_regular','unknown')
+
+
+def rsnapshot_include_path(value):
+    """The include_conf value as a path the agent may open, or None when it is outside the collected scope."""
+    if not isinstance(value,str) or not value.startswith(RSNAPSHOT_INCLUDE_ROOT) or len(value)>4096 or '\x00' in value:return None
+    parts=value.split('/')[1:]
+    if len(parts)<2 or any(p in ('','.','..') for p in parts):return None
+    return value
+
+
+def read_rsnapshot_include(value,deadline):
+    """Read one include_conf file without following any symlink: (state, reduced report or None)."""
+    path=Path(value);fd=None
+    if time.monotonic()>deadline:return 'unknown',None
+    try:
+        with scan_root(path.parent) as parent:
+            before=os.stat(path.name,dir_fd=parent,follow_symlinks=False)
+            if stat.S_ISLNK(before.st_mode):return 'unknown',None
+            if not stat.S_ISREG(before.st_mode):return 'not_regular',None
+            if before.st_size>1024*1024:return 'unknown',None
+            fd=os.open(path.name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=parent)
+            opened=os.fstat(fd)
+            if (before.st_dev,before.st_ino)!=(opened.st_dev,opened.st_ino):return 'unknown',None
+            content=bytearray()
+            bounded_fd_sha256(fd,1024*1024,TimeoutError,'rsnapshot include read budget exhausted',deadline=deadline,sink=content.extend)
+            after=os.fstat(fd)
+            if (before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=(after.st_size,after.st_mtime_ns,after.st_ctime_ns):return 'unknown',None
+    except FileNotFoundError:return 'absent',None
+    except (OSError,ValueError,TimeoutError):return 'unknown',None
+    finally:
+        if fd is not None:os.close(fd)
+    report=parse_rsnapshot_conf(bytes(content),known=RSNAPSHOT_KNOWN)
+    if not report['parsed']:return 'unknown',None
+    return 'regular',report
+
+
+def rsnapshot_includes(report,deadline):
+    """The include_conf files of a parsed /etc/rsnapshot.conf report, read one level deep, in first-use order."""
+    out=[];seen=set()
+    if not report.get('parsed'):return out
+    for item in report['statements']:
+        if item['directive']!='include_conf' or not item['values'] or item['line'] in report['inexact']:continue
+        path=rsnapshot_include_path(item['values'][0])
+        if path is None or path in seen:continue
+        seen.add(path)
+        if len(out)>=RSNAPSHOT_INCLUDES:break
+        state,included=read_rsnapshot_include(path,deadline)
+        out.append({'path':path,'state':state,'rsnapshot':included})
+    return out
 
 # System git configuration (#1535): /etc/gitconfig is parsed, from the hashed bytes, with a copy of the git 2.43
 # config.c rules app/git_system_config.parse_config follows. Nothing is run, no include is opened and no command
@@ -4954,6 +5026,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 row['lvm']=parse_lvm_conf(bytes(content))
             if rsnapshot and row['kind']=='regular':
                 row['rsnapshot']=parse_rsnapshot_conf(bytes(content))
+                row['rsnapshot_includes']=rsnapshot_includes(row['rsnapshot'],deadline)
             if git_system and row['kind']=='regular':
                 row['git_config']=parse_git_system_config(bytes(content))
             if dovecot and row['kind']=='regular':
