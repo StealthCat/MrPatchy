@@ -505,11 +505,17 @@ def spool_db():
                 db.execute('CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, observed REAL, payload TEXT)')
                 db.execute('CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER)')
                 db.execute('CREATE TABLE IF NOT EXISTS spool_identity (singleton INTEGER PRIMARY KEY CHECK (singleton=1), epoch TEXT NOT NULL)')
-                with db:
-                    db.execute('INSERT OR IGNORE INTO spool_identity VALUES (1,?)', (uuid.uuid4().hex,))
-                    # Spools created before the running totals existed are measured once.
-                    db.execute("INSERT OR IGNORE INTO counters SELECT 'queued_bytes',COALESCE(SUM(length(CAST(payload AS BLOB))),0) FROM events")
-                    db.execute("INSERT OR IGNORE INTO counters SELECT 'queued_count',count(*) FROM events")
+                # Initialized spools only need reads here. Seed missing metadata
+                # with guarded inserts so another process's work is preserved.
+                totals = db.execute("SELECT count(*) FROM counters WHERE name IN ('queued_bytes','queued_count')").fetchone()[0]
+                has_epoch = db.execute('SELECT 1 FROM spool_identity WHERE singleton=1').fetchone() is not None
+                if totals != 2 or not has_epoch:
+                    with db:
+                        if not has_epoch:
+                            db.execute('INSERT OR IGNORE INTO spool_identity VALUES (1,?)', (uuid.uuid4().hex,))
+                        if totals != 2:
+                            db.execute("INSERT OR IGNORE INTO counters SELECT 'queued_bytes',COALESCE(SUM(length(CAST(payload AS BLOB))),0) FROM events")
+                            db.execute("INSERT OR IGNORE INTO counters SELECT 'queued_count',count(*) FROM events")
                 try:
                     db.execute('CREATE INDEX IF NOT EXISTS events_observed_idx ON events(observed)')
                 except sqlite3.OperationalError as error:

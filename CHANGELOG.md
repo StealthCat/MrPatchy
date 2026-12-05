@@ -1,3 +1,7 @@
+## 1.188.24 — 2026-12-05
+
+1. [PR #2186](https://github.com/StealthCat/MrPatchy/pull/2186): initialized spool readers now skip repeated payload-scan counter backfills and the epoch insert when required metadata already exists, avoiding a write lock on the normal read path. Missing metadata still uses guarded inserts. Compatibility: no schema, controller/API, event ordering, accounting, or authorization changes; legacy or incomplete metadata still needs initialization writes. The 12,000-row timing is a local SQLite initialization measurement, not end-to-end delivery. This source update does not publish a Docker image.
+
 ## 1.188.23 — 2026-12-05
 
 1. [PR #2182](https://github.com/StealthCat/MrPatchy/pull/2182): index the agent spool's observation timestamp so oldest-backlog lookup uses a covering SQLite index while event delivery order and accounting stay unchanged. Existing databases create the index during initialization; a disk-full error falls back to the table scan. Compatibility: local SQLite index only; no controller migration or API change. The reported 12,000-row benchmark measures lookup/insertion only, not full drain throughput. This source update does not publish a Docker image.
