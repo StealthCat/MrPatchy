@@ -1,3 +1,7 @@
+## 1.188.31 — 2026-12-05
+
+1. [PR #2213](https://github.com/StealthCat/MrPatchy/pull/2213): scoring recovery now preserves attempts with a live owner and requeues abandoned attempts using existing retry behavior. New attempts acquire one of sixteen stable owner-lock buckets before their run is published; recovery keeps the existing transaction and fleet scoring lock. Compatibility: internal only; no schema, provider, budget, retry, API, serial-dispatch, or response-authorization change. A held bucket can defer recovery of another run in the same bucket. Parallel dispatch and full failover acceptance remain in #2209. This source update does not publish a Docker image.
+
 ## 1.188.30 — 2026-12-05
 
 1. [PR #2204](https://github.com/StealthCat/MrPatchy/pull/2204): pre-admission verification now selects only the six identity and state fields it checks, and diagnostic timing flush selects only the run ID. Existing identity comparisons, terminal timing history, and buffer cleanup behavior are unchanged. Compatibility: no schema, API, scheduling, authorization, or runtime-policy change; reported projection counts measure local SQLite query shape, not end-to-end performance. This source update does not publish a Docker image.

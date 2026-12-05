@@ -1,11 +1,13 @@
 import json
 import time
+from hashlib import sha256
 
 import httpx
 import pytest
 from sqlalchemy import event, select
 
 from app import ai, ai_admission, ai_policy, ai_provider_backoff, ai_runs, scoring_queue_status, update_scores
+from app.coordination import Lock
 from app.db import Host, Package, Session, Setting, config, engine
 from app.security import seal
 
@@ -255,3 +257,59 @@ def test_changed_evidence_supersedes_deferred_identity(admin, monkeypatch):
         assert stale.state=='superseded' and stale.next_at==0
     ai_runs.heartbeat();status=admin.get('/api/investigation-status').json()
     assert status['scoring_deferred']==0 and status['scoring_next_at'] is None
+
+
+
+def test_scoring_recovery_preserves_live_run_until_lock_is_released(admin, monkeypatch):
+    key, _ = seed_interrupted_scoring()
+    with Session() as session:
+        setting = session.get(Setting, 'config')
+        setting.value = {**setting.value, 'ai_updates_enabled': False}
+        session.commit()
+
+    monkeypatch.setattr(ai.transport, 'post', lambda *a, **k: pytest.fail('recovery sent a provider request'))
+    bucket = sha256(b'old-run').hexdigest()[0]
+    with Lock('ai-update-scoring-run:' + bucket):
+        update_scores.run_one()
+        with Session() as session:
+            assert session.get(ai_runs.AIRun, 'old-run').state == 'running'
+            assert session.get(update_scores.UpdateScore, key).state == 'running'
+            assert session.scalar(select(ai_runs.AIEvent).where(ai_runs.AIEvent.run_id == 'old-run')) is None
+
+    update_scores.run_one()
+    with Session() as session:
+        assert session.get(ai_runs.AIRun, 'old-run').state == 'interrupted'
+        assert session.get(update_scores.UpdateScore, key).state == 'error'
+
+
+
+def test_scoring_holds_run_ownership_during_provider_work_and_releases_on_stop(admin, monkeypatch):
+    seed()
+    attempts = []
+
+    class WorkerStopped(BaseException):
+        """Simulate process loss before a result or failure is persisted."""
+
+    def stop(_payload, _key):
+        run_id = ai_runs.active.get()
+        with Session() as session:
+            assert session.get(ai_runs.AIRun, run_id).state == 'running'
+            score = session.scalar(select(update_scores.UpdateScore))
+            assert (score.run_id, score.state) == (run_id, 'running')
+        competing_owner = Lock('ai-update-scoring-run:' + sha256(run_id.encode()).hexdigest()[0])
+        acquired = competing_owner.acquire(False)
+        if acquired:
+            competing_owner.release()
+        assert not acquired
+        attempts.append(run_id)
+        raise WorkerStopped
+
+    monkeypatch.setattr(ai, 'request', stop)
+    with pytest.raises(WorkerStopped):
+        update_scores.run_one()
+
+    assert len(attempts) == 1
+    update_scores.run_one()
+    with Session() as session:
+        assert session.get(ai_runs.AIRun, attempts[0]).state == 'interrupted'
+        assert session.scalar(select(update_scores.UpdateScore)).state == 'error'
