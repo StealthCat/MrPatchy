@@ -1,3 +1,7 @@
+## 1.188.32 — 2026-12-05
+
+1. [PR #2215](https://github.com/StealthCat/MrPatchy/pull/2215): update-score writes are conditionally bound to the exact scoring attempt, so a stale pass cannot overwrite a successor’s score or retry state. Compatibility: internal only; no schema, API, configuration, model, budget, pause, scheduling, authentication or response-authorization change. The fleet scoring lock and serial dispatch remain in place; this prerequisite does not yet deliver parallel scoring or its throughput acceptance. This source update does not publish a Docker image.
+
 ## 1.188.31 — 2026-12-05
 
 1. [PR #2213](https://github.com/StealthCat/MrPatchy/pull/2213): scoring recovery now preserves attempts with a live owner and requeues abandoned attempts using existing retry behavior. New attempts acquire one of sixteen stable owner-lock buckets before their run is published; recovery keeps the existing transaction and fleet scoring lock. Compatibility: internal only; no schema, provider, budget, retry, API, serial-dispatch, or response-authorization change. A held bucket can defer recovery of another run in the same bucket. Parallel dispatch and full failover acceptance remain in #2209. This source update does not publish a Docker image.
