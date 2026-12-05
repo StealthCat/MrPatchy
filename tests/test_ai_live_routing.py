@@ -71,7 +71,7 @@ def test_activated_override_is_frozen_audited_and_sent(admin, monkeypatch):
     assert (features['startup_plan']['model'], features['startup_plan']['model_source']) == (OVERRIDE, 'feature')
     # Features without live routing keep the default even when staged.
     assert (features['triage_first']['model'], features['triage_first']['model_source']) == ('test-model', 'default')
-    assert inventory['live_routing_features'] == ['startup_plan', 'incident_plan']
+    assert inventory['live_routing_features'] == ['startup_plan', 'incident_plan', 'release_configuration']
     calls = capture(monkeypatch, identifier)
     queued = queue(admin, identifier)
     assert queued.status_code == 200
