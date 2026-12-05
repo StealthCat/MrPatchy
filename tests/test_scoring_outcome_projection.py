@@ -85,7 +85,9 @@ def test_outcome_persistence_projects_only_identity_and_preserves_results(databa
         event.remove(engine, 'before_cursor_execute', observe)
 
     assert len(sent) == 5
-    assert reads == ['SELECT update_scores.id, update_scores.host_id, update_scores.name']
+    expected_reads = (['SELECT update_scores.id, update_scores.host_id, update_scores.name']
+                      if outcome in ('complete', 'changed', 'missing') else [])
+    assert reads == expected_reads
     with Session() as session:
         rows = list(session.scalars(select(update_scores.UpdateScore).order_by(update_scores.UpdateScore.name)))
         states = [row.state for row in rows]
