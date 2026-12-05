@@ -39,6 +39,11 @@ The rules follow lighttpd 1.4.74, checked against native runs of Ubuntu 24.04
   with optional ``key => value`` entries and references to earlier keys,
   ``var.*`` variables or ``env.*`` environment values, joined with ``+``.
   ``var.CWD`` and ``var.PID`` are predefined.
+- A key without a ``.`` names the ``var.`` variable of that name, both when
+  it is assigned and when it is referenced: ``conf_dir`` is ``var.conf_dir``
+  (Fedora's stock ``include conf_dir + "/modules.conf"``), ``conf_dir = ...``
+  followed by ``var.conf_dir = ...`` is a duplicate, and an unknown
+  ``nosuch`` is the undefined ``var.nosuch``.
 - ``=`` on a key already set in the same block is a "Duplicate config
   variable" error that rejects the configuration; ``:=`` replaces and ``+=``
   appends. Loggers and backends are reported from the effective (final)
@@ -68,7 +73,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-CONTRACT_VERSION = 1
+CONTRACT_VERSION = 2
 SOURCE_VERSION = 'lighttpd 1.4.74 (Ubuntu 24.04 lighttpd 1.4.74-1ubuntu3)'
 
 DEFAULT_CONFIG = '/etc/lighttpd/lighttpd.conf'
@@ -89,6 +94,12 @@ _KEY = re.compile(r'[A-Za-z_][A-Za-z0-9_.\-]*')
 # native traces; a blank, tab or ';' made lighttpd use ``$SHELL -c``.
 _DIRECT = re.compile(r'[A-Za-z0-9_./+,:@-]+')
 _SHELL = re.compile(r'[ \t;]')
+
+
+def key_name(word: str) -> str:
+    """The configuration key a bare word names: lighttpd 1.4.74's parser prefixes ``var.`` to a key
+    without a ``.`` (``conf_dir`` is ``var.conf_dir``), confirmed natively with ``lighttpd -p``."""
+    return word if '.' in word else f'var.{word}'
 
 
 class ConfigError(ValueError):
@@ -341,7 +352,7 @@ class _Parser:
         if operator not in ('=', '+=', ':='):
             raise ConfigError('parser failed near here', line)
         result = self.expression()
-        self.assign(value, operator, result, line)
+        self.assign(key_name(value), operator, result, line)
 
     def condition(self, name: str, line: int) -> str:
         self.take('op', '[')
@@ -416,9 +427,10 @@ class _Parser:
                     self.r.gap('unresolved_reference', name=value, source=self.name, line=line)
                     return _UNRESOLVED
                 return found
-            if value in self.r.values:
-                return self.r.values[value]
-            self.r.gap('unresolved_reference', name=value, source=self.name, line=line)
+            name = key_name(value)
+            if name in self.r.values:
+                return self.r.values[name]
+            self.r.gap('unresolved_reference', name=name, source=self.name, line=line)
             return _UNRESOLVED
         if (kind, value) == ('op', '('):
             items: list[Any] = []

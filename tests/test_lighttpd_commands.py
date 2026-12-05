@@ -292,6 +292,31 @@ class RulesTest(unittest.TestCase):
                   environment={'LOGGER': '/usr/bin/logger'})
         self.assertEqual(argvs(env), [['/usr/bin/logger']])
 
+    def test_keys_without_a_dot_are_var_variables(self):
+        # Native ``lighttpd -p`` (Ubuntu 24.04 lighttpd 1.4.74-1ubuntu3): ``conf_dir2 = conf_dir + "/y"`` after
+        # ``var.conf_dir = "/etc/x"`` prints ``var.conf_dir2 = "/etc/x/y"`` and the pipe resolves through it.
+        result = run('server.username = "www-data"\nvar.conf_dir = "/etc/x"\nconf_dir2 = conf_dir + "/y"\n'
+                     'server.errorlog = "|" + conf_dir2 + "/log"\n')
+        self.assertTrue(result['complete'], result['gaps'])
+        self.assertEqual(argvs(result), [['/etc/x/y/log']])
+        # ``conf_dir = ...`` then ``var.conf_dir = ...`` is "Duplicate config variable ... var.conf_dir".
+        duplicate = run('conf_dir = "/a"\nvar.conf_dir = "/b"\n')
+        self.assertFalse(duplicate['config_accepted'])
+        self.assertEqual(codes(duplicate)[0], 'parse_error')
+        # ``+=`` appends to the var. variable, and CWD and PID are the predefined var.CWD and var.PID.
+        appended = run('server.username = "www-data"\nconf_dir = "/a"\nconf_dir += "/b"\n'
+                       'server.errorlog = "|" + var.conf_dir + CWD + PID\n', cwd='/w')
+        self.assertEqual(argvs(appended), [['/a/b/w0']])
+        # An unknown bare name is the undefined var. variable lighttpd reports ("var.nosuch").
+        unknown = run('server.username = "www-data"\nserver.errorlog = "|" + nosuch\n')
+        self.assertIn({'code': 'unresolved_reference', 'blocking': True, 'name': 'var.nosuch', 'source': CONF,
+                       'line': 2}, unknown['gaps'])
+        self.assertEqual(argvs(unknown), [])
+        # ``env`` alone is var.env, not the environment.
+        env = run('server.username = "www-data"\nenv = "/bin/q"\nserver.errorlog = "|" + var.env\n',
+                  environment={'env': '/bin/wrong'})
+        self.assertEqual(argvs(env), [['/bin/q']])
+
     def test_unknown_user_and_missing_accounts(self):
         unknown = run('server.username = "ghost"\n')
         self.assertIn('unknown_user', codes(unknown))
