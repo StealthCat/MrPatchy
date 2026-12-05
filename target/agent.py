@@ -4990,6 +4990,54 @@ def inspect_systemctl_release(bounded, deadline):
     return {'state': 'observed', 'release': int(match[1])}
 
 
+# Linux-PAM package that ships pam_namespace.so (#1564 increment 4): the controller picks the
+# pam_namespace argv model only for an exact build that was run natively, so report the build itself.
+LINUX_PAM_PACKAGES = {False: 'libpam-modules', True: 'pam'}
+LINUX_PAM_VERSION = re.compile(r'[0-9A-Za-z][0-9A-Za-z.+~^:_-]{0,127}')
+
+
+def inspect_linux_pam_release(bounded, deadline, rpm):
+    """Read the installed Linux-PAM package build with one bounded, read-only package query."""
+    remaining = min(5, deadline - time.monotonic())
+    if remaining <= 0:
+        return {'state': 'unavailable'}
+    package = LINUX_PAM_PACKAGES[bool(rpm)]
+    query = (['rpm', '--noplugins', '-q', '--qf', '%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}\n', '--', package] if rpm else
+             ['dpkg-query', '-W', '-f=${db:Status-Status} ${Version}\n', '--', package])
+    try:
+        output, diagnostic, status = bounded(
+            query, timeout=remaining, limit=4096, allowed_codes=(0, 1), return_status=True,
+            env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C', 'HOME': '/root'},
+        )
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+        return {'state': 'unavailable'}
+    if len(output) > 4096 or '\x00' in output:
+        return {'state': 'unrecognized'}
+    lines = output.splitlines()
+    if status:
+        # rpm -q prints "package pam is not installed" and dpkg-query reports no such package, both with status 1.
+        return {'state': 'not_installed', 'package': package}
+    if diagnostic or not lines:
+        return {'state': 'unrecognized'}
+    versions = set()
+    for line in lines:
+        # Multi-arch installs list one line per architecture; they must all name the same build.
+        if rpm:
+            name, _, version = line.partition(' ')
+            if name != package:
+                return {'state': 'unrecognized'}
+        else:
+            installed, _, version = line.partition(' ')
+            if installed != 'installed':
+                return {'state': 'not_installed', 'package': package}
+        if not LINUX_PAM_VERSION.fullmatch(version):
+            return {'state': 'unrecognized'}
+        versions.add(version)
+    if len(versions) != 1:
+        return {'state': 'unrecognized'}
+    return {'state': 'observed', 'package': package, 'version': versions.pop()}
+
+
 def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
     paths=[] if custom_paths is None else custom_paths
     scope=validate_custom_paths(paths)
@@ -5278,6 +5326,10 @@ def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False
     incomplete=report['gaps'] or any(row['state']=='incomplete' for row in report['packages']) or (persistence and report['persistence']['state']=='incomplete')
     report['state']='incomplete' if incomplete else 'collected'
     context = report['persistence']
+    if context is not None and cron_jobs is True and PAM_NAMESPACE_CONF in context['scope']:
+        context['linux_pam_release'] = inspect_linux_pam_release(bounded, deadline, rpm)
+        if len(json.dumps(report)) > 2_000_000:
+            del context['linux_pam_release']
     if context is not None and cron_jobs is True and '/etc/systemd/system' in context['scope']:
         context['systemctl_release'] = inspect_systemctl_release(bounded, deadline)
         report['finished'] = time.time()
