@@ -1213,6 +1213,52 @@ def validate_dkms_hook_programs(items):
         previous=rel
 
 
+# dkms tree registrations (#1524 increment 6): mirrors target/agent.py dkms_tree_registrations. Reported only
+# alongside the built-in /usr/src listing; metadata from lstat/readlink of the default /var/lib/dkms tree.
+DKMS_TREE='/var/lib/dkms'
+DKMS_TREE_NAME=re.compile(r'[A-Za-z0-9][A-Za-z0-9_.+:~-]{0,199}')
+DKMS_TREE_KERNEL=re.compile(r'[0-9]+\.[A-Za-z0-9_.+~-]{0,199}')
+DKMS_TREE_ARCH=re.compile(r'[A-Za-z0-9_-]{1,32}')
+DKMS_TREE_TARGET=re.compile(r'/[A-Za-z0-9_.+:~/-]{1,1023}')
+DKMS_TREE_STATES=('listed','absent','unreadable')
+DKMS_TREE_SOURCES=('link','directory','other','absent')
+DKMS_TREE_LIMIT=64
+DKMS_TREE_KERNELS=16
+
+
+def validate_dkms_tree(tree,scope):
+    if DKMS_SOURCE_ROOT not in scope:raise ValueError('DKMS tree report without the /usr/src listing')
+    if not isinstance(tree,dict) or set(tree)!={'state','truncated','skipped','modules'} or tree['state'] not in DKMS_TREE_STATES:
+        raise ValueError('Invalid DKMS tree')
+    modules=tree['modules']
+    if type(tree['truncated']) is not bool or type(tree['skipped']) is not int or not 0<=tree['skipped']<=1_000_000 or not isinstance(modules,list) or len(modules)>DKMS_TREE_LIMIT:
+        raise ValueError('Invalid DKMS tree')
+    if tree['state']!='listed' and (modules or tree['truncated'] or tree['skipped']):raise ValueError('Invalid DKMS tree state')
+    previous=None
+    for item in modules:
+        if not isinstance(item,dict) or set(item)!={'module','version','source','target','kernels'}:raise ValueError('Invalid DKMS registration')
+        module,version,target,kernels=item['module'],item['version'],item['target'],item['kernels']
+        if not all(isinstance(v,str) and DKMS_TREE_NAME.fullmatch(v) for v in (module,version)) or version.startswith('kernel-'):
+            raise ValueError('Invalid DKMS registration name')
+        key=(module.encode(),version.encode())
+        if previous is not None and key<=previous:raise ValueError('Unsorted DKMS registrations')
+        previous=key
+        if item['source'] not in DKMS_TREE_SOURCES:raise ValueError('Invalid DKMS registration source')
+        if target is not None and (item['source']!='link' or not isinstance(target,str) or not DKMS_TREE_TARGET.fullmatch(target)
+                                   or any(p in ('.','..') for p in target.split('/'))):
+            raise ValueError('Invalid DKMS registration target')
+        if not isinstance(kernels,list) or len(kernels)>DKMS_TREE_KERNELS:raise ValueError('Invalid DKMS registration kernels')
+        last=None
+        for k in kernels:
+            if not isinstance(k,dict) or set(k)!={'kernel','arch','built','installed'}:raise ValueError('Invalid DKMS kernel')
+            if not isinstance(k['kernel'],str) or not DKMS_TREE_KERNEL.fullmatch(k['kernel']) or not isinstance(k['arch'],str) or not DKMS_TREE_ARCH.fullmatch(k['arch']):
+                raise ValueError('Invalid DKMS kernel name')
+            if type(k['built']) is not bool or k['installed'] not in (True,False,None):raise ValueError('Invalid DKMS kernel state')
+            pair=(k['kernel'].encode(),k['arch'].encode())
+            if last is not None and pair<=last:raise ValueError('Unsorted DKMS kernels')
+            last=pair
+
+
 def validate_dkms(report,path):
     """Strictly validate the /etc/dkms lines reported by newer agents (#1524)."""
     if not dkms_reads(path):raise ValueError('DKMS lines outside the /etc/dkms and module dkms.conf files dkms sources')
@@ -1783,6 +1829,7 @@ def validate(inventory):
     if 'runit_directories' in inventory:
         validate_runit_directories(inventory['runit_directories'], scope, missing, seen)
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
+    if 'dkms_tree' in inventory:validate_dkms_tree(inventory['dkms_tree'],scope)
     if 'request_key_order' in inventory:validate_request_key_order(inventory['request_key_order'],entries)
     if 'dbus_service_order' in inventory:validate_dbus_service_order(inventory['dbus_service_order'],entries,missing,scope)
     if inventory['state']=='collected' and (gaps or inventory['skipped']):raise ValueError('Persistence coverage contradicts collected state')
