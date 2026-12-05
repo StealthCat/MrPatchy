@@ -62,8 +62,9 @@ APP_VERSION, README.md and CHANGELOG.md unchanged, and put change notes, compati
 impacts, issue links and exact-commit validation in the PR body. There is no shared
 Unreleased section for workers to edit and no current-version field in README.
 All README/changelog notes and updates belong to the coordinator; workers include
-proposed documentation text in their PR description. Workers do not merge, enable
-auto-merge or close implementation issues/PRs.
+proposed documentation text in their PR description. When a PR changes a row of
+`docs/CAPABILITY_MATRIX.md`, the worker puts the proposed row text in the PR body
+too. Workers do not merge, enable auto-merge or close implementation issues/PRs.
 
 Link issues by their own scope: `Fixes #N` when the PR delivers every acceptance
 criterion of issue #N, `Refs #N` with a "Remaining for #N" list otherwise (see
@@ -111,7 +112,10 @@ and resolve only understood conflicts. A conflict confined to
 every section, existing text first; new checkpoints live in `docs/checkpoints/<issue>.md`. Return substantive or ambiguous fixes to
 the worker. Handle every README/changelog update from the PR notes, validating
 features/installation/usage against the delivered code without adding a current
-version to README. Set a version newer than current main, retaining major 1, and prepend
+version to README. Apply each member's proposed `docs/CAPABILITY_MATRIX.md` row
+change in the same integration, checked against the delivered code: link the PR and
+its new version, mark a merged pure contract that nothing calls **Partial
+(unwired)**, never **Delivered**, and update the matrix's "Status as of" line. Set a version newer than current main, retaining major 1, and prepend
 one numbered changelog entry with the exact PR link, for example:
 
 ```markdown
@@ -188,7 +192,8 @@ ambiguous conflicts to the owner.
 Handle all README.md and CHANGELOG.md notes and updates from the PR description,
 checking documentation against the delivered implementation. Assign the final next
 major-1 version in APP_VERSION and prepend one numbered, PR-linked changelog entry
-preserving existing history. Keep version tracking out of README. Version the integration commit, final PR title and merge subject; add
+preserving existing history. Apply each PR's proposed docs/CAPABILITY_MATRIX.md row
+change, checked against the delivered code. Keep version tracking out of README. Version the integration commit, final PR title and merge subject; add
 the matching label when possible and skip Git tags.
 
 Run the strict version checker with the current main commit and PR number, and
