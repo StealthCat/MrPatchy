@@ -1,3 +1,7 @@
+## 1.188.16 — 2026-12-05
+
+1. [PR #2048](https://github.com/StealthCat/MrPatchy/pull/2048): recovery `check` and staged `restore` can write version-2 readiness receipts locally with `--receipt`, accepted unchanged by the readiness API; failed drills record failed receipts. Compatibility: additive CLI options, with prior behavior unchanged when `--receipt` is omitted; the writer only attests the restic adapter and does not contact the controller or alter service state. Limits: receipt upload remains a separate administrator action, the script does not attest key custody or declared backup scope, and boot/application recovery checks and other adapters are outside this change. (Fixes #1951; Refs #345)
+
 ## 1.188.15 — 2026-12-05
 
 1. [PR #2056](https://github.com/StealthCat/MrPatchy/pull/2056): administrator single, bulk and known-good re-triage paths clear eligible triage-retry state with one guarded database `DELETE`, atomically checking the provider Retry-After deadline. Compatibility: refusal text and retry behavior remain unchanged; no schema, API, UI, role, audit, pause, lifecycle or admission change. Limits: an eligible retry row takes one statement, while a missing row takes a zero-row `DELETE` plus deadline read-back; this measures statement count, not production latency. Broader Roadmap A throughput acceptance remains open. (Fixes #2055)
