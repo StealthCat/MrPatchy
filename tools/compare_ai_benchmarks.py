@@ -35,6 +35,9 @@ BUDGET_LOCK_TIMING_STAGES = (
     'budget_reserve_lock_wait', 'budget_reserve_lock_hold',
     'budget_reconcile_lock_wait', 'budget_reconcile_lock_hold',
 )
+# Settlements at or below their reservation skip the budget lock (#2176), so only
+# settlements that raise the counted total record reconcile lock timings.
+OPTIONAL_BUDGET_LOCK_TIMING_STAGES = ('budget_reconcile_lock_wait', 'budget_reconcile_lock_hold')
 
 
 class ComparisonError(ValueError):
@@ -374,8 +377,12 @@ def _delta(baseline, candidate):
     }
 
 
-def _budget_timings(report, validated, label, *, group, names, description):
-    """Validate one complete group of optional capped-fixture timing evidence."""
+def _budget_timings(report, validated, label, *, group, names, description, optional=()):
+    """Validate one complete group of optional capped-fixture timing evidence.
+
+    ``optional`` stages are recorded only by calls that took a lock, so they may
+    be absent together or cover fewer than every settled call (#2176).
+    """
     stages = report.get(group)
     if not isinstance(stages, dict) or not any(stage in stages for stage in names):
         return None
@@ -383,18 +390,29 @@ def _budget_timings(report, validated, label, *, group, names, description):
         raise ComparisonError(f'{label} {description} apply only to capped modes')
     maximum = validated['elapsed_seconds'] * 1000 + 1  # allow report rounding
     expected_count = validated['fixture_budget']['settled_calls']
+    present_optional = [stage for stage in optional if stage in stages]
     timings = {}
     for stage in names:
         field = f'{label}.{group}.{stage}'
+        if stage in optional and not present_optional:
+            continue
         value = stages.get(stage)
         if not isinstance(value, dict):
             raise ComparisonError(f'{field} must be an object when {description} are present')
         count = _integer(value.get('count'), f'{field}.count')
-        if count != expected_count:
+        if stage in optional:
+            if count > expected_count:
+                raise ComparisonError(f'{field}.count must not exceed settled provider calls')
+            if count == 0 and value.get('p50_ms') is None and value.get('p95_ms') is None:
+                timings[stage] = {'count': 0, 'p50_ms': None, 'p95_ms': None}
+                continue
+        elif count != expected_count:
             raise ComparisonError(f'{field}.count must equal settled provider calls')
         p50 = _bounded(value.get('p50_ms'), f'{field}.p50_ms', 0, maximum)
         p95 = _bounded(value.get('p95_ms'), f'{field}.p95_ms', p50, maximum)
         timings[stage] = {'count': count, 'p50_ms': p50, 'p95_ms': p95}
+    if len({timings[stage]['count'] for stage in optional if stage in timings}) > 1:
+        raise ComparisonError(f'{label}.{group} optional {description} wait and hold counts must match')
     return timings
 
 
@@ -434,20 +452,25 @@ def compare(baseline, candidate, baseline_name='baseline', candidate_name='candi
             raise ComparisonError(f'capability mismatch: stages.{stage}.count differs')
     persistence_timings = _compare_persistence_timings(baseline, candidate, base)
     budget_evidence = {}
-    for key, group, names, description in (
-        ('budget_timings', 'stages', BUDGET_TIMING_STAGES, 'budget timings'),
-        ('budget_lock_timings', 'persisted_stages', BUDGET_LOCK_TIMING_STAGES, 'budget lock timings'),
+    for key, group, names, description, optional in (
+        ('budget_timings', 'stages', BUDGET_TIMING_STAGES, 'budget timings', ()),
+        ('budget_lock_timings', 'persisted_stages', BUDGET_LOCK_TIMING_STAGES, 'budget lock timings',
+         OPTIONAL_BUDGET_LOCK_TIMING_STAGES),
     ):
-        before = _budget_timings(baseline, base, 'baseline', group=group, names=names, description=description)
-        after = _budget_timings(candidate, current, 'candidate', group=group, names=names, description=description)
+        before = _budget_timings(baseline, base, 'baseline', group=group, names=names, description=description,
+                                 optional=optional)
+        after = _budget_timings(candidate, current, 'candidate', group=group, names=names, description=description,
+                                optional=optional)
         if before is None and after is None:
             continue
         deltas = None
         if before is not None and after is not None:
+            # A stage measured on only one side, or with no samples, has no delta.
             deltas = {
                 stage: {percentile: _delta(before[stage][percentile], after[stage][percentile])
                         for percentile in ('p50_ms', 'p95_ms')}
                 for stage in names
+                if before.get(stage, {}).get('count') and after.get(stage, {}).get('count')
             }
         budget_evidence[key] = {'baseline': before, 'candidate': after, 'deltas': deltas}
     return {
