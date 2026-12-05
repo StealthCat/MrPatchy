@@ -2146,7 +2146,7 @@ def ipsec_conf_view(inventory,config_path):
             'root_commands':[i for i,c in enumerate(commands) if c['runs'] and c['uid']==0 and i<IPSEC_CONF_LIMIT],'omitted_commands':max(0,len(result['commands'])-IPSEC_CONF_LIMIT),
             'files':result['files'][:100],'config_path':config_path,
             'config_rejected':{k:(str(v)[:300] if isinstance(v,str) else v) for k,v in rejected.items() if k in ('code','file','line','connection','section')} if rejected else None,
-            'config_complete':result['complete'],'complete':False,'gaps':gaps[:100],'notes':notes[:100],
+            'config_complete':result['complete'] and not any(g['blocking'] for g in conf['gaps']),'complete':False,'gaps':gaps[:100],'notes':notes[:100],
             'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
 
 

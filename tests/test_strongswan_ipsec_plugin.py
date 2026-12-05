@@ -57,7 +57,7 @@ def test_loaded_plugin_confirms_rows_and_drops_the_not_assessed_note():
     assert (plugin['state'], plugin['reason'], plugin['mode']) == ('loaded', 'plugin_load_true', 'modular')
     assert plugin['plugin_load'] == {'setting': 'charon.plugins.updown.load', 'value': 'yes', 'file': SS_D + '/charon/updown.conf', 'line': 2}
     assert [(c['command'], c['runs'], c['plugin_loaded']) for c in view['commands']] == [('/usr/local/bin/up.sh', True, True)]
-    assert view['root_commands'] == [0]
+    assert view['root_commands'] == [0] and view['config_complete'] is True
     assert 'updown_plugin_load_not_assessed' not in _codes(view['notes'])
     assert not {'strongswan_conf_not_reported'} & _codes(view['gaps'])
     assert view['authorizes_response'] is False and view['origin'] == 'not_assessed'
@@ -113,6 +113,7 @@ def test_unobserved_include_leaves_the_plugin_unknown_without_overriding_rows():
     assert view['updown_plugin']['state'] == 'unknown'
     assert [(c['runs'], c['plugin_loaded']) for c in view['commands']] == [(True, None)]
     assert any(g['blocking'] and g['code'] == 'directory_not_observed' for g in view['gaps'])
+    assert view['config_complete'] is False
 
 
 def test_absent_strongswan_conf_means_charon_does_not_start():
