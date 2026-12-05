@@ -754,6 +754,9 @@ def fleet_query_results(query_id:str,offset:int=0,limit:int=50,user=Depends(view
     if offset<0 or not 1<=limit<=fleet_queries.PAGE_MAX:raise HTTPException(400,'Invalid fleet query pagination')
     with Session() as s:
         row=saved_query_or_404(s,query_id)
+        # CVE exposure is administrator data (as /api/cve-exposure/fleet): refuse before evaluating, so no count leaks.
+        if fleet_queries.requires_admin(row.definition) and user['role']!='admin':
+            raise HTTPException(403,'Administrator access required to run a saved query that filters by CVE exposure')
         return fleet_queries.evaluate(s,fleet_queries.FleetFilter(**row.definition),offset,limit)|{'query':{'id':row.id,'name':row.name,'version':row.version,'filter':row.definition}}
 
 @app.get('/api/fleet/patch-compliance')
