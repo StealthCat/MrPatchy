@@ -227,3 +227,21 @@ def test_failed_credential_cleanup_resolves_spool_notification_as_disabled(admin
         'reason': 'Retry removal after reviewing controller storage.'})
     assert response.status_code == 200, response.text
     assert revisions() == 2  # the retried deletion adds no further revision
+
+
+def test_configured_spool_thresholds_drive_notification_and_recovery(admin):
+    seed()
+    response=admin.put('/api/settings/patching',json={'repo_minutes':60,
+        'deadlines':{'critical':24,'high':72,'normal':168,'low':720},
+        'spool_warning_percent':40,'spool_critical_percent':60})
+    assert response.status_code==200,response.text
+    poll(queued=590)
+    assert items(admin)==[]
+    poll(queued=600)
+    [item]=items(admin)
+    assert item['lifecycle']=='active' and '60%' in item['reason']
+    poll(queued=400)
+    assert revisions()==1
+    poll(queued=390)
+    [item]=items(admin)
+    assert item['lifecycle']=='resolved' and '40%' in item['reason']

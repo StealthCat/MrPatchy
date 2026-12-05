@@ -71,7 +71,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.188.13"
+APP_VERSION = "1.188.14"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -913,7 +913,7 @@ def fleet_spool_health(user=Depends(viewer_user)):
         # The rollup reads only these columns; load nothing else per server.
         query=select(Host).options(load_only(Host.id,Host.name,Host.enabled,Host.deleted_at,Host.telemetry)).where(Host.deleted_at==0,Host.enabled==True)  # noqa: E712
         rows=s.scalars(readable_host_records(query,Host.id,user)).all()
-        return agent_spool_health.fleet(rows)
+        return agent_spool_health.fleet(rows,limits=agent_spool_health.thresholds(config(s)))
 
 @app.get('/api/hosts/{host_id}/posture')
 def host_posture(host_id:str,user=Depends(viewer_user)):
@@ -928,7 +928,7 @@ def host_spool_health(host_id:str,user=Depends(viewer_user)):
     with Session() as s:
         h=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at,Host.telemetry)])
         require_host_read(s,host_id,user)
-        return agent_spool_health.health(h)
+        return agent_spool_health.health(h,limits=agent_spool_health.thresholds(config(s)))
 
 RECOVERY_RECEIPTS='recovery-receipts'
 @app.get('/api/recovery/readiness')
@@ -1557,7 +1557,9 @@ def settings(user=Depends(admin_user)):
     from . import ai_budget,ai_control_preview,ai_provider_backoff,scoring_block_notifications
     with Session() as s:
         cfg=configured_settings(s)
-        return cfg|{'ai_controls_revision':ai_controls_revision(cfg),'api_key_configured':s.get(Setting,'openai_key') is not None,'api_key_revision':ai_key_revision(s.get(Setting,'openai_key')),'tls':tls.public_state(),
+        spool_warning,spool_critical=agent_spool_health.thresholds(cfg)
+        return cfg|{'spool_warning_percent':spool_warning,'spool_critical_percent':spool_critical,
+            'ai_controls_revision':ai_controls_revision(cfg),'api_key_configured':s.get(Setting,'openai_key') is not None,'api_key_revision':ai_key_revision(s.get(Setting,'openai_key')),'tls':tls.public_state(),
             'ai_budget':ai_budget.status(s, settings=cfg),'ai_provider_backoff':ai_provider_backoff.status(s),
             'ai_scoring_blocked':scoring_block_notifications.blocked_count(s,cfg)[0],
             'ai_control_migration':ai_control_preview.legacy_migration(cfg),
@@ -1800,6 +1802,8 @@ class PatchSettingsInput(BaseModel):
     resource_attention_percent:int|None=Field(default=None,ge=1,le=50,strict=True)
     # Optional for the same reason; whole minutes before the in-app hash-sweep stall notice (#1265).
     integrity_sweep_stalled_minutes:int|None=Field(default=None,ge=10,le=1440,strict=True)
+    spool_warning_percent:int|None=Field(default=None,ge=1,le=99,strict=True)
+    spool_critical_percent:int|None=Field(default=None,ge=2,le=100,strict=True)
 
 class HistorySettingsInput(BaseModel):
     model_config={'extra':'forbid'}
@@ -1817,8 +1821,18 @@ def save_settings_section(values,section,expected_ai_controls_revision=None,conf
                 check_ai_expansion_confirmed(previous,values,confirm_ai_expansion)
             if section=='ai' and values['ai_enabled'] and (not values['ai_model'] or not s.get(Setting,'openai_key')):
                 raise HTTPException(400,'Save an API key and select a model before enabling AI. You can save a key independently above.')
+            previous_spool=None
+            if section=='patching' and {'spool_warning_percent','spool_critical_percent'}&values.keys():
+                previous_spool=agent_spool_health.thresholds(previous)
+                warning=values.get('spool_warning_percent',previous_spool[0])
+                critical=values.get('spool_critical_percent',previous_spool[1])
+                if not agent_spool_health.valid_thresholds(warning,critical):
+                    raise HTTPException(400,'Spool warning percentage must be lower than the critical percentage.')
+                values=values|{'spool_warning_percent':warning,'spool_critical_percent':critical}
             s.merge(Setting(key='config',value=previous|values))
             detail='Saved '+section+' configuration; no provider test was performed'
+            if previous_spool is not None and previous_spool!=(warning,critical):
+                detail+=f'; spool warning and critical thresholds changed from {previous_spool[0]}%/{previous_spool[1]}% to {warning}%/{critical}%'
             from . import ai_control_preview;detail+=ai_control_preview.audit_suffix(previous,values) if section=='ai' else ''
             if section=='ai' and previous['ai_control_mode']!=values['ai_control_mode']:
                 detail+='; AI admission changed from '+previous['ai_control_mode']+' to '+values['ai_control_mode']
