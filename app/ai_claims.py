@@ -62,17 +62,27 @@ class Lost(ai.AIError):
         super().__init__('Investigation ownership, evidence, approval or configuration changed; no stale result was accepted. A sent request may still be billable.')
 
 
-def owner_valid(s, owner, *, admission_settings=None):
-    if owner is None:return True
-    from .worker_registry import record_key, control_key, control_from_setting, report_state
-    key = record_key(owner[0])
-    row = s.get(Setting, key) if admission_settings is None else admission_settings.get(key)
+def _owner_state(row, owner):
+    """The registered worker's report state, or None when its boot changed."""
+    from .worker_registry import report_state
     value = row.value if row else {}
     if value.get('boot_id') != owner[1]:
-        return False
-    state = report_state(value, time.time())[0]
+        return None
+    return report_state(value, time.time())[0]
+
+
+def _lease_owner_valid(row, owner):
+    # An existing lease survives a drain; only new admission is refused.
+    return owner is None or _owner_state(row, owner) in ('reporting', 'draining', 'drained')
+
+
+def owner_valid(s, owner, *, admission_settings=None):
+    if owner is None:return True
+    from .worker_registry import record_key, control_key, control_from_setting
+    key = record_key(owner[0])
     if admission_settings is None:
-        return state in ('reporting', 'draining', 'drained')
+        return _lease_owner_valid(s.get(Setting, key), owner)
+    state = _owner_state(admission_settings.get(key), owner)
     return (state == 'reporting' and
             control_from_setting(admission_settings.get(control_key(owner[0])), owner[1])['action'] != 'drain')
 
@@ -467,6 +477,20 @@ def _admit(s,subject,host_id,cfg,secret,owner,signature,now,free_only,claim_lock
     except host_lifecycle.Inactive:return None
 
 
+def _lease_read(lease, now):
+    """The claim, with its subject and server lifecycle only while the claim is live.
+
+    One statement replaces separate claim and subject reads (#2164). The
+    behavior and host join matches only this lease's token, an unexpired claim
+    and the lease's server, so a fenced lease loads no evidence or host fields.
+    """
+    live = and_(Behavior.id == Claim.subject, Behavior.host_id == lease.host_id,
+                Claim.token == lease.token, Claim.expires > now)
+    return (select(Claim, Behavior, Host.id.label('managed_host_id'), Host.enabled, Host.deleted_at)
+            .outerjoin(Behavior, live).outerjoin(Host, Host.id == Behavior.host_id)
+            .where(Claim.subject == lease.subject))
+
+
 class Lease:
     def __init__(self,claim,work,cfg,secret,owner,claim_lock_wait):
         self.subject=claim.subject;self.token=claim.token;self.run_id=claim.run_id;self.host_id=claim.host_id
@@ -476,16 +500,27 @@ class Lease:
 
     def validate(self,s):
         if self.lost.is_set():raise Lost()
-        claim=s.get(Claim,self.subject)
+        selected=s.execute(_lease_read(self,time.time())).one_or_none()
+        claim=selected.Claim if selected is not None else None
         if not claim or claim.token!=self.token or claim.expires<=time.time():
             self.lost.set();raise Lost()
-        selected = _subject_with_lifecycle(s, self.subject, self.host_id)
-        row = selected.Behavior if selected is not None else None
-        # Recheck expiry and the heartbeat fence after database I/O.
-        if (self.lost.is_set() or claim.expires<=time.time() or
-            not row or row.host_id!=self.host_id or ai_assessments.lease_revision(row)!=claim.revision or
-            ai_retry.configuration(s)!=claim.configuration or not owner_valid(s,self.owner) or
+        row=selected.Behavior
+        if (not row or row.host_id!=self.host_id or ai_assessments.lease_revision(row)!=claim.revision or
             (selected.managed_host_id is not None and not host_lifecycle.active(selected))):
+            self.lost.set();raise Lost()
+        # The model, the credential and this worker's registration together.
+        keys=('config','openai_key')
+        if self.owner is not None:
+            from .worker_registry import record_key
+            keys+=(record_key(self.owner[0]),)
+        settings={item.key:item for item in s.scalars(select(Setting).where(Setting.key.in_(keys)))}
+        # Keep ai_retry.configuration the one definition of the claim signature.
+        # The credential row loaded above is in this session's identity map, so
+        # its lookup there issues no further statement.
+        configuration=ai_retry.configuration(s,settings=config_from_setting(settings.get('config')))
+        # Recheck expiry and the heartbeat fence after database I/O.
+        if (self.lost.is_set() or claim.expires<=time.time() or configuration!=claim.configuration or
+            not _lease_owner_valid(settings.get(keys[-1]) if self.owner is not None else None,self.owner)):
             self.lost.set();raise Lost()
         return claim,row
 
