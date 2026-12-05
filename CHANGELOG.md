@@ -1,3 +1,7 @@
+## 1.188.33 — 2026-12-05
+
+1. [PR #2169](https://github.com/StealthCat/MrPatchy/pull/2169): scoring outcome persistence now selects only score ID, host ID and package name rather than all 16 assessment columns; omitted fields reject accidental lazy reads. Existing package/host evidence revalidation and outcome semantics remain. Compatibility: internal query projection only; no schema, provider, model, configuration, pause, budget, lifecycle, role or response-authorization change. Failure outcomes already use attempt-fenced writes and skip the outcome read. This measures selected fields, not database wire bytes, production latency or throughput; wider Roadmap A acceptance remains in #2209. This source update does not publish a Docker image.
+
 ## 1.188.32 — 2026-12-05
 
 1. [PR #2215](https://github.com/StealthCat/MrPatchy/pull/2215): update-score writes are conditionally bound to the exact scoring attempt, so a stale pass cannot overwrite a successor’s score or retry state. Compatibility: internal only; no schema, API, configuration, model, budget, pause, scheduling, authentication or response-authorization change. The fleet scoring lock and serial dispatch remain in place; this prerequisite does not yet deliver parallel scoring or its throughput acceptance. This source update does not publish a Docker image.

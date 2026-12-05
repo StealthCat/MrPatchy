@@ -307,7 +307,11 @@ def scoring_candidates(s):
 
 
 def _batch_scores(s, ids):
-    return {row.id:row for row in s.scalars(select(UpdateScore).where(UpdateScore.id.in_(ids)))}
+    # Outcome writers need identity and fresh package/host evidence, not the old
+    # assessment text. Assigning new outcomes does not load omitted columns.
+    return {row.id:row for row in s.scalars(select(UpdateScore).options(
+        load_only(UpdateScore.id, UpdateScore.host_id, UpdateScore.name, raiseload=True)
+    ).where(UpdateScore.id.in_(ids)))}
 
 
 def _attempt_rows(ids, attempted, run_id=''):
