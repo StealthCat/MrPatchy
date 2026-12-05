@@ -317,6 +317,64 @@ class RulesTest(unittest.TestCase):
                   environment={'env': '/bin/wrong'})
         self.assertEqual(argvs(env), [['/bin/q']])
 
+    def test_conditional_blocks_scope_their_variables(self):
+        # Native ``lighttpd -p`` (Ubuntu 24.04 lighttpd 1.4.74-1ubuntu3): each block keeps its own assignments and a
+        # reference resolves through the enclosing blocks, the nearest first.
+        user = 'server.username = "www-data"\n'
+        host = '$HTTP["host"] == "x"'
+        # A variable assigned in a block is "Undefined config variable: var.d" after it, in an ``else`` branch and in
+        # a sibling block, so no command is reported from it.
+        for tail in ('\nserver.errorlog = "|" + var.d\n',
+                     ' else { server.errorlog = "|" + var.d }\n',
+                     '\n$HTTP["host"] == "y" { server.errorlog = "|" + var.d }\n'):
+            with self.subTest(tail=tail):
+                after = run(user + host + ' { var.d = "/in" }' + tail)
+                self.assertEqual(argvs(after), [])
+                self.assertIn(('unresolved_reference', 'var.d', True),
+                              [(gap['code'], gap.get('name'), gap['blocking']) for gap in after['gaps']])
+        # A global value of the same name is unchanged after the block, and the block's own value applies inside it.
+        shadow = run(user + 'var.d = "/out"\n' + host + ' { var.d = "/in" server.errorlog = "|" + var.d }\n'
+                     'server.breakagelog = "|" + var.d\n')
+        self.assertTrue(shadow['complete'], shadow['gaps'])
+        self.assertEqual(sorted(argvs(shadow)), [['/in'], ['/out']])
+        self.assertEqual({row['key']: row['argv'] for row in shadow['commands']},
+                         {'server.errorlog': ['/in'], 'server.breakagelog': ['/out']})
+        # Any key assigned in a block resolves inside it (``server.errorlog = server.tag`` prints ``"t"``).
+        local = run(user + host + ' { server.tag = "/t" server.errorlog = "|" + server.tag }\n')
+        self.assertTrue(local['complete'], local['gaps'])
+        self.assertEqual(argvs(local), [['/t']])
+        # ``+=`` in a nested block appends to the nearest enclosing value; the enclosing block keeps its own.
+        nested = run(user + 'var.d = "/g"\n' + host + ' { $HTTP["url"] =~ "a" { var.d += "/n" '
+                     'server.errorlog = "|" + var.d } server.breakagelog = "|" + var.d }\n')
+        self.assertEqual({row['key']: row['argv'] for row in nested['commands']},
+                         {'server.errorlog': ['/g/n'], 'server.breakagelog': ['/g']})
+        # An included file's assignments belong to the block that includes it.
+        included = run(user + host + ' { include "inc.conf" server.errorlog = "|" + var.d }\n'
+                       'server.breakagelog = "|" + var.d\n',
+                       files={'/etc/lighttpd/inc.conf': 'var.d = "/inc"\n'})
+        self.assertEqual({row['key']: row['argv'] for row in included['commands']}, {'server.errorlog': ['/inc']})
+        self.assertIn('unresolved_reference', codes(included))
+
+    def test_global_block_is_the_global_scope_everywhere(self):
+        user = 'server.username = "www-data"\n'
+        # ``global { }`` inside a conditional assigns to the global block, so the value is visible after it.
+        reopened = run(user + '$HTTP["host"] == "x" { var.e = "/c" global { var.e = "/g" } '
+                       'server.errorlog = "|" + var.e }\nserver.breakagelog = "|" + var.e\n')
+        self.assertTrue(reopened['complete'], reopened['gaps'])
+        self.assertEqual({(row['key'], row['condition']): row['argv'] for row in reopened['commands']},
+                         {('server.errorlog', '$HTTP["host"] == "x"'): ['/c'], ('server.breakagelog', None): ['/g']})
+        # It does not see the enclosing conditional's variables ("Undefined config variable: var.e").
+        hidden = run(user + '$HTTP["host"] == "x" { var.e = "/c" global { server.errorlog = "|" + var.e } }\n')
+        self.assertEqual(argvs(hidden), [])
+        self.assertIn('unresolved_reference', codes(hidden))
+        # ``var.d = "1"`` then ``global { var.d = "2" }`` is "Duplicate config variable in conditional 0 global";
+        # ``:=`` replaces the global value.
+        duplicate = run('var.d = "1"\nglobal { var.d = "2" }\n')
+        self.assertFalse(duplicate['config_accepted'])
+        self.assertEqual(codes(duplicate)[0], 'parse_error')
+        replaced = run(user + 'var.d = "/1"\nglobal { var.d := "/2" }\nserver.errorlog = "|" + var.d\n')
+        self.assertEqual(argvs(replaced), [['/2']])
+
     def test_unknown_user_and_missing_accounts(self):
         unknown = run('server.username = "ghost"\n')
         self.assertIn('unknown_user', codes(unknown))
