@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Encrypted off-host app/TLS/DB recovery through restic. Run with all app/workers stopped."""
 import argparse
+from contextlib import closing
+from datetime import datetime
 import hashlib
 import fcntl
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -13,6 +16,7 @@ import stat
 import sys
 import subprocess
 import tempfile
+import time
 from sqlalchemy.engine import make_url
 
 def run(args,**kwargs):return subprocess.run(args,check=True,**kwargs)
@@ -222,7 +226,8 @@ def backup_locked(data,tls,caddy_data,caddy_config):
         # Reading every pack of every snapshot grows with history; the explicit
         # `check` action still does the full --read-data verification.
         run(['restic','check'])
-def restore(snapshot,destination):
+def restore(snapshot,destination):return restore_bundle(snapshot,destination)[0]
+def restore_bundle(snapshot,destination):
     remote();destination=Path(destination)
     if destination.exists() and any(destination.iterdir()):raise ValueError('Restore destination must be empty')
     destination.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -235,7 +240,7 @@ def restore(snapshot,destination):
     manifest=read_manifest(bundle)
     if manifest['database']=='sqlite':
         open_sqlite(bundle/'database.sqlite').close()
-    return bundle
+    return bundle,manifest
 def activate(bundle,data,tls,caddy_data,caddy_config,uid=10001):
     bundle=Path(bundle);data=Path(data);tls=Path(tls)
     if data.exists() and any(data.iterdir()) or tls.exists() and any(tls.iterdir()):raise ValueError('Activation requires empty app and TLS destinations')
@@ -291,14 +296,121 @@ def activate(bundle,data,tls,caddy_data,caddy_config,uid=10001):
         for root in (data,tls):
             os.chown(root,uid,uid)
             for path in root.rglob('*'):os.chown(path,uid,uid)
+# Version-2 drill receipts (#1951). The file is written locally for an
+# administrator to upload unchanged through POST /api/recovery/receipts; this
+# script never contacts the controller, stops services or activates a restore.
+RECEIPT_STAGES={'check':'archive_verification','restore':'isolated_restore'}
+RECEIPT_OPTIONS=('parent_id','environment','backup_id','archive_sha256','database_id','trust_id','key_fingerprint','key_verified_at')
+SNAPSHOT_ID=re.compile('[a-f0-9]{64}')
+def receipt_schema():
+    """The controller's own validator, loaded by path so no application state is imported."""
+    spec=importlib.util.spec_from_file_location('mrpatchy_recovery_readiness',Path(__file__).resolve().parents[1]/'app'/'recovery_readiness.py')
+    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);return module
+def epoch(value):
+    """Epoch seconds, or an ISO 8601 time that names its timezone; anything else is rejected."""
+    if re.fullmatch(r'[0-9]+(\.[0-9]+)?',value):return float(value)
+    try:parsed=datetime.fromisoformat(value.replace('Z','+00:00'))
+    except ValueError:return None
+    return parsed.timestamp() if parsed.tzinfo else None
+def receipt_binding(options,stage,path,now=None):
+    """Validate the operator-supplied chain identities before any restic work starts."""
+    missing=[name for name in RECEIPT_OPTIONS if not options.get(name)]
+    if missing:raise ValueError('A receipt requires '+', '.join('--'+name.replace('_','-') for name in missing))
+    binding={name:options[name] for name in RECEIPT_OPTIONS}
+    # This writer only exercises restic, so it may only attest the restic adapter.
+    if (options.get('adapter') or 'restic')!='restic':raise ValueError('--adapter must be restic: this script only runs restic drills')
+    binding['adapter']='restic'
+    if not SNAPSHOT_ID.fullmatch(binding['archive_sha256']):raise ValueError('--archive-sha256 must be the full 64-character restic snapshot ID')
+    binding['key_verified_at']=epoch(binding['key_verified_at'])
+    if binding['key_verified_at'] is None:raise ValueError('--key-verified-at must be epoch seconds or an ISO 8601 time with a timezone')
+    now=time.time() if now is None else now
+    receipt_schema().receipt({'version':2,'stage':stage,'result':'failure','completed':now,**binding},now)
+    path=Path(path)
+    if os.path.lexists(path):raise ValueError('Receipt file already exists; choose a new path')
+    if not path.parent.is_dir():raise ValueError('Receipt directory does not exist')
+    return binding
+def output(args):return subprocess.check_output(args,text=True)
+def resolve_snapshot(archive):
+    """Restic content-addresses snapshots by SHA-256, so the full snapshot ID is the bound archive identity."""
+    listed=json.loads(output(['restic','snapshots','--json',archive]))
+    if not isinstance(listed,list) or len(listed)!=1 or not isinstance(listed[0],dict) or listed[0].get('id')!=archive:
+        raise ValueError('Bound archive snapshot is not in the repository')
+def verify_bundle(bundle,manifest):
+    """Read-only staged-bundle checks matching activation's validation before it writes."""
+    bundle=Path(bundle);verified=[];gaps=[]
+    database='database.sql' if manifest['database']=='mysql' else 'database.sqlite'
+    for name in ('secret.key',database):
+        path=bundle/name
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:raise ValueError('Missing or unsafe bundle file: '+name)
+    hosts=manifest.get('ssh_hosts',[])
+    if not isinstance(hosts,list):raise ValueError('Unsupported backup format')
+    hosts=set(hosts)
+    if manifest['database']=='sqlite':
+        with closing(open_sqlite(bundle/database)) as db:
+            hosts|=sqlite_key_hosts(db)
+            if manifest['format']==2:check_archives(bundle,sqlite_verified_archives(db))
+        verified.append('database')
+    else:gaps.append('database: MySQL dump not load-tested by restore')
+    verified.append('secret-key')
+    for name in ('ssh','tls','caddy-data','caddy-config'):
+        folder=bundle/name
+        if folder.is_symlink() or not folder.is_dir():raise ValueError('Missing or unsafe bundle directory: '+name)
+        tree_inventory(folder);verified.append(name)
+    check_ssh(bundle/'ssh',hosts)
+    if manifest['format']==1:gaps.append('legacy format 1: durable state not covered')
+    else:
+        for name in DURABLE_STATE:
+            if manifest['durable_state'][name] is None:gaps.append(name+': absent at backup')
+            else:verified.append(name)
+    return verified,gaps
+def check_drill(archive):
+    remote();resolve_snapshot(archive);run(['restic','check','--read-data'])
+    return ['repository-read-data'],[]
+def restore_drill(archive,destination):
+    remote();resolve_snapshot(archive)
+    return verify_bundle(*restore_bundle(archive,destination))
+def failure_reason(error):
+    """A bounded, secret-free reason: exit status or this script's own message, never command output."""
+    if isinstance(error,subprocess.CalledProcessError):text=Path(str(error.cmd[0] if isinstance(error.cmd,(list,tuple)) and error.cmd else 'command')).name+' exited with status '+str(error.returncode)
+    elif isinstance(error,ValueError) and not isinstance(error,json.JSONDecodeError):text=str(error)
+    else:text=type(error).__name__
+    text=' '.join(''.join(c if c.isprintable() else ' ' for c in text).split())[:52]
+    return 'failed: '+(text or 'unknown error')
+def write_receipt(path,data):
+    descriptor=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
+    with os.fdopen(descriptor,'w') as stream:stream.write(json.dumps(data,indent=2,sort_keys=True)+'\n')
+def drill(stage,binding,path,action):
+    """Run one drill and record its outcome; a failure always writes a failed receipt, never a success."""
+    try:verified,gaps=action();result='success'
+    except Exception as error:verified,gaps,result=[],[failure_reason(error)],'failure'
+    data={'version':2,'stage':stage,'result':result,'completed':time.time(),**binding,'verified':sorted(verified),'gaps':gaps}
+    receipt_schema().receipt(data,data['completed'])
+    write_receipt(path,data)
+    return data
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     p.add_argument('action',choices=['backup','restore','activate','check','snapshots'])
     p.add_argument('--caddy-data');p.add_argument('--caddy-config');p.add_argument('--uid',type=int,default=10001)
-    p.add_argument('--data');p.add_argument('--tls');p.add_argument('--destination');p.add_argument('--snapshot',default='latest');p.add_argument('--bundle')
-    p.add_argument('--app-stopped',action='store_true');a=p.parse_args()
+    p.add_argument('--data');p.add_argument('--tls');p.add_argument('--destination');p.add_argument('--snapshot');p.add_argument('--bundle')
+    p.add_argument('--app-stopped',action='store_true')
+    p.add_argument('--receipt',help='write a version-2 drill receipt for check or restore to this new file')
+    for name in RECEIPT_OPTIONS+('adapter',):p.add_argument('--'+name.replace('_','-'))
+    a=p.parse_args()
     if a.action in ('backup','activate') and not a.app_stopped:p.error('Stop all app and worker replicas and pass --app-stopped')
+    binding=None
+    if a.receipt:
+        if a.action not in RECEIPT_STAGES:p.error('--receipt applies to check and restore only')
+        try:binding=receipt_binding(vars(a),RECEIPT_STAGES[a.action],a.receipt)
+        except ValueError as error:p.error(str(error))
+        if a.snapshot not in (None,a.archive_sha256):p.error('Omit --snapshot when writing a receipt; --archive-sha256 selects the snapshot')
+    elif any(getattr(a,name) for name in RECEIPT_OPTIONS+('adapter',)):p.error('Receipt options require --receipt')
     if a.action=='backup':backup(a.data,a.tls,a.caddy_data,a.caddy_config)
-    elif a.action=='restore':print(restore(a.snapshot,a.destination))
+    elif binding:
+        work=(lambda:check_drill(a.archive_sha256)) if a.action=='check' else (lambda:restore_drill(a.archive_sha256,a.destination))
+        data=drill(RECEIPT_STAGES[a.action],binding,a.receipt,work)
+        print(('Wrote '+data['result']+' receipt: '+str(a.receipt)+'. Upload it as an administrator; nothing was sent.'),file=sys.stderr)
+        if a.action=='restore' and data['result']=='success':print(Path(a.destination)/'bundle')
+        if data['result']!='success':sys.exit(1)
+    elif a.action=='restore':print(restore(a.snapshot or 'latest',a.destination))
     elif a.action=='activate':activate(a.bundle,a.data,a.tls,a.caddy_data,a.caddy_config,a.uid)
     else:remote();run(['restic',a.action]+(['--read-data'] if a.action=='check' else []))

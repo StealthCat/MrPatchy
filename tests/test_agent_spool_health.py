@@ -149,3 +149,31 @@ def test_fleet_rollup_does_not_select_or_lazy_load_unused_host_blobs(admin):
     selected=set(re.findall(r'hosts\.(\w+)',hosts[0].split(' FROM ')[0]))
     assert selected=={'id','name','enabled','deleted_at','telemetry'}
     assert not any('FROM hosts' in q and q not in hosts and 'hosts.id =' in q for q in statements)
+
+
+def test_configured_spool_thresholds_affect_host_and_fleet_health(admin):
+    add_host(telemetry={'collected':time.time(),'spool':spool(queued=int(CAPACITY*.55),pending=1)})
+    assert admin.get('/api/settings').json()['spool_warning_percent']==70
+    body={'repo_minutes':60,'deadlines':{'critical':24,'high':72,'normal':168,'low':720},
+          'spool_warning_percent':40,'spool_critical_percent':55}
+    assert admin.put('/api/settings/patching',json=body).status_code==200
+    report=admin.get('/api/hosts/h/spool-health').json()
+    assert report['pressure']=='critical'
+    assert report['thresholds']=={'warning_percent':40,'critical_percent':55}
+    assert admin.get('/api/spool-health').json()['counts']['critical']==1
+    body.pop('spool_warning_percent')
+    body['spool_critical_percent']=40
+    assert admin.put('/api/settings/patching',json=body).status_code==400
+    assert admin.get('/api/settings').json()['spool_critical_percent']==55
+    body.pop('spool_critical_percent')
+    assert admin.put('/api/settings/patching',json=body).status_code==200
+    assert admin.get('/api/settings').json()['spool_warning_percent']==40
+    set_role('viewer')
+    assert admin.put('/api/settings/patching',json=body|{'spool_warning_percent':10}).status_code==403
+    assert admin.get('/api/hosts/h/spool-health').json()['thresholds']['warning_percent']==40
+
+
+def test_invalid_stored_spool_thresholds_fall_back_to_default():
+    host=Host(id='x',telemetry={'collected':time.time(),'spool':spool(queued=int(CAPACITY*.80),pending=1)})
+    invalid={'spool_warning_percent':True,'spool_critical_percent':40}
+    assert health.health(host,limits=health.thresholds(invalid))['pressure']=='warning'
