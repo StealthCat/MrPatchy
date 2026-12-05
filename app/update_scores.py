@@ -308,6 +308,22 @@ def _batch_scores(s, ids):
     return {row.id:row for row in s.scalars(select(UpdateScore).where(UpdateScore.id.in_(ids)))}
 
 
+def _attempt_rows(ids, attempted, run_id=''):
+    # A score row belongs to this pass only while it still carries the exact
+    # reserved attempt: pending before linkage, then running under this run.
+    # A successor or recovery changes state, attempted or run_id, so a stale
+    # pass's conditional write matches nothing and leaves the successor intact.
+    owned = (UpdateScore.id.in_(ids), UpdateScore.attempted == attempted)
+    if run_id:
+        return owned + (UpdateScore.state == 'running', UpdateScore.run_id == run_id)
+    return owned + (UpdateScore.state == 'pending',)
+
+
+def _write_owned(s, ids, attempted, owner, /, **values):
+    return s.execute(update(UpdateScore).where(*_attempt_rows(ids, attempted, owner)).values(**values)
+                     .execution_options(synchronize_session=False)).rowcount
+
+
 def _running_score_exists():
     run = ai_runs.AIRun
     return select(run.id).where(
@@ -417,6 +433,7 @@ def run_one():
             encrypted=secret.value['encrypted']
         ids=[item['id'] for item in batch]
         run_id=None
+        linked_run=''
         try:
             ai_policy.require(host_ids)
             with host_lifecycle.activity(host_ids,'ai'):
@@ -428,12 +445,11 @@ def run_one():
                         ai_runs.timing('oldest_update_age', now - min(availability))
                     key=unseal(encrypted)
                     with Session() as s:
-                        linked = s.execute(
-                            update(UpdateScore).where(UpdateScore.id.in_(ids)).values(state='running', run_id=run_id)
-                        )
-                        if linked.rowcount != len(ids):
+                        linked = _write_owned(s, ids, now, '', state='running', run_id=run_id)
+                        if linked != len(ids):
                             raise RuntimeError('Could not link every admitted package score to its run.')
                         s.commit()
+                    linked_run=run_id
                     result=ai.request({'model':cfg['ai_model'],'store':False,'max_output_tokens':4000,'instructions':INSTRUCTIONS,
                         'input':json.dumps(batch),'text':{'format':{'type':'json_schema','name':'update_importance','strict':True,'schema':SCHEMA}}},key)
                     rows=result.get('assessments')
@@ -470,8 +486,13 @@ def run_one():
                             package = packages.get(package_ids[row.id])
                             host = hosts.get(row.host_id)
                             if not package or not host or not package.candidate or identity(host,package)!=row.id:
-                                row.state='superseded';row.next_at=0;row.explanation='Package evidence changed while scoring; a new assessment will be requested.';continue
-                            row.score=item['score'];row.confidence='low';row.explanation=item['explanation'];row.limitations='Metadata-only estimate; CVE/advisory applicability and changelogs are not verified. '+item['limitations'];row.state='complete';row.next_at=0;row.completed=time.time()
+                                _write_owned(s, [row.id], now, linked_run, state='superseded', next_at=0,
+                                    explanation='Package evidence changed while scoring; a new assessment will be requested.')
+                                continue
+                            _write_owned(s, [row.id], now, linked_run, score=item['score'], confidence='low',
+                                explanation=item['explanation'],
+                                limitations='Metadata-only estimate; CVE/advisory applicability and changelogs are not verified. '+item['limitations'],
+                                state='complete', next_at=0, completed=time.time())
                         s.commit()
         except Exception as error:
             delay=getattr(error,'retry_after',0) if isinstance(error,ai.AIError) else 0
@@ -480,13 +501,12 @@ def run_one():
             next_at = ai.defer_until(error) if deferred else 0
             blocked=not deferred and blocked_by(error)
             with Session() as s:
-                scores=_batch_scores(s,ids)
-                for identifier in ids:
-                    row=scores[identifier]
-                    row.state='deferred' if deferred else 'blocked' if blocked else 'error';row.next_at=next_at
-                    row.configuration=signature if blocked else ''
-                    row.explanation=('Queued until shared AI eligibility; no evidence was discarded.' if deferred else
-                        blocked_explanation(error) if blocked else ai_runs.safe_error(error))
+                # Only rows still owned by this exact attempt take its outcome.
+                _write_owned(s, ids, now, linked_run,
+                    state='deferred' if deferred else 'blocked' if blocked else 'error', next_at=next_at,
+                    configuration=signature if blocked else '',
+                    explanation=('Queued until shared AI eligibility; no evidence was discarded.' if deferred else
+                        blocked_explanation(error) if blocked else ai_runs.safe_error(error)))
                 s.commit()
             if deferred:ai_runs.defer(run_id,next_at)
     finally:lock.release()
