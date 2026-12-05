@@ -207,6 +207,8 @@ def test_tick_projects_identifiers_after_filtering_older_yara_rows(admin, monkey
     finally:
         event.remove(engine,'before_cursor_execute',capture)
 
+    # Each automatic plan also freezes its default model route (#1939).
+    assert all(payload.pop('ai_route')['source']=='default' for _host,_action,payload in queued)
     assert queued==[(host,'security-plan',{'incident_id':f'eligible-{host}',
                     'scan_id':f'scan-{host}','automatic':True}) for host,_ in variants]
     assert len(reads)==1

@@ -218,22 +218,90 @@ def test_case_owner_and_notes_are_revisioned_and_do_not_touch_incident(admin,rec
     base='/api/hosts/a/security/incidents/'+identifier
     with Session() as s:
         before=s.get(incidents.Incident,identifier);state,updated=before.state,before.updated
-    assert admin.get(base+'/case').json()=={'owner':'','revision':0}
+    assert admin.get(base+'/case').json()=={'owner':'','revision':0,'severity':None,'deadline':None,'overdue':False}
     reason='Taking the investigation'
     assert admin.put(base+'/owner',json={'owner':'admin','reason':reason,'expected_revision':1}).status_code==409
     assert admin.put(base+'/owner',json={'owner':'nobody','reason':reason,'expected_revision':0}).status_code==422
     assert admin.put(base+'/owner',json={'owner':'admin','reason':'short','expected_revision':0}).status_code==422
-    assert admin.put(base+'/owner',json={'owner':'admin','reason':reason,'expected_revision':0}).json()=={'owner':'admin','revision':1}
+    assert admin.put(base+'/owner',json={'owner':'admin','reason':reason,'expected_revision':0}).json()=={'owner':'admin','revision':1,'severity':None,'deadline':None,'overdue':False}
     assert admin.put(base+'/owner',json={'owner':'admin','reason':reason,'expected_revision':1}).status_code==422
     assert admin.put(base+'/owner',json={'owner':'admin','reason':reason,'expected_revision':0}).status_code==409
     assert admin.post(base+'/notes',json={'note':'  '}).status_code==422
     assert admin.post(base+'/notes',json={'note':'Checked the file hash with the owner'}).json()=={'recorded':True}
-    assert admin.put(base+'/owner',json={'owner':'','reason':'Handing back to the queue','expected_revision':1}).json()=={'owner':'','revision':2}
+    assert admin.put(base+'/owner',json={'owner':'','reason':'Handing back to the queue','expected_revision':1}).json()=={'owner':'','revision':2,'severity':None,'deadline':None,'overdue':False}
     kinds=[e['kind'] for e in admin.get(base+'/timeline').json()['items']]
     assert sorted(k for k in kinds if k!='detection')==['assign','assign','note']
     with Session() as s:
         after=s.get(incidents.Incident,identifier)
         assert (after.state,after.updated)==(state,updated)
+
+
+def test_case_priority_shares_revision_and_preserves_incident(admin,recorded):
+    identifier,_=recorded
+    base='/api/hosts/a/security/incidents/'+identifier
+    payload={'severity':'critical','deadline':int(time.time())-600,
+             'reason':'Prioritizing this investigation','expected_revision':0}
+    with Session() as s:
+        row=s.get(incidents.Incident,identifier)
+        original=(row.state,row.updated,row.scan_id,copy.deepcopy(row.evidence))
+        plan_id='case-priority-approved-plan'
+        s.add(incidents.Plan(id=plan_id,incident_id=identifier,state='approved',evidence_digest='fixture',content={}))
+        s.commit()
+
+    initial=admin.get(base+'/case').json()
+    assert initial=={'owner':'','revision':0,'severity':None,'deadline':None,'overdue':False}
+    response=admin.put(base+'/case',json=payload)
+    assert response.status_code==200,response.text
+    assert response.json()=={'owner':'','revision':1,'severity':'critical',
+                             'deadline':payload['deadline'],'overdue':True}
+    assert admin.put(base+'/case',json={**payload,'severity':'low'}).status_code==409
+    owner={'owner':'admin','reason':'Taking the investigation','expected_revision':0}
+    assert admin.put(base+'/owner',json=owner).status_code==409
+    assert admin.put(base+'/owner',json={**owner,'expected_revision':1}).json()['revision']==2
+    assert admin.put(base+'/case',json={**payload,'expected_revision':1}).status_code==409
+
+    entries=admin.get(base+'/timeline').json()['items']
+    event=next(item for item in entries if item['kind']=='case-priority')
+    assert event['actor']=='admin'
+    assert event['details']=={'from':{'severity':None,'deadline':None},
+        'to':{'severity':'critical','deadline':payload['deadline']},
+        'reason':payload['reason'],'expected_revision':0}
+    with Session() as s:
+        row=s.get(incidents.Incident,identifier)
+        assert (row.state,row.updated,row.scan_id,row.evidence)==original
+        assert s.get(incidents.Plan,plan_id).state=='approved'
+    assert admin.get(base+'/case').json()['overdue'] is True
+    cleared=admin.put(base+'/case',json={**payload,'deadline':None,'expected_revision':2}).json()
+    assert cleared=={'owner':'admin','revision':3,'severity':'critical','deadline':None,'overdue':False}
+
+
+@pytest.mark.parametrize('state',['resolved','false_positive','acknowledged','open'])
+def test_case_overdue_uses_server_time_and_incident_state(admin,recorded,state):
+    identifier,_=recorded
+    with Session() as s:
+        row=s.get(incidents.Incident,identifier)
+        row.state=state
+        s.commit()
+        now=int(time.time())
+        incidents.update_case_priority(s,row,'high',now+10,'Review this finding','admin',0)
+        s.commit()
+        assert incidents.case_state(s,row,now=now)['overdue'] is False
+        assert incidents.case_state(s,row,now=now+10)['overdue'] is False
+        assert incidents.case_state(s,row,now=now+11)['overdue'] is (state in ('acknowledged','open'))
+
+
+@pytest.mark.parametrize('role',['viewer','operator'])
+def test_case_priority_is_admin_only_and_host_scoped(admin,recorded,role):
+    identifier,_=recorded
+    path='/security/incidents/'+identifier+'/case'
+    payload={'severity':'medium','deadline':None,'reason':'Reviewing this finding','expected_revision':0}
+    assert admin.put('/api/hosts/b'+path,json=payload).status_code==404
+    assert admin.put('/api/hosts/a'+path,json={**payload,'severity':'urgent'}).status_code==422
+    assert admin.put('/api/hosts/a'+path,json={**payload,'deadline':-1}).status_code==422
+    with Session() as s:
+        s.get(User,'admin').role=role
+        s.commit()
+    assert admin.put('/api/hosts/a'+path,json=payload).status_code==403
 
 
 def test_case_endpoints_admin_only_and_host_scoped(admin,recorded):

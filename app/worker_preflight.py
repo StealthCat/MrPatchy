@@ -8,8 +8,8 @@ import re
 import json
 import hashlib
 from sqlalchemy import inspect
-from cryptography.fernet import Fernet
 from .db import DATA, Session, Setting
+from .security import cipher_for_key
 
 KEY='controller-state-v1'
 MARKER=b'Mr Patchy controller encryption check v1'
@@ -47,7 +47,7 @@ def local_cipher():
         info=os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077 or info.st_size!=44:
             raise ValueError('Key must be a private regular file owned by this runtime')
-        return Fernet(os.read(fd,45))
+        return cipher_for_key(os.read(fd,45))
     finally:os.close(fd)
 
 

@@ -1,7 +1,7 @@
 /* Separate settings routes. Persistence never depends on a provider test. */
 const SETTINGS_SECTIONS={
- ai:['AI & models','Connection, usage limits, spend reports and where AI is used.','openai api key model investigations budget spend rate limit scoring'],
- patching:['Patch policy','Repository checks and priority deadlines.','repository checks interval deadlines critical high normal low priority overdue telemetry lost offline notification low-resource disk space inodes memory threshold integrity hash sweep stalled file'],
+ ai:['AI & models','Connection, usage limits, spend reports and where AI is used.','openai api key model investigations budget spend rate limit scoring pause resume integration'],
+ patching:['Patch policy','Repository checks and priority deadlines.','repository checks interval deadlines critical high normal low priority overdue telemetry lost offline notification low-resource disk space inodes memory threshold integrity hash sweep stalled file agent event spool warning critical capacity'],
  database:['Database','MySQL connection details and offline migrations.','mysql sqlite connection migration host port password'],
  https:['HTTPS & certificates','Internal and external TLS profiles.','tls ssl certificate acme lets encrypt local ca domain port'],
  history:['History retention','Observation and inventory retention.','retention observation inventory history days cleanup'],
@@ -228,13 +228,13 @@ async function settings(revision=renderRevision){
   container.innerHTML=`<div class="card"><h2>HTTPS profiles</h2><p>Configure independent internal and external profiles with uploaded certificates, ACME, or the built-in local CA.</p><p>${Object.entries(data.tls.profiles||{}).filter(([,p])=>p.enabled).map(([name,p])=>esc(name+': '+p.domain+' · browser port '+p.effective_https_port)+' · '+badge(p.mode)).join('<br>')||'Initial HTTPS configured by deployment'}</p><button type="button" id="tls-button">Configure HTTPS →</button></div>`;
   $('#tls-button').onclick=tlsModal;return;
  }
- if(section==='patching')container.innerHTML=`<form id="patch-settings-form" class="card"><h2>Patch policy</h2><p class="help">Deadlines begin when a candidate is discovered. They flag overdue work; they do not authorize unattended installation or represent CVSS scores.</p><fieldset><div class="form-grid">${['critical','high','normal','low'].map(k=>`<label>${k[0].toUpperCase()+k.slice(1)} · hours<input name="${k}" type="number" min="1" max="8760" value="${data.deadlines[k]}" required></label>`).join('')}</div><label>Repository check interval · minutes<input name="repo_minutes" type="number" min="5" max="10080" value="${data.repo_minutes}" required></label><p class="help">Target process sampling: 30 seconds. Full managed-file and executable hash refresh: 5 minutes.</p><label>OS support-end advance warning · days<input name="os_lifecycle_warning_days" type="number" min="0" max="730" value="${esc(data.os_lifecycle_warning_days??90)}" required></label><p class="help">Administrators get an in-app notice this many days before a server's verified release leaves standard support or verified Debian LTS coverage. 0 turns the advance notice off; notices after support ends are unchanged.</p><label>Telemetry-loss notice after · minutes<input name="telemetry_lost_minutes" type="number" min="5" max="1440" step="1" value="${esc(data.telemetry_lost_minutes??15)}" required></label><p class="help">Administrators get an in-app notice when an enabled server sends no telemetry for this long. Shorter values report outages sooner but can flag brief network interruptions. The two-minute stale alert and email or webhook delivery are unchanged.</p><label>Low-resource notice at · % available<input name="resource_attention_percent" type="number" min="1" max="50" step="1" value="${esc(data.resource_attention_percent??10)}" required></label><p class="help">Administrators get an in-app notice when an agent reports this share or less of free disk space, free inodes or available memory. The notice clears once the value rises 5 points above it. Higher values warn earlier. The endpoint-agent view, health classification and email or webhook delivery are unchanged.</p><label>Hash-sweep stall notice after · minutes<input name="integrity_sweep_stalled_minutes" type="number" min="10" max="1440" step="1" value="${esc(data.integrity_sweep_stalled_minutes??30)}" required></label><p class="help">Administrators get an in-app notice when a server keeps sending telemetry but its file-integrity hash sweep has not completed for this long. The integrity finding and its patching hold still start after about six minutes; this only sets when the notice appears.</p><button type="submit" class="primary">Save patch policy</button></fieldset><p class="help" role="status" id="section-save-result"></p></form>`;
+ if(section==='patching')container.innerHTML=`<form id="patch-settings-form" class="card"><h2>Patch policy</h2><p class="help">Deadlines begin when a candidate is discovered. They flag overdue work; they do not authorize unattended installation or represent CVSS scores.</p><fieldset><div class="form-grid">${['critical','high','normal','low'].map(k=>`<label>${k[0].toUpperCase()+k.slice(1)} · hours<input name="${k}" type="number" min="1" max="8760" value="${data.deadlines[k]}" required></label>`).join('')}</div><label>Repository check interval · minutes<input name="repo_minutes" type="number" min="5" max="10080" value="${data.repo_minutes}" required></label><p class="help">Target process sampling: 30 seconds. Full managed-file and executable hash refresh: 5 minutes.</p><label>OS support-end advance warning · days<input name="os_lifecycle_warning_days" type="number" min="0" max="730" value="${esc(data.os_lifecycle_warning_days??90)}" required></label><p class="help">Administrators get an in-app notice this many days before a server's verified release leaves standard support or verified Debian LTS coverage. 0 turns the advance notice off; notices after support ends are unchanged.</p><label>Telemetry-loss notice after · minutes<input name="telemetry_lost_minutes" type="number" min="5" max="1440" step="1" value="${esc(data.telemetry_lost_minutes??15)}" required></label><p class="help">Administrators get an in-app notice when an enabled server sends no telemetry for this long. Shorter values report outages sooner but can flag brief network interruptions. The two-minute stale alert and email or webhook delivery are unchanged.</p><label>Low-resource notice at · % available<input name="resource_attention_percent" type="number" min="1" max="50" step="1" value="${esc(data.resource_attention_percent??10)}" required></label><p class="help">Administrators get an in-app notice when an agent reports this share or less of free disk space, free inodes or available memory. The notice clears once the value rises 5 points above it. Higher values warn earlier. The endpoint-agent view, health classification and email or webhook delivery are unchanged.</p><label>Hash-sweep stall notice after · minutes<input name="integrity_sweep_stalled_minutes" type="number" min="10" max="1440" step="1" value="${esc(data.integrity_sweep_stalled_minutes??30)}" required></label><p class="help">Administrators get an in-app notice when a server keeps sending telemetry but its file-integrity hash sweep has not completed for this long. The integrity finding and its patching hold still start after about six minutes; this only sets when the notice appears.</p><div class="form-grid"><label>Agent spool warning · % used<input name="spool_warning_percent" type="number" min="1" max="99" step="1" value="${esc(data.spool_warning_percent??70)}" required></label><label>Agent spool critical · % used<input name="spool_critical_percent" type="number" min="2" max="100" step="1" value="${esc(data.spool_critical_percent??90)}" required></label></div><p class="help">The critical threshold opens an in-app notice. The notice clears after a fresh reading below the warning threshold with no new event loss. Choose a warning threshold lower than the critical threshold.</p><button type="submit" class="primary">Save patch policy</button></fieldset><p class="help" role="status" id="section-save-result"></p></form>`;
  if(section==='history')container.innerHTML=`<form id="history-settings-form" class="card"><h2>History retention</h2><fieldset><label>Days to retain observations and inventory revisions<input name="history_days" type="number" min="1" max="3650" value="${data.history_days}" required></label><p class="help">The worker uses this period for observation, inventory revision and completed AI log cleanup. Package change history is retained separately.</p><button type="submit" class="primary">Save history retention</button></fieldset><p class="help" role="status" id="section-save-result"></p></form>`;
  const form=container.querySelector('form'),result=$('#section-save-result');
  trackSettingsForm(form);
  form.onsubmit=async event=>{
   event.preventDefault();const f=new FormData(form),fieldset=form.querySelector('fieldset');
-  const body=section==='patching'?{repo_minutes:+f.get('repo_minutes'),os_lifecycle_warning_days:+f.get('os_lifecycle_warning_days'),telemetry_lost_minutes:+f.get('telemetry_lost_minutes'),resource_attention_percent:+f.get('resource_attention_percent'),integrity_sweep_stalled_minutes:+f.get('integrity_sweep_stalled_minutes'),deadlines:Object.fromEntries(['critical','high','normal','low'].map(k=>[k,+f.get(k)]))}:{history_days:+f.get('history_days')};
+  const body=section==='patching'?{repo_minutes:+f.get('repo_minutes'),os_lifecycle_warning_days:+f.get('os_lifecycle_warning_days'),telemetry_lost_minutes:+f.get('telemetry_lost_minutes'),resource_attention_percent:+f.get('resource_attention_percent'),integrity_sweep_stalled_minutes:+f.get('integrity_sweep_stalled_minutes'),spool_warning_percent:+f.get('spool_warning_percent'),spool_critical_percent:+f.get('spool_critical_percent'),deadlines:Object.fromEntries(['critical','high','normal','low'].map(k=>[k,+f.get(k)]))}:{history_days:+f.get('history_days')};
   fieldset.disabled=true;result.textContent='Saving…';
   try{await api('/settings/'+section,'PUT',body);settingsFormSaved(form);if(currentView(revision,'settings')&&result.isConnected)result.textContent=section==='patching'?'Patch policy saved.':'History retention saved.';}
   catch(error){if(currentView(revision,'settings')&&result.isConnected)result.textContent=error.message;}
@@ -242,7 +242,7 @@ async function settings(revision=renderRevision){
  };
 }
 function modelPicker(data){
- return `<label>Model ID<select name="ai_model" id="ai-model"><option value="">Choose an available model</option>${data.ai_model?`<option value="${esc(data.ai_model)}" selected>${esc(data.ai_model)} · saved, not verified</option>`:''}<option value="__manual__">Enter a model ID manually…</option></select></label><label id="ai-manual-label" hidden>Exact model ID<input id="ai-model-manual" maxlength="100" autocomplete="off" placeholder="API model ID, not a ChatGPT display label"></label><button type="button" id="ai-model-refresh">Refresh available models</button><p id="ai-model-status" class="help" role="status">Load models using your saved API key, or enter an exact model ID manually. Discovery and test failures do not prevent saving.</p>`;
+ return `<label>Model ID<select name="ai_model" id="ai-model" aria-label="Model ID"><option value="">Choose an available model</option>${data.ai_model?`<option value="${esc(data.ai_model)}" selected>${esc(data.ai_model)} · saved, not verified</option>`:''}<option value="__manual__">Enter a model ID manually…</option></select></label><label id="ai-manual-label" hidden>Exact model ID<input id="ai-model-manual" maxlength="100" autocomplete="off" placeholder="API model ID, not a ChatGPT display label"></label><button type="button" id="ai-model-refresh">Refresh available models</button><p id="ai-model-status" class="help" role="status">Load models using your saved API key, or enter an exact model ID manually. Discovery and test failures do not prevent saving.</p>`;
 }
 function migrationNotice(m){
  const rate=n=>n?`${esc(n)}/hour`:'off',legacy=m.legacy_hourly_starts||{};
@@ -266,18 +266,54 @@ function renderAISettings(data,revision,container,page=''){
 function aiConnectionPage(data,revision,container){
  const budget=data.ai_budget||{},capped=['daily_cap','rate_and_daily'].includes(data.ai_control_mode);
  const fact=(label,value)=>`<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`;
- container.innerHTML=`<form class="card" id="ai-key-form"><h2>API key</h2><p class="help">Save your key independently—even if the old model is invalid. Saving does not call OpenAI.</p><fieldset><label>OpenAI API key <span id="ai-key-state">${data.api_key_configured?'· saved':'· not configured'}</span><input name="api_key" type="password" autocomplete="new-password" placeholder="Enter a new key to replace the saved key" required maxlength="1000"></label><button class="primary" type="submit">Save API key</button></fieldset><p id="ai-key-result" class="help" role="status"></p></form> <form class="card" id="ai-model-form"><h2>Model</h2><p id="ai-saved-model" class="settings-saved">Saved model: ${esc(data.ai_model||'None')}</p><fieldset>${modelPicker(data)}<div class="actions ai-save-actions"><button type="submit" class="primary">Save model</button><button type="submit" id="ai-test">Save and test selected model</button></div><p id="ai-save-result" class="help" role="status"></p><p id="ai-test-result" class="help" role="status"></p><p class="help">Save and test first saves the selected model, then sends one small structured-output request. No server evidence is included. The result identifies the exact model tested. An accessible model may still lack Responses API or JSON-schema support.</p></fieldset></form><section class="card" id="ai-status-summary"><h2>Current AI use</h2><dl class="server-facts">${fact('Investigations',data.ai_enabled?'On':'Off')}${fact('Update scoring',data.ai_updates_enabled?'On':'Off')}${fact('Admission mode',esc(AI_CONTROL_MODES[data.ai_control_mode]||data.ai_control_mode))}${capped?fact('Daily cap remaining','$'+esc(budget.remaining_usd||data.ai_daily_cap_usd)+' of $'+esc(data.ai_daily_cap_usd)):''}</dl><div class="actions"><a class="button" href="#settings/ai/limits">Change usage limits</a><a class="button" href="#settings/ai/spend">Spend reports</a><a class="button" href="#settings/ai/usage">Where AI is used</a><a class="button" href="#ai-logs">AI run logs</a></div></section>`;
+ container.innerHTML=`<form class="card" id="ai-key-form"><h2>API key</h2><p class="help">Save your key independently—even if the old model is invalid. Saving does not call OpenAI.</p><fieldset><label>OpenAI API key <span id="ai-key-state">${data.api_key_configured?'· saved':'· not configured'}</span><input name="api_key" type="password" autocomplete="new-password" placeholder="Enter a new key to replace the saved key" required maxlength="1000"></label><button class="primary" type="submit">Save API key</button></fieldset><p id="ai-key-result" class="help" role="status"></p></form> <form class="card" id="ai-model-form"><h2>Model</h2><p id="ai-saved-model" class="settings-saved">Saved model: ${esc(data.ai_model||'None')}</p><fieldset>${modelPicker(data)}<div class="actions ai-save-actions"><button type="submit" class="primary">Save model</button><button type="submit" id="ai-test">Save and test selected model</button></div><p id="ai-save-result" class="help" role="status"></p><p id="ai-test-result" class="help" role="status"></p><p class="help">Save and test first saves the selected model, then sends one small structured-output request. No server evidence is included. The result identifies the exact model tested. An accessible model may still lack Responses API or JSON-schema support.</p></fieldset></form><section class="card" id="ai-status-summary"><h2>Configured AI use</h2><dl class="server-facts">${fact('Investigations',data.ai_enabled?'On':'Off')}${fact('Update scoring',data.ai_updates_enabled?'On':'Off')}${fact('Admission mode',esc(AI_CONTROL_MODES[data.ai_control_mode]||data.ai_control_mode))}${capped?fact('Daily cap remaining','$'+esc(budget.remaining_usd||data.ai_daily_cap_usd)+' of $'+esc(data.ai_daily_cap_usd)):''}</dl><div class="actions"><a class="button" href="#settings/ai/limits">Change usage limits</a><a class="button" href="#settings/ai/spend">Spend reports</a><a class="button" href="#settings/ai/usage">Where AI is used</a><a class="button" href="#ai-logs">AI run logs</a></div></section>`;
  const keyForm=$('#ai-key-form'),form=$('#ai-model-form'),select=$('#ai-model'),manual=$('#ai-model-manual');
  const keyResult=$('#ai-key-result'),saveResult=$('#ai-save-result'),testResult=$('#ai-test-result'),status=$('#ai-model-status'),refresh=$('#ai-model-refresh');
  const alive=()=>currentView(revision,'settings')&&container.isConnected;
  let keyRevision=data.api_key_revision||'',listGeneration=0,busy=false;
+ let paused=Boolean(data.ai_integration_paused),pauseRevision=data.ai_pause_revision||'';
+ container.insertAdjacentHTML('afterbegin',`<section class="card" aria-labelledby="ai-integration-title">
+  <h2 id="ai-integration-title">AI integration</h2><p id="ai-pause-status" role="status"></p>
+  <p class="help">Pausing stops new AI requests across all servers, including connection tests and model discovery. Requests already admitted may finish. Resuming restores your existing settings.</p>
+  <button type="button" id="ai-pause-toggle"></button><p class="help" id="ai-pause-feedback" role="status"></p></section>`);
+ const pauseButton=$('#ai-pause-toggle'),pauseFeedback=$('#ai-pause-feedback');
+ function showPauseState(){
+  $('#ai-pause-status').textContent=paused?'Paused across the workspace':'Available under configured policies';
+  pauseButton.textContent=paused?'Resume AI integration':'Pause all AI';
+  refresh.disabled=paused;
+  $('#ai-test').disabled=paused;
+  if(paused)status.textContent='Model discovery is paused. You can still save a model ID manually.';
+ }
+ showPauseState();
+ pauseButton.onclick=async()=>{
+  pauseButton.disabled=true;
+  pauseFeedback.textContent='';
+  try{
+   const result=await api('/settings/ai-pause','PUT',{paused:!paused,expected_revision:pauseRevision});
+   if(!alive())return;
+   paused=result.paused;pauseRevision=result.revision;
+   ++listGeneration;status.textContent='Refresh available models to check the saved connection.';
+   showPauseState();
+  }catch(error){
+   if(!alive())return;
+   pauseFeedback.textContent=error.message;
+   if(error.status===409){
+    try{
+     const latest=await api('/settings');
+     if(!alive())return;
+     paused=Boolean(latest.ai_integration_paused);pauseRevision=latest.ai_pause_revision||'';
+     ++listGeneration;showPauseState();
+    }catch{if(alive())pauseFeedback.textContent+=' Reload Settings to check the current state.';}
+   }
+  }finally{if(alive())pauseButton.disabled=false;}
+ };
  const chosen=()=>select.value==='__manual__'?manual.value.trim():select.value;
  const toggleManual=()=>{const enabled=select.value==='__manual__';$('#ai-manual-label').hidden=!enabled;manual.required=enabled;manual.disabled=!enabled;};
  const markChanged=()=>{saveResult.textContent='Unsaved changes.';testResult.textContent='';toggleManual();};
  form.addEventListener('input',markChanged);form.addEventListener('change',markChanged);toggleManual();trackSettingsForm(keyForm);trackSettingsForm(form);
  const setBusy=value=>{busy=value;keyForm.querySelector('fieldset').disabled=value;form.querySelector('fieldset').disabled=value;};
  const load=async()=>{
-  if(busy)return;const ticket=++listGeneration,version=keyRevision;
+  if(busy||paused)return;const ticket=++listGeneration,version=keyRevision;
   refresh.disabled=true;status.textContent='Loading models using the saved API key…';
   try{
    const response=await api('/settings/ai-models');
@@ -289,13 +325,13 @@ function aiConnectionPage(data,revision,container){
    select.add(new Option('Enter a model ID manually…','__manual__'));select.value=selected;toggleManual();
    status.textContent=(selected&&selected!=='__manual__'&&!models.includes(selected)?'The selected model is not listed for this key. Choose another model. ':models.length+' available model IDs loaded. ')+'Listing does not confirm Responses API / structured-output support. Saving is separate from testing.';
   }catch(error){if(alive()&&ticket===listGeneration&&version===keyRevision)status.textContent=error.message+' Your selection is preserved. You can enter a model ID manually and save it.';}
-  finally{if(alive()&&ticket===listGeneration)refresh.disabled=false;}
+  finally{if(alive()&&ticket===listGeneration)refresh.disabled=paused;}
  };
  refresh.onclick=load;
   keyForm.onsubmit=async event=>{
   event.preventDefault();if(busy)return;
   const input=keyForm.elements.api_key,secret=input.value;let saved=false;
-  ++listGeneration;refresh.disabled=false;setBusy(true);keyResult.textContent='Saving API key…';testResult.textContent='';
+  ++listGeneration;refresh.disabled=paused;setBusy(true);keyResult.textContent='Saving API key…';testResult.textContent='';
   try{
    const response=await api('/settings/ai-key','PUT',{api_key:secret});if(!alive())return;
    keyRevision=response.api_key_revision;input.value='';$('#ai-key-state').textContent='· saved';
@@ -308,14 +344,14 @@ function aiConnectionPage(data,revision,container){
   if(keyForm.elements.api_key.value){saveResult.textContent='Save the new API key above first, or clear that field to keep using the saved key.';return;}
   const test=event.submitter?.id==='ai-test',model=chosen();
   if(test&&!model){saveResult.textContent='Select or enter a model to test.';return;}
-  ++listGeneration;refresh.disabled=false;setBusy(true);saveResult.textContent='Saving model…';testResult.textContent='';
+  ++listGeneration;refresh.disabled=paused;setBusy(true);saveResult.textContent='Saving model…';testResult.textContent='';
   try{
    // Only the model is sent: usage limits keep their stored values and revision.
    const response=await api('/settings/ai','PUT',{ai_model:model});if(!alive())return;
    keyRevision=response.api_key_revision;
    $('#ai-saved-model').textContent='Saved model: '+(response.ai_model||'None');
    saveResult.textContent='Model saved: '+(response.ai_model||'None')+'.';settingsFormSaved(form);
-   if(test){
+   if(test&&!paused){
     testResult.textContent='Testing saved model '+response.ai_model+'…';
     try{
      const result=await api('/settings/ai-test','POST',{expected_model:response.ai_model,expected_key_revision:keyRevision});

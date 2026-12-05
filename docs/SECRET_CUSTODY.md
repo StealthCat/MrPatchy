@@ -23,8 +23,8 @@ One local key file, `DATA_DIR/secret.key`, holds a Fernet key. It is created wit
 
 Notes:
 
-- Database profiles live in files, not in the database. They are read with a **separate** Fernet construction (`database_config.read_profile`, `scripts/recovery.py`) that opens `secret.key` directly and bypasses `app/security.py`. Any change to key semantics must touch these call sites too.
-- `app/worker_preflight.py:local_cipher` is another direct construction. It opens `secret.key` with `O_NOFOLLOW`, requires a private regular file owned by the runtime user and exactly 44 bytes long, and builds its own Fernet. The controller publishes the encrypted canary once and deliberately never repairs a mismatch, and workers refuse all work when the canary does not decrypt. Rotation must therefore re-encrypt the canary deliberately, and an external provider must replace the 44-byte local-file check.
+- Database profiles live in files, not in the database. `database_config.read_profile` and `scripts/recovery.py` still read `secret.key` from the profile's own data directory (never creating one), but decrypt through `app/security.py:unseal_with_key` since #1952. The host-side recovery script loads `app/security.py` by path from the checkout. Any change to key semantics belongs in `app/security.py`.
+- `app/worker_preflight.py:local_cipher` opens `secret.key` with `O_NOFOLLOW`, requires a private regular file owned by the runtime user and exactly 44 bytes long, and builds its cipher through `app/security.py:cipher_for_key` (#1952). The controller publishes the encrypted canary once and deliberately never repairs a mismatch, and workers refuse all work when the canary does not decrypt. Rotation must therefore re-encrypt the canary deliberately, and an external provider must replace the 44-byte local-file check.
 - Rows are not tagged with the key that sealed them, so a row cannot be told apart from one sealed by an older key without trying to decrypt it.
 
 ### 1.2 Consumers of derived subkeys
@@ -44,7 +44,7 @@ Authenticated browser sessions are server-side rows (`session:<token hash>`), no
 - No key identifier, so no staged or resumable rotation and no mixed-version detection.
 - No supported way to keep the key off the data volume.
 - Rotation today would be a manual all-or-nothing file swap that would orphan every existing ciphertext.
-- Four code paths build Fernet independently: `app/security.py`, `app/database_config.py`, `app/worker_preflight.py` and `scripts/recovery.py`.
+- Until #1952, four code paths built Fernet independently. Only `app/security.py` imports `cryptography.fernet` now, and `tests/test_secret_custody_routing.py` fails on any other import under `app/` or `scripts/`. The three other consumers still read the key file themselves, so a key provider must replace those reads too.
 
 ## 2. Goals and non-goals
 

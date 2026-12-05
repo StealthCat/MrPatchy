@@ -33,6 +33,8 @@ class Host(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default='1')
     deleted_at: Mapped[float] = mapped_column(Double, default=0, server_default='0')
     lifecycle_revision: Mapped[str] = mapped_column(String(36), default='', server_default='')
+    asset: Mapped[dict] = mapped_column(JSON, default=dict, nullable=True)
+    asset_revision: Mapped[str] = mapped_column(String(36), default='', server_default='')
     error: Mapped[str] = mapped_column(Text, default='')
     repo_error: Mapped[str] = mapped_column(Text, default='')
     last_seen: Mapped[float] = mapped_column(Double, default=0)
@@ -98,6 +100,12 @@ class Audit(Base):
     created: Mapped[float] = mapped_column(Double, default=time.time)
     action: Mapped[str] = mapped_column(String(120))
     detail: Mapped[str] = mapped_column(Text)
+class HostPosture(Base):
+    __tablename__ = 'host_posture'
+    host_id: Mapped[str] = mapped_column(String(36),primary_key=True)
+    evidence: Mapped[dict] = mapped_column(JSON)
+    rule_version: Mapped[int] = mapped_column(Integer)
+
 class InventoryRevision(Base):
     __tablename__ = 'inventory_revisions'
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -116,9 +124,17 @@ def config(s):
     return config_from_setting(s.get(Setting, 'config'))
 
 
-def config_from_setting(item):
+def configured_settings(s):
+    """Saved preferences for editors and migrations, including while AI is paused."""
+    return config_from_setting(s.get(Setting, 'config'), apply_pause=False)
+
+
+def config_from_setting(item, *, apply_pause=True):
     values=item.value if item else {}
     result={**DEFAULTS,**values}
+    result['ai_integration_paused'] = values.get('ai_integration_paused', False) is not False
+    if apply_pause and result['ai_integration_paused']:
+        result['ai_enabled'] = False
     # Existing installations that never chose a mode read as legacy. Startup
     # moves them once to the non-expanding shared rate (ai_control_migration,
     # #1039); an explicitly saved 'legacy' is kept.
@@ -129,8 +145,9 @@ def config_from_setting(item):
 def audit(s, action, detail): s.add(Audit(action=action, detail=detail))
 def register_models():
     # Imports register mappings only; no DDL or web application bootstrap.
-    from . import identity,operations,notifications,scheduling,releases,package_history,incidents,update_scores,ai_runs,ai_retry,ai_assessments,ai_claims,ai_admission,ai_budget,ai_provider_backoff,known_good,known_good_review,file_trust,fleet_queries,advisories,repository_verification  # noqa: F401
+    from . import identity,service_tokens,operations,notifications,scheduling,releases,package_history,incidents,update_scores,ai_runs,ai_retry,ai_assessments,ai_claims,ai_admission,ai_budget,ai_provider_backoff,known_good,known_good_review,file_trust,fleet_queries,advisories,repository_verification  # noqa: F401
     from . import evidence_vault,quarantine,response_monitor,response_processes,process_response,repair_preparation,repair_staging,repair_publication,response_health,service_monitor,execution_scans  # noqa: F401
+    from . import rollout_ring_store  # noqa: F401
 
 def init():
     register_models()
@@ -149,6 +166,8 @@ def init():
         for name,definition in (('enabled','BOOLEAN NOT NULL DEFAULT 1'),('deleted_at','DOUBLE NOT NULL DEFAULT 0'),('lifecycle_revision',"VARCHAR(36) NOT NULL DEFAULT ''")):
             if name not in host_columns:
                 connection.execute(text('ALTER TABLE hosts ADD COLUMN '+name+' '+definition))
+        from . import host_assets
+        host_assets.migrate(connection)
         columns={c['name'] for c in inspect(connection).get_columns('packages')}
         if 'dpkg_state' not in columns:
             connection.execute(text("ALTER TABLE packages ADD COLUMN dpkg_state VARCHAR(80) NOT NULL DEFAULT 'install ok installed'"))

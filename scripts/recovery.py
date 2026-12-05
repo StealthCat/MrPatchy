@@ -152,13 +152,19 @@ def host_sqlite_url(url,data):
     base=os.path.normpath(CONTAINER_DATA_DIR);path=os.path.normpath(url.database)
     if path==base or not path.startswith(base+os.sep):raise ValueError('Active SQLite database must be inside the container data directory')
     return url.set(database=str(Path(data)/os.path.relpath(path,base)))
+def _security():
+    """app/security.py loaded by path: this script runs on the host from the checkout (#1952)."""
+    import importlib.util
+    spec=importlib.util.spec_from_file_location('_mrpatchy_recovery_security',Path(__file__).resolve().parents[1]/'app'/'security.py')
+    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+    return module
 def active_database_url(data):
     data=Path(data)
     profile=data/'database-active.json'
     if profile.exists():
-        from cryptography.fernet import Fernet
+        security=_security()
         try:
-            value=json.loads(Fernet((data/'secret.key').read_bytes()).decrypt(json.loads(profile.read_text())['encrypted'].encode()))
+            value=json.loads(security.unseal_with_key((data/'secret.key').read_bytes(),json.loads(profile.read_text())['encrypted']))
             url=make_url(value['url'])
         except Exception:raise ValueError('Cannot read active database profile; restore the matching secret.key') from None
         return host_sqlite_url(url,data)
