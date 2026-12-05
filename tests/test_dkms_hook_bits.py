@@ -71,11 +71,11 @@ def test_agent_reports_lstat_kind_and_execute_bit_without_following_or_reading(t
     tree = src / 'acme-1.0'
     (tree / 'hooks').mkdir(parents=True)
     (tree / 'dkms.conf').write_text(TEXT + f'CLEAN="touch {marker}"\n')
-    for name, mode in (('hooks/add.sh', 0o755), ('hooks/post.sh', 0o644), ('prep.sh', 0o700)):
+    for name, mode in (('hooks/add.sh', 0o700), ('hooks/post.sh', 0o600), ('prep.sh', 0o700)):
         (tree / name).write_text(f'#!/bin/sh\ntouch {marker}\n')
         os.chmod(tree / name, mode)
     (tmp_path / 'outside.sh').write_text('#!/bin/sh\n')
-    os.chmod(tmp_path / 'outside.sh', 0o755)
+    os.chmod(tmp_path / 'outside.sh', 0o700)
     (tree / 'linked.sh').symlink_to(tmp_path / 'outside.sh')
     monkeypatch.setattr(agent, 'PERSISTENCE_ROOTS', (ROOT,))
     monkeypatch.setattr(agent, 'PERSISTENCE_FILES', ())
