@@ -932,6 +932,14 @@ def host_posture(host_id:str,user=Depends(viewer_user)):
         require_host_read(s,host.id,user)
         return posture_evidence.report(s,host.id)
 
+@app.get('/api/hosts/{host_id}/workloads')
+def host_workloads(host_id:str,user=Depends(viewer_user)):
+    from . import workload_evidence
+    with Session() as s:
+        host=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at)])
+        require_host_read(s,host.id,user)
+        return workload_evidence.report(s,host.id)
+
 @app.get('/api/hosts/{host_id}/spool-health')
 def host_spool_health(host_id:str,user=Depends(viewer_user)):
     with Session() as s:
