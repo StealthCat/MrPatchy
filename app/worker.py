@@ -644,9 +644,10 @@ def execute_locked(job_id):
                     if any(policy.values()) and existing:
                         raise ValueError('Pre-patch health failed: automatic reboot/rollback requires clean service health; no package changes attempted: '+json.dumps(sorted(existing)))
                     job.payload={**job.payload,'_health_before':health_before};s.commit()
-                probes=app_probes.load(s,h.id) if job.action=='patch' and '_depends_on' in job.payload else []
+                # Reviewed application probes apply to every patch job on a server that has them (#1945).
+                probes=app_probes.load(s,h.id) if job.action=='patch' else []
                 if probes:
-                    # Reviewed application probes: a baseline that cannot be collected stops the rollout before any package change.
+                    # A baseline that cannot be collected stops the job before any package change.
                     probes_before=ssh.call(h,app_probes.request(probes),timeout=200)
                     if not app_probes.baseline_trusted(probes,probes_before):
                         raise ValueError('Pre-patch application probe baseline is incomplete or malformed; no package changes attempted')
@@ -684,6 +685,16 @@ def execute_locked(job_id):
                         probe_comparison=app_probes.comparison(probes,job.payload.get('_probes_before'),ssh.call(h,app_probes.request(probes),timeout=200))
                         if not probe_comparison['passed']:raise RuntimeError('Post-patch application probes regressed; rollout stopped: '+json.dumps(probe_comparison))
                         job.output+='\nPost-patch application probe comparison: '+json.dumps(probe_comparison)
+                elif job.action=='patch' and probes:
+                    # Ordinary patch jobs record probe regressions for review only; they never roll back, restart or stop anything.
+                    try:probes_after=ssh.call(h,app_probes.request(probes),timeout=200)
+                    except Exception as error:probes_after={'collection_error':type(error).__name__}
+                    probe_comparison=app_probes.comparison(probes,job.payload.get('_probes_before'),probes_after)
+                    job.payload={**job.payload,'_probe_comparison':probe_comparison,'_probe_attention':probe_comparison['new_probe_failures']}
+                    job.output+='\nPost-patch application probe comparison: '+json.dumps(probe_comparison)
+                    if probe_comparison['new_probe_failures']:
+                        job.output+='\nNeeds attention: required application probes failed after patching: '+', '.join(probe_comparison['new_probe_failures'])
+                        audit(s,'patch probes need attention',h.id+' '+job.id+' '+','.join(probe_comparison['new_probe_failures']))
             else: raise ValueError('Unsupported job')
             job.output=job.output.encode()[:48000].decode(errors='ignore')
             job.state='failed' if result.get('outcome') in ('rolled_back','response_incomplete') else 'complete'

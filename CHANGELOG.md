@@ -1,3 +1,23 @@
+## 1.188.21 — 2026-12-05
+
+1. [PR #2177](https://github.com/StealthCat/MrPatchy/pull/2177): lighttpd Startup Files evaluation scopes variables to the conditional block that assigns them, matching native behavior; conditional values no longer leak into later blocks, and block-local keys resolve inside their block (contract version 3). Compatibility: contract/scanner-only; no runtime command execution or authorization changes. Remaining #1603 scope includes `include_shell` output capture, passwd/group capture for `server.username`, package provenance and AI classification.
+
+## 1.188.20 — 2026-12-05
+
+1. [PR #2180](https://github.com/StealthCat/MrPatchy/pull/2180): the fleet spool endpoint now returns the effective warning and critical thresholds, and Fleet Overview labels pressure counts with that pair (70%/90% by default). Legacy or malformed threshold data keeps the counts but omits asserted percentages. Compatibility: additive fleet API `thresholds` object; no schema, agent, classification, notification or authorization change. Values reflect stored telemetry, not a live probe. This source update does not publish a Docker image.
+
+## 1.188.19 — 2026-12-05
+
+1. [PR #2173](https://github.com/StealthCat/MrPatchy/pull/2173): lighttpd configuration keys without a period now resolve as `var.` variables in assignments and references, matching native lighttpd behavior and enabling Fedora's stock include layout. Startup Files keeps ordinary bare-key values and drops credentials reached through either alias spelling. Compatibility: the lighttpd parser contract advances to version 2; the report envelope, schema, API, roles and response-authorization behavior are unchanged. Limits: conditional-block variable scope, `include_shell` output and account-file capture remain open under #1603. This source update does not publish a Docker image.
+
+## 1.188.18 — 2026-12-05
+
+1. [PR #2070](https://github.com/StealthCat/MrPatchy/pull/2070): ordinary patch jobs on servers with reviewed application probes now collect a trusted baseline before package changes and store a fresh comparison afterwards. An untrustworthy baseline stops the job before patching; newly failing required probes are named and flagged for attention without rollback, restart or job failure. Rollouts and servers without probes retain their behavior. Compatibility: servers with probes receive additional read-only probe calls, and patches are blocked when the baseline is unavailable. No schema, authentication, scheduling or response-authorization changes. This source update does not publish a Docker image.
+
+## 1.188.17 — 2026-12-05
+
+1. [PR #2166](https://github.com/StealthCat/MrPatchy/pull/2166): The existing per-server spool-health API now reports the agent's last acknowledged batch time and cumulative acknowledged-batch count for its current spool. Receipt updates commit with queue-row removal and persist across agent restarts; duplicate or unknown acknowledgments do not advance them. Compatibility: additive agent spool fields and an API `delivery` object; older agents, stale readings and absent receipts are distinguished, while existing acknowledgment behavior and schema remain unchanged. Limits: timestamps use the agent clock and receipts reset when the spool database is replaced; the controller must commit an observation before acknowledging it. Rates, retries, delivery lag and dashboard presentation remain under #108. This source update does not publish a Docker image.
+
 ## 1.188.16 — 2026-12-05
 
 1. [PR #2048](https://github.com/StealthCat/MrPatchy/pull/2048): recovery `check` and staged `restore` can write version-2 readiness receipts locally with `--receipt`, accepted unchanged by the readiness API; failed drills record failed receipts. Compatibility: additive CLI options, with prior behavior unchanged when `--receipt` is omitted; the writer only attests the restic adapter and does not contact the controller or alter service state. Limits: receipt upload remains a separate administrator action, the script does not attest key custody or declared backup scope, and boot/application recovery checks and other adapters are outside this change. (Fixes #1951; Refs #345)
