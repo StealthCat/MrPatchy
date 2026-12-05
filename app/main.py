@@ -1281,6 +1281,12 @@ def approve(behavior_id:str,body:ApproveInput,user=Depends(admin_user)):
             from . import triage_notifications
             row.approved=body.approved; triage_notifications.publish_approval(s,row); audit(s,'approve behavior' if body.approved else 'revoke behavior',behavior_id); s.commit(); return {'ok':True}
 
+def _admin_triage_lock(lock):
+    """Wait briefly for a worker's short ai-triage section instead of refusing at once."""
+    from . import ai_claims
+    return lock.acquire(wait=ai_claims.ADMIN_LOCK_WAIT)
+
+
 class RetriageInput(BaseModel):
     expected_revision:str=Field(pattern=r'^[a-f0-9]{64}$')
     reason:str=Field(min_length=10,max_length=4000)
@@ -1320,7 +1326,7 @@ def retriage_investigation(behavior_id:str,body:RetriageInput,user=Depends(admin
     reason=body.reason.strip()
     if len(reason)<10:raise HTTPException(400,'Provide a meaningful re-triage reason')
     lock=worker.Lock('ai-triage')
-    if not lock.acquire(False):raise HTTPException(409,'An investigation is running. Reopen Re-triage when it finishes.')
+    if not _admin_triage_lock(lock):raise HTTPException(409,'An investigation is running. Reopen Re-triage when it finishes.')
     try:
         with Session() as s:
             claim=s.get(ai_claims.Claim,behavior_id)
@@ -1351,7 +1357,7 @@ def retriage_investigations(body:BulkRetriageInput,user=Depends(admin_user)):
     if len(set(ids))!=len(ids):raise HTTPException(400,'Each investigation can be selected only once')
     expected={item.id:item.expected_revision for item in body.items}
     lock=worker.Lock('ai-triage')
-    if not lock.acquire(False):raise HTTPException(409,'An investigation is running. Select again when it finishes.')
+    if not _admin_triage_lock(lock):raise HTTPException(409,'An investigation is running. Select again when it finishes.')
     try:
         with Session() as s:
             rows={row.id:row for row in s.scalars(select(Behavior).where(Behavior.id.in_(ids)))}
@@ -1418,7 +1424,7 @@ def revoke_known_good(fingerprint:str,body:RevokeKnownGoodInput,user=Depends(adm
     reason=body.reason.strip()
     if len(reason)<10:raise HTTPException(400,'Provide a meaningful revocation reason')
     lock=worker.Lock('ai-triage')
-    if not lock.acquire(False):
+    if not _admin_triage_lock(lock):
         raise HTTPException(409,'An investigation is updating known-good state. Reopen the assessment when it finishes.')
     try:
         with Session() as s:
@@ -1441,7 +1447,7 @@ def review_known_good(fingerprint:str,body:ReviewKnownGoodInput,user=Depends(adm
     note=body.note.strip()
     if len(note)<10:raise HTTPException(400,'Provide a meaningful review note')
     lock=worker.Lock('ai-triage')
-    if not lock.acquire(False):
+    if not _admin_triage_lock(lock):
         raise HTTPException(409,'An investigation is updating known-good state. Reopen the assessment when it finishes.')
     try:
         with Session() as s:
@@ -3117,7 +3123,7 @@ def retry_host_blocked_investigations(host_id:str,user=Depends(admin_user)):
 def _retry_blocked_investigations(user,host_id=None):
     from . import triage_block_notifications as blocked
     lock=worker.Lock('ai-triage')
-    if not lock.acquire(False):raise HTTPException(409,'An investigation is running. Retry when it finishes.')
+    if not _admin_triage_lock(lock):raise HTTPException(409,'An investigation is running. Retry when it finishes.')
     try:
         with Session() as s:
             now=time.time()
@@ -3145,7 +3151,7 @@ def _retry_blocked_investigations(user,host_id=None):
 def retry_investigation(behavior_id:str,user=Depends(admin_user)):
     from . import ai_claims
     lock=worker.Lock('ai-triage')
-    if not lock.acquire(False):raise HTTPException(409,'An investigation is running. Retry when it finishes.')
+    if not _admin_triage_lock(lock):raise HTTPException(409,'An investigation is running. Retry when it finishes.')
     try:
         with Session() as s:
             claim=s.get(ai_claims.Claim,behavior_id)

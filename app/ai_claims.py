@@ -22,6 +22,8 @@ from . import ai, ai_runs, ai_retry, ai_assessments, ai_policy, host_lifecycle
 
 LEASE_SECONDS=120
 RENEW_SECONDS=15
+# Administrator actions wait this long for a worker's short ai-triage section.
+ADMIN_LOCK_WAIT=5
 PROCESS_BOOT=uuid.uuid4().hex
 current=ContextVar('ai_triage_lease',default=None)
 
