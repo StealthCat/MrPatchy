@@ -14,7 +14,7 @@ from math import ceil
 from contextvars import ContextVar
 from types import SimpleNamespace
 from time import perf_counter
-from sqlalchemy import String, Double, select, func, and_, or_, union_all, literal, bindparam, update
+from sqlalchemy import String, Double, select, func, and_, or_, union_all, literal, bindparam, update, delete
 from sqlalchemy.orm import Mapped, mapped_column
 from .db import Base, Session, Behavior, Host, Setting, config_from_setting
 from .coordination import Lock
@@ -22,6 +22,8 @@ from . import ai, ai_runs, ai_retry, ai_assessments, ai_policy, host_lifecycle
 
 LEASE_SECONDS=120
 RENEW_SECONDS=15
+# A live claim normally has more than LEASE_SECONDS-RENEW_SECONDS left.
+RELEASE_MARGIN_SECONDS=30
 PROCESS_BOOT=uuid.uuid4().hex
 current=ContextVar('ai_triage_lease',default=None)
 
@@ -115,8 +117,12 @@ def _interrupt_run(s,run):
 def abandon_owner(owner):
     """Fence assigned work immediately when the scheduler loses its identity."""
     with Lock('ai-triage'),Session() as s:
-        for claim in s.scalars(select(Claim).where(Claim.worker_id==owner[0],Claim.boot_id==owner[1])):
-            claim.expires=0;interrupt(s,claim.run_id)
+        owned=(Claim.worker_id==owner[0],Claim.boot_id==owner[1])
+        # Fence before reading: a live lease may release its own claim without
+        # this lock (Lease._release_live), so update rows that still exist
+        # instead of rewriting ORM copies that could already be gone.
+        s.execute(update(Claim).where(*owned).values(expires=0).execution_options(synchronize_session=False))
+        for run_id in s.scalars(select(Claim.run_id).where(*owned)).all():interrupt(s,run_id)
         s.commit()
 
 
@@ -517,11 +523,28 @@ class Lease:
 
     def __exit__(self,*args):
         self.stopped.set();self.thread.join();current.reset(self.context)
+        if not self.lost.is_set() and self._release_live():return
         with Lock('ai-triage'),Session() as s:
             claim=s.get(Claim,self.subject)
             if claim and claim.token==self.token:
                 if self.lost.is_set():interrupt(s,self.run_id)
                 s.delete(claim);s.commit()
+
+
+    def _release_live(self):
+        """Delete this lease's own live claim without the fleet admission lock.
+
+        Recovery under ``ai-triage`` only touches claims with
+        ``expires <= now``. Deleting only a claim that still carries this
+        token and is at least ``RELEASE_MARGIN_SECONDS`` from expiry can never
+        race it. Anything else (replaced, recovered or near-expiry) falls back
+        to the locked path, which keeps the existing interrupt behavior.
+        """
+        with Session() as s:
+            deleted=s.execute(delete(Claim).where(Claim.subject==self.subject,Claim.token==self.token,
+                Claim.expires>time.time()+RELEASE_MARGIN_SECONDS)).rowcount
+            s.commit()
+        return deleted==1
 
 
 def check_current():

@@ -1,3 +1,7 @@
+## 1.188.25 — 2026-12-05
+
+1. [PR #2191](https://github.com/StealthCat/MrPatchy/pull/2191): a finished AI investigation releases its own live claim with a token- and expiry-fenced delete without waiting for the fleet-wide triage admission lock; lost, replaced, recovered, fenced and near-expiry claims retain the locked recovery path, and owner shutdown fences claims before reading run IDs. Compatibility: internal only; no schema, API, lifecycle, authorization or scheduling changes. `Lease.renew()` and `Lease.mutation()` still use the admission lock; no production throughput figure is claimed. This source update does not publish a Docker image.
+
 ## 1.188.24 — 2026-12-05
 
 1. [PR #2186](https://github.com/StealthCat/MrPatchy/pull/2186): initialized spool readers now skip repeated payload-scan counter backfills and the epoch insert when required metadata already exists, avoiding a write lock on the normal read path. Missing metadata still uses guarded inserts. Compatibility: no schema, controller/API, event ordering, accounting, or authorization changes; legacy or incomplete metadata still needs initialization writes. The 12,000-row timing is a local SQLite initialization measurement, not end-to-end delivery. This source update does not publish a Docker image.
