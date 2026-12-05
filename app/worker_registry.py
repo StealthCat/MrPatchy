@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from .coordination import Lock
 from .db import DATA,Session,Setting,audit
-from . import ai_transport
+from . import ai_transport, deployment_placement
 
 log=logging.getLogger(__name__)
 PREFIX='worker-registry:'
@@ -137,6 +137,7 @@ class Registration:
         self.role=role;self.boot=uuid.uuid4().hex;self.started=time.time();self.monotonic=time.monotonic();self.last=0
         self.deployment=os.getenv('MRPATCHY_DEPLOYMENT_TYPE','process')
         if self.deployment not in ('docker','process'):raise ValueError('Unsupported reported deployment type')
+        self.host=deployment_placement.configured_host()
         self.capacity=capacities()
         reserve_scoring=os.getenv('MRPATCHY_AI_RESERVE_SCORING_SLOT','0')
         if reserve_scoring not in ('0','1'):
@@ -163,7 +164,7 @@ class Registration:
                'state':state,'coordinator':bool(coordinator),'active_jobs':list(jobs)[:16],
                'active_polls':polls,'pending_polls':pending_polls,'notification_active':bool(notification_active),'ai_active':bool(ai_active),'active_ai_tasks':int(ai_active),'job_capacity':self.capacity['jobs'],'poll_capacity':self.capacity['polls'],'ai_capacity':self.capacity['ai'],
                'ai_http_capacity':self.ai_http_capacity,'control_revision':self.control_revision,
-               'readiness':'not_assessed'}
+               'readiness':'not_assessed','host_identity':self.host}
         with Session() as s:
             s.merge(Setting(key=record_key(self.id),value=value))
             if initial:audit(s,'worker registered',self.id+' '+self.boot+' '+self.role)
@@ -226,6 +227,7 @@ def page(offset=0,now=None):
             item['schema_structure']=data.get('schema_structure') if data.get('schema_structure') in ('verified','not_checked') else 'unknown'
             item['controller_state']=data.get('controller_state') if data.get('controller_state') in ('verified','not_checked') else 'unknown'
             item['control']=control
+            item['host_identity']=deployment_placement.clean_host(data.get('host_identity'))
             item['controllable']=state in ('reporting','draining','drained') and bool(re.fullmatch(r'[0-9a-f]{32}',str(data.get('boot_id','')))) and row.key==record_key(item['id']) and control['revision'] is not None
             item['removable']=removable(row,data,state,age)
             item.update(state=state,reason=reason,age_seconds=max(0,age) if age is not None else None,readiness='not_assessed')
