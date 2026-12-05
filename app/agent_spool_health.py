@@ -138,11 +138,13 @@ def fleet(hosts,now=None,*,limits=DEFAULT_THRESHOLDS):
     batches=observations=with_loss=0
     maximum_age=None
     age_coverage={'available':0,'empty':0,'stale':0,'unavailable':0}
+    delivery_coverage={'available':0,'no_receipt':0,'stale':0,'unavailable':0}
     listed=[]
     for host in hosts:
         if lifecycle(host)!='enabled':continue
         item=health(host,now,limits=limits);counts['total']+=1
         age_coverage[item['oldest_age_status']]+=1
+        delivery_coverage[item['delivery']['status']]+=1
         if item['oldest_age_status']=='available':
             age=item['oldest_age_seconds']
             maximum_age=age if maximum_age is None else max(maximum_age,age)
@@ -158,6 +160,7 @@ def fleet(hosts,now=None,*,limits=DEFAULT_THRESHOLDS):
     listed.sort(key=lambda row:(_RANK.get(row['pressure'],2),row['status']!='stale',-row['lost_observations'],-row['dropped_batches'],row['name'] or '',row['host_id']))
     return {'counts':counts,
             'thresholds':{'warning_percent':limits[0],'critical_percent':limits[1]},
+            'delivery_coverage':delivery_coverage,
             'oldest_age_seconds':maximum_age,'oldest_age_coverage':age_coverage,'loss':{'dropped_batches':batches,'lost_observations':observations,'servers_with_loss':with_loss},
             'servers':listed[:FLEET_LIMIT],'more':max(0,len(listed)-FLEET_LIMIT),
             'unavailable_metrics':(['oldest_observation_age'] if age_coverage['unavailable'] or age_coverage['stale'] or not counts['total'] else [])+['ingest_rate','flush_rate','delivery_latency','retries']}
