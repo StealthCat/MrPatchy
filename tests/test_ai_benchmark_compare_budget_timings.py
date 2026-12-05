@@ -125,7 +125,7 @@ def test_budget_lock_evidence_keeps_older_pairs_comparable():
 
 @pytest.mark.parametrize(('value', 'error'), [
     (None, 'must be an object'),
-    ({'count': 11, 'p50_ms': 1, 'p95_ms': 2}, 'must equal settled provider calls'),
+    ({'count': 13, 'p50_ms': 1, 'p95_ms': 2}, 'must not exceed settled provider calls'),
     ({'count': 12, 'p50_ms': 3, 'p95_ms': 2}, 'must be between'),
     ({'count': 12, 'p50_ms': 1, 'p95_ms': float('inf')}, 'must be a finite number'),
 ])
@@ -142,3 +142,52 @@ def test_budget_lock_evidence_is_not_valid_on_uncapped_fixture():
     add_lock_samples(candidate)
     with pytest.raises(ComparisonError, match='candidate budget lock timings apply only to capped modes'):
         compare(report(), candidate)
+
+
+def test_reserve_lock_timings_still_cover_every_settled_call():
+    sample = capped_report('parallel', 4)
+    add_lock_samples(sample)
+    sample['persisted_stages']['budget_reserve_lock_hold']['count'] = 11
+    with pytest.raises(ComparisonError, match=r'budget_reserve_lock_hold\.count must equal settled provider calls'):
+        compare(capped_report(), sample)
+
+
+def test_unlocked_settlements_leave_reconcile_lock_timings_optional():
+    """#2176: settlements at or below the reservation take no budget lock."""
+    baseline = capped_report()
+    candidate = capped_report('parallel', 4)
+    add_lock_samples(baseline)
+    add_lock_samples(candidate, adjustment=3)
+    for name in ('budget_reconcile_lock_wait', 'budget_reconcile_lock_hold'):
+        del candidate['persisted_stages'][name]
+    timings = compare(baseline, candidate)['budget_lock_timings']
+    assert timings['candidate'] == candidate['persisted_stages']
+    assert set(timings['deltas']) == {'budget_reserve_lock_wait', 'budget_reserve_lock_hold'}
+    assert timings['deltas']['budget_reserve_lock_hold']['p50_ms']['absolute'] == 3
+
+    # Fewer locked settlements than calls, or none recorded, are valid but not compared.
+    candidate['persisted_stages'].update(
+        budget_reconcile_lock_wait={'count': 2, 'p50_ms': 1, 'p95_ms': 2},
+        budget_reconcile_lock_hold={'count': 2, 'p50_ms': 1, 'p95_ms': 2},
+    )
+    timings = compare(baseline, candidate)['budget_lock_timings']
+    assert timings['deltas']['budget_reconcile_lock_hold']['p50_ms']['absolute'] == -3
+    for name in ('budget_reconcile_lock_wait', 'budget_reconcile_lock_hold'):
+        candidate['persisted_stages'][name] = {'count': 0, 'p50_ms': None, 'p95_ms': None}
+    assert 'budget_reconcile_lock_wait' not in compare(baseline, candidate)['budget_lock_timings']['deltas']
+
+
+@pytest.mark.parametrize(('stages', 'error'), [
+    ({'budget_reconcile_lock_wait': None}, 'budget_reconcile_lock_wait must be an object'),
+    ({'budget_reconcile_lock_wait': {'count': 2, 'p50_ms': 1, 'p95_ms': 2}}, 'wait and hold counts must match'),
+])
+def test_reconcile_lock_timings_stay_paired(stages, error):
+    sample = capped_report('parallel', 4)
+    add_lock_samples(sample)
+    for name, value in stages.items():
+        if value is None:
+            del sample['persisted_stages'][name]
+        else:
+            sample['persisted_stages'][name] = value
+    with pytest.raises(ComparisonError, match=error):
+        compare(capped_report(), sample)
