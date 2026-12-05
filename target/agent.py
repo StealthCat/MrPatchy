@@ -4736,6 +4736,64 @@ def lvm_host_tag_files(report,deadline,gap,capture):
     except OSError:gap(root,'LVM configuration directory inaccessible or symlinked')
 
 
+# Hook program bits (#1524 increment 5): dkms runs a POST_ADD/PRE_BUILD/POST_BUILD/PRE_INSTALL/POST_INSTALL/
+# POST_REMOVE value only when [[ -x ${run%% *} ]] holds for $dkms_tree/<module>/<version>/{source|build}/<value>;
+# source links to $source_tree/<module>-<version> and build is a cp -a copy of it. For each captured module
+# dkms.conf, the first word of every literal hook assignment in its reported lines names a path inside that
+# source tree. Each is resolved from the already-open directory one component at a time with O_NOFOLLOW; only
+# its lstat kind and, for a regular file, whether any execute bit is set (root's -x) are reported. Contents are
+# never read, symlinks are never followed and nothing is run. Values with expansions, quotes inside, globs,
+# '.'/'..' components or other characters are skipped, so the controller leaves those hooks unknown.
+DKMS_HOOK_VARIABLES = ('POST_ADD','PRE_BUILD','POST_BUILD','PRE_INSTALL','POST_INSTALL','POST_REMOVE')
+DKMS_HOOK_ASSIGNMENT = re.compile(r'[ \t]*(?:'+'|'.join(DKMS_HOOK_VARIABLES)+r')(?:\[0\])?=(.*)')
+DKMS_HOOK_PATH = re.compile(r'[A-Za-z0-9_.+-]+(?:/[A-Za-z0-9_.+-]+){0,15}')
+DKMS_HOOK_LIMIT = 16
+
+
+def dkms_hook_paths(lines):
+    """The relative program paths literal hook assignments in reported dkms.conf lines name, sorted and bounded."""
+    found=set()
+    for item in lines:
+        match=DKMS_HOOK_ASSIGNMENT.fullmatch(item['text'])
+        if not match:continue
+        value=match.group(1).rstrip(' \t')
+        if len(value)>=2 and value[0]==value[-1] and value[0] in '"\'':value=value[1:-1]
+        words=value.split()
+        if not words:continue
+        first=words[0].lstrip('/')
+        if len(first)>1024 or not DKMS_HOOK_PATH.fullmatch(first):continue
+        if any(part in ('.','..') for part in first.split('/')):continue
+        found.add(first)
+    return sorted(found)[:DKMS_HOOK_LIMIT]
+
+
+def dkms_hook_bits(directory_fd,relative):
+    """lstat one hook path below an open source directory without following any symlink."""
+    parts=relative.split('/')
+    fds=[]
+    try:
+        current=directory_fd
+        for index,part in enumerate(parts):
+            try:info=os.stat(part,dir_fd=current,follow_symlinks=False)
+            except FileNotFoundError:return {'path':relative,'kind':'absent','executable':None}
+            except NotADirectoryError:return {'path':relative,'kind':'absent','executable':None}
+            if stat.S_ISLNK(info.st_mode):return {'path':relative,'kind':'symlink','executable':None}
+            if index==len(parts)-1:
+                if stat.S_ISREG(info.st_mode):
+                    return {'path':relative,'kind':'regular','executable':bool(info.st_mode&0o111)}
+                return {'path':relative,'kind':'directory' if stat.S_ISDIR(info.st_mode) else 'other','executable':None}
+            if not stat.S_ISDIR(info.st_mode):return {'path':relative,'kind':'absent','executable':None}
+            child=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=current)
+            fds.append(child)
+            now=os.fstat(child)
+            if (now.st_dev,now.st_ino)!=(info.st_dev,info.st_ino):return {'path':relative,'kind':'unreadable','executable':None}
+            current=child
+    except OSError:return {'path':relative,'kind':'unreadable','executable':None}
+    finally:
+        for fd in fds:os.close(fd)
+    return {'path':relative,'kind':'unreadable','executable':None}
+
+
 def dkms_module_confs(report,deadline,gap,capture):
     """Capture /usr/src/<module>-<version>/dkms.conf only (#1524): one listing of /usr/src, never a walk of
     the source trees. Read-only; each directory is opened with O_NOFOLLOW and verified against its lstat identity,
@@ -4766,6 +4824,10 @@ def dkms_module_confs(report,deadline,gap,capture):
                         if captured>=DKMS_SOURCE_LIMIT:gap(root,'DKMS module configuration limit reached');break
                         captured+=1
                         capture(child,path,DKMS_MODULE_CONF)
+                        row=report['entries'][-1] if report['entries'] else None
+                        conf=str(path/DKMS_MODULE_CONF)
+                        if row and row['path']==conf and row.get('kind')=='regular' and (row.get('dkms') or {}).get('parsed'):
+                            row['dkms']['hook_programs']=[dkms_hook_bits(child,rel) for rel in dkms_hook_paths(row['dkms']['lines'])]
                     finally:os.close(child)
                 except TimeoutError:raise
                 except (OSError,ValueError):gap(path,'DKMS source directory inaccessible or changed')
