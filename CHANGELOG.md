@@ -1,3 +1,11 @@
+## 1.188.12 — 2026-12-05
+
+1. [PR #2155](https://github.com/StealthCat/MrPatchy/pull/2155): adds a pure, fail-closed contract for selecting the autofs master map from `/etc/autofs.conf` and the service environment file, and evaluates a map only when selection is determined. Compatibility: additive contract only; no agent, controller, schema, route, UI, authentication, scheduling or response-authorization behavior changes. Limits: unusual, conflicting, unobserved or near-line-limit settings and non-empty `OPTIONS` remain undetermined; only known environment files and plain settings are modelled. No native differential, agent collection, Startup Files integration, includes or `auto.master.d` support is delivered yet. (Refs #1375, increment 5)
+
+## 1.188.11 — 2026-12-05
+
+1. [PR #2156](https://github.com/StealthCat/MrPatchy/pull/2156): Startup Files now reports whether literal DKMS module hook programs run or are skipped, using lstat kind and execute-bit metadata for paths named in captured `/usr/src/<module>-<version>/dkms.conf` files. Compatibility: older agent reports remain accepted, but new agents require a controller that validates the optional hook metadata. No schema, route, authentication, scheduling or response-authorization change. Limits: mapping assumes the default `source_tree`, DKMS's source link and `cp -a` build copy; symlinks, override-set hooks and unresolved values stay unknown, and module registration/kernel mapping remain unobserved. Hook contents are never read and no command is run. (Refs #1524, increment 5)
+
 ## 1.188.10 — 2026-12-04
 
 1. [PR #2144](https://github.com/StealthCat/MrPatchy/pull/2144): Add a pure syslog-ng service command-line contract that applies systemd 255 environment-file precedence to `SYSLOGNG_OPTS` and models syslog-ng 4.3.1 account, configuration, chroot, module-path, capability and exit options; unsupported forms fail closed. Compatibility: additive pure-module functionality only, with no schema, route, agent, authentication, scheduling or response-authorization change. Limits: unit overrides and alternate init systems are not observed, some argument forms remain unresolved, and the contract is not yet wired into Startup Files. (Refs #1570, increment 3)
