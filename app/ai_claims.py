@@ -503,6 +503,36 @@ class Lease:
             s.flush();s.refresh(row)
             claim.revision=ai_assessments.lease_revision(row);s.commit()
 
+    @contextmanager
+    def own_mutation(self):
+        """Mutate only this lease's own subject without the fleet admission lock.
+
+        For writes confined to this claimed subject's row (no shared trust,
+        known-good, notification or budget state). The first statement fences
+        this lease's own live claim: a conditional ``UPDATE`` matching the
+        same subject and token at least ``RELEASE_MARGIN_SECONDS`` from expiry.
+        That holds the claim row (MySQL row lock, SQLite write lock) until the
+        commit, so recovery under ``ai-triage`` (``expires <= now``) and
+        ``abandon_owner`` fencing serialize against it as they did against the
+        lock. Every ``validate`` check then runs on current state and the new
+        revision commits with the change. A fenced, replaced or near-expiry
+        claim falls back to the locked ``mutation`` before the body runs.
+        """
+        with host_lifecycle.activity([self.host_id],'queue'),Session() as s:
+            if self.lost.is_set():raise Lost()
+            now=time.time()
+            fenced=s.execute(update(Claim).where(Claim.subject==self.subject,Claim.token==self.token,
+                Claim.expires>now+RELEASE_MARGIN_SECONDS).values(renewed=Claim.renewed)
+                .execution_options(synchronize_session=False)).rowcount
+            if fenced==1:
+                claim,row=self.validate(s)
+                yield s,row
+                s.flush();s.refresh(row)
+                claim.revision=ai_assessments.lease_revision(row);s.commit()
+                return
+            s.rollback()
+        with self.mutation() as (s,row):yield s,row
+
     def renew(self):
         if self._renew_live():return
         lock=Lock('ai-triage')
