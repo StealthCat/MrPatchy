@@ -1,3 +1,7 @@
+## 1.188.20 — 2026-12-05
+
+1. [PR #2180](https://github.com/StealthCat/MrPatchy/pull/2180): the fleet spool endpoint now returns the effective warning and critical thresholds, and Fleet Overview labels pressure counts with that pair (70%/90% by default). Legacy or malformed threshold data keeps the counts but omits asserted percentages. Compatibility: additive fleet API `thresholds` object; no schema, agent, classification, notification or authorization change. Values reflect stored telemetry, not a live probe. This source update does not publish a Docker image.
+
 ## 1.188.19 — 2026-12-05
 
 1. [PR #2173](https://github.com/StealthCat/MrPatchy/pull/2173): lighttpd configuration keys without a period now resolve as `var.` variables in assignments and references, matching native lighttpd behavior and enabling Fedora's stock include layout. Startup Files keeps ordinary bare-key values and drops credentials reached through either alias spelling. Compatibility: the lighttpd parser contract advances to version 2; the report envelope, schema, API, roles and response-authorization behavior are unchanged. Limits: conditional-block variable scope, `include_shell` output and account-file capture remain open under #1603. This source update does not publish a Docker image.
