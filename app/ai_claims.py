@@ -504,12 +504,33 @@ class Lease:
             claim.revision=ai_assessments.lease_revision(row);s.commit()
 
     def renew(self):
+        if self._renew_live():return
         lock=Lock('ai-triage')
         if not lock.acquire(False):return
         try:
             with Session() as s:
                 claim,_=self.validate(s);claim.renewed=time.time();claim.expires=claim.renewed+LEASE_SECONDS;s.commit()
         finally:lock.release()
+
+    def _renew_live(self):
+        """Extend this lease's own live claim without the fleet admission lock.
+
+        Every ``validate`` check still runs first and marks the lease lost on
+        failure. The update matches only a claim that still carries this
+        token and is at least ``RELEASE_MARGIN_SECONDS`` from expiry, which
+        recovery under ``ai-triage`` (``expires <= now``) never selects, and
+        it writes only ``renewed``/``expires`` so a revision committed by a
+        concurrent ``mutation`` is kept. A fenced, replaced or near-expiry
+        claim falls back to the locked path.
+        """
+        with Session() as s:
+            self.validate(s)
+            now=time.time()
+            renewed=s.execute(update(Claim).where(Claim.subject==self.subject,Claim.token==self.token,
+                Claim.expires>now+RELEASE_MARGIN_SECONDS).values(renewed=now,expires=now+LEASE_SECONDS)
+                .execution_options(synchronize_session=False)).rowcount
+            s.commit()
+        return renewed==1
 
     def heartbeat(self):
         while not self.stopped.wait(RENEW_SECONDS):
