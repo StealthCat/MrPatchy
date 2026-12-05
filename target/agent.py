@@ -516,6 +516,13 @@ def spool_db():
                         if totals != 2:
                             db.execute("INSERT OR IGNORE INTO counters SELECT 'queued_bytes',COALESCE(SUM(length(CAST(payload AS BLOB))),0) FROM events")
                             db.execute("INSERT OR IGNORE INTO counters SELECT 'queued_count',count(*) FROM events")
+                try:
+                    db.execute('CREATE INDEX IF NOT EXISTS events_observed_idx ON events(observed)')
+                except sqlite3.OperationalError as error:
+                    # A full spool can still report its backlog using the original table scan.
+                    # Python 3.8's sqlite3 exceptions expose the message only.
+                    if str(error) != 'database or disk is full':
+                        raise
                 SPOOL_READY.add(str(path))
         with db: yield db
     finally: db.close()
