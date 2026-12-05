@@ -60,10 +60,11 @@ def test_target_adapter_checks_loopback_only_and_hides_bodies():
                 [{'name':'a','kind':'http','port':1,'timeout':1,'path':'http://x/','expect_status':200}],'x',[{'name':'a','kind':'exec','port':1,'timeout':1}]):
         with pytest.raises(ValueError):bridge.handle({'action':'app-probe','probes':bad})
 
-def seed(host_id,probes):
+def seed(host_id,probes,rollout=True):
     with Session() as s:
         s.add(Host(id=host_id,name=host_id,address='192.0.2.1',fingerprint='test'))
-        s.add(Job(id=host_id+'-job',host_id=host_id,action='patch',payload={'packages':['demo=2'],'_depends_on':[]}))
+        payload={'packages':['demo=2'],'_depends_on':[]} if rollout else {'packages':['demo=2'],'_actor':'admin'}
+        s.add(Job(id=host_id+'-job',host_id=host_id,action='patch',payload=payload))
         if probes:s.add(Setting(key=app_probes.key(host_id),value={'probes':app_probes.normalize(probes)}))
         s.commit()
 
@@ -137,3 +138,58 @@ def test_probe_api_roles_validation_and_audit(admin):
     login_as(admin,'op','operator')
     assert admin.put('/api/operations/api-host/probes',json={'probes':[]}).status_code==403
     assert admin.get('/api/operations/api-host/probes').status_code==200
+
+# Ordinary (non-rollout) patch jobs, #1945.
+from app.db import Audit
+from app.main import public_job
+from sqlalchemy import select
+
+def test_ordinary_patch_records_new_required_failure_as_attention_without_stopping(admin,monkeypatch):
+    seed('plain-new',[probe(),probe(name='api',port=9),probe(name='opt',port=10,required=False)],rollout=False)
+    calls=run(monkeypatch,'plain-new',[result(('web',True),('api',False),('opt',True)),result(('web',False),('api',False),('opt',False))])
+    # No service-health, rollback, restart or extra target action is added for probes.
+    assert calls==['inventory','app-probe','patch','inventory','app-probe']
+    with Session() as s:
+        job=s.get(Job,'plain-new-job')
+        assert job.state=='complete'
+        stored=job.payload['_probe_comparison']
+        assert stored['new_probe_failures']==['web'] and stored['pre_existing_probe_failures']==['api'] and not stored['passed']
+        assert job.payload['_probe_attention']==['web'] and 'Needs attention' in job.output and 'web' in job.output
+        assert public_job(job)['probe_attention']==['web'] and 'payload' not in public_job(job)
+        assert any(a.action=='patch probes need attention' for a in s.scalars(select(Audit).where(Audit.detail.like('plain-new%'))))
+    got=admin.get('/api/jobs/plain-new-job').json();assert got['probe_attention']==['web']
+
+def test_ordinary_patch_with_healthy_or_pre_existing_failures_needs_no_attention(admin,monkeypatch):
+    seed('plain-ok',[probe(),probe(name='api',port=9)],rollout=False)
+    run(monkeypatch,'plain-ok',[result(('web',True),('api',False)),result(('web',True),('api',False))])
+    with Session() as s:
+        job=s.get(Job,'plain-ok-job')
+        assert job.state=='complete' and job.payload['_probe_attention']==[]
+        assert job.payload['_probe_comparison']['pre_existing_probe_failures']==['api'] and public_job(job)['probe_attention']==[]
+
+@pytest.mark.parametrize('after',[RuntimeError('timed out'),TimeoutError('probe call'),None,{},result(('other',True)),
+                                  {'results':[{'name':'web','ok':'true'}]},result(('web',True),('web',True))])
+def test_ordinary_patch_missing_or_timed_out_results_are_unhealthy(admin,monkeypatch,after):
+    seed('plain-gone',[probe()],rollout=False)
+    run(monkeypatch,'plain-gone',[result(('web',True)),after])
+    with Session() as s:
+        job=s.get(Job,'plain-gone-job')
+        # The package change already happened and is recorded; the probe gap is flagged, never treated as passing.
+        assert job.state=='complete' and job.payload['_probe_attention']==['web'] and not job.payload['_probe_comparison']['passed']
+
+@pytest.mark.parametrize('baseline',[RuntimeError('agent disconnected'),None,{},result(('other',True)),{'results':[{'name':'web','ok':1}]}])
+def test_ordinary_patch_untrusted_baseline_blocks_before_any_package_change(admin,monkeypatch,baseline):
+    seed('plain-base',[probe()],rollout=False)
+    calls=run(monkeypatch,'plain-base',[baseline])
+    assert calls==['inventory','app-probe']
+    with Session() as s:
+        job=s.get(Job,'plain-base-job');assert job.state=='failed' and '_probe_comparison' not in job.payload
+        assert isinstance(baseline,Exception) or 'no package changes attempted' in job.output
+
+def test_ordinary_patch_without_probes_is_unchanged(admin,monkeypatch):
+    seed('plain-none',[],rollout=False)
+    assert run(monkeypatch,'plain-none',[])==['inventory','patch','inventory']
+    with Session() as s:
+        job=s.get(Job,'plain-none-job')
+        assert job.state=='complete' and '_probe_comparison' not in job.payload and 'probe' not in job.output
+        assert public_job(job)['probe_attention']==[]
