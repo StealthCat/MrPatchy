@@ -1,3 +1,7 @@
+## 1.188.13 — 2026-12-05
+
+1. [PR #2158](https://github.com/StealthCat/MrPatchy/pull/2158): agents reduce captured `/etc/autofs.conf` and known service environment files to only master-map-selection inputs; the controller validates the reduced report and excludes it from metadata comparisons. Compatibility: additive optional report; older agents remain accepted. No schema, route, UI, authentication, scheduling or response-authorization change. Limits: Startup Files still assumes `/etc/auto.master`; the selection is not yet used there. Only plain settings in the known files are modelled; other settings/comments/secrets are removed, while unmodelled lines remain conservative placeholders. Includes, `auto.master.d`, native differential and broader map sources remain outstanding. (Refs #1375, increment 6)
+
 ## 1.188.12 — 2026-12-05
 
 1. [PR #2155](https://github.com/StealthCat/MrPatchy/pull/2155): adds a pure, fail-closed contract for selecting the autofs master map from `/etc/autofs.conf` and the service environment file, and evaluates a map only when selection is determined. Compatibility: additive contract only; no agent, controller, schema, route, UI, authentication, scheduling or response-authorization behavior changes. Limits: unusual, conflicting, unobserved or near-line-limit settings and non-empty `OPTIONS` remain undetermined; only known environment files and plain settings are modelled. No native differential, agent collection, Startup Files integration, includes or `auto.master.d` support is delivered yet. (Refs #1375, increment 5)
