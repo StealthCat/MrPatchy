@@ -1,3 +1,7 @@
+## 1.188.29 — 2026-12-05
+
+1. [PR #2208](https://github.com/StealthCat/MrPatchy/pull/2208): clearing the shared AI provider backoff now waits at most five seconds for AI admission and commits the floor reset, provider-only wait revocation, and audit row together. A busy lock returns 409 with no state change; failures roll back the complete clear. Compatibility: internal only; no schema, API shape, authentication, scheduling, budget, pause, or response-authorization changes. The busy route may take up to five seconds before 409; provider-call paths and existing revision/expiry checks remain unchanged. This source update does not publish a Docker image.
+
 ## 1.188.28 — 2026-12-05
 
 1. [PR #2207](https://github.com/StealthCat/MrPatchy/pull/2207): server AI pause, resume and concurrency saves now wait at most five seconds total for the per-server policy-change and fleet AI-admission locks. If either remains busy, the existing 409 response is returned without a policy or audit write; a released lock allows the save to continue. Compatibility: internal only; no schema, API shape, authentication, scheduling, budget, pause semantics, role or response-authorization changes. A busy save may take up to five seconds before 409. Existing provider-in-flight, revision and audit behavior remain unchanged; this route’s wait constant remains independently defined and may be unified later. This source update does not publish a Docker image.

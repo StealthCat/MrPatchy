@@ -71,7 +71,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.188.28"
+APP_VERSION = "1.188.29"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -1925,10 +1925,11 @@ class ProviderBackoffClearInput(BaseModel):
 @app.post('/api/ai/provider-backoff/clear')
 def clear_provider_backoff(body:ProviderBackoffClearInput,user=Depends(admin_user)):
     from . import ai_provider_backoff
-    try:active=ai_provider_backoff.clear(expected_revision=body.expected_revision)
-    except ai_provider_backoff.ReviewConflict as error:raise HTTPException(409,str(error)) from error
-    with Session() as s:
-        audit(s,'clear AI provider backoff',user['username']+' cleared reviewed active floor: '+body.reason.strip());s.commit()
+    # The audit row commits with the reset itself (#2206): no unaudited clear.
+    detail=user['username']+' cleared reviewed active floor: '+body.reason.strip()
+    try:active=ai_provider_backoff.clear(expected_revision=body.expected_revision,
+            record=lambda s:audit(s,'clear AI provider backoff',detail))
+    except (ai_provider_backoff.ReviewConflict,ai_provider_backoff.Busy) as error:raise HTTPException(409,str(error)) from error
     return {'cleared':active}
 
 class PriceCatalogConfirmInput(BaseModel):
