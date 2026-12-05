@@ -44,9 +44,9 @@ LIMITATIONS = (
 
 
 def _signature(session, cfg):
-    model = cfg.get('ai_model')
-    if not model:
+    if not cfg.get('ai_model'):
         return None
+    model = update_scores.scoring_model(session, cfg)
     key = session.get(Setting, 'openai_key')
     return ai_retry.configuration_signature(model, key.value) if key is not None else None
 

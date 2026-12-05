@@ -440,8 +440,9 @@ def test_scoring_batch_links_and_persists_outcomes_with_bounded_reads(admin, mon
         assert all((row.next_at > time.time()) == (outcome == 'deferred') for row in rows)
 
     assert linked_at_request == [('running', True, True, True)]
-    # Admission reads the pair together. Provider policy still reloads configuration.
-    assert setting_reads == [{'config', 'openai_key'}, {'config'}]
+    # Admission reads the pair together. Provider policy still reloads configuration,
+    # and the model route is rechecked against current configuration before sending (#1939).
+    assert setting_reads == [{'config', 'openai_key'}, {'config'}, {'config'}]
     # Read exact scores only for candidate admission and outcome persistence.
     assert len(score_reads) == 2
     assert all('where update_scores.id in (' in query for query in score_reads)
