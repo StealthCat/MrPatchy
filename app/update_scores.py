@@ -3,6 +3,8 @@ import hashlib
 import json
 import math
 import time
+import uuid
+from contextlib import ExitStack
 from operator import itemgetter
 from time import perf_counter
 from typing import NamedTuple
@@ -354,6 +356,22 @@ def needs_dispatch(session):
     return bool(_MEMO) or _cold_scoring_work(session)
 
 
+def _scoring_owner(run_id):
+    # Fixed buckets bound the number of lock files on SQLite. A busy bucket
+    # conservatively protects all of its runs until the owner releases it.
+    bucket = hashlib.sha256(run_id.encode()).hexdigest()[0]
+    return Lock('ai-update-scoring-run:' + bucket)
+
+
+def _scoring_run_is_live(run_id):
+    owner = _scoring_owner(run_id)
+    if not owner.acquire(False):
+        return True
+    owner.release()
+    # The ID is never reused, and a live owner acquires before publishing.
+    return False
+
+
 def run_one():
     if not _MEMO:
         # A warm memo still uses the locked pass so an exhausted walk can prune
@@ -364,9 +382,10 @@ def run_one():
                 return
     lock=Lock('ai-update-scoring')
     if not lock.acquire(False):return
-    try:
+    with ExitStack() as locks:
+        locks.callback(lock.release)
         with Session() as s:
-            for run in ai_runs.reconcile(s, 'update_scoring'):
+            for run in ai_runs.reconcile(s, 'update_scoring', is_live=_scoring_run_is_live):
                 # A new attempt can temporarily retain the previous run link.
                 s.execute(update(UpdateScore).where(
                     UpdateScore.run_id == run.id, UpdateScore.state == 'running',
@@ -412,6 +431,11 @@ def run_one():
                 # Persist stale deferred identities even when current exact evidence
                 # is already complete and no provider batch needs to start.
                 s.commit();return
+            new_run_id = str(uuid.uuid4())
+            owner = _scoring_owner(new_run_id)
+            if not owner.acquire(False):
+                return
+            locks.callback(owner.release)
             s.commit()
             admission_seconds = perf_counter() - admission_started
             encrypted=secret.value['encrypted']
@@ -420,7 +444,8 @@ def run_one():
         try:
             ai_policy.require(host_ids)
             with host_lifecycle.activity(host_ids,'ai'):
-                with ai_runs.track('update_scoring',cfg['ai_model'],subject=str(len(batch))+' pending updates',host_ids=host_ids) as run_id:
+                with ai_runs.track('update_scoring', cfg['ai_model'], subject=str(len(batch))+' pending updates',
+                                   host_ids=host_ids, new_run_id=new_run_id) as run_id:
                     ai_runs.timing('admission', admission_seconds)
                     # An unknown timestamp could belong to the oldest update.
                     # Capture only diagnostic age, separate from provider evidence.
@@ -489,7 +514,6 @@ def run_one():
                         blocked_explanation(error) if blocked else ai_runs.safe_error(error))
                 s.commit()
             if deferred:ai_runs.defer(run_id,next_at)
-    finally:lock.release()
 
 
 def historical(s,host_id,name,after,before=None,observed=None,cache=None):

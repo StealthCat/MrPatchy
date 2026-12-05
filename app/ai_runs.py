@@ -307,14 +307,17 @@ def defer(run_id,next_at):
 
 
 @contextmanager
-def track(purpose, model, host_id='', subject='', host_ids=None, run_id=None):
+def track(purpose, model, host_id='', subject='', host_ids=None, run_id=None, *, new_run_id=None):
+    # Callers can reserve ownership for a new ID before publishing the run.
+    if run_id is not None and new_run_id is not None:
+        raise ValueError('An existing run ID and a new run ID are mutually exclusive')
     with Session() as s:
         if run_id:
             row=s.get(AIRun,run_id)
             if not row or (row.purpose,row.model,row.host_id,row.subject,row.state)!=(purpose,model,host_id,subject,'running'):
                 raise ValueError('Pre-admitted AI run changed; refusing execution')
         else:
-            row = AIRun(id=str(uuid.uuid4()), purpose=purpose, model=model, host_id=host_id, subject=subject)
+            row = AIRun(id=new_run_id or str(uuid.uuid4()), purpose=purpose, model=model, host_id=host_id, subject=subject)
             s.add(row)
             for member in set(host_ids or []) | ({host_id} if host_id else set()):
                 s.add(AIRunHost(run_id=row.id,host_id=member))
@@ -346,9 +349,11 @@ def response_received(response):
     event('api_response', 'OpenAI HTTP '+str(getattr(response,'status_code','unknown'))+suffix)
 
 
-def reconcile(s, purpose):
+def reconcile(s, purpose, *, is_live=None):
     """Interrupt abandoned runs in the caller's transaction under its execution lock."""
     rows = list(s.scalars(select(AIRun).where(AIRun.purpose == purpose, AIRun.state == 'running')))
+    if is_live is not None:
+        rows = [row for row in rows if not is_live(row.id)]
     for row in rows:
         row.state = 'interrupted'
         row.finished = time.time()
