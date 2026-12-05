@@ -2796,6 +2796,82 @@ def parse_git_system_config(data):
     result['whitespace_dependent']=result['whitespace_dependent'][:GIT_CONFIG_REPORTED]
     return result
 
+# Files /etc/gitconfig includes (#1535 increment 4). For each include.path entry, and each includeIf.<condition>.path
+# entry whose condition git knows, whose value is exact (not redacted, cut or whitespace dependent) and resolves,
+# relative to the including file, to an already normalised absolute path below /etc, the agent opens that one file
+# read-only (every ancestor and the file itself with O_NOFOLLOW, identity re-checked, 1 MiB limit) and reduces it
+# with parse_git_system_config, so only the entries app/git_system_config reads leave the server. Includes inside
+# included files are followed the same way, depth first in the order git reads them, up to git's nesting depth of
+# 10 and GIT_CONFIG_INCLUDES files in all; each path is read once. ~/ and %(prefix)/ paths, paths outside /etc or
+# with . or .. parts, and symlinks are never opened. Nothing is run and no condition is evaluated.
+GIT_CONFIG_INCLUDES = 16
+GIT_CONFIG_INCLUDE_DEPTH = 10
+GIT_CONFIG_INCLUDE_ROOT = '/etc/'
+GIT_CONFIG_INCLUDE_CONDITIONS = ('gitdir:','gitdir/i:','onbranch:','hasconfig:remote.*.url:')
+
+
+def git_config_include_target(value,base):
+    """The include path git would open from ``base``, when the agent may open it; otherwise None."""
+    if not isinstance(value,str) or not value or '\x00' in value or len(value)>4096:return None
+    if value.startswith('~') or value.startswith('%(prefix)/'):return None
+    path=value if value.startswith('/') else base.rsplit('/',1)[0]+'/'+value
+    if not path.startswith(GIT_CONFIG_INCLUDE_ROOT):return None
+    parts=path.split('/')[1:]
+    if len(parts)<2 or any(p in ('','.','..') for p in parts):return None
+    return path
+
+
+def git_config_include_values(report):
+    """The include values of one parsed report that the agent may follow, in file order."""
+    if not report or not report.get('parsed') or report.get('syntax_error') is not None:return
+    skip=set(report['inexact'])|set(report['whitespace_dependent'])
+    for item in report['entries']:
+        if item['key']!='path' or item['value'] is None or item['line'] in skip:continue
+        if item['section']=='include' and item['subsection'] is None:yield item['value']
+        elif item['section']=='includeif' and item['subsection'] is not None and item['subsection'].startswith(GIT_CONFIG_INCLUDE_CONDITIONS):
+            yield item['value']
+
+
+def read_git_config_include(value,deadline):
+    """Read one included git configuration file without following any symlink: (state, reduced report or None)."""
+    path=Path(value);fd=None
+    if time.monotonic()>deadline:return 'unknown',None
+    try:
+        with scan_root(path.parent) as parent:
+            before=os.stat(path.name,dir_fd=parent,follow_symlinks=False)
+            if stat.S_ISLNK(before.st_mode):return 'unknown',None
+            if not stat.S_ISREG(before.st_mode):return 'not_regular',None
+            if before.st_size>1024*1024:return 'unknown',None
+            fd=os.open(path.name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=parent)
+            opened=os.fstat(fd)
+            if (before.st_dev,before.st_ino)!=(opened.st_dev,opened.st_ino):return 'unknown',None
+            content=bytearray()
+            bounded_fd_sha256(fd,1024*1024,TimeoutError,'git include read budget exhausted',deadline=deadline,sink=content.extend)
+            after=os.fstat(fd)
+            if (before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=(after.st_size,after.st_mtime_ns,after.st_ctime_ns):return 'unknown',None
+    except FileNotFoundError:return 'absent',None
+    except (OSError,ValueError,TimeoutError):return 'unknown',None
+    finally:
+        if fd is not None:os.close(fd)
+    return 'regular',parse_git_system_config(bytes(content))
+
+
+def git_config_includes(report,deadline,read=read_git_config_include):
+    """The files a parsed /etc/gitconfig report includes, depth first in git's reading order and bounded."""
+    out=[];seen={GIT_SYSTEM_CONFIG}
+    def walk(current,base,depth):
+        if depth>=GIT_CONFIG_INCLUDE_DEPTH:return
+        for value in git_config_include_values(current):
+            path=git_config_include_target(value,base)
+            if path is None or path in seen:continue
+            if len(out)>=GIT_CONFIG_INCLUDES:return
+            seen.add(path)
+            state,included=read(path,deadline)
+            out.append({'path':path,'state':state,'git_config':included})
+            if included is not None:walk(included,path,depth+1)
+    walk(report,GIT_SYSTEM_CONFIG,0)
+    return out
+
 # Squid configuration (#1519): /etc/squid/squid.conf and every other regular file under /etc/squid (which squid
 # reads when an include names it) is split, from the hashed bytes, into the logical lines Squid 6.10
 # parseOneConfigFile() reads (first-CR cut, leading white space, # comments, trailing-backslash continuation,
@@ -5104,6 +5180,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 row['rsnapshot']=parse_rsnapshot_conf(bytes(content))
             if git_system and row['kind']=='regular':
                 row['git_config']=parse_git_system_config(bytes(content))
+                row['git_config_includes']=git_config_includes(row['git_config'],deadline)
             if dovecot and row['kind']=='regular':
                 row['dovecot']=parse_dovecot(bytes(content))
             if swanctl and row['kind']=='regular':

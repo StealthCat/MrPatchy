@@ -1318,9 +1318,77 @@ GIT_CONFIG_SECTION=re.compile(r'[a-z0-9.-]+')
 GIT_CONFIG_KEY=re.compile(r'[a-z][a-z0-9-]*')
 
 
-def validate_git_config(report,path):
-    """Strictly validate the /etc/gitconfig entries reported by newer agents (#1535)."""
-    if path!=GIT_SYSTEM_CONFIG:raise ValueError('git configuration entries outside /etc/gitconfig')
+# Included files (#1535 increment 4): beside /etc/gitconfig, agents report the files its include.path and known
+# includeIf.<condition>.path entries name, when the exact value resolves (relative to the including file) to an
+# already normalised absolute path below /etc. They follow includes inside included files the same way, depth first
+# in git's reading order, to git's nesting depth and at most 16 files, reading each path once and never following a
+# symlink. Each file is reduced like /etc/gitconfig, so only entries the contract reads keep their values.
+GIT_CONFIG_INCLUDES=16
+GIT_CONFIG_INCLUDE_DEPTH=git_system_config.MAX_INCLUDE_DEPTH
+GIT_CONFIG_INCLUDE_ROOT='/etc/'
+GIT_CONFIG_INCLUDE_STATES=('regular','absent','not_regular','unknown')
+GIT_CONFIG_INCLUDE_CONDITIONS=('gitdir:','gitdir/i:','onbranch:','hasconfig:remote.*.url:')
+
+
+def git_config_include_target(value,base):
+    """The include path git would open from ``base``, when agents open it; otherwise None."""
+    if not isinstance(value,str) or not value or '\x00' in value or len(value)>4096:return None
+    if value.startswith('~') or value.startswith('%(prefix)/'):return None
+    path=value if value.startswith('/') else base.rsplit('/',1)[0]+'/'+value
+    if not path.startswith(GIT_CONFIG_INCLUDE_ROOT):return None
+    parts=path.split('/')[1:]
+    if len(parts)<2 or any(p in ('','.','..') for p in parts):return None
+    return path
+
+
+def git_config_include_values(report):
+    """The include values of one parsed report that agents follow, in file order."""
+    if not report or not report.get('parsed') or report.get('syntax_error') is not None:return
+    skip=set(report['inexact'])|set(report['whitespace_dependent'])
+    for item in report['entries']:
+        if item['key']!='path' or item['value'] is None or item['line'] in skip:continue
+        if item['section']=='include' and item['subsection'] is None:yield item['value']
+        elif item['section']=='includeif' and item['subsection'] is not None and item['subsection'].startswith(GIT_CONFIG_INCLUDE_CONDITIONS):
+            yield item['value']
+
+
+def git_config_include_paths(report,reports):
+    """The include paths agents read for a main report, given the reports already read (path -> report or None)."""
+    out=[];seen={GIT_SYSTEM_CONFIG}
+    def walk(current,base,depth):
+        if depth>=GIT_CONFIG_INCLUDE_DEPTH:return
+        for value in git_config_include_values(current):
+            path=git_config_include_target(value,base)
+            if path is None or path in seen:continue
+            if len(out)>=GIT_CONFIG_INCLUDES:return
+            seen.add(path);out.append(path)
+            if reports.get(path) is not None:walk(reports[path],path,depth+1)
+    walk(report,GIT_SYSTEM_CONFIG,0)
+    return out
+
+
+def validate_git_config_includes(includes,report,path):
+    """Strictly validate the included files agents report beside /etc/gitconfig (#1535 increment 4)."""
+    if path!=GIT_SYSTEM_CONFIG or not isinstance(includes,list) or len(includes)>GIT_CONFIG_INCLUDES:raise ValueError('Invalid git configuration includes')
+    reports={}
+    for item in includes:
+        if not isinstance(item,dict) or set(item)!={'path','state','git_config'} or item['state'] not in GIT_CONFIG_INCLUDE_STATES:
+            raise ValueError('Invalid git configuration include')
+        if not isinstance(item['path'],str) or item['path'] in reports:raise ValueError('Invalid git configuration include')
+        if item['state']=='regular':
+            if not isinstance(item['git_config'],dict):raise ValueError('Invalid git configuration include')
+            validate_git_config(item['git_config'],item['path'],included=True)
+        elif item['git_config'] is not None:raise ValueError('Invalid git configuration include')
+        reports[item['path']]=item['git_config']
+    if [i['path'] for i in includes]!=git_config_include_paths(report,reports):
+        raise ValueError('git configuration includes do not match the include entries')
+
+
+def validate_git_config(report,path,included=False):
+    """Strictly validate the /etc/gitconfig entries reported by newer agents (#1535), or with ``included`` those of
+    one file it includes (increment 4)."""
+    if path!=GIT_SYSTEM_CONFIG and not (included and git_config_include_target(path,GIT_SYSTEM_CONFIG)==path):
+        raise ValueError('git configuration entries outside /etc/gitconfig')
     if not isinstance(report,dict) or set(report)!=GIT_CONFIG_KEYS or any(type(report[k]) is not bool for k in ('parsed','truncated')):
         raise ValueError('Invalid git configuration report')
     entries,inexact,spaced,withheld,syntax=report['entries'],report['inexact'],report['whitespace_dependent'],report['withheld'],report['syntax_error']
@@ -1629,7 +1697,7 @@ def validate_haproxy(report,path):
 
 def metadata(row):
     """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/autofs configuration/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git/D-Bus service detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service')} if row is not None else None
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','git_config_includes','dbus_service')} if row is not None else None
 
 
 def validate_systemctl_release(report):
@@ -1759,6 +1827,9 @@ def validate(inventory):
         if 'git_config' in row:
             if row['kind']!='regular':raise ValueError('git configuration entries require a regular file')
             validate_git_config(row['git_config'],path)
+        if 'git_config_includes' in row:
+            if 'git_config' not in row:raise ValueError('git configuration includes require parsed git configuration entries')
+            validate_git_config_includes(row['git_config_includes'],row['git_config'],path)
         if 'collectd' in row:
             if row['kind']!='regular':raise ValueError('collectd items require a regular file')
             validate_collectd(row['collectd'],path)

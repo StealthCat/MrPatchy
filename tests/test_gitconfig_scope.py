@@ -120,8 +120,8 @@ def test_catalogs_label_conf_and_state_the_gap():
     mechanism = next(m for m in startup_catalog._MECHANISMS if m['id'] == 'git_system')
     assert mechanism['parse'] == 'metadata' and mechanism['trigger'] == 'event' and mechanism['scope'] == 'system'
     assert [loc['path'] for loc in mechanism['locations']] == [CONF]
-    # Increment 3 parses the file; the gap now names what stays unevaluated (#1535).
-    assert any(CONF in gap and 'aliases' in gap and 'Files it includes are not collected' in gap
+    # Increment 3 parses the file and increment 4 reads includes below /etc; the gap names what stays unevaluated (#1535).
+    assert any(CONF in gap and 'aliases' in gap and 'Newer agents also read the files it includes' in gap
                and 'not yet parsed' not in gap for gap in startup_inventory.GAPS)
 
 
