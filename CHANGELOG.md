@@ -1,3 +1,7 @@
+## 1.188.26 — 2026-12-05
+
+1. [PR #2198](https://github.com/StealthCat/MrPatchy/pull/2198): live AI triage lease renewal now validates and extends its own claim with a token- and expiry-fenced update without waiting for the fleet-wide admission lock; fenced, replaced and near-expiry claims retain the locked fallback, and renewal preserves concurrent mutation revisions. Compatibility: internal only; no schema, API, role, lifecycle, scheduling or response-authorization changes. `Lease.mutation()` still uses the admission lock; no production throughput figure is claimed. This source update does not publish a Docker image.
+
 ## 1.188.25 — 2026-12-05
 
 1. [PR #2191](https://github.com/StealthCat/MrPatchy/pull/2191): a finished AI investigation releases its own live claim with a token- and expiry-fenced delete without waiting for the fleet-wide triage admission lock; lost, replaced, recovered, fenced and near-expiry claims retain the locked recovery path, and owner shutdown fences claims before reading run IDs. Compatibility: internal only; no schema, API, lifecycle, authorization or scheduling changes. `Lease.renew()` and `Lease.mutation()` still use the admission lock; no production throughput figure is claimed. This source update does not publish a Docker image.
