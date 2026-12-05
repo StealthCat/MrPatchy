@@ -90,7 +90,7 @@ GAPS=[
     'Exception for anacron: /etc/anacrontab is hashed and its jobs are parsed into period, delay, job identifier and command from the hashed bytes by agents that report them, with the START_HOURS_RANGE and RANDOM_DELAY settings. Other environment values are counted, never stored; commands use the same best-effort redaction and are bounded to 64 jobs; lines anacron would reject are counted as unparsed. Scripts that run-parts commands execute, anacron timestamps and whether anacron runs (cron, systemd timer or boot) are not evaluated.',
     'TCP wrappers: /etc/hosts.allow and /etc/hosts.deny are hashed as startup files, and agents that report them parse their spawn, twist and aclexec commands from the hashed bytes with the libwrap 7.6.q (Debian patch set) rules: backslash continuations, the 2048-byte line limit, first-match order and option errors. Each command runs through /bin/sh -c as the daemon process user, often root, because the patched user and group options change no identity. A command after an entry that matches every daemon and client is shown as shadowed; weaker patterns are never treated as shadowing. Commands use the same best-effort redaction, are bounded to 64 per file and other option values are not stored. Whether any running daemon is linked against libwrap, which daemon and client names match a request, and what the commands do are not evaluated.',
     'rsnapshot: /etc/rsnapshot.conf is hashed as a startup file, and agents that report it split it, from the hashed bytes, into the logical lines rsnapshot 1.4.5 reads (comments, continuation lines, tab-separated fields and the final-0 stop). This view shows the cmd_preexec and cmd_postexec hooks, backup_script and backup_exec commands and backtick include_conf commands rsnapshot runs, with argv or /bin/sh -c, when each runs, what a failure does and the configured program paths (cmd_rsync, cmd_ssh, cmd_cp, cmd_rm, cmd_logger, cmd_du, cmd_rsnapshot_diff and linux_lvm_cmd_*), and says when rsnapshot rejects the configuration so no backup command runs. Only those directives, snapshot_root and backup sources keep their values; every other directive keeps only its name. Commands use the same best-effort redaction as cron commands and values are bounded to 512 characters; either makes the view incomplete. Files named by include_conf are not collected, so each include is a blocking gap, and backtick include output is not modelled. Reported cron and anacron jobs that run rsnapshot are listed with their account, schedule, command (backup level, -t, du, configtest and similar) and configuration file; commands that mention rsnapshot in a form that is not a plain command are shown as not understood. Program existence, alternate configurations passed with -c, scripts run through run-parts or by a job and systemd timers are not evaluated.',
-    'autofs: /etc/auto.master is hashed as a startup file, and agents that report it also send its text (up to 64 KiB). This view lists its entries (mount point and map) with the autofs 5.1.9 master-map rules, but the agent never looks up the map paths they name, because a lookup at or below an automount point can mount a map or run a program map. Which maps are program maps that automount runs as root on each key lookup is therefore not resolved, and every entry stays unknown. Also not evaluated: the map files and their + includes and sub-maps, the /etc/auto.master.d directory, master-map + includes, the /etc/auto_master fallback, an alternate master map set in autofs.conf, in the service environment file or on the command line, autofs.conf amd sections, nsswitch automount sources, remote (LDAP, NIS, SSS) maps and whether automount runs. The result is never complete. Agents that report them also hash /etc/autofs.conf and the Debian-family /etc/default/autofs or RPM-family /etc/sysconfig/autofs service environment file as startup files, metadata and SHA-256 only: automount reads master_map_name, the [amd] sections and its other settings from autofs.conf, and the packaged unit passes OPTIONS from the environment file to automount, which also reads settings such as MASTER_MAP_NAME from it. A changed hash there can redirect automount to a different master map or change how it runs maps. These files are not yet parsed, so the master map this view evaluates is still assumed to be /etc/auto.master. /etc/autofs_ldap_auth.conf (directory credentials) is not hashed. A custom /etc/default or /etc/sysconfig path saved earlier keeps its own scope and leaves these files to built-in scope.',
+    'autofs: /etc/auto.master is hashed as a startup file, and agents that report it also send its text (up to 64 KiB). This view lists its entries (mount point and map) with the autofs 5.1.9 master-map rules, but the agent never looks up the map paths they name, because a lookup at or below an automount point can mount a map or run a program map. Which maps are program maps that automount runs as root on each key lookup is therefore not resolved, and every entry stays unknown. Also not evaluated: the map files and their + includes and sub-maps, the /etc/auto.master.d directory, master-map + includes, the /etc/auto_master fallback, a master map named on the automount command line by a unit drop-in, autofs.conf amd sections, nsswitch automount sources, remote (LDAP, NIS, SSS) maps and whether automount runs. The result is never complete. Agents that report them also hash /etc/autofs.conf and the Debian-family /etc/default/autofs or RPM-family /etc/sysconfig/autofs service environment file as startup files, metadata and SHA-256 only: automount reads master_map_name, the [amd] sections and its other settings from autofs.conf, and the packaged unit passes OPTIONS from the environment file to automount, which also reads settings such as MASTER_MAP_NAME from it. A changed hash there can redirect automount to a different master map or change how it runs maps. Agents that reduce them report only section headers and plainly written master_map_name or MASTER_MAP_NAME settings, with fixed placeholders for lines that cannot be read; every other value stays on the host. This view selects the master map from those reduced lines (the environment file read by the host package family, or the one present file when the family is unknown) and lists /etc/auto.master entries as effective only when that selection is /etc/auto.master. Any other selected master map is not captured and has no listed entries. If a file was not reported, is a symlink, was refused by the agent or cannot be read with the modelled rules, the selection is undetermined and /etc/auto.master is listed only as the assumed default, with blocking gaps. /etc/autofs_ldap_auth.conf (directory credentials) is not hashed. A custom /etc/default or /etc/sysconfig path saved earlier keeps its own scope and leaves these files to built-in scope.',
     'System git configuration: /etc/gitconfig is hashed as a startup file, and agents that report it parse it, from the hashed bytes, with git 2.43 config.c rules. This view shows the shell aliases, pagers, editors, ssh/proxy/askpass commands, fsmonitor hooks, hook paths, credential helpers, gpg programs and diff, filter, merge, difftool, mergetool and browser drivers it can make every git invocation run, and says when git refuses the file so every git command fails. Only those entries, include paths and protocol.allow keep their values; every other entry is only counted. Values use the same best-effort redaction as cron commands, URL userinfo is withheld and values are bounded to 512 characters; either makes the view incomplete. Files it includes are not collected, so each include is a blocking gap. Per-user, XDG and repository configuration, GIT_CONFIG_* and GIT_PAGER-style environment overrides, gitattributes driver activation, whether an includeIf condition matches, inner-whitespace handling of other git versions and which accounts or jobs run git are not evaluated.',
     'System Mercurial configuration: agents that report it hash every file under /etc/mercurial (hgrc, the hgrc.d/*.rc drop-ins and any other files it holds), as startup files, metadata and SHA-256 only. Every hg invocation, by any account, reads hgrc and the sorted hgrc.d/*.rc files there, runs their [hooks] shell commands as the invoking account on repository events, loads their [extensions] Python code into the hg process and offers their ! shell aliases. The files are not yet parsed, so which hooks, extensions and aliases they configure and files they %include from elsewhere are not evaluated. The <prefix>/etc/mercurial directory beside an hg installed outside /usr (for example /usr/local/etc/mercurial for a pip or source install, which depends on each account\'s PATH), HGRCPATH, per-user ~/.hgrc and $XDG_CONFIG_HOME/hg/hgrc, repository .hg/hgrc files, the bundled mercurial/defaultrc resources, whether Mercurial is installed and the hook programs and extensions themselves are not observed or evaluated.',
     'kdump: /etc/kdump.conf is hashed as a startup file, and agents that report it parse its kdump_pre, kdump_post and kdump_emergency programs and core_collector argv from the hashed bytes with the kdump-utils 7bf4714 rules, in capture order. Each runs as root in the crash-capture environment after a kernel crash. Options kdumpctl rejects (unknown, deprecated, empty, repeated, a second dump target or a second --mount) are listed with their line, and such a configuration loads no capture kernel, so nothing runs. Programs use the same best-effort redaction, other option values are never stored, and text over 64 KiB, with 2048 or more lines, not UTF-8 or with NUL bytes is shown as unparsed. Agents that report it also hash every file under /etc/kdump (the pre.d, post.d and emergency.d hook directories) as startup files, metadata and SHA-256 only; the capture environment runs each executable pre.d entry before the dump, each post.d entry after it and each emergency.d entry when the capture fails, all as root. That listing is not yet evaluated, so those programs are still missing from the sequence, and empty hook directories are not recorded. The hook programs themselves, other kdumpctl checks, whether the loaded crash-capture initramfs matches the current files and the Debian kdump-tools configuration are not evaluated.',
@@ -301,8 +301,8 @@ def tcp_wrappers_text(entry):
 AUTOFS_CAPTURE_GAPS=(
     {'code':'map_paths_not_observed','detail':'The agent never looks up map paths, because a lookup at or below an automount point can mount a map or run a program map; whether each named map is a program, a text map or missing is unknown.','blocking':True},
     {'code':'nsswitch_not_observed','detail':'The automount: sources in /etc/nsswitch.conf were not captured; files is assumed, and other sources can add maps.','blocking':True},
-    {'code':'autofs_conf_not_observed','detail':'autofs.conf and the autofs service environment file are hashed but not parsed; master_map_name or MASTER_MAP_NAME could select a different master map.','blocking':True},
 )
+AUTOFS_SOURCE_STATES=('reported','absent','not_in_scope','not_reported','not_followed','over_limit','binary','not_utf8')
 
 
 def autofs_state(entry):
@@ -311,24 +311,79 @@ def autofs_state(entry):
     return 'not_reported' if entry['kind']=='regular' and entry['path']==persistence.AUTOFS_MASTER else None
 
 
-def autofs_view(entry):
-    """Master-map entries from the reported text. No map path is observed, so none resolves to a program; never a safety verdict."""
+def _autofs_source(inventory,path):
+    """The select_master_map input for one autofs configuration file, and why it is or is not observed.
+
+    A file the agent did not report is absent only when this inventory's complete scope covered its path; an
+    older agent, a symlink (never followed) or a refused reduction is not observed."""
+    entry=next((e for e in (inventory or {}).get('entries',()) if e['path']==path),None)
+    if entry is None:
+        return ({'missing':True},'absent') if inventory and _lvm_absent(inventory,path) else (None,'not_in_scope')
+    if entry['kind']!='regular':return None,'not_followed'
+    report=entry.get('autofs_config')
+    if report is None:return None,'not_reported'
+    if report['error'] is not None:return None,report['error']
+    return {'text':report['text']},'reported'
+
+
+AUTOFS_FAMILY_ENVIRONMENT={'debian':'/etc/default/autofs','rpm':'/etc/sysconfig/autofs'}
+
+
+def autofs_selection(inventory,family=None):
+    """Select the master map from the agent-reduced autofs.conf and service environment file (#1375 increment 7).
+
+    The packaged unit reads /etc/default/autofs on Debian-family hosts and /etc/sysconfig/autofs on RPM-family
+    hosts. When the host's package family is unknown, the one present file is used; both present is a gap."""
+    conf,conf_state=_autofs_source(inventory,persistence.AUTOFS_CONF)
+    envs={p:_autofs_source(inventory,p) for p in persistence.AUTOFS_ENVIRONMENT_FILES}
+    present=[p for p,(_,state) in envs.items() if state not in ('absent','not_in_scope')]
+    extra=[]
+    if family in AUTOFS_FAMILY_ENVIRONMENT:env_path=AUTOFS_FAMILY_ENVIRONMENT[family];env=envs[env_path][0]
+    elif len(present)==1:env_path=present[0];env=envs[env_path][0]
+    else:
+        env_path=persistence.AUTOFS_ENVIRONMENT_FILES[0]
+        # Neither file present: the packaged units read the file only if it exists (EnvironmentFile=-).
+        env={'missing':True} if all(state=='absent' for _,state in envs.values()) else None
+        if len(present)>1:
+            env=None
+            extra.append({'code':'environment_file_ambiguous','detail':'Both /etc/default/autofs and /etc/sysconfig/autofs exist; which one the autofs unit reads depends on the installed package and is not modelled.','blocking':True})
+    selection=autofs_program_maps.select_master_map(conf,env,env_path)
+    sources=[{'path':persistence.AUTOFS_CONF,'state':conf_state}]+[{'path':p,'state':state} for p,(_,state) in envs.items()]
+    gaps=[{'code':g['code'],'detail':g['detail'],'blocking':bool(g.get('blocking')),
+           **{k:str(g[k])[:200] for k in ('path','line') if g.get(k) is not None}} for g in selection['gaps']]+extra
+    complete=selection['complete'] and not extra
+    effective=selection['effective_name'] if complete else None
+    return {'master_map_name':selection['master_map_name'] if complete else None,'effective_name':effective,
+            'source':selection['source'] if complete else 'undetermined','environment_path':env_path,
+            'family':family if family in AUTOFS_FAMILY_ENVIRONMENT else None,
+            'candidates':[str(c)[:200] for c in selection['candidates'][:8]],'sources':sources,'gaps':gaps,'complete':complete,
+            # None: undetermined, so /etc/auto.master is listed only as the assumed default.
+            'reads_auto_master':None if not complete else effective in (autofs_program_maps.DEFAULT_MASTER_MAP_NAME,persistence.AUTOFS_MASTER)}
+
+
+def autofs_view(entry,inventory=None,family=None):
+    """Master-map entries from the reported text, read as the master map that autofs.conf and the service
+    environment file select. No map path is observed, so none resolves to a program; never a safety verdict."""
     data=entry['autofs']
-    # Only the master map itself is observed (its stat is the hashed row). Every other path is unobserved.
+    selection=autofs_selection(inventory,family)
+    # Only /etc/auto.master itself is observed (its stat is the hashed row). Every other path is unobserved.
     stats={persistence.AUTOFS_MASTER:{'kind':'regular','mode':entry['mode']}}
-    result=autofs_program_maps.evaluate_master(files={persistence.AUTOFS_MASTER:data['text']},stats=stats)
+    name=selection['master_map_name'] if selection['complete'] else None
+    result=autofs_program_maps.evaluate_master(name,files={persistence.AUTOFS_MASTER:data['text']},stats=stats)
     gaps=[dict(g) for g in AUTOFS_CAPTURE_GAPS]
+    gaps+=selection['gaps']
     gaps+=result['gaps']
     entries=[{k:e.get(k) for k in ('mount_point','type','format','map','resolved','path')} for e in result['entries']]
     return {'programs':[{k:p[k] for k in ('path','argv','user','cwd','trigger')} for p in result['programs']],
             'entries':entries,'gaps':[{'code':g['code'],'detail':g['detail'],'blocking':bool(g.get('blocking')),
-            **{k:str(g[k])[:200] for k in ('path','mount_point','source') if g.get(k) is not None}} for g in gaps[:autofs_program_maps.MAX_GAPS]],
+            **{k:str(g[k])[:200] for k in ('path','mount_point','source','line') if g.get(k) is not None}} for g in gaps[:autofs_program_maps.MAX_GAPS]],
+            'selection':{k:v for k,v in selection.items() if k!='gaps'},
             'complete':False,'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
 
 
-def autofs_text(entry):
+def autofs_text(entry,inventory=None,family=None):
     if 'autofs' not in entry or entry['autofs']['error'] is not None:return ''
-    view=autofs_view(entry)
+    view=autofs_view(entry,inventory,family)
     return ' '.join(p['path'] for p in view['programs'])+' '+' '.join((e['mount_point'] or '')+' '+(e['map'] or '')+' '+(e['path'] or '') for e in view['entries'])
 
 
@@ -2324,7 +2379,7 @@ def with_at_jobs(rows,inventory,q,changes):
     return rows
 
 
-def catalog_rows(inventory):
+def catalog_rows(inventory,family=None):
     """Mechanism counts; the at, anacron, TCP wrappers, kdump, request-key and ClamAV rows also report parsed jobs/commands and older-agent files."""
     result=[]
     for key,label,_ in CATALOG:
@@ -2358,8 +2413,12 @@ def catalog_rows(inventory):
             label+=f' · {rules} parsed rule{"" if rules==1 else "s"}'+(' · every lookup aborts' if any(e.get('request_key',{}).get('universal_abort_line') is not None for e in found) else '')+(' · not reported by this agent version' if any(request_key_state(e)=='not_reported' for e in found) else '')
         if key=='autofs':
             found=[e for e in inventory['entries'] if e['path']==persistence.AUTOFS_MASTER]
-            entries=sum(len(autofs_view(e)['entries']) for e in found if autofs_state(e)=='resolved')
-            label+=f' · {entries} master-map entr{"y" if entries==1 else "ies"} · map paths not looked up'+(' · not reported by this agent version' if any(autofs_state(e)=='not_reported' for e in found) else '')
+            views=[autofs_view(e,inventory,family) for e in found if autofs_state(e)=='resolved']
+            entries=sum(len(v['entries']) for v in views)
+            selected=views[0]['selection'] if views else None
+            master='' if selected is None else (' · master map selection undetermined' if not selected['complete'] else
+                    f' · selects {selected["effective_name"]}'+(' (default)' if selected['source']=='default' else f' from {selected["source"]}'))
+            label+=f'{master} · {entries} master-map entr{"y" if entries==1 else "ies"} · map paths not looked up'+(' · not reported by this agent version' if any(autofs_state(e)=='not_reported' for e in found) else '')
         if key=='clamav':
             found=[e for e in inventory['entries'] if e['path'] in persistence.CLAMAV_FILES]
             commands=sum(len(clamav_view(e)['commands']) for e in found if 'clamav' in e)
@@ -2482,7 +2541,7 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         if 'request_key' in entry:row['request_key']=request_key_view(entry,lookups)
         state=autofs_state(entry)
         if state:row['autofs_state']=state
-        if state=='resolved':row['autofs']=autofs_view(entry)
+        if state=='resolved':row['autofs']=autofs_view(entry,inventory,family)
         state=clamav_state(entry)
         if state:row['clamav_state']=state
         if 'clamav' in entry:row['clamav']=clamav_view(entry)
@@ -2553,7 +2612,7 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         jobs=' '.join(str(j['account'] or '')+' '+j['command'] for j in entry.get('cron',{}).get('jobs',()))
         # Built-in paths added after the baseline was collected were never compared, so they are not "unchanged".
         if changes is not None and within(entry['path'],newly) and not within(entry['path'],earlier):row['change']='not_in_baseline'
-        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+ipsec_conf_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+git_system_text_search(entry)+' '+samba_text_search(entry)+' '+collectd_text_search(entry)+' '+cups_text_search(entry)+' '+pam_namespace_text_search(entry)+' '+squid_text_search(entry)+' '+haproxy_text_search(entry)+' '+dkms_text_search(entry)).casefold():rows.append(row)
+        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry,inventory,family)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+ipsec_conf_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+git_system_text_search(entry)+' '+samba_text_search(entry)+' '+collectd_text_search(entry)+' '+cups_text_search(entry)+' '+pam_namespace_text_search(entry)+' '+squid_text_search(entry)+' '+haproxy_text_search(entry)+' '+dkms_text_search(entry)).casefold():rows.append(row)
     rows.sort(key=lambda r:r['path'])
     rows=with_at_jobs(rows,inventory,q,changes)
     # One runit evaluation (#1628), on the first matching runit row: /etc/service itself when it was recorded.
@@ -2579,7 +2638,7 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
     if persistence.DKMS_DIR in inventory['scope']:
         holder=next((r for r in rows if r['path']==persistence.DKMS_FRAMEWORK),None) or next((r for r in rows if r['mechanism'] in ('dkms','dkms_modules')),None)
         if holder is not None:holder['dkms']=dkms_view(inventory)
-    catalog=catalog_rows(inventory)
+    catalog=catalog_rows(inventory,family)
     parsed=[e for e in inventory['entries'] if 'cron' in e]
     cron={'files':len(parsed),'jobs':sum(len(e['cron']['jobs']) for e in parsed),'unparsed':sum(e['cron']['unparsed'] for e in parsed),
           'truncated':any(e['cron']['truncated'] for e in parsed),'not_reported':sum(jobs_state(e)=='not_reported' for e in inventory['entries']),
