@@ -504,10 +504,13 @@ def spool_db():
                 db.execute('PRAGMA journal_mode=WAL')
                 db.execute('CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, observed REAL, payload TEXT)')
                 db.execute('CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER)')
-                with db:
-                    # Spools created before the running totals existed are measured once.
-                    db.execute("INSERT OR IGNORE INTO counters SELECT 'queued_bytes',COALESCE(SUM(length(CAST(payload AS BLOB))),0) FROM events")
-                    db.execute("INSERT OR IGNORE INTO counters SELECT 'queued_count',count(*) FROM events")
+                # A new bridge process can read initialized totals without taking
+                # the write lock or scanning queued payloads for a legacy backfill.
+                totals = db.execute("SELECT count(*) FROM counters WHERE name IN ('queued_bytes','queued_count')").fetchone()[0]
+                if totals != 2:
+                    with db:
+                        db.execute("INSERT OR IGNORE INTO counters SELECT 'queued_bytes',COALESCE(SUM(length(CAST(payload AS BLOB))),0) FROM events")
+                        db.execute("INSERT OR IGNORE INTO counters SELECT 'queued_count',count(*) FROM events")
                 SPOOL_READY.add(str(path))
         with db: yield db
     finally: db.close()
