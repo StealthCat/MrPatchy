@@ -98,7 +98,12 @@ def test_precomputed_ceiling_matches_the_inline_quote(client, monkeypatch):
     ceiling = ai_pricing.input_ceiling(request)
     assert ceiling == len(json.dumps({'input': request['input']}, sort_keys=True,
                                      separators=(',', ':')).encode('utf-8'))
-    assert ai_pricing.reservation(request, ceiling=ceiling) == ai_pricing.reservation(request)
+    with ai_pricing.measured_input(request, ceiling):
+        assert ai_pricing.reservation(request) == ai_pricing.reservation(dict(request))
+    # The same payload object reuses the measurement; another object is measured itself.
+    with ai_pricing.measured_input(request, 1):
+        assert ai_pricing.reservation(request)['input_token_ceiling'] == 1
+        assert ai_pricing.reservation(dict(request))['input_token_ceiling'] == ceiling
 
 
 @pytest.mark.parametrize('request_, reason', [
@@ -109,7 +114,8 @@ def test_precomputed_ceiling_matches_the_inline_quote(client, monkeypatch):
 def test_precomputed_ceiling_keeps_rejection_reasons(client, monkeypatch, request_, reason):
     monkeypatch.setattr(ai_pricing, 'EXPIRES_AT', ai_pricing.EXPIRES_AT + 10 ** 9)
     inline = ai_pricing.reservation(request_)
-    measured = ai_pricing.reservation(request_, ceiling=ai_pricing.input_ceiling(request_))
+    with ai_pricing.measured_input(request_, ai_pricing.input_ceiling(request_)):
+        measured = ai_pricing.reservation(request_)
     assert inline == measured and not measured['ok'] and reason in measured['reason']
 
 

@@ -405,14 +405,30 @@ def input_ceiling(payload):
         return UNBOUNDED
 
 
-def reservation(payload, now=None, *, ceiling=None):
+_measured_input = ContextVar('ai_price_measured_input', default=None)
+
+
+@contextmanager
+def measured_input(payload, ceiling):
+    """Let ``reservation(payload)`` reuse ``input_ceiling(payload)`` measured earlier.
+
+    Only the identical payload object uses it; any other request is measured.
+    """
+    token = _measured_input.set((payload, ceiling))
+    try:
+        yield
+    finally:
+        _measured_input.reset(token)
+
+
+def reservation(payload, now=None):
     """Return a conservative USD ceiling before a capped provider call.
 
     UTF-8 JSON bytes are a safe upper bound for token count for the bounded text
     requests Mr Patchy sends. Unknown models, tiers, output bounds, tool fees or
     long-context prices fail closed instead of becoming a zero-dollar estimate.
-    ``ceiling`` is ``input_ceiling(payload)`` already measured for this same
-    payload; the checks and their order are unchanged.
+    Inside ``measured_input(payload, ...)`` the earlier measurement of this
+    same payload is reused; the checks and their order are unchanged.
     """
     effective = call_catalog()
     catalog = catalog_status(now, effective)
@@ -432,7 +448,8 @@ def reservation(payload, now=None, *, ceiling=None):
     multipliers = tier_multipliers(model)
     if tier not in multipliers:
         return {'ok': False, 'reason': 'The requested processing tier has no verified price for a safe reservation.'}
-    measured = input_ceiling(payload) if ceiling is None else ceiling
+    held = _measured_input.get()
+    measured = held[1] if held is not None and held[0] is payload else input_ceiling(payload)
     if type(measured) is not int:
         return {'ok': False, 'reason': 'The request cannot be bounded for a safe reservation.'}
     if measured > 1_000_000 or (modern and measured > 272000):

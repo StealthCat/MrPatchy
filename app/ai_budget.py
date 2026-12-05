@@ -167,7 +167,8 @@ def reserve(payload):
             # a confirmation that completed while this call waited is used (#1488 review).
             # It is read through this session, so the hold opens no second connection.
             ai_pricing.pin_call_catalog(session=session)
-            quote=ai_pricing.reservation(payload,ceiling=ceiling)
+            with ai_pricing.measured_input(payload,ceiling):
+                quote=ai_pricing.reservation(payload)
             if not quote['ok']:
                 raise AIError(quote['reason']+' Capped AI admission was blocked; no provider request was sent.')
             now=time.time();enabled,name,start,reset,groups,counted,cap,_reconciliation=_state(session,cfg,now)
