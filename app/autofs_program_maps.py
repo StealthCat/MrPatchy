@@ -901,3 +901,187 @@ def evaluate_master(master_map_name: str | None = None, files: Mapping[str, Any]
         *NOT_OBSERVED[2:],
     ]
     return result
+
+
+# ---------------------------------------------------------------------------
+# Increment 5: which master map automount selects from its configuration.
+#
+# automount takes ``master_map_name`` from the ``[ autofs ]`` section of
+# /etc/autofs.conf (entries before any section header belong to it) and also
+# reads the older shell-style service environment file (/etc/default/autofs on
+# the Debian family, /etc/sysconfig/autofs on the RPM family), where the same
+# setting is spelled ``MASTER_MAP_NAME``. The packaged unit also passes that
+# file's ``OPTIONS`` to automount, and a map name given on the command line
+# overrides both files. Stock Ubuntu 24.04 (``autofs_5.1.9-1ubuntu4.1``) ships
+# ``master_map_name = /etc/auto.master`` in autofs.conf and an environment file
+# that sets only ``USE_MISC_DEVICE``.
+#
+# ``select_master_map`` accepts only plainly written settings. Rules whose
+# exact upstream behaviour this contract has not verified are blocking gaps
+# rather than guesses: indented, quoted-inside, commented or otherwise unusual
+# lines that mention the setting, lines near the 256-byte fgets limit (a split
+# line could form a new setting), malformed section headers, conflicting values
+# within or between the two files, and a non-empty ``OPTIONS``.
+# ---------------------------------------------------------------------------
+
+AUTOFS_CONF = '/etc/autofs.conf'
+ENVIRONMENT_FILES = ('/etc/default/autofs', '/etc/sysconfig/autofs')
+CONFIG_LINE_MAX = 256  # MAX_LINE_LEN in lib/defaults.c
+CONFIG_TEXT_MAX = 65536
+SELECTION_BLOCKING = frozenset({
+    'autofs_conf_not_observed', 'environment_not_observed', 'config_text_invalid', 'config_line_over_limit',
+    'section_not_modelled', 'setting_not_modelled', 'setting_conflict', 'precedence_not_verified',
+    'command_line_not_modelled',
+})
+
+_SETTING = re.compile(r'master_map_name', re.IGNORECASE)
+_OPTIONS = re.compile(r'\bOPTIONS\b')
+_EMPTY_OPTIONS = re.compile(r'OPTIONS[ \t]*=[ \t]*(?:""|\'\')?[ \t]*')
+_SECTION = re.compile(r'\[[ \t]*([A-Za-z0-9_./-]+)[ \t]*\][ \t]*')
+# A plain value: no blanks, quotes, comment marks, escapes or expansions.
+_PLAIN = r'[^\s"\'#\\$`]+'
+_ASSIGN = re.compile(r'(?P<key>[A-Za-z][A-Za-z0-9_]*)[ \t]*=[ \t]*(?:"(?P<quoted>' + _PLAIN + r')"|(?P<plain>'
+                     + _PLAIN + r')|(?P<empty>""|))[ \t]*')
+
+
+def _sgap(gaps: list[dict[str, Any]], code: str, detail: str, **extra: Any) -> None:
+    gaps.append({'code': code, 'detail': detail, 'blocking': code in SELECTION_BLOCKING, **extra})
+
+
+def _config_text(report: Any, path: str, code: str, gaps: list[dict[str, Any]]) -> str | None:
+    """Return the captured text, ``''`` for an absent file, or ``None`` after recording a gap."""
+    if isinstance(report, Mapping) and report.get('missing') is True and 'text' not in report:
+        return ''
+    text = report.get('text') if isinstance(report, Mapping) else None
+    if not isinstance(text, str):
+        _sgap(gaps, code, f'{path} was not observed, so the master map it may select is unknown.', path=path)
+        return None
+    if '\x00' in text or len(text) > CONFIG_TEXT_MAX:
+        _sgap(gaps, 'config_text_invalid', f'{path} contains NUL bytes or exceeds {CONFIG_TEXT_MAX} characters.',
+              path=path)
+        return None
+    return text
+
+
+def _scan_config(text: str, path: str, setting: str, gaps: list[dict[str, Any]],
+                 options: bool = False) -> list[str]:
+    """List the values a plainly written ``setting`` takes in the autofs section of ``text``."""
+    values: list[str] = []
+    section: str | None = ''  # '' is the implicit leading autofs section; None is unknown.
+    for lineno, raw in enumerate(text.split('\n'), 1):
+        if len(raw.encode('utf-8', 'surrogatepass')) >= CONFIG_LINE_MAX - 1:  # fgets counts bytes
+            _sgap(gaps, 'config_line_over_limit',
+                  f'{path} line {lineno} reaches the {CONFIG_LINE_MAX}-byte line limit; automount may split it '
+                  'and read its tail as another setting.', path=path, line=lineno)
+            continue
+        if not raw or raw[0] == '#' or not raw.strip():
+            continue
+        mentions = bool(_SETTING.search(raw)) or (options and bool(_OPTIONS.search(raw)))
+        if raw[0] == '[':
+            m = _SECTION.fullmatch(raw)
+            section = m.group(1).lower() if m else None
+            if not m:
+                _sgap(gaps, 'section_not_modelled', f'{path} line {lineno} is not a plain section header.',
+                      path=path, line=lineno)
+            continue
+        if not mentions:
+            continue
+        if options and _OPTIONS.search(raw):
+            if not _EMPTY_OPTIONS.fullmatch(raw):
+                _sgap(gaps, 'command_line_not_modelled',
+                      f'{path} line {lineno} sets or mentions OPTIONS, which the service passes to automount; a map '
+                      'name on the command line overrides the configured master map.', path=path, line=lineno)
+            continue
+        m = _ASSIGN.fullmatch(raw) if raw[0].isalpha() and '\r' not in raw else None
+        key = m.group('key') if m else ''
+        if not m or key.lower() != setting.lower():
+            _sgap(gaps, 'setting_not_modelled',
+                  f'{path} line {lineno} mentions {setting} in a form this contract does not model.',
+                  path=path, line=lineno)
+            continue
+        if section is None:
+            _sgap(gaps, 'section_not_modelled',
+                  f'{path} line {lineno} sets {setting} under a section header this contract could not read.',
+                  path=path, line=lineno)
+            continue
+        if section not in ('', 'autofs'):
+            continue  # [ amd ] and per-mount sections do not set the autofs master map.
+        value = m.group('quoted') or m.group('plain')
+        if not value:
+            _sgap(gaps, 'setting_not_modelled', f'{path} line {lineno} sets {setting} to an empty value.',
+                  path=path, line=lineno)
+            continue
+        values.append(value)
+    if len(set(values)) > 1:
+        _sgap(gaps, 'setting_conflict', f'{path} sets {setting} more than once with different values.',
+              path=path, values=sorted(set(values)))
+    return values
+
+
+def select_master_map(autofs_conf: Mapping[str, Any] | None = None, environment: Mapping[str, Any] | None = None,
+                      environment_path: str = ENVIRONMENT_FILES[0]) -> dict[str, Any]:
+    """Return the master map name automount selects from autofs.conf and the service environment file.
+
+    Each argument is ``{'text': str}`` for a captured file, ``{'missing': True}``
+    for a file that is absent, or ``None`` when it was not observed.
+    ``master_map_name`` is ``None`` both when neither file sets it (automount
+    then uses ``auto.master``; ``source`` is ``default``) and when the result is
+    undetermined (``source`` is ``undetermined`` and a blocking gap explains why).
+    """
+    gaps: list[dict[str, Any]] = []
+    if environment_path not in ENVIRONMENT_FILES:
+        environment_path = ENVIRONMENT_FILES[0]
+    conf_text = _config_text(autofs_conf, AUTOFS_CONF, 'autofs_conf_not_observed', gaps)
+    env_text = _config_text(environment, environment_path, 'environment_not_observed', gaps)
+    conf_values = _scan_config(conf_text, AUTOFS_CONF, 'master_map_name', gaps) if conf_text else []
+    env_values = (_scan_config(env_text, environment_path, 'MASTER_MAP_NAME', gaps, options=True)
+                  if env_text else [])
+    candidates = sorted(set(conf_values) | set(env_values))
+    if env_values and (not conf_values or set(env_values) != set(conf_values)):
+        _sgap(gaps, 'precedence_not_verified',
+              f'{environment_path} sets MASTER_MAP_NAME and autofs.conf does not set the same value; which one '
+              'automount uses is not modelled.', values=candidates)
+    complete = not any(g['blocking'] for g in gaps)
+    if not complete:
+        name, source = None, 'undetermined'
+    elif conf_values:
+        name, source = conf_values[-1], 'autofs.conf'
+    else:
+        name, source = None, 'default'
+    return {
+        'contract_version': CONTRACT_VERSION,
+        'source_versions': list(SOURCE_VERSIONS),
+        'master_map_name': name,
+        'effective_name': name or (DEFAULT_MASTER_MAP_NAME if complete else None),
+        'source': source,
+        'candidates': candidates,
+        'gaps': gaps,
+        'complete': complete,
+        'origin': 'not_assessed',
+        'not_observed': [
+            ('Whether automount was started with a master map on its command line from a unit drop-in or another '
+             'service manager; only OPTIONS in the environment file is checked.'),
+        ],
+        'authorizes_response': False,
+    }
+
+
+def evaluate_configured_master(autofs_conf: Mapping[str, Any] | None = None,
+                               environment: Mapping[str, Any] | None = None,
+                               environment_path: str = ENVIRONMENT_FILES[0], **kwargs: Any) -> dict[str, Any]:
+    """Select the master map from configuration, then run ``evaluate_master`` on it.
+
+    ``kwargs`` are the ``evaluate_master`` arguments other than
+    ``master_map_name``. When the selection is undetermined the master map is
+    not evaluated, so no entry is listed for a map automount may not read.
+    """
+    selection = select_master_map(autofs_conf, environment, environment_path)
+    kwargs.pop('master_map_name', None)
+    evaluation = evaluate_master(selection['master_map_name'], **kwargs) if selection['complete'] else None
+    return {
+        'selection': selection,
+        'evaluation': evaluation,
+        'complete': selection['complete'] and bool(evaluation and evaluation['complete']),
+        'origin': 'not_assessed',
+        'authorizes_response': False,
+    }
