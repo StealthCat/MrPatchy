@@ -1,3 +1,7 @@
+## 1.188.19 — 2026-12-05
+
+1. [PR #2173](https://github.com/StealthCat/MrPatchy/pull/2173): lighttpd configuration keys without a period now resolve as `var.` variables in assignments and references, matching native lighttpd behavior and enabling Fedora's stock include layout. Startup Files keeps ordinary bare-key values and drops credentials reached through either alias spelling. Compatibility: the lighttpd parser contract advances to version 2; the report envelope, schema, API, roles and response-authorization behavior are unchanged. Limits: conditional-block variable scope, `include_shell` output and account-file capture remain open under #1603. This source update does not publish a Docker image.
+
 ## 1.188.18 — 2026-12-05
 
 1. [PR #2070](https://github.com/StealthCat/MrPatchy/pull/2070): ordinary patch jobs on servers with reviewed application probes now collect a trusted baseline before package changes and store a fresh comparison afterwards. An untrustworthy baseline stops the job before patching; newly failing required probes are named and flagged for attention without rollback, restart or job failure. Rollouts and servers without probes retain their behavior. Compatibility: servers with probes receive additional read-only probe calls, and patches are blocked when the baseline is unavailable. No schema, authentication, scheduling or response-authorization changes. This source update does not publish a Docker image.
