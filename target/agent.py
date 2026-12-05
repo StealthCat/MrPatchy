@@ -3049,6 +3049,56 @@ def parse_autofs_master(data):
     return result
 
 
+# autofs master-map selection (#1375 increment 6): /etc/autofs.conf and the service environment file
+# (/etc/default/autofs or /etc/sysconfig/autofs) are reduced, from the exact hashed bytes, to only what
+# app/autofs_program_maps.select_master_map reads. Line numbers are kept. Plain section headers and plainly
+# written master_map_name / MASTER_MAP_NAME assignments keep their text. A line the contract would report as
+# a gap becomes a fixed placeholder that produces the same gap. Every other line (other settings, comments
+# and any secret they hold) becomes empty. No line has more characters than it had bytes, so the reduced text
+# fits the same bound.
+# Nothing is sourced or run, and the master map that is named is not read.
+AUTOFS_CONF='/etc/autofs.conf'
+AUTOFS_ENVIRONMENT_FILES=('/etc/default/autofs','/etc/sysconfig/autofs')
+AUTOFS_CONFIG_TEXT_LIMIT=65536
+AUTOFS_CONFIG_LINE_MAX=256  # automount's MAX_LINE_LEN; a line of 255 bytes or more is a gap
+AUTOFS_OVER_LIMIT_LINE='#'*(AUTOFS_CONFIG_LINE_MAX-1)
+_AF_SETTING=re.compile(r'master_map_name',re.IGNORECASE)
+_AF_OPTIONS=re.compile(r'\bOPTIONS\b')
+_AF_EMPTY_OPTIONS=re.compile(r'OPTIONS[ \t]*=[ \t]*(?:""|\'\')?[ \t]*')
+_AF_SECTION=re.compile(r'\[[ \t]*([A-Za-z0-9_./-]+)[ \t]*\][ \t]*')
+_AF_PLAIN=r'[^\s"\'#\\$`]+'
+_AF_ASSIGN=re.compile(r'(?P<key>[A-Za-z][A-Za-z0-9_]*)[ \t]*=[ \t]*(?:"(?P<quoted>'+_AF_PLAIN+r')"|(?P<plain>'
+                      +_AF_PLAIN+r')|(?P<empty>""|))[ \t]*')
+
+
+def autofs_config_reads(path):
+    return path==AUTOFS_CONF or path in AUTOFS_ENVIRONMENT_FILES
+
+
+def _autofs_config_line(raw,setting,environment):
+    if len(raw.encode('utf-8'))>=AUTOFS_CONFIG_LINE_MAX-1:return AUTOFS_OVER_LIMIT_LINE
+    if not raw or raw[0]=='#' or not raw.strip():return ''
+    if raw[0]=='[':return raw if _AF_SECTION.fullmatch(raw) else '['
+    if environment and _AF_OPTIONS.search(raw):return 'OPTIONS=' if _AF_EMPTY_OPTIONS.fullmatch(raw) else 'OPTIONS'
+    if not _AF_SETTING.search(raw):return ''
+    match=_AF_ASSIGN.fullmatch(raw) if raw[0].isalpha() and '\r' not in raw else None
+    if match is None or match.group('key').lower()!=setting.lower():return setting
+    value=match.group('quoted') or match.group('plain')
+    return match.group('key')+'='+value if value else setting+'='
+
+
+def reduce_autofs_config(data,environment):
+    """Reduce autofs.conf or the autofs environment file to the master-map selection inputs. Nothing is sourced."""
+    result={'text':None,'error':None}
+    if len(data)>AUTOFS_CONFIG_TEXT_LIMIT:result['error']='over_limit';return result
+    if b'\x00' in data:result['error']='binary';return result
+    try:text=data.decode('utf-8')
+    except UnicodeDecodeError:result['error']='not_utf8';return result
+    setting='MASTER_MAP_NAME' if environment else 'master_map_name'
+    result['text']='\n'.join(_autofs_config_line(raw,setting,environment) for raw in text.split('\n'))
+    return result
+
+
 # Dovecot (#1620): every regular file under /etc/dovecot is reduced, from the exact hashed bytes, to
 # the statement stream app/dovecot_services reads (Dovecot 2.3.21 lexing). Nothing is run. Section
 # headers, includes and the service/global keys the contract evaluates keep their values; every other
@@ -4736,6 +4786,64 @@ def lvm_host_tag_files(report,deadline,gap,capture):
     except OSError:gap(root,'LVM configuration directory inaccessible or symlinked')
 
 
+# Hook program bits (#1524 increment 5): dkms runs a POST_ADD/PRE_BUILD/POST_BUILD/PRE_INSTALL/POST_INSTALL/
+# POST_REMOVE value only when [[ -x ${run%% *} ]] holds for $dkms_tree/<module>/<version>/{source|build}/<value>;
+# source links to $source_tree/<module>-<version> and build is a cp -a copy of it. For each captured module
+# dkms.conf, the first word of every literal hook assignment in its reported lines names a path inside that
+# source tree. Each is resolved from the already-open directory one component at a time with O_NOFOLLOW; only
+# its lstat kind and, for a regular file, whether any execute bit is set (root's -x) are reported. Contents are
+# never read, symlinks are never followed and nothing is run. Values with expansions, quotes inside, globs,
+# '.'/'..' components or other characters are skipped, so the controller leaves those hooks unknown.
+DKMS_HOOK_VARIABLES = ('POST_ADD','PRE_BUILD','POST_BUILD','PRE_INSTALL','POST_INSTALL','POST_REMOVE')
+DKMS_HOOK_ASSIGNMENT = re.compile(r'[ \t]*(?:'+'|'.join(DKMS_HOOK_VARIABLES)+r')(?:\[0\])?=(.*)')
+DKMS_HOOK_PATH = re.compile(r'[A-Za-z0-9_.+-]+(?:/[A-Za-z0-9_.+-]+){0,15}')
+DKMS_HOOK_LIMIT = 16
+
+
+def dkms_hook_paths(lines):
+    """The relative program paths literal hook assignments in reported dkms.conf lines name, sorted and bounded."""
+    found=set()
+    for item in lines:
+        match=DKMS_HOOK_ASSIGNMENT.fullmatch(item['text'])
+        if not match:continue
+        value=match.group(1).rstrip(' \t')
+        if len(value)>=2 and value[0]==value[-1] and value[0] in '"\'':value=value[1:-1]
+        words=value.split()
+        if not words:continue
+        first=words[0].lstrip('/')
+        if len(first)>1024 or not DKMS_HOOK_PATH.fullmatch(first):continue
+        if any(part in ('.','..') for part in first.split('/')):continue
+        found.add(first)
+    return sorted(found)[:DKMS_HOOK_LIMIT]
+
+
+def dkms_hook_bits(directory_fd,relative):
+    """lstat one hook path below an open source directory without following any symlink."""
+    parts=relative.split('/')
+    fds=[]
+    try:
+        current=directory_fd
+        for index,part in enumerate(parts):
+            try:info=os.stat(part,dir_fd=current,follow_symlinks=False)
+            except FileNotFoundError:return {'path':relative,'kind':'absent','executable':None}
+            except NotADirectoryError:return {'path':relative,'kind':'absent','executable':None}
+            if stat.S_ISLNK(info.st_mode):return {'path':relative,'kind':'symlink','executable':None}
+            if index==len(parts)-1:
+                if stat.S_ISREG(info.st_mode):
+                    return {'path':relative,'kind':'regular','executable':bool(info.st_mode&0o111)}
+                return {'path':relative,'kind':'directory' if stat.S_ISDIR(info.st_mode) else 'other','executable':None}
+            if not stat.S_ISDIR(info.st_mode):return {'path':relative,'kind':'absent','executable':None}
+            child=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=current)
+            fds.append(child)
+            now=os.fstat(child)
+            if (now.st_dev,now.st_ino)!=(info.st_dev,info.st_ino):return {'path':relative,'kind':'unreadable','executable':None}
+            current=child
+    except OSError:return {'path':relative,'kind':'unreadable','executable':None}
+    finally:
+        for fd in fds:os.close(fd)
+    return {'path':relative,'kind':'unreadable','executable':None}
+
+
 def dkms_module_confs(report,deadline,gap,capture):
     """Capture /usr/src/<module>-<version>/dkms.conf only (#1524): one listing of /usr/src, never a walk of
     the source trees. Read-only; each directory is opened with O_NOFOLLOW and verified against its lstat identity,
@@ -4766,6 +4874,10 @@ def dkms_module_confs(report,deadline,gap,capture):
                         if captured>=DKMS_SOURCE_LIMIT:gap(root,'DKMS module configuration limit reached');break
                         captured+=1
                         capture(child,path,DKMS_MODULE_CONF)
+                        row=report['entries'][-1] if report['entries'] else None
+                        conf=str(path/DKMS_MODULE_CONF)
+                        if row and row['path']==conf and row.get('kind')=='regular' and (row.get('dkms') or {}).get('parsed'):
+                            row['dkms']['hook_programs']=[dkms_hook_bits(child,rel) for rel in dkms_hook_paths(row['dkms']['lines'])]
                     finally:os.close(child)
                 except TimeoutError:raise
                 except (OSError,ValueError):gap(path,'DKMS source directory inaccessible or changed')
@@ -4875,6 +4987,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         path=directory/name;fd=None;form=cron_format(path) if cron_jobs else None;at_name=at_job_name(path) if cron_jobs else None;anacron=cron_jobs and str(path)==ANACRONTAB;tcpw=cron_jobs and str(path) in TCP_WRAPPERS_FILES;kdump=cron_jobs and str(path)==KDUMP_CONF;request_key=cron_jobs and request_key_reads(str(path));autofs=cron_jobs and str(path)==AUTOFS_MASTER;clamav=CLAMAV_FILES.get(str(path)) if cron_jobs else None;lvm=cron_jobs and lvm_reads(str(path));rsnapshot=cron_jobs and str(path)==RSNAPSHOT_CONF;content=bytearray() if form or at_name or anacron or tcpw or kdump or request_key or autofs or clamav or lvm or rsnapshot else None
         dovecot=cron_jobs and dovecot_reads(str(path))
         if dovecot and content is None:content=bytearray()
+        autofs_config=cron_jobs and autofs_config_reads(str(path))
+        if autofs_config and content is None:content=bytearray()
         swanctl=cron_jobs and swanctl_reads(str(path))
         if swanctl and content is None:content=bytearray()
         ipsec_conf=cron_jobs and ipsec_conf_reads(str(path))
@@ -4948,6 +5062,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 row['request_key']=parse_request_key(bytes(content))
             if autofs and row['kind']=='regular':
                 row['autofs']=parse_autofs_master(bytes(content))
+            if autofs_config and row['kind']=='regular':
+                row['autofs_config']=reduce_autofs_config(bytes(content),str(path)!=AUTOFS_CONF)
             if clamav and row['kind']=='regular':
                 row['clamav']=parse_clamav_conf(bytes(content),clamav)
             if lvm and row['kind']=='regular':

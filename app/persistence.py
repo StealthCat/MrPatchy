@@ -339,6 +339,40 @@ def validate_autofs(autofs,path):
     return 1
 
 
+# autofs master-map selection inputs (#1375 increment 6): the agent reduces autofs.conf and the service
+# environment file to the lines app/autofs_program_maps.select_master_map reads. Every line must be one of
+# the reduced forms; anything else (another setting, a comment, a secret) is rejected.
+AUTOFS_CONF='/etc/autofs.conf'
+AUTOFS_ENVIRONMENT_FILES=('/etc/default/autofs','/etc/sysconfig/autofs')
+AUTOFS_CONFIG_ERRORS=('over_limit','binary','not_utf8')
+AUTOFS_OVER_LIMIT_LINE='#'*255
+_AUTOFS_SECTION=re.compile(r'\[[ \t]*[A-Za-z0-9_./-]+[ \t]*\][ \t]*')
+_AUTOFS_VALUE=re.compile(r'[^\s"\'#\\$`]+')
+
+
+def _autofs_config_line(line,setting,environment):
+    if line in ('','[',AUTOFS_OVER_LIMIT_LINE,setting,setting+'=') or _AUTOFS_SECTION.fullmatch(line):return True
+    if environment and line in ('OPTIONS','OPTIONS='):return True
+    key,sep,value=line.partition('=')
+    return bool(sep) and key.lower()==setting.lower() and bool(_AUTOFS_VALUE.fullmatch(value))
+
+
+def validate_autofs_config(report,path):
+    """Strictly validate reduced autofs.conf or autofs environment-file text (#1375 increment 6)."""
+    if path!=AUTOFS_CONF and path not in AUTOFS_ENVIRONMENT_FILES:raise ValueError('autofs configuration outside its files')
+    if not isinstance(report,dict) or set(report)!=AUTOFS_KEYS:raise ValueError('Invalid autofs configuration')
+    text,error=report['text'],report['error']
+    if error is not None:
+        if error not in AUTOFS_CONFIG_ERRORS or text is not None:raise ValueError('Invalid autofs configuration')
+        return 0
+    if type(text) is not str or len(text)>AUTOFS_TEXT_LIMIT or '\x00' in text or any(0xd800<=ord(c)<=0xdfff for c in text):
+        raise ValueError('Invalid autofs configuration')
+    environment=path!=AUTOFS_CONF
+    setting='MASTER_MAP_NAME' if environment else 'master_map_name'
+    if not all(_autofs_config_line(line,setting,environment) for line in text.split('\n')):raise ValueError('Invalid autofs configuration line')
+    return 1
+
+
 # Dovecot (#1620): the agent reduces every regular file under /etc/dovecot to the statement stream
 # app/dovecot_services reads. Only section headers, include patterns and the global/service keys the
 # contract evaluates keep values; every other value is dropped by the agent.
@@ -1157,9 +1191,35 @@ def dkms_reads(path):
     return False
 
 
+# Hook program bits (#1524 increment 5): mirrors target/agent.py dkms_hook_paths/dkms_hook_bits. Only a parsed
+# module dkms.conf may carry them: the relative paths its literal hook assignments name, sorted and unique, with
+# the lstat kind and, for a regular file only, whether an execute bit is set.
+DKMS_HOOK_PATH=re.compile(r'[A-Za-z0-9_.+-]+(?:/[A-Za-z0-9_.+-]+){0,15}')
+DKMS_HOOK_KINDS=('regular','symlink','directory','other','absent','unreadable')
+DKMS_HOOK_LIMIT=16
+
+
+def validate_dkms_hook_programs(items):
+    if not isinstance(items,list) or len(items)>DKMS_HOOK_LIMIT:raise ValueError('Invalid DKMS hook programs')
+    previous=None
+    for item in items:
+        if not isinstance(item,dict) or set(item)!={'path','kind','executable'}:raise ValueError('Invalid DKMS hook program')
+        rel,kind,executable=item['path'],item['kind'],item['executable']
+        if not isinstance(rel,str) or len(rel)>1024 or not DKMS_HOOK_PATH.fullmatch(rel) or any(p in ('.','..') for p in rel.split('/')):
+            raise ValueError('Invalid DKMS hook program path')
+        if previous is not None and rel<=previous:raise ValueError('Unsorted DKMS hook programs')
+        if kind not in DKMS_HOOK_KINDS or (type(executable) is not bool if kind=='regular' else executable is not None):
+            raise ValueError('Invalid DKMS hook program kind')
+        previous=rel
+
+
 def validate_dkms(report,path):
     """Strictly validate the /etc/dkms lines reported by newer agents (#1524)."""
     if not dkms_reads(path):raise ValueError('DKMS lines outside the /etc/dkms and module dkms.conf files dkms sources')
+    if isinstance(report,dict) and 'hook_programs' in report:
+        if not dkms_module_conf(path) or report.get('parsed') is not True:raise ValueError('DKMS hook programs outside a parsed module dkms.conf')
+        validate_dkms_hook_programs(report['hook_programs'])
+        report={k:v for k,v in report.items() if k!='hook_programs'}
     if not isinstance(report,dict) or set(report)!=DKMS_KEYS or type(report['parsed']) is not bool or type(report['truncated']) is not bool:
         raise ValueError('Invalid DKMS lines')
     lines,withheld=report['lines'],report['withheld']
@@ -1568,8 +1628,8 @@ def validate_haproxy(report,path):
 
 
 def metadata(row):
-    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git/D-Bus service detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service')} if row is not None else None
+    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/autofs configuration/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git/D-Bus service detail, for comparisons and incident evidence."""
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service')} if row is not None else None
 
 
 def validate_systemctl_release(report):
@@ -1660,6 +1720,9 @@ def validate(inventory):
         if 'autofs' in row:
             if row['kind']!='regular':raise ValueError('autofs master map requires a regular file')
             validate_autofs(row['autofs'],path)
+        if 'autofs_config' in row:
+            if row['kind']!='regular':raise ValueError('autofs configuration requires a regular file')
+            validate_autofs_config(row['autofs_config'],path)
         if 'clamav' in row:
             if row['kind']!='regular':raise ValueError('ClamAV options require a regular file')
             validate_clamav(row['clamav'],path)
