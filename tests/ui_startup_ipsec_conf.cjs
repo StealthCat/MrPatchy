@@ -46,6 +46,30 @@ module.exports=async(page,capture)=>{
   assert.equal(await page.evaluate(()=>window.__ipsecInjected),undefined);
   for(const width of [320,768,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await capture('startup-ipsec-conf-'+width);}
   await page.setViewportSize({width:1440,height:1000});
+  // #1624 increment 10: the starter charon's updown plugin decision from strongswan.conf (charon settings only).
+  assert.match(await page.locator('.startup-ipsec-plugin').innerText(),/Not assessed: this agent version does not report strongswan\.conf\./);
+  const loaded={state:'loaded',reason:'plugin_load_true',mode:'modular',config_path:'/etc/strongswan.conf',files:['/etc/strongswan.conf','/etc/strongswan.d/charon/updown.conf'],
+   load_modular:{setting:'charon.load_modular',value:'yes',file:'/etc/strongswan.conf',line:2},plugin_load:{setting:'charon.plugins.updown.load',value:'yes',file:'/etc/strongswan.d/charon/updown.conf',line:2}};
+  body.items=[row('/etc/ipsec.conf',{mechanism:'ipsec_conf',ipsec_conf_state:'parsed',ipsec_conf_statements:9,ipsec_conf:{...view,updown_plugin:loaded,commands:commands.map(c=>({...c,plugin_loaded:true}))}})];
+  await page.reload();await page.locator('.startup-ipsec-plugin').waitFor();
+  let plugin=await page.locator('.startup-ipsec-plugin').innerText();
+  assert.match(plugin,/updown plugin \(starter's charon, charon settings only\): Loaded: charon\.plugins\.updown\.load is true\./);
+  assert.match(plugin,/charon\.plugins\.updown\.load = yes \(\/etc\/strongswan\.d\/charon\/updown\.conf:2\)/);assert.match(plugin,/Evaluated from \/etc\/strongswan\.conf and 2 files\./);
+  let rows=await page.locator('.startup-ipsec-commands').innerText();
+  assert.match(rows,/Yes, as root, if strongSwan starter reads this file/);assert.doesNotMatch(rows,/and the updown plugin loads/);
+  const off={...loaded,state:'not_loaded',reason:'plugin_load_false',plugin_load:{...loaded.plugin_load,value:'<i>no</i>'}};
+  body.items=[row('/etc/ipsec.conf',{mechanism:'ipsec_conf',ipsec_conf_state:'parsed',ipsec_conf_statements:9,ipsec_conf:{...view,updown_plugin:off,root_commands:[],
+   commands:commands.map(c=>({...c,runs:false,plugin_loaded:false})),gaps:[...gaps,{code:'strongswan_conf_value_redacted',blocking:true,file:'/etc/strongswan.conf',line:3,setting:'load'}]}})];
+  await page.reload();await page.locator('.startup-ipsec-plugin').waitFor();
+  await page.getByRole('heading',{name:'ipsec.conf updown commands (4 loaded connections · 0 run as root)',exact:true}).waitFor();
+  plugin=await page.locator('.startup-ipsec-plugin').innerText();
+  assert.match(plugin,/Not loaded: charon\.plugins\.updown\.load is false, so no command below runs\./);assert.match(plugin,/= <i>no<\/i>/);
+  assert.equal(await page.locator('.startup-ipsec-plugin i').count(),0);
+  rows=await page.locator('.startup-ipsec-commands').innerText();
+  assert.equal((rows.match(/No: the updown plugin is not loaded/g)||[]).length,3);assert.doesNotMatch(rows,/Unknown: the local end is not resolved/);assert.match(rows,/No: starter ignores this connection/);
+  await page.locator('.startup-ipsec-gaps summary').click();assert.match(await page.locator('.startup-ipsec-gaps').innerText(),/Blocking: Deciding load value redacted \/etc\/strongswan\.conf:3/);
+  for(const width of [320,768,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);}
+  await page.setViewportSize({width:1440,height:1000});
   // A configuration starter rejects loads no connection.
   body.items=[row('/etc/ipsec.conf',{mechanism:'ipsec_conf',ipsec_conf_state:'parsed',ipsec_conf_statements:3,ipsec_conf:{...view,commands:[],root_commands:[],
    config_rejected:{code:'also_missing',file:'/etc/ipsec.conf',line:7,connection:'a',section:'gone'},gaps:[{code:'config_rejected',blocking:true,reason:'also_missing',file:'/etc/ipsec.conf',line:7,connection:'a',section:'gone'}]}})];

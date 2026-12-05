@@ -75,6 +75,16 @@ log line, showed:
 
 When the plugin is not loaded every command row has ``runs`` false and
 ``plugin_loaded`` false.
+
+``updown_plugin_decision`` makes the same decision on its own for the legacy
+``ipsec.conf`` path (#1624 increment 10). There strongSwan starter runs the
+``charon`` daemon, not ``charon-systemd``. Only ``charon-systemd`` registers
+the ``charon-systemd`` to ``charon`` settings fallback (upstream
+``src/charon-systemd/charon-systemd.c``: ``lib->settings->add_fallback(
+lib->settings, "%s", "charon", lib->ns)``), so for ``daemon='charon'`` only the
+``charon`` namespace is read and ``charon-systemd`` settings are ignored. The
+plugin loader, ``load_modular`` and the built-in list are shared libstrongswan
+code, so the other rules are unchanged.
 """
 from __future__ import annotations
 
@@ -91,6 +101,8 @@ SOURCE_VERSION = 'strongSwan 5.9.13 (Ubuntu 24.04 strongswan-swanctl 5.9.13-2ubu
 DEFAULT_CONFIG = '/etc/swanctl/swanctl.conf'
 DEFAULT_STRONGSWAN_CONF = '/etc/strongswan.conf'
 NAMESPACES = ('charon-systemd', 'charon')
+# Settings namespaces each daemon reads, in lookup order; only charon-systemd falls back to charon.
+DAEMON_NAMESPACES = {'charon-systemd': NAMESPACES, 'charon': ('charon',)}
 BOOL_TRUE = frozenset({'1', 'yes', 'true', 'enabled'})
 BOOL_FALSE = frozenset({'0', 'no', 'false', 'disabled'})
 INT_MIN, INT_MAX = -2 ** 31, 2 ** 31 - 1
@@ -286,9 +298,9 @@ class _Reader:
             self.log.gap('unbalanced_braces', file=path, line=tokens[-1][2] if tokens else 1)
 
 
-def _setting(root: Mapping[str, Any], *path: str) -> dict[str, Any] | None:
+def _setting(root: Mapping[str, Any], *path: str, namespaces: Sequence[str] = NAMESPACES) -> dict[str, Any] | None:
     """Return the entry for ``<namespace>.<path>``, with charon-systemd falling back to charon."""
-    for namespace in NAMESPACES:
+    for namespace in namespaces:
         node: Mapping[str, Any] | None = root['sections'].get(namespace)
         for name in path[:-1]:
             if node is None:
@@ -337,10 +349,10 @@ def _where(entry: Mapping[str, Any] | None) -> dict[str, Any]:
             'line': entry['line']}
 
 
-def _plugin_state(root: Mapping[str, Any], log: _Gaps) -> dict[str, Any]:
-    """Decide whether charon-systemd loads the updown plugin from a parsed strongswan.conf."""
+def _plugin_state(root: Mapping[str, Any], log: _Gaps, namespaces: Sequence[str] = NAMESPACES) -> dict[str, Any]:
+    """Decide whether the daemon reading ``namespaces`` loads the updown plugin from a parsed strongswan.conf."""
     def get(*path: str) -> dict[str, Any] | None:
-        entry = _setting(root, *path)
+        entry = _setting(root, *path, namespaces=namespaces)
         return None if entry is None else {**entry, 'key': '.'.join(path)}
 
     modular_entry = get('load_modular')
@@ -401,6 +413,46 @@ def _fingerprint(rows: list[dict[str, Any]]) -> str:
     return hashlib.sha256(canonical.encode('utf-8', 'surrogateescape')).hexdigest()
 
 
+def updown_plugin_decision(*, files: Mapping[str, str | bytes | None],
+                           directories: Mapping[str, Sequence[str] | None] | None = None,
+                           strongswan_conf_path: str = DEFAULT_STRONGSWAN_CONF,
+                           daemon: str = 'charon-systemd') -> dict[str, Any]:
+    """Decide whether ``daemon`` (``charon-systemd`` or ``charon``) loads the updown plugin.
+
+    ``files`` and ``directories`` have the same meaning as for ``evaluate``.
+    Returns ``updown_plugin`` (``state`` ``loaded``, ``not_loaded`` or
+    ``unknown``, the deciding settings and the files read) with the gaps and
+    notes reached on the way. Never runs charon and never authorizes a response.
+    """
+    if daemon not in DAEMON_NAMESPACES:
+        raise ValueError(f'unsupported daemon: {daemon!r}')
+    log = _Gaps()
+    # An empty mapping can still answer absence (an observed-absent strongswan.conf), so only None means none.
+    files = {} if files is None else files
+    directories = {} if directories is None else directories
+    conf_path = posixpath.normpath(strongswan_conf_path)
+    plugin: dict[str, Any] = {'state': 'unknown', 'config_path': conf_path}
+    settings: dict[str, Any] = {'sections': {}, 'keys': {}}
+    # A separate log, so a gap identical to one from swanctl.conf (deduplicated) still counts here.
+    conf_log = _Gaps()
+    conf_reader = _Reader(files, directories, conf_log)
+    observed = files.get(conf_path, '') is not None
+    conf_reader.load(conf_path, settings, 0)
+    if conf_path in files and not observed:
+        # Native: charon aborts without strongswan.conf, so nothing runs.
+        log.note('strongswan_conf_absent', file=conf_path)
+        plugin.update(state='not_loaded', reason='strongswan_conf_absent')
+    elif not conf_log.gaps:
+        plugin.update(_plugin_state(settings, log, DAEMON_NAMESPACES[daemon]), config_path=conf_path)
+    for entry in conf_log.gaps:
+        log.gap(**entry)
+    for entry in conf_log.notes:
+        log.note(**entry)
+    plugin['files'] = conf_reader.read
+    return {'updown_plugin': plugin, 'gaps': log.gaps, 'notes': log.notes, 'daemon': daemon,
+            'origin': 'not_assessed', 'authorizes_response': False}
+
+
 def evaluate(*, files: Mapping[str, str | bytes | None], directories: Mapping[str, Sequence[str] | None]
              | None = None, config_path: str = DEFAULT_CONFIG, charon_uid: int = 0,
              strongswan_conf_path: str | None = None) -> dict[str, Any]:
@@ -426,28 +478,14 @@ def evaluate(*, files: Mapping[str, str | bytes | None], directories: Mapping[st
     reader.load(posixpath.normpath(config_path), root, 0)
 
     plugin: dict[str, Any] = {'state': 'not_assessed'}
-    plugin_files: list[str] = []
     if strongswan_conf_path is not None:
-        conf_path = posixpath.normpath(strongswan_conf_path)
-        plugin = {'state': 'unknown', 'config_path': conf_path}
-        settings: dict[str, Any] = {'sections': {}, 'keys': {}}
-        # A separate log, so a gap identical to one from swanctl.conf (deduplicated) still counts here.
-        conf_log = _Gaps()
-        conf_reader = _Reader(files or {}, directories or {}, conf_log)
-        observed = (files or {}).get(conf_path, '') is not None
-        conf_reader.load(conf_path, settings, 0)
-        plugin_files = conf_reader.read
-        if conf_path in (files or {}) and not observed:
-            # Native: charon aborts without strongswan.conf, so nothing runs.
-            log.note('strongswan_conf_absent', file=conf_path)
-            plugin.update(state='not_loaded', reason='strongswan_conf_absent')
-        elif not conf_log.gaps:
-            plugin.update(_plugin_state(settings, log), config_path=conf_path)
-        for entry in conf_log.gaps:
+        decision = updown_plugin_decision(files=files, directories=directories,
+                                          strongswan_conf_path=strongswan_conf_path)
+        plugin = decision['updown_plugin']
+        for entry in decision['gaps']:
             log.gap(**entry)
-        for entry in conf_log.notes:
+        for entry in decision['notes']:
             log.note(**entry)
-        plugin['files'] = plugin_files
 
     rows: list[dict[str, Any]] = []
     connections = root['sections'].get('connections', {'sections': {}})['sections']
