@@ -1,3 +1,15 @@
+## 1.188.31 — 2026-12-05
+
+1. [PR #2213](https://github.com/StealthCat/MrPatchy/pull/2213): scoring recovery now preserves attempts with a live owner and requeues abandoned attempts using existing retry behavior. New attempts acquire one of sixteen stable owner-lock buckets before their run is published; recovery keeps the existing transaction and fleet scoring lock. Compatibility: internal only; no schema, provider, budget, retry, API, serial-dispatch, or response-authorization change. A held bucket can defer recovery of another run in the same bucket. Parallel dispatch and full failover acceptance remain in #2209. This source update does not publish a Docker image.
+
+## 1.188.30 — 2026-12-05
+
+1. [PR #2204](https://github.com/StealthCat/MrPatchy/pull/2204): pre-admission verification now selects only the six identity and state fields it checks, and diagnostic timing flush selects only the run ID. Existing identity comparisons, terminal timing history, and buffer cleanup behavior are unchanged. Compatibility: no schema, API, scheduling, authorization, or runtime-policy change; reported projection counts measure local SQLite query shape, not end-to-end performance. This source update does not publish a Docker image.
+
+## 1.188.29 — 2026-12-05
+
+1. [PR #2208](https://github.com/StealthCat/MrPatchy/pull/2208): clearing the shared AI provider backoff now waits at most five seconds for AI admission and commits the floor reset, provider-only wait revocation, and audit row together. A busy lock returns 409 with no state change; failures roll back the complete clear. Compatibility: internal only; no schema, API shape, authentication, scheduling, budget, pause, or response-authorization changes. The busy route may take up to five seconds before 409; provider-call paths and existing revision/expiry checks remain unchanged. This source update does not publish a Docker image.
+
 ## 1.188.28 — 2026-12-05
 
 1. [PR #2207](https://github.com/StealthCat/MrPatchy/pull/2207): server AI pause, resume and concurrency saves now wait at most five seconds total for the per-server policy-change and fleet AI-admission locks. If either remains busy, the existing 409 response is returned without a policy or audit write; a released lock allows the save to continue. Compatibility: internal only; no schema, API shape, authentication, scheduling, budget, pause semantics, role or response-authorization changes. A busy save may take up to five seconds before 409. Existing provider-in-flight, revision and audit behavior remain unchanged; this route’s wait constant remains independently defined and may be unified later. This source update does not publish a Docker image.
