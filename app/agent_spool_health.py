@@ -23,23 +23,40 @@ def count(value):
 
 
 
+def valid_timestamp(value):
+    return (type(value) in (int, float) and 0 <= value <= 2**53
+            and (type(value) is int or math.isfinite(value)))
+
+
 def backlog_age(spool, pending, stale=False):
     """Subtract timestamps from the same agent report; controller clock is not evidence of queue age."""
     result = {'oldest_age_seconds': None, 'oldest_age_status': UNAVAILABLE,
               'oldest_age_reason': 'This agent did not report a usable backlog timestamp and report clock.'}
-    def timestamp(value):
-        return type(value) in (int, float) and 0 <= value <= 2**53 and (type(value) is int or math.isfinite(value))
-    if not isinstance(spool, dict) or 'oldest_observed' not in spool or not timestamp(spool.get('reported_at')):
+    if not isinstance(spool, dict) or 'oldest_observed' not in spool or not valid_timestamp(spool.get('reported_at')):
         return result
     oldest, reported = spool['oldest_observed'], spool['reported_at']
     if stale:
         return {**result, 'oldest_age_status': 'stale', 'oldest_age_reason': 'Stored agent telemetry is stale; refresh before assessing backlog age.'}
     if pending == 0 and oldest is None:
         return {**result, 'oldest_age_status': 'empty', 'oldest_age_reason': 'No observations were pending at the agent report.'}
-    if pending is None or pending == 0 or not timestamp(oldest) or oldest > reported:
+    if pending is None or pending == 0 or not valid_timestamp(oldest) or oldest > reported:
         return {**result, 'oldest_age_reason': 'The backlog timestamp or queue count is missing, malformed or later than the agent report clock.'}
     return {'oldest_age_seconds': reported-oldest, 'oldest_age_status': 'available',
             'oldest_age_reason': 'Age at the agent report, using the agent clock for both timestamps.'}
+
+
+def delivery_receipt(spool, stale=False):
+    batches = count(spool.get('acknowledged_batches'))
+    last = count(spool.get('last_acknowledged_at'))
+    reported = spool.get('reported_at')
+    unavailable = {'status': UNAVAILABLE, 'acknowledged_batches': None, 'last_acknowledged_at': None}
+    if not valid_timestamp(reported):
+        return unavailable
+    if batches == 0 and 'last_acknowledged_at' in spool and spool['last_acknowledged_at'] is None:
+        return {'status': 'stale' if stale else 'no_receipt', 'acknowledged_batches': 0, 'last_acknowledged_at': None}
+    if not batches or last is None or last > reported:
+        return unavailable
+    return {'status': 'stale' if stale else 'available', 'acknowledged_batches': batches, 'last_acknowledged_at': last}
 
 
 def valid_thresholds(warning,critical):
@@ -80,7 +97,7 @@ def health(host,now=None,*,limits=DEFAULT_THRESHOLDS):
     collected=collected if isinstance(collected,(int,float)) and not isinstance(collected,bool) and math.isfinite(collected) else None
     result={'host_id':host.id,'lifecycle':lifecycle(host),'collected':collected,
             'unavailable_metrics':['oldest_observation_age','ingest_rate','flush_rate','delivery_latency','retries'],
-            **backlog_age(None,None)}
+            'delivery':delivery_receipt({}),**backlog_age(None,None)}
     if not isinstance(spool,dict) or not spool:
         return {**result,'status':UNAVAILABLE,'reason':'No spool counters have been collected from this server.','pressure':UNAVAILABLE}
     pending,queued,capacity=count(spool.get('pending')),count(spool.get('queued_bytes')),count(spool.get('capacity_bytes'))
@@ -99,7 +116,8 @@ def health(host,now=None,*,limits=DEFAULT_THRESHOLDS):
     age=backlog_age(spool,pending,stale)
     if age['oldest_age_status'] in ('available','empty'):
         result['unavailable_metrics'].remove('oldest_observation_age')
-    return {**result,**age,'status':'stale' if stale else 'fresh','pressure':pressure(utilization,limits),
+    return {**result,**age,'delivery':delivery_receipt(spool,stale),
+            'status':'stale' if stale else 'fresh','pressure':pressure(utilization,limits),
             'thresholds':{'warning_percent':limits[0],'critical_percent':limits[1]},
             'queue':{'pending_batches':pending,'queued_bytes':queued,'capacity_bytes':capacity,'utilization_percent':utilization,
                      'batch_limit_bytes':count(spool.get('batch_limit_bytes')),'reserve':reserve(spool.get('reserve'))},

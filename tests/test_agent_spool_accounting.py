@@ -120,3 +120,31 @@ def test_concurrent_duplicate_ack_decrements_once(tmp_path, monkeypatch):
     info = agent.pending_events()["spool"]
     assert (info["queued_bytes"], info["pending"]) == true_totals(tmp_path / "events.db")
     assert info["pending"] == 1
+
+
+def test_delivery_receipt_tracks_only_removed_batches(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent, "ROOT", tmp_path)
+    monkeypatch.setattr(agent, "SPOOL_READY", set())
+    clock = [100.0]
+    monkeypatch.setattr(agent.time, "time", lambda: clock[0])
+    proc = {"executable": "/bin/x", "sha256": "a" * 64, "uid": "0", "connections": []}
+
+    initial = agent.pending_events()["spool"]
+    assert initial["acknowledged_batches"] == 0
+    assert initial["last_acknowledged_at"] is None
+    agent.spool([proc], 95.0)
+    agent.spool([proc], 96.0)
+    ids = [item["id"] for item in agent.pending_events()["events"]]
+
+    agent.acknowledge([ids[0], ids[0], "0" * 36])
+    clock[0] = 200.0
+    monkeypatch.setattr(agent, "SPOOL_READY", set())  # Reopen the on-disk spool after a restart.
+    agent.acknowledge([ids[0]])
+    report = agent.pending_events()["spool"]
+    assert (report["acknowledged_batches"], report["last_acknowledged_at"]) == (1, 100)
+    assert report["pending"] == 1
+
+    agent.acknowledge([ids[1]])
+    report = agent.pending_events()["spool"]
+    assert (report["acknowledged_batches"], report["last_acknowledged_at"]) == (2, 200)
+    assert report["pending"] == 0
