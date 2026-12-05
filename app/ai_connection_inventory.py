@@ -23,7 +23,7 @@ HOST_FEATURES = (
 STAGED_ROUTES_KEY = 'ai_staged_feature_models'
 ACTIVE_ROUTES_KEY = 'ai_active_feature_models'
 # Features whose call site resolves its model through app.ai_routing (#1939).
-RUNTIME_ROUTED_FEATURES = ('startup_plan', 'incident_plan')
+RUNTIME_ROUTED_FEATURES = ('startup_plan', 'incident_plan', 'release_configuration', 'update_scoring')
 CONNECTION_ID = 'legacy-openai'
 MODEL_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}')
 
