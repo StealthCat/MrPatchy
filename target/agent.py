@@ -634,6 +634,8 @@ def pending_events():
     report = {'events':[],
             'spool':{'response_bytes':0,'response_budget_bytes':EVENT_RESPONSE_BUDGET_BYTES,
                      'oldest_observed':oldest,'reported_at':time.time(),
+                     'acknowledged_batches':counters.get('acknowledged_batches',0),
+                     'last_acknowledged_at':counters.get('last_acknowledged_at'),
                      'pending':count,'queued_bytes':queued_bytes,'capacity_bytes':settings['capacity_bytes'],
                      'batch_limit_bytes':batch_limit_bytes,'dropped':dropped,
                      'dropped_observations':counters.get('dropped_oversize_observations',0)+counters.get('dropped_capacity_observations',0),
@@ -665,6 +667,7 @@ def acknowledge(ids):
     if not isinstance(ids,list) or len(ids)>8 or any(not isinstance(x,str) or len(x)!=36 for x in ids):
         raise ValueError('Invalid event acknowledgement')
     with spool_db() as db:
+        removed = 0
         for x in ids:
             row=db.execute('SELECT length(CAST(payload AS BLOB)) FROM events WHERE id=?',(x,)).fetchone()
             if row:
@@ -673,6 +676,11 @@ def acknowledge(ids):
                 if db.execute('DELETE FROM events WHERE id=?',(x,)).rowcount==1:
                     db.execute("UPDATE counters SET value=MAX(0,value-?) WHERE name='queued_bytes'",(row[0],))
                     db.execute("UPDATE counters SET value=MAX(0,value-1) WHERE name='queued_count'")
+                    removed += 1
+        if removed:
+            spool_counter(db, 'acknowledged_batches', removed)
+            db.execute('INSERT INTO counters VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',
+                       ('last_acknowledged_at', int(time.time())))
     return {'acknowledged':len(ids)}
 
 def hash_artifact(path,cache,expected=None,deadline=None,metadata=None):
