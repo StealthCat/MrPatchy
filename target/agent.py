@@ -1401,6 +1401,7 @@ PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/a
                      '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                      '/etc/collectd.conf',
                      '/etc/sysconfig/samba',
+                     '/etc/sysconfig/squid',
                      '/etc/default/haproxy','/etc/sysconfig/haproxy',
                      '/etc/default/ifplugd',
                      '/etc/security/namespace.conf','/etc/security/namespace.init',
@@ -1422,6 +1423,9 @@ PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/a
 # /etc/autofs.conf sits directly under /etc, like /etc/auto.master, so it is a promoted file, not a nested one.
 # The RPM-family Samba options file (#1580) is built-in the same way: /etc/sysconfig holds every
 # package's options.
+# The RPM-family Squid unit environment file (#1519 increment 5) is built-in the same way: squid.service reads
+# SQUID_OPTS and SQUID_CONF from it and passes them to squid as options and -f, and the ExecStartPre
+# cache_swap.sh sources it as root shell code.
 # The HAProxy unit environment files (#1555) are built-in the same way: the packaged units read
 # CONFIG and EXTRAOPTS (Debian family) or OPTIONS (RPM family) from them and pass those to haproxy.
 # The ifplugd defaults file (#1377 increment 4) is sourced by its init and udev agents as root shell code.
@@ -1430,6 +1434,7 @@ NESTED_PERSISTENCE_FILES = ('/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf',
                             '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
                             '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                             '/etc/sysconfig/samba',
+                            '/etc/sysconfig/squid',
                             '/etc/default/haproxy','/etc/sysconfig/haproxy',
                             '/etc/default/ifplugd',
                             '/etc/security/namespace.conf','/etc/security/namespace.init')
@@ -1450,6 +1455,7 @@ PROMOTED_PERSISTENCE_FILES = ('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.d
                               '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                               '/etc/collectd.conf',
                               '/etc/sysconfig/samba',
+                              '/etc/sysconfig/squid',
                               '/etc/default/haproxy','/etc/sysconfig/haproxy',
                               '/etc/default/ifplugd',
                               '/etc/security/namespace.conf','/etc/security/namespace.init',

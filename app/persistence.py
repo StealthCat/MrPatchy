@@ -1841,6 +1841,8 @@ def validate(inventory):
 # /etc/cups (printers.conf, cups-files.conf, cupsd.conf and the rest) on both families.
 # Squid configuration (#1519): squid starts the url_rewrite, store_id, auth_param and external_acl_type
 # helper programs named in squid.conf and its includes, as cache_effective_user; /etc/squid on both families.
+# The RPM-family /etc/sysconfig/squid unit environment file (increment 5) supplies SQUID_OPTS and SQUID_CONF
+# (squid -f) to squid.service, and its ExecStartPre cache_swap.sh sources it as root. Metadata and SHA-256 only.
 # HAProxy configuration (#1555): the master forks program sections and runs lua-load files while it parses
 # haproxy.cfg, as root under the packaged unit, and workers fork external-check commands; /etc/haproxy on
 # both families, and the /etc/default/haproxy (Debian) or /etc/sysconfig/haproxy (RPM) unit environment files only.
@@ -1891,7 +1893,7 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         '/etc/cups',
                         # fail2ban (#1263 increment 2): hash all configuration as metadata and SHA-256 only.
                         '/etc/fail2ban',
-                        '/etc/squid',
+                        '/etc/squid','/etc/sysconfig/squid',
                         '/etc/haproxy','/etc/default/haproxy','/etc/sysconfig/haproxy',
                         '/etc/ifplugd','/etc/default/ifplugd',
                         '/etc/dkms','/usr/src',
