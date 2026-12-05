@@ -16,6 +16,8 @@ POLICY_READ_BATCH=200
 MIN_CONCURRENCY=1
 DEFAULT_CONCURRENCY=2
 MAX_CONCURRENCY=4
+# Seconds an administrator save waits, in total, for ai-policy-change and ai-triage.
+CHANGE_LOCK_WAIT=5
 
 
 def investigation_limit(s,host_id):
