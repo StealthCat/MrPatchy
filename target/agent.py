@@ -4696,6 +4696,89 @@ def dhcpd_ltsp_state(path):
     return 'regular' if stat.S_ISREG(info.st_mode) else 'not_regular'
 
 
+# syslog-ng option files (#1570 increment 4): /etc/default/syslog-ng and /etc/sysconfig/syslog-ng are read, from
+# the exact hashed bytes, with systemd 255's environment-file grammar (a port of app/syslog_ng_service
+# parse_environment_file) and reduced to their SYSLOGNG_OPTS values in file order. Every other variable, and its
+# value, is dropped; only how many were dropped is kept. Nothing is sourced or run.
+SYSLOG_NG_OPTION_FILES=('/etc/default/syslog-ng','/etc/sysconfig/syslog-ng')
+SYSLOG_NG_OPTIONS_LIMIT=65536
+SYSLOG_NG_OPTIONS_VALUES=64
+
+
+def systemd_environment_assignments(text):
+    """(key,value) pairs in file order, with systemd 255's environment-file grammar (load_env_file)."""
+    out=[];state='pre_key';key=[];value=[];key_ws=-1;value_ws=-1;newline='\n\r';white=' \t\n\r'
+    for c in text:
+        if state=='pre_key':
+            if c in '#;':state='comment'
+            elif c not in white:state,key,key_ws='key',[c],-1
+        elif state=='key':
+            if c in newline:state='pre_key'
+            elif c=='=':
+                if key_ws>=0:del key[key_ws:]
+                state,value,value_ws='pre_value',[],-1
+            else:
+                if c in white:
+                    if key_ws<0:key_ws=len(key)
+                else:key_ws=-1
+                key.append(c)
+        elif state=='pre_value':
+            if c in newline:state='pre_key';out.append((''.join(key),''.join(value)))
+            elif c=="'":state='single'
+            elif c=='"':state='double'
+            elif c=='\\':state='value_escape'
+            elif c not in white:state,value_ws='value',-1;value.append(c)
+        elif state=='value':
+            if c in newline:
+                state='pre_key'
+                if value_ws>=0:del value[value_ws:]
+                out.append((''.join(key),''.join(value)))
+            elif c=='\\':state,value_ws='value_escape',-1
+            else:
+                if c in white:
+                    if value_ws<0:value_ws=len(value)
+                else:value_ws=-1
+                value.append(c)
+        elif state=='value_escape':
+            state='value'
+            if c not in newline:value.append(c)
+        elif state=='single':
+            if c=="'":state='pre_value'
+            else:value.append(c)
+        elif state=='double':
+            if c=='"':state='pre_value'
+            elif c=='\\':state='double_escape'
+            else:value.append(c)
+        elif state=='double_escape':
+            state='double'
+            if c in '"\\`$':value.append(c)
+            elif c!='\n':value.append('\\');value.append(c)
+        elif state=='comment':
+            if c=='\\':state='comment_escape'
+            elif c in newline:state='pre_key'
+        elif state=='comment_escape':
+            # Since systemd 254 an escaped newline ends the comment instead of continuing it.
+            state='pre_key' if c in newline else 'comment'
+    if state in ('pre_value','value','value_escape','single','double','double_escape'):
+        if state=='value' and value_ws>=0:del value[value_ws:]
+        out.append((''.join(key),''.join(value)))
+    return out
+
+
+def parse_syslog_ng_options(data):
+    """Reduce a syslog-ng option file to its SYSLOGNG_OPTS values (#1570). Other variables are dropped unread."""
+    result={'values':None,'dropped':0,'error':None}
+    if len(data)>SYSLOG_NG_OPTIONS_LIMIT:result['error']='over_limit';return result
+    if b'\x00' in data:result['error']='binary';return result
+    try:text=data.decode('utf-8')
+    except UnicodeDecodeError:result['error']='not_utf8';return result
+    pairs=systemd_environment_assignments(text)
+    values=[v for k,v in pairs if k=='SYSLOGNG_OPTS']
+    if len(values)>SYSLOG_NG_OPTIONS_VALUES:result['error']='over_limit';return result
+    result['values']=values;result['dropped']=len(pairs)-len(values)
+    return result
+
+
 def parse_dhcpd_defaults(data):
     """Reduce /etc/default/isc-dhcp-server to variable names and the interface values. Nothing is sourced."""
     result={'parsed':False,'names':[],'interfaces':{v:None for v in DHCPD_INTERFACE_VARIABLES},
@@ -5333,6 +5416,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         if dbus and content is None:content=bytearray()
         fail2ban=cron_jobs and fail2ban_reads(str(path))
         if fail2ban and content is None:content=bytearray()
+        syslog_ng_options=cron_jobs and str(path) in SYSLOG_NG_OPTION_FILES
+        if syslog_ng_options and content is None:content=bytearray()
         if len(report['entries'])>=256 or time.monotonic()>deadline:
             raise TimeoutError('Persistence inventory budget exhausted')
         try:
@@ -5420,6 +5505,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 row['dbus_service']=parse_dbus_service(bytes(content))
             if fail2ban and row['kind']=='regular':
                 row['fail2ban']=parse_fail2ban_ini(bytes(content));fail2ban_reports.append(row['fail2ban'])
+            if syslog_ng_options and row['kind']=='regular':
+                row['syslog_ng_options']=parse_syslog_ng_options(bytes(content))
             report['entries'].append(row)
             if request_key and row['kind']=='regular' and str(directory)==REQUEST_KEY_DIR:
                 report['request_key_order'].append(str(path))
