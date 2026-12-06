@@ -1,3 +1,7 @@
+## 1.188.41 — 2026-12-06
+
+1. [PR #2240](https://github.com/StealthCat/MrPatchy/pull/2240): reduces captured Debian-family `/etc/default/ifplugd` assignments and evaluates the init and udev boot/hotplug arguments in the Startup Files API. Compatibility: adds optional response fields; older agents report `not_reported`, and clients may ignore the fields. No authentication, scheduling, AI or response-authorization behavior changes. Material limits: `/sys/class/net` and daemon-executable evidence are not collected, so interface selection remains a gap; `/etc/ifplugd` action files are not evaluated, and the result is not yet shown in the UI.
+
 ## 1.188.40 — 2026-12-06
 
 1. [PR #2221](https://github.com/StealthCat/MrPatchy/pull/2221): the pure ISC dhcpd execute() contract follows captured include files in their including scope and to their own end of file, attributing programs, gaps and parse errors to their source file. Compatibility: contract version increases to 2 and adds included-file/source attribution fields; Startup Files output is unchanged until agents collect include targets. Missing, relative, unreadable, cyclic or over-limit targets remain gaps, and native dhcpd -t acceptance was not validated.
