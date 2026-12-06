@@ -4460,3 +4460,13 @@ def startup_inventory(host_id:str,offset:int=0,q:str='',expected_digest:str='',u
     with Session() as s:
         host_or_404(s,host_id)
         return inventory.page(s,host_id,offset,q,expected_digest)
+
+
+@app.get('/api/hosts/{host_id}/security/automation-conflicts')
+def automation_conflict_findings(host_id:str,user=Depends(admin_user)):
+    """Read-only conflict findings from stored inventory and jobs; never a disable plan or action (#1965)."""
+    from . import automation_conflict_findings as conflicts
+    with Session() as s:
+        host=host_or_404(s,host_id)
+        if host.deleted_at:raise HTTPException(409,'Deleted servers have no current automation findings')
+        return conflicts.findings(s,host_id)
