@@ -104,7 +104,7 @@ def test_native_class_replaces_global_commit_but_not_release_and_subnet_scope_pe
     assert s_scope['run_as'] == ['dhcpd'] and s_scope['runs_as_root_at_startup'] is False
     g = progs['/usr/local/bin/g-commit']
     assert g['events'] == ['commit', 'release']
-    assert g['may_be_replaced_by'] == [{'scope': ['class "allc"'], 'line': 4, 'events': ['commit'],
+    assert g['may_be_replaced_by'] == [{'scope': ['class "allc"'], 'file': dx.DEFAULT_CONFIG, 'line': 4, 'events': ['commit'],
                                         'conditional': False}]
     assert progs['/usr/local/bin/g-expiry']['may_be_replaced_by'] == []
     assert progs['/usr/local/bin/cond-yes']['scope'] == ['class "allc"']
@@ -324,3 +324,117 @@ def test_case_label_without_colon_is_rejected_not_skipped_across_statements():
     assert result['rejected_by_parser']
     assert 'colon_expected' in [e['reason'] for e in result['config_errors']]
     assert '/bin/after' in [p['program'] for p in result['programs']]
+
+
+# --- include following (increment 7): parse_statement / read_conf_file / conf_file_subparse ---
+
+INC = '/etc/dhcp/extra.conf'
+
+
+def run_files(main: str, extra: dict[str, object], argv: list[str] | None = ARGV):
+    files = [{'path': dx.DEFAULT_CONFIG, 'state': 'regular', 'text': main}]
+    for path, value in extra.items():
+        if isinstance(value, str):
+            files.append({'path': path, 'state': 'regular', 'text': value})
+        else:
+            files.append({'path': path, **value})
+    return dx.assess_config(files, argv=argv)
+
+
+def test_root_include_programs_run_from_the_included_file_in_the_root_group():
+    result = run_files('include "%s";\non commit { execute("/m"); }\n' % INC,
+                       {INC: '\n\nexecute("/g");\non release { execute("/r", "x"); }\n'})
+    assert result['complete'] and not result['rejected_by_parser']
+    assert result['included_files'] == [INC]
+    progs = by_program(result)
+    assert progs['/g']['file'] == INC and progs['/g']['line'] == 3
+    assert progs['/g']['runs_as_root_at_startup'] and progs['/g']['run_as'] == ['root', 'dhcpd']
+    assert progs['/r']['events'] == ['release'] and progs['/r']['file'] == INC
+    assert progs['/m']['file'] == dx.DEFAULT_CONFIG
+    assert result['contract_version'] == 2
+
+
+def test_include_in_a_declaration_parses_in_that_scope():
+    main = ('subnet 10.0.0.0 netmask 255.0.0.0 {\n  include "%s";\n'
+            '  on release { execute("/after"); }\n}\nexecute("/top");\n' % INC)
+    progs = by_program(run_files(main, {INC: 'pool { on commit { execute("/p"); } }\n'}))
+    assert progs['/p']['scope'] == ['subnet 10.0.0.0 netmask 255.0.0.0', 'pool']
+    assert progs['/p']['runs_as_root_at_startup'] is False
+    assert progs['/after']['scope'] == ['subnet 10.0.0.0 netmask 255.0.0.0']
+    assert progs['/top']['scope'] == [] and progs['/top']['runs_as_root_at_startup']
+
+
+def test_included_file_is_parsed_to_its_own_end_of_file():
+    # A brace in an included file can neither close nor open an including block.
+    closing = run_files('subnet 10.0.0.0 netmask 255.0.0.0 {\n include "%s";\n'
+                        ' execute("/still-subnet");\n}\n' % INC, {INC: 'execute("/i"); }\n'})
+    assert closing['rejected_by_parser']
+    assert {e['file'] for e in closing['config_errors']} == {INC}
+    assert by_program(closing)['/still-subnet']['scope'] == ['subnet 10.0.0.0 netmask 255.0.0.0']
+    opening = run_files('include "%s";\nexecute("/root");\n' % INC,
+                        {INC: 'subnet 10.0.0.0 netmask 255.0.0.0 {\n'})
+    assert opening['rejected_by_parser'] and not opening['complete']
+    assert by_program(opening)['/root']['scope'] == []
+    assert any(g['code'] == 'unterminated_block' and g['file'] == INC for g in opening['gaps'])
+
+
+def test_on_statement_replacement_follows_parse_order_across_files():
+    # The included on (line 9 of its file) is parsed before the main on (line 5).
+    main = 'include "%s";\n\n\n\non commit { execute("/m"); }\n' % INC
+    progs = by_program(run_files(main, {INC: '\n' * 8 + 'on commit { execute("/a"); }\n'}))
+    assert progs['/a']['replaced_in_same_scope'] is True
+    assert progs['/m']['replaced_in_same_scope'] is False and progs['/m']['replaced_events'] == []
+    inner = by_program(run_files('on commit { execute("/m"); }\nhost h { include "%s"; }\n' % INC,
+                                 {INC: 'on commit { execute("/h"); }\n'}))
+    assert inner['/m']['may_be_replaced_by'] == [
+        {'scope': ['host h'], 'file': INC, 'line': 1, 'events': ['commit'], 'conditional': False}]
+
+
+def test_missing_include_target_stops_dhcpd():
+    result = run_files('include "%s";\nexecute("/a");\n' % INC, {INC: {'state': 'missing'}})
+    assert result['rejected_by_parser']
+    assert result['config_errors'][0]['reason'] == 'include_file_not_found'
+    assert by_program(result)['/a']['runs_only_if_config_accepted'] is True
+
+
+def test_include_in_an_executable_block_rejects_the_configuration():
+    for text in ('on commit { include "%s"; }\n' % INC,
+                 'if option host-name = "a" { include "%s"; }\n' % INC):
+        result = run_files(text, {INC: 'execute("/never");\n'})
+        assert result['rejected_by_parser']
+        assert result['config_errors'][0]['reason'] == 'include_in_executable_block'
+        assert '/never' not in by_program(result)
+    bad = run_files('include extra;\n', {})
+    assert bad['config_errors'][0]['reason'] == 'filename_string_expected'
+
+
+def test_unresolvable_include_targets_are_blocking_gaps():
+    cases = [
+        ('include "dhcpd.extra";', {}, 'include_relative_path'),
+        ('include "%s";' % INC, {INC: {'state': 'unreadable'}}, 'include_unreadable'),
+        ('include "%s";' % INC, {INC: {'state': 'not_regular'}}, 'include_not_regular'),
+        ('include "%s";' % INC, {INC: {'state': 'unknown'}}, 'file_state_unknown'),
+        ('include "%s";' % INC, {INC: {'state': 'regular'}}, 'file_text_missing'),
+        ('include "%s";' % INC, {INC: 'include "%s";\n' % dx.DEFAULT_CONFIG}, 'include_cycle'),
+        ('key k { include "%s"; }' % INC, {INC: 'execute("/x");'}, 'include_in_data_block'),
+    ]
+    for text, extra, code in cases:
+        result = run_files(text + '\n', extra)
+        assert not result['complete'], code
+        assert code in [g['code'] for g in result['gaps']], code
+        assert not result['rejected_by_parser'], code
+    nested = run_files('include "%s";\n' % INC, {INC: 'include "/etc/dhcp/missing";\n'})
+    assert nested['gaps'][-1] == {'code': 'include', 'file': INC, 'line': 1,
+                                  'detail': '/etc/dhcp/missing', 'blocking': True}
+
+
+def test_include_fan_out_is_bounded():
+    many = {'/etc/dhcp/i%d' % i: 'execute("/p%d");' % i for i in range(dx.MAX_INCLUDE_FILES + 3)}
+    main = ''.join('include "%s";\n' % path for path in many)
+    result = run_files(main, many)
+    assert len(result['included_files']) == dx.MAX_INCLUDE_FILES
+    assert 'include_limit' in [g['code'] for g in result['gaps']] and not result['complete']
+    chain = {'/etc/dhcp/c%d' % i: 'include "/etc/dhcp/c%d";' % (i + 1)
+             for i in range(dx.MAX_INCLUDE_DEPTH + 2)}
+    deep = run_files('include "/etc/dhcp/c0";\n', chain)
+    assert 'include_cycle' in [g['code'] for g in deep['gaps']] and not deep['complete']
