@@ -1,3 +1,7 @@
+## 1.188.45 — 2026-12-06
+
+1. [PR #2247](https://github.com/StealthCat/MrPatchy/pull/2247): Keep the disposable MySQL 8.4 CI service datadir on tmpfs and verify its mount before pytest, reducing fsync-bound schema rebuild time while preserving all four shards and SQLite coverage. This CI-only change leaves runtime and production database behavior unchanged; the measured timing benefit is host-dependent and based on one exact-head sample.
+
 ## 1.188.44 — 2026-12-06
 
 1. [PR #2243](https://github.com/StealthCat/MrPatchy/pull/2243): Startup Files now displays each parsed request-key file's package-provenance class, basis, verification strength, collection state and deduplicated coverage gaps, including when a file's rules cannot be parsed. Compatibility: display-only; older agents and hosts without dpkg evidence retain not-reported/not-collected states; no API, agent, schema, authentication, scheduling, AI or response-authorization change. Limits: evidence comes from the target's unauthenticated package database and describes origin, not safety; RPM evidence, authenticated vendor artifacts and AI classification remain open in #1632. This source update does not publish a Docker image.
