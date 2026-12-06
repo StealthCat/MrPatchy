@@ -1,3 +1,7 @@
+## 1.188.38 — 2026-12-06
+
+1. [PR #2230](https://github.com/StealthCat/MrPatchy/pull/2230): improves GitHub Actions Ubuntu dependency setup by probing required Noble release metadata and promoting a responsive preconfigured regional mirror when Canonical is unresponsive. Native package, SSH, RPM and browser setup jobs use the probe; APT still performs strict signed metadata verification. Compatibility: CI setup only; no application runtime, schema, API, authentication, scheduling or response-authorization change. The probe is a bounded reachability check, not a guarantee that later downloads succeed; a complete mirror outage can still block setup. This source update does not publish a Docker image.
+
 ## 1.188.37 — 2026-12-06
 
 1. [PR #2224](https://github.com/StealthCat/MrPatchy/pull/2224): keeps an exact linked running scoring attempt in the read-only queue's running count beyond its retry threshold. Missing, interrupted and older run links retain existing age-based retry behavior. Compatibility: summary classification only; no schema, API shape, permission, scheduling or provider change. The snapshot still does not poll owner locks or infer unobserved worker liveness. This source update does not publish a Docker image.
