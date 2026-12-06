@@ -32,8 +32,8 @@ function retriageSelection(key){let entry=retriageSelections.get(key);if(!entry|
 // A returning row whose revision or verdict changed is no longer the state the administrator selected.
 function reconcileRetriageSelection(key,rows){const items=retriageSelection(key);for(const row of rows){const item=items.get(row.id);if(item&&(!retriageEligible(row)||item.expected_revision!==row.revision))items.delete(row.id);}return items;}
 function retriageCheckbox(row,selection=new Map()){return `<label class="check retriage-select"><input type="checkbox" data-retriage-select data-id="${esc(row.id)}" data-revision="${esc(row.revision)}" data-approved="${row.approved?'true':'false'}" data-executable="${esc(row.evidence?.executable||row.id)}" data-host="${esc(row.host_id)}"${selection.has(row.id)?' checked':''}>Select for Re-triage</label>`;}
-function bulkRetriageBar(){return `<div class="actions retriage-bulk" data-admin><button type="button" id="bulk-retriage" disabled aria-describedby="bulk-retriage-help bulk-retriage-scope">Re-triage selected (<span id="bulk-retriage-count">0</span>)</button><button type="button" id="bulk-retriage-clear" disabled>Clear selection</button><span class="help" id="bulk-retriage-help">Select completed investigations to request fresh AI triage for all of them at once. The selection is kept across pages and filters in this view, up to ${RETRIAGE_SELECTION_LIMIT}.</span><span class="help" id="bulk-retriage-scope" role="status"></span></div>`;}
-function bindBulkRetriage(root,key='fleet'){
+function bulkRetriageBar(){return `<div class="actions retriage-bulk" data-admin><button type="button" id="bulk-retriage" disabled aria-describedby="bulk-retriage-help bulk-retriage-scope">Re-triage selected (<span id="bulk-retriage-count">0</span>)</button><button type="button" id="bulk-retriage-all">Select all matching</button><button type="button" id="bulk-retriage-clear" disabled>Clear selection</button><span class="help" id="bulk-retriage-help">Select completed investigations to request fresh AI triage for all of them at once. The selection is kept across pages and filters in this view, up to ${RETRIAGE_SELECTION_LIMIT}.</span><span class="help" id="bulk-retriage-scope" role="status"></span></div>`;}
+function bindBulkRetriage(root,key='fleet',cachedOnly=false){
  const button=root.querySelector('#bulk-retriage');if(!button)return;
  const items=retriageSelection(key);
  const clear=root.querySelector('#bulk-retriage-clear'),scope=root.querySelector('#bulk-retriage-scope'),boxes=()=>[...root.querySelectorAll('[data-retriage-select]')];
@@ -41,6 +41,7 @@ function bindBulkRetriage(root,key='fleet'){
   const count=items.size,visible=new Set(boxes().map(box=>box.dataset.id)),elsewhere=[...items.keys()].filter(id=>!visible.has(id)).length,full=count>=RETRIAGE_SELECTION_LIMIT;
   root.querySelector('#bulk-retriage-count').textContent=count;button.disabled=!count;clear.disabled=!count;
   boxes().forEach(box=>{box.disabled=full&&!box.checked;});
+  const all=root.querySelector('#bulk-retriage-all');if(all)all.disabled=full;
   scope.textContent=[elsewhere?`${elsewhere} selected on other pages or filters.`:'',full?`Selection limit reached: at most ${RETRIAGE_SELECTION_LIMIT} investigations can be re-triaged at once.`:''].filter(Boolean).join(' ');
  };
  boxes().forEach(box=>{box.onchange=()=>{
@@ -50,6 +51,33 @@ function bindBulkRetriage(root,key='fleet'){
  };});
  clear.onclick=()=>{items.clear();boxes().forEach(box=>{box.checked=false;});sync();};
  button.onclick=()=>requestBulkRetriage([...items.values()],()=>items.clear());
+ // Fill the selection from every page of this view (and filter) without visiting each page.
+ // The server returns only rows Re-triage would accept now, each with its exact revision.
+ const all=root.querySelector('#bulk-retriage-all'),session=sessionRevision;
+ if(all)all.onclick=async()=>{
+  all.disabled=true;
+  try{
+   const query=[key!=='fleet'?'host_id='+encodeURIComponent(key):'',cachedOnly?'cached=true':''].filter(Boolean).join('&');
+   const found=await api('/investigations/retriage-candidates'+(query?'?'+query:''));
+   if(session!==sessionRevision||!root.isConnected)return;
+   const shown=new Map(boxes().map(box=>[box.dataset.id,box.dataset.revision]));
+   let added=0,skipped=0,changed=0;
+   for(const item of found.items){
+    if(items.has(item.id))continue;
+    // A row on this page that changed since it loaded is left for the administrator to review.
+    if(shown.has(item.id)&&shown.get(item.id)!==item.expected_revision){changed++;continue;}
+    if(items.size>=RETRIAGE_SELECTION_LIMIT){skipped++;continue;}
+    items.set(item.id,{id:item.id,expected_revision:item.expected_revision,approved:!!item.approved,executable:item.executable||item.id,host_id:item.host_id});added++;
+   }
+   boxes().forEach(box=>{box.checked=items.has(box.dataset.id);});
+   sync();
+   const notes=[found.items.length?`Added ${added} matching investigation(s) to the selection.`:'No investigation in this view can be re-triaged right now.'];
+   if(changed)notes.push(`${changed} investigation(s) on this page changed since it loaded and were not selected. Reload the page to review them.`);
+   if(skipped||found.more)notes.push(`More investigations match than can be re-triaged at once (at most ${RETRIAGE_SELECTION_LIMIT}). Re-triage this selection, then select again for the rest.`);
+   scope.textContent=[scope.textContent,...notes].filter(Boolean).join(' ');
+  }catch(error){if(root.isConnected)scope.textContent=`Could not select matching investigations: ${error.message}`;}
+  finally{if(root.isConnected)all.disabled=items.size>=RETRIAGE_SELECTION_LIMIT;}
+ };
  sync();
 }
 function requestBulkRetriage(selected,onQueued=()=>{}){

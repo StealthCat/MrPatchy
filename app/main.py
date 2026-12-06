@@ -1270,6 +1270,25 @@ def investigations(host_id:str='',offset:int=0,limit:int=500,cached:bool=False,i
             else:
                 result.append(object_dict(row)|{'retry':retry,'revision':ai_assessments.revision(row),'known_good_reuse':reused.get(row.id)})
         return result
+@app.get('/api/investigations/retriage-candidates')
+def retriage_candidates(host_id:str='',cached:bool=False,user=Depends(admin_user)):
+    """List the completed investigations in this view that bulk Re-triage would accept now.
+
+    Read-only and bounded by the bulk Re-triage limit. Each item carries its exact
+    current revision, so submission stays revision-bound and all-or-nothing.
+    """
+    from . import ai_assessments
+    limit=RETRIAGE_BULK_LIMIT
+    with Session() as s:
+        stmt=select(Behavior).order_by(Behavior.approved,Behavior.last_seen.desc(),Behavior.id)
+        if host_id:
+            host_or_404(s,host_id);require_host_read(s,host_id,user)
+            stmt=stmt.where(Behavior.host_id==host_id)
+        stmt=stmt.where(Behavior.host_id.in_(host_lifecycle.active_ids()))
+        rows,more=ai_assessments.retriage_candidates(s,stmt,Behavior.id,limit,cached)
+        return {'limit':limit,'more':more,'items':[{'id':row.id,'host_id':row.host_id,'expected_revision':ai_assessments.revision(row),
+            'approved':bool(row.approved),'executable':row.evidence.get('executable') if isinstance(row.evidence,dict) and isinstance(row.evidence.get('executable'),str) else row.id}
+            for row in rows]}
 class ApproveInput(BaseModel):
     approved:bool
     expected_revision:str=Field(pattern=r'^[a-f0-9]{64}$')
@@ -1299,8 +1318,11 @@ class RetriageItem(BaseModel):
     expected_revision:str=Field(pattern=r'^[a-f0-9]{64}$')
 
 
+RETRIAGE_BULK_LIMIT=50
+
+
 class BulkRetriageInput(BaseModel):
-    items:list[RetriageItem]=Field(min_length=1,max_length=50)
+    items:list[RetriageItem]=Field(min_length=1,max_length=RETRIAGE_BULK_LIMIT)
     reason:str=Field(min_length=10,max_length=4000)
     withdraw_approval:bool=False
 
