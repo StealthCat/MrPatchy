@@ -1,3 +1,7 @@
+## 1.188.40 — 2026-12-06
+
+1. [PR #2221](https://github.com/StealthCat/MrPatchy/pull/2221): the pure ISC dhcpd execute() contract follows captured include files in their including scope and to their own end of file, attributing programs, gaps and parse errors to their source file. Compatibility: contract version increases to 2 and adds included-file/source attribution fields; Startup Files output is unchanged until agents collect include targets. Missing, relative, unreadable, cyclic or over-limit targets remain gaps, and native dhcpd -t acceptance was not validated.
+
 ## 1.188.39 — 2026-12-06
 
 1. [PR #2238](https://github.com/StealthCat/MrPatchy/pull/2238): adds bounded dpkg-query package evidence for Debian-family request-key files and exposes per-file custom, modified, unverifiable or unknown provenance in the Startup Files API. Compatibility: optional agent evidence; older agents and RPM hosts report it as not collected, with no schema, authentication, scheduling or response-authorization change. Package-database digest matches remain unverifiable and never establish a safe/default verdict. The Startup Files UI does not yet render this field; broader #1632 work remains open. This source update does not publish a Docker image.
