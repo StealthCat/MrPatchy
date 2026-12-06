@@ -285,7 +285,7 @@ def test_startup_view_shows_hooks_counts_and_search(admin):
     assert [(h['source'], h['program']) for h in row['kdump']['hooks']] == [
         ('kdump_pre', '/pre'), ('core_collector', 'makedumpfile'), ('kdump_post', '/post'), ('kdump_emergency', '/em')]
     assert next(c for c in view['catalog'] if c['id'] == 'kdump')['label'].endswith('· 4 parsed hooks')
-    assert any('kdump-utils 7bf4714' in gap and 'not yet evaluated' in gap for gap in view['gaps'])
+    assert any('kdump-utils 7bf4714' in gap and 'byte order' in gap and 'blocking gaps' in gap for gap in view['gaps'])
     assert [r['path'] for r in admin.get('/api/hosts/one/security/startup-inventory?q=kdump_emergency').json()['items']] == [CONF]
     assert admin.get('/api/hosts/one/security/startup-inventory?q=nomatch').json()['items'] == []
 
