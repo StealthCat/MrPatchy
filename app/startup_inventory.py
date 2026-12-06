@@ -1,5 +1,5 @@
 """Read-only review of bounded stored startup metadata and parsed cron jobs, never job/default attestation."""
-from . import autofs_program_maps, ifplugd_hotplug, ifplugd_init, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_command_line, dhcpd_execute, dovecot_services, git_system_config, haproxy_programs, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_ipsec_conf, strongswan_updown, syslog_ng_service
+from . import fail2ban_jails, autofs_program_maps, ifplugd_hotplug, ifplugd_init, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_command_line, dhcpd_execute, dovecot_services, git_system_config, haproxy_programs, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_ipsec_conf, strongswan_updown, syslog_ng_service
 from . import lvm_provenance, request_key_provenance
 from .db import Host
 from .incidents import digest
@@ -91,7 +91,7 @@ GAPS=[
     'Exception for anacron: /etc/anacrontab is hashed and its jobs are parsed into period, delay, job identifier and command from the hashed bytes by agents that report them, with the START_HOURS_RANGE and RANDOM_DELAY settings. Other environment values are counted, never stored; commands use the same best-effort redaction and are bounded to 64 jobs; lines anacron would reject are counted as unparsed. Scripts that run-parts commands execute, anacron timestamps and whether anacron runs (cron, systemd timer or boot) are not evaluated.',
     'TCP wrappers: /etc/hosts.allow and /etc/hosts.deny are hashed as startup files, and agents that report them parse their spawn, twist and aclexec commands from the hashed bytes with the libwrap 7.6.q (Debian patch set) rules: backslash continuations, the 2048-byte line limit, first-match order and option errors. Each command runs through /bin/sh -c as the daemon process user, often root, because the patched user and group options change no identity. A command after an entry that matches every daemon and client is shown as shadowed; weaker patterns are never treated as shadowing. Commands use the same best-effort redaction, are bounded to 64 per file and other option values are not stored. Whether any running daemon is linked against libwrap, which daemon and client names match a request, and what the commands do are not evaluated.',
     'rsnapshot: /etc/rsnapshot.conf is hashed as a startup file, and agents that report it split it, from the hashed bytes, into the logical lines rsnapshot 1.4.5 reads (comments, continuation lines, tab-separated fields and the final-0 stop). This view shows the cmd_preexec and cmd_postexec hooks, backup_script and backup_exec commands and backtick include_conf commands rsnapshot runs, with argv or /bin/sh -c, when each runs, what a failure does and the configured program paths (cmd_rsync, cmd_ssh, cmd_cp, cmd_rm, cmd_logger, cmd_du, cmd_rsnapshot_diff and linux_lvm_cmd_*), and says when rsnapshot rejects the configuration so no backup command runs. Only those directives, snapshot_root and backup sources keep their values; every other directive keeps only its name. Commands use the same best-effort redaction as cron commands and values are bounded to 512 characters; either makes the view incomplete. Files named by include_conf are not collected, so each include is a blocking gap, and backtick include output is not modelled. Reported cron and anacron jobs that run rsnapshot are listed with their account, schedule, command (backup level, -t, du, configtest and similar) and configuration file; commands that mention rsnapshot in a form that is not a plain command are shown as not understood. Program existence, alternate configurations passed with -c, scripts run through run-parts or by a job and systemd timers are not evaluated.',
-    'autofs: /etc/auto.master is hashed as a startup file, and agents that report it also send its text (up to 64 KiB). This view lists its entries (mount point and map) with the autofs 5.1.9 master-map rules, but the agent never looks up the map paths they name, because a lookup at or below an automount point can mount a map or run a program map. Which maps are program maps that automount runs as root on each key lookup is therefore not resolved, and every entry stays unknown. Also not evaluated: the map files and their + includes and sub-maps, the /etc/auto.master.d directory, master-map + includes, the /etc/auto_master fallback, an alternate master map set in autofs.conf, in the service environment file or on the command line, autofs.conf amd sections, nsswitch automount sources, remote (LDAP, NIS, SSS) maps and whether automount runs. The result is never complete. Agents that report them also hash /etc/autofs.conf and the Debian-family /etc/default/autofs or RPM-family /etc/sysconfig/autofs service environment file as startup files, metadata and SHA-256 only: automount reads master_map_name, the [amd] sections and its other settings from autofs.conf, and the packaged unit passes OPTIONS from the environment file to automount, which also reads settings such as MASTER_MAP_NAME from it. A changed hash there can redirect automount to a different master map or change how it runs maps. These files are not yet parsed, so the master map this view evaluates is still assumed to be /etc/auto.master. /etc/autofs_ldap_auth.conf (directory credentials) is not hashed. A custom /etc/default or /etc/sysconfig path saved earlier keeps its own scope and leaves these files to built-in scope.',
+    'autofs: /etc/auto.master is hashed as a startup file, and agents that report it also send its text (up to 64 KiB). This view lists its entries (mount point and map) with the autofs 5.1.9 master-map rules, but the agent never looks up the map paths they name, because a lookup at or below an automount point can mount a map or run a program map. Which maps are program maps that automount runs as root on each key lookup is therefore not resolved, and every entry stays unknown. Also not evaluated: the map files and their + includes and sub-maps, the /etc/auto.master.d directory, master-map + includes, the /etc/auto_master fallback, a master map named on the automount command line by a unit drop-in, autofs.conf amd sections, nsswitch automount sources, remote (LDAP, NIS, SSS) maps and whether automount runs. The result is never complete. Agents that report them also hash /etc/autofs.conf and the Debian-family /etc/default/autofs or RPM-family /etc/sysconfig/autofs service environment file as startup files, metadata and SHA-256 only: automount reads master_map_name, the [amd] sections and its other settings from autofs.conf, and the packaged unit passes OPTIONS from the environment file to automount, which also reads settings such as MASTER_MAP_NAME from it. A changed hash there can redirect automount to a different master map or change how it runs maps. Agents that reduce them report only section headers and plainly written master_map_name or MASTER_MAP_NAME settings, with fixed placeholders for lines that cannot be read; every other value stays on the host. This view selects the master map from those reduced lines (the environment file read by the host package family, or the one present file when the family is unknown) and lists /etc/auto.master entries as effective only when that selection is /etc/auto.master. Any other selected master map is not captured and has no listed entries. If a file was not reported, is a symlink, was refused by the agent or cannot be read with the modelled rules, the selection is undetermined and /etc/auto.master is listed only as the assumed default, with blocking gaps. /etc/autofs_ldap_auth.conf (directory credentials) is not hashed. A custom /etc/default or /etc/sysconfig path saved earlier keeps its own scope and leaves these files to built-in scope.',
     'System git configuration: /etc/gitconfig is hashed as a startup file, and agents that report it parse it, from the hashed bytes, with git 2.43 config.c rules. This view shows the shell aliases, pagers, editors, ssh/proxy/askpass commands, fsmonitor hooks, hook paths, credential helpers, gpg programs and diff, filter, merge, difftool, mergetool and browser drivers it can make every git invocation run, and says when git refuses the file so every git command fails. Only those entries, include paths and protocol.allow keep their values; every other entry is only counted. Values use the same best-effort redaction as cron commands, URL userinfo is withheld and values are bounded to 512 characters; either makes the view incomplete. Files it includes are not collected, so each include is a blocking gap. Per-user, XDG and repository configuration, GIT_CONFIG_* and GIT_PAGER-style environment overrides, gitattributes driver activation, whether an includeIf condition matches, inner-whitespace handling of other git versions and which accounts or jobs run git are not evaluated.',
     'System Mercurial configuration: agents that report it hash every file under /etc/mercurial (hgrc, the hgrc.d/*.rc drop-ins and any other files it holds), as startup files, metadata and SHA-256 only. Every hg invocation, by any account, reads hgrc and the sorted hgrc.d/*.rc files there, runs their [hooks] shell commands as the invoking account on repository events, loads their [extensions] Python code into the hg process and offers their ! shell aliases. The files are not yet parsed, so which hooks, extensions and aliases they configure and files they %include from elsewhere are not evaluated. The <prefix>/etc/mercurial directory beside an hg installed outside /usr (for example /usr/local/etc/mercurial for a pip or source install, which depends on each account\'s PATH), HGRCPATH, per-user ~/.hgrc and $XDG_CONFIG_HOME/hg/hgrc, repository .hg/hgrc files, the bundled mercurial/defaultrc resources, whether Mercurial is installed and the hook programs and extensions themselves are not observed or evaluated.',
     'kdump: /etc/kdump.conf is hashed as a startup file, and agents that report it parse its kdump_pre, kdump_post and kdump_emergency programs and core_collector argv from the hashed bytes with the kdump-utils 7bf4714 rules, in capture order. Each runs as root in the crash-capture environment after a kernel crash. Options kdumpctl rejects (unknown, deprecated, empty, repeated, a second dump target or a second --mount) are listed with their line, and such a configuration loads no capture kernel, so nothing runs. Programs use the same best-effort redaction, other option values are never stored, and text over 64 KiB, with 2048 or more lines, not UTF-8 or with NUL bytes is shown as unparsed. Agents that report it also hash every file under /etc/kdump (the pre.d, post.d and emergency.d hook directories) as startup files, metadata and SHA-256 only; the capture environment runs each executable pre.d entry before the dump, each post.d entry after it and each emergency.d entry when the capture fails, all as root. That listing is not yet evaluated, so those programs are still missing from the sequence, and empty hook directories are not recorded. The hook programs themselves, other kdumpctl checks, whether the loaded crash-capture initramfs matches the current files and the Debian kdump-tools configuration are not evaluated.',
@@ -109,7 +109,7 @@ GAPS=[
     'collectd: the Debian-family /etc/collectd directory (collectd.conf, collectd.conf.d, collection.conf, filters.conf and thresholds.conf), the RPM-family /etc/collectd.conf and the /etc/collectd.d directory are hashed as startup files, as metadata and SHA-256 only (network plugin passwords and other values are never stored), by agents that report them, and agents that report parsed items let this view evaluate, for /etc/collectd/collectd.conf and /etc/collectd.conf, which Exec programs the exec plugin starts and which NotificationExec programs it runs on every notification, with which argv and as which user[:group], with the collectd 5.12.0 rules. Only top-level Include (with Filter), LoadPlugin, AutoLoadPlugin and PluginDir items and <Plugin exec> blocks keep their values; every other value, including network plugin passwords, is dropped. Exec arguments use the same best-effort credential redaction as cron commands. /etc/passwd and /etc/group are not captured; instead, agents look up each Exec and NotificationExec user and group name through NSS when they collect a file (only those names, and only uid and gid), so each program shows its uid, gid and effective gid, whether collectd refuses it as root or as an unknown user, and whether it keeps the root group. These lookups are a snapshot from collection time, and older agents leave accounts shown by name only. Files named by Include outside these paths, symlinked or non-UTF-8 files, configuration passed with -C, the python and perl plugin modules, whether collectd runs and the programs themselves are not observed or evaluated.',
     'Samba: the /etc/samba directory (smb.conf, files it includes there, and any other files it holds, such as smbpasswd or lmhosts, as metadata and SHA-256 only) and the RPM-family /etc/sysconfig/samba options file (which supplies SMBDOPTIONS and NMBDOPTIONS) are hashed as startup files, and agents that report them reduce every regular file under /etc/samba from the hashed bytes to logical lines with the Samba 4.19 tini.c rules. This view evaluates /etc/samba/smb.conf and its includes and shows which root preexec/postexec commands smbd runs as root, which preexec/postexec commands it runs as the connecting user or force user account, for which share (including the implicit IPC$ share), whether a failing command refuses the connection, which dfree command programs it runs on a free-space query (as the same account, keeping the root group) and which magic script names make it run a client-written file when the client closes it, which print, lpq, lprm, lppause, lpresume, queuepause and queueresume commands the generic print backend runs on printable shares (every printing type except cups and iprint, including the defaults that printing = sets in a share), with the account each runs as: print as the share account, lpq as root from samba-bgqd and also as the share account, lprm, lppause and lpresume as the account the client authenticated as on the SPOOLSS pipe (force user and admin users do not change it), and queuepause and queueresume as root, and which global user, group, share and printer management scripts, panic action and other configured programs it runs, with each source line, and which % substitutions each command holds: for root preexec/postexec and preexec/postexec, what smbd substitutes for each and whether the connecting client chooses that text (%U, %m, %L and %M; smbd keeps only lowercase letters, digits, dot, dash, underscore and space in the first three, and /bin/sh splits that text at spaces). Only section names and the parameters the evaluation reads keep their text; every other line, including passwords and smbpasswd entries, is dropped, and commands use the same best-effort redaction as cron commands. A file Samba would reject is shown with its line, because smbd then does not load it. Files included from outside /etc/samba, symlinked files, % substituted includes, the registry configuration backend, the contents of /etc/passwd (instead, agents look up each force user name through NSS when they collect a file, the controller resolves a force user only from the lookup made for that file, and a missing lookup is a blocking gap), the private and state directories under /var/lib/samba, options set in the service unit or passed on the command line (-s), AD DC commands, the content of client-written magic scripts, whether smbd runs and the commands themselves are not observed or evaluated. A custom /etc/sysconfig path saved earlier keeps its own scope and leaves the options file to built-in scope.',
     'CUPS: the /etc/cups directory (printers.conf, classes.conf, cups-files.conf, cupsd.conf, ppd, ssl and any other files it holds, as metadata and SHA-256 only; certificates and keys are never stored) is hashed as startup files, and agents that report it reduce printers.conf and cups-files.conf from the hashed bytes to the directives the CUPS 2.4.7 rules read (queue sections, DeviceURI, State, User, Group, ServerRoot and ServerBin). DeviceURI values are sent as the argv[0] cupsd builds, without the user:password part. A DeviceURI that could still carry a credential (an @ left after that part, as in smb://workgroup/user:password@server/share, a fragment, or a query option other than the known backend options such as serial, uuid or waitjob) is withheld entirely and shown as an inexact gap, so device URI credentials never leave the host. This view shows, for each printers.conf queue, the <ServerBin>/backend/<scheme> program cupsd runs on every print job, its argv[0], whether cupsd refuses it on ownership or permissions, and whether it runs as root (a backend with no world-execute bit) or as the configured User (normally lp), from read-only stat() metadata of the backends under /usr/lib/cups and passwd/group lookups of the accounts cups-files.conf names. cupsd is assumed to run as root, as the packaged service does. A ServerBin outside /usr/lib/cups leaves its backends unobserved, which makes the view incomplete. cupsd rewrites printers.conf and subscriptions.conf when queue state changes, so a changed hash there does not by itself mean an administrator edited a device URI. Filters and notifiers (which never run as root through this path), classes.conf, configuration passed with cupsd -c or -s, whether cupsd runs and the backend programs themselves are not observed or evaluated.',
-    'fail2ban: agents that report it hash every file under /etc/fail2ban (jail.conf, jail.local, the jail.d drop-ins, action.d, filter.d, fail2ban.conf, fail2ban.d, the paths-*.conf files and any other files it holds) as startup files, metadata and SHA-256 only. fail2ban-server runs as root: every enabled jail runs the actionstart, actioncheck, actionban, actionunban, actionflush and actionstop shell commands of the actions it names, as root, and loads any *.py action from action.d as Python code into the root server. The files are not yet parsed, so which jails are enabled, which actions they name and the commands those actions run are not evaluated. An alternate configuration directory passed with -c, the filters themselves, the log files jails watch, whether fail2ban is installed or fail2ban-server runs, and the commands and Python actions themselves are not observed or evaluated.',
+    'fail2ban: agents that report it hash every file under /etc/fail2ban (jail.conf, jail.local, the jail.d drop-ins, action.d, filter.d, fail2ban.conf, fail2ban.d, the paths-*.conf files and any other files it holds) as startup files, metadata and SHA-256 only. fail2ban-server runs as root: every enabled jail runs the actionstart, actioncheck, actionban, actionunban, actionflush and actionstop shell commands of the actions it names, as root, and loads any *.py action from action.d as Python code into the root server. Agents that reduce the jail files (jail.conf, jail.local, jail.d, paths-*.conf) report only the settings the jail contract reads, with secret-named values withheld, and Startup Files shows which jails start and the actions each names. The commands in the action and filter files, an alternate configuration directory passed with -c, the log files jails watch, whether fail2ban is installed or fail2ban-server runs, and the Python actions themselves are not observed or evaluated.',
     'Squid: the /etc/squid directory (squid.conf, conf.d and any other files it holds, such as cachemgr.conf, mime.conf or errorpage.css, as metadata and SHA-256 only; helper credentials, cachemgr passwords and other values are never stored) is hashed as startup files. Agents that report it split /etc/squid/squid.conf and every other regular file under /etc/squid, from the hashed bytes, into the logical lines Squid 6.10 reads (first-CR cut, # comments, backslash continuation and the 8 KiB line limit), and this view shows the url_rewrite_program, store_id_program, auth_param program and external_acl_type helpers squid starts for proxied requests, with their executable, argv and whether they run as cache_effective_user or the compiled-in default account. Only helper, include, if/else/endif, cache_effective_user/group and configuration_includes_quoted_values lines keep their text, and other helper directives keep only their name; every other value, including cachemgr passwords, stays on the host. Helper lines use the same best-effort redaction as cron commands and kept text is bounded to 512 characters; either makes the view incomplete. Absolute include paths below /etc/squid are resolved from a complete inventory with the glob(3) rules squid uses (the matches of each word sorted, * and ? never matching a leading dot, no match being fatal) and the matched files are evaluated; includes outside /etc/squid or relative to the squid working directory, bracket expressions and wildcards in directory names, symlinks, matched directories, files from older agents or not UTF-8, an incomplete inventory and several matches whose order would depend on the squid locale are blocking gaps. Empty directories are not recorded by the inventory. Per-process macros, the RPM-family /etc/sysconfig/squid options file, configuration passed with squid -f or set in the service unit, the compiled-default helpers (unlinkd, pinger, logfile daemon) and SSL helper programs, whether squid runs and the helper programs themselves are not observed or evaluated.',
     'DKMS: the /etc/dkms directory (framework.conf, the framework.conf.d drop-ins, per-module overrides such as <module>.conf or <module>-<version>.conf, and any other files it holds, such as signing helpers or packaging templates) is hashed as startup files by agents that report it. dkms sources framework.conf, every framework.conf.d/*.conf file and each matching per-module override with bash as root on every add, build, install, status and remove, including when a kernel package or module package triggers it, so any line in them runs as root. Agents that report them also reduce framework.conf, each non-hidden framework.conf.d/*.conf drop-in and each top-level /etc/dkms/*.conf override, from the hashed bytes, to their non-comment lines (a line the best-effort credential redaction would change or over 4096 characters is withheld by number, and more than 1024 lines truncate; either makes the view incomplete). This view evaluates them with the dkms 3.0.11 rules: the framework files in source order, whether each holds only literal assignments, the dkms_tree and sign_file they set, and each override\'s POST_ADD, PRE_BUILD, POST_BUILD, PRE_INSTALL, POST_INSTALL and POST_REMOVE hook and MAKE, MAKE_MATCH and CLEAN values, including values dkms re-parses and command substitutions that run when it sources them. Agents that report it also list /usr/src once (never walking the source trees) and reduce each /usr/src/<module>-<version>/dkms.conf the same way; when the file\'s literal PACKAGE_NAME and PACKAGE_VERSION name its directory, this view evaluates that module\'s chain (dkms.conf, then its /etc/dkms overrides) and shows where each hook program would run from. For each literal hook path a module dkms.conf names, agents that report it also give the lstat kind and execute bit of that path inside /usr/src/<module>-<version> (without following symlinks or reading the file), so this view shows whether dkms runs or skips the hook, assuming the dkms tree source link points there and build is its cp -a copy. Modules whose source tree is elsewhere, which modules are actually added to the dkms tree (/var/lib/dkms) and for which kernels, the contents of the hook scripts, the bits of hooks set by /etc/dkms overrides or through symlinks, which MAKE a kernel selects, the kernel postinst.d hooks that start dkms, whether dkms is installed and the programs themselves are not observed or evaluated, so the result is never complete.',
     'ifplugd: agents that report it hash every file under /etc/ifplugd (ifplugd.action, the action.d programs and any other files it holds) and the Debian-family /etc/default/ifplugd defaults file as startup files, metadata and SHA-256 only. ifplugd runs its -r program, by default /etc/ifplugd/ifplugd.action, as root on every link up and down, and the stock action script hands the event to run-parts over /etc/ifplugd/action.d, so a new or changed executable there runs as root on the next cable or carrier change. The init script and the udev hotplug agent (/lib/udev/ifplugd.agent) source /etc/default/ifplugd as root shell code, and its INTERFACES, HOTPLUG_INTERFACES and ARGS values decide which daemons start with which options. Agents that report it also reduce /etc/default/ifplugd to the INTERFACES, HOTPLUG_INTERFACES, ARGS, ARGS_*, IFPLUGD and DAEMON assignments (other values are withheld), and this view evaluates which ARGS the init script and the udev agent pass. /sys/class/net is not yet observed, so which interfaces get a daemon stays a blocking gap. The /etc/ifplugd files are not yet parsed, so which run program each daemon uses and which action.d programs run, in which order, are not evaluated. The udev rule and agent under /lib/udev, the init script itself, options set in a service unit or on the command line, whether ifplugd is installed or runs and the programs themselves are not observed or evaluated. A custom /etc/default path saved earlier keeps its own scope and leaves the defaults file to built-in scope.',
@@ -336,8 +336,8 @@ def tcp_wrappers_text(entry):
 AUTOFS_CAPTURE_GAPS=(
     {'code':'map_paths_not_observed','detail':'The agent never looks up map paths, because a lookup at or below an automount point can mount a map or run a program map; whether each named map is a program, a text map or missing is unknown.','blocking':True},
     {'code':'nsswitch_not_observed','detail':'The automount: sources in /etc/nsswitch.conf were not captured; files is assumed, and other sources can add maps.','blocking':True},
-    {'code':'autofs_conf_not_observed','detail':'autofs.conf and the autofs service environment file are hashed but not parsed; master_map_name or MASTER_MAP_NAME could select a different master map.','blocking':True},
 )
+AUTOFS_SOURCE_STATES=('reported','absent','not_in_scope','not_reported','not_followed','over_limit','binary','not_utf8')
 
 
 def autofs_state(entry):
@@ -346,24 +346,85 @@ def autofs_state(entry):
     return 'not_reported' if entry['kind']=='regular' and entry['path']==persistence.AUTOFS_MASTER else None
 
 
-def autofs_view(entry):
-    """Master-map entries from the reported text. No map path is observed, so none resolves to a program; never a safety verdict."""
+def _autofs_source(inventory,path):
+    """The select_master_map input for one autofs configuration file, and why it is or is not observed.
+
+    A file the agent did not report is absent only when this inventory's complete scope covered its path; an
+    older agent, a symlink (never followed) or a refused reduction is not observed."""
+    entry=next((e for e in (inventory or {}).get('entries',()) if e['path']==path),None)
+    if entry is None:
+        return ({'missing':True},'absent') if inventory and _lvm_absent(inventory,path) else (None,'not_in_scope')
+    if entry['kind']!='regular':return None,'not_followed'
+    report=entry.get('autofs_config')
+    if report is None:return None,'not_reported'
+    if report['error'] is not None:return None,report['error']
+    return {'text':report['text']},'reported'
+
+
+AUTOFS_FAMILY_ENVIRONMENT={'debian':'/etc/default/autofs','rpm':'/etc/sysconfig/autofs'}
+
+
+def autofs_selection(inventory,family=None):
+    """Select the master map from the agent-reduced autofs.conf and service environment file (#1375 increment 7).
+
+    The packaged unit reads /etc/default/autofs on Debian-family hosts and /etc/sysconfig/autofs on RPM-family
+    hosts. When the host's package family is unknown, the one present file is used only when the other is proven
+    absent; both present, or the other not observed, is a blocking gap."""
+    conf,conf_state=_autofs_source(inventory,persistence.AUTOFS_CONF)
+    envs={p:_autofs_source(inventory,p) for p in persistence.AUTOFS_ENVIRONMENT_FILES}
+    present=[p for p,(_,state) in envs.items() if state not in ('absent','not_in_scope')]
+    extra=[]
+    if family in AUTOFS_FAMILY_ENVIRONMENT:env_path=AUTOFS_FAMILY_ENVIRONMENT[family];env=envs[env_path][0]
+    elif len(present)==1 and all(state=='absent' for q,(_,state) in envs.items() if q!=present[0]):
+        env_path=present[0];env=envs[env_path][0]
+    elif len(present)==1:
+        # The counterpart was not observed, so it may exist; an unobserved file is never treated as absent.
+        env_path=present[0];env=None
+        extra.append({'code':'environment_file_not_observed','detail':'The host package family is unknown and the other autofs service environment file was not in this inventory\'s scope; which file the autofs unit reads is undetermined.','blocking':True})
+    else:
+        env_path=persistence.AUTOFS_ENVIRONMENT_FILES[0]
+        # Neither file present: the packaged units read the file only if it exists (EnvironmentFile=-).
+        env={'missing':True} if all(state=='absent' for _,state in envs.values()) else None
+        if len(present)>1:
+            env=None
+            extra.append({'code':'environment_file_ambiguous','detail':'Both /etc/default/autofs and /etc/sysconfig/autofs exist; which one the autofs unit reads depends on the installed package and is not modelled.','blocking':True})
+    selection=autofs_program_maps.select_master_map(conf,env,env_path)
+    sources=[{'path':persistence.AUTOFS_CONF,'state':conf_state}]+[{'path':p,'state':state} for p,(_,state) in envs.items()]
+    gaps=[{'code':g['code'],'detail':g['detail'],'blocking':bool(g.get('blocking')),
+           **{k:str(g[k])[:200] for k in ('path','line') if g.get(k) is not None}} for g in selection['gaps']]+extra
+    complete=selection['complete'] and not extra
+    effective=selection['effective_name'] if complete else None
+    return {'master_map_name':selection['master_map_name'] if complete else None,'effective_name':effective,
+            'source':selection['source'] if complete else 'undetermined','environment_path':env_path,
+            'family':family if family in AUTOFS_FAMILY_ENVIRONMENT else None,
+            'candidates':[str(c)[:200] for c in selection['candidates'][:8]],'sources':sources,'gaps':gaps,'complete':complete,
+            # None: undetermined, so /etc/auto.master is listed only as the assumed default.
+            'reads_auto_master':None if not complete else effective in (autofs_program_maps.DEFAULT_MASTER_MAP_NAME,persistence.AUTOFS_MASTER)}
+
+
+def autofs_view(entry,inventory=None,family=None):
+    """Master-map entries from the reported text, read as the master map that autofs.conf and the service
+    environment file select. No map path is observed, so none resolves to a program; never a safety verdict."""
     data=entry['autofs']
-    # Only the master map itself is observed (its stat is the hashed row). Every other path is unobserved.
+    selection=autofs_selection(inventory,family)
+    # Only /etc/auto.master itself is observed (its stat is the hashed row). Every other path is unobserved.
     stats={persistence.AUTOFS_MASTER:{'kind':'regular','mode':entry['mode']}}
-    result=autofs_program_maps.evaluate_master(files={persistence.AUTOFS_MASTER:data['text']},stats=stats)
+    name=selection['master_map_name'] if selection['complete'] else None
+    result=autofs_program_maps.evaluate_master(name,files={persistence.AUTOFS_MASTER:data['text']},stats=stats)
     gaps=[dict(g) for g in AUTOFS_CAPTURE_GAPS]
+    gaps+=selection['gaps']
     gaps+=result['gaps']
     entries=[{k:e.get(k) for k in ('mount_point','type','format','map','resolved','path')} for e in result['entries']]
     return {'programs':[{k:p[k] for k in ('path','argv','user','cwd','trigger')} for p in result['programs']],
             'entries':entries,'gaps':[{'code':g['code'],'detail':g['detail'],'blocking':bool(g.get('blocking')),
-            **{k:str(g[k])[:200] for k in ('path','mount_point','source') if g.get(k) is not None}} for g in gaps[:autofs_program_maps.MAX_GAPS]],
+            **{k:str(g[k])[:200] for k in ('path','mount_point','source','line') if g.get(k) is not None}} for g in gaps[:autofs_program_maps.MAX_GAPS]],
+            'selection':{k:v for k,v in selection.items() if k!='gaps'},
             'complete':False,'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
 
 
-def autofs_text(entry):
+def autofs_text(entry,inventory=None,family=None):
     if 'autofs' not in entry or entry['autofs']['error'] is not None:return ''
-    view=autofs_view(entry)
+    view=autofs_view(entry,inventory,family)
     return ' '.join(p['path'] for p in view['programs'])+' '+' '.join((e['mount_point'] or '')+' '+(e['map'] or '')+' '+(e['path'] or '') for e in view['entries'])
 
 
@@ -1482,6 +1543,68 @@ def samba_view(inventory):
             'origin':'not_assessed','authorizes_response':False,'schema':result['schema']}
 
 
+FAIL2BAN_JAIL_CONF=persistence.FAIL2BAN_DIR+'/jail.conf'
+
+
+def fail2ban_state(entry):
+    """Whether a jail-family file was reduced, refused by the parser or not reported (older agent)."""
+    if 'fail2ban' in entry:return 'parsed' if entry['fail2ban']['parsed'] else entry['fail2ban']['error']
+    return 'not_reported' if entry['kind']=='regular' and persistence.fail2ban_reads(entry['path']) else None
+
+
+def fail2ban_text(report):
+    """Re-serialize the agent's reduction as text the contract's parser reads into the same sections and values.
+    A withheld secret value becomes the literal REDACTED, and the view reports a blocking gap for it."""
+    out=[]
+    for name,keys in report['sections']:
+        out.append('['+name+']')
+        out+=[k+' = '+('REDACTED' if v is None else v.replace('\n','\n\t')) for k,v in keys]
+    return '\n'.join(out)+'\n'
+
+
+def fail2ban_view(inventory):
+    """Evaluate app/fail2ban_jails over the agents' jail-family reductions (#1263 increment 3). Filter and action
+    files only need to exist; any file whose text the contract needs but the agent did not reduce (an older agent,
+    a symlink, a parser refusal or a file outside the jail family) is a blocking gap. A directory listing counts as
+    observed only when the walk recorded no gap in or above it. Never a safety verdict and never authorizes a response."""
+    root=persistence.FAIL2BAN_DIR
+    entries={e['path']:e for e in inventory['entries'] if e['path']==root or e['path'].startswith(root+'/')}
+    gaps=inventory.get('gaps',[])
+    walk_gaps=len(gaps)!=inventory.get('skipped',0) or any(not g.startswith('/') or g.startswith(root+'/') or g.startswith(root+':') or g.startswith('/etc:') for g in gaps)
+    missing=root in inventory['missing_roots']
+    files={};uncaptured={};redacted=[];withheld=0;view_gaps=[]
+    for path,entry in entries.items():
+        state=fail2ban_state(entry)
+        if state=='parsed':
+            files[path]=fail2ban_text(entry['fail2ban']);withheld+=entry['fail2ban']['withheld']
+            redacted+=[{'path':path,'section':n,'key':k} for n,keys in entry['fail2ban']['sections'] for k,v in keys if v is None]
+        elif entry['kind']=='symlink':uncaptured[path]='symlink_not_followed'
+        elif state=='not_reported':uncaptured[path]='not_reported_by_agent'
+        elif state is not None:uncaptured[path]=state
+        else:uncaptured[path]='file_not_observed'
+    # A complete walk observed every directory below the root, including absent filter.d/<name>.d override
+    # directories; the contract still stops at a symlink, which the agent records without following.
+    complete=missing or (root in inventory['scope'] and not walk_gaps)
+    result=fail2ban_jails.assess(files,[],uncaptured,[root] if complete else [])
+    if redacted:view_gaps.append({'code':'value_redacted','blocking':True,'detail':', '.join(sorted({r['key'] for r in redacted}))[:300]})
+    gaps_out=[{'code':g['code'],'detail':str(g.get('detail',''))[:300],'blocking':g['blocking']} for g in result['gaps']]+view_gaps
+    gaps_out.append({'code':'server_not_observed','blocking':False,'detail':'whether fail2ban is installed and fail2ban-server runs, an alternate -c directory and the log files jails watch are not observed'})
+    jails=[{'jail':j['jail'],'enabled':j['enabled'],'status':j['status'],'config_error':j['config_error'],
+            'filter':None if j['filter'] is None else {'name':j['filter']['name'],'files':j['filter']['files']},
+            'actions':[{k:a.get(k) for k in ('kind','name','actname','options','files','path','runs_as')} for a in j['actions'][:64]]}
+           for j in result['jails'][:512]]
+    return {'state':'absent' if missing else 'evaluated','contract_version':result['contract_version'],'source_versions':result['source_versions'],
+            'loaded_files':result['loaded_files'],'reader_ok':result['reader_ok'],'jails':jails,
+            'enabled_jails':sum(j['enabled'] for j in jails),'starting_jails':sum(j['status']=='starts' for j in jails),
+            'withheld_keys':withheld,'redacted':redacted[:64],
+            'complete':result['complete'] and not any(g['blocking'] for g in view_gaps),'gaps':gaps_out[:100],
+            'origin':'not_assessed','authorizes_response':False}
+
+
+def fail2ban_text_search(entry):
+    return ' '.join(n+' '+' '.join(k+' '+(v or '') for k,v in keys) for n,keys in entry.get('fail2ban',{}).get('sections',()))
+
+
 CUPS_PRINTERS='/etc/cups/printers.conf'
 CUPS_FILES_CONF='/etc/cups/cups-files.conf'
 
@@ -2525,7 +2648,7 @@ def with_at_jobs(rows,inventory,q,changes):
     return rows
 
 
-def catalog_rows(inventory):
+def catalog_rows(inventory,family=None):
     """Mechanism counts; the at, anacron, TCP wrappers, kdump, request-key and ClamAV rows also report parsed jobs/commands and older-agent files."""
     result=[]
     for key,label,_ in CATALOG:
@@ -2559,8 +2682,12 @@ def catalog_rows(inventory):
             label+=f' · {rules} parsed rule{"" if rules==1 else "s"}'+(' · every lookup aborts' if any(e.get('request_key',{}).get('universal_abort_line') is not None for e in found) else '')+(' · not reported by this agent version' if any(request_key_state(e)=='not_reported' for e in found) else '')
         if key=='autofs':
             found=[e for e in inventory['entries'] if e['path']==persistence.AUTOFS_MASTER]
-            entries=sum(len(autofs_view(e)['entries']) for e in found if autofs_state(e)=='resolved')
-            label+=f' · {entries} master-map entr{"y" if entries==1 else "ies"} · map paths not looked up'+(' · not reported by this agent version' if any(autofs_state(e)=='not_reported' for e in found) else '')
+            views=[autofs_view(e,inventory,family) for e in found if autofs_state(e)=='resolved']
+            entries=sum(len(v['entries']) for v in views)
+            selected=views[0]['selection'] if views else None
+            master='' if selected is None else (' · master map selection undetermined' if not selected['complete'] else
+                    f' · selects {selected["effective_name"]}'+(' (default)' if selected['source']=='default' else f' from {selected["source"]}'))
+            label+=f'{master} · {entries} master-map entr{"y" if entries==1 else "ies"} · map paths not looked up'+(' · not reported by this agent version' if any(autofs_state(e)=='not_reported' for e in found) else '')
         if key=='clamav':
             found=[e for e in inventory['entries'] if e['path'] in persistence.CLAMAV_FILES]
             commands=sum(len(clamav_view(e)['commands']) for e in found if 'clamav' in e)
@@ -2683,7 +2810,7 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         if 'request_key' in entry:row['request_key']=request_key_view(entry,lookups)
         state=autofs_state(entry)
         if state:row['autofs_state']=state
-        if state=='resolved':row['autofs']=autofs_view(entry)
+        if state=='resolved':row['autofs']=autofs_view(entry,inventory,family)
         state=clamav_state(entry)
         if state:row['clamav_state']=state
         if 'clamav' in entry:row['clamav']=clamav_view(entry)
@@ -2753,6 +2880,9 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         state=pam_namespace_state(entry)
         if state:row['pam_namespace_state']=state
         if state=='parsed':row['pam_namespace_lines']=len(entry['pam_namespace']['lines'])
+        state=fail2ban_state(entry)
+        if state:row['fail2ban_state']=state
+        if state=='parsed':row['fail2ban_withheld']=entry['fail2ban']['withheld']
         state=dkms_state(entry)
         if state:row['dkms_state']=state
         if state=='parsed':row['dkms_lines']=len(entry['dkms']['lines'])
@@ -2760,7 +2890,7 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         jobs=' '.join(str(j['account'] or '')+' '+j['command'] for j in entry.get('cron',{}).get('jobs',()))
         # Built-in paths added after the baseline was collected were never compared, so they are not "unchanged".
         if changes is not None and within(entry['path'],newly) and not within(entry['path'],earlier):row['change']='not_in_baseline'
-        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+ipsec_conf_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+git_system_text_search(entry)+' '+samba_text_search(entry)+' '+collectd_text_search(entry)+' '+cups_text_search(entry)+' '+pam_namespace_text_search(entry)+' '+squid_text_search(entry)+' '+haproxy_text_search(entry)+' '+dkms_text_search(entry)).casefold():rows.append(row)
+        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry,inventory,family)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+ipsec_conf_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+git_system_text_search(entry)+' '+samba_text_search(entry)+' '+collectd_text_search(entry)+' '+cups_text_search(entry)+' '+pam_namespace_text_search(entry)+' '+squid_text_search(entry)+' '+haproxy_text_search(entry)+' '+dkms_text_search(entry)+' '+fail2ban_text_search(entry)).casefold():rows.append(row)
     rows.sort(key=lambda r:r['path'])
     rows=with_at_jobs(rows,inventory,q,changes)
     # One runit evaluation (#1628), on the first matching runit row: /etc/service itself when it was recorded.
@@ -2786,7 +2916,11 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
     if persistence.DKMS_DIR in inventory['scope']:
         holder=next((r for r in rows if r['path']==persistence.DKMS_FRAMEWORK),None) or next((r for r in rows if r['mechanism'] in ('dkms','dkms_modules')),None)
         if holder is not None:holder['dkms']=dkms_view(inventory)
-    catalog=catalog_rows(inventory)
+    # One fail2ban evaluation (#1263 increment 3), on jail.conf when it is listed, otherwise the first /etc/fail2ban row.
+    if persistence.FAIL2BAN_DIR in inventory['scope']:
+        holder=next((r for r in rows if r['path']==FAIL2BAN_JAIL_CONF),None) or next((r for r in rows if r['mechanism']=='fail2ban'),None)
+        if holder is not None:holder['fail2ban']=fail2ban_view(inventory)
+    catalog=catalog_rows(inventory,family)
     parsed=[e for e in inventory['entries'] if 'cron' in e]
     cron={'files':len(parsed),'jobs':sum(len(e['cron']['jobs']) for e in parsed),'unparsed':sum(e['cron']['unparsed'] for e in parsed),
           'truncated':any(e['cron']['truncated'] for e in parsed),'not_reported':sum(jobs_state(e)=='not_reported' for e in inventory['entries']),
