@@ -1020,8 +1020,12 @@ The view performs no scan, baseline approval, AI request or remediation. It list
 only bounded metadata already stored by existing inspections, with explicit scope,
 missing roots, skipped entries, gaps and unassessed origin. Comprehensive job/unit
 discovery, effective configuration, vendor-default provenance and AI classification
-remain unfinished. Rebuild controller and keep workers on the matching source
-version; no agent/schema update is required for these review pages.
+remain unfinished. The review pages require no schema change. For expanded capture, update controller
+readers before enabling agents: compatible peers explicitly negotiate up to 1,024
+entries, while legacy or unnegotiated requests remain at 256. Entry, time and byte
+exhaustion is explicitly incomplete; retained entries are capped at 1,000,000 bytes,
+and an oversized 2,000,000-byte receipt may withhold persistence inventory rather
+than reject the entire inspection.
 
 
 ### Expected worker inventory
