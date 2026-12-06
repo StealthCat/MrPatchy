@@ -8,8 +8,8 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from app import ai, update_scores
-from app.db import Session
+from app import ai, ai_runs, update_scores
+from app.db import Package, Session
 from tests.test_ai_scoring_deferral import seed, success
 
 SUCCESSOR = dict(state='running', run_id='successor-run', score=None, next_at=0.0,
@@ -19,7 +19,7 @@ SUCCESSOR = dict(state='running', run_id='successor-run', score=None, next_at=0.
 def take_over():
     """Commit a successor attempt from a separate session."""
     with Session() as session:
-        row = session.scalars(select(update_scores.UpdateScore)).one()
+        row = session.scalars(select(update_scores.UpdateScore).where(update_scores.UpdateScore.name == 'fixture')).one()
         for key, value in SUCCESSOR.items():
             setattr(row, key, value)
         row.attempted = row.attempted + 5
@@ -29,7 +29,7 @@ def take_over():
 
 def assert_successor_intact(attempted):
     with Session() as session:
-        row = session.scalars(select(update_scores.UpdateScore)).one()
+        row = session.scalars(select(update_scores.UpdateScore).where(update_scores.UpdateScore.name == 'fixture')).one()
         assert {key: getattr(row, key) for key in SUCCESSOR} == SUCCESSOR
         assert row.attempted == attempted
         assert row.completed == 0
@@ -132,3 +132,51 @@ def test_owned_attempt_still_completes(admin, monkeypatch):
         row = session.scalars(select(update_scores.UpdateScore)).one()
         assert (row.state, row.score) == ('complete', 50)
         assert row.run_id and row.completed > 0
+
+
+def test_first_visible_scoring_run_already_owns_its_scores(admin, monkeypatch):
+    seed()
+    original_event = ai_runs.event
+    observed = []
+
+    def event(stage, message, **kwargs):
+        if stage == 'starting':
+            with Session() as session:
+                run = session.get(ai_runs.AIRun, ai_runs.active.get())
+                score = session.scalars(select(update_scores.UpdateScore)).one()
+                hosts = session.scalars(select(ai_runs.AIRunHost.host_id).where(ai_runs.AIRunHost.run_id == run.id)).all()
+                observed.append((run.state, score.state, score.run_id == run.id, hosts))
+        return original_event(stage, message, **kwargs)
+
+    monkeypatch.setattr(ai_runs, 'event', event)
+    monkeypatch.setattr(ai.transport, 'post', success)
+    update_scores.run_one()
+
+    assert observed == [('running', 'running', True, ['score-host'])]
+
+
+def test_partial_linkage_never_publishes_run_or_sends_request(admin, monkeypatch):
+    seed()
+    with Session() as session:
+        session.add(Package(id='score-host:second', host_id='score-host', name='second',
+                            installed='1', candidate='2'))
+        session.commit()
+    calls = []
+    taken = []
+    original_unseal = update_scores.unseal
+
+    def unseal(value):
+        taken.append(take_over())
+        return original_unseal(value)
+
+    monkeypatch.setattr(update_scores, 'unseal', unseal)
+    monkeypatch.setattr(ai.transport, 'post', lambda *a, **k: calls.append(1) or success(*a, **k))
+    update_scores.run_one()
+
+    assert calls == []
+    assert_successor_intact(taken[0])
+    with Session() as session:
+        assert session.scalar(select(ai_runs.AIRun.id).where(ai_runs.AIRun.purpose == 'update_scoring')) is None
+        second = session.scalars(select(update_scores.UpdateScore).where(update_scores.UpdateScore.name == 'second')).one()
+        assert second.state == 'error'
+        assert not second.run_id
