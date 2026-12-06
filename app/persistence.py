@@ -1857,6 +1857,39 @@ def validate_runit_directories(report, scope, missing, files):
         seen.add(path)
 
 
+# ifplugd host observation (#1377 increment 6): the agent's read-only /sys/class/net listing and the
+# /usr/sbin/ifplugd [ -x ] result, sent only alongside a reduced /etc/default/ifplugd. Names must satisfy both
+# app/ifplugd_init and app/ifplugd_hotplug, and type text is the decimal sysfs ARPHRD value only.
+IFPLUGD_HOST_ERRORS=('unavailable','unreadable','over_limit','unexpected_name','budget_exhausted')
+_IFPLUGD_IFNAME=re.compile(r'[^\x00-\x20/:\x7f]{1,15}')
+_IFPLUGD_TYPE=re.compile(r'[0-9]{1,6}\n?')
+
+
+def validate_ifplugd_host(report,entries):
+    """Strictly validate the ifplugd host observation and bind it to a reduced /etc/default/ifplugd."""
+    if not any(isinstance(row,dict) and row.get('path')==IFPLUGD_DEFAULTS and 'ifplugd_defaults' in row for row in entries):
+        raise ValueError('ifplugd host observation without reduced defaults')
+    if not isinstance(report,dict) or set(report)!={'interfaces','interfaces_error','daemon_executable'}:
+        raise ValueError('Invalid ifplugd host observation')
+    if not isinstance(report['daemon_executable'],bool):raise ValueError('Invalid ifplugd daemon observation')
+    interfaces,error=report['interfaces'],report['interfaces_error']
+    if interfaces is None:
+        if error not in IFPLUGD_HOST_ERRORS:raise ValueError('Invalid ifplugd host observation')
+        return
+    if error is not None or not isinstance(interfaces,list) or len(interfaces)>ifplugd_init.MAX_ENTRIES:
+        raise ValueError('Invalid ifplugd host observation')
+    seen=set()
+    for item in interfaces:
+        if not isinstance(item,dict):raise ValueError('Invalid ifplugd interface')
+        name=item.get('name');state=item.get('type_state')
+        keys={'name','device','type_state'}|({'type_text'} if state=='regular' else set())
+        if set(item)!=keys or not isinstance(name,str) or not _IFPLUGD_IFNAME.fullmatch(name) or name in ('.','..') \
+                or len(name.encode('utf-8','replace'))>15 or any('\ud800'<=c<='\udfff' for c in name) or name in seen or not isinstance(item['device'],bool) \
+                or state not in ifplugd_init.TYPE_STATES or (state=='regular' and not (isinstance(item['type_text'],str) and _IFPLUGD_TYPE.fullmatch(item['type_text']))):
+            raise ValueError('Invalid ifplugd interface')
+        seen.add(name)
+
+
 def validate(inventory):
     if not isinstance(inventory,dict) or inventory.get('state') not in ('collected','incomplete'):
         raise ValueError('Invalid persistence inventory')
@@ -1980,6 +2013,7 @@ def validate(inventory):
     if 'request_key_order' in inventory:validate_request_key_order(inventory['request_key_order'],entries)
     if 'request_key_dpkg' in inventory:validate_request_key_dpkg(inventory['request_key_dpkg'],entries)
     if 'lvm_dpkg' in inventory:validate_lvm_dpkg(inventory['lvm_dpkg'],entries)
+    if 'ifplugd_host' in inventory:validate_ifplugd_host(inventory['ifplugd_host'],entries)
     if 'dbus_service_order' in inventory:validate_dbus_service_order(inventory['dbus_service_order'],entries,missing,scope)
     if inventory['state']=='collected' and (gaps or inventory['skipped']):raise ValueError('Persistence coverage contradicts collected state')
 

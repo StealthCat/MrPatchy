@@ -4,6 +4,7 @@ The agent reduces the defaults file, line for line, to the assignments app/ifplu
 app/ifplugd_hotplug read. The reduced text must give the contracts the same result as the full text,
 while every other value (comments, unrelated variables, values of presence-only variables) is withheld.
 """
+import os
 import random
 import time
 
@@ -194,7 +195,8 @@ def test_agent_reduces_only_the_defaults_file_without_sourcing_it(tmp_path, monk
 
 def test_gap_text_states_what_is_and_is_not_evaluated():
     gap = next(g for g in startup_inventory.GAPS if g.startswith('ifplugd:'))
-    assert 'other values are withheld' in gap and '/sys/class/net is not yet observed' in gap
+    assert 'other values are withheld' in gap and 'list /sys/class/net read-only' in gap
+    assert 'taken at collection time' in gap and '/sys/class/net is not yet observed' not in gap
 
 
 def test_startup_files_api_reports_the_evaluated_defaults(admin):
@@ -208,4 +210,154 @@ def test_startup_files_api_reports_the_evaluated_defaults(admin):
     assert item['ifplugd_defaults_state'] == 'reduced'
     assert item['ifplugd_defaults']['variables'] == {'ARGS': '-q', 'INTERFACES': 'eth0'}
     assert item['ifplugd_defaults']['authorizes_response'] is False
+    assert SECRET not in repr(body)
+
+
+# --- #1377 increment 6: /sys/class/net and the daemon [ -x ] result -----------------------------------------
+
+HOST = {'interfaces': ENTRIES, 'interfaces_error': None, 'daemon_executable': True}
+
+
+def _inventory(host, report=None):
+    inventory = {'scope': [DEFAULTS], 'state': 'collected', 'entries': [_row(report or reduce(STOCK))], 'gaps': [],
+                 'skipped': 0, 'missing_roots': []}
+    if host is not None:
+        inventory['ifplugd_host'] = host
+    return inventory
+
+
+def test_observed_interfaces_resolve_boot_and_hotplug_starts():
+    row = _row(reduce(STOCK))
+    view = startup_inventory.ifplugd_defaults_view(row, HOST)
+    assert view['interfaces_state'] == 'observed' and view['interfaces_observed'] is True
+    assert view['interfaces_total'] == len(ENTRIES) and view['daemon_executable'] is True
+    assert view['boot']['complete'] is True and view['boot']['gaps'] == []
+    assert [s['interface'] for s in view['boot']['starts']] == ['eth-x', 'eth0', 'wlan0']
+    assert all(s['args'] == '-q -f -u0 -d10 -w -I' for s in view['boot']['starts'])
+    assert view['hotplug']['complete'] is True and view['hotplug']['gaps'] == []
+    assert sorted(h['interface'] for h in view['hotplug']['hotplug']) == sorted(NAMES)
+    assert view['authorizes_response'] is False and view['origin'] == 'not_assessed'
+
+
+def test_listed_interfaces_absent_from_sysfs_are_skipped_and_daemon_check_applies():
+    row = _row(reduce('INTERFACES="eth0 eth9"\nHOTPLUG_INTERFACES="eth0"\nARGS="-q"\n'))
+    view = startup_inventory.ifplugd_defaults_view(row, {**HOST, 'daemon_executable': False})
+    assert [s['interface'] for s in view['boot']['starts']] == ['eth0']
+    assert view['boot']['skipped'] == [{'interface': 'eth9', 'reason': 'not_present'}]
+    assert view['boot']['complete'] is True
+    assert view['hotplug']['hotplug'] == [] and view['hotplug']['complete'] is True
+
+
+def test_withheld_or_missing_listing_keeps_the_blocking_gaps():
+    row = _row(reduce(STOCK))
+    for host, state in ((None, 'not_reported'),
+                        ({'interfaces': None, 'interfaces_error': 'unexpected_name', 'daemon_executable': True},
+                         'unexpected_name')):
+        view = startup_inventory.ifplugd_defaults_view(row, host)
+        assert view['interfaces_state'] == state and view['interfaces_observed'] is False
+        assert {g['code'] for g in view['boot']['gaps']} == {'interfaces_unobserved'}
+        assert view['boot']['starts'] == [] and view['interfaces'] == []
+
+
+@pytest.mark.parametrize('host', [
+    {'interfaces': [], 'interfaces_error': None},
+    {**HOST, 'extra': 1},
+    {**HOST, 'daemon_executable': None},
+    {**HOST, 'interfaces_error': 'unreadable'},
+    {'interfaces': None, 'interfaces_error': 'nope', 'daemon_executable': True},
+    {'interfaces': None, 'interfaces_error': None, 'daemon_executable': True},
+    {**HOST, 'interfaces': [{'name': 'a/b', 'device': True, 'type_state': 'absent'}]},
+    {**HOST, 'interfaces': [{'name': 'a:1', 'device': True, 'type_state': 'absent'}]},
+    {**HOST, 'interfaces': [{'name': 'x' * 16, 'device': True, 'type_state': 'absent'}]},
+    {**HOST, 'interfaces': [{'name': '\udcff', 'device': True, 'type_state': 'absent'}]},
+    {**HOST, 'interfaces': [{'name': '..', 'device': True, 'type_state': 'absent'}]},
+    {**HOST, 'interfaces': [{'name': 'e', 'device': 1, 'type_state': 'absent'}]},
+    {**HOST, 'interfaces': [{'name': 'e', 'device': True, 'type_state': 'absent', 'type_text': '1'}]},
+    {**HOST, 'interfaces': [{'name': 'e', 'device': True, 'type_state': 'regular'}]},
+    {**HOST, 'interfaces': [{'name': 'e', 'device': True, 'type_state': 'regular', 'type_text': f'1 {SECRET}'}]},
+    {**HOST, 'interfaces': [{'name': 'e', 'device': True, 'type_state': 'odd'}]},
+    {**HOST, 'interfaces': [{'name': 'e', 'device': True, 'type_state': 'absent'}] * 2},
+    {**HOST, 'interfaces': [{'name': f'e{n}', 'device': True, 'type_state': 'absent'} for n in range(1025)]},
+])
+def test_validator_rejects_malformed_host_observations(host):
+    persistence.validate(_inventory(None))
+    with pytest.raises(ValueError):
+        persistence.validate(_inventory(host))
+
+
+def test_validator_binds_the_observation_to_reduced_defaults():
+    persistence.validate(_inventory(HOST))
+    persistence.validate(_inventory({'interfaces': None, 'interfaces_error': 'unavailable', 'daemon_executable': False}))
+    with pytest.raises(ValueError):
+        persistence.validate({**_inventory(HOST), 'entries': [_row()]})
+
+
+def _fake_sysfs(tmp_path):
+    net = tmp_path / 'net'
+    net.mkdir()
+    for name, device, kind in (('eth0', True, '1\n'), ('lo', False, '772\n'), ('wlan0', True, None),
+                               ('eth1', True, 'x')):
+        directory = net / name
+        directory.mkdir()
+        if device:
+            (directory / 'device').mkdir()
+        if kind is not None:
+            (directory / 'type').write_text(kind)
+    daemon = tmp_path / 'ifplugd'
+    daemon.write_text('#!/bin/sh\n')
+    daemon.chmod(0o755)
+    return net, daemon
+
+
+def test_agent_observes_sysfs_and_daemon_without_running_anything(tmp_path, monkeypatch):
+    net, daemon = _fake_sysfs(tmp_path)
+    monkeypatch.setattr(agent, 'IFPLUGD_SYS_NET', str(net))
+    monkeypatch.setattr(agent, 'IFPLUGD_DAEMON', str(daemon))
+    host = agent.ifplugd_host_observation(time.monotonic() + 5)
+    assert host == {'interfaces_error': None, 'daemon_executable': True, 'interfaces': [
+        {'name': 'eth0', 'device': True, 'type_state': 'regular', 'type_text': '1\n'},
+        {'name': 'eth1', 'device': True, 'type_state': 'unknown'},
+        {'name': 'lo', 'device': False, 'type_state': 'regular', 'type_text': '772\n'},
+        {'name': 'wlan0', 'device': True, 'type_state': 'absent'}]}
+    persistence.validate(_inventory(host))
+    daemon.chmod(0o644)
+    monkeypatch.setattr(agent, 'IFPLUGD_SYS_NET', str(tmp_path / 'missing'))
+    assert agent.ifplugd_host_observation(time.monotonic() + 5)['daemon_executable'] is False
+    assert agent.ifplugd_host_observation(time.monotonic() + 5)['interfaces_error'] == 'unavailable'
+    (net / 'bad name').mkdir()
+    monkeypatch.setattr(agent, 'IFPLUGD_SYS_NET', str(net))
+    assert agent.ifplugd_host_observation(time.monotonic() + 5) == {
+        'interfaces': None, 'interfaces_error': 'unexpected_name', 'daemon_executable': os.access(daemon, os.X_OK)}
+    monkeypatch.setattr(agent, 'IFPLUGD_INTERFACE_LIMIT', 2)
+    assert agent.ifplugd_host_observation(time.monotonic() + 5)['interfaces_error'] == 'over_limit'
+
+
+def test_agent_reports_the_observation_only_with_reduced_defaults(tmp_path, monkeypatch):
+    net, daemon = _fake_sysfs(tmp_path)
+    root = tmp_path / 'default'
+    root.mkdir()
+    defaults = root / 'ifplugd'
+    defaults.write_text(STOCK)
+    monkeypatch.setattr(agent, 'PERSISTENCE_ROOTS', (str(root),))
+    monkeypatch.setattr(agent, 'PERSISTENCE_FILES', ())
+    monkeypatch.setattr(agent, 'IFPLUGD_DEFAULTS', str(defaults))
+    monkeypatch.setattr(agent, 'IFPLUGD_SYS_NET', str(net))
+    monkeypatch.setattr(agent, 'IFPLUGD_DAEMON', str(daemon))
+    result = agent.persistence_inventory(time.monotonic() + 5, cron_jobs=True)
+    assert [i['name'] for i in result['ifplugd_host']['interfaces']] == ['eth0', 'eth1', 'lo', 'wlan0']
+    assert 'ifplugd_host' not in agent.persistence_inventory(time.monotonic() + 5, cron_jobs=False)
+    defaults.unlink()
+    assert 'ifplugd_host' not in agent.persistence_inventory(time.monotonic() + 5, cron_jobs=True)
+
+
+def test_startup_files_api_resolves_interfaces_from_the_observation(admin):
+    from tests.test_dhcpd_scope import store
+    inventory = _inventory(HOST, reduce(f'API_KEY={SECRET}\nINTERFACES="eth0 eth9"\nARGS="-q"\n'))
+    store(inventory, inventory)
+    body = admin.get('/api/hosts/one/security/startup-inventory').json()
+    item = next(r for r in body['items'] if r['path'] == DEFAULTS)['ifplugd_defaults']
+    assert item['interfaces_state'] == 'observed' and item['daemon_executable'] is True
+    assert item['boot']['starts'] == [{'interface': 'eth0', 'args': '-q', 'args_source': 'ARGS',
+                                       'daemon': '/usr/sbin/ifplugd'}]
+    assert item['boot']['complete'] is True and item['authorizes_response'] is False
     assert SECRET not in repr(body)
