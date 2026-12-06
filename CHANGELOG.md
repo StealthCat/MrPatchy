@@ -1,3 +1,7 @@
+## 1.188.43 — 2026-12-06
+
+1. [PR #2245](https://github.com/StealthCat/MrPatchy/pull/2245): on dpkg hosts, agents report bounded package-database evidence for captured LVM cascade files, and the Startup Files API classifies each file’s provenance and identifies the file/class behind LVM program settings. Compatibility: additive; older agents and RPM hosts report `not_reported`; no schema, authentication, scheduling, AI, role or response-authorization change, and request-key output is unchanged. Limits: package-database evidence is unauthenticated and never a safety verdict; UI rendering and the remaining #1599 scope are open. This source update does not publish a Docker image.
+
 ## 1.188.42 — 2026-12-06
 
 1. [PR #2242](https://github.com/StealthCat/MrPatchy/pull/2242): atomically publishes each scoring run with its host links and exact package-attempt ownership, so a partial takeover rolls back the whole publication and sends no provider request. Compatibility: no schema, API, provider payload, policy, fleet-lock, scheduling or response-authorization change; pre-publication retry timing and post-publication owned-run recovery remain intact. A failed pre-publication key/link is reported at package level without a standalone scoring diagnostic. Material limits: the fleet lock and dispatch behavior remain unchanged; the shorter lock window and other concurrency/performance work stay in #2209. This source update does not publish a Docker image.
