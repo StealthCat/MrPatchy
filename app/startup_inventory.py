@@ -589,6 +589,16 @@ def lvm_provenance_view(inventory,assessment):
             'complete':result['complete'] and origins['complete'],'gaps':gaps[:LVM_PROVENANCE_GAPS]}
 
 
+def lvm_origin(provenance,path):
+    """The package provenance of one LVM cascade file for its own Startup Files row (#1599 increment 8).
+
+    ``provenance`` is ``None`` unless the view was evaluated and has a record for this path; a class is
+    never a safety verdict."""
+    record=provenance['records'].get(path) if provenance['state']=='evaluated' else None
+    return {'state':provenance['state'],'provenance':record and record['provenance'],'basis':record and record['basis'],
+            'verification':record and record['verification']}
+
+
 def lvm_text_search(entry):
     return ' '.join(v[1] for s in entry.get('lvm',{}).get('sections',()) for i in s['values'] for v in (i['values'] or ()) if v[0]=='string')
 
@@ -2807,7 +2817,7 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
     changes={r['path']:r['kind'] for r in assessment['comparison']['changes']} if assessment['comparison']['state']=='compared' else None
     host=s.get(Host,host_id);family=cron_loading.family_of(host.inventory if host else None)
     loading={e['path']:cron_loading.assess(e,family) for e in inventory['entries'] if cron_loading.applies(e['path'])}
-    rows=[];lookups=request_key_lookups(inventory);dovecot=None
+    rows=[];lookups=request_key_lookups(inventory);dovecot=None;lvm=None
     newly=assessment['comparison'].get('newly_in_scope',[]) if changes is not None else []
     earlier=assessment['comparison'].get('previously_custom',[]) if changes is not None else []
     for entry in inventory['entries']:
@@ -2841,7 +2851,10 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
             row['dovecot']=dovecot
         state=lvm_state(entry)
         if state:row['lvm_state']=state
-        if entry['path']==persistence.LVM_FILES[0]:row['lvm']=lvm_view(inventory)
+        if persistence.lvm_reads(entry['path']):
+            if lvm is None:lvm=lvm_view(inventory)
+            if entry['path']==persistence.LVM_FILES[0]:row['lvm']=lvm
+            row['lvm_origin']=lvm_origin(lvm['provenance'],entry['path'])
         state=rsnapshot_state(entry)
         if state:row['rsnapshot_state']=state
         if state=='parsed':row['rsnapshot']=rsnapshot_view(entry)
