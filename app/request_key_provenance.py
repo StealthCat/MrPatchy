@@ -41,7 +41,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app import dpkg_provenance
+from app import dpkg_provenance, rpm_provenance
 from app.dpkg_provenance import MAX_GAPS, MAX_LINES, MAX_OUTPUT, parse_packages, parse_search  # noqa: F401
 
 CONTRACT_VERSION = 1
@@ -75,5 +75,18 @@ def evaluate(files: Any, search: Any, packages: Any) -> dict[str, Any]:
     for every owner that search reported, or ``None`` when no path had an owner."""
     return dpkg_provenance.evaluate(
         files, search, packages, schema=SCHEMA, contract_version=CONTRACT_VERSION, max_files=MAX_FILES,
+        accepts_path=request_key_path, label='request-key', role_key='request_key_file',
+        describe=lambda path: 'config' if path == CONFIG else 'drop_in')
+
+
+def evaluate_rpm(files: Any, searches: Any, packages: Any) -> dict[str, Any]:
+    """Classify each observed request-key file from RPM evidence (#1632 increment 8).
+
+    ``files``: ``[{'path', 'sha256', 'md5'?}]``. ``searches``: one ``{'path', 'stdout', 'stderr',
+    'returncode'}`` per file from ``rpm -qf --qf rpm_provenance.OWNER_FORMAT -- <path>``.
+    ``packages``: ``{'stdout', 'stderr', 'returncode'}`` from ``rpm -q --qf
+    rpm_provenance.PACKAGE_FORMAT`` for every reported owner, or ``None`` when no path had an owner."""
+    return rpm_provenance.evaluate(
+        files, searches, packages, schema=SCHEMA, contract_version=CONTRACT_VERSION, max_files=MAX_FILES,
         accepts_path=request_key_path, label='request-key', role_key='request_key_file',
         describe=lambda path: 'config' if path == CONFIG else 'drop_in')
