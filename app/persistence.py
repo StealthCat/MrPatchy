@@ -1073,6 +1073,14 @@ def cups_uri_disclosable(value):
     return query<0 or all(part.split('=',1)[0].lower() in CUPS_URI_QUERY_KEYS for part in re.split(r'[&+]',value[query+1:]))
 
 
+CUPS_SCHEME=re.compile(r'[A-Za-z][A-Za-z0-9+.-]{0,63}:')
+
+
+def cups_scheme_only(value):
+    """Whether a DeviceURI value is only '<scheme>:', the form agents send for a withheld (inexact) URI."""
+    return isinstance(value,str) and CUPS_SCHEME.fullmatch(value) is not None and value.lower()!='file:'
+
+
 def _cups_lines_ok(numbers,limit):
     return isinstance(numbers,list) and len(numbers)<=limit and all(type(n) is int and 1<=n<=CUPS_LINE_NUMBER for n in numbers) and numbers==sorted(set(numbers))
 
@@ -1123,8 +1131,9 @@ def validate_cups(report,path):
             if directive.lower()=='deviceuri' and not cups_uri_disclosable(value):raise ValueError('CUPS DeviceURI not withheld by agents')
     if set(report['long_lines'])&numbers:raise ValueError('Invalid CUPS long lines')
     uris={i['line'] for i in items if i['directive'].lower()=='deviceuri' and i['value'] is not None}
-    # Agents withhold an inexact DeviceURI value entirely, so an inexact line must arrive without text.
-    withheld={i['line'] for i in items if i['directive'].lower()=='deviceuri' and i['value'] is None}
+    # Agents withhold an inexact DeviceURI value: an inexact line arrives without text, or (newer agents) with only
+    # the '<scheme>:' of a backend that exists under the packaged ServerBin.
+    withheld={i['line'] for i in items if i['directive'].lower()=='deviceuri' and (i['value'] is None or cups_scheme_only(i['value']))}
     if not set(report['credentials_removed'])<=uris or not set(report['inexact'])<=withheld:raise ValueError('Invalid CUPS URI lines')
 
 
