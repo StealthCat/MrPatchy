@@ -200,3 +200,16 @@ def test_large_inventory_keeps_bounded_request_key_sidecars_valid():
     inv['request_key_dpkg']['error'] = None
     with pytest.raises(ValueError):
         persistence.validate(inv, entry_limit=1024)
+
+
+
+def test_entry_bytes_bound_collection_before_receipt_assembly(tree, monkeypatch):
+    roots, counts = tree
+    counts[roots[0]] = 1024
+    monkeypatch.setattr(agent.os, 'readlink', lambda *a, **k: '/' + 'x' * 4095)
+    report = agent.persistence_inventory(time.monotonic() + 15, entry_limit=1024)
+    assert report['state'] == 'incomplete'
+    assert 0 < len(report['entries']) < 256
+    assert sum(len(json.dumps(row).encode()) for row in report['entries']) <= agent.PERSISTENCE_ENTRY_BYTES
+    assert report['unwalked_roots'] == list(roots)
+    persistence.validate(report, entry_limit=1024)

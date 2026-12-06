@@ -5385,6 +5385,7 @@ def inspect_systemd_manager(bounded, deadline):
 
 
 PERSISTENCE_ENTRY_LIMIT = 1024
+PERSISTENCE_ENTRY_BYTES = 1_000_000
 
 
 def persistence_entry_budget(value=None):
@@ -5406,6 +5407,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
     # unsorted scandir() stream, which is the readdir() order /sbin/request-key reads them in.
     if entry_limit is not None:report['entry_limit']=limit
     visited_roots=set();current_root=None
+    entry_bytes=0
     if cron_jobs:report['request_key_order']=[]
     request_key_md5={};lvm_md5={}
     fail2ban_reports=[]
@@ -5427,6 +5429,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         runit_directories['entries'].append({'path': path_text, 'mode': stat.S_IMODE(os.fstat(fd).st_mode)})
 
     def capture(directory_fd,directory,name):
+        nonlocal entry_bytes
         path=directory/name;fd=None;form=cron_format(path) if cron_jobs else None;at_name=at_job_name(path) if cron_jobs else None;anacron=cron_jobs and str(path)==ANACRONTAB;tcpw=cron_jobs and str(path) in TCP_WRAPPERS_FILES;kdump=cron_jobs and str(path)==KDUMP_CONF;request_key=cron_jobs and request_key_reads(str(path));autofs=cron_jobs and str(path)==AUTOFS_MASTER;clamav=CLAMAV_FILES.get(str(path)) if cron_jobs else None;lvm=cron_jobs and lvm_reads(str(path));rsnapshot=cron_jobs and str(path)==RSNAPSHOT_CONF;content=bytearray() if form or at_name or anacron or tcpw or kdump or request_key or autofs or clamav or lvm or rsnapshot else None
         dovecot=cron_jobs and dovecot_reads(str(path))
         if dovecot and content is None:content=bytearray()
@@ -5554,16 +5557,22 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
             if dbus and row['kind']=='regular':
                 row['dbus_service']=parse_dbus_service(bytes(content))
             if fail2ban and row['kind']=='regular':
-                row['fail2ban']=parse_fail2ban_ini(bytes(content));fail2ban_reports.append(row['fail2ban'])
+                row['fail2ban']=parse_fail2ban_ini(bytes(content))
             if syslog_ng_options and row['kind']=='regular':
                 row['syslog_ng_options']=parse_syslog_ng_options(bytes(content))
+            encoded_size=len(json.dumps(row).encode())
+            if entry_bytes+encoded_size>PERSISTENCE_ENTRY_BYTES:
+                raise TimeoutError('Persistence inventory byte budget exhausted')
+            entry_bytes+=encoded_size
             report['entries'].append(row)
+            if fail2ban and row['kind']=='regular':fail2ban_reports.append(row['fail2ban'])
             if request_key and row['kind']=='regular' and str(directory)==REQUEST_KEY_DIR:
                 report['request_key_order'].append(str(path))
             if request_key and row['kind']=='regular':
                 request_key_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
             if lvm and row['kind']=='regular':
                 lvm_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
+        except TimeoutError:raise
         except (OSError,ValueError) as error:gap(path,type(error).__name__)
         finally:
             if fd is not None:os.close(fd)
