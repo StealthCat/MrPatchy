@@ -228,7 +228,7 @@ def validate_request_key_order(order,entries):
     """Newer agents report the readdir() order their walk met each captured request-key drop-in (#1632).
 
     It must name every captured regular drop-in request-key reads exactly once, and nothing else."""
-    if not isinstance(order,list) or len(order)>256 or not all(isinstance(p,str) for p in order) or len(set(order))!=len(order):
+    if not isinstance(order,list) or len(order)>PERSISTENCE_ENTRY_LIMIT or not all(isinstance(p,str) for p in order) or len(set(order))!=len(order):
         raise ValueError('Invalid request-key drop-in order')
     if set(order)!=set(request_key_dropins(entries)):raise ValueError('Invalid request-key drop-in order')
 
@@ -266,7 +266,7 @@ def _validate_dpkg(report,expected,max_files,label):
     message=f'Invalid {label} package evidence'
     if not isinstance(report,dict) or set(report)!=REQUEST_KEY_DPKG_KEYS:raise ValueError(message)
     files=report['files']
-    if not isinstance(files,list) or not files or len(files)>256:raise ValueError(message)
+    if not isinstance(files,list) or not files or len(files)>PERSISTENCE_ENTRY_LIMIT:raise ValueError(message)
     paths=[]
     for item in files:
         if not isinstance(item,dict) or set(item)!={'path','md5'} or not isinstance(item['path'],str) or not isinstance(item['md5'],str) or not re.fullmatch('[a-f0-9]{32}',item['md5']):
@@ -1895,7 +1895,10 @@ def validate_runit_directories(report, scope, missing, files):
         seen.add(path)
 
 
-def validate(inventory):
+PERSISTENCE_ENTRY_LIMIT = 1024
+
+
+def validate(inventory,*,entry_limit=None):
     if not isinstance(inventory,dict) or inventory.get('state') not in ('collected','incomplete'):
         raise ValueError('Invalid persistence inventory')
     scope=inventory.get('scope');entries=inventory.get('entries');gaps=inventory.get('gaps');missing=inventory.get('missing_roots')
@@ -1911,7 +1914,16 @@ def validate(inventory):
         if '/etc/systemd/system' not in scope:
             raise ValueError('Unscoped systemd manager report')
         validate_systemd_manager(inventory['systemd_manager'])
-    if not isinstance(entries,list) or len(entries)>256 or not isinstance(gaps,list) or len(gaps)>50 or not all(isinstance(g,str) and len(g)<=8192 for g in gaps):
+    limit=inventory.get('entry_limit',256)
+    if type(limit) is not int or not 1<=limit<=PERSISTENCE_ENTRY_LIMIT:
+        raise ValueError('Invalid persistence entry budget')
+    if entry_limit is not None and (type(entry_limit) is not int or not 1<=entry_limit<=PERSISTENCE_ENTRY_LIMIT or limit>entry_limit):
+        raise ValueError('Unrequested persistence entry budget')
+    unwalked=inventory.get('unwalked_roots',[])
+    if (not isinstance(unwalked,list) or any(p not in scope for p in unwalked)
+            or len(unwalked)!=len(set(unwalked)) or (unwalked and inventory['state']!='incomplete')):
+        raise ValueError('Invalid unwalked persistence roots')
+    if not isinstance(entries,list) or len(entries)>limit or not isinstance(gaps,list) or len(gaps)>50 or not all(isinstance(g,str) and len(g)<=8192 for g in gaps):
         raise ValueError('Invalid persistence coverage')
     if not isinstance(missing,list) or any(p not in scope for p in missing):raise ValueError('Invalid missing persistence roots')
     if type(inventory.get('skipped')) is not int or inventory['skipped']<0:raise ValueError('Invalid persistence skipped count')

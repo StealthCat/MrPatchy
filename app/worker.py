@@ -568,6 +568,9 @@ def execute_locked(job_id):
                         raise ValueError('Persistence monitoring policy changed; scheduled inspection cancelled before remote access')
                 # Opt in to parsed crontab jobs: controllers that strip them from change evidence ask for them.
                 request={'action':'security-inspect','packages':job.payload['packages'],'persistence':job.payload['persistence'],'cron_jobs':True}
+                if job.payload['persistence']:
+                    from .persistence import PERSISTENCE_ENTRY_LIMIT
+                    request['persistence_entry_limit']=PERSISTENCE_ENTRY_LIMIT
                 paths=job.payload.get('custom_paths',[])
                 if paths:
                     from target.agent import validate_custom_paths
@@ -576,7 +579,8 @@ def execute_locked(job_id):
                 result=ssh.call(h,request,timeout=210)
                 if paths and set((result.get('persistence') or {}).get('scope',[]))!=set(expected_scope):
                     raise ValueError('Custom inventory scope was not returned; update target helpers')
-                incidents.record_inspection(s,h.id,job.id,result)
+                incidents.record_inspection(s,h.id,job.id,result,
+                    persistence_entry_limit=request.get('persistence_entry_limit',256))
                 job.output=json.dumps({'state':result.get('state'),'packages':len(result.get('packages',[])),
                                        'persistence_entries':len((result.get('persistence') or {}).get('entries',[]))})
             elif job.action in process_response.ACTIONS:
