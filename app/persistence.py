@@ -1857,6 +1857,20 @@ def validate_systemctl_release(report):
     raise ValueError('Invalid systemctl release report')
 
 
+def validate_systemd_manager(report):
+    """Running PID 1 manager release (#702); the same normalized shape as the installed release."""
+    if not isinstance(report, dict):
+        raise ValueError('Invalid systemd manager report')
+    state = report.get('state')
+    if state == 'observed':
+        release = report.get('release')
+        if set(report) == {'state', 'release'} and type(release) is int and 1 <= release <= 9999:
+            return
+    elif state in ('not_booted', 'unavailable', 'unrecognized') and set(report) == {'state'}:
+        return
+    raise ValueError('Invalid systemd manager report')
+
+
 # 50 built-in paths plus 16 custom paths exceeded 64 when pam_namespace joined built-in scope (#1564).
 MAX_SCOPE=128
 RUNIT_DIRECTORY_ROOTS = ('/etc/service', '/etc/runit', '/etc/sv')
@@ -1893,6 +1907,10 @@ def validate(inventory):
         if '/etc/systemd/system' not in scope:
             raise ValueError('Unscoped systemctl release report')
         validate_systemctl_release(inventory['systemctl_release'])
+    if 'systemd_manager' in inventory:
+        if '/etc/systemd/system' not in scope:
+            raise ValueError('Unscoped systemd manager report')
+        validate_systemd_manager(inventory['systemd_manager'])
     if not isinstance(entries,list) or len(entries)>256 or not isinstance(gaps,list) or len(gaps)>50 or not all(isinstance(g,str) and len(g)<=8192 for g in gaps):
         raise ValueError('Invalid persistence coverage')
     if not isinstance(missing,list) or any(p not in scope for p in missing):raise ValueError('Invalid missing persistence roots')

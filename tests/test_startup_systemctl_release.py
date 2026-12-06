@@ -12,6 +12,12 @@ from app import persistence, startup_inventory, systemd_units
 from target import agent, bridge
 
 
+@pytest.fixture(autouse=True)
+def not_booted(monkeypatch):
+    """Existing installed-release cases run as on a host without a running systemd manager."""
+    monkeypatch.setattr(agent, 'SYSTEMD_BOOTED_MARKER', '/nonexistent/mrpatchy-test/systemd')
+
+
 def inventory():
     return {
         'scope': ['/etc/systemd/system'], 'entries': [], 'entries_examined': 0,
@@ -126,7 +132,7 @@ def test_coverage_label_reports_version_and_limits(observed, label):
     persistence.validate(source)
     row = next(row for row in startup_inventory.catalog_rows(source) if row['id'] == 'systemd_local')
     assert label in row['label']
-    assert 'running manager version unobserved' in row['label']
+    assert 'running manager release not reported by this agent version' in row['label']
 
 
 @pytest.mark.skipif(sys.platform != 'linux' or not shutil.which('systemctl'), reason='native systemctl required')

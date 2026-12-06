@@ -5347,6 +5347,43 @@ def inspect_systemctl_release(bounded, deadline):
     return {'state': 'observed', 'release': int(match[1])}
 
 
+SYSTEMD_BOOTED_MARKER = '/run/systemd/system'
+
+
+def inspect_systemd_manager(bounded, deadline):
+    """Read the running systemd manager's (PID 1) release with one bounded property query.
+
+    ``systemctl show`` without a unit reads manager properties from PID 1 and
+    starts, stops or reloads nothing. Only the normalized release is kept.
+    """
+    # sd_booted(3): the running init is systemd only when this directory exists.
+    try:
+        if not stat.S_ISDIR(os.lstat(SYSTEMD_BOOTED_MARKER).st_mode):
+            return {'state': 'not_booted'}
+    except FileNotFoundError:
+        return {'state': 'not_booted'}
+    except OSError:
+        return {'state': 'unavailable'}
+    remaining = min(2, deadline - time.monotonic())
+    if remaining <= 0:
+        return {'state': 'unavailable'}
+    try:
+        output, _ = bounded(
+            ['systemctl', 'show', '--property=Version', '--value'], timeout=remaining, limit=4096,
+            env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C', 'SYSTEMD_COLORS': '0', 'SYSTEMD_PAGER': ''},
+        )
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+        return {'state': 'unavailable'}
+    if len(output) > 4096 or '\x00' in output:
+        return {'state': 'unrecognized'}
+    lines = output.rstrip('\n').split('\n')
+    # The Version property is the build's version string, e.g. 255.4-1ubuntu8.12, 252-46.el9_5.2 or 219.
+    match = re.fullmatch(r'([1-9][0-9]{0,3})(?:[.~+-][\x21-\x7e]{1,127})?', lines[0].rstrip(' \t\r')) if len(lines) == 1 else None
+    if not match:
+        return {'state': 'unrecognized'}
+    return {'state': 'observed', 'release': int(match[1])}
+
+
 def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
     paths=[] if custom_paths is None else custom_paths
     scope=validate_custom_paths(paths)
@@ -5660,11 +5697,12 @@ def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False
     context = report['persistence']
     if context is not None and cron_jobs is True and '/etc/systemd/system' in context['scope']:
         context['systemctl_release'] = inspect_systemctl_release(bounded, deadline)
+        context['systemd_manager'] = inspect_systemd_manager(bounded, deadline)
         report['finished'] = time.time()
         # Keep the same inspection receipt bound as the controller (app/incidents.py).
         if len(json.dumps(report)) <= 2_000_000:
             return report
-        del context['systemctl_release']
+        del context['systemctl_release'], context['systemd_manager']
     report['finished']=time.time()
     inventory = report['persistence']
     if inventory is not None and 'runit_directories' in inventory and len(json.dumps(report)) > SECURITY_INSPECTION_REPORT_LIMIT:
