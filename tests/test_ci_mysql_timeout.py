@@ -39,25 +39,25 @@ def test_mysql_pytest_reports_slowest_tests_without_deselecting_any():
 
 
 
-def test_mysql_service_commit_durability_is_relaxed_before_pytest():
-    # The per-test schema rebuild is fsync-bound, so slow runner disks set the
-    # shard time (#1583). Only the disposable CI service is changed, before
-    # any test runs, and the step proves the settings took effect.
+def test_mysql_service_datadir_is_in_memory_and_verified_before_pytest():
+    # The per-test schema rebuild is DDL- and fsync-bound, so runner disk speed
+    # set the shard time (#1583). Only the disposable CI service keeps its
+    # datadir on tmpfs, and a bounded step proves the mount before any test.
     job = _mysql_job()
+    service = job["services"]["mysql"]
+    assert service["image"] == "mysql:8.4"
+    assert service["options"].split()[:2] == ["--tmpfs", "/var/lib/mysql:rw"]
+    assert "--health-cmd=" in service["options"]
     steps = job["steps"]
     names = [s.get("name") for s in steps]
-    relax = steps[names.index("Relax disposable MySQL commit durability")]
+    check_index = names.index("Disposable MySQL datadir is in memory")
     pytest_index = next(i for i, s in enumerate(steps) if "pytest" in s.get("run", ""))
-    assert names.index("Relax disposable MySQL commit durability") < pytest_index
-    assert relax["shell"] == "python" and relax.get("timeout-minutes", 99) <= 2
-    script = relax["run"]
-    assert "host='127.0.0.1', port=3306" in script
-    assert "password='disposable-root-password'" in script
-    assert job["services"]["mysql"]["env"]["MYSQL_ROOT_PASSWORD"] == "disposable-root-password"
-    for setting in ("innodb_flush_log_at_trx_commit = 0", "sync_binlog = 0"):
-        assert f"SET GLOBAL {setting}" in script
-    assert "assert (int(flush), int(sync)) == (0, 0)" in script
-
+    assert check_index < pytest_index
+    check = steps[check_index]
+    assert check.get("timeout-minutes", 99) <= 2
+    assert check["env"]["MYSQL_CONTAINER"] == "${{ job.services.mysql.id }}"
+    assert "grep -q '\"/var/lib/mysql\"'" in check["run"]
+    assert "/var/lib/mysql tmpfs" in check["run"]
 
 
 def _collect_shards(items, *, mysql):

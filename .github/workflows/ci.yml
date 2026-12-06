@@ -272,7 +272,9 @@ jobs:
           MYSQL_USER: mrpatchy_test
           MYSQL_PASSWORD: disposable-test-password
         ports: ['3306:3306']
+        # The datadir lives in memory: see "Disposable MySQL datadir is in memory".
         options: >-
+          --tmpfs /var/lib/mysql:rw
           --health-cmd="mysqladmin ping -h localhost -pdisposable-root-password"
           --health-interval=5s --health-timeout=5s --health-retries=20
     env:
@@ -291,24 +293,21 @@ jobs:
           bash .github/scripts/configure-ci-apt.sh --probe-mirrors
           sudo sh tests/fixtures/ci-apt-update.sh && sudo apt-get install -y --no-install-recommends restic mariadb-client
       - run: pip install -r requirements-dev.txt
-      # The client fixture rebuilds the schema for every test, so shard time is
-      # dominated by fsync-bound DDL and job runtimes follow runner disk speed
-      # (#1583). This throwaway service never needs crash durability, so stop
-      # flushing the redo log and binary log on every commit. Every test still
-      # runs against the same MySQL 8.4 engine and SQL semantics.
-      - name: Relax disposable MySQL commit durability
+      # The client fixture drops and recreates every table for each test, so
+      # shard time is dominated by DDL file creation and fsync, and job
+      # runtimes followed runner disk speed (#1583). The throwaway service keeps
+      # its datadir on tmpfs. Every test still runs against MySQL 8.4 with the
+      # same engine, SQL semantics and shard assignment. This step proves the
+      # mount is in place before any test runs.
+      - name: Disposable MySQL datadir is in memory
         timeout-minutes: 2
-        shell: python
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
         run: |
-          import pymysql
-          db = pymysql.connect(host='127.0.0.1', port=3306, user='root', password='disposable-root-password')
-          with db.cursor() as cur:
-              cur.execute('SET GLOBAL innodb_flush_log_at_trx_commit = 0')
-              cur.execute('SET GLOBAL sync_binlog = 0')
-              cur.execute('SELECT @@version, @@innodb_flush_log_at_trx_commit, @@sync_binlog')
-              version, flush, sync = cur.fetchone()
-          print(f'MySQL {version}: innodb_flush_log_at_trx_commit={flush} sync_binlog={sync}')
-          assert (int(flush), int(sync)) == (0, 0)
+          tmpfs=$(docker inspect --format '{{json .HostConfig.Tmpfs}}' "$MYSQL_CONTAINER")
+          echo "MySQL service tmpfs: $tmpfs"
+          grep -q '"/var/lib/mysql"' <<<"$tmpfs"
+          docker exec "$MYSQL_CONTAINER" sh -c 'grep " /var/lib/mysql tmpfs " /proc/mounts'
       # --durations keeps per-test timing in the log so shard imbalance stays visible.
       - run: python -m pytest -q --durations=25
 
