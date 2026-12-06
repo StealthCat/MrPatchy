@@ -228,7 +228,7 @@ def validate_request_key_order(order,entries):
     """Newer agents report the readdir() order their walk met each captured request-key drop-in (#1632).
 
     It must name every captured regular drop-in request-key reads exactly once, and nothing else."""
-    if not isinstance(order,list) or len(order)>256 or not all(isinstance(p,str) for p in order) or len(set(order))!=len(order):
+    if not isinstance(order,list) or len(order)>PERSISTENCE_ENTRY_LIMIT or not all(isinstance(p,str) for p in order) or len(set(order))!=len(order):
         raise ValueError('Invalid request-key drop-in order')
     if set(order)!=set(request_key_dropins(entries)):raise ValueError('Invalid request-key drop-in order')
 
@@ -266,7 +266,7 @@ def _validate_dpkg(report,expected,max_files,label):
     message=f'Invalid {label} package evidence'
     if not isinstance(report,dict) or set(report)!=REQUEST_KEY_DPKG_KEYS:raise ValueError(message)
     files=report['files']
-    if not isinstance(files,list) or not files or len(files)>256:raise ValueError(message)
+    if not isinstance(files,list) or not files or len(files)>PERSISTENCE_ENTRY_LIMIT:raise ValueError(message)
     paths=[]
     for item in files:
         if not isinstance(item,dict) or set(item)!={'path','md5'} or not isinstance(item['path'],str) or not isinstance(item['md5'],str) or not re.fullmatch('[a-f0-9]{32}',item['md5']):
@@ -949,6 +949,30 @@ def validate_dhcpd_defaults(report,path):
     if any(n in names and interfaces[n] is None for n in DHCPD_INTERFACE_VARIABLES):raise ValueError('Invalid dhcpd defaults interfaces')
     if not isinstance(ltsp,dict) or set(ltsp)!={'4','6'} or any(v not in DHCPD_LTSP_STATES for v in ltsp.values()):raise ValueError('Invalid dhcpd defaults LTSP state')
     if not report['parsed'] and (names or any(v is not None for v in interfaces.values())):raise ValueError('Invalid dhcpd defaults')
+
+
+# syslog-ng option files (#1570 increment 4): agents read /etc/default/syslog-ng and /etc/sysconfig/syslog-ng with
+# systemd's environment-file grammar and keep only the SYSLOGNG_OPTS values, in file order, plus how many other
+# assignments they dropped. Values are bounded by the file the agent read; no other value is accepted.
+SYSLOG_NG_OPTION_FILES=('/etc/default/syslog-ng','/etc/sysconfig/syslog-ng')
+SYSLOG_NG_OPTIONS_ERRORS=('over_limit','binary','not_utf8')
+
+
+def validate_syslog_ng_options(report,path):
+    """Strictly validate a reduced syslog-ng option file (#1570 increment 4)."""
+    if path not in SYSLOG_NG_OPTION_FILES:raise ValueError('syslog-ng options outside the option files')
+    if not isinstance(report,dict) or set(report)!={'values','dropped','error'}:raise ValueError('Invalid syslog-ng options')
+    values,dropped,error=report['values'],report['dropped'],report['error']
+    if type(dropped) is not int or not 0<=dropped<=65536:raise ValueError('Invalid syslog-ng options')
+    if error is not None:
+        if error not in SYSLOG_NG_OPTIONS_ERRORS or values is not None or dropped:raise ValueError('Invalid syslog-ng options')
+        return
+    if not isinstance(values,list) or len(values)>64:raise ValueError('Invalid syslog-ng options')
+    total=0
+    for value in values:
+        if type(value) is not str or '\x00' in value or any(0xd800<=ord(c)<=0xdfff for c in value):raise ValueError('Invalid syslog-ng option value')
+        total+=len(value.encode('utf-8'))
+    if total>65536:raise ValueError('Invalid syslog-ng option value')
 
 
 def dhcpd_retained(tokens):
@@ -1816,8 +1840,8 @@ def validate_fail2ban(report,path):
 
 
 def metadata(row):
-    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/autofs configuration/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git/D-Bus service/fail2ban detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','ifplugd_defaults','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service','fail2ban')} if row is not None else None
+    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/autofs configuration/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git/D-Bus service/fail2ban and syslog-ng option detail, for comparisons and incident evidence."""
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','ifplugd_defaults','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service','fail2ban','syslog_ng_options')} if row is not None else None
 
 
 def validate_systemctl_release(report):
@@ -1831,6 +1855,20 @@ def validate_systemctl_release(report):
     elif state in ('unavailable', 'unrecognized') and set(report) == {'state'}:
         return
     raise ValueError('Invalid systemctl release report')
+
+
+def validate_systemd_manager(report):
+    """Running PID 1 manager release (#702); the same normalized shape as the installed release."""
+    if not isinstance(report, dict):
+        raise ValueError('Invalid systemd manager report')
+    state = report.get('state')
+    if state == 'observed':
+        release = report.get('release')
+        if set(report) == {'state', 'release'} and type(release) is int and 1 <= release <= 9999:
+            return
+    elif state in ('not_booted', 'unavailable', 'unrecognized') and set(report) == {'state'}:
+        return
+    raise ValueError('Invalid systemd manager report')
 
 
 # 50 built-in paths plus 16 custom paths exceeded 64 when pam_namespace joined built-in scope (#1564).
@@ -1890,7 +1928,10 @@ def validate_ifplugd_host(report,entries):
         seen.add(name)
 
 
-def validate(inventory):
+PERSISTENCE_ENTRY_LIMIT = 1024
+
+
+def validate(inventory,*,entry_limit=None):
     if not isinstance(inventory,dict) or inventory.get('state') not in ('collected','incomplete'):
         raise ValueError('Invalid persistence inventory')
     scope=inventory.get('scope');entries=inventory.get('entries');gaps=inventory.get('gaps');missing=inventory.get('missing_roots')
@@ -1902,7 +1943,20 @@ def validate(inventory):
         if '/etc/systemd/system' not in scope:
             raise ValueError('Unscoped systemctl release report')
         validate_systemctl_release(inventory['systemctl_release'])
-    if not isinstance(entries,list) or len(entries)>256 or not isinstance(gaps,list) or len(gaps)>50 or not all(isinstance(g,str) and len(g)<=8192 for g in gaps):
+    if 'systemd_manager' in inventory:
+        if '/etc/systemd/system' not in scope:
+            raise ValueError('Unscoped systemd manager report')
+        validate_systemd_manager(inventory['systemd_manager'])
+    limit=inventory.get('entry_limit',256)
+    if type(limit) is not int or not 1<=limit<=PERSISTENCE_ENTRY_LIMIT:
+        raise ValueError('Invalid persistence entry budget')
+    if entry_limit is not None and (type(entry_limit) is not int or not 1<=entry_limit<=PERSISTENCE_ENTRY_LIMIT or limit>entry_limit):
+        raise ValueError('Unrequested persistence entry budget')
+    unwalked=inventory.get('unwalked_roots',[])
+    if (not isinstance(unwalked,list) or any(p not in scope for p in unwalked)
+            or len(unwalked)!=len(set(unwalked)) or (unwalked and inventory['state']!='incomplete')):
+        raise ValueError('Invalid unwalked persistence roots')
+    if not isinstance(entries,list) or len(entries)>limit or not isinstance(gaps,list) or len(gaps)>50 or not all(isinstance(g,str) and len(g)<=8192 for g in gaps):
         raise ValueError('Invalid persistence coverage')
     if not isinstance(missing,list) or any(p not in scope for p in missing):raise ValueError('Invalid missing persistence roots')
     if type(inventory.get('skipped')) is not int or inventory['skipped']<0:raise ValueError('Invalid persistence skipped count')
@@ -1983,6 +2037,9 @@ def validate(inventory):
         if 'git_config' in row:
             if row['kind']!='regular':raise ValueError('git configuration entries require a regular file')
             validate_git_config(row['git_config'],path)
+        if 'syslog_ng_options' in row:
+            if row['kind']!='regular':raise ValueError('syslog-ng options require a regular file')
+            validate_syslog_ng_options(row['syslog_ng_options'],path)
         if 'collectd' in row:
             if row['kind']!='regular':raise ValueError('collectd items require a regular file')
             validate_collectd(row['collectd'],path)

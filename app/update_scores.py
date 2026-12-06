@@ -478,20 +478,20 @@ def run_one():
         subject = f'{len(batch)} pending updates'
         try:
             ai_policy.require(host_ids)
-            with host_lifecycle.activity(host_ids,'ai'):
-                key=unseal(encrypted)
-                with Session() as s:
-                    # Publish the diagnostic run only if every pending attempt
-                    # can be bound to it in the same transaction.
-                    linked = _write_owned(s, ids, now, '', state='running', run_id=new_run_id)
-                    if linked != len(ids):
-                        raise RuntimeError('Could not link every admitted package score to its run.')
-                    ai_runs.stage_run(s, 'update_scoring', cfg['ai_model'], subject=subject,
-                                      host_ids=host_ids, run_id=new_run_id)
-                    s.commit()
-                linked_run = new_run_id
-                with ai_runs.track('update_scoring', cfg['ai_model'], subject=subject,
-                                   host_ids=host_ids, run_id=linked_run):
+            key=unseal(encrypted)
+            with Session() as s:
+                # Publish the diagnostic run only if every pending attempt
+                # can be bound to it in the same transaction.
+                linked = _write_owned(s, ids, now, '', state='running', run_id=new_run_id)
+                if linked != len(ids):
+                    raise RuntimeError('Could not link every admitted package score to its run.')
+                ai_runs.stage_run(s, 'update_scoring', cfg['ai_model'], subject=subject,
+                                  host_ids=host_ids, run_id=new_run_id)
+                s.commit()
+            linked_run = new_run_id
+            with ai_runs.track('update_scoring', cfg['ai_model'], subject=subject,
+                               host_ids=host_ids, run_id=linked_run):
+                with host_lifecycle.activity(host_ids, 'ai'):
                     ai_runs.timing('admission', admission_seconds)
                     # An unknown timestamp could belong to the oldest update.
                     # Capture only diagnostic age, separate from provider evidence.
