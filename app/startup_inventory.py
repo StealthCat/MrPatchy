@@ -1797,6 +1797,87 @@ def pam_namespace_text_search(entry):
     return ' '.join(i['text'] for i in entry.get('pam_namespace',{}).get('lines',()))
 
 
+def ifplugd_actions_view(inventory):
+    """Evaluate app/ifplugd_actions for the default -r program, /etc/ifplugd/ifplugd.action, from the stored
+    Startup Files metadata (#1377 increment 8): the run target's kind, mode and SHA-256 and the recorded
+    /etc/ifplugd/action.d entries. Executability is any execute bit, as access(X_OK) is for root. Symlinks are not
+    followed, and a listing is used only when no recorded gap can concern it. An empty action.d cannot be told
+    from a missing one, so it stays unobserved. Each daemon's ARGS (-r, -x, -I) is not joined yet, so the result
+    covers the default run program with <interface> standing for each started interface. Never a safety verdict
+    and never authorizes a response."""
+    from . import ifplugd_actions
+    run,root=ifplugd_actions.DEFAULT_RUN,ifplugd_actions.ACTION_D
+    entries={e['path']:e for e in inventory['entries']}
+    missing=set(inventory['missing_roots']);gaps=[]
+
+    def covers(scope,path):return path==scope or path.startswith(scope.rstrip('/')+'/')
+
+    def concerns(gap,path):
+        if gap.startswith('Inventory:'):return True
+        where=gap.partition(': ')[0]
+        return covers(where,path) or covers(path,where)
+
+    def in_scope(path):return any(covers(s,path) for s in inventory['scope'])
+
+    def absent(path):return any(covers(m,path) for m in missing)
+
+    def listed(path):
+        # The agent records a gap as '<path>: <reason>' and stops listing at 50, so a directory listing is
+        # complete only when no recorded gap can concern it and no gap went unrecorded.
+        return in_scope(path) and not absent(path) and (inventory['state']=='collected' or (
+            inventory['skipped']<=len(inventory['gaps']) and not any(concerns(g,path) for g in inventory['gaps'])))
+
+    def target(path):
+        entry=entries.get(path)
+        if entry is None:
+            if absent(path):return {'state':'absent'}
+            if any(p.startswith(path+'/') for p in entries):return {'state':'present','kind':'directory'}
+            # Absent and an empty directory both make the exec fail, so a complete listing settles it.
+            if listed(posixpath.dirname(path)):return {'state':'absent'}
+            gaps.append({'code':'file_not_recorded','path':path,'blocking':True});return {'state':'unknown'}
+        if entry['kind']=='symlink':
+            gaps.append({'code':'symlink_not_followed','path':path,'blocking':True});return {'state':'unknown'}
+        return {'state':'present','kind':'regular','executable':bool(entry['mode']&0o111),'sha256':entry['sha256']}
+
+    children={}
+    for path in sorted(entries):
+        if not path.startswith(root+'/'):continue
+        name,_,rest=path[len(root)+1:].partition('/')
+        if rest:children[name]={'name':name,'kind':'directory'}
+        elif entries[path]['kind']=='symlink':
+            children[name]={'name':name,'kind':'unknown'}
+            gaps.append({'code':'symlink_not_followed','path':path,'blocking':True})
+        else:children[name]={'name':name,'kind':'regular','executable':bool(entries[path]['mode']&0o111),'sha256':entries[path]['sha256']}
+    if root in entries and entries[root]['kind']=='symlink':
+        listing={'state':'unknown'};gaps.append({'code':'symlink_not_followed','path':root,'blocking':True})
+    elif absent(root):listing={'state':'absent'}
+    elif not listed(root):listing={'state':'unknown'};gaps.append({'code':'listing_unobserved','path':root,'blocking':True})
+    elif not children:listing={'state':'unknown'};gaps.append({'code':'empty_or_absent','path':root,'blocking':True})
+    else:listing={'state':'listed','entries':list(children.values())}
+    try:
+        result=ifplugd_actions.resolve({'interface':'<interface>','args':{'state':'known','value':''},
+                                        'run_targets':{run:target(run)},'action_d':listing})
+    except ifplugd_actions.Invalid:
+        result=None;gaps.append({'code':'evaluation_refused','blocking':True})
+
+    def bounded(value):
+        if isinstance(value,str):return value[:300]
+        if isinstance(value,list):return [bounded(v) for v in value[:128]]
+        if isinstance(value,dict):return {k:bounded(v) for k,v in value.items()}
+        return value
+    events={}
+    if result is not None:
+        gaps+=[{**bounded(g),'blocking':True} for g in result['gaps']]
+        events={event:bounded(item) for event,item in result['events'].items()}
+    gaps.append({'code':'daemon_args_not_joined','detail':'ARGS can name another -r program, add an -x argument or set -I; '
+                 'this evaluation covers the default run program only','blocking':False})
+    daemon=result['daemon'] if result is not None else None
+    return {'run':run,'run_state':daemon.get('run_state') if daemon else None,'events':events,
+            'interface_placeholder':'<interface>','complete':not any(g['blocking'] for g in gaps),'gaps':gaps[:100],
+            'unobserved':result['unobserved'] if result is not None else [],
+            'origin':'not_assessed','authorizes_response':False,'contract_version':ifplugd_actions.CONTRACT_VERSION}
+
+
 def dkms_state(entry):
     """Whether a file dkms sources from /etc/dkms was reported, refused (NUL or invalid UTF-8) or not reported (older agent)."""
     if 'dkms' in entry:return 'parsed' if entry['dkms']['parsed'] else 'unparsed'
@@ -2925,6 +3006,9 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
     if persistence.PAM_NAMESPACE_CONF in inventory['scope']:
         holder=next((r for r in rows if r['path']==persistence.PAM_NAMESPACE_CONF),None) or next((r for r in rows if r['mechanism'] in _PAM_NAMESPACE_HOLDERS),None)
         if holder is not None:holder['pam_namespace']=pam_namespace_page_view(inventory)
+    # One ifplugd action evaluation (#1377), on ifplugd.action when it is listed, otherwise the first action.d row.
+    holder=next((r for r in rows if r['path']=='/etc/ifplugd/ifplugd.action'),None) or next((r for r in rows if r['path'].startswith('/etc/ifplugd/action.d/')),None)
+    if holder is not None:holder['ifplugd_actions']=ifplugd_actions_view(inventory)
     # One rsnapshot jobs evaluation (#1530), on /etc/rsnapshot.conf when it is listed, otherwise on the first listed
     # file that holds a job running rsnapshot, so jobs using -c files show even when the default file is absent.
     jobs_view=rsnapshot_invocations_view(inventory,loading)
