@@ -306,6 +306,15 @@ def defer(run_id,next_at):
         s.add(AIEvent(run_id=run_id,stage='deferred',message=message));s.commit()
 
 
+def stage_run(session, purpose, model, host_id='', subject='', host_ids=None, *, run_id=None):
+    """Stage a new run and its host links in the caller's transaction."""
+    row = AIRun(id=run_id or str(uuid.uuid4()), purpose=purpose, model=model, host_id=host_id, subject=subject)
+    session.add(row)
+    for member in set(host_ids or []) | ({host_id} if host_id else set()):
+        session.add(AIRunHost(run_id=row.id, host_id=member))
+    return row
+
+
 @contextmanager
 def track(purpose, model, host_id='', subject='', host_ids=None, run_id=None, *, new_run_id=None):
     # Callers can reserve ownership for a new ID before publishing the run.
@@ -319,10 +328,7 @@ def track(purpose, model, host_id='', subject='', host_ids=None, run_id=None, *,
             if not row or (row.purpose,row.model,row.host_id,row.subject,row.state)!=(purpose,model,host_id,subject,'running'):
                 raise ValueError('Pre-admitted AI run changed; refusing execution')
         else:
-            row = AIRun(id=new_run_id or str(uuid.uuid4()), purpose=purpose, model=model, host_id=host_id, subject=subject)
-            s.add(row)
-            for member in set(host_ids or []) | ({host_id} if host_id else set()):
-                s.add(AIRunHost(run_id=row.id,host_id=member))
+            row = stage_run(s, purpose, model, host_id, subject, host_ids, run_id=new_run_id)
             s.commit()
         identifier = row.id
     from . import ai_policy,ai_admission
