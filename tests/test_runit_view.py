@@ -404,3 +404,61 @@ def test_runit_directories_yield_to_existing_inspection_receipt_limit(monkeypatc
         assert result['persistence']['runit_directories'] == {'entries': [], 'truncated': True}
     else:
         assert 'runit_directories' not in result['persistence']
+
+
+UNITS = '/etc/systemd/system'
+WANTS = UNITS + '/multi-user.target.wants/runit.service'
+
+
+def boot(entries, **kw):
+    kw.setdefault('scope', (SERVICE, RUNIT, SV, UNITS))
+    return startup_inventory.runit_view(inventory(debian(*entries), **kw))['boot']
+
+
+def test_boot_enablement_link_is_reported_without_claiming_runsvdir_runs():
+    view = startup_inventory.runit_view(inventory(debian(link(WANTS, '/lib/systemd/system/runit.service')),
+                                                  scope=(SERVICE, RUNIT, SV, UNITS)))
+    b = view['boot']
+    assert b['state'] == 'linked' and b['complete'] is True and b['authorizes_response'] is False
+    assert b['links'] == [{'path': WANTS, 'directory': 'multi-user.target.wants', 'kind': 'symlink',
+                           'target': '/lib/systemd/system/runit.service'}]
+    assert b['local_unit'] is None and b['dropins'] == []
+    # A link is configuration evidence only: the supervisor stays unobserved and nothing becomes automatic.
+    assert codes(view)['supervisor_not_observed'] is True
+    assert all(p['automatic'] is None for s in view['services'] for p in s['programs'] if p['role'] == 'run')
+    assert 'PID 1' in b['not_evaluated']
+
+
+def test_boot_mask_wins_over_links_and_local_units_and_dropins_are_listed():
+    b = boot([link(UNITS + '/runit.service', '/dev/null'), link(WANTS, '/lib/systemd/system/runit.service')])
+    assert b['state'] == 'masked' and b['local_unit'] == 'mask' and len(b['links']) == 1
+    b = boot([entry(UNITS + '/runit.service', 0o644), entry(UNITS + '/runit.service.d/override.conf', 0o644),
+              entry(UNITS + '/runit.service.d/notes.txt', 0o644), link(UNITS + '/sysinit.target.requires/runit.service', '../runit.service')])
+    assert b['state'] == 'linked' and b['local_unit'] == 'fragment'
+    assert b['dropins'] == [UNITS + '/runit.service.d/override.conf']
+    assert b['links'][0]['directory'] == 'sysinit.target.requires'
+    b = boot([link(UNITS + '/runit.service', '/opt/runit.service')])
+    assert b['local_unit'] == 'link' and b['local_target'] == '/opt/runit.service' and b['state'] == 'no_link_observed'
+
+
+def test_boot_absence_needs_a_complete_walk_of_the_directory():
+    # Other units' links and similarly named files are not runit.service enablement.
+    unrelated = [link(UNITS + '/multi-user.target.wants/ssh.service', '/lib/systemd/system/ssh.service'),
+                 link(UNITS + '/multi-user.target.wants/runit.service.bak', '/dev/null'),
+                 link(UNITS + '/a/b.wants/runit.service', '/x')]
+    assert boot(unrelated)['state'] == 'no_link_observed'
+    # A missing /etc/systemd/system is observed absent; an incomplete walk or an unscoped directory proves nothing.
+    assert boot([], missing=(UNITS,))['state'] == 'no_link_observed'
+    assert boot([], state='incomplete')['state'] == 'not_observed'
+    assert boot([], scope=(SERVICE, RUNIT, SV))['state'] == 'not_observed'
+    assert boot([], scope=(SERVICE, RUNIT, SV))['directory_observed'] is False
+    # A recorded link is still reported from an incomplete collection.
+    assert boot([link(WANTS, '/lib/systemd/system/runit.service')], state='incomplete')['state'] == 'linked'
+
+
+def test_boot_lists_are_bounded():
+    many = [link(f'{UNITS}/t{i:02d}.target.wants/runit.service', '/x') for i in range(20)]
+    many += [entry(f'{UNITS}/runit.service.d/{i:02d}.conf', 0o644) for i in range(18)]
+    b = boot(many)
+    assert len(b['links']) == startup_inventory.RUNIT_MAX_BOOT_PATHS == 16 and b['links_omitted'] == 4
+    assert len(b['dropins']) == 16 and b['dropins_omitted'] == 2
