@@ -2182,9 +2182,15 @@ def request_key_owners(stdout):
 
 def request_key_dpkg(digests,deadline):
     """dpkg-query evidence for the request-key files in ``digests`` (path -> md5 of the hashed bytes)."""
+    return dpkg_evidence(digests,deadline,REQUEST_KEY_DPKG_FILES)
+
+
+def dpkg_evidence(digests,deadline,max_files):
+    """Bounded dpkg-query -S/-W evidence for ``digests`` (path -> md5 of the hashed bytes). Shared by the
+    request-key (#1632) and LVM cascade (#1599) collectors; the controller classifies the raw output."""
     files=[{'path':path,'md5':digests[path]} for path in sorted(digests)]
     result={'files':files,'search':None,'packages':None,'error':None}
-    if len(files)>REQUEST_KEY_DPKG_FILES:
+    if len(files)>max_files:
         result['error']='too_many_files';return result
     bounded=_bridge().bounded
     try:
@@ -2439,6 +2445,10 @@ LVM_SPACE = ' \t\n\v\f\r'
 # devices/ and profile/ are never walked. The root is built-in only while no custom path overlaps it,
 # exactly like the PostgreSQL data root, so a saved custom /etc/lvm (or a path inside it) keeps its walk.
 LVM_TAG_ROOT = '/etc/lvm'
+# Package-database evidence for the LVM cascade files the walk hashed (#1599 increment 7): the same bounded
+# dpkg-query -S/-W collection as request-key, classified by app/lvm_provenance. lvm.conf, lvmlocal.conf
+# and at most 64 host-tag files (app/lvm_provenance.MAX_FILES).
+LVM_DPKG_FILES = 66
 LVM_TAG_NAME = re.compile(r'lvm_([A-Za-z0-9._+-]+)\.conf')
 LVM_TAG_FILES = 64
 
@@ -2689,6 +2699,90 @@ def parse_rsnapshot_conf(data):
             if first not in result['inexact']:result['inexact'].append(first)
         result['statements'].append({'line':first,'end':i,'directive':var,'values':values})
     return result
+
+# fail2ban jails (#1263 increment 3): each jail-family file (/etc/fail2ban/*.conf|*.local and jail.d/*.conf|*.local)
+# is parsed, from the hashed bytes, with the standard library parser and the options fail2ban 1.0.2 uses (inline ';'
+# comments, strict, no interpolation). Nothing is run and no include is followed. After the walk only the keys
+# app/fail2ban_jails reads (FAIL2BAN_READ) and every key their values interpolate (%(name)s, %(section/name)s) are
+# reported, across all files; every other key is withheld and counted. A reported key whose name looks like a
+# secret has its value replaced with None, so passwords and tokens never leave the server.
+FAIL2BAN_DIR = '/etc/fail2ban'
+FAIL2BAN_JAIL_D = FAIL2BAN_DIR + '/jail.d'
+FAIL2BAN_READ = frozenset(('before', 'after', 'enabled', 'backend', 'maxretry', 'maxmatches', 'findtime', 'bantime',
+                           'bantime.increment', 'bantime.factor', 'bantime.formula', 'bantime.multipliers',
+                           'bantime.maxtime', 'bantime.rndtime', 'bantime.overalljails', 'ignorecommand', 'ignoreself',
+                           'ignoreip', 'ignorecache', 'filter', 'logtimezone', 'logencoding', 'logpath', 'action',
+                           'usedns', 'prefregex', 'ignoreregex', 'failregex', 'maxlines', 'datepattern', 'journalmatch'))
+FAIL2BAN_SECRET = re.compile(r'pass|secret|token|api[_.-]?key|credential|private', re.I)
+FAIL2BAN_REFERENCE = re.compile(r'%\(([^)]*)\)s')
+FAIL2BAN_KEY = re.compile(r'[^\s=:\[\]#;]+')
+FAIL2BAN_SECTION = re.compile(r'[^\x00-\x1f\x7f\[\]]+')
+FAIL2BAN_SECTION_LIMIT = 512
+FAIL2BAN_VALUE_LIMIT = 8192
+FAIL2BAN_REPORTED_LIMIT = 4096
+
+
+def fail2ban_reads(path):
+    directory, _, name = path.rpartition('/')
+    return directory in (FAIL2BAN_DIR, FAIL2BAN_JAIL_D) and name.endswith(('.conf', '.local'))
+
+
+def parse_fail2ban_ini(data):
+    """Parse one jail-family file as fail2ban's ConfigParser reads it; keys are reduced later (fail2ban_finalize)."""
+    import configparser
+    def failed(error):return {'parsed': False, 'error': error, 'sections': [], 'withheld': 0}
+    if b'\0' in data:return failed('nul_byte')
+    try:text = data.decode('utf-8')
+    except UnicodeDecodeError:return failed('invalid_utf8')
+    parser = configparser.RawConfigParser(inline_comment_prefixes=(';',))
+    try:parser.read_string(text.replace('\r\n', '\n').replace('\r', '\n'))
+    except configparser.Error:return failed('parse_error')
+    sections = [('DEFAULT', parser.defaults())] if parser.defaults() else []
+    sections += [(name, parser._sections[name]) for name in parser.sections()]
+    if len(sections) > FAIL2BAN_SECTION_LIMIT:return failed('too_large')
+    for name, keys in sections:
+        if not FAIL2BAN_SECTION.fullmatch(name) or name != name.strip() or re.search(r'\s;', name):
+            return failed('unsupported_section')
+        if any(not isinstance(v, str) or len(v) > FAIL2BAN_VALUE_LIMIT for v in keys.values()):return failed('too_large')
+    return {'parsed': True, 'error': None, 'sections': [[name, [[k, v] for k, v in keys.items()]] for name, keys in sections],
+            'withheld': 0}
+
+
+def fail2ban_references(value):
+    """Option names a value interpolates, as BasicInterpolation and fail2ban's %(section/option)s mapping read them."""
+    names = set()
+    for ref in FAIL2BAN_REFERENCE.findall(value):
+        names.add(ref.lower())
+        if '/' in ref:names.add(ref.split('/', 1)[1].lower())
+    return names
+
+
+def fail2ban_finalize(reports):
+    """Keep FAIL2BAN_READ and their interpolation closure across all reduced files; withhold and count the rest."""
+    parsed = [r for r in reports if r['parsed']]
+    values = [(k, v) for r in parsed for _, keys in r['sections'] for k, v in keys]
+    needed = set(FAIL2BAN_READ);pending = list(needed)
+    by_name = {}
+    for k, v in values:by_name.setdefault(k, []).append(v)
+    while pending:
+        for v in by_name.get(pending.pop(), ()):
+            for name in fail2ban_references(v) - needed:
+                needed.add(name);pending.append(name)
+    total = 0
+    for report in parsed:
+        sections = []
+        for name, keys in report['sections']:
+            kept = []
+            for k, v in keys:
+                if k not in needed:report['withheld'] += 1;continue
+                kept.append([k, None if FAIL2BAN_SECRET.search(k) else v])
+            sections.append([name, kept])
+        total += sum(len(keys) for _, keys in sections)
+        if any(not FAIL2BAN_KEY.fullmatch(k) for _, keys in sections for k, _ in keys):
+            report.update(parsed=False, error='unsupported_key', sections=[], withheld=0);continue
+        report['sections'] = sections
+    if total > FAIL2BAN_REPORTED_LIMIT:
+        for report in parsed:report.update(parsed=False, error='too_large', sections=[], withheld=0)
 
 # System git configuration (#1535): /etc/gitconfig is parsed, from the hashed bytes, with a copy of the git 2.43
 # config.c rules app/git_system_config.parse_config follows. Nothing is run, no include is opened and no command
@@ -4602,6 +4696,89 @@ def dhcpd_ltsp_state(path):
     return 'regular' if stat.S_ISREG(info.st_mode) else 'not_regular'
 
 
+# syslog-ng option files (#1570 increment 4): /etc/default/syslog-ng and /etc/sysconfig/syslog-ng are read, from
+# the exact hashed bytes, with systemd 255's environment-file grammar (a port of app/syslog_ng_service
+# parse_environment_file) and reduced to their SYSLOGNG_OPTS values in file order. Every other variable, and its
+# value, is dropped; only how many were dropped is kept. Nothing is sourced or run.
+SYSLOG_NG_OPTION_FILES=('/etc/default/syslog-ng','/etc/sysconfig/syslog-ng')
+SYSLOG_NG_OPTIONS_LIMIT=65536
+SYSLOG_NG_OPTIONS_VALUES=64
+
+
+def systemd_environment_assignments(text):
+    """(key,value) pairs in file order, with systemd 255's environment-file grammar (load_env_file)."""
+    out=[];state='pre_key';key=[];value=[];key_ws=-1;value_ws=-1;newline='\n\r';white=' \t\n\r'
+    for c in text:
+        if state=='pre_key':
+            if c in '#;':state='comment'
+            elif c not in white:state,key,key_ws='key',[c],-1
+        elif state=='key':
+            if c in newline:state='pre_key'
+            elif c=='=':
+                if key_ws>=0:del key[key_ws:]
+                state,value,value_ws='pre_value',[],-1
+            else:
+                if c in white:
+                    if key_ws<0:key_ws=len(key)
+                else:key_ws=-1
+                key.append(c)
+        elif state=='pre_value':
+            if c in newline:state='pre_key';out.append((''.join(key),''.join(value)))
+            elif c=="'":state='single'
+            elif c=='"':state='double'
+            elif c=='\\':state='value_escape'
+            elif c not in white:state,value_ws='value',-1;value.append(c)
+        elif state=='value':
+            if c in newline:
+                state='pre_key'
+                if value_ws>=0:del value[value_ws:]
+                out.append((''.join(key),''.join(value)))
+            elif c=='\\':state,value_ws='value_escape',-1
+            else:
+                if c in white:
+                    if value_ws<0:value_ws=len(value)
+                else:value_ws=-1
+                value.append(c)
+        elif state=='value_escape':
+            state='value'
+            if c not in newline:value.append(c)
+        elif state=='single':
+            if c=="'":state='pre_value'
+            else:value.append(c)
+        elif state=='double':
+            if c=='"':state='pre_value'
+            elif c=='\\':state='double_escape'
+            else:value.append(c)
+        elif state=='double_escape':
+            state='double'
+            if c in '"\\`$':value.append(c)
+            elif c!='\n':value.append('\\');value.append(c)
+        elif state=='comment':
+            if c=='\\':state='comment_escape'
+            elif c in newline:state='pre_key'
+        elif state=='comment_escape':
+            # Since systemd 254 an escaped newline ends the comment instead of continuing it.
+            state='pre_key' if c in newline else 'comment'
+    if state in ('pre_value','value','value_escape','single','double','double_escape'):
+        if state=='value' and value_ws>=0:del value[value_ws:]
+        out.append((''.join(key),''.join(value)))
+    return out
+
+
+def parse_syslog_ng_options(data):
+    """Reduce a syslog-ng option file to its SYSLOGNG_OPTS values (#1570). Other variables are dropped unread."""
+    result={'values':None,'dropped':0,'error':None}
+    if len(data)>SYSLOG_NG_OPTIONS_LIMIT:result['error']='over_limit';return result
+    if b'\x00' in data:result['error']='binary';return result
+    try:text=data.decode('utf-8')
+    except UnicodeDecodeError:result['error']='not_utf8';return result
+    pairs=systemd_environment_assignments(text)
+    values=[v for k,v in pairs if k=='SYSLOGNG_OPTS']
+    if len(values)>SYSLOG_NG_OPTIONS_VALUES:result['error']='over_limit';return result
+    result['values']=values;result['dropped']=len(pairs)-len(values)
+    return result
+
+
 def parse_dhcpd_defaults(data):
     """Reduce /etc/default/isc-dhcp-server to variable names and the interface values. Nothing is sourced."""
     result={'parsed':False,'names':[],'interfaces':{v:None for v in DHCPD_INTERFACE_VARIABLES},
@@ -4655,6 +4832,10 @@ LIGHTTPD_CONDITION_OPS = ('==','!=','=~','!~','=^','=$')
 LIGHTTPD_ASSIGN = ('=','+=',':=')
 # A word right after one of these is a reference inside an expression, never a statement's key.
 LIGHTTPD_EXPRESSION = ('=','+=',':=','+','(',',','=>','==','!=','=~','!~','=^','=$')
+# server.username/server.groupname literals looked up through NSS per file (#1603 increment 5).
+LIGHTTPD_ACCOUNT_KEYS = ('server.username','server.groupname')
+LIGHTTPD_ACCOUNTS = 16
+LIGHTTPD_ACCOUNT_NAME = 256
 _LIGHTTPD_KEY = re.compile(r'[A-Za-z_][A-Za-z0-9_.\-]*')
 _LIGHTTPD_COND = re.compile(r'\$[A-Z_]+')
 _LIGHTTPD_OPS = ('=>','+=',':=','==','!=','=~','!~','=^','=$')
@@ -4711,8 +4892,58 @@ def _lighttpd_tokens(text):
     return out
 
 
-def parse_lighttpd(data):
-    """Reduce one lighttpd configuration file to app/lighttpd_commands tokens. Nothing is executed."""
+def lighttpd_account_names(tokens):
+    """The literal user and group names a file assigns to server.username/server.groupname with = or :=, as
+    app/persistence.lighttpd_account_names reads them. A value continued by '+' is built at evaluation time and is
+    not a candidate. Names lighttpd's getpwnam/getgrnam could not take, or the contract's passwd text could not
+    hold, are left out."""
+    users=[];groups=[]
+    for index in range(len(tokens)-2):
+        (k0,v0,_),(k1,v1,_),(k2,v2,_)=tokens[index][:3],tokens[index+1][:3],tokens[index+2][:3]
+        if k0!='word' or v0 not in LIGHTTPD_ACCOUNT_KEYS or k1!='op' or v1 not in ('=',':=') or k2!='str':continue
+        if index and tokens[index-1][0]=='op' and tokens[index-1][1] in LIGHTTPD_EXPRESSION:continue
+        if index+3<len(tokens) and tokens[index+3][:2]==['op','+']:continue
+        if not 0<len(v2)<=LIGHTTPD_ACCOUNT_NAME or ':' in v2 or not v2.isprintable():continue
+        names=users if v0=='server.username' else groups
+        if v2 not in names:names.append(v2)
+    return users,groups
+
+
+def lighttpd_accounts(result,redacted_names,deadline=None):
+    """NSS lookups, bounded by the inventory deadline, of the literal server.username/server.groupname values this
+    file assigns, as lighttpd resolves them with getpwnam/getgrnam when it drops privileges (#1603). Only those
+    names are looked up and only uid/gid leave the host; a name without an entry is left out. A redacted candidate
+    cannot be looked up by its real name, so the lookups are then reported incomplete."""
+    import grp,pwd
+    users,groups=lighttpd_account_names(result['tokens'])
+    if len(users)>LIGHTTPD_ACCOUNTS or len(groups)>LIGHTTPD_ACCOUNTS or redacted_names:
+        result['accounts']={'passwd':{},'group':{},'complete':False};return
+    passwd={};table={};state={'done':False,'stop':False}
+    def expired():return deadline is not None and (state['stop'] or time.monotonic()>deadline)
+    def work():
+        for name in users:
+            if expired():return
+            try:entry=pwd.getpwnam(name);passwd[name]=[entry.pw_uid,entry.pw_gid]
+            except (KeyError,UnicodeError,ValueError,OverflowError):pass
+        for name in groups:
+            if expired():return
+            try:table[name]=grp.getgrnam(name).gr_gid
+            except (KeyError,UnicodeError,ValueError,OverflowError):pass
+        state['done']=not expired()
+    if deadline is None:work()
+    elif users or groups:
+        # A slow NSS backend (LDAP, SSSD) cannot be interrupted, so the lookups run on a daemon thread and the
+        # capture waits only until the inventory deadline. Past it nothing is reported as found or missing.
+        worker=threading.Thread(target=work,name='lighttpd-nss',daemon=True);worker.start()
+        worker.join(max(0.0,deadline-time.monotonic()));state['stop']=True
+    else:state['done']=True
+    if state['done']:result['accounts']={'passwd':dict(passwd),'group':dict(table),'complete':True}
+    else:result['accounts']={'passwd':{},'group':{},'complete':False}
+
+
+def parse_lighttpd(data,deadline=None):
+    """Reduce one lighttpd configuration file to app/lighttpd_commands tokens. Nothing is executed.
+    ``deadline`` (time.monotonic()) bounds the server.username/server.groupname lookups."""
     result={'parsed':False,'tokens':[],'truncated':False,'dropped':0,'redacted':False}
     if len(data)>LIGHTTPD_TEXT_LIMIT or b'\x00' in data:return result
     try:text=data.decode('utf-8')
@@ -4741,12 +4972,13 @@ def parse_lighttpd(data):
     while pending:
         for name in sources.get(pending.pop(),()):
             if name not in tainted:tainted.add(name);pending.append(name)
-    out=result['tokens']
+    out=result['tokens'];redacted_at=set()
     def keep(token):
         kept,redacted=redact_cron_command(token[1])
         # lighttpd strings cannot end in a backslash, so a redacted one that does is not representable.
         if len(kept)>LIGHTTPD_STRING_LIMIT or kept.endswith('\\'):result['truncated']=True;return False
         result['redacted']=result['redacted'] or redacted
+        if redacted:redacted_at.add(len(out))
         out.append(['str',kept,token[2]]);return True
     def drop(token):
         result['dropped']+=1;out.append(['drop',None,token[2]])
@@ -4813,6 +5045,10 @@ def parse_lighttpd(data):
         elif stmt=='value' and [kind,value]==['op','+']:stmt='expr'
         else:stmt=None
         out.append(token)
+    if not result['truncated']:
+        # A redacted literal assigned to server.username/server.groupname is not looked up under its kept text.
+        redacted_names=[at for at in redacted_at if at>=2 and out[at-2][0]=='word' and out[at-2][1] in LIGHTTPD_ACCOUNT_KEYS]
+        lighttpd_accounts(result,redacted_names,deadline)
     return result
 
 
@@ -5111,6 +5347,43 @@ def inspect_systemctl_release(bounded, deadline):
     return {'state': 'observed', 'release': int(match[1])}
 
 
+SYSTEMD_BOOTED_MARKER = '/run/systemd/system'
+
+
+def inspect_systemd_manager(bounded, deadline):
+    """Read the running systemd manager's (PID 1) release with one bounded property query.
+
+    ``systemctl show`` without a unit reads manager properties from PID 1 and
+    starts, stops or reloads nothing. Only the normalized release is kept.
+    """
+    # sd_booted(3): the running init is systemd only when this directory exists.
+    try:
+        if not stat.S_ISDIR(os.lstat(SYSTEMD_BOOTED_MARKER).st_mode):
+            return {'state': 'not_booted'}
+    except FileNotFoundError:
+        return {'state': 'not_booted'}
+    except OSError:
+        return {'state': 'unavailable'}
+    remaining = min(2, deadline - time.monotonic())
+    if remaining <= 0:
+        return {'state': 'unavailable'}
+    try:
+        output, _ = bounded(
+            ['systemctl', 'show', '--property=Version', '--value'], timeout=remaining, limit=4096,
+            env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C', 'SYSTEMD_COLORS': '0', 'SYSTEMD_PAGER': ''},
+        )
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+        return {'state': 'unavailable'}
+    if len(output) > 4096 or '\x00' in output:
+        return {'state': 'unrecognized'}
+    lines = output.rstrip('\n').split('\n')
+    # The Version property is the build's version string, e.g. 255.4-1ubuntu8.12, 252-46.el9_5.2 or 219.
+    match = re.fullmatch(r'([1-9][0-9]{0,3})(?:[.~+-][\x21-\x7e]{1,127})?', lines[0].rstrip(' \t\r')) if len(lines) == 1 else None
+    if not match:
+        return {'state': 'unrecognized'}
+    return {'state': 'observed', 'release': int(match[1])}
+
+
 def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
     paths=[] if custom_paths is None else custom_paths
     scope=validate_custom_paths(paths)
@@ -5119,7 +5392,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
     # The order the walk met each request-key drop-in it captured (#1632). scan_entries keeps the
     # unsorted scandir() stream, which is the readdir() order /sbin/request-key reads them in.
     if cron_jobs:report['request_key_order']=[]
-    request_key_md5={}
+    request_key_md5={};lvm_md5={}
+    fail2ban_reports=[]
     # Each fully listed D-Bus service directory's captured *.service names, in readdir() order (#1874 increment 3).
     if cron_jobs:report['dbus_service_order']={}
     def gap(path,reason):
@@ -5175,6 +5449,10 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         if dkms and content is None:content=bytearray()
         dbus=cron_jobs and dbus_service_file(str(path))
         if dbus and content is None:content=bytearray()
+        fail2ban=cron_jobs and fail2ban_reads(str(path))
+        if fail2ban and content is None:content=bytearray()
+        syslog_ng_options=cron_jobs and str(path) in SYSLOG_NG_OPTION_FILES
+        if syslog_ng_options and content is None:content=bytearray()
         if len(report['entries'])>=256 or time.monotonic()>deadline:
             raise TimeoutError('Persistence inventory budget exhausted')
         try:
@@ -5237,7 +5515,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
             if ipsec_conf and row['kind']=='regular':
                 row['ipsec_conf']=parse_ipsec_conf(bytes(content))
             if lighttpd and row['kind']=='regular':
-                row['lighttpd']=parse_lighttpd(bytes(content))
+                row['lighttpd']=parse_lighttpd(bytes(content),deadline)
             if postgresql and row['kind']=='regular':
                 row['postgresql']=parse_postgresql(bytes(content),str(path))
             if collectd and row['kind']=='regular':
@@ -5260,11 +5538,17 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 row['dkms']=parse_dkms_conf(bytes(content))
             if dbus and row['kind']=='regular':
                 row['dbus_service']=parse_dbus_service(bytes(content))
+            if fail2ban and row['kind']=='regular':
+                row['fail2ban']=parse_fail2ban_ini(bytes(content));fail2ban_reports.append(row['fail2ban'])
+            if syslog_ng_options and row['kind']=='regular':
+                row['syslog_ng_options']=parse_syslog_ng_options(bytes(content))
             report['entries'].append(row)
             if request_key and row['kind']=='regular' and str(directory)==REQUEST_KEY_DIR:
                 report['request_key_order'].append(str(path))
             if request_key and row['kind']=='regular':
                 request_key_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
+            if lvm and row['kind']=='regular':
+                lvm_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
         except (OSError,ValueError) as error:gap(path,type(error).__name__)
         finally:
             if fd is not None:os.close(fd)
@@ -5347,8 +5631,11 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 else:report['missing_roots'].append(value)
             except (OSError,ValueError):gap(path,'Custom path inaccessible, symlinked ancestor or replaced directory')
     except TimeoutError:gap('Inventory','Persistence inventory budget exhausted')
+    fail2ban_finalize(fail2ban_reports)
     if request_key_md5 and not _bridge().rpm_backend():
         report['request_key_dpkg']=request_key_dpkg(request_key_md5,deadline)
+    if lvm_md5 and not _bridge().rpm_backend():
+        report['lvm_dpkg']=dpkg_evidence(lvm_md5,deadline,LVM_DPKG_FILES)
     report['state']='incomplete' if report['gaps'] else 'collected'
     return report
 
@@ -5410,11 +5697,12 @@ def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False
     context = report['persistence']
     if context is not None and cron_jobs is True and '/etc/systemd/system' in context['scope']:
         context['systemctl_release'] = inspect_systemctl_release(bounded, deadline)
+        context['systemd_manager'] = inspect_systemd_manager(bounded, deadline)
         report['finished'] = time.time()
         # Keep the same inspection receipt bound as the controller (app/incidents.py).
         if len(json.dumps(report)) <= 2_000_000:
             return report
-        del context['systemctl_release']
+        del context['systemctl_release'], context['systemd_manager']
     report['finished']=time.time()
     inventory = report['persistence']
     if inventory is not None and 'runit_directories' in inventory and len(json.dumps(report)) > SECURITY_INSPECTION_REPORT_LIMIT:

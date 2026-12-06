@@ -23,6 +23,28 @@ FIELDS = ('commands', 'gaps', 'notes', 'files', 'root_commands', 'complete', 'co
           'server_user', 'server_uid', 'server_gid')
 
 
+NSS = {'www-data': (33, 33)}
+
+
+@pytest.fixture(autouse=True)
+def fixed_nss(monkeypatch):
+    """Agents look server.username/server.groupname up through NSS (#1603 increment 5); keep it host-independent."""
+    import grp
+    import pwd
+
+    def getpwnam(name):
+        if name not in NSS:
+            raise KeyError(name)
+        return pwd.struct_passwd((name, 'x', *NSS[name], '', '/', '/bin/false'))
+
+    def getgrnam(name):
+        if name not in NSS:
+            raise KeyError(name)
+        return grp.struct_group((name, 'x', NSS[name][1], []))
+    monkeypatch.setattr(pwd, 'getpwnam', getpwnam)
+    monkeypatch.setattr(grp, 'getgrnam', getgrnam)
+
+
 def rebuilt(text):
     return startup_inventory.lighttpd_text(agent.parse_lighttpd(text.encode()))
 
@@ -306,11 +328,12 @@ def test_debian_layout_follows_conf_enabled_symlinks_from_a_complete_collection(
                     ('fastcgi', '/usr/bin/php-cgi', 'www-data', ENABLED)]
     assert [f['path'] for f in view['files']] == [CONF, ENABLED] and view['config_accepted']
     blocking = {g['code'] for g in view['gaps'] if g['blocking']}
-    assert blocking == {'include_shell_output_not_captured', 'passwd_not_captured', 'group_not_captured'}
+    assert blocking == {'include_shell_output_not_captured'}
     assert view['complete'] is False and view['config_complete'] is False
     assert view['authorizes_response'] is False and view['origin'] == 'not_assessed'
-    # /etc/passwd is not captured, so www-data's UID is unknown and the backend is counted as possibly privileged.
-    assert view['root_commands'] == [0, 1, 2] and view['commands'][2]['uid'] is None
+    # The agent's NSS lookup of www-data resolves the backend's account, so only include_shell runs as root.
+    assert view['accounts_resolved'] and (view['server_uid'], view['server_gid'], view['server_group']) == (33, 33, 'www-data')
+    assert view['root_commands'] == [0, 1] and (view['commands'][2]['uid'], view['commands'][2]['gid']) == (33, 33)
     assert any(g['code'] == 'environment_assumed' and not g['blocking'] for g in view['gaps'])
     # Without include_shell or an account, a complete collection evaluates with only non-blocking notes.
     plain = startup_inventory.lighttpd_view(_inventory({CONF: 'include "conf-enabled/*.conf"\n', AVAILABLE: PHP},

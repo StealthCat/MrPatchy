@@ -595,6 +595,7 @@ def evaluate(*, files: Mapping[str, str | bytes | None], globs: Mapping[str, Seq
         'config_path': config_path,
         'config_accepted': not reader.rejected,
         'server_user': account,
+        'server_group': None if groupname is None else str(groupname),
         'server_uid': uid,
         'server_gid': gid,
         'files': reader.read,

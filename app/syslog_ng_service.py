@@ -346,6 +346,45 @@ def evaluate(files: Mapping[str, str | bytes | None]) -> dict[str, Any]:
     """
     gaps = _Gaps()
     opts, source = effective_options(files, gaps)
+    return _evaluate(opts, source, gaps)
+
+
+REDUCED_ERRORS = {
+    'over_limit': ('over_limit', 'The option file is larger than the contract reads.'),
+    'binary': ('binary', 'The option file holds NUL bytes, which systemd does not read as text.'),
+    'not_utf8': ('invalid_utf8', 'systemd refuses an environment file with invalid UTF-8; how the unit starts is not modelled.'),
+}
+
+
+def evaluate_reduced(reports: Mapping[str, Mapping[str, Any] | None]) -> dict[str, Any]:
+    """Evaluate the command line from agent-reduced option files (#1570 increment 4).
+
+    Agents read each option file with ``parse_environment_file`` and report
+    only its ``SYSLOGNG_OPTS`` values, in file order: ``{'values': [...],
+    'error': None}``, or ``{'values': None, 'error': kind}`` when the file was
+    refused (``over_limit``, ``binary`` or ``not_utf8``). None means the file
+    was observed to be absent; a path that is not a key was not observed. The
+    result is the same as ``evaluate`` over the original text.
+    """
+    gaps = _Gaps()
+    value: str | None = None
+    source: str | None = None
+    for path in OPTION_FILES:
+        if path not in reports:
+            gaps.add('file_not_observed', 'This option file was not observed, so an assignment in it may be missing.', path)
+            continue
+        report = reports[path]
+        if report is None:
+            continue
+        if report['error'] is not None:
+            gaps.add(*REDUCED_ERRORS[report['error']], path)
+            continue
+        if report['values']:
+            value, source = report['values'][-1], path
+    return _evaluate(value, source, gaps)
+
+
+def _evaluate(opts: str | None, source: str | None, gaps: _Gaps) -> dict[str, Any]:
     argv = expand_exec_start(opts, gaps) if not any(g['kind'] in ('invalid_utf8', 'binary', 'over_limit') for g in gaps.items) else None
     result: dict[str, Any] = {
         'contract_version': CONTRACT_VERSION, 'source_versions': dict(SOURCE_VERSIONS),

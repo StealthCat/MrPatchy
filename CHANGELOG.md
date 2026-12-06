@@ -1,3 +1,35 @@
+## 1.188.50 — 2026-12-06
+
+1. [PR #2259](https://github.com/StealthCat/MrPatchy/pull/2259): Startup Files now records the running systemd manager's normalized release beside the installed `systemctl` release, using one bounded read-only `systemctl show --property=Version --value` query after detecting systemd as PID 1. Coverage reports when the manager is not booted, the release is unavailable or unrecognized, an older agent did not report it, or the running and installed releases differ until re-execution or reboot. Compatibility: additive optional receipt data; older agents remain supported; no schema, authentication, scheduling, AI, role or response-authorization change; systemd hosts make one additional read-only query per inspection. Limits: this does not evaluate service state or units; use of the manager release for specifier/effective-unit resolution, user managers, runtime unit state, account/unit coverage and AI classification remains open in #702. This source update does not publish a Docker image.
+
+## 1.188.49 — 2026-12-06
+
+1. [PR #2256](https://github.com/StealthCat/MrPatchy/pull/2256): Startup Files evaluates the modeled syslog-ng service command line. Agents reduce `/etc/default/syslog-ng` and `/etc/sysconfig/syslog-ng` from hashed bytes to `SYSLOGNG_OPTS` values only, dropping other variables; the view shows the account and configuration file and whether the command starts, exits or refuses its options. Compatibility: additive optional agent evidence; older agents show not-reported blocking gaps; no schema, authentication, scheduling, AI, role or response-authorization change. Limits: unit overrides, account existence, installed/enabled/running status, SCL/includes, program/hook/confgen commands and command execution are not evaluated, and there is no safety verdict. This source update does not publish a Docker image.
+
+## 1.188.48 — 2026-12-06
+
+1. [PR #2246](https://github.com/StealthCat/MrPatchy/pull/2246): agents reduce fail2ban jail-family files to the settings the jail contract reads, withhold secret-named values and count omitted settings; Startup Files shows load order, starting/configured jails, filters and root actions (including Python actions loaded into the root server), with blocking gaps when collection is incomplete or refused. Compatibility: additive optional agent evidence; older agents remain visibly not reported with blocking gaps; no schema, authentication, scheduling, AI, role or response-authorization change. Limits: action/filter commands are not evaluated; action.d substitutions, [Init], filters, fail2ban.conf and alternate -c directories, server-running evidence, provenance, AI classification and native acceptance remain open in #1263. This source update does not publish a Docker image.
+
+## 1.188.47 — 2026-12-06
+
+1. [PR #2222](https://github.com/StealthCat/MrPatchy/pull/2222): Startup Files now evaluates the autofs master map selected by the reduced `/etc/autofs.conf` and family-specific service environment file, shows the selected map/source and observation states, and lists `/etc/auto.master` entries only when that file is effective. Unknown-family selection stays undetermined when the counterpart environment file is unobserved. Compatibility: view-only; no agent, schema, route, authentication, scheduling, AI or response-authorization change; older agents retain the prior output with blocking gaps. Limits: native `automount -m` differential, `auto.master.d`, includes/text maps, nsswitch sources, unit drop-in map settings, non-triggering map-path observation, provenance, AI classification and native acceptance remain in #1375. This source update does not publish a Docker image.
+
+## 1.188.46 — 2026-12-06
+
+1. [PR #2248](https://github.com/StealthCat/MrPatchy/pull/2248): Startup Files resolves lighttpd `server.username`/`server.groupname` for piped loggers and FastCGI/SCGI backends from bounded agent-side NSS lookups of literal assignments, displays the effective UID/GID and identifies lighttpd's unknown-user/group rejections. Compatibility: additive optional agent evidence; older agents keep by-name output with a blocking gap; no schema, authentication, scheduling, AI, role or response-authorization change. Limits: only uid/gid lookup results are reported; variable-built or incomplete lookups remain gaps, `include_shell` output is not captured, and package provenance/AI classification remain in #1603. This source update does not publish a Docker image.
+
+## 1.188.45 — 2026-12-06
+
+1. [PR #2247](https://github.com/StealthCat/MrPatchy/pull/2247): Keep the disposable MySQL 8.4 CI service datadir on tmpfs and verify its mount before pytest, reducing fsync-bound schema rebuild time while preserving all four shards and SQLite coverage. This CI-only change leaves runtime and production database behavior unchanged; the measured timing benefit is host-dependent and based on one exact-head sample.
+
+## 1.188.44 — 2026-12-06
+
+1. [PR #2243](https://github.com/StealthCat/MrPatchy/pull/2243): Startup Files now displays each parsed request-key file's package-provenance class, basis, verification strength, collection state and deduplicated coverage gaps, including when a file's rules cannot be parsed. Compatibility: display-only; older agents and hosts without dpkg evidence retain not-reported/not-collected states; no API, agent, schema, authentication, scheduling, AI or response-authorization change. Limits: evidence comes from the target's unauthenticated package database and describes origin, not safety; RPM evidence, authenticated vendor artifacts and AI classification remain open in #1632. This source update does not publish a Docker image.
+
+## 1.188.43 — 2026-12-06
+
+1. [PR #2245](https://github.com/StealthCat/MrPatchy/pull/2245): on dpkg hosts, agents report bounded package-database evidence for captured LVM cascade files, and the Startup Files API classifies each file’s provenance and identifies the file/class behind LVM program settings. Compatibility: additive; older agents and RPM hosts report `not_reported`; no schema, authentication, scheduling, AI, role or response-authorization change, and request-key output is unchanged. Limits: package-database evidence is unauthenticated and never a safety verdict; UI rendering and the remaining #1599 scope are open. This source update does not publish a Docker image.
+
 ## 1.188.42 — 2026-12-06
 
 1. [PR #2242](https://github.com/StealthCat/MrPatchy/pull/2242): atomically publishes each scoring run with its host links and exact package-attempt ownership, so a partial takeover rolls back the whole publication and sends no provider request. Compatibility: no schema, API, provider payload, policy, fleet-lock, scheduling or response-authorization change; pre-publication retry timing and post-publication owned-run recovery remain intact. A failed pre-publication key/link is reported at package level without a standalone scoring diagnostic. Material limits: the fleet lock and dispatch behavior remain unchanged; the shorter lock window and other concurrency/performance work stay in #2209. This source update does not publish a Docker image.
