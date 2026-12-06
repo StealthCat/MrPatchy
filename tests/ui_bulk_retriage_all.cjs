@@ -19,7 +19,8 @@ module.exports=async(page,capture)=>{
  const waitCount=async n=>page.waitForFunction(n=>document.querySelector('#bulk-retriage-count')?.textContent===String(n),n);
  try{
   await page.goto(new URL('/#investigations',page.url()).href);
-  await all.waitFor();assert.equal(await boxes.count(),3);
+  // Wait for this module's rows, not a view left over from an earlier module.
+  await page.waitForFunction(ids=>{const shown=[...document.querySelectorAll('[data-retriage-select]')].map(box=>box.dataset.id);return document.querySelector('#bulk-retriage-all')&&shown.length===ids.length&&ids.every((id,n)=>shown[n]===id);},listed.map(row=>row.id));
   await boxes.nth(0).check();await waitCount(1);
   await all.click();
   // Row 3 changed since this page loaded, so it is not selected behind the administrator's back.
@@ -42,7 +43,8 @@ module.exports=async(page,capture)=>{
   assert.equal(posts[0].withdraw_approval,true);
   // The cached filter and a server's view each ask for their own scope; more than the limit is reported.
   offered={limit:50,more:true,items:Array.from({length:50},(_,n)=>({id:hex(300+n),host_id:host,expected_revision:hex(1300+n),approved:false,executable:'/srv/all/many-'+n}))};
-  await page.goto(new URL('/#investigations/cached',page.url()).href);await all.waitFor();
+  await page.goto(new URL('/#investigations/cached',page.url()).href);
+  await page.waitForFunction(()=>document.querySelector('#investigation-filter')?.value==='cached'&&document.querySelector('#bulk-retriage-all')&&document.querySelector('#bulk-retriage-count')?.textContent==='0');
   await all.click();await waitCount(50);
   assert.equal(queries.at(-1),'?cached=true');
   await scope.filter({hasText:'More investigations match than can be re-triaged at once (at most 50).'}).waitFor();
