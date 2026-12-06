@@ -1,5 +1,5 @@
 """Read-only review of bounded stored startup metadata and parsed cron jobs, never job/default attestation."""
-from . import autofs_program_maps, ifplugd_hotplug, ifplugd_init, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_command_line, dhcpd_execute, dovecot_services, git_system_config, haproxy_programs, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_ipsec_conf, strongswan_updown
+from . import fail2ban_jails, autofs_program_maps, ifplugd_hotplug, ifplugd_init, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_command_line, dhcpd_execute, dovecot_services, git_system_config, haproxy_programs, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_ipsec_conf, strongswan_updown, syslog_ng_service
 from . import lvm_provenance, request_key_provenance
 from .db import Host
 from .incidents import digest
@@ -105,11 +105,11 @@ GAPS=[
     'ISC dhcpd: /etc/dhcp/dhcpd.conf, /etc/dhcp/dhcpd6.conf and the Debian-family /etc/default/isc-dhcp-server command-line defaults are hashed as startup files, as metadata and SHA-256 only (dhcpd.conf can hold TSIG and OMAPI key secrets, which are never stored), and agents that report them reduce /etc/dhcp/dhcpd.conf, from the hashed bytes, to the dhcpd 4.4.3-P1 conflex tokens. This view shows which execute() programs dhcpd runs on lease commit, release, expiry and transmission, in which scope and under which conditions, as the -user account it drops to, and which global-scope ones it runs as root at every start and dhcpd -t, with replacement by later or inner on statements. Only structural punctuation, keywords and the values of execute() arguments, include targets, scope declarations and if, elsif and switch conditions are stored; every other value, including key secrets, is dropped with its punctuation, and kept strings use the same best-effort redaction. Agents that report /etc/default/isc-dhcp-server reduce it to its variable names and the INTERFACESv4/INTERFACESv6 values (every other value is dropped) and record whether /etc/ltsp/dhcpd.conf exists, and the view builds the packaged isc-dhcp-server.service command line from them: interface words that add -user, -group, -cf, -t or an option dhcpd rejects change the account, the configuration read or whether dhcpd reads it at all, and other exported variables are blocking gaps. Without that report the -user account assumes the packaged unit (-user dhcpd -group dhcpd). Unit drop-ins, whether the accounts exist, whether a class or host matches a client and argument expressions are not evaluated. /etc/ltsp/dhcpd.conf, which the Debian-family unit passes with -cf when it exists, is reduced and evaluated the same way, and when dhcpd reads it the /etc/dhcp/dhcpd.conf view names it as the evaluated file. dhcpd6.conf is hashed but not parsed. Files named by include statements, the rest of /etc/dhcp (dhclient hooks are described separately, leases are not captured), the RPM-family /etc/sysconfig/dhcpd, configuration passed with -cf, whether dhcpd runs and the programs themselves are not observed or evaluated. A custom /etc/dhcp or /etc/default path saved earlier keeps its own scope and leaves these files to built-in scope.',
     'PostgreSQL: the Debian-family /etc/postgresql directory (postgresql.conf, conf.d, pg_hba.conf, pg_ident.conf, start.conf, pg_ctl.conf and environment for each version and cluster, as metadata and SHA-256 only) is hashed as startup files by agents that report it, and agents that report parsed statements let this view evaluate, for each /etc/postgresql/<version>/<cluster>/postgresql.conf, which archive, restore, recovery and ssl_passphrase commands the server runs through /bin/sh -c and which archive and preload libraries it loads as the postgres account, with the PostgreSQL 16 rules. Only include directives and the settings the evaluation reads keep their values; every other value is dropped, and lines PostgreSQL rejects keep only their line number. Commands use the same best-effort credential redaction as cron commands. postgresql.auto.conf (written by ALTER SYSTEM, read last) is collected and parsed the same way from Debian-family cluster data directories (/var/lib/postgresql/<version>/<cluster>/postgresql.auto.conf only; nothing else in the data directory is read, and symlinked version or cluster directories are not followed). An evaluation whose data_directory names any other location, or whose postgresql.auto.conf was not reported (older agents, or a missing file), keeps a blocking gap for it. On the RPM family, postgresql.conf and postgresql.auto.conf are collected and parsed the same way from the distribution data directory /var/lib/pgsql/data and PGDG /var/lib/pgsql/<version>/data only; nothing else in those data directories is read, symlinked version or data directories are not followed, and each such postgresql.conf is evaluated with its own directory as the -D data directory (a unit whose PGDATA names another location is not evaluated). Included files outside /etc/postgresql and symlinked files are not observed. /etc/postgresql-common, settings passed on the command line, recovery and standby signal files, whether the server runs and the commands themselves are not evaluated.',
     'cloud-init scripts: agents that report it hash every file under /var/lib/cloud/scripts (the per-boot, per-instance, per-once and vendor directories) as startup files, metadata and SHA-256 only, with symlinks recorded and not followed. cloud-init\'s final stage runs, as root and with no shell, every executable regular file in per-boot on every boot, in per-instance once per instance ID and in per-once once, sorted by name and including dotfiles and backup names that run-parts would skip. The rest of /var/lib/cloud (instance user-data, vendor-data and semaphores) is not read. The file list is not yet evaluated against the cloud-init rules, so which scripts would run, symlink targets, noexec mounts, a non-default cloud_dir, whether cloud-init is installed or enabled, cloud_final_modules membership, semaphore state, user-data scripts and the scripts themselves are not evaluated. A saved custom /var/lib or /var/lib/cloud path keeps its own walk and leaves this directory to it.',
-    'syslog-ng: the /etc/syslog-ng directory (syslog-ng.conf, conf.d, scl.conf, patterndb.d and any other files it holds, as metadata and SHA-256 only) and the Debian-family /etc/default/syslog-ng or RPM-family /etc/sysconfig/syslog-ng option files (which supply SYSLOGNG_OPTS, such as --user and -f) are hashed as startup files by agents that report them, but which program() sources and destinations, hook-commands() and confgen exec() commands syslog-ng runs, and as which account, are not yet evaluated in this view. The SCL under /usr/share/syslog-ng/include, included files outside /etc/syslog-ng, options set in the service unit or passed on the command line, whether syslog-ng runs and the commands themselves are not observed or evaluated. A custom /etc/default or /etc/sysconfig path saved earlier keeps its own scope and leaves these files to built-in scope.',
+    'syslog-ng: the /etc/syslog-ng directory (syslog-ng.conf, conf.d, scl.conf, patterndb.d and any other files it holds, as metadata and SHA-256 only) and the Debian-family /etc/default/syslog-ng or RPM-family /etc/sysconfig/syslog-ng option files (which supply SYSLOGNG_OPTS, such as --user and -f) are hashed as startup files by agents that report them. Agents that report them also reduce each option file, from the hashed bytes, to its SYSLOGNG_OPTS values (other variables are dropped), and this view evaluates the packaged service command line with the syslog-ng 4.3.1 and systemd 255 rules: the account the configured commands run as (--user/--group, otherwise root), the configuration file syslog-ng loads and whether it starts, exits or refuses its options. Which program() sources and destinations, hook-commands() and confgen exec() commands syslog-ng runs are not yet evaluated in this view. The SCL under /usr/share/syslog-ng/include, included files outside /etc/syslog-ng, options set by a unit drop-in, systemctl edit or another init system, whether syslog-ng runs and the commands themselves are not observed or evaluated. A custom /etc/default or /etc/sysconfig path saved earlier keeps its own scope and leaves these files to built-in scope.',
     'collectd: the Debian-family /etc/collectd directory (collectd.conf, collectd.conf.d, collection.conf, filters.conf and thresholds.conf), the RPM-family /etc/collectd.conf and the /etc/collectd.d directory are hashed as startup files, as metadata and SHA-256 only (network plugin passwords and other values are never stored), by agents that report them, and agents that report parsed items let this view evaluate, for /etc/collectd/collectd.conf and /etc/collectd.conf, which Exec programs the exec plugin starts and which NotificationExec programs it runs on every notification, with which argv and as which user[:group], with the collectd 5.12.0 rules. Only top-level Include (with Filter), LoadPlugin, AutoLoadPlugin and PluginDir items and <Plugin exec> blocks keep their values; every other value, including network plugin passwords, is dropped. Exec arguments use the same best-effort credential redaction as cron commands. /etc/passwd and /etc/group are not captured; instead, agents look up each Exec and NotificationExec user and group name through NSS when they collect a file (only those names, and only uid and gid), so each program shows its uid, gid and effective gid, whether collectd refuses it as root or as an unknown user, and whether it keeps the root group. These lookups are a snapshot from collection time, and older agents leave accounts shown by name only. Files named by Include outside these paths, symlinked or non-UTF-8 files, configuration passed with -C, the python and perl plugin modules, whether collectd runs and the programs themselves are not observed or evaluated.',
     'Samba: the /etc/samba directory (smb.conf, files it includes there, and any other files it holds, such as smbpasswd or lmhosts, as metadata and SHA-256 only) and the RPM-family /etc/sysconfig/samba options file (which supplies SMBDOPTIONS and NMBDOPTIONS) are hashed as startup files, and agents that report them reduce every regular file under /etc/samba from the hashed bytes to logical lines with the Samba 4.19 tini.c rules. This view evaluates /etc/samba/smb.conf and its includes and shows which root preexec/postexec commands smbd runs as root, which preexec/postexec commands it runs as the connecting user or force user account, for which share (including the implicit IPC$ share), whether a failing command refuses the connection, which dfree command programs it runs on a free-space query (as the same account, keeping the root group) and which magic script names make it run a client-written file when the client closes it, which print, lpq, lprm, lppause, lpresume, queuepause and queueresume commands the generic print backend runs on printable shares (every printing type except cups and iprint, including the defaults that printing = sets in a share), with the account each runs as: print as the share account, lpq as root from samba-bgqd and also as the share account, lprm, lppause and lpresume as the account the client authenticated as on the SPOOLSS pipe (force user and admin users do not change it), and queuepause and queueresume as root, and which global user, group, share and printer management scripts, panic action and other configured programs it runs, with each source line, and which % substitutions each command holds: for root preexec/postexec and preexec/postexec, what smbd substitutes for each and whether the connecting client chooses that text (%U, %m, %L and %M; smbd keeps only lowercase letters, digits, dot, dash, underscore and space in the first three, and /bin/sh splits that text at spaces). Only section names and the parameters the evaluation reads keep their text; every other line, including passwords and smbpasswd entries, is dropped, and commands use the same best-effort redaction as cron commands. A file Samba would reject is shown with its line, because smbd then does not load it. Files included from outside /etc/samba, symlinked files, % substituted includes, the registry configuration backend, the contents of /etc/passwd (instead, agents look up each force user name through NSS when they collect a file, the controller resolves a force user only from the lookup made for that file, and a missing lookup is a blocking gap), the private and state directories under /var/lib/samba, options set in the service unit or passed on the command line (-s), AD DC commands, the content of client-written magic scripts, whether smbd runs and the commands themselves are not observed or evaluated. A custom /etc/sysconfig path saved earlier keeps its own scope and leaves the options file to built-in scope.',
     'CUPS: the /etc/cups directory (printers.conf, classes.conf, cups-files.conf, cupsd.conf, ppd, ssl and any other files it holds, as metadata and SHA-256 only; certificates and keys are never stored) is hashed as startup files, and agents that report it reduce printers.conf and cups-files.conf from the hashed bytes to the directives the CUPS 2.4.7 rules read (queue sections, DeviceURI, State, User, Group, ServerRoot and ServerBin). DeviceURI values are sent as the argv[0] cupsd builds, without the user:password part. A DeviceURI that could still carry a credential (an @ left after that part, as in smb://workgroup/user:password@server/share, a fragment, or a query option other than the known backend options such as serial, uuid or waitjob) is withheld entirely and shown as an inexact gap, so device URI credentials never leave the host. This view shows, for each printers.conf queue, the <ServerBin>/backend/<scheme> program cupsd runs on every print job, its argv[0], whether cupsd refuses it on ownership or permissions, and whether it runs as root (a backend with no world-execute bit) or as the configured User (normally lp), from read-only stat() metadata of the backends under /usr/lib/cups and passwd/group lookups of the accounts cups-files.conf names. cupsd is assumed to run as root, as the packaged service does. A ServerBin outside /usr/lib/cups leaves its backends unobserved, which makes the view incomplete. cupsd rewrites printers.conf and subscriptions.conf when queue state changes, so a changed hash there does not by itself mean an administrator edited a device URI. Filters and notifiers (which never run as root through this path), classes.conf, configuration passed with cupsd -c or -s, whether cupsd runs and the backend programs themselves are not observed or evaluated.',
-    'fail2ban: agents that report it hash every file under /etc/fail2ban (jail.conf, jail.local, the jail.d drop-ins, action.d, filter.d, fail2ban.conf, fail2ban.d, the paths-*.conf files and any other files it holds) as startup files, metadata and SHA-256 only. fail2ban-server runs as root: every enabled jail runs the actionstart, actioncheck, actionban, actionunban, actionflush and actionstop shell commands of the actions it names, as root, and loads any *.py action from action.d as Python code into the root server. The files are not yet parsed, so which jails are enabled, which actions they name and the commands those actions run are not evaluated. An alternate configuration directory passed with -c, the filters themselves, the log files jails watch, whether fail2ban is installed or fail2ban-server runs, and the commands and Python actions themselves are not observed or evaluated.',
+    'fail2ban: agents that report it hash every file under /etc/fail2ban (jail.conf, jail.local, the jail.d drop-ins, action.d, filter.d, fail2ban.conf, fail2ban.d, the paths-*.conf files and any other files it holds) as startup files, metadata and SHA-256 only. fail2ban-server runs as root: every enabled jail runs the actionstart, actioncheck, actionban, actionunban, actionflush and actionstop shell commands of the actions it names, as root, and loads any *.py action from action.d as Python code into the root server. Agents that reduce the jail files (jail.conf, jail.local, jail.d, paths-*.conf) report only the settings the jail contract reads, with secret-named values withheld, and Startup Files shows which jails start and the actions each names. The commands in the action and filter files, an alternate configuration directory passed with -c, the log files jails watch, whether fail2ban is installed or fail2ban-server runs, and the Python actions themselves are not observed or evaluated.',
     'Squid: the /etc/squid directory (squid.conf, conf.d and any other files it holds, such as cachemgr.conf, mime.conf or errorpage.css, as metadata and SHA-256 only; helper credentials, cachemgr passwords and other values are never stored) is hashed as startup files. Agents that report it split /etc/squid/squid.conf and every other regular file under /etc/squid, from the hashed bytes, into the logical lines Squid 6.10 reads (first-CR cut, # comments, backslash continuation and the 8 KiB line limit), and this view shows the url_rewrite_program, store_id_program, auth_param program and external_acl_type helpers squid starts for proxied requests, with their executable, argv and whether they run as cache_effective_user or the compiled-in default account. Only helper, include, if/else/endif, cache_effective_user/group and configuration_includes_quoted_values lines keep their text, and other helper directives keep only their name; every other value, including cachemgr passwords, stays on the host. Helper lines use the same best-effort redaction as cron commands and kept text is bounded to 512 characters; either makes the view incomplete. Absolute include paths below /etc/squid are resolved from a complete inventory with the glob(3) rules squid uses (the matches of each word sorted, * and ? never matching a leading dot, no match being fatal) and the matched files are evaluated; includes outside /etc/squid or relative to the squid working directory, bracket expressions and wildcards in directory names, symlinks, matched directories, files from older agents or not UTF-8, an incomplete inventory and several matches whose order would depend on the squid locale are blocking gaps. Empty directories are not recorded by the inventory. Per-process macros, the RPM-family /etc/sysconfig/squid options file, configuration passed with squid -f or set in the service unit, the compiled-default helpers (unlinkd, pinger, logfile daemon) and SSL helper programs, whether squid runs and the helper programs themselves are not observed or evaluated.',
     'DKMS: the /etc/dkms directory (framework.conf, the framework.conf.d drop-ins, per-module overrides such as <module>.conf or <module>-<version>.conf, and any other files it holds, such as signing helpers or packaging templates) is hashed as startup files by agents that report it. dkms sources framework.conf, every framework.conf.d/*.conf file and each matching per-module override with bash as root on every add, build, install, status and remove, including when a kernel package or module package triggers it, so any line in them runs as root. Agents that report them also reduce framework.conf, each non-hidden framework.conf.d/*.conf drop-in and each top-level /etc/dkms/*.conf override, from the hashed bytes, to their non-comment lines (a line the best-effort credential redaction would change or over 4096 characters is withheld by number, and more than 1024 lines truncate; either makes the view incomplete). This view evaluates them with the dkms 3.0.11 rules: the framework files in source order, whether each holds only literal assignments, the dkms_tree and sign_file they set, and each override\'s POST_ADD, PRE_BUILD, POST_BUILD, PRE_INSTALL, POST_INSTALL and POST_REMOVE hook and MAKE, MAKE_MATCH and CLEAN values, including values dkms re-parses and command substitutions that run when it sources them. Agents that report it also list /usr/src once (never walking the source trees) and reduce each /usr/src/<module>-<version>/dkms.conf the same way; when the file\'s literal PACKAGE_NAME and PACKAGE_VERSION name its directory, this view evaluates that module\'s chain (dkms.conf, then its /etc/dkms overrides) and shows where each hook program would run from. For each literal hook path a module dkms.conf names, agents that report it also give the lstat kind and execute bit of that path inside /usr/src/<module>-<version> (without following symlinks or reading the file), so this view shows whether dkms runs or skips the hook, assuming the dkms tree source link points there and build is its cp -a copy. Modules whose source tree is elsewhere, which modules are actually added to the dkms tree (/var/lib/dkms) and for which kernels, the contents of the hook scripts, the bits of hooks set by /etc/dkms overrides or through symlinks, which MAKE a kernel selects, the kernel postinst.d hooks that start dkms, whether dkms is installed and the programs themselves are not observed or evaluated, so the result is never complete.',
     'ifplugd: agents that report it hash every file under /etc/ifplugd (ifplugd.action, the action.d programs and any other files it holds) and the Debian-family /etc/default/ifplugd defaults file as startup files, metadata and SHA-256 only. ifplugd runs its -r program, by default /etc/ifplugd/ifplugd.action, as root on every link up and down, and the stock action script hands the event to run-parts over /etc/ifplugd/action.d, so a new or changed executable there runs as root on the next cable or carrier change. The init script and the udev hotplug agent (/lib/udev/ifplugd.agent) source /etc/default/ifplugd as root shell code, and its INTERFACES, HOTPLUG_INTERFACES and ARGS values decide which daemons start with which options. Agents that report it also reduce /etc/default/ifplugd to the INTERFACES, HOTPLUG_INTERFACES, ARGS, ARGS_*, IFPLUGD and DAEMON assignments (other values are withheld), and this view evaluates which ARGS the init script and the udev agent pass. /sys/class/net is not yet observed, so which interfaces get a daemon stays a blocking gap. The /etc/ifplugd files are not yet parsed, so which run program each daemon uses and which action.d programs run, in which order, are not evaluated. The udev rule and agent under /lib/udev, the init script itself, options set in a service unit or on the command line, whether ifplugd is installed or runs and the programs themselves are not observed or evaluated. A custom /etc/default path saved earlier keeps its own scope and leaves the defaults file to built-in scope.',
@@ -1303,6 +1303,54 @@ def dhcpd_text(report):
     return '\n'.join(' '.join(lines.get(n,())) for n in range(1,max(lines,default=0)+1))+'\n'
 
 
+def syslog_ng_options_state(entry):
+    """Whether a syslog-ng option file was reduced, refused or not reported (older agent)."""
+    if 'syslog_ng_options' in entry:return 'reduced' if entry['syslog_ng_options']['error'] is None else entry['syslog_ng_options']['error']
+    return 'not_reported' if entry['kind']=='regular' and entry['path'] in persistence.SYSLOG_NG_OPTION_FILES else None
+
+
+def syslog_ng_service_view(inventory):
+    """Evaluate app/syslog_ng_service over the agents' reduced option files (#1570 increment 4): syslog-ng's
+    account, the configuration file it loads and whether it starts. An option file that is unreported (older
+    agent), symlinked or outside the collected scope stays a blocking gap. Never a safety verdict and never
+    authorizes a response."""
+    entries={e['path']:e for e in inventory['entries']}
+    reports={};files=[];dropped=0
+    for path in persistence.SYSLOG_NG_OPTION_FILES:
+        entry=entries.get(path)
+        if entry is None:
+            state='absent' if _lvm_absent(inventory,path) else 'not_observed'
+            if state=='absent':reports[path]=None
+        elif entry['kind']!='regular':state='not_followed'
+        else:
+            state=syslog_ng_options_state(entry)
+            if state!='not_reported':
+                report=entry['syslog_ng_options'];reports[path]=report;dropped+=report['dropped']
+        files.append({'path':path,'state':state})
+    result=syslog_ng_service.evaluate_reduced(reports)
+    states={f['path']:f['state'] for f in files}
+    detail={'not_reported':'This agent version does not reduce the syslog-ng option files. Update the agent and collect a new integrity inspection.',
+            'not_followed':'The option file is not a regular file, so it is not read.',
+            'not_observed':'The option file is outside this inspection, or could not be collected.'}
+    gaps=[]
+    for gap in result['gaps']:
+        gap={k:str(v)[:300] for k,v in gap.items()}
+        if gap['kind']=='file_not_observed' and states.get(gap.get('path')) in detail:
+            gap.update(kind=states[gap['path']],detail=detail[states[gap['path']]])
+        gaps.append({**gap,'blocking':True})
+    def text(value):return value[:300] if isinstance(value,str) else value
+    # An unresolved command line (an unobserved file, an unmodelled option form) may still set --user or
+    # --cfgfile, so the package defaults the contract assumes are not shown as the account or configuration.
+    if result['status']=='unresolved':result={**result,'account':{'user':None,'group':None,'source':None},'cfgfile':None}
+    return {'status':result['status'],'complete':result['complete'],'files':files,'opts':text(result['opts']),'opts_source':result['opts_source'],
+            'argv':[a[:300] for a in result['argv'][:64]] if result['argv'] is not None else None,
+            'account':{k:text(v) for k,v in result['account'].items()},'cfgfile':text(result['cfgfile']),
+            'exit_reason':result['exit_reason'],'reject_reason':text(result['reject_reason']),'caps':text(result['caps']),
+            'chroot':text(result['chroot']),'module_path':text(result['module_path']),'dropped':dropped,
+            'gaps':gaps[:64],'limitations':result['limitations'],'origin':'not_assessed','authorizes_response':False,
+            'contract_version':result['contract_version'],'source_versions':result['source_versions']}
+
+
 def ifplugd_defaults_state(entry):
     """Whether /etc/default/ifplugd was reduced, refused or not reported (older agent)."""
     if 'ifplugd_defaults' in entry:return 'reduced' if entry['ifplugd_defaults']['error'] is None else entry['ifplugd_defaults']['error']
@@ -1493,6 +1541,68 @@ def samba_view(inventory):
             'shares':result['shares'][:256],'notes':[n[:300] for n in result['notes']],'configured_not_evaluated':result['configured_not_evaluated'],
             'redacted':redacted,'complete':result['complete'] and not any(g['blocking'] for g in gaps),'gaps':gaps[:100],
             'origin':'not_assessed','authorizes_response':False,'schema':result['schema']}
+
+
+FAIL2BAN_JAIL_CONF=persistence.FAIL2BAN_DIR+'/jail.conf'
+
+
+def fail2ban_state(entry):
+    """Whether a jail-family file was reduced, refused by the parser or not reported (older agent)."""
+    if 'fail2ban' in entry:return 'parsed' if entry['fail2ban']['parsed'] else entry['fail2ban']['error']
+    return 'not_reported' if entry['kind']=='regular' and persistence.fail2ban_reads(entry['path']) else None
+
+
+def fail2ban_text(report):
+    """Re-serialize the agent's reduction as text the contract's parser reads into the same sections and values.
+    A withheld secret value becomes the literal REDACTED, and the view reports a blocking gap for it."""
+    out=[]
+    for name,keys in report['sections']:
+        out.append('['+name+']')
+        out+=[k+' = '+('REDACTED' if v is None else v.replace('\n','\n\t')) for k,v in keys]
+    return '\n'.join(out)+'\n'
+
+
+def fail2ban_view(inventory):
+    """Evaluate app/fail2ban_jails over the agents' jail-family reductions (#1263 increment 3). Filter and action
+    files only need to exist; any file whose text the contract needs but the agent did not reduce (an older agent,
+    a symlink, a parser refusal or a file outside the jail family) is a blocking gap. A directory listing counts as
+    observed only when the walk recorded no gap in or above it. Never a safety verdict and never authorizes a response."""
+    root=persistence.FAIL2BAN_DIR
+    entries={e['path']:e for e in inventory['entries'] if e['path']==root or e['path'].startswith(root+'/')}
+    gaps=inventory.get('gaps',[])
+    walk_gaps=len(gaps)!=inventory.get('skipped',0) or any(not g.startswith('/') or g.startswith(root+'/') or g.startswith(root+':') or g.startswith('/etc:') for g in gaps)
+    missing=root in inventory['missing_roots']
+    files={};uncaptured={};redacted=[];withheld=0;view_gaps=[]
+    for path,entry in entries.items():
+        state=fail2ban_state(entry)
+        if state=='parsed':
+            files[path]=fail2ban_text(entry['fail2ban']);withheld+=entry['fail2ban']['withheld']
+            redacted+=[{'path':path,'section':n,'key':k} for n,keys in entry['fail2ban']['sections'] for k,v in keys if v is None]
+        elif entry['kind']=='symlink':uncaptured[path]='symlink_not_followed'
+        elif state=='not_reported':uncaptured[path]='not_reported_by_agent'
+        elif state is not None:uncaptured[path]=state
+        else:uncaptured[path]='file_not_observed'
+    # A complete walk observed every directory below the root, including absent filter.d/<name>.d override
+    # directories; the contract still stops at a symlink, which the agent records without following.
+    complete=missing or (root in inventory['scope'] and not walk_gaps)
+    result=fail2ban_jails.assess(files,[],uncaptured,[root] if complete else [])
+    if redacted:view_gaps.append({'code':'value_redacted','blocking':True,'detail':', '.join(sorted({r['key'] for r in redacted}))[:300]})
+    gaps_out=[{'code':g['code'],'detail':str(g.get('detail',''))[:300],'blocking':g['blocking']} for g in result['gaps']]+view_gaps
+    gaps_out.append({'code':'server_not_observed','blocking':False,'detail':'whether fail2ban is installed and fail2ban-server runs, an alternate -c directory and the log files jails watch are not observed'})
+    jails=[{'jail':j['jail'],'enabled':j['enabled'],'status':j['status'],'config_error':j['config_error'],
+            'filter':None if j['filter'] is None else {'name':j['filter']['name'],'files':j['filter']['files']},
+            'actions':[{k:a.get(k) for k in ('kind','name','actname','options','files','path','runs_as')} for a in j['actions'][:64]]}
+           for j in result['jails'][:512]]
+    return {'state':'absent' if missing else 'evaluated','contract_version':result['contract_version'],'source_versions':result['source_versions'],
+            'loaded_files':result['loaded_files'],'reader_ok':result['reader_ok'],'jails':jails,
+            'enabled_jails':sum(j['enabled'] for j in jails),'starting_jails':sum(j['status']=='starts' for j in jails),
+            'withheld_keys':withheld,'redacted':redacted[:64],
+            'complete':result['complete'] and not any(g['blocking'] for g in view_gaps),'gaps':gaps_out[:100],
+            'origin':'not_assessed','authorizes_response':False}
+
+
+def fail2ban_text_search(entry):
+    return ' '.join(n+' '+' '.join(k+' '+(v or '') for k,v in keys) for n,keys in entry.get('fail2ban',{}).get('sections',()))
 
 
 CUPS_PRINTERS='/etc/cups/printers.conf'
@@ -2774,6 +2884,9 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         if state=='parsed':row['dhcpd']=dhcpd_view(entry,inventory)
         state=dhcpd_defaults_state(entry)
         if state:row['dhcpd_defaults_state']=state
+        state=syslog_ng_options_state(entry)
+        if state:row['syslog_ng_options_state']=state
+        if entry['path'] in persistence.SYSLOG_NG_OPTION_FILES and entry['kind']=='regular':row['syslog_ng_service']=syslog_ng_service_view(inventory)
         state=ifplugd_defaults_state(entry)
         if state:row['ifplugd_defaults_state']=state
         if state=='reduced':row['ifplugd_defaults']=ifplugd_defaults_view(entry)
@@ -2786,6 +2899,9 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         state=pam_namespace_state(entry)
         if state:row['pam_namespace_state']=state
         if state=='parsed':row['pam_namespace_lines']=len(entry['pam_namespace']['lines'])
+        state=fail2ban_state(entry)
+        if state:row['fail2ban_state']=state
+        if state=='parsed':row['fail2ban_withheld']=entry['fail2ban']['withheld']
         state=dkms_state(entry)
         if state:row['dkms_state']=state
         if state=='parsed':row['dkms_lines']=len(entry['dkms']['lines'])
@@ -2793,7 +2909,7 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         jobs=' '.join(str(j['account'] or '')+' '+j['command'] for j in entry.get('cron',{}).get('jobs',()))
         # Built-in paths added after the baseline was collected were never compared, so they are not "unchanged".
         if changes is not None and within(entry['path'],newly) and not within(entry['path'],earlier):row['change']='not_in_baseline'
-        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry,inventory,family)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+ipsec_conf_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+git_system_text_search(entry)+' '+samba_text_search(entry)+' '+collectd_text_search(entry)+' '+cups_text_search(entry)+' '+pam_namespace_text_search(entry)+' '+squid_text_search(entry)+' '+haproxy_text_search(entry)+' '+dkms_text_search(entry)).casefold():rows.append(row)
+        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry,inventory,family)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+ipsec_conf_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+git_system_text_search(entry)+' '+samba_text_search(entry)+' '+collectd_text_search(entry)+' '+cups_text_search(entry)+' '+pam_namespace_text_search(entry)+' '+squid_text_search(entry)+' '+haproxy_text_search(entry)+' '+dkms_text_search(entry)+' '+fail2ban_text_search(entry)).casefold():rows.append(row)
     rows.sort(key=lambda r:r['path'])
     rows=with_at_jobs(rows,inventory,q,changes)
     # One runit evaluation (#1628), on the first matching runit row: /etc/service itself when it was recorded.
@@ -2819,6 +2935,10 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
     if persistence.DKMS_DIR in inventory['scope']:
         holder=next((r for r in rows if r['path']==persistence.DKMS_FRAMEWORK),None) or next((r for r in rows if r['mechanism'] in ('dkms','dkms_modules')),None)
         if holder is not None:holder['dkms']=dkms_view(inventory)
+    # One fail2ban evaluation (#1263 increment 3), on jail.conf when it is listed, otherwise the first /etc/fail2ban row.
+    if persistence.FAIL2BAN_DIR in inventory['scope']:
+        holder=next((r for r in rows if r['path']==FAIL2BAN_JAIL_CONF),None) or next((r for r in rows if r['mechanism']=='fail2ban'),None)
+        if holder is not None:holder['fail2ban']=fail2ban_view(inventory)
     catalog=catalog_rows(inventory,family)
     parsed=[e for e in inventory['entries'] if 'cron' in e]
     cron={'files':len(parsed),'jobs':sum(len(e['cron']['jobs']) for e in parsed),'unparsed':sum(e['cron']['unparsed'] for e in parsed),

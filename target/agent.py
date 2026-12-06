@@ -2700,6 +2700,90 @@ def parse_rsnapshot_conf(data):
         result['statements'].append({'line':first,'end':i,'directive':var,'values':values})
     return result
 
+# fail2ban jails (#1263 increment 3): each jail-family file (/etc/fail2ban/*.conf|*.local and jail.d/*.conf|*.local)
+# is parsed, from the hashed bytes, with the standard library parser and the options fail2ban 1.0.2 uses (inline ';'
+# comments, strict, no interpolation). Nothing is run and no include is followed. After the walk only the keys
+# app/fail2ban_jails reads (FAIL2BAN_READ) and every key their values interpolate (%(name)s, %(section/name)s) are
+# reported, across all files; every other key is withheld and counted. A reported key whose name looks like a
+# secret has its value replaced with None, so passwords and tokens never leave the server.
+FAIL2BAN_DIR = '/etc/fail2ban'
+FAIL2BAN_JAIL_D = FAIL2BAN_DIR + '/jail.d'
+FAIL2BAN_READ = frozenset(('before', 'after', 'enabled', 'backend', 'maxretry', 'maxmatches', 'findtime', 'bantime',
+                           'bantime.increment', 'bantime.factor', 'bantime.formula', 'bantime.multipliers',
+                           'bantime.maxtime', 'bantime.rndtime', 'bantime.overalljails', 'ignorecommand', 'ignoreself',
+                           'ignoreip', 'ignorecache', 'filter', 'logtimezone', 'logencoding', 'logpath', 'action',
+                           'usedns', 'prefregex', 'ignoreregex', 'failregex', 'maxlines', 'datepattern', 'journalmatch'))
+FAIL2BAN_SECRET = re.compile(r'pass|secret|token|api[_.-]?key|credential|private', re.I)
+FAIL2BAN_REFERENCE = re.compile(r'%\(([^)]*)\)s')
+FAIL2BAN_KEY = re.compile(r'[^\s=:\[\]#;]+')
+FAIL2BAN_SECTION = re.compile(r'[^\x00-\x1f\x7f\[\]]+')
+FAIL2BAN_SECTION_LIMIT = 512
+FAIL2BAN_VALUE_LIMIT = 8192
+FAIL2BAN_REPORTED_LIMIT = 4096
+
+
+def fail2ban_reads(path):
+    directory, _, name = path.rpartition('/')
+    return directory in (FAIL2BAN_DIR, FAIL2BAN_JAIL_D) and name.endswith(('.conf', '.local'))
+
+
+def parse_fail2ban_ini(data):
+    """Parse one jail-family file as fail2ban's ConfigParser reads it; keys are reduced later (fail2ban_finalize)."""
+    import configparser
+    def failed(error):return {'parsed': False, 'error': error, 'sections': [], 'withheld': 0}
+    if b'\0' in data:return failed('nul_byte')
+    try:text = data.decode('utf-8')
+    except UnicodeDecodeError:return failed('invalid_utf8')
+    parser = configparser.RawConfigParser(inline_comment_prefixes=(';',))
+    try:parser.read_string(text.replace('\r\n', '\n').replace('\r', '\n'))
+    except configparser.Error:return failed('parse_error')
+    sections = [('DEFAULT', parser.defaults())] if parser.defaults() else []
+    sections += [(name, parser._sections[name]) for name in parser.sections()]
+    if len(sections) > FAIL2BAN_SECTION_LIMIT:return failed('too_large')
+    for name, keys in sections:
+        if not FAIL2BAN_SECTION.fullmatch(name) or name != name.strip() or re.search(r'\s;', name):
+            return failed('unsupported_section')
+        if any(not isinstance(v, str) or len(v) > FAIL2BAN_VALUE_LIMIT for v in keys.values()):return failed('too_large')
+    return {'parsed': True, 'error': None, 'sections': [[name, [[k, v] for k, v in keys.items()]] for name, keys in sections],
+            'withheld': 0}
+
+
+def fail2ban_references(value):
+    """Option names a value interpolates, as BasicInterpolation and fail2ban's %(section/option)s mapping read them."""
+    names = set()
+    for ref in FAIL2BAN_REFERENCE.findall(value):
+        names.add(ref.lower())
+        if '/' in ref:names.add(ref.split('/', 1)[1].lower())
+    return names
+
+
+def fail2ban_finalize(reports):
+    """Keep FAIL2BAN_READ and their interpolation closure across all reduced files; withhold and count the rest."""
+    parsed = [r for r in reports if r['parsed']]
+    values = [(k, v) for r in parsed for _, keys in r['sections'] for k, v in keys]
+    needed = set(FAIL2BAN_READ);pending = list(needed)
+    by_name = {}
+    for k, v in values:by_name.setdefault(k, []).append(v)
+    while pending:
+        for v in by_name.get(pending.pop(), ()):
+            for name in fail2ban_references(v) - needed:
+                needed.add(name);pending.append(name)
+    total = 0
+    for report in parsed:
+        sections = []
+        for name, keys in report['sections']:
+            kept = []
+            for k, v in keys:
+                if k not in needed:report['withheld'] += 1;continue
+                kept.append([k, None if FAIL2BAN_SECRET.search(k) else v])
+            sections.append([name, kept])
+        total += sum(len(keys) for _, keys in sections)
+        if any(not FAIL2BAN_KEY.fullmatch(k) for _, keys in sections for k, _ in keys):
+            report.update(parsed=False, error='unsupported_key', sections=[], withheld=0);continue
+        report['sections'] = sections
+    if total > FAIL2BAN_REPORTED_LIMIT:
+        for report in parsed:report.update(parsed=False, error='too_large', sections=[], withheld=0)
+
 # System git configuration (#1535): /etc/gitconfig is parsed, from the hashed bytes, with a copy of the git 2.43
 # config.c rules app/git_system_config.parse_config follows. Nothing is run, no include is opened and no command
 # is looked up. Only entries whose values app/git_system_config reads (aliases, pagers, editors, helpers, hooks,
@@ -4612,6 +4696,89 @@ def dhcpd_ltsp_state(path):
     return 'regular' if stat.S_ISREG(info.st_mode) else 'not_regular'
 
 
+# syslog-ng option files (#1570 increment 4): /etc/default/syslog-ng and /etc/sysconfig/syslog-ng are read, from
+# the exact hashed bytes, with systemd 255's environment-file grammar (a port of app/syslog_ng_service
+# parse_environment_file) and reduced to their SYSLOGNG_OPTS values in file order. Every other variable, and its
+# value, is dropped; only how many were dropped is kept. Nothing is sourced or run.
+SYSLOG_NG_OPTION_FILES=('/etc/default/syslog-ng','/etc/sysconfig/syslog-ng')
+SYSLOG_NG_OPTIONS_LIMIT=65536
+SYSLOG_NG_OPTIONS_VALUES=64
+
+
+def systemd_environment_assignments(text):
+    """(key,value) pairs in file order, with systemd 255's environment-file grammar (load_env_file)."""
+    out=[];state='pre_key';key=[];value=[];key_ws=-1;value_ws=-1;newline='\n\r';white=' \t\n\r'
+    for c in text:
+        if state=='pre_key':
+            if c in '#;':state='comment'
+            elif c not in white:state,key,key_ws='key',[c],-1
+        elif state=='key':
+            if c in newline:state='pre_key'
+            elif c=='=':
+                if key_ws>=0:del key[key_ws:]
+                state,value,value_ws='pre_value',[],-1
+            else:
+                if c in white:
+                    if key_ws<0:key_ws=len(key)
+                else:key_ws=-1
+                key.append(c)
+        elif state=='pre_value':
+            if c in newline:state='pre_key';out.append((''.join(key),''.join(value)))
+            elif c=="'":state='single'
+            elif c=='"':state='double'
+            elif c=='\\':state='value_escape'
+            elif c not in white:state,value_ws='value',-1;value.append(c)
+        elif state=='value':
+            if c in newline:
+                state='pre_key'
+                if value_ws>=0:del value[value_ws:]
+                out.append((''.join(key),''.join(value)))
+            elif c=='\\':state,value_ws='value_escape',-1
+            else:
+                if c in white:
+                    if value_ws<0:value_ws=len(value)
+                else:value_ws=-1
+                value.append(c)
+        elif state=='value_escape':
+            state='value'
+            if c not in newline:value.append(c)
+        elif state=='single':
+            if c=="'":state='pre_value'
+            else:value.append(c)
+        elif state=='double':
+            if c=='"':state='pre_value'
+            elif c=='\\':state='double_escape'
+            else:value.append(c)
+        elif state=='double_escape':
+            state='double'
+            if c in '"\\`$':value.append(c)
+            elif c!='\n':value.append('\\');value.append(c)
+        elif state=='comment':
+            if c=='\\':state='comment_escape'
+            elif c in newline:state='pre_key'
+        elif state=='comment_escape':
+            # Since systemd 254 an escaped newline ends the comment instead of continuing it.
+            state='pre_key' if c in newline else 'comment'
+    if state in ('pre_value','value','value_escape','single','double','double_escape'):
+        if state=='value' and value_ws>=0:del value[value_ws:]
+        out.append((''.join(key),''.join(value)))
+    return out
+
+
+def parse_syslog_ng_options(data):
+    """Reduce a syslog-ng option file to its SYSLOGNG_OPTS values (#1570). Other variables are dropped unread."""
+    result={'values':None,'dropped':0,'error':None}
+    if len(data)>SYSLOG_NG_OPTIONS_LIMIT:result['error']='over_limit';return result
+    if b'\x00' in data:result['error']='binary';return result
+    try:text=data.decode('utf-8')
+    except UnicodeDecodeError:result['error']='not_utf8';return result
+    pairs=systemd_environment_assignments(text)
+    values=[v for k,v in pairs if k=='SYSLOGNG_OPTS']
+    if len(values)>SYSLOG_NG_OPTIONS_VALUES:result['error']='over_limit';return result
+    result['values']=values;result['dropped']=len(pairs)-len(values)
+    return result
+
+
 def parse_dhcpd_defaults(data):
     """Reduce /etc/default/isc-dhcp-server to variable names and the interface values. Nothing is sourced."""
     result={'parsed':False,'names':[],'interfaces':{v:None for v in DHCPD_INTERFACE_VARIABLES},
@@ -5226,6 +5393,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
     # unsorted scandir() stream, which is the readdir() order /sbin/request-key reads them in.
     if cron_jobs:report['request_key_order']=[]
     request_key_md5={};lvm_md5={}
+    fail2ban_reports=[]
     # Each fully listed D-Bus service directory's captured *.service names, in readdir() order (#1874 increment 3).
     if cron_jobs:report['dbus_service_order']={}
     def gap(path,reason):
@@ -5281,6 +5449,10 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         if dkms and content is None:content=bytearray()
         dbus=cron_jobs and dbus_service_file(str(path))
         if dbus and content is None:content=bytearray()
+        fail2ban=cron_jobs and fail2ban_reads(str(path))
+        if fail2ban and content is None:content=bytearray()
+        syslog_ng_options=cron_jobs and str(path) in SYSLOG_NG_OPTION_FILES
+        if syslog_ng_options and content is None:content=bytearray()
         if len(report['entries'])>=256 or time.monotonic()>deadline:
             raise TimeoutError('Persistence inventory budget exhausted')
         try:
@@ -5366,6 +5538,10 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 row['dkms']=parse_dkms_conf(bytes(content))
             if dbus and row['kind']=='regular':
                 row['dbus_service']=parse_dbus_service(bytes(content))
+            if fail2ban and row['kind']=='regular':
+                row['fail2ban']=parse_fail2ban_ini(bytes(content));fail2ban_reports.append(row['fail2ban'])
+            if syslog_ng_options and row['kind']=='regular':
+                row['syslog_ng_options']=parse_syslog_ng_options(bytes(content))
             report['entries'].append(row)
             if request_key and row['kind']=='regular' and str(directory)==REQUEST_KEY_DIR:
                 report['request_key_order'].append(str(path))
@@ -5455,6 +5631,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 else:report['missing_roots'].append(value)
             except (OSError,ValueError):gap(path,'Custom path inaccessible, symlinked ancestor or replaced directory')
     except TimeoutError:gap('Inventory','Persistence inventory budget exhausted')
+    fail2ban_finalize(fail2ban_reports)
     if request_key_md5 and not _bridge().rpm_backend():
         report['request_key_dpkg']=request_key_dpkg(request_key_md5,deadline)
     if lvm_md5 and not _bridge().rpm_backend():

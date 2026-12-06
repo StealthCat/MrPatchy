@@ -386,6 +386,10 @@ Startup Files resolves lighttpd `server.username` and `server.groupname` for pip
 
 Startup Files also evaluates the autofs master map selected by the reduced `/etc/autofs.conf` and the Debian- or RPM-family service environment file. It shows the selected map and each source file's observation state, and lists `/etc/auto.master` entries only when that file is effective. Older agents, unknown host families with an unobserved counterpart file, and unsupported map sources remain undetermined with blocking gaps; native `automount -m`, includes, `auto.master.d` and broader map sources remain future work (#1375).
 
+Startup Files reduces fail2ban jail-family configuration to the settings its jail contract reads, withholding secret-named values. It shows loaded files, starting and configured jails, filters and root actions, including Python actions loaded into the root server, with blocking gaps for older agents and incomplete or rejected collection. The commands themselves are not evaluated, so this is not a safety verdict (#1263).
+
+Startup Files also evaluates the packaged syslog-ng service command line from `/etc/default/syslog-ng` and `/etc/sysconfig/syslog-ng`. Agents retain only `SYSLOGNG_OPTS` values from the hashed files; the view shows the modeled account, configuration file and whether the command starts, exits or refuses its options. Older agents and unobserved or refused files remain blocking gaps. Unit overrides, account existence, runtime status, SCL and included files, and the programs syslog-ng runs are not evaluated; this is not a safety verdict (#1570).
+
 For dpkg hosts, the Startup Files API also exposes provenance for LVM cascade files (`lvm.conf`, `lvmlocal.conf` and captured `lvm_<tag>.conf`) from bounded package-database queries, including the file and class behind each LVM program setting. Older agents and RPM hosts report this as not reported. The data describes origin only: it uses the target's unauthenticated package database, is not a safety verdict, and is not yet rendered by the UI (#1599).
 
 
