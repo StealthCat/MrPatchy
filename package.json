@@ -5,7 +5,7 @@
     "test:ui": "node tests/ui_error_mascot.cjs && node tests/ui.cjs"
   },
   "devDependencies": {
-    "playwright": "^1.65.1"
+    "playwright": "^1.65.2"
   },
   "license": "SEE LICENSE IN LICENSE"
 }
