@@ -12,7 +12,7 @@ window.NotificationShell=(()=>{
  const TOAST_LIMIT=3,TOAST_MS=10000,TOAST_SEEN_LIMIT=500,toastSeverities=new Set(Object.keys(severityRank)),persistentSeverities=new Set(['high','critical']);
  let centerItems=[],generation=0,requestRevision=0,centerRequestRevision=0,timer=0,items=[],open=false,started=false,stream=null,toastSeen=null;
  // Delivery-path state only: a live stream says nothing about collector, agent or AI health.
- let liveState='',lastSync=0,syncDelayed=false,streamRetryAt=0,streamRetryDelay=0;
+ let liveState='',lastSync=0,syncDelayed=false,streamRetryAt=0,streamRetryDelay=0,replayGap='';
  const STREAM_RETRY_MIN_MS=POLL_MS,STREAM_RETRY_MAX_MS=600000;
  const liveLabels={connecting:'Connecting',live:'Live',reconnecting:'Reconnecting',unavailable:'Unavailable, polling only',polling:'Polling only'};
  let centerFocus=null;
@@ -44,7 +44,7 @@ window.NotificationShell=(()=>{
   let target=node('notification-sync');if(target)return target;
   const anchor=panel().querySelector('.notification-coverage');if(!anchor)return null;
   target=element('p','notification-sync help');target.id='notification-sync';
-  target.append(element('span','notification-sync-state'),element('span','notification-sync-time'),element('span','notification-sync-note','Shows notification delivery only, not collector, agent or AI health.'));
+  target.append(element('span','notification-sync-state'),element('span','notification-sync-time'),element('span','notification-sync-note','Shows notification delivery only, not collector, agent or AI health.'),element('span','notification-sync-gap'));
   anchor.before(target);return target;
  }
  function renderSync(){
@@ -52,7 +52,8 @@ window.NotificationShell=(()=>{
   const state=syncDelayed?'delayed':(liveState||'');
   target.dataset.state=state||'idle';
   const label=syncDelayed?`Delayed${liveState?` (${(liveLabels[liveState]||liveState).toLowerCase()})`:''}`:(liveLabels[liveState]||'Not started');
-  const [stateText,timeText]=target.children;
+  const [stateText,timeText,,gapText]=target.children;
+  gapText.textContent=replayGap;
   stateText.textContent=`Live updates: ${label}. `;
   if(lastSync){const when=new Date(lastSync);timeText.textContent=`Last synchronized ${when.toLocaleTimeString()}. `;timeText.title=when.toISOString();}
   else{timeText.textContent='Not yet synchronized. ';timeText.removeAttribute('title');}
@@ -144,7 +145,7 @@ window.NotificationShell=(()=>{
   for(let pageNo=0;pageNo<TOAST_ARRIVAL_PAGES;pageNo++){
    const page=await api(`/notifications/arrivals?after=${cursor}&limit=${TOAST_ARRIVAL_PAGE}`);
    // A cursor beyond the retained sequence is reset to a fresh baseline.
-   if(page.reset)return {from,cursor:arrivalCursor(page),items:[],baseline:true};
+   if(page.reset)return {from,cursor:arrivalCursor(page),items:[],baseline:true,reset:page.reset_reason==='pruned'?'pruned':'cursor'};
    found.push(...(Array.isArray(page.items)?page.items:[]));cursor=arrivalCursor(page);
    if(!page.more)break;
   }
@@ -188,6 +189,17 @@ window.NotificationShell=(()=>{
   if(arrivals&&(toastSeen?toastSeen.cursor:null)===arrivals.from){
    const first=toastSeen===null;
    toastSeen={cursor:arrivals.cursor,revisions:toastSeen?.revisions||new Map()};
+   if(!first&&arrivals.reset){
+    replayGap=arrivals.reset==='pruned'
+     ? 'Some notification updates were outside the retention window and could not be replayed. Check notification history for current items.'
+     : 'The notification delivery cursor changed. Some toasts could not be replayed. Check notification history for current items.';
+    const stack=toastStack();
+    let notice=node('notification-replay-gap');
+    if(!notice){
+     notice=element('p','notification-replay-gap');notice.id='notification-replay-gap';stack.prepend(notice);
+    }
+    notice.textContent=replayGap;clearTimeout(notice._timer);notice._timer=setTimeout(()=>removeToast(notice),TOAST_MS);
+   }
    if(!first&&!arrivals.baseline)for(const item of arrivals.items){
     // Arrivals are delivered once per revision; the bounded memory only guards
     // against duplicate items inside one catch-up.
@@ -217,7 +229,7 @@ window.NotificationShell=(()=>{
    // A burst replaces only auto-hiding toasts. Persistent (high/critical) toasts
    // keep their card and direct action; only when they would leave no room for the
    // summary are the lowest-severity, oldest ones folded into it, with their severity.
-   for(const old of [...stack.querySelectorAll(':scope>:not([data-persistent="true"])')])removeToast(old);
+   for(const old of [...stack.querySelectorAll(':scope>.notification-toast:not([data-persistent="true"])')])removeToast(old);
    const folded=foldPersistent(stack,TOAST_LIMIT-1);
    const card=summaryCard(overflowSummary(fresh,folded),[...fresh.filter(item=>persistentSeverities.has(item.severity)).map(item=>item.severity),...folded]);
    stack.append(card);armToast(card);showStack(stack);return;
@@ -231,12 +243,13 @@ window.NotificationShell=(()=>{
   }
   // Remove older auto-hiding cards first. If the current refresh would lose a
   // new arrival, reserve space for a summary and count every displaced arrival.
-  for(let old;stack.children.length+Number(omitted.length>0)>TOAST_LIMIT&&(old=stack.querySelector(':scope>:not([data-persistent="true"])'));){
+  const cardCount=()=>stack.querySelectorAll(':scope>.notification-toast').length;
+  for(let old;cardCount()+Number(omitted.length>0)>TOAST_LIMIT&&(old=stack.querySelector(':scope>.notification-toast:not([data-persistent="true"])'));){
    const arrival=arrivalsByCard.get(old);
    if(arrival)omitted.push(arrival);
    removeToast(old);
   }
-  if(omitted.length||stack.children.length>TOAST_LIMIT){
+  if(omitted.length||cardCount()>TOAST_LIMIT){
    // Preserve the most urgent direct actions and carry earlier urgent counts
    // forward so there is a single summary even across multiple refreshes.
    const folded=foldPersistent(stack,TOAST_LIMIT-1);
@@ -341,7 +354,7 @@ window.NotificationShell=(()=>{
   generation++;requestRevision++;centerRequestRevision++;centerDrawnRevision=null;pendingCenterRefresh=null;started=false;clearTimeout(timer);timer=0;items=[];open=false;toastSeen=null;clearToasts();clearToastClaims();
   if(stream){stream.close();stream=null;}
   panel().hidden=true;button().setAttribute('aria-expanded','false');setCount(null,[]);
-  liveState='';lastSync=0;syncDelayed=false;streamRetryAt=0;streamRetryDelay=0;renderSync();
+  liveState='';lastSync=0;syncDelayed=false;streamRetryAt=0;streamRetryDelay=0;replayGap='';renderSync();
   status('');node('notification-list').replaceChildren();node('notification-read-shown').disabled=true;centerItems=[];Object.assign(centerContext,{offset:0,unreadOnly:false,includeDismissed:false,severity:'',source:'',hostId:'',lifecycle:''});
  }
  function start(){generation++;requestRevision++;started=true;clearTimeout(timer);connect(generation);refresh();}

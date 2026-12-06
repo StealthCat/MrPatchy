@@ -16,11 +16,13 @@ module.exports=async(page,capture)=>{
   // sequenced once, in commit order, independent of `created`; only current
   // revisions are returned, with live read/dismissed state.
   const arrivalLog=[],arrivalKeys=new Set(),arrivalRequests=[];
+  let arrivalReset='';
   const sequenceArrivals=()=>{for(const item of items){const key=item.id+'@'+item.revision;if(!arrivalKeys.has(key)){arrivalKeys.add(key);arrivalLog.push({id:item.id,revision:item.revision});}}};
   await page.route(/\/api\/notifications\/arrivals(\?|$)/,route=>{
     const url=new URL(route.request().url());arrivalRequests.push(url.search);sequenceArrivals();
     const head=arrivalLog.length,raw=url.searchParams.get('after'),limit=Number(url.searchParams.get('limit')||50);
-    if(raw===null||Number(raw)>head)return route.fulfill({json:{items:[],cursor:head,more:false,reset:raw!==null}});
+    if(raw!==null&&arrivalReset){const reason=arrivalReset;arrivalReset='';return route.fulfill({json:{items:[],cursor:head,more:false,reset:true,reset_reason:reason}});}
+    if(raw===null||Number(raw)>head)return route.fulfill({json:{items:[],cursor:head,more:false,reset:raw!==null,reset_reason:raw!==null?'ahead':null}});
     const found=[];
     for(let seq=Number(raw)+1;seq<=head;seq++){const entry=arrivalLog[seq-1],item=items.find(candidate=>candidate.id===entry.id);if(item&&item.revision===entry.revision)found.push({...item,arrival:seq});if(found.length>limit)break;}
     if(found.length>limit)return route.fulfill({json:{items:found.slice(0,limit),cursor:found[limit-1].arrival,more:true,reset:false}});
@@ -174,6 +176,23 @@ module.exports=async(page,capture)=>{
   assert.equal(await newToast.getByRole('link',{name:'Open'}).getAttribute('href'),'/#activity');
   assert.equal(await newToast.getAttribute('data-persistent'),'true','critical toasts carry no auto-hide timer');
   await capture('notification-toast-dialog',false);
+  const resetNotice=page.locator('#notification-replay-gap');
+  arrivalReset='pruned';
+  await page.evaluate(()=>window.NotificationShell.refresh());
+  await resetNotice.filter({hasText:/outside the retention window/}).waitFor();
+  assert.equal(await toasts.count(),1,'a replay notice keeps the existing critical alert');
+  assert.equal(await toastName.inputValue(),'Toast keeps this draft');
+  assert.equal(await toastName.evaluate(node=>node===document.activeElement),true,'a replay notice leaves dialog focus in place');
+  assert.equal(await mutations.length,mutationCount);
+  for(const width of [320,768,1440]){
+   await page.setViewportSize({width,height:900});
+   const box=await resetNotice.boundingBox();
+   assert.ok(box&&box.x>=0&&box.x+box.width<=width&&box.y>=0&&box.y+box.height<=900);
+   await capture('notification-replay-gap-'+width,false);
+  }
+  await page.setViewportSize({width:1440,height:1000});
+  await page.evaluate(()=>window.NotificationShell.refresh());
+  assert.equal(await resetNotice.count(),1,'refresh does not repeat a reset notice');
   await newToast.getByRole('button',{name:/Hide this toast/}).click();
   await newToast.waitFor({state:'detached'});
   assert.equal(mutations.length,mutationCount,'hiding a toast does not mark the notification read or dismissed');
@@ -377,13 +396,19 @@ module.exports=async(page,capture)=>{
   await toasts.filter({hasText:'150 new notifications need attention: 150 critical.'}).waitFor();
   assert.ok(arrivalRequests.slice(pagedBefore).filter(search=>search.includes('after=')).length>=2,'catch-up follows the more flag');
 
-  // A cursor the server no longer retains re-baselines silently.
+  // A cursor ahead of the stream announces the reset without replaying old events.
+  const cardsBeforeReset=await toasts.allTextContents();
   arrivalLog.splice(0,arrivalLog.length);
   await page.evaluate(()=>window.NotificationShell.refresh());
+  await resetNotice.filter({hasText:/delivery cursor changed/}).waitFor();
+  assert.equal(await page.locator('#notification-sync .notification-sync-gap').textContent(),await resetNotice.textContent());
+  assert.deepEqual(await toasts.allTextContents(),cardsBeforeReset,'re-baselining keeps current cards without replaying old arrivals');
   items.unshift(critical(0x6000,1700500000,'After reset baseline'));
   await page.evaluate(()=>window.NotificationShell.refresh());
   await toasts.filter({hasText:'After reset baseline'}).waitFor();
   await page.evaluate(()=>window.NotificationShell.reset());
+  assert.equal(await resetNotice.count(),0,'account reset removes the replay notice');
+  assert.equal(await page.locator('#notification-sync .notification-sync-gap').textContent(),'','account reset removes the retained gap explanation');
 
   // Seen-revision eviction never forgets an event still in a complete urgent window.
   items.splice(0,items.length);
