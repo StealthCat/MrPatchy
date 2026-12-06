@@ -1,3 +1,7 @@
+## 1.189.4 — 2026-12-06
+
+1. [PR #2274](https://github.com/StealthCat/MrPatchy/pull/2274): Notification streaming releases its bounded connection slot when a client disconnects before headers or during event delivery; response-level cleanup also handles completion and cancellation. Compatibility: event shape, polling fallback, authentication, admission limits and per-iteration authorization behavior are preserved. Limits: controlled ASGI transport tests cover response cleanup; production Caddy backpressure and multi-controller failover remain separate acceptance work. This source update does not publish a Docker image.
+
 ## 1.189.3 — 2026-12-06
 
 1. [PR #2264](https://github.com/StealthCat/MrPatchy/pull/2264): Startup Files now displays the bounded `/etc/default/ifplugd` evaluation, including boot and hotplug starts, arguments and sources, skipped interfaces, coverage gaps, and optional `/sys/class/net` and daemon evidence. Compatibility: display-only; no API, schema, agent, authentication, scheduling, AI, role or response-authorization changes. Older agents and withheld observations remain explicitly incomplete. Limits: interface evidence is from collection time, not a live boot or hotplug-event check; `action.d` program evaluation and package provenance remain future work. This source update does not publish a Docker image.
