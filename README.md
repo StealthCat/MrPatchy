@@ -382,6 +382,8 @@ Startup Files also covers ifplugd link-change actions (`/etc/ifplugd`, `/etc/def
 
 Startup Files also captures GDM display-manager scripts and configuration (`/etc/gdm3`, `/etc/gdm`) as metadata and SHA-256 only. Earlier baselines list the new roots as in scope, and the files are not parsed or executed; which script GDM selects for each display is not evaluated yet (#1405).
 
+For dpkg hosts, the Startup Files API also exposes provenance for LVM cascade files (`lvm.conf`, `lvmlocal.conf` and captured `lvm_<tag>.conf`) from bounded package-database queries, including the file and class behind each LVM program setting. Older agents and RPM hosts report this as not reported. The data describes origin only: it uses the target's unauthenticated package database, is not a safety verdict, and is not yet rendered by the UI (#1599).
+
 
 Before a manual startup-baseline approval, the baseline review resolves retained authenticated artifact hashes first and then applies the strict known-good eligibility rules. Startup metadata without the complete verified process context remains an explicit cache miss, and a hash mismatch bypasses reuse. The browser submits a digest of the displayed provenance review and requires a refresh if that evidence changes. Existing API clients may omit this additive digest and keep the inventory-bound approval contract. An explicitly requested startup advisory plan receives bounded assessments for the current and approved inventories; omitted entries remain bound through a digest, and changed provenance invalidates the generated plan. These checks never turn authentic bytes into safe behavior, approve a baseline, invoke AI while merely viewing the review, or authorize a response action.
 
