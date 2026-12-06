@@ -163,7 +163,7 @@ jobs:
       - name: Native encrypted SQLite recovery tools
         timeout-minutes: 5
         run: |
-          bash .github/scripts/configure-ci-apt.sh
+          bash .github/scripts/configure-ci-apt.sh --probe-mirrors
           sudo sh tests/fixtures/ci-apt-update.sh && sudo apt-get install -y --no-install-recommends restic tcpd
       - run: pip install -r requirements-dev.txt
       # --durations keeps the slowest tests in the log so shard imbalance stays visible.
@@ -288,7 +288,7 @@ jobs:
       - name: Native encrypted MySQL recovery tools
         timeout-minutes: 5
         run: |
-          bash .github/scripts/configure-ci-apt.sh
+          bash .github/scripts/configure-ci-apt.sh --probe-mirrors
           sudo sh tests/fixtures/ci-apt-update.sh && sudo apt-get install -y --no-install-recommends restic mariadb-client
       - run: pip install -r requirements-dev.txt
       # --durations keeps per-test timing in the log so shard imbalance stays visible.
@@ -313,7 +313,7 @@ jobs:
       - name: Install native Debian fixture signing tools
         timeout-minutes: 5
         run: |
-          bash .github/scripts/configure-ci-apt.sh
+          bash .github/scripts/configure-ci-apt.sh --probe-mirrors
           sudo sh tests/fixtures/ci-apt-update.sh && sudo apt-get install -y --no-install-recommends gnupg
       - run: pip install -r requirements.txt
       - run: docker build --build-arg TARGET_BASE=${{ matrix.target }} -f tests/fixtures/Dockerfile.ssh -t mrpatchy-ssh-test tests/fixtures
@@ -342,7 +342,7 @@ jobs:
       - name: Install browser system dependencies
         timeout-minutes: 10
         run: |
-          bash .github/scripts/configure-ci-apt.sh
+          bash .github/scripts/configure-ci-apt.sh --probe-mirrors
           for attempt in 1 2 3; do
             timeout 180 npx playwright install-deps chromium && exit 0
             echo "Browser dependency install attempt $attempt failed or stalled; retrying."
@@ -375,7 +375,7 @@ jobs:
       - name: Native RPM fixture tools
         timeout-minutes: 5
         run: |
-          bash .github/scripts/configure-ci-apt.sh
+          bash .github/scripts/configure-ci-apt.sh --probe-mirrors
           sudo sh tests/fixtures/ci-apt-update.sh && sudo apt-get install -y python3-dnf python3-rpm python3-venv rpm
       - run: /usr/bin/python3 -m venv --system-site-packages /tmp/patchy-rpm-test
       - run: /tmp/patchy-rpm-test/bin/pip install -r requirements-dev.txt

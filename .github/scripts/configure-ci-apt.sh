@@ -12,25 +12,54 @@ for source in "$apt_root/sources.list" "$apt_root/sources.list.d/ubuntu.sources"
       "$source"
   fi
 done
-# The mirror list gets the same primary-first routing, but the regional mirrors are
-# kept as last-priority fallbacks (#1899). Rewriting them away left only Canonical
-# hosts, so an archive.ubuntu.com and security.ubuntu.com outage failed every
-# required index. APT tries the next entry only after the earlier ones fail for a
-# file, so the regional mirror is never preferred. Entries that omit a priority
-# get one ahead of the fallback, since APT would otherwise rank them last. Each mirror serves the same
-# InRelease, still verified against the unchanged archive keyring. Duplicate entries
-# are dropped so a failing host is not tried twice per index. The runner's list is
-# saved once and the result regenerated from it, so a rerun gives the same list.
+# Keep signed metadata sources and regional alternatives. In the normal order
+# APT tries Canonical first, then the existing regional mirrors. Save the
+# original list once so each run starts with the same source information.
 mirrors="$apt_root/apt-mirrors.txt"
 if [ -f "$mirrors" ]; then
   original="$mirrors.mrpatchy-original"
   [ -f "$original" ] || sudo cp -p "$mirrors" "$original"
-  awk '
+
+  # The hosted apt transport still spent 30 seconds per failed request even
+  # with a lower configured timeout. Probe only the pinned runner's required
+  # release files, then prefer a reachable mirror already in the configured list.
+  preferred=""
+  if [ "${1:-}" = "--probe-mirrors" ] && command -v curl >/dev/null 2>&1; then
+    probe_release() {
+      curl --http1.1 --head --fail --silent --max-time 4 --output /dev/null -- "${1%/}/dists/$2/InRelease"
+    }
+    if ! probe_release https://archive.ubuntu.com/ubuntu noble ||
+       ! probe_release https://archive.ubuntu.com/ubuntu noble-updates ||
+       ! probe_release https://archive.ubuntu.com/ubuntu noble-backports ||
+       ! probe_release https://security.ubuntu.com/ubuntu noble-security; then
+      while IFS= read -r mirror; do
+        if probe_release "$mirror" noble && probe_release "$mirror" noble-updates &&
+           probe_release "$mirror" noble-backports && probe_release "$mirror" noble-security; then
+          preferred="${mirror%/}"
+          printf 'Ubuntu archive probe selected configured regional mirror %s\n' "$preferred"
+          break
+        fi
+      done < <(awk '$1 ~ /^https?:\/\/(azure|[a-z0-9-]+\.ec2)\.archive\.ubuntu\.com\/ubuntu\/?$/ &&
+                    !seen[$1]++ { print $1; if (++n == 2) exit }' "$original")
+      if [ -z "$preferred" ]; then
+        printf '%s\n' 'Ubuntu archive probe found no responsive regional mirror; retaining normal priorities.'
+      fi
+    else
+      printf '%s\n' 'Ubuntu archive probe retained the primary mirror priorities.'
+    fi
+  fi
+  awk -v preferred="$preferred" '
     function regional(uri) {
       return uri ~ /^https?:\/\/azure\.archive\.ubuntu\.com\/ubuntu(\/|$)/ ||
         uri ~ /^https?:\/\/[a-z0-9-]+\.ec2\.archive\.ubuntu\.com\/ubuntu(\/|$)/
     }
     function key(uri) { sub(/\/+$/, "", uri); return uri }
+    function fallback_line(line, rank, parts, size, i, out) {
+      size = split(line, parts, /[ \t]+/)
+      out = parts[1]
+      for (i = 2; i <= size; i++) if (parts[i] !~ /^priority:/) out = out "\t" parts[i]
+      return out "\tpriority:" rank
+    }
     {
       line = $0
       gsub(/https?:\/\/azure\.archive\.ubuntu\.com\/ubuntu/, "https://archive.ubuntu.com/ubuntu", line)
@@ -46,17 +75,25 @@ if [ -f "$mirrors" ]; then
       for (i = 2; i <= fields; i++) if (field[i] ~ /^priority:[0-9]+$/) delete unranked[lines]
     }
     END {
+      if (preferred != "") {
+        for (n = 1; n <= count; n++) {
+          split(fallback[n], field, /[ \t]+/)
+          if (key(field[1]) == preferred) {
+            print fallback_line(fallback[n], 0)
+            break
+          }
+        }
+      }
       # APT ranks an entry without a priority after every explicit one, so give
       # those entries explicit priorities ahead of the regional fallbacks.
       for (n = 1; n <= lines; n++) {
         if (n in unranked) output[n] = output[n] "\tpriority:" ++top
+        if (preferred != "") sub(/priority:0([ \t]|$)/, "priority:1 ", output[n])
         print output[n]
       }
       for (n = 1; n <= count; n++) {
-        fields = split(fallback[n], field, /[ \t]+/)
-        out = field[1]
-        for (i = 2; i <= fields; i++) if (field[i] !~ /^priority:/) out = out "\t" field[i]
-        print out "\tpriority:" ++top
+        split(fallback[n], field, /[ \t]+/)
+        if (key(field[1]) != preferred) print fallback_line(fallback[n], ++top)
       }
     }
   ' "$original" | sudo tee "$mirrors" >/dev/null
