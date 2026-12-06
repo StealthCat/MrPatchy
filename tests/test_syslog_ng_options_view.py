@@ -194,6 +194,8 @@ def test_older_agent_symlink_and_unobserved_files_are_blocking_gaps():
     gap = out['gaps'][0]
     assert gap['kind'] == 'not_reported' and gap['path'] == DEFAULTS and gap['blocking'] is True
     assert 'Update the agent' in gap['detail']
+    # The package defaults are not shown while an unobserved file may still set --user or --cfgfile.
+    assert out['account'] == {'user': None, 'group': None, 'source': None} and out['cfgfile'] is None
     out = view([entry(DEFAULTS, kind='symlink')], missing=[SYSCONFIG])
     assert out['files'][0]['state'] == 'not_followed' and out['gaps'][0]['kind'] == 'not_followed'
     # An agent from before the option files joined built-in scope did not look for the sysconfig file.
@@ -208,6 +210,7 @@ def test_older_agent_symlink_and_unobserved_files_are_blocking_gaps():
 def test_refused_rejected_exiting_and_alternate_configurations():
     out = view([entry(DEFAULTS, b'SYSLOGNG_OPTS=\xff\n')], missing=[SYSCONFIG])
     assert out['gaps'][0]['kind'] == 'invalid_utf8' and out['argv'] is None and out['status'] == 'unresolved'
+    assert out['account']['user'] is None and out['cfgfile'] is None
     out = view([entry(DEFAULTS, b'SYSLOGNG_OPTS=--bogus\n')], missing=[SYSCONFIG])
     assert out['status'] == 'rejected' and out['reject_reason'] == 'unknown option --bogus'
     out = view([entry(DEFAULTS, b'SYSLOGNG_OPTS=--syntax-only\n')], missing=[SYSCONFIG])

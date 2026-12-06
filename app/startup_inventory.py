@@ -1278,6 +1278,9 @@ def syslog_ng_service_view(inventory):
             gap.update(kind=states[gap['path']],detail=detail[states[gap['path']]])
         gaps.append({**gap,'blocking':True})
     def text(value):return value[:300] if isinstance(value,str) else value
+    # An unresolved command line (an unobserved file, an unmodelled option form) may still set --user or
+    # --cfgfile, so the package defaults the contract assumes are not shown as the account or configuration.
+    if result['status']=='unresolved':result={**result,'account':{'user':None,'group':None,'source':None},'cfgfile':None}
     return {'status':result['status'],'complete':result['complete'],'files':files,'opts':text(result['opts']),'opts_source':result['opts_source'],
             'argv':[a[:300] for a in result['argv'][:64]] if result['argv'] is not None else None,
             'account':{k:text(v) for k,v in result['account'].items()},'cfgfile':text(result['cfgfile']),
