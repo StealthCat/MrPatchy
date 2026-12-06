@@ -46,6 +46,59 @@ def test_existing_spool_without_totals_is_measured_once(tmp_path, monkeypatch):
     assert info["pending"] == 1
 
 
+def test_existing_spool_indexes_oldest_observation_without_reordering(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent, "ROOT", tmp_path)
+    monkeypatch.setattr(agent, "SPOOL_READY", set())
+    path = tmp_path / "events.db"
+    db = sqlite3.connect(path)
+    try:
+        db.execute("CREATE TABLE events (id TEXT PRIMARY KEY, observed REAL, payload TEXT)")
+        db.executemany("INSERT INTO events VALUES (?, ?, ?)", [
+            ("1" * 36, 100, '{"processes":[]}'),
+            ("2" * 36, 70, '{"processes":[]}'),
+            ("3" * 36, 90, '{"processes":[]}'),
+        ])
+        db.commit()
+    finally:
+        db.close()
+
+    report = agent.pending_events()
+    assert [item["id"] for item in report["events"]] == ["1" * 36, "2" * 36, "3" * 36]
+    assert report["spool"]["oldest_observed"] == 70
+    with agent.spool_db() as spool:
+        plan = spool.execute("EXPLAIN QUERY PLAN SELECT MIN(observed) FROM events").fetchall()
+    assert any("events_observed_idx" in step[3] for step in plan)
+
+    agent.acknowledge(["2" * 36])
+    remaining = agent.pending_events()["spool"]
+    assert remaining["oldest_observed"] == 90
+    assert (remaining["queued_bytes"], remaining["pending"]) == true_totals(path)
+
+
+def test_spool_can_report_backlog_when_disk_full_prevents_index_creation(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent, "ROOT", tmp_path)
+    monkeypatch.setattr(agent, "SPOOL_READY", set())
+    connect = sqlite3.connect
+    attempted = []
+
+    class FullIndexConnection(sqlite3.Connection):
+        def execute(self, sql, parameters=(), /):
+            if sql.startswith("CREATE INDEX"):
+                attempted.append(True)
+                raise sqlite3.OperationalError("database or disk is full")
+            return super().execute(sql, parameters)
+
+    monkeypatch.setattr(agent.sqlite3, "connect", lambda *args, **kwargs: connect(
+        *args, **kwargs, factory=FullIndexConnection,
+    ))
+    proc = {"executable": "/bin/x", "sha256": "a" * 64, "uid": "0", "connections": []}
+    agent.spool([proc], 50)
+    report = agent.pending_events()["spool"]
+    assert report["oldest_observed"] == 50
+    assert report["pending"] == 1
+    assert attempted == [True]
+
+
 def test_ebpf_process_reuses_hash_for_unchanged_binary(tmp_path):
     binary = tmp_path / "bin"
     binary.write_bytes(b"payload")
@@ -120,3 +173,31 @@ def test_concurrent_duplicate_ack_decrements_once(tmp_path, monkeypatch):
     info = agent.pending_events()["spool"]
     assert (info["queued_bytes"], info["pending"]) == true_totals(tmp_path / "events.db")
     assert info["pending"] == 1
+
+
+def test_delivery_receipt_tracks_only_removed_batches(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent, "ROOT", tmp_path)
+    monkeypatch.setattr(agent, "SPOOL_READY", set())
+    clock = [100.0]
+    monkeypatch.setattr(agent.time, "time", lambda: clock[0])
+    proc = {"executable": "/bin/x", "sha256": "a" * 64, "uid": "0", "connections": []}
+
+    initial = agent.pending_events()["spool"]
+    assert initial["acknowledged_batches"] == 0
+    assert initial["last_acknowledged_at"] is None
+    agent.spool([proc], 95.0)
+    agent.spool([proc], 96.0)
+    ids = [item["id"] for item in agent.pending_events()["events"]]
+
+    agent.acknowledge([ids[0], ids[0], "0" * 36])
+    clock[0] = 200.0
+    monkeypatch.setattr(agent, "SPOOL_READY", set())  # Reopen the on-disk spool after a restart.
+    agent.acknowledge([ids[0]])
+    report = agent.pending_events()["spool"]
+    assert (report["acknowledged_batches"], report["last_acknowledged_at"]) == (1, 100)
+    assert report["pending"] == 1
+
+    agent.acknowledge([ids[1]])
+    report = agent.pending_events()["spool"]
+    assert (report["acknowledged_batches"], report["last_acknowledged_at"]) == (2, 200)
+    assert report["pending"] == 0

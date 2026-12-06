@@ -126,7 +126,7 @@ def test_browser_dependency_install_retries_bounded_attempts():
     step = next(s for s in workflow['jobs']['browser']['steps']
                 if s.get('name') == 'Install browser system dependencies')
     run = step['run']
-    assert 'bash .github/scripts/configure-ci-apt.sh' in run
+    assert 'bash .github/scripts/configure-ci-apt.sh --probe-mirrors' in run
     assert 'for attempt in 1 2 3' in run
     assert 'timeout 180 npx playwright install-deps chromium' in run
     assert run.rstrip().endswith('exit 1'), 'all attempts failing must still fail the job'
@@ -136,3 +136,46 @@ def test_browser_dependency_install_retries_bounded_attempts():
     assert 'dpkg --configure -a' in loop
     # Three bounded attempts plus setup must fit inside the step bound.
     assert 3 * 180 / 60 < step['timeout-minutes'] <= 15
+
+
+@pytest.mark.parametrize(('unresponsive', 'expected'), [
+    ('', 'https://archive.ubuntu.com/ubuntu\tpriority:1'),
+    ('security.ubuntu.com/ubuntu/dists/noble-security/InRelease azure.archive.ubuntu.com',
+     'http://us-west-2.ec2.archive.ubuntu.com/ubuntu\tpriority:0'),
+    ('https://archive.ubuntu.com/ubuntu/dists/noble/InRelease azure.archive.ubuntu.com noble-backports',
+     'https://archive.ubuntu.com/ubuntu\tpriority:1'),
+])
+def test_ci_apt_promotes_only_a_responsive_configured_regional_mirror(tmp_path, unresponsive, expected):
+    root = tmp_path / 'apt'
+    root.mkdir()
+    (root / 'apt-mirrors.txt').write_text(
+        'http://azure.archive.ubuntu.com/ubuntu\tpriority:1\n'
+        'http://us-west-2.ec2.archive.ubuntu.com/ubuntu\tpriority:2\n'
+        'https://security.ubuntu.com/ubuntu\tpriority:3\n')
+    binary = tmp_path / 'bin'
+    binary.mkdir()
+    sudo = binary / 'sudo'
+    sudo.write_text('#!/bin/sh\nexec "$@"\n', newline='\n')
+    sudo.chmod(0o755)
+    # Source the curl fixture as a function so a Git Bash curl.exe on PATH
+    # cannot escape the test fixture on Windows.
+    bash_env = tmp_path / 'bash-env'
+    bash_env.write_text(
+        'curl() {\n'
+        '  for url do :; done\n'
+        '  for pattern in $UNRESPONSIVE; do\n'
+        '    case "$url" in *"$pattern"*) return 28;; esac\n'
+        '  done\n'
+        '  return 0\n'
+        '}\n', newline='\n')
+    env = {**os.environ, 'PATH': str(binary) + os.pathsep + os.environ['PATH'],
+           'BASH_ENV': bash_env.as_posix(), 'MRPATCHY_CI_APT_ROOT': str(root),
+           'UNRESPONSIVE': unresponsive}
+    for _ in range(2):
+        subprocess.run(['bash', str(SCRIPT), '--probe-mirrors'], env=env, check=True)
+        rows = (root / 'apt-mirrors.txt').read_text().splitlines()
+        assert rows[0] == expected
+        assert {row.split()[0] for row in rows} == {
+            'https://archive.ubuntu.com/ubuntu', 'https://security.ubuntu.com/ubuntu',
+            'http://azure.archive.ubuntu.com/ubuntu', 'http://us-west-2.ec2.archive.ubuntu.com/ubuntu',
+        }

@@ -178,6 +178,38 @@ def reused_page(s, stmt, subject, offset, limit):
     return page
 
 
+def retriage_candidates(s, stmt, subject, limit, cached=False):
+    """Return up to ``limit`` rows Re-triage would accept now, plus whether more match.
+
+    ``stmt`` is the caller's ordered, already-authorized Behavior query (the same
+    scope as the Investigations list) and ``subject`` its Behavior ID column. Rows
+    are kept in list order and filtered with the same checks the bulk endpoint
+    applies before queueing, except approval withdrawal, which the administrator
+    still confirms explicitly. Read-only: nothing is reserved or written, so the
+    exact revision returned with each row is rechecked at submission.
+    """
+    from .ai_claims import Claim
+    from .ai_retry import TriageRetry
+    from .db import Behavior
+    stmt=stmt.where(Behavior.verdict.in_(COMPLETE),~exists().where(Refresh.subject==subject))
+    if cached:stmt=stmt.where(exists().where(Assessment.subject==subject,Assessment.source=='known_good'))
+    found=[];scanned=0;now=time.time()
+    while len(found)<=limit:
+        chunk=list(s.scalars(stmt.offset(scanned).limit(REUSE_SCAN_CHUNK)))
+        if not chunk:break
+        scanned+=len(chunk)
+        ids=[row.id for row in chunk]
+        running=set(s.scalars(select(Claim.subject).where(Claim.subject.in_(ids),Claim.expires>now)))
+        waiting=set(s.scalars(select(TriageRetry.subject).where(TriageRetry.subject.in_(ids),TriageRetry.provider_until>now)))
+        marked=current_reuse(s,chunk) if cached else None
+        for row in chunk:
+            if row.verdict not in COMPLETE or row.id in running or row.id in waiting:continue
+            if marked is not None and row.id not in marked:continue
+            found.append(row)
+            if len(found)>limit:break
+    return found[:limit],len(found)>limit
+
+
 def current_reuse(s, rows, include_source=False):
     """Map behavior IDs whose current state came from an exact known-good reuse.
 

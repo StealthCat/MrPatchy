@@ -292,3 +292,24 @@ def test_agent_tree_constants_match_the_controller():
     assert agent.DKMS_TREE_TARGET == persistence.DKMS_TREE_TARGET.pattern
     assert agent.DKMS_SOURCE_NAME == persistence.DKMS_TREE_NAME.pattern
     assert os.sep == '/'
+
+
+def test_agent_marks_a_walk_cut_short_by_the_budget_as_truncated(tmp_path, monkeypatch):
+    make_tree(tmp_path / 'tree', tmp_path / 'ran')
+    monkeypatch.setattr(agent, 'DKMS_TREE', str(tmp_path / 'tree'))
+    report = {'entries_examined': agent.SCAN_MAX_ENTRIES - 3, 'gaps': [], 'skipped': 0}
+    with pytest.raises(TimeoutError):
+        agent.dkms_tree_registrations(report, time.monotonic() + 5, lambda p, r: None)
+    assert report['dkms_tree']['state'] == 'listed' and report['dkms_tree']['truncated'] is True
+
+
+@pytest.mark.parametrize('extra', [
+    {'unwalked_roots': [SRC], 'gaps': [f'{SRC}: This root may be partial; later scope was not walked'], 'skipped': 1},
+    {'gaps': ['Inventory: Traversal budget exhausted'], 'skipped': 1},
+])
+def test_an_inventory_stopped_during_the_listing_keeps_the_registration_gap(extra):
+    inv = {**inventory(tree(registration(kernels=[kernel()]))), 'state': 'incomplete', **extra}
+    persistence.validate(inv)
+    result = view(inv)
+    assert codes(result)['module_registration_not_observed']['blocking'] is True
+    assert {m['registration']['state'] for m in result['modules']} == {'unknown'}

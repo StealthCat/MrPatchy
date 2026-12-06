@@ -163,7 +163,7 @@ jobs:
       - name: Native encrypted SQLite recovery tools
         timeout-minutes: 5
         run: |
-          bash .github/scripts/configure-ci-apt.sh
+          bash .github/scripts/configure-ci-apt.sh --probe-mirrors
           sudo sh tests/fixtures/ci-apt-update.sh && sudo apt-get install -y --no-install-recommends restic tcpd
       - run: pip install -r requirements-dev.txt
       # --durations keeps the slowest tests in the log so shard imbalance stays visible.
@@ -272,7 +272,9 @@ jobs:
           MYSQL_USER: mrpatchy_test
           MYSQL_PASSWORD: disposable-test-password
         ports: ['3306:3306']
+        # The datadir lives in memory: see "Disposable MySQL datadir is in memory".
         options: >-
+          --tmpfs /var/lib/mysql:rw
           --health-cmd="mysqladmin ping -h localhost -pdisposable-root-password"
           --health-interval=5s --health-timeout=5s --health-retries=20
     env:
@@ -288,9 +290,24 @@ jobs:
       - name: Native encrypted MySQL recovery tools
         timeout-minutes: 5
         run: |
-          bash .github/scripts/configure-ci-apt.sh
+          bash .github/scripts/configure-ci-apt.sh --probe-mirrors
           sudo sh tests/fixtures/ci-apt-update.sh && sudo apt-get install -y --no-install-recommends restic mariadb-client
       - run: pip install -r requirements-dev.txt
+      # The client fixture drops and recreates every table for each test, so
+      # shard time is dominated by DDL file creation and fsync, and job
+      # runtimes followed runner disk speed (#1583). The throwaway service keeps
+      # its datadir on tmpfs. Every test still runs against MySQL 8.4 with the
+      # same engine, SQL semantics and shard assignment. This step proves the
+      # mount is in place before any test runs.
+      - name: Disposable MySQL datadir is in memory
+        timeout-minutes: 2
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          tmpfs=$(docker inspect --format '{{json .HostConfig.Tmpfs}}' "$MYSQL_CONTAINER")
+          echo "MySQL service tmpfs: $tmpfs"
+          grep -q '"/var/lib/mysql"' <<<"$tmpfs"
+          docker exec "$MYSQL_CONTAINER" sh -c 'grep " /var/lib/mysql tmpfs " /proc/mounts'
       # --durations keeps per-test timing in the log so shard imbalance stays visible.
       - run: python -m pytest -q --durations=25
 
@@ -313,7 +330,7 @@ jobs:
       - name: Install native Debian fixture signing tools
         timeout-minutes: 5
         run: |
-          bash .github/scripts/configure-ci-apt.sh
+          bash .github/scripts/configure-ci-apt.sh --probe-mirrors
           sudo sh tests/fixtures/ci-apt-update.sh && sudo apt-get install -y --no-install-recommends gnupg
       - run: pip install -r requirements.txt
       - run: docker build --build-arg TARGET_BASE=${{ matrix.target }} -f tests/fixtures/Dockerfile.ssh -t mrpatchy-ssh-test tests/fixtures
@@ -342,7 +359,7 @@ jobs:
       - name: Install browser system dependencies
         timeout-minutes: 10
         run: |
-          bash .github/scripts/configure-ci-apt.sh
+          bash .github/scripts/configure-ci-apt.sh --probe-mirrors
           for attempt in 1 2 3; do
             timeout 180 npx playwright install-deps chromium && exit 0
             echo "Browser dependency install attempt $attempt failed or stalled; retrying."
@@ -375,7 +392,7 @@ jobs:
       - name: Native RPM fixture tools
         timeout-minutes: 5
         run: |
-          bash .github/scripts/configure-ci-apt.sh
+          bash .github/scripts/configure-ci-apt.sh --probe-mirrors
           sudo sh tests/fixtures/ci-apt-update.sh && sudo apt-get install -y python3-dnf python3-rpm python3-venv rpm
       - run: /usr/bin/python3 -m venv --system-site-packages /tmp/patchy-rpm-test
       - run: /tmp/patchy-rpm-test/bin/pip install -r requirements-dev.txt

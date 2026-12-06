@@ -870,10 +870,14 @@ def handle(req):
         return agent.evidence_preserve(req.get('id'),req.get('snapshot'),status_only=action=='evidence-status')
     if action == 'vendor-inspect':
         return managed('agent').vendor_inspect(req.get('manifest'))
-    if action == 'security-inspect-custom':
-        return managed('agent').security_inspect(req.get('packages'),req.get('persistence',True),req.get('custom_paths'),req.get('cron_jobs') is True)
-    if action == 'security-inspect':
-        return managed('agent').security_inspect(req.get('packages'),req.get('persistence',True),None,req.get('cron_jobs') is True)
+    if action in ('security-inspect-custom','security-inspect'):
+        collector=managed('agent')
+        options={}
+        if 'persistence_entry_limit' in req and hasattr(collector,'persistence_entry_budget'):
+            options['entry_limit']=req['persistence_entry_limit']
+        paths=req.get('custom_paths') if action=='security-inspect-custom' else None
+        return collector.security_inspect(req.get('packages'),req.get('persistence',True),paths,
+                                          req.get('cron_jobs') is True,**options)
     if action == 'yara-scan':
         return managed('agent').security_scan(req.get('paths'),req.get('rules'))
     if action == 'security-scan':
