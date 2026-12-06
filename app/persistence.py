@@ -248,26 +248,42 @@ def validate_request_key_dpkg(report,entries):
     ``files`` names every parsed request-key file exactly once with the md5 of the bytes the agent hashed.
     ``search``/``packages`` are raw dpkg-query -S/-W outputs, which app/request_key_provenance parses
     strictly; here only their shape and size are checked. A failed or refused query carries no output."""
-    if not isinstance(report,dict) or set(report)!=REQUEST_KEY_DPKG_KEYS:raise ValueError('Invalid request-key package evidence')
-    files=report['files'];parsed={e['path'] for e in entries if 'request_key' in e}
-    if not isinstance(files,list) or not files or len(files)>256:raise ValueError('Invalid request-key package evidence')
+    _validate_dpkg(report,{e['path'] for e in entries if 'request_key' in e},REQUEST_KEY_DPKG_FILES,'request-key')
+
+
+# LVM cascade files (#1599 increment 7): lvm.conf, lvmlocal.conf and at most 64 host-tag files, the limit
+# app/lvm_provenance.MAX_FILES applies.
+LVM_DPKG_FILES=66
+
+
+def validate_lvm_dpkg(report,entries):
+    """Newer agents on dpkg hosts report the same dpkg-query evidence for every LVM cascade file they
+    reduced (``lvm`` entries); app/lvm_provenance classifies it."""
+    _validate_dpkg(report,{e['path'] for e in entries if 'lvm' in e},LVM_DPKG_FILES,'LVM')
+
+
+def _validate_dpkg(report,expected,max_files,label):
+    message=f'Invalid {label} package evidence'
+    if not isinstance(report,dict) or set(report)!=REQUEST_KEY_DPKG_KEYS:raise ValueError(message)
+    files=report['files']
+    if not isinstance(files,list) or not files or len(files)>256:raise ValueError(message)
     paths=[]
     for item in files:
         if not isinstance(item,dict) or set(item)!={'path','md5'} or not isinstance(item['path'],str) or not isinstance(item['md5'],str) or not re.fullmatch('[a-f0-9]{32}',item['md5']):
-            raise ValueError('Invalid request-key package evidence')
+            raise ValueError(message)
         paths.append(item['path'])
-    if len(set(paths))!=len(paths) or set(paths)!=parsed:raise ValueError('Invalid request-key package evidence')
+    if len(set(paths))!=len(paths) or set(paths)!=expected:raise ValueError(message)
     error=report['error']
     if error is not None:
-        if error not in ('query_failed','too_many_files') or report['search'] is not None or report['packages'] is not None:raise ValueError('Invalid request-key package evidence')
-        if (error=='too_many_files')!=(len(files)>REQUEST_KEY_DPKG_FILES):raise ValueError('Invalid request-key package evidence')
+        if error not in ('query_failed','too_many_files') or report['search'] is not None or report['packages'] is not None:raise ValueError(message)
+        if (error=='too_many_files')!=(len(files)>max_files):raise ValueError(message)
         return
-    if len(files)>REQUEST_KEY_DPKG_FILES:raise ValueError('Invalid request-key package evidence')
+    if len(files)>max_files:raise ValueError(message)
     search=report['search'];packages=report['packages']
     if not isinstance(search,dict) or set(search)!={'stdout','stderr','returncode'} or not _dpkg_output(search['stdout']) or not _dpkg_output(search['stderr']) or search['returncode'] not in (0,1) or type(search['returncode']) is not int:
-        raise ValueError('Invalid request-key package evidence')
+        raise ValueError(message)
     if packages is not None and (not isinstance(packages,dict) or set(packages)!={'stdout','returncode'} or not _dpkg_output(packages['stdout']) or packages['returncode'] not in (0,1) or type(packages['returncode']) is not int):
-        raise ValueError('Invalid request-key package evidence')
+        raise ValueError(message)
 
 
 def _request_key_pattern(value):
@@ -1822,6 +1838,7 @@ def validate(inventory):
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
     if 'request_key_order' in inventory:validate_request_key_order(inventory['request_key_order'],entries)
     if 'request_key_dpkg' in inventory:validate_request_key_dpkg(inventory['request_key_dpkg'],entries)
+    if 'lvm_dpkg' in inventory:validate_lvm_dpkg(inventory['lvm_dpkg'],entries)
     if 'dbus_service_order' in inventory:validate_dbus_service_order(inventory['dbus_service_order'],entries,missing,scope)
     if inventory['state']=='collected' and (gaps or inventory['skipped']):raise ValueError('Persistence coverage contradicts collected state')
 
