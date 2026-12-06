@@ -126,9 +126,9 @@ def test_catalogs_label_conf_and_state_the_gap():
     assert mechanism['parse'] == 'metadata' and mechanism['trigger'] == 'event' and mechanism['scope'] == 'system'
     assert [(loc['path'], loc['families']) for loc in mechanism['locations']] == [(CONF, ('rpm',)), ('/etc/kdump', ('rpm',))]
     assert CONF in startup_catalog._all_locations('rpm') and CONF not in startup_catalog._all_locations('debian')
-    # Increment 3 (#1538) parses the configuration; increment 4 hashes the hook directories, whose
-    # evaluation remains an explicit gap.
-    assert any(CONF in gap and 'kdump_pre' in gap and 'pre.d' in gap and 'not yet evaluated' in gap
+    # Increment 3 (#1538) parses the configuration; increment 4 hashes the hook directories and
+    # increment 5 evaluates them, so the hook programs themselves remain the explicit gap.
+    assert any(CONF in gap and 'kdump_pre' in gap and 'pre.d' in gap and 'The hook programs themselves' in gap
                for gap in startup_inventory.GAPS)
 
 

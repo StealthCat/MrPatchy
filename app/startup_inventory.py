@@ -1,5 +1,5 @@
 """Read-only review of bounded stored startup metadata and parsed cron jobs, never job/default attestation."""
-from . import autofs_program_maps, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_command_line, dhcpd_execute, dovecot_services, git_system_config, haproxy_programs, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_ipsec_conf, strongswan_updown
+from . import autofs_program_maps, kdump_hooks, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_command_line, dhcpd_execute, dovecot_services, git_system_config, haproxy_programs, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_ipsec_conf, strongswan_updown
 from .db import Host
 from .incidents import digest
 import fnmatch
@@ -93,7 +93,7 @@ GAPS=[
     'autofs: /etc/auto.master is hashed as a startup file, and agents that report it also send its text (up to 64 KiB). This view lists its entries (mount point and map) with the autofs 5.1.9 master-map rules, but the agent never looks up the map paths they name, because a lookup at or below an automount point can mount a map or run a program map. Which maps are program maps that automount runs as root on each key lookup is therefore not resolved, and every entry stays unknown. Also not evaluated: the map files and their + includes and sub-maps, the /etc/auto.master.d directory, master-map + includes, the /etc/auto_master fallback, an alternate master map set in autofs.conf, in the service environment file or on the command line, autofs.conf amd sections, nsswitch automount sources, remote (LDAP, NIS, SSS) maps and whether automount runs. The result is never complete. Agents that report them also hash /etc/autofs.conf and the Debian-family /etc/default/autofs or RPM-family /etc/sysconfig/autofs service environment file as startup files, metadata and SHA-256 only: automount reads master_map_name, the [amd] sections and its other settings from autofs.conf, and the packaged unit passes OPTIONS from the environment file to automount, which also reads settings such as MASTER_MAP_NAME from it. A changed hash there can redirect automount to a different master map or change how it runs maps. These files are not yet parsed, so the master map this view evaluates is still assumed to be /etc/auto.master. /etc/autofs_ldap_auth.conf (directory credentials) is not hashed. A custom /etc/default or /etc/sysconfig path saved earlier keeps its own scope and leaves these files to built-in scope.',
     'System git configuration: /etc/gitconfig is hashed as a startup file, and agents that report it parse it, from the hashed bytes, with git 2.43 config.c rules. This view shows the shell aliases, pagers, editors, ssh/proxy/askpass commands, fsmonitor hooks, hook paths, credential helpers, gpg programs and diff, filter, merge, difftool, mergetool and browser drivers it can make every git invocation run, and says when git refuses the file so every git command fails. Only those entries, include paths and protocol.allow keep their values; every other entry is only counted. Values use the same best-effort redaction as cron commands, URL userinfo is withheld and values are bounded to 512 characters; either makes the view incomplete. Files it includes are not collected, so each include is a blocking gap. Per-user, XDG and repository configuration, GIT_CONFIG_* and GIT_PAGER-style environment overrides, gitattributes driver activation, whether an includeIf condition matches, inner-whitespace handling of other git versions and which accounts or jobs run git are not evaluated.',
     'System Mercurial configuration: agents that report it hash every file under /etc/mercurial (hgrc, the hgrc.d/*.rc drop-ins and any other files it holds), as startup files, metadata and SHA-256 only. Every hg invocation, by any account, reads hgrc and the sorted hgrc.d/*.rc files there, runs their [hooks] shell commands as the invoking account on repository events, loads their [extensions] Python code into the hg process and offers their ! shell aliases. The files are not yet parsed, so which hooks, extensions and aliases they configure and files they %include from elsewhere are not evaluated. The <prefix>/etc/mercurial directory beside an hg installed outside /usr (for example /usr/local/etc/mercurial for a pip or source install, which depends on each account\'s PATH), HGRCPATH, per-user ~/.hgrc and $XDG_CONFIG_HOME/hg/hgrc, repository .hg/hgrc files, the bundled mercurial/defaultrc resources, whether Mercurial is installed and the hook programs and extensions themselves are not observed or evaluated.',
-    'kdump: /etc/kdump.conf is hashed as a startup file, and agents that report it parse its kdump_pre, kdump_post and kdump_emergency programs and core_collector argv from the hashed bytes with the kdump-utils 7bf4714 rules, in capture order. Each runs as root in the crash-capture environment after a kernel crash. Options kdumpctl rejects (unknown, deprecated, empty, repeated, a second dump target or a second --mount) are listed with their line, and such a configuration loads no capture kernel, so nothing runs. Programs use the same best-effort redaction, other option values are never stored, and text over 64 KiB, with 2048 or more lines, not UTF-8 or with NUL bytes is shown as unparsed. Agents that report it also hash every file under /etc/kdump (the pre.d, post.d and emergency.d hook directories) as startup files, metadata and SHA-256 only; the capture environment runs each executable pre.d entry before the dump, each post.d entry after it and each emergency.d entry when the capture fails, all as root. That listing is not yet evaluated, so those programs are still missing from the sequence, and empty hook directories are not recorded. The hook programs themselves, other kdumpctl checks, whether the loaded crash-capture initramfs matches the current files and the Debian kdump-tools configuration are not evaluated.',
+    'kdump: /etc/kdump.conf is hashed as a startup file, and agents that report it parse its kdump_pre, kdump_post and kdump_emergency programs and core_collector argv from the hashed bytes with the kdump-utils 7bf4714 rules, in capture order. Each runs as root in the crash-capture environment after a kernel crash. Options kdumpctl rejects (unknown, deprecated, empty, repeated, a second dump target or a second --mount) are listed with their line, and such a configuration loads no capture kernel, so nothing runs. Programs use the same best-effort redaction, other option values are never stored, and text over 64 KiB, with 2048 or more lines, not UTF-8 or with NUL bytes is shown as unparsed. Agents that report it also hash every file under /etc/kdump (the pre.d, post.d and emergency.d hook directories) as startup files, metadata and SHA-256 only; the capture environment runs each executable pre.d entry before the dump, each post.d entry after it and each emergency.d entry when the capture fails, all as root. This view evaluates that listing with the kdump-utils 7bf4714 rules from the recorded mode and kind: entries whose name starts with a dot, without an execute bit, dangling or not regular files are skipped, and the rest join the sequence in byte order (kdump_pre, pre.d, the dump, post.d with the dump status, kdump_post, then emergency.d and kdump_emergency). Empty directories are not recorded, so an absent and an empty hook directory both mean no hooks, and only when /etc/kdump was absent or the inventory is a complete collection. Symlinked entries or directories (targets are not followed), an incomplete inventory and agents that do not hash /etc/kdump are blocking gaps. The hook programs themselves, other kdumpctl checks, whether the loaded crash-capture initramfs matches the current files and the Debian kdump-tools configuration are not evaluated.',
     'keyutils request-key: /etc/request-key.conf and the /etc/request-key.d drop-in directory are hashed as startup files, and agents that report them parse each file /sbin/request-key reads (drop-ins named *.conf, not starting with a dot, that are regular files) from the hashed bytes with the keyutils 1.6.3 rules. Each rule shows its operation, key type, description and callout patterns, whether the kernel upcall (create) reaches it, the pipe mode and the command it runs as root, with requester-controlled inputs (%d, %c, %{type:description} and piped callout information) named. Lines that abort lookups (4096 bytes or more, or ending before the program) are listed with the patterns a request must match first; one that matches every kernel lookup in any read file makes every lookup abort. Commands use the same best-effort redaction, patterns are bounded to 256 characters, rules and aborts to 64 per file, and text over 64 KiB, not UTF-8 or with NUL bytes is shown as unparsed. Agents that report it give the readdir() order their walk met each drop-in in; files are shown with their read position (drop-ins first, then request-key.conf) when the inventory is complete, or with only the observed relative order when it is incomplete, because uncaptured drop-ins may be read before or between them; and a rule whose four patterns repeat a rule read earlier is marked as never running, because request-key keeps the first line read on a tie (patterns at the 256-character limit are not compared). Older agents do not report the order, so with two or more drop-ins only rules within one file are compared. Rules with different patterns that still tie for a particular request are not identified. The programs themselves, which key types an unprivileged requester may ask for, whether the kernel has key support and /sbin/request-key installed, and which processes request keys are not evaluated.',
     'ClamAV: the Debian-family /etc/clamav directory (clamd.conf, freshclam.conf and the onupdateexecute.d and onerrorexecute.d directories), the RPM-family /etc/clamd.d directory and /etc/freshclam.conf are hashed as startup files, and agents that report them parse /etc/clamav/clamd.conf and /etc/clamav/freshclam.conf from the hashed bytes with the ClamAV 1.5.4 option-parser rules. This view shows the VirusEvent command clamd runs through /bin/sh on every detection, waiting under a lock shared by every scan, and the OnUpdateExecute, OnErrorExecute and OnOutdatedExecute commands freshclam runs through system(), with their line and account. A file the parser rejects (unknown option, Example line, bad value or quoting) loads nothing, and its reason and line are shown. Commands use the same best-effort redaction and are bounded to 512 characters; the User, DatabaseOwner and daemon values are kept and every other value, including proxy passwords, is dropped. Accounts assume clamd and freshclam start as root, as the packaged units do. Whether freshclam runs in daemon mode is not observed, so which text OnOutdatedExecute runs and whether an EXIT_<n> command exits instead of running are shown as conditional. The RPM-family files are hashed but not yet parsed. Options given on the command line, alternate files passed with --config-file, the onupdateexecute.d and onerrorexecute.d scripts, whether either daemon runs, and the commands themselves are not evaluated.',
     'Dovecot: the /etc/dovecot directory (dovecot.conf, conf.d and any other files it holds, including passdb/userdb and key files, as metadata and SHA-256 only) is hashed as startup files by agents that report it, and agents that report parsed statements let this view evaluate the non-default service executables the root master process execs from dovecot.conf, as root unless drop_priv_before_exec is set. Only section headers, include patterns and the service and global settings the evaluation reads are stored; every other value is dropped. Included files outside /etc/dovecot (such as /usr/share/dovecot/protocols.d) and symlinked files are not observed, so an evaluation that reaches them stops with a blocking gap. /etc/passwd and /etc/group are not captured, so accounts are shown by name only. Configuration passed with -c, whether dovecot runs, the programs themselves, checkpassword passdb/userdb programs, quota_warning and sieve extprograms are not evaluated.',
@@ -208,6 +208,76 @@ def kdump_state(entry):
     """Whether parsed kdump hooks exist, were not reported (older agent) or do not apply."""
     if 'kdump' in entry:return 'parsed'
     return 'not_reported' if entry['kind']=='regular' and entry['path']==persistence.KDUMP_CONF else None
+
+
+KDUMP_DIR='/etc/kdump'
+
+
+def kdump_directory_listings(inventory):
+    """Build kdump_hooks.assess listings for /etc/kdump/{pre,post,emergency}.d from the stored inventory (#1538).
+
+    The inventory records files and symlinks only, never directories, so an absent and an empty hook directory
+    look the same; both run nothing. Either counts as observed only when /etc/kdump was a missing root or the
+    inventory is a complete collection that covered it. Returns ``(listings, gaps)``; each gap blocks."""
+    entries={e['path']:e for e in inventory['entries'] if e['path']==KDUMP_DIR or e['path'].startswith(KDUMP_DIR+'/')}
+    missing=any(KDUMP_DIR==root or KDUMP_DIR.startswith(root+'/') for root in inventory['missing_roots'])
+    scoped=any(KDUMP_DIR==root or KDUMP_DIR.startswith(root+'/') for root in inventory['scope'])
+    listings={};gaps=[]
+    for stage,directory in kdump_hooks.HOOK_DIRS.items():
+        if missing:listings[stage]={'state':'absent'};continue
+        if not scoped:
+            gaps.append({'code':'directory_not_in_scope','path':directory,'blocking':True})
+            continue
+        # A symlinked /etc/kdump or hook directory is recorded without being followed, so nothing behind it is seen.
+        link=next((p for p in (KDUMP_DIR,directory) if entries.get(p,{}).get('kind')=='symlink'),None)
+        if link:
+            gaps.append({'code':'directory_symlink_not_followed','path':link,'blocking':True})
+            continue
+        if entries.get(directory,{}).get('kind')=='regular':listings[stage]={'state':'not_directory'};continue
+        children={}
+        for path,entry in entries.items():
+            if not path.startswith(directory+'/'):continue
+            name,_,rest=path[len(directory)+1:].partition('/')
+            if rest:children.setdefault(name,{'name':name,'type':'directory','mode':None})
+            elif entry['kind']=='symlink':children[name]={'name':name,'type':'symlink','mode':entry['mode']}
+            else:children[name]={'name':name,'type':'file','mode':entry['mode']}
+        if inventory['state']!='collected':
+            gaps.append({'code':'inventory_incomplete','path':directory,'blocking':True})
+        if children or inventory['state']=='collected':listings[stage]={'state':'listed','entries':list(children.values())}
+    return listings,gaps
+
+
+def kdump_view(entry,inventory):
+    """The crash-time run sequence: the parsed kdump.conf hooks with the captured hook directories in kdumpctl order.
+
+    The kdump.conf hooks come from the agent's report of the hashed bytes; the directory entries are evaluated with
+    app/kdump_hooks rules from stored mode and kind. Hook contents are never read. Never a safety verdict."""
+    report=entry['kdump']
+    listings,gaps=kdump_directory_listings(inventory)
+    # assess() needs configuration text only for the refusal checks the agent already made; an empty text gives
+    # the directory entries and the default collector, and the agent-reported hooks replace the rest.
+    result=kdump_hooks.assess('',listings)
+    gaps+=[{'code':g['code'],'path':g.get('path'),'detail':g.get('detail',''),'blocking':g['code'] in kdump_hooks.BLOCKING} for g in result['gaps'] if g['code']!='directory_not_observed']
+    directories={stage:{'path':kdump_hooks.HOOK_DIRS[stage],'state':(listings.get(stage) or {}).get('state','not_observed'),
+                        'entries':result['directory_entries'][stage]} for stage in kdump_hooks.HOOK_DIRS}
+    sequence=[];hooks={h['source']:h for h in report['hooks']}
+    def directory_hooks(stage,args,extra=()):
+        for item in result['directory_entries'][stage]:
+            if item['runs'] is False:continue
+            sequence.append({'line':None,'source':stage+'.d','stage':stage,'program':item['path'],'args':list(args),'program_truncated':False,
+                             'redacted':False,'on_failure':'warn','observations':list(extra)+([] if item['runs'] else ['unresolved'])})
+    if report['parsed'] and report['starts']:
+        if 'kdump_pre' in hooks:sequence.append(hooks['kdump_pre'])
+        directory_hooks('pre',())
+        sequence.append(hooks['core_collector'])
+        directory_hooks('post',('<dump status>',))
+        if 'kdump_post' in hooks:sequence.append(hooks['kdump_post'])
+        directory_hooks('emergency',(),('runs_on_capture_failure',))
+        if 'kdump_emergency' in hooks:sequence.append(hooks['kdump_emergency'])
+    else:sequence=list(report['hooks'])
+    blocking=any(g['blocking'] for g in gaps)
+    return {'directories':directories,'sequence':sequence,'gaps':gaps[:100],'directories_observed':not blocking,
+            'origin':'not_assessed','authorizes_response':False,'contract_version':kdump_hooks.CONTRACT_VERSION}
 
 
 def kdump_text(entry):
@@ -2476,7 +2546,9 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         if 'tcp_wrappers' in entry:row['tcp_wrappers']=tcp_wrappers_view(entry,inventory)
         state=kdump_state(entry)
         if state:row['kdump_state']=state
-        if 'kdump' in entry:row['kdump']=entry['kdump']
+        if 'kdump' in entry:
+            row['kdump']=entry['kdump']
+            if entry['kdump']['parsed']:row['kdump_run']=kdump_view(entry,inventory)
         state=request_key_state(entry)
         if state:row['request_key_state']=state
         if 'request_key' in entry:row['request_key']=request_key_view(entry,lookups)
