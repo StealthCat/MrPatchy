@@ -2538,6 +2538,25 @@ def with_at_jobs(rows,inventory,q,changes):
     return rows
 
 
+def systemd_manager_detail(inventory):
+    """Explain the running PID 1 manager release next to the installed systemctl release (#702)."""
+    manager = inventory.get('systemd_manager')
+    if manager is None:
+        return 'running manager release not reported by this agent version'
+    state = manager['state']
+    if state != 'observed':
+        return {
+            'not_booted': 'not booted with systemd; no running manager',
+            'unavailable': 'running manager release unavailable',
+            'unrecognized': 'running manager version unrecognized',
+        }[state]
+    detail = f"running manager release {manager['release']}"
+    installed = inventory.get('systemctl_release', {})
+    if installed.get('state') == 'observed' and installed['release'] != manager['release']:
+        detail += ' · differs from the installed release until the manager re-executes or the server reboots'
+    return detail
+
+
 def catalog_rows(inventory,family=None):
     """Mechanism counts; the at, anacron, TCP wrappers, kdump, request-key and ClamAV rows also report parsed jobs/commands and older-agent files."""
     result=[]
@@ -2552,7 +2571,7 @@ def catalog_rows(inventory,family=None):
             detail = f"Installed systemctl release {release['release']}" if state == 'observed' else labels.get(
                 state, 'Installed systemctl release not collected',
             )
-            label += f' · {detail} · running manager version unobserved'
+            label += f' · {detail} · {systemd_manager_detail(inventory)}'
         if key=='anacron':
             states=[anacron_state(e) for e in inventory['entries']]
             jobs=sum(len(e['anacron']['jobs']) for e in inventory['entries'] if 'anacron' in e)
