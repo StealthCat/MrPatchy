@@ -135,7 +135,8 @@ def parse_packages(stdout: Any, stderr: Any = '', returncode: Any = 0) -> dict[s
     gaps: list[dict[str, Any]] = []
     failed = {'complete': False, 'packages': {}, 'gaps': gaps}
     out, err = _lines(stdout), _lines(stderr)
-    if out is None or err is None or err or returncode != 0:
+    # ``type(...) is int`` rejects bool (False == 0) and float (0.0 == 0) exit statuses.
+    if out is None or err is None or err or type(returncode) is not int or returncode != 0:
         _gap(gaps, 'malformed_package_output', 'rpm -q output is malformed, over limit or did not succeed.')
         return failed
     packages: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}

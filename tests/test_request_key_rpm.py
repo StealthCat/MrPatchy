@@ -213,3 +213,19 @@ def test_inputs_are_not_mutated_and_queries_are_documented():
     assert rpm_provenance.identity('cifs-utils', '0:7.0-5.el9.x86_64') == 'cifs-utils-0:7.0-5.el9.x86_64'
     assert rpm_provenance.OWNER_FORMAT == r'%{NAME}\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n'
     assert '%{=FILEDIGESTALGO}' in rpm_provenance.PACKAGE_FORMAT and rpm_provenance.PACKAGE_FORMAT.endswith(r'%{FILENAMES}\n]')
+
+
+@pytest.mark.parametrize('returncode', [False, True, 0.0, '0', None])
+def test_package_exit_status_must_be_an_integer(returncode):
+    # bool is an int subclass and False == 0, so a plain comparison would accept False as success.
+    stdout = ''.join(row + '\n' for row in PACKAGE_LINES[CIFS])
+    assert rpm_provenance.parse_packages(stdout, '', returncode)['complete'] is False
+    result = run([SPNEGO], packages={'stdout': stdout, 'stderr': '', 'returncode': returncode})
+    assert result['complete'] is False and record(result, SPNEGO)['provenance'] == 'unknown'
+    assert any(gap['code'] == 'malformed_package_output' for gap in result['gaps'])
+
+
+@pytest.mark.parametrize('returncode', [False, True, 0.0, '1', None])
+def test_owner_exit_status_must_be_an_integer(returncode):
+    assert rpm_provenance.parse_owner(SPNEGO, f'{CIFS}\n', '', returncode)['complete'] is False
+    assert rpm_provenance.parse_owner(ZZ, f'file {ZZ} is not owned by any package\n', '', returncode)['complete'] is False
