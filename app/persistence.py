@@ -619,6 +619,12 @@ def validate_ipsec_conf(report,path):
 # where the contract reads them, every other string is a 'drop' marker carrying no value.
 LIGHTTPD_DIR='/etc/lighttpd'
 LIGHTTPD_KEYS={'parsed','tokens','truncated','dropped','redacted'}
+# server.username/server.groupname NSS lookups (#1603 increment 5), as target/agent.py lighttpd_accounts reports them.
+LIGHTTPD_ACCOUNT_KEYS=('server.username','server.groupname')
+LIGHTTPD_ACCOUNTS=16
+LIGHTTPD_ACCOUNT_NAME=256
+LIGHTTPD_ID_MAX=2**32-2
+LIGHTTPD_EXPRESSION_OPS=('=','+=',':=','+','(',',','=>','==','!=','=~','!~','=^','=$')
 LIGHTTPD_TOKENS=4000
 LIGHTTPD_STRING=1024
 LIGHTTPD_LINES=1024*1024+1
@@ -632,10 +638,44 @@ def lighttpd_reads(path):
     return path.startswith(LIGHTTPD_DIR+'/') and path.endswith('.conf')
 
 
+def lighttpd_account_names(tokens):
+    """The literal names a file assigns to server.username/server.groupname with = or := and no '+' continuation,
+    exactly as target/agent.py lighttpd_account_names selects them for NSS lookup."""
+    users=[];groups=[]
+    for index in range(len(tokens)-2):
+        (k0,v0,_),(k1,v1,_),(k2,v2,_)=tokens[index][:3],tokens[index+1][:3],tokens[index+2][:3]
+        if k0!='word' or v0 not in LIGHTTPD_ACCOUNT_KEYS or k1!='op' or v1 not in ('=',':=') or k2!='str':continue
+        if index and tokens[index-1][0]=='op' and tokens[index-1][1] in LIGHTTPD_EXPRESSION_OPS:continue
+        if index+3<len(tokens) and list(tokens[index+3][:2])==['op','+']:continue
+        if not 0<len(v2)<=LIGHTTPD_ACCOUNT_NAME or ':' in v2 or not v2.isprintable():continue
+        names=users if v0=='server.username' else groups
+        if v2 not in names:names.append(v2)
+    return users,groups
+
+
+def _lighttpd_accounts(report):
+    """Only the literal server.username/server.groupname names the file's own tokens assign may be looked up, so no
+    other passwd/group entry leaves the host. Lookups cut short report nothing, so no name reads as missing."""
+    if 'accounts' not in report:return
+    accounts=report['accounts']
+    if not report['parsed'] or report['truncated'] or any(t[0] in ('error','char') for t in report['tokens']):
+        raise ValueError('lighttpd accounts without evaluated tokens')
+    if not isinstance(accounts,dict) or set(accounts)!={'passwd','group','complete'} or type(accounts['complete']) is not bool:raise ValueError('Invalid lighttpd accounts')
+    passwd,table=accounts['passwd'],accounts['group']
+    if not isinstance(passwd,dict) or not isinstance(table,dict) or len(passwd)>LIGHTTPD_ACCOUNTS or len(table)>LIGHTTPD_ACCOUNTS:raise ValueError('Invalid lighttpd accounts')
+    if not accounts['complete'] and (passwd or table):raise ValueError('Invalid lighttpd accounts')
+    users,groups=lighttpd_account_names(report['tokens'])
+    if not set(passwd)<=set(users) or not set(table)<=set(groups):raise ValueError('lighttpd account not assigned by this file')
+    def number(value):return type(value) is int and 0<=value<=LIGHTTPD_ID_MAX
+    for entry in passwd.values():
+        if not isinstance(entry,list) or len(entry)!=2 or not all(number(v) for v in entry):raise ValueError('Invalid lighttpd accounts')
+    if not all(number(v) for v in table.values()):raise ValueError('Invalid lighttpd accounts')
+
+
 def validate_lighttpd(report,path):
     """Strictly validate one file's lighttpd token stream."""
     if not lighttpd_reads(path):raise ValueError('lighttpd tokens outside /etc/lighttpd')
-    if not isinstance(report,dict) or set(report)!=LIGHTTPD_KEYS:raise ValueError('Invalid lighttpd tokens')
+    if not isinstance(report,dict) or set(report)-{'accounts'}!=LIGHTTPD_KEYS:raise ValueError('Invalid lighttpd tokens')
     if any(type(report[k]) is not bool for k in ('parsed','truncated','redacted')) or type(report['dropped']) is not int or not 0<=report['dropped']<=LIGHTTPD_TOKENS:
         raise ValueError('Invalid lighttpd tokens')
     items=report['tokens']
@@ -670,6 +710,7 @@ def validate_lighttpd(report,path):
             if value not in LIGHTTPD_OPS:raise ValueError('Invalid lighttpd operator')
         else:raise ValueError('Invalid lighttpd token')
     if dropped!=report['dropped']:raise ValueError('Invalid lighttpd dropped count')
+    _lighttpd_accounts(report)
     return len(items)
 
 

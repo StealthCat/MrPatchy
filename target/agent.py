@@ -4655,6 +4655,10 @@ LIGHTTPD_CONDITION_OPS = ('==','!=','=~','!~','=^','=$')
 LIGHTTPD_ASSIGN = ('=','+=',':=')
 # A word right after one of these is a reference inside an expression, never a statement's key.
 LIGHTTPD_EXPRESSION = ('=','+=',':=','+','(',',','=>','==','!=','=~','!~','=^','=$')
+# server.username/server.groupname literals looked up through NSS per file (#1603 increment 5).
+LIGHTTPD_ACCOUNT_KEYS = ('server.username','server.groupname')
+LIGHTTPD_ACCOUNTS = 16
+LIGHTTPD_ACCOUNT_NAME = 256
 _LIGHTTPD_KEY = re.compile(r'[A-Za-z_][A-Za-z0-9_.\-]*')
 _LIGHTTPD_COND = re.compile(r'\$[A-Z_]+')
 _LIGHTTPD_OPS = ('=>','+=',':=','==','!=','=~','!~','=^','=$')
@@ -4711,8 +4715,58 @@ def _lighttpd_tokens(text):
     return out
 
 
-def parse_lighttpd(data):
-    """Reduce one lighttpd configuration file to app/lighttpd_commands tokens. Nothing is executed."""
+def lighttpd_account_names(tokens):
+    """The literal user and group names a file assigns to server.username/server.groupname with = or :=, as
+    app/persistence.lighttpd_account_names reads them. A value continued by '+' is built at evaluation time and is
+    not a candidate. Names lighttpd's getpwnam/getgrnam could not take, or the contract's passwd text could not
+    hold, are left out."""
+    users=[];groups=[]
+    for index in range(len(tokens)-2):
+        (k0,v0,_),(k1,v1,_),(k2,v2,_)=tokens[index][:3],tokens[index+1][:3],tokens[index+2][:3]
+        if k0!='word' or v0 not in LIGHTTPD_ACCOUNT_KEYS or k1!='op' or v1 not in ('=',':=') or k2!='str':continue
+        if index and tokens[index-1][0]=='op' and tokens[index-1][1] in LIGHTTPD_EXPRESSION:continue
+        if index+3<len(tokens) and tokens[index+3][:2]==['op','+']:continue
+        if not 0<len(v2)<=LIGHTTPD_ACCOUNT_NAME or ':' in v2 or not v2.isprintable():continue
+        names=users if v0=='server.username' else groups
+        if v2 not in names:names.append(v2)
+    return users,groups
+
+
+def lighttpd_accounts(result,redacted_names,deadline=None):
+    """NSS lookups, bounded by the inventory deadline, of the literal server.username/server.groupname values this
+    file assigns, as lighttpd resolves them with getpwnam/getgrnam when it drops privileges (#1603). Only those
+    names are looked up and only uid/gid leave the host; a name without an entry is left out. A redacted candidate
+    cannot be looked up by its real name, so the lookups are then reported incomplete."""
+    import grp,pwd
+    users,groups=lighttpd_account_names(result['tokens'])
+    if len(users)>LIGHTTPD_ACCOUNTS or len(groups)>LIGHTTPD_ACCOUNTS or redacted_names:
+        result['accounts']={'passwd':{},'group':{},'complete':False};return
+    passwd={};table={};state={'done':False,'stop':False}
+    def expired():return deadline is not None and (state['stop'] or time.monotonic()>deadline)
+    def work():
+        for name in users:
+            if expired():return
+            try:entry=pwd.getpwnam(name);passwd[name]=[entry.pw_uid,entry.pw_gid]
+            except (KeyError,UnicodeError,ValueError,OverflowError):pass
+        for name in groups:
+            if expired():return
+            try:table[name]=grp.getgrnam(name).gr_gid
+            except (KeyError,UnicodeError,ValueError,OverflowError):pass
+        state['done']=not expired()
+    if deadline is None:work()
+    elif users or groups:
+        # A slow NSS backend (LDAP, SSSD) cannot be interrupted, so the lookups run on a daemon thread and the
+        # capture waits only until the inventory deadline. Past it nothing is reported as found or missing.
+        worker=threading.Thread(target=work,name='lighttpd-nss',daemon=True);worker.start()
+        worker.join(max(0.0,deadline-time.monotonic()));state['stop']=True
+    else:state['done']=True
+    if state['done']:result['accounts']={'passwd':dict(passwd),'group':dict(table),'complete':True}
+    else:result['accounts']={'passwd':{},'group':{},'complete':False}
+
+
+def parse_lighttpd(data,deadline=None):
+    """Reduce one lighttpd configuration file to app/lighttpd_commands tokens. Nothing is executed.
+    ``deadline`` (time.monotonic()) bounds the server.username/server.groupname lookups."""
     result={'parsed':False,'tokens':[],'truncated':False,'dropped':0,'redacted':False}
     if len(data)>LIGHTTPD_TEXT_LIMIT or b'\x00' in data:return result
     try:text=data.decode('utf-8')
@@ -4741,12 +4795,13 @@ def parse_lighttpd(data):
     while pending:
         for name in sources.get(pending.pop(),()):
             if name not in tainted:tainted.add(name);pending.append(name)
-    out=result['tokens']
+    out=result['tokens'];redacted_at=set()
     def keep(token):
         kept,redacted=redact_cron_command(token[1])
         # lighttpd strings cannot end in a backslash, so a redacted one that does is not representable.
         if len(kept)>LIGHTTPD_STRING_LIMIT or kept.endswith('\\'):result['truncated']=True;return False
         result['redacted']=result['redacted'] or redacted
+        if redacted:redacted_at.add(len(out))
         out.append(['str',kept,token[2]]);return True
     def drop(token):
         result['dropped']+=1;out.append(['drop',None,token[2]])
@@ -4813,6 +4868,10 @@ def parse_lighttpd(data):
         elif stmt=='value' and [kind,value]==['op','+']:stmt='expr'
         else:stmt=None
         out.append(token)
+    if not result['truncated']:
+        # A redacted literal assigned to server.username/server.groupname is not looked up under its kept text.
+        redacted_names=[at for at in redacted_at if at>=2 and out[at-2][0]=='word' and out[at-2][1] in LIGHTTPD_ACCOUNT_KEYS]
+        lighttpd_accounts(result,redacted_names,deadline)
     return result
 
 
@@ -5237,7 +5296,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
             if ipsec_conf and row['kind']=='regular':
                 row['ipsec_conf']=parse_ipsec_conf(bytes(content))
             if lighttpd and row['kind']=='regular':
-                row['lighttpd']=parse_lighttpd(bytes(content))
+                row['lighttpd']=parse_lighttpd(bytes(content),deadline)
             if postgresql and row['kind']=='regular':
                 row['postgresql']=parse_postgresql(bytes(content),str(path))
             if collectd and row['kind']=='regular':
