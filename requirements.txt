@@ -6,7 +6,7 @@ SQLAlchemy==2.1.9
 PyMySQL[rsa]==1.2.4
 paramiko==5.1.0
 httpx==0.28.1
-cryptography==50.0.2
+cryptography==51.0.0
 python-multipart==0.0.34
 Authlib==1.9.10
 itsdangerous==2.2.0
