@@ -489,58 +489,10 @@ def run_one():
                                   host_ids=host_ids, run_id=new_run_id)
                 s.commit()
             linked_run = new_run_id
-            with ai_runs.track('update_scoring', cfg['ai_model'], subject=subject,
-                               host_ids=host_ids, run_id=linked_run):
-                with host_lifecycle.activity(host_ids, 'ai'):
-                    ai_runs.timing('admission', admission_seconds)
-                    # An unknown timestamp could belong to the oldest update.
-                    # Capture only diagnostic age, separate from provider evidence.
-                    if all(isinstance(at, (int, float)) and 0 < at <= now for at in availability):
-                        ai_runs.timing('oldest_update_age', now - min(availability))
-                    result=ai.request({'model':cfg['ai_model'],'store':False,'max_output_tokens':4000,'instructions':INSTRUCTIONS,
-                        'input':json.dumps(batch),'text':{'format':{'type':'json_schema','name':'update_importance','strict':True,'schema':SCHEMA}}},key)
-                    rows=result.get('assessments')
-                    if not isinstance(rows,list) or len(rows)!=len(ids) or any(not isinstance(row,dict) for row in rows):raise ai.AIError('Update scoring returned an incomplete assessment batch.')
-                    if any(not isinstance(row.get('id'),str) for row in rows) or sorted(row['id'] for row in rows)!=sorted(ids):raise ai.AIError('Update scoring returned mismatched or duplicate package identities.')
-                    for row in rows:
-                        if (type(row.get('score')) is not int or not 0<=row['score']<=100 or row.get('confidence') not in ('low','medium','high') or
-                            any(not isinstance(row.get(k),str) or not 1<=len(row[k])<=4000 for k in ('explanation','limitations'))):
-                            raise ai.AIError('Update scoring returned invalid scores or explanations; no assessment accepted.')
-                    # One timing per reply that reaches revalidation: re-reading current
-                    # package evidence and committing (or superseding) the validated batch.
-                    # Refused and malformed replies raise above and are not timed here.
-                    with ai_runs.measure('result_persistence'),Session() as s:
-                        scores=_batch_scores(s,ids)
-                        package_ids = {identifier: score.host_id + ':' + score.name
-                                       for identifier, score in scores.items()}
-                        packages = {package.id: package for package in s.scalars(
-                            select(Package).options(load_only(*_SCORING_PACKAGE_FIELDS, raiseload=True))
-                            .where(Package.id.in_(package_ids.values())))}
-                        names_by_host = {}
-                        for score in scores.values():
-                            package = packages.get(package_ids[score.id])
-                            if package and package.candidate:
-                                names_by_host.setdefault(score.host_id, set()).add(package.name)
-                        hosts = {
-                            host_id: _ScoringHost(
-                                host_id, _inventory_scoring_context(inventory),
-                                version_index(inventory, names=names_by_host[host_id]),
-                            )
-                            for host_id, inventory in scoring_inventory_rows(s, names_by_host)
-                        }
-                        for item in rows:
-                            row = scores[item['id']]
-                            package = packages.get(package_ids[row.id])
-                            host = hosts.get(row.host_id)
-                            if not package or not host or not package.candidate or identity(host,package)!=row.id:
-                                _write_owned(s, [row.id], now, linked_run, state='superseded', next_at=0,
-                                    explanation='Package evidence changed while scoring; a new assessment will be requested.')
-                                continue
-                            _write_owned(s, [row.id], now, linked_run, score=item['score'], confidence='low',
-                                explanation=item['explanation'],
-                                limitations='Metadata-only estimate; CVE/advisory applicability and changelogs are not verified. '+item['limitations'],
-                                state='complete', next_at=0, completed=time.time())
-                        s.commit()
+            _execute_admitted_batch(
+                linked_run, cfg['ai_model'], key, batch, host_ids, now=now,
+                availability=availability, admission_seconds=admission_seconds,
+            )
         except Exception as error:
             delay=getattr(error,'retry_after',0) if isinstance(error,ai.AIError) else 0
             deferred=(isinstance(delay,(int,float)) and math.isfinite(delay) and delay>0 and
@@ -556,6 +508,65 @@ def run_one():
                         blocked_explanation(error) if blocked else ai_runs.safe_error(error)))
                 s.commit()
             if deferred:ai_runs.defer(linked_run,next_at)
+
+
+def _execute_admitted_batch(run_id, model, key, batch, host_ids, *,
+                            now, availability, admission_seconds):
+    # This entry point requires a committed run and score ownership links.
+    # Host activity, provider admission and result persistence can all wait.
+    ids = [item['id'] for item in batch]
+    with ai_runs.track('update_scoring', model, subject=f'{len(batch)} pending updates',
+                       host_ids=host_ids, run_id=run_id):
+        with host_lifecycle.activity(host_ids, 'ai'):
+            ai_runs.timing('admission', admission_seconds)
+            # An unknown timestamp could belong to the oldest update.
+            # Capture only diagnostic age, separate from provider evidence.
+            if all(isinstance(at, (int, float)) and 0 < at <= now for at in availability):
+                ai_runs.timing('oldest_update_age', now - min(availability))
+            result=ai.request({'model':model,'store':False,'max_output_tokens':4000,'instructions':INSTRUCTIONS,
+                'input':json.dumps(batch),'text':{'format':{'type':'json_schema','name':'update_importance','strict':True,'schema':SCHEMA}}},key)
+            rows=result.get('assessments')
+            if not isinstance(rows,list) or len(rows)!=len(ids) or any(not isinstance(row,dict) for row in rows):raise ai.AIError('Update scoring returned an incomplete assessment batch.')
+            if any(not isinstance(row.get('id'),str) for row in rows) or sorted(row['id'] for row in rows)!=sorted(ids):raise ai.AIError('Update scoring returned mismatched or duplicate package identities.')
+            for row in rows:
+                if (type(row.get('score')) is not int or not 0<=row['score']<=100 or row.get('confidence') not in ('low','medium','high') or
+                    any(not isinstance(row.get(k),str) or not 1<=len(row[k])<=4000 for k in ('explanation','limitations'))):
+                    raise ai.AIError('Update scoring returned invalid scores or explanations; no assessment accepted.')
+            # One timing per reply that reaches revalidation: re-reading current
+            # package evidence and committing (or superseding) the validated batch.
+            # Refused and malformed replies raise above and are not timed here.
+            with ai_runs.measure('result_persistence'),Session() as s:
+                scores=_batch_scores(s,ids)
+                package_ids = {identifier: score.host_id + ':' + score.name
+                               for identifier, score in scores.items()}
+                packages = {package.id: package for package in s.scalars(
+                    select(Package).options(load_only(*_SCORING_PACKAGE_FIELDS, raiseload=True))
+                    .where(Package.id.in_(package_ids.values())))}
+                names_by_host = {}
+                for score in scores.values():
+                    package = packages.get(package_ids[score.id])
+                    if package and package.candidate:
+                        names_by_host.setdefault(score.host_id, set()).add(package.name)
+                hosts = {
+                    host_id: _ScoringHost(
+                        host_id, _inventory_scoring_context(inventory),
+                        version_index(inventory, names=names_by_host[host_id]),
+                    )
+                    for host_id, inventory in scoring_inventory_rows(s, names_by_host)
+                }
+                for item in rows:
+                    row = scores[item['id']]
+                    package = packages.get(package_ids[row.id])
+                    host = hosts.get(row.host_id)
+                    if not package or not host or not package.candidate or identity(host,package)!=row.id:
+                        _write_owned(s, [row.id], now, run_id, state='superseded', next_at=0,
+                            explanation='Package evidence changed while scoring; a new assessment will be requested.')
+                        continue
+                    _write_owned(s, [row.id], now, run_id, score=item['score'], confidence='low',
+                        explanation=item['explanation'],
+                        limitations='Metadata-only estimate; CVE/advisory applicability and changelogs are not verified. '+item['limitations'],
+                        state='complete', next_at=0, completed=time.time())
+                s.commit()
 
 
 def historical(s,host_id,name,after,before=None,observed=None,cache=None):
