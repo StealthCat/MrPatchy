@@ -161,6 +161,27 @@ def test_both_environment_files_without_a_family_are_ambiguous():
                 'rpm')['selection']['complete'] is True
 
 
+@pytest.mark.parametrize('reported, unobserved', [(DEFAULTS, SYSCONFIG), (SYSCONFIG, DEFAULTS)])
+def test_unobserved_counterpart_environment_file_is_not_assumed_absent(reported, unobserved):
+    """Coordinator review: an unknown family with one environment file reported and the other out of scope."""
+    inv = inventory(config(CONF, STOCK_CONF), config(reported, STOCK_ENV), scope=(MASTER, CONF, reported))
+    v = view(inv)
+    sel = v['selection']
+    assert {s['path']: s['state'] for s in sel['sources']}[unobserved] == 'not_in_scope'
+    assert sel['complete'] is False and sel['source'] == 'undetermined' and sel['reads_auto_master'] is None
+    assert sel['effective_name'] is None and sel['master_map_name'] is None
+    assert 'environment_file_not_observed' in codes(v, True)
+    # /etc/auto.master is still listed as the assumed default.
+    assert mounts(v) == ['/prog', '/misc']
+    # Proven absent (complete scope, missing root): the single present file is used as before.
+    proven = view(inventory(config(CONF, STOCK_CONF), config(reported, STOCK_ENV)))
+    assert proven['selection']['complete'] is True and proven['selection']['environment_path'] == reported
+    assert 'environment_file_not_observed' not in codes(proven)
+    # A known family names its file, so the unobserved counterpart does not matter.
+    family = 'debian' if reported == DEFAULTS else 'rpm'
+    assert view(inv, family)['selection']['complete'] is True
+
+
 def test_secret_values_never_reach_the_view():
     secret = 'hunter2-do-not-show'
     v = view(inventory(config(CONF, f'[ autofs ]\nmaster_map_name = auto.master\nauth_conf_file = {secret}\n'),

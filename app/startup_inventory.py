@@ -333,13 +333,19 @@ def autofs_selection(inventory,family=None):
     """Select the master map from the agent-reduced autofs.conf and service environment file (#1375 increment 7).
 
     The packaged unit reads /etc/default/autofs on Debian-family hosts and /etc/sysconfig/autofs on RPM-family
-    hosts. When the host's package family is unknown, the one present file is used; both present is a gap."""
+    hosts. When the host's package family is unknown, the one present file is used only when the other is proven
+    absent; both present, or the other not observed, is a blocking gap."""
     conf,conf_state=_autofs_source(inventory,persistence.AUTOFS_CONF)
     envs={p:_autofs_source(inventory,p) for p in persistence.AUTOFS_ENVIRONMENT_FILES}
     present=[p for p,(_,state) in envs.items() if state not in ('absent','not_in_scope')]
     extra=[]
     if family in AUTOFS_FAMILY_ENVIRONMENT:env_path=AUTOFS_FAMILY_ENVIRONMENT[family];env=envs[env_path][0]
-    elif len(present)==1:env_path=present[0];env=envs[env_path][0]
+    elif len(present)==1 and all(state=='absent' for q,(_,state) in envs.items() if q!=present[0]):
+        env_path=present[0];env=envs[env_path][0]
+    elif len(present)==1:
+        # The counterpart was not observed, so it may exist; an unobserved file is never treated as absent.
+        env_path=present[0];env=None
+        extra.append({'code':'environment_file_not_observed','detail':'The host package family is unknown and the other autofs service environment file was not in this inventory\'s scope; which file the autofs unit reads is undetermined.','blocking':True})
     else:
         env_path=persistence.AUTOFS_ENVIRONMENT_FILES[0]
         # Neither file present: the packaged units read the file only if it exists (EnvironmentFile=-).
