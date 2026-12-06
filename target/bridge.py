@@ -280,6 +280,87 @@ def container_workloads():
         report['runtimes'][runtime]=status;report['containers'].extend(containers)
         report['truncated']=report['truncated'] or truncated
     return report
+FIRMWARE_BINARIES=('/usr/bin/fwupdmgr','/bin/fwupdmgr')
+FIRMWARE_TIMEOUT=30
+FIRMWARE_LIMIT=4_000_000
+# Listing only: get-updates reads the cached catalog and --no-metadata-check stops
+# it offering a refresh. No refresh, download, install or report upload command runs.
+FIRMWARE_COMMANDS={'devices':('get-devices','--json'),'updates':('get-updates','--json','--no-metadata-check')}
+# Public fields only: serials, instance IDs, URIs and every other provider field stay on
+# the target. Names match fwupd JSON and what firmware_inventory.normalize_* reads.
+FIRMWARE_DEVICE_TEXT=('DeviceId','Name','Vendor','Plugin','Version','VersionFormat','VersionLowest','ParentDeviceId')
+FIRMWARE_DEVICE_LISTS=(('Guid',32),('Flags',64))
+FIRMWARE_RELEASE_TEXT=('Version','Summary','RemoteId','Remote','Branch','Urgency')
+FIRMWARE_RELEASE_LISTS=(('Checksum',8),('Flags',64),('TrustFlags',64))
+FIRMWARE_MAX_DEVICES=512
+FIRMWARE_MAX_RELEASES=64
+FIRMWARE_TEXT=256
+
+
+def _firmware_fields(raw,text,lists):
+    item={key:raw[key][:FIRMWARE_TEXT] for key in text if isinstance(raw.get(key),str)}
+    for key,limit in lists:
+        value=raw.get(key)
+        if isinstance(value,str):value=[value]
+        if isinstance(value,list):item[key]=[entry[:FIRMWARE_TEXT] for entry in value[:limit] if isinstance(entry,str)]
+    return item
+
+
+def _firmware_project(payload):
+    """Typed public-field projection of one fwupd listing, including nested releases."""
+    devices=[]
+    for raw in payload['Devices'][:FIRMWARE_MAX_DEVICES]:
+        if not isinstance(raw,dict):continue
+        device=_firmware_fields(raw,FIRMWARE_DEVICE_TEXT,FIRMWARE_DEVICE_LISTS)
+        releases=raw.get('Releases')
+        if isinstance(releases,list):
+            device['Releases']=[dict(_firmware_fields(release,FIRMWARE_RELEASE_TEXT,FIRMWARE_RELEASE_LISTS),
+                **({'InstallDuration':release['InstallDuration']} if type(release.get('InstallDuration')) is int else {}))
+                for release in releases[:FIRMWARE_MAX_RELEASES] if isinstance(release,dict)]
+        elif releases is not None:device['Releases']='malformed'
+        devices.append(device)
+    return {'Devices':devices}
+
+
+def _firmware_failure(errors):
+    text=errors.lower()
+    if 'permission denied' in text or 'not authorized' in text or 'authorization' in text:return 'permission_denied'
+    if 'failed to connect' in text or 'could not connect' in text or 'was not provided by any .service' in text or 'no such file or directory' in text:return 'daemon_unavailable'
+    return 'failed'
+
+
+def _firmware_section(binary,kind):
+    """Run one fixed listing; return its status, exit code and projected public payload."""
+    env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'}
+    try:out,err,code=bounded([binary,*FIRMWARE_COMMANDS[kind]],timeout=FIRMWARE_TIMEOUT,limit=FIRMWARE_LIMIT,env=env,
+        allowed_codes=tuple(range(256)),return_status=True,stdin=subprocess.DEVNULL)
+    except (TimeoutError,subprocess.TimeoutExpired):return {'status':'timeout','exit_code':None,'payload':None}
+    except RuntimeError as error:return {'status':'output_limit' if 'exceeded' in str(error) else 'failed','exit_code':None,'payload':None}
+    except OSError:return {'status':'failed','exit_code':None,'payload':None}
+    # fwupdmgr exits 2 ("nothing to do") when no update applies; that is still a listing.
+    if code!=0 and not (kind=='updates' and code==2):return {'status':_firmware_failure(err),'exit_code':code,'payload':None}
+    if not out.strip():return {'status':'nothing_to_do' if code==2 else 'empty_output','exit_code':code,'payload':None}
+    try:payload=json.loads(out)
+    except ValueError:return {'status':'invalid_json','exit_code':code,'payload':None}
+    if not isinstance(payload,dict) or not isinstance(payload.get('Devices'),list):
+        return {'status':'malformed_output','exit_code':code,'payload':None}
+    return {'status':'ok','exit_code':code,'payload':_firmware_project(payload)}
+
+
+def firmware_inventory():
+    """Fixed read-only fwupd listing for ``firmware_collection.summarize`` (#1959).
+
+    Only ``get-devices`` and ``get-updates`` run, without a metadata refresh, so
+    nothing is downloaded, staged or installed. Only allowlisted public fields leave the target.
+    """
+    report={'version':1,'collected_at':time.time(),'tool_present':False,'devices':None,'updates':None}
+    binary=next((name for name in FIRMWARE_BINARIES if Path(name).is_file()),None)
+    if binary is None:return report
+    report['tool_present']=True
+    report['devices']=_firmware_section(binary,'devices')
+    # Updates are only meaningful for a device list the target actually produced.
+    if report['devices']['status']=='ok':report['updates']=_firmware_section(binary,'updates')
+    return report
 def rpm_backend():
     return not Path('/var/lib/dpkg/status').exists()
 
@@ -850,6 +931,9 @@ def handle(req):
     if action=='container-workloads':
         if set(req)!={'action'}:raise ValueError('Container inventory accepts no arguments')
         return container_workloads()
+    if action=='firmware-inventory':
+        if set(req)!={'action'}:raise ValueError('Firmware inventory accepts no arguments')
+        return firmware_inventory()
     if action=='app-probe':return app_probe(req.get('probes'))
     if action=='response-service-health':
         return managed('agent').response_service_health(req.get('id'),req.get('plan_digest'),req.get('units'))

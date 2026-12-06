@@ -1,0 +1,274 @@
+"""Read-only fwupd collection bridge action and admin API (#1959, part of #397)."""
+import ast
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from app import firmware_collection as fc
+from app import ssh
+from app.db import Host, Session
+from target import bridge
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / 'tests/fixtures'
+DEVICES = (FIXTURES / 'fwupd_get_devices_1.9.json').read_text()
+UPDATES = (FIXTURES / 'fwupd_get_updates_1.9.json').read_text()
+NOW = 1_800_000_000.0
+
+
+class Fwupd:
+    """Fake fixed fwupdmgr binary: records every argument list and keyword."""
+
+    def __init__(self, monkeypatch, installed=True, responses=None):
+        self.calls = []
+        self.responses = responses or {}
+        real_is_file = Path.is_file
+        monkeypatch.setattr(Path, 'is_file', lambda self: (installed and str(self) == bridge.FIRMWARE_BINARIES[0])
+                            if str(self) in bridge.FIRMWARE_BINARIES else real_is_file(self))
+        monkeypatch.setattr(bridge, 'bounded', self.run)
+
+    def run(self, args, **kwargs):
+        self.calls.append((args, kwargs))
+        result = self.responses.get(args[1], ('', '', 0))
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+
+def collect(monkeypatch, **responses):
+    Fwupd(monkeypatch, responses=responses)
+    return bridge.handle({'action': 'firmware-inventory'})
+
+
+def test_recorded_listing_classifies_devices_and_strips_serials(monkeypatch):
+    report = collect(monkeypatch, **{'get-devices': (DEVICES, '', 0), 'get-updates': (UPDATES, '', 0)})
+    assert report['tool_present'] is True
+    assert report['devices']['status'] == report['updates']['status'] == 'ok'
+    # Serials never leave the target.
+    assert 'PF2XYZ01' not in json.dumps(report) and 'S5GXNF0R123456A' not in json.dumps(report)
+    result = fc.summarize(report, now=NOW)
+    assert result['collection'] == {'status': 'ok', 'devices': 'ok', 'updates': 'ok', 'reason': None, 'updates_reason': None}
+    by_name = {d['name']: d for d in result['classification']['devices']}
+    assert by_name['System Firmware']['status'] == 'update_available'
+    assert by_name['System Firmware']['version'] == '0.1.42'
+    # No applicable upgrade and no fresh catalog proof: never "current".
+    assert by_name['Samsung SSD 980 PRO 1TB']['status'] == 'no_matching_release'
+    assert by_name['TPM']['status'] == 'no_vendor_support'
+    assert result['classification']['status'] == 'update_available'
+    assert all('serial' not in d for d in result['classification']['devices'])
+    assert result['capabilities']['execute'] is False and result['capabilities']['stage'] is False
+
+
+CANARIES = ('SERIAL-CANARY', 'INSTANCE-CANARY', 'TOKEN-CANARY', 'user:pass-CANARY', 'EXTRA-CANARY')
+
+
+def private_listing():
+    """fwupd-shaped device whose private and unknown fields each carry a canary."""
+    return json.dumps({'Devices': [{
+        'DeviceId': 'dev-1', 'Guid': ['g-1'], 'Name': 'System Firmware', 'Version': '1.0',
+        'Flags': ['updatable', 'internal'], 'Serial': 'SERIAL-CANARY',
+        'InstanceIds': ['NVME\\VEN_144D&SN_INSTANCE-CANARY'], 'VendorIds': ['EXTRA-CANARY'],
+        'Releases': [{'Version': '2.0', 'RemoteId': 'lvfs', 'Flags': ['is-upgrade'],
+                      'Uri': 'https://user:pass-CANARY@example.invalid/fw.cab?token=TOKEN-CANARY',
+                      'Locations': ['https://example.invalid/?TOKEN-CANARY'], 'Description': 'EXTRA-CANARY'}],
+    }]})
+
+
+def test_only_allowlisted_public_fields_cross_the_bridge_or_reach_the_api(monkeypatch):
+    listing = private_listing()
+    report = collect(monkeypatch, **{'get-devices': (listing, '', 0), 'get-updates': (listing, '', 0)})
+    wire = json.dumps(report)
+    assert not [c for c in CANARIES if c in wire]
+    device = report['devices']['payload']['Devices'][0]
+    assert set(device) <= {*bridge.FIRMWARE_DEVICE_TEXT, 'Guid', 'Flags', 'Releases'}
+    assert set(device['Releases'][0]) <= {*bridge.FIRMWARE_RELEASE_TEXT, 'Checksum', 'Flags', 'TrustFlags', 'InstallDuration'}
+    result = fc.summarize(report, now=NOW)
+    assert not [c for c in CANARIES if c in json.dumps(result)]
+    assert result['classification']['devices'][0]['status'] == 'update_available'
+
+
+def test_controller_drops_release_uris_from_an_unprojected_target():
+    payload = json.loads(private_listing())
+    report = {'version': 1, 'tool_present': True,
+              'devices': {'status': 'ok', 'exit_code': 0, 'payload': payload},
+              'updates': {'status': 'ok', 'exit_code': 0, 'payload': payload}}
+    result = json.dumps(fc.summarize(report, now=NOW))
+    assert not [c for c in CANARIES if c in result]
+
+
+def test_malformed_release_lists_stay_non_healthy(monkeypatch):
+    listing = json.dumps({'Devices': [{'DeviceId': 'd', 'Guid': ['g'], 'Flags': ['updatable'], 'Releases': {'Version': '2'}}]})
+    report = collect(monkeypatch, **{'get-devices': (listing, '', 0), 'get-updates': ('{"Devices": []}', '', 0)})
+    assert fc.summarize(report, now=NOW)['classification']['status'] == 'collection_failed'
+
+
+def test_only_fixed_listing_commands_run_with_pinned_environment(monkeypatch):
+    fake = Fwupd(monkeypatch, responses={'get-devices': (DEVICES, '', 0), 'get-updates': (UPDATES, '', 0)})
+    bridge.firmware_inventory()
+    assert [args for args, _ in fake.calls] == [
+        ['/usr/bin/fwupdmgr', 'get-devices', '--json'],
+        ['/usr/bin/fwupdmgr', 'get-updates', '--json', '--no-metadata-check']]
+    for _, kwargs in fake.calls:
+        assert kwargs['env'] == {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C'}
+        assert kwargs['stdin'] is subprocess.DEVNULL
+        assert kwargs['timeout'] == bridge.FIRMWARE_TIMEOUT and kwargs['limit'] == bridge.FIRMWARE_LIMIT
+    # No command anywhere in the action can refresh, download, install or upload.
+    words = {word for command in bridge.FIRMWARE_COMMANDS.values() for word in command}
+    assert not words & {'refresh', 'update', 'install', 'download', 'upgrade', 'report-history', 'activate', 'switch-branch', 'reinstall', 'downgrade'}
+
+
+def test_action_accepts_no_caller_arguments(monkeypatch):
+    fake = Fwupd(monkeypatch)
+    for extra in ({'args': ['refresh']}, {'binary': '/tmp/x'}, {'command': 'install'}):
+        with pytest.raises(ValueError, match='accepts no arguments'):
+            bridge.handle({'action': 'firmware-inventory', **extra})
+    assert fake.calls == []
+
+
+def test_missing_tool_is_distinct_and_never_healthy(monkeypatch):
+    fake = Fwupd(monkeypatch, installed=False)
+    report = bridge.firmware_inventory()
+    assert fake.calls == [] and report['tool_present'] is False
+    result = fc.summarize(report, now=NOW)
+    assert result['collection']['status'] == 'missing_tool'
+    assert result['classification']['status'] == 'missing_tool'
+
+
+@pytest.mark.parametrize('response,expected', [
+    (('', 'Failed to connect to daemon: Permission denied', 1), 'permission_denied'),
+    (('', 'failed to connect to daemon: The name org.freedesktop.fwupd was not provided by any .service files', 1), 'daemon_unavailable'),
+    (TimeoutError('slow'), 'timeout'),
+    (subprocess.TimeoutExpired('fwupdmgr', 30), 'timeout'),
+    (RuntimeError('Operation output exceeded 16 MB limit'), 'output_limit'),
+    (('{"Devices": [', '', 0), 'invalid_json'),
+    (('', '', 0), 'empty_output'),
+    (('  \n', '', 0), 'empty_output'),
+    (('[]', '', 0), 'malformed_output'),
+    (('{"Devices": {}}', '', 0), 'malformed_output'),
+    (('', 'something odd', 3), 'failed'),
+    (OSError('exec format error'), 'failed'),
+])
+def test_device_listing_failures_keep_distinct_statuses(monkeypatch, response, expected):
+    report = collect(monkeypatch, **{'get-devices': response, 'get-updates': (UPDATES, '', 0)})
+    assert report['devices']['status'] == expected and report['devices']['payload'] is None
+    # Updates are never listed for a device list that was not produced.
+    assert report['updates'] is None
+    result = fc.summarize(report, now=NOW)
+    assert result['collection']['status'] == expected and result['collection']['reason'] == fc.REASONS[expected]
+    assert result['classification']['status'] == 'collection_failed'
+    assert result['classification']['devices'] == []
+
+
+@pytest.mark.parametrize('response,expected', [
+    (TimeoutError('slow'), 'timeout'),
+    (('', 'Unknown option --no-metadata-check', 1), 'failed'),
+    (('not json', '', 0), 'invalid_json'),
+    (('', 'No updates available', 2), 'nothing_to_do'),
+])
+def test_unknown_updates_leave_updatable_devices_unknown(monkeypatch, response, expected):
+    report = collect(monkeypatch, **{'get-devices': (DEVICES, '', 0), 'get-updates': response})
+    result = fc.summarize(report, now=NOW)
+    assert result['collection']['status'] == 'ok' and result['collection']['updates'] == expected
+    assert result['collection']['updates_reason'] == fc.REASONS[expected]
+    by_name = {d['name']: d for d in result['classification']['devices']}
+    assert by_name['System Firmware']['status'] == 'stale_unknown'
+    assert result['classification']['status'] != 'verified_current'
+
+
+def test_nothing_to_do_with_a_listing_is_still_a_listing(monkeypatch):
+    report = collect(monkeypatch, **{'get-devices': (DEVICES, '', 0), 'get-updates': ('{"Devices": []}', '', 2)})
+    assert report['updates']['status'] == 'ok' and report['updates']['exit_code'] == 2
+    statuses = {d['name']: d['status'] for d in fc.summarize(report, now=NOW)['classification']['devices']}
+    assert statuses['System Firmware'] == 'no_matching_release'
+
+
+@pytest.mark.parametrize('report', [
+    None, 'junk', [], {}, {'version': 2, 'tool_present': True},
+    {'version': 1, 'tool_present': 'yes'},
+    {'version': 1, 'tool_present': True, 'devices': {'status': 'ok', 'exit_code': 0, 'payload': None}},
+    {'version': 1, 'tool_present': True, 'devices': {'status': 'ok', 'exit_code': 1, 'payload': {'Devices': []}}},
+    {'version': 1, 'tool_present': True, 'devices': {'status': 'invented', 'exit_code': 0, 'payload': {'Devices': []}}},
+    {'version': 1, 'tool_present': True, 'devices': None},
+])
+def test_untrusted_reports_fail_closed(report):
+    result = fc.summarize(report, now=NOW)
+    assert result['classification']['status'] == 'collection_failed'
+    assert result['collection']['status'] in fc.COLLECTION_STATUSES and result['collection']['status'] != 'ok'
+
+
+def test_target_clock_cannot_make_a_result_fresh_or_stale(monkeypatch):
+    report = collect(monkeypatch, **{'get-devices': (DEVICES, '', 0), 'get-updates': (UPDATES, '', 0)})
+    report['collected_at'] = 0
+    result = fc.summarize(report, now=NOW)
+    assert result['observed_at'] == NOW
+    assert {d['name']: d['status'] for d in result['classification']['devices']}['System Firmware'] == 'update_available'
+
+
+def test_bridge_dispatches_firmware_inventory_once():
+    source = (ROOT / 'target/bridge.py').read_text()
+    tree = ast.parse(source)
+    matches = [node for node in ast.walk(tree) if isinstance(node, ast.Compare) and isinstance(node.left, ast.Name)
+               and node.left.id == 'action' and any(isinstance(c, ast.Constant) and c.value == 'firmware-inventory' for c in node.comparators)]
+    assert len(matches) == 1
+
+
+def seed(host_id='fw-host', **kwargs):
+    with Session() as s:
+        s.add(Host(id=host_id, name='Firmware fixture', address='192.0.2.10', fingerprint='pin', state='online', **kwargs))
+        s.commit()
+    return host_id
+
+
+def test_api_returns_classified_live_collection_without_storing(admin, monkeypatch):
+    host_id = seed()
+    calls = []
+
+    def call(host, payload, timeout=60, key_file=None, lifecycle_blocking=True):
+        calls.append((host.id, payload, timeout, lifecycle_blocking))
+        report = {'version': 1, 'collected_at': 1, 'tool_present': True,
+                  'devices': {'status': 'ok', 'exit_code': 0, 'payload': json.loads(DEVICES)},
+                  'updates': {'status': 'ok', 'exit_code': 0, 'payload': json.loads(UPDATES)}}
+        return report
+    monkeypatch.setattr(ssh, 'call', call)
+    response = admin.get(f'/api/hosts/{host_id}/firmware/inventory')
+    assert response.status_code == 200
+    body = response.json()
+    assert calls == [(host_id, {'action': 'firmware-inventory'}, fc.TIMEOUT, False)]
+    assert body['provider'] == 'fwupd' and body['collection']['status'] == 'ok'
+    assert body['classification']['status'] == 'update_available'
+    # Private identifiers are dropped by default even if a target sent them.
+    assert 'PF2XYZ01' not in response.text and 'S5GXNF0R123456A' not in response.text
+
+
+def test_api_reports_missing_tool_and_transport_failures(admin, monkeypatch):
+    host_id = seed()
+    monkeypatch.setattr(ssh, 'call', lambda *a, **k: {'version': 1, 'collected_at': 1, 'tool_present': False, 'devices': None, 'updates': None})
+    body = admin.get(f'/api/hosts/{host_id}/firmware/inventory').json()
+    assert body['collection']['status'] == 'missing_tool' and body['classification']['status'] == 'missing_tool'
+
+    def broken(*a, **k):
+        raise ssh.RemoteFailure('Unsupported action')
+    monkeypatch.setattr(ssh, 'call', broken)
+    response = admin.get(f'/api/hosts/{host_id}/firmware/inventory')
+    assert response.status_code == 502 and 'Firmware inventory collection failed' in response.json()['detail']
+
+
+@pytest.mark.parametrize('state', [{'enabled': False}, {'deleted_at': 1}])
+def test_api_refuses_disabled_and_deleted_servers(admin, monkeypatch, state):
+    host_id = seed(**state)
+    monkeypatch.setattr(ssh, 'call', lambda *a, **k: pytest.fail('inactive servers are never contacted'))
+    response = admin.get(f'/api/hosts/{host_id}/firmware/inventory')
+    assert response.status_code == 409
+    assert admin.get('/api/hosts/missing/firmware/inventory').status_code == 404
+
+
+@pytest.mark.parametrize('role', ['viewer', 'operator'])
+def test_api_requires_administrator(admin, monkeypatch, role):
+    host_id = seed()
+    monkeypatch.setattr(ssh, 'call', lambda *a, **k: pytest.fail('non-administrators never reach the target'))
+    assert admin.put('/api/users', json={'username': 'fw-reader', 'role': role, 'password': 'firmware-test-password-long'}).status_code == 200
+    admin.post('/api/logout')
+    assert admin.post('/api/login', json={'username': 'fw-reader', 'password': 'firmware-test-password-long'}).status_code == 200
+    assert admin.get(f'/api/hosts/{host_id}/firmware/inventory').status_code == 403
