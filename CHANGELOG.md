@@ -1,3 +1,7 @@
+## 1.189.5 — 2026-12-06
+
+1. [PR #2266](https://github.com/StealthCat/MrPatchy/pull/2266): The Startup Files API now evaluates the default `/etc/ifplugd/ifplugd.action` and the `action.d` programs from stored metadata, showing root run targets, event ordering and skipped entries. Compatibility: additive API view; no agent, schema, authentication, scheduling, AI, role, UI or response-authorization change. Limits: per-daemon `ARGS` overrides and package provenance are not joined; symlinks, missing or empty listings, unrecorded files and incomplete receipts remain explicitly incomplete; the result is not a safety verdict and does not authorize a response. This source update does not publish a Docker image.
+
 ## 1.189.4 — 2026-12-06
 
 1. [PR #2274](https://github.com/StealthCat/MrPatchy/pull/2274): Notification streaming releases its bounded connection slot when a client disconnects before headers or during event delivery; response-level cleanup also handles completion and cancellation. Compatibility: event shape, polling fallback, authentication, admission limits and per-iteration authorization behavior are preserved. Limits: controlled ASGI transport tests cover response cleanup; production Caddy backpressure and multi-controller failover remain separate acceptance work. This source update does not publish a Docker image.
