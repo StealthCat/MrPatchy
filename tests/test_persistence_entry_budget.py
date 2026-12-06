@@ -59,6 +59,7 @@ def test_new_agent_keeps_legacy_budget_and_names_unwalked_scope(tree):
     assert report['state'] == 'incomplete'
     assert report['unwalked_roots'] == list(roots[1:])
     assert roots[1] in ' '.join(report['gaps'])
+    assert 'Inventory: Persistence inventory budget exhausted' in report['gaps']
     persistence.validate(report, entry_limit=256)
 
 
@@ -213,3 +214,20 @@ def test_entry_bytes_bound_collection_before_receipt_assembly(tree, monkeypatch)
     assert sum(len(json.dumps(row).encode()) for row in report['entries']) <= agent.PERSISTENCE_ENTRY_BYTES
     assert report['unwalked_roots'] == list(roots)
     persistence.validate(report, entry_limit=1024)
+
+
+
+def test_global_exhaustion_marker_survives_full_gap_list(tree, monkeypatch):
+    original = agent.scan_entries
+
+    def entries(fd, path, report, deadline, gap, **kwargs):
+        for n in range(50):
+            gap(path / f'unreadable-{n}', 'OSError')
+        yield from original(fd, path, report, deadline, gap, **kwargs)
+
+    monkeypatch.setattr(agent, 'scan_entries', entries)
+    report = agent.persistence_inventory(time.monotonic() + 15)
+    assert len(report['gaps']) == 50
+    assert 'Inventory: Persistence inventory budget exhausted' in report['gaps']
+    assert report['unwalked_roots'] == list(tree[0][1:])
+    persistence.validate(report)

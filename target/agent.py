@@ -5667,7 +5667,12 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
             except (OSError,ValueError):gap(path,'Custom path inaccessible, symlinked ancestor or replaced directory')
     except TimeoutError:
         report['unwalked_roots']=[root for root in scope if root==current_root or root not in visited_roots]
-        gap(current_root or 'Inventory','Persistence inventory budget exhausted; this root may be partial; later scope was not walked')
+        # Existing consumers use the Inventory: prefix to keep absent files in
+        # later roots unobserved. Retain that global marker even when gaps fill.
+        gap('Inventory','Persistence inventory budget exhausted')
+        marker='Inventory: Persistence inventory budget exhausted'
+        if marker not in report['gaps']:report['gaps'][-1]=marker
+        gap(current_root or 'Inventory','This root may be partial; later scope was not walked')
     fail2ban_finalize(fail2ban_reports)
     if request_key_md5 and not _bridge().rpm_backend():
         report['request_key_dpkg']=request_key_dpkg(request_key_md5,deadline)
