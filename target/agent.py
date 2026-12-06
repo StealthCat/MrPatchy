@@ -2097,6 +2097,14 @@ REQUEST_KEY_MAX_ARGC = 253
 _RK_SPACE = ' \t\n\v\f\r'
 _RK_MACROS = frozenset('oktdcugTPS')
 _RK_CONTROLLED = {'d':'description','c':'callout_info'}
+# Package-database evidence for the request-key files the walk hashed (#1632 increment 6). Only on
+# dpkg hosts: dpkg-query -S names each file's owners, dpkg-query -W their versions and recorded
+# conffile md5s. The raw output is reported; app/request_key_provenance classifies it. Nothing is
+# authenticated here: the md5s come from the target's own database.
+REQUEST_KEY_DPKG_FILES = 65
+REQUEST_KEY_DPKG_OUTPUT = 256*1024
+REQUEST_KEY_DPKG_FORMAT = '-f=${binary:Package}\t${Version}\n${Conffiles}\n'
+_RK_PACKAGE = re.compile(r'[a-z0-9][a-z0-9+.-]*(:[a-z0-9-]+)?')
 
 
 def request_key_reads(path):
@@ -2157,6 +2165,47 @@ def _rk_command(command):
             else:controlled.add('keysub_payload')
     if pipe:controlled.add('stdin_callout_info')
     return program,pipe,words,failure,sorted(controlled)
+
+
+def request_key_owners(stdout):
+    """Owner names from dpkg-query -S output, skipping diversion lines. The controller re-parses the
+    same output strictly, so this only chooses what to ask dpkg-query -W for."""
+    owners=set()
+    for line in stdout.splitlines():
+        if line.startswith(('diversion by ','local diversion ')):continue
+        names,separator,_=line.partition(': ')
+        if not separator:continue
+        for name in names.split(', '):
+            if _RK_PACKAGE.fullmatch(name):owners.add(name)
+    return sorted(owners)
+
+
+def request_key_dpkg(digests,deadline):
+    """dpkg-query evidence for the request-key files in ``digests`` (path -> md5 of the hashed bytes)."""
+    files=[{'path':path,'md5':digests[path]} for path in sorted(digests)]
+    result={'files':files,'search':None,'packages':None,'error':None}
+    if len(files)>REQUEST_KEY_DPKG_FILES:
+        result['error']='too_many_files';return result
+    bounded=_bridge().bounded
+    try:
+        remaining=deadline-time.monotonic()
+        if remaining<1:raise TimeoutError('Persistence inventory budget exhausted')
+        out,err,code=bounded(['dpkg-query','-S','--',*(f['path'] for f in files)],timeout=min(10,remaining),
+                             limit=REQUEST_KEY_DPKG_OUTPUT,allowed_codes=(0,1),return_status=True)
+        search={'stdout':out,'stderr':err,'returncode':code}
+        owners=request_key_owners(out);packages=None
+        if owners:
+            remaining=deadline-time.monotonic()
+            if remaining<1:raise TimeoutError('Persistence inventory budget exhausted')
+            out,_,code=bounded(['dpkg-query','-W',REQUEST_KEY_DPKG_FORMAT,'--',*owners],timeout=min(10,remaining),
+                               limit=REQUEST_KEY_DPKG_OUTPUT,allowed_codes=(0,1),return_status=True)
+            packages={'stdout':out,'returncode':code}
+        result.update(search=search,packages=packages)
+    except (OSError,RuntimeError,TimeoutError,subprocess.SubprocessError):
+        # bridge.bounded's final wait raises subprocess.TimeoutExpired when dpkg-query closes its
+        # pipes but does not exit; that must degrade to a gap, not abort the whole inventory.
+        result['error']='query_failed'
+    return result
 
 
 def parse_request_key(data):
@@ -4998,6 +5047,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
     # The order the walk met each request-key drop-in it captured (#1632). scan_entries keeps the
     # unsorted scandir() stream, which is the readdir() order /sbin/request-key reads them in.
     if cron_jobs:report['request_key_order']=[]
+    request_key_md5={}
     # Each fully listed D-Bus service directory's captured *.service names, in readdir() order (#1874 increment 3).
     if cron_jobs:report['dbus_service_order']={}
     def gap(path,reason):
@@ -5137,6 +5187,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
             report['entries'].append(row)
             if request_key and row['kind']=='regular' and str(directory)==REQUEST_KEY_DIR:
                 report['request_key_order'].append(str(path))
+            if request_key and row['kind']=='regular':
+                request_key_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
         except (OSError,ValueError) as error:gap(path,type(error).__name__)
         finally:
             if fd is not None:os.close(fd)
@@ -5219,6 +5271,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 else:report['missing_roots'].append(value)
             except (OSError,ValueError):gap(path,'Custom path inaccessible, symlinked ancestor or replaced directory')
     except TimeoutError:gap('Inventory','Persistence inventory budget exhausted')
+    if request_key_md5 and not _bridge().rpm_backend():
+        report['request_key_dpkg']=request_key_dpkg(request_key_md5,deadline)
     report['state']='incomplete' if report['gaps'] else 'collected'
     return report
 
