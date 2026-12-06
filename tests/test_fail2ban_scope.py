@@ -178,7 +178,7 @@ def test_catalogs_label_paths_and_state_the_gap():
     assert mechanism['parse'] == 'metadata' and mechanism['trigger'] == 'event' and mechanism['scope'] == 'system'
     assert [(loc['path'], loc['families']) for loc in mechanism['locations']] == [(ROOT, ('debian', 'rpm'))]
     assert ROOT in startup_catalog._all_locations('debian') and ROOT in startup_catalog._all_locations('rpm')
-    assert any(ROOT + ' ' in gap and 'jail.d' in gap and 'action.d' in gap and '*.py' in gap and 'not yet parsed' in gap
+    assert any(ROOT + ' ' in gap and 'jail.d' in gap and 'action.d' in gap and '*.py' in gap and 'jail contract reads' in gap
                and '-c' in gap for gap in startup_inventory.GAPS)
     # The contract from increment 1 reads what this directory holds.
     assert fail2ban_jails is not None
