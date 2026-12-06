@@ -337,6 +337,18 @@ def _running_score_exists():
     ).exists()
 
 
+def _linked_scoring_run_is_active(session, score_id):
+    # Recovery has already processed abandoned runs under the scoring lock.
+    # A previous link can remain on a newer attempt, so require current linkage.
+    run = ai_runs.AIRun
+    linked = select(UpdateScore.id).join(run, run.id == UpdateScore.run_id).where(
+        UpdateScore.id == score_id, UpdateScore.state == 'running',
+        run.purpose == 'update_scoring', run.state == 'running',
+        UpdateScore.attempted <= run.started,
+    )
+    return session.scalar(select(linked.exists()))
+
+
 def _scoring_candidates_exist():
     return select(Package.id).where(*_scoring_package_filters()).exists()
 
@@ -438,6 +450,8 @@ def run_one():
                 # A non-transient failure stays blocked until the saved model or key changes.
                 if row and row.state=='blocked' and row.configuration==signature:continue
                 if row and row.state not in ('deferred','blocked') and row.attempted>now-3600:continue
+                if row and row.state == 'running' and _linked_scoring_run_is_active(s, key):
+                    continue
                 if not row:
                     row=UpdateScore(id=key,host_id=host.id,name=package.name,installed=package.installed,candidate=package.candidate);s.add(row)
                 host_ids.add(host.id)
