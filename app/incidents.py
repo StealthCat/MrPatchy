@@ -455,7 +455,7 @@ def _active_plan_for_host(host_id):
     ).exists()
 
 
-def record_inspection(s,host_id,job_id,report,*,vendor_authenticated=False):
+def record_inspection(s,host_id,job_id,report,*,vendor_authenticated=False,persistence_entry_limit=256):
     if s.get(Inspection,job_id):return
     if not isinstance(report,dict) or report.get('version')!=1 or report.get('trust_basis') not in (('controller_authenticated_debian_artifact','controller_authenticated_rpm_artifact') if vendor_authenticated else ('target_local_package_database',)) or report.get('state') not in ('collected','incomplete'):
         raise ValueError('Unsupported inspection receipt; update target helpers')
@@ -481,7 +481,7 @@ def record_inspection(s,host_id,job_id,report,*,vendor_authenticated=False):
     persistence=report.get('persistence')
     if persistence is not None:
         from .persistence import validate
-        validate(persistence)
+        validate(persistence,entry_limit=persistence_entry_limit)
     if len(json.dumps(report).encode())>2_000_000:raise ValueError('Inspection receipt exceeds limit')
     s.add(Inspection(id=job_id,host_id=host_id,report=report))
     s.flush()
