@@ -1,6 +1,6 @@
 """Read-only review of bounded stored startup metadata and parsed cron jobs, never job/default attestation."""
 from . import autofs_program_maps, ifplugd_hotplug, ifplugd_init, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_command_line, dhcpd_execute, dovecot_services, git_system_config, haproxy_programs, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_ipsec_conf, strongswan_updown
-from . import request_key_provenance
+from . import lvm_provenance, request_key_provenance
 from .db import Host
 from .incidents import digest
 import fnmatch
@@ -101,7 +101,7 @@ GAPS=[
     'strongSwan: the Debian-family /etc/swanctl directory (swanctl.conf, conf.d and the x509, private and other credential directories, as metadata and SHA-256 only) and the RPM-family /etc/strongswan directory (swanctl/, strongswan.conf and strongswan.d) are hashed as startup files, and agents that report them parse every *.conf file under /etc/swanctl and /etc/strongswan/swanctl from the hashed bytes with the strongSwan 5.9.13 settings rules. This view evaluates swanctl.conf and its includes and shows the updown command charon runs through /bin/sh for each connection child on CHILD_SA up and down, with its source line, shell syntax and whether swanctl discards the connection. Only section names, include patterns, setting names and updown commands are stored; every other value, including secrets, is dropped, and commands use the same best-effort redaction. Included files that are not *.conf files under those directories, symlinked files and files over 1 MiB, not UTF-8 or with NUL bytes are not observed, so an evaluation that reaches them reports a blocking gap. charon is assumed to run as root, as the packaged service does. Agents that report them also parse the Debian-family /etc/strongswan.conf and /etc/strongswan.d, and the RPM-family /etc/strongswan/strongswan.conf and strongswan.d, keeping only load and load_modular values, and this view shows whether charon loads the updown plugin; a command does not run when the plugin is not loaded, and older agents leave that question not assessed. The legacy /etc/ipsec.conf and /etc/ipsec.d (credentials included) are hashed as metadata and SHA-256 only. Agents that report them also reduce /etc/ipsec.conf, /etc/strongswan/ipsec.conf and the *.conf files under /etc/ipsec.d and /etc/strongswan/ipsec.d (never private/) to section names, include patterns, setting names and only the auto, also, left, right, leftfirewall, rightfirewall, leftupdown and rightupdown values, and this view evaluates /etc/ipsec.conf and the RPM-family strongSwan /etc/strongswan/ipsec.conf with their includes: strongSwan starter sends the leftupdown (or, for the local right end, rightupdown) command of each conn loaded with auto=add, route or start, or the ipsec _updown iptables command for leftfirewall=yes, to charon, which runs it through /bin/sh as root on CHILD_SA up and down. Libreswan reads /etc/ipsec.conf too, and which implementation reads it is not observed, so that evaluation always has a blocking gap. Local addresses of the host are not observed, so a connection whose left end is a specific address has an unresolved local end, and whether charon loads the updown plugin for these connections is not assessed. Whether the other settings of each connection load, files ipsec.conf includes from outside /etc/ipsec.conf and /etc/ipsec.d (such as /var/lib/strongswan/ipsec.conf.inc), /etc/ipsec.secrets, configuration passed with swanctl --file, connections loaded over vici by other clients, whether charon runs and the commands themselves are not evaluated.',
     'runit: /etc/service (on Debian and Ubuntu a symlink to runit/runsvdir/current, recorded, not followed), the /etc/runit directory (the 1, 2 and 3 stage scripts, ctrlaltdel and the runsvdir run-level directories of service links) and the /etc/sv service definitions (run, finish, log/run, down and control files) are hashed as startup files, as metadata and SHA-256 only, by agents that report them. Startup Files evaluates which run, finish, log/run and control programs runsv runs for each service in /etc/service, from this recorded metadata only: symlinks are resolved through recorded entries inside these paths, never on the host, and a link leading elsewhere stays unobserved. Newer agents record directory paths and permission bits within these roots. Older reports infer directories from descendant files, so an empty down, log or control directory may appear absent. Service directories outside these paths (such as /usr/share/runit/sv or a runsvdir started with another directory), the supervise state under /run/runit, the contents of run scripts (including any chpst privilege drop), whether runsvdir runs (and so whether programs start automatically and as which account), noexec mounts and the programs themselves are not evaluated.',
     'lighttpd: the /etc/lighttpd directory (lighttpd.conf, conf-available, conf-enabled and any other files it holds, including certificates and keys, as metadata and SHA-256 only) is hashed as startup files, and agents that report them reduce every *.conf file under it, from the hashed bytes, to lighttpd 1.4.74 configuration tokens. This view evaluates /etc/lighttpd/lighttpd.conf and its includes and shows the include_shell commands lighttpd runs through $SHELL -c as root while it parses the configuration, the piped loggers (server.errorlog, server.breakagelog and accesslog.filename starting with |) and the FastCGI/SCGI bin-path backends it starts as server.username, each with its source line and enclosing conditional. Keys, references and integers are kept; strings are kept only for include targets, conditional selector fields and patterns, var.* values (a key without a dot, such as conf_dir in the Fedora stock file, is the var.* key of that name, as lighttpd reads it), the account, logger and syslog settings, keys the same file references (except credential-named keys such as passwords, secrets, tokens, keys and auth.*, mysql-vhost.*, secdownload.* and ssl.* settings and the names their values are built from, whose values are dropped and make a command built from them a blocking gap), and backend extension and option names with bin-path and max-procs values. Every other string, including socket paths, bin-environment names and values and any bare string outside those positions (also in files lighttpd would reject), is dropped, and kept strings use the same best-effort redaction. include_shell output is not captured, so a configuration that uses include_shell reports a blocking gap. /etc/passwd and /etc/group are not captured either; instead, agents look up through NSS each literal string a file assigns to server.username or server.groupname (only those names, and only uid and gid) when they collect it, so commands show the UID and GID lighttpd drops to and whether lighttpd rejects an unknown user or group. These lookups are a snapshot from collection time; an account built from variables or with +, and older agents, leave a blocking gap with the account shown by name; symlinks are followed only to a reported file under /etc/lighttpd, and included files outside it (such as /usr/share/lighttpd helper scripts), files over 1 MiB, not UTF-8 or with NUL bytes are not observed. The service is assumed to start as root with SHELL unset in /. Configuration passed with -f, cgi.assign interpreters, mod_magnet scripts, module load success, whether lighttpd runs and the commands themselves are not evaluated.',
-    'LVM2: /etc/lvm/lvm.conf and /etc/lvm/lvmlocal.conf are hashed as startup files, and agents that report them parse both from the hashed bytes with the lvm2 2.03.16 libdm-config rules. This view shows the thin/cache check, dump and repair executables, vdoformat and fsadm programs lvm commands run as root, the lvmlockctl kill command with the argv lvmlockctl --kill runs (read back through lvm config, at most 256 characters, absolute path only, the VG name appended, split without a shell, at most 32 arguments), and the dmeventd executable, plugin libraries and thin/vdo commands, with each value\'s source after the lvm.conf, lvmlocal.conf and host-tag merge. Agents keep only those settings, section tags filters and the tags section; every other value is dropped, command settings use best-effort redaction and values are bounded to 512 characters. A file LVM would reject is shown with its reason and line, because every LVM command then fails. Newer agents also list /etc/lvm one level deep and reduce each host-tag file (/etc/lvm/lvm_<tag>.conf) the same way, so the cascade follows every host tag; a tag file an agent did not report, or one behind a symlink, stays a blocking gap. A custom path inside /etc/lvm, or /etc/lvm itself, keeps its own walk instead of the listing. Profiles, the archive, backup, cache and devices directories, configuration passed with --config or LVM_SYSTEM_DIR, copies in the initramfs, whether dmeventd runs, which volumes are thin, cache, VDO or monitored, and the programs themselves are not observed or evaluated. A custom /etc/lvm path saved earlier keeps its own scope and leaves the two files to built-in scope.',
+    'LVM2: /etc/lvm/lvm.conf and /etc/lvm/lvmlocal.conf are hashed as startup files, and agents that report them parse both from the hashed bytes with the lvm2 2.03.16 libdm-config rules. This view shows the thin/cache check, dump and repair executables, vdoformat and fsadm programs lvm commands run as root, the lvmlockctl kill command with the argv lvmlockctl --kill runs (read back through lvm config, at most 256 characters, absolute path only, the VG name appended, split without a shell, at most 32 arguments), and the dmeventd executable, plugin libraries and thin/vdo commands, with each value\'s source after the lvm.conf, lvmlocal.conf and host-tag merge. Agents keep only those settings, section tags filters and the tags section; every other value is dropped, command settings use best-effort redaction and values are bounded to 512 characters. A file LVM would reject is shown with its reason and line, because every LVM command then fails. Newer agents also list /etc/lvm one level deep and reduce each host-tag file (/etc/lvm/lvm_<tag>.conf) the same way, so the cascade follows every host tag; a tag file an agent did not report, or one behind a symlink, stays a blocking gap. A custom path inside /etc/lvm, or /etc/lvm itself, keeps its own walk instead of the listing. Profiles, the archive, backup, cache and devices directories, configuration passed with --config or LVM_SYSTEM_DIR, copies in the initramfs, whether dmeventd runs, which volumes are thin, cache, VDO or monitored, and the programs themselves are not observed or evaluated. A custom /etc/lvm path saved earlier keeps its own scope and leaves the two files to built-in scope. On dpkg hosts newer agents also report bounded dpkg-query -S/-W output for the cascade files they reduced, and each file is classified as custom, modified, unverifiable (its md5 matches the package database, which is not authentication) or unknown, with the file and class behind each program setting and the settings named in unverified files listed for review. Older agents and RPM hosts show that provenance was not reported. A provenance class is never a safety verdict.',
     'ISC dhcpd: /etc/dhcp/dhcpd.conf, /etc/dhcp/dhcpd6.conf and the Debian-family /etc/default/isc-dhcp-server command-line defaults are hashed as startup files, as metadata and SHA-256 only (dhcpd.conf can hold TSIG and OMAPI key secrets, which are never stored), and agents that report them reduce /etc/dhcp/dhcpd.conf, from the hashed bytes, to the dhcpd 4.4.3-P1 conflex tokens. This view shows which execute() programs dhcpd runs on lease commit, release, expiry and transmission, in which scope and under which conditions, as the -user account it drops to, and which global-scope ones it runs as root at every start and dhcpd -t, with replacement by later or inner on statements. Only structural punctuation, keywords and the values of execute() arguments, include targets, scope declarations and if, elsif and switch conditions are stored; every other value, including key secrets, is dropped with its punctuation, and kept strings use the same best-effort redaction. Agents that report /etc/default/isc-dhcp-server reduce it to its variable names and the INTERFACESv4/INTERFACESv6 values (every other value is dropped) and record whether /etc/ltsp/dhcpd.conf exists, and the view builds the packaged isc-dhcp-server.service command line from them: interface words that add -user, -group, -cf, -t or an option dhcpd rejects change the account, the configuration read or whether dhcpd reads it at all, and other exported variables are blocking gaps. Without that report the -user account assumes the packaged unit (-user dhcpd -group dhcpd). Unit drop-ins, whether the accounts exist, whether a class or host matches a client and argument expressions are not evaluated. /etc/ltsp/dhcpd.conf, which the Debian-family unit passes with -cf when it exists, is reduced and evaluated the same way, and when dhcpd reads it the /etc/dhcp/dhcpd.conf view names it as the evaluated file. dhcpd6.conf is hashed but not parsed. Files named by include statements, the rest of /etc/dhcp (dhclient hooks are described separately, leases are not captured), the RPM-family /etc/sysconfig/dhcpd, configuration passed with -cf, whether dhcpd runs and the programs themselves are not observed or evaluated. A custom /etc/dhcp or /etc/default path saved earlier keeps its own scope and leaves these files to built-in scope.',
     'PostgreSQL: the Debian-family /etc/postgresql directory (postgresql.conf, conf.d, pg_hba.conf, pg_ident.conf, start.conf, pg_ctl.conf and environment for each version and cluster, as metadata and SHA-256 only) is hashed as startup files by agents that report it, and agents that report parsed statements let this view evaluate, for each /etc/postgresql/<version>/<cluster>/postgresql.conf, which archive, restore, recovery and ssl_passphrase commands the server runs through /bin/sh -c and which archive and preload libraries it loads as the postgres account, with the PostgreSQL 16 rules. Only include directives and the settings the evaluation reads keep their values; every other value is dropped, and lines PostgreSQL rejects keep only their line number. Commands use the same best-effort credential redaction as cron commands. postgresql.auto.conf (written by ALTER SYSTEM, read last) is collected and parsed the same way from Debian-family cluster data directories (/var/lib/postgresql/<version>/<cluster>/postgresql.auto.conf only; nothing else in the data directory is read, and symlinked version or cluster directories are not followed). An evaluation whose data_directory names any other location, or whose postgresql.auto.conf was not reported (older agents, or a missing file), keeps a blocking gap for it. On the RPM family, postgresql.conf and postgresql.auto.conf are collected and parsed the same way from the distribution data directory /var/lib/pgsql/data and PGDG /var/lib/pgsql/<version>/data only; nothing else in those data directories is read, symlinked version or data directories are not followed, and each such postgresql.conf is evaluated with its own directory as the -D data directory (a unit whose PGDATA names another location is not evaluated). Included files outside /etc/postgresql and symlinked files are not observed. /etc/postgresql-common, settings passed on the command line, recovery and standby signal files, whether the server runs and the commands themselves are not evaluated.',
     'cloud-init scripts: agents that report it hash every file under /var/lib/cloud/scripts (the per-boot, per-instance, per-once and vendor directories) as startup files, metadata and SHA-256 only, with symlinks recorded and not followed. cloud-init\'s final stage runs, as root and with no shell, every executable regular file in per-boot on every boot, in per-instance once per instance ID and in per-once once, sorted by name and including dotfiles and backup names that run-parts would skip. The rest of /var/lib/cloud (instance user-data, vendor-data and semaphores) is not read. The file list is not yet evaluated against the cloud-init rules, so which scripts would run, symlink targets, noexec mounts, a non-default cloud_dir, whether cloud-init is installed or enabled, cloud_final_modules membership, semaphore state, user-data scripts and the scripts themselves are not evaluated. A saved custom /var/lib or /var/lib/cloud path keeps its own walk and leaves this directory to it.',
@@ -496,7 +496,36 @@ def lvm_view(inventory):
     return {'settings':result['settings'],'tags':result['tags'][:64],'files':[{k:f[k] for k in ('path','state','parse_error','parsed') if k in f} for f in result['files']],
             'warnings':result['warnings'][:64],'lvm_starts':result['lvm_starts'],'run_as':result['run_as'],'nodename':nodename,
             'complete':result['complete'] and not gaps,'gaps':gaps[:100],'not_modelled':result['not_modelled'],
-            'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
+            'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version'],
+            'provenance':lvm_provenance_view(inventory,result)}
+
+
+LVM_PROVENANCE_GAPS=24
+
+
+def lvm_provenance_view(inventory,assessment):
+    """Package provenance of the LVM cascade files from agent dpkg-query evidence (#1599 increment 7).
+
+    ``state`` is ``not_reported`` (older agent, or a host without a dpkg database), ``query_failed``,
+    ``too_many_files`` or ``evaluated``. ``records`` come from app/lvm_provenance: custom, modified,
+    unverifiable or unknown, never ``verified_default``. ``settings`` says which file and class each
+    program or library setting comes from, and ``review`` lists the settings named in a file whose bytes
+    are not shown to match the package. Never a safety verdict and never authorizes a response."""
+    data=inventory.get('lvm_dpkg')
+    base={'records':{},'settings':[],'review':[],'complete':False,'gaps':[],'safety':'not_assessed','authorizes_response':False}
+    if data is None:
+        return {**base,'state':'not_reported','gaps':[{'code':'provenance_not_reported','detail':'The agent did not report package-database evidence for LVM configuration files (older agent or a host without dpkg).'}]}
+    if data['error'] is not None:
+        return {**base,'state':data['error'],'gaps':[{'code':data['error'],'detail':'dpkg-query evidence for LVM configuration files was not collected.'}]}
+    sha={e['path']:e['sha256'] for e in inventory['entries'] if 'lvm' in e}
+    files=[{'path':f['path'],'sha256':sha[f['path']],'md5':f['md5']} for f in data['files']]
+    result=lvm_provenance.evaluate(files,data['search'],data['packages'])
+    origins=lvm_provenance.setting_origins(assessment,result)
+    records={r['path']:{k:r.get(k) for k in ('provenance','basis','verification','lvm_file')}|{'gaps':[{'code':g['code'],'detail':g['detail']} for g in r['gaps'][:8]]}
+             for r in result['records']}
+    gaps=[{'code':g['code'],'detail':g['detail'],**({'path':g['path']} if g.get('path') else {})} for g in result['gaps']+origins['gaps']]
+    return {**base,'state':'evaluated','records':records,'settings':origins['settings'],'review':origins['review'],
+            'complete':result['complete'] and origins['complete'],'gaps':gaps[:LVM_PROVENANCE_GAPS]}
 
 
 def lvm_text_search(entry):
@@ -2310,56 +2339,13 @@ def lighttpd_state(entry):
     return 'not_reported' if entry['kind']=='regular' and persistence.lighttpd_reads(entry['path']) else None
 
 
-_LIGHTTPD_ACCOUNT_GAPS={
-    'not_reported':'This agent version does not look up server.{key} through NSS, so commands show the account by name, without UID or GID or whether lighttpd rejects it. Update the agent and collect a new integrity inspection.',
-    'incomplete':'The agent did not finish the server.{key} lookup (the inventory deadline passed, too many names were assigned or the assigned value was redacted), so commands show the account by name only.',
-    'conflict':'Files report different NSS lookups for server.{key} {name!r}, so commands show the account by name only.',
-    'not_looked_up':'The effective server.{key} {name!r} is built when lighttpd evaluates the configuration (for example from a variable or with +), not assigned as one literal string, so agents do not look it up and commands show it by name only.'}
-
-
-def lighttpd_account_text(entries,user,group):
-    """passwd/group text for app/lighttpd_commands from the agents' NSS lookups (#1603), or None with a blocking gap.
-    Each needed name must be a literal server.username/server.groupname assignment in a parsed file whose agent
-    finished its lookups; a name such a file did not find is one NSS had no entry for."""
-    found={'username':{},'groupname':{}};state={'username':None,'groupname':None}
-    needed={'username':user,'groupname':group}
-    for entry in entries:
-        if lighttpd_state(entry)!='parsed':continue
-        report=entry['lighttpd']
-        if report['truncated'] or any(t[0] in ('error','char') for t in report['tokens']):continue
-        users,groups=persistence.lighttpd_account_names(report['tokens'])
-        for key,names,table in (('username',users,'passwd'),('groupname',groups,'group')):
-            name=needed[key]
-            if name is None or name not in names:continue
-            accounts=report.get('accounts')
-            if accounts is None:state[key]=state[key] or 'not_reported';continue
-            if not accounts['complete']:
-                if state[key]!='found':state[key]='incomplete'
-                continue
-            value=accounts[table].get(name)
-            value=tuple(value) if isinstance(value,list) else value
-            if state[key]=='found' and found[key].get(name,'missing')!=(value if value is not None else 'missing'):
-                return None,None,{'code':'account_lookup_conflict','blocking':True,'path':entry['path'],
-                                  'detail':_LIGHTTPD_ACCOUNT_GAPS['conflict'].format(key=key,name=name[:64])}
-            state[key]='found'
-            found[key][name]=value if value is not None else 'missing'
-    for key,name in needed.items():
-        if name is None or state[key]=='found':continue
-        reason=state[key] or 'not_looked_up'
-        return None,None,{'code':'account_'+reason,'blocking':True,
-                          'detail':_LIGHTTPD_ACCOUNT_GAPS[reason].format(key=key,name=name[:64])}
-    passwd=found['username'].get(user);gid=found['groupname'].get(group) if group is not None else None
-    return ((f'{user}:x:{passwd[0]}:{passwd[1]}:::\n' if isinstance(passwd,tuple) else ''),
-            (f'{group}:x:{gid}:\n' if isinstance(gid,int) else ''),None)
-
-
 def lighttpd_view(inventory):
     """Evaluate app/lighttpd_commands from /etc/lighttpd/lighttpd.conf over the reported tokens. Unreported,
     unparsed and truncated files and anything outside /etc/lighttpd stay unobserved; absent paths, include
     glob matches and symlinks to a reported file under /etc/lighttpd (Debian's conf-enabled) are observed
-    only when the stored inventory is a complete collection. include_shell output is not captured; accounts
-    come only from the agents' NSS lookups of literal server.username/server.groupname values
-    (lighttpd_account_text). The service is assumed to start with SHELL unset in /. Never a safety verdict."""
+    only when the stored inventory is a complete collection. include_shell output, /etc/passwd and
+    /etc/group are not captured, and the service is assumed to start with SHELL unset in /. Never a safety
+    verdict."""
     root=LIGHTTPD_ROOT
     entries={e['path']:e for e in inventory['entries'] if e['path'].startswith(root+'/')}
     complete=inventory['state']=='collected' and root not in inventory['missing_roots']
@@ -2399,26 +2385,17 @@ def lighttpd_view(inventory):
         found={k:v for k,v in found.items() if v is not None}
         if not found:break
         globs.update(found)
-    resolved=False
-    if result['server_user']!='invoking_user':
-        passwd_text,group_text,account_gap=lighttpd_account_text(entries.values(),result['server_user'],result['server_group'])
-        if account_gap:gaps.append(account_gap)
-        else:
-            result=lighttpd_commands.evaluate(files=observed,globs=globs,environment={},cwd='/',passwd_text=passwd_text,group_text=group_text)
-            resolved=True
     gaps+=[{'code':'environment_assumed','blocking':False,'detail':'lighttpd is assumed to start as root from its packaged service, with SHELL unset (so /bin/sh) in /; its environment is not observed.'}]
     for row in result['commands']:
         if LIGHTTPD_DROPPED in row['command']:
             gaps.append({'code':'value_not_retained','blocking':True,'source':row['source'],'line':row['line'],
                          'detail':'This command uses a value the agent does not retain, so the command shown is not the one lighttpd runs.'})
-    # An account the view could not resolve already carries its specific gap above.
-    gaps+=[{k:(str(g[k])[:300] if isinstance(g[k],str) else g[k]) for k in _LIGHTTPD_GAP_KEYS if k in g} for g in result['gaps']
-           if g['code'] not in ('passwd_not_captured','group_not_captured')]
+    gaps+=[{k:(str(g[k])[:300] if isinstance(g[k],str) else g[k]) for k in _LIGHTTPD_GAP_KEYS if k in g} for g in result['gaps']]
     notes=[{k:(str(n[k])[:300] if isinstance(n[k],str) else n[k]) for k in ('code','command','source','line') if k in n} for n in result['notes']]
     return {'commands':[{k:r.get(k) for k in _LIGHTTPD_COMMAND_KEYS} for r in result['commands'][:200]],
             'root_commands':[i for i in result['root_commands'] if i<200],'files':result['files'][:100],
             'config_path':result['config_path'],'config_accepted':result['config_accepted'],'server_user':result['server_user'],
-            'server_uid':result['server_uid'],'server_gid':result['server_gid'],'server_group':result['server_group'],'accounts_resolved':resolved,'config_complete':result['complete'],'complete':False,'gaps':gaps[:100],'notes':notes[:100],
+            'server_uid':result['server_uid'],'config_complete':result['complete'],'complete':False,'gaps':gaps[:100],'notes':notes[:100],
             'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
 
 
