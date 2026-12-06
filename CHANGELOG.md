@@ -1,3 +1,7 @@
+## 1.188.42 — 2026-12-06
+
+1. [PR #2242](https://github.com/StealthCat/MrPatchy/pull/2242): atomically publishes each scoring run with its host links and exact package-attempt ownership, so a partial takeover rolls back the whole publication and sends no provider request. Compatibility: no schema, API, provider payload, policy, fleet-lock, scheduling or response-authorization change; pre-publication retry timing and post-publication owned-run recovery remain intact. A failed pre-publication key/link is reported at package level without a standalone scoring diagnostic. Material limits: the fleet lock and dispatch behavior remain unchanged; the shorter lock window and other concurrency/performance work stay in #2209. This source update does not publish a Docker image.
+
 ## 1.188.41 — 2026-12-06
 
 1. [PR #2240](https://github.com/StealthCat/MrPatchy/pull/2240): reduces captured Debian-family `/etc/default/ifplugd` assignments and evaluates the init and udev boot/hotplug arguments in the Startup Files API. Compatibility: adds optional response fields; older agents report `not_reported`, and clients may ignore the fields. No authentication, scheduling, AI or response-authorization behavior changes. Material limits: `/sys/class/net` and daemon-executable evidence are not collected, so interface selection remains a gap; `/etc/ifplugd` action files are not evaluated, and the result is not yet shown in the UI.
