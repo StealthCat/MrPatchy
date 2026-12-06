@@ -1,3 +1,7 @@
+## 1.188.36 — 2026-12-06
+
+1. [PR #2220](https://github.com/StealthCat/MrPatchy/pull/2220): prevents an aged running score from re-entering retry admission while it remains linked to an active update-scoring run whose start covers that attempt. Missing links and links to older attempts continue through existing abandoned-run recovery and retry timing. Compatibility: internal admission behavior only; no schema, API, provider, scheduler, budget or response-authorization change. The linked-run lookup runs only for aged running candidates. This source update does not publish a Docker image.
+
 ## 1.188.35 — 2026-12-06
 
 1. [PR #2228](https://github.com/StealthCat/MrPatchy/pull/2228): preserves the absolute shared refill deadline when persisting rate-deferred AI triage retries, preventing slow handling from shifting `next_at` past the gate refill. Existing relative-delay fallback, pacing behind other rate waiters, budget/provider/pause handling, attempt refunds and outbound admission checks remain. Compatibility: internal retry timing only; no schema, API, configuration, provider-policy, authentication, scheduling or response-authorization change. A refill already elapsed at persistence makes the retry immediately eligible, while normal admission still runs before transmission. This source update does not publish a Docker image.
