@@ -1,6 +1,7 @@
 """Read-only review of bounded stored startup metadata and parsed cron jobs, never job/default attestation."""
 from . import fail2ban_jails, autofs_program_maps, ifplugd_hotplug, ifplugd_init, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_command_line, dhcpd_execute, dovecot_services, git_system_config, haproxy_programs, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_ipsec_conf, strongswan_updown, syslog_ng_service
 from . import lvm_provenance, request_key_provenance
+from . import systemd_specifier_gate
 from .db import Host
 from .incidents import digest
 import fnmatch
@@ -2651,20 +2652,21 @@ def with_at_jobs(rows,inventory,q,changes):
 def systemd_manager_detail(inventory):
     """Explain the running PID 1 manager release next to the installed systemctl release (#702)."""
     manager = inventory.get('systemd_manager')
+    gate = systemd_specifier_gate.label(systemd_specifier_gate.gate(inventory))
     if manager is None:
-        return 'running manager release not reported by this agent version'
+        return f'running manager release not reported by this agent version · {gate}'
     state = manager['state']
     if state != 'observed':
         return {
             'not_booted': 'not booted with systemd; no running manager',
             'unavailable': 'running manager release unavailable',
             'unrecognized': 'running manager version unrecognized',
-        }[state]
+        }[state] + f' · {gate}'
     detail = f"running manager release {manager['release']}"
     installed = inventory.get('systemctl_release', {})
     if installed.get('state') == 'observed' and installed['release'] != manager['release']:
         detail += ' · differs from the installed release until the manager re-executes or the server reboots'
-    return detail
+    return f'{detail} · {gate}'
 
 
 def catalog_rows(inventory,family=None):
