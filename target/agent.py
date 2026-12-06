@@ -2187,7 +2187,7 @@ def request_key_dpkg(digests,deadline):
 
 def dpkg_evidence(digests,deadline,max_files):
     """Bounded dpkg-query -S/-W evidence for ``digests`` (path -> md5 of the hashed bytes). Shared by the
-    request-key (#1632) and LVM cascade (#1599) collectors; the controller classifies the raw output."""
+    request-key (#1632), LVM cascade (#1599) and lighttpd (#1603) collectors; the controller classifies the raw output."""
     files=[{'path':path,'md5':digests[path]} for path in sorted(digests)]
     result={'files':files,'search':None,'packages':None,'error':None}
     if len(files)>max_files:
@@ -4813,6 +4813,8 @@ def parse_dhcpd_defaults(data):
 # bin-environment values and credentials, is replaced by a dropped marker. Kept strings use the
 # best-effort credential redaction used for cron commands.
 LIGHTTPD_DIR = '/etc/lighttpd'
+# Reduced /etc/lighttpd files whose dpkg-query evidence is reported (#1603 increment 6); app/lighttpd_provenance.MAX_FILES.
+LIGHTTPD_DPKG_FILES = 128
 LIGHTTPD_TEXT_LIMIT = 1024*1024
 LIGHTTPD_TOKEN_LIMIT = 4000
 LIGHTTPD_STRING_LIMIT = 1024
@@ -5355,7 +5357,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
     # The order the walk met each request-key drop-in it captured (#1632). scan_entries keeps the
     # unsorted scandir() stream, which is the readdir() order /sbin/request-key reads them in.
     if cron_jobs:report['request_key_order']=[]
-    request_key_md5={};lvm_md5={}
+    request_key_md5={};lvm_md5={};lighttpd_md5={}
     fail2ban_reports=[]
     # Each fully listed D-Bus service directory's captured *.service names, in readdir() order (#1874 increment 3).
     if cron_jobs:report['dbus_service_order']={}
@@ -5512,6 +5514,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 request_key_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
             if lvm and row['kind']=='regular':
                 lvm_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
+            if 'lighttpd' in row:
+                lighttpd_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
         except (OSError,ValueError) as error:gap(path,type(error).__name__)
         finally:
             if fd is not None:os.close(fd)
@@ -5599,6 +5603,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         report['request_key_dpkg']=request_key_dpkg(request_key_md5,deadline)
     if lvm_md5 and not _bridge().rpm_backend():
         report['lvm_dpkg']=dpkg_evidence(lvm_md5,deadline,LVM_DPKG_FILES)
+    if lighttpd_md5 and not _bridge().rpm_backend():
+        report['lighttpd_dpkg']=dpkg_evidence(lighttpd_md5,deadline,LIGHTTPD_DPKG_FILES)
     report['state']='incomplete' if report['gaps'] else 'collected'
     return report
 
