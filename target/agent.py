@@ -3183,6 +3183,78 @@ def reduce_autofs_config(data,environment):
     return result
 
 
+# ifplugd defaults (#1377 increment 5): /etc/default/ifplugd is sourced as root shell code by the init script and
+# the udev hotplug agent. It is reduced, from the exact hashed bytes, with the simple-assignment rules of
+# app/ifplugd_init.parse_config, keeping line numbers. Assignments the two contracts read (INTERFACES,
+# HOTPLUG_INTERFACES, ARGS, ARGS_*, IFPLUGD, DAEMON) keep their parsed value, re-quoted canonically. Variables
+# whose presence alone matters (IFS, PATH, ENV, CDPATH, INTERFACE, ACTION) keep only "NAME=". A line the
+# contract would report as not a simple assignment becomes "!", which gives the same gap. Every other line
+# (comments and other variables, with any value they hold) becomes empty. Nothing is sourced or run.
+IFPLUGD_DEFAULTS='/etc/default/ifplugd'
+IFPLUGD_DEFAULTS_LIMIT=65536
+IFPLUGD_DEFAULTS_LINES=4096
+IFPLUGD_VALUE_NAMES=frozenset(('INTERFACES','HOTPLUG_INTERFACES','ARGS','IFPLUGD','DAEMON'))
+IFPLUGD_PRESENCE_NAMES=frozenset(('IFS','PATH','ENV','CDPATH','INTERFACE','ACTION'))
+_IFP_ASSIGN=re.compile(r'([A-Za-z_][A-Za-z0-9_]*)=')
+_IFP_PLAIN=re.compile(r'[A-Za-z0-9_./,:+=@%^-]+')
+_IFP_SINGLE=re.compile(r"'([^']*)'")
+_IFP_DOUBLE=re.compile(r'"([^"$`\\]*)"')
+_IFP_COMMENT=re.compile(r'[ \t]+(#.*)?')
+
+
+def _ifplugd_value(text):
+    out=[];position=0
+    while position<len(text):
+        for pattern,group in ((_IFP_PLAIN,0),(_IFP_SINGLE,1),(_IFP_DOUBLE,1)):
+            match=pattern.match(text,position)
+            if match:out.append(match.group(group));position=match.end();break
+        else:break
+    return ''.join(out),text[position:]
+
+
+def ifplugd_quote(value):
+    """Shell text that app/ifplugd_init parses back to exactly value: plain bare, else single-quoted, a ' as "'"."""
+    if _IFP_PLAIN.fullmatch(value):return value
+    if "'" not in value:return "'"+value+"'"
+    out=[];position=0
+    while position<len(value):
+        match=_IFP_PLAIN.match(value,position)
+        if match:out.append(match.group(0));position=match.end();continue
+        end=position
+        while end<len(value) and value[end]!="'" and not _IFP_PLAIN.match(value,end):end+=1
+        if end==position:out.append('"\'"');position+=1
+        else:out.append("'"+value[position:end]+"'");position=end
+    return ''.join(out)
+
+
+def _ifplugd_line(line):
+    body=line.lstrip(' \t')
+    if not body or body.startswith('#'):return ''
+    match=_IFP_ASSIGN.match(body)
+    if not match:return '!'
+    value,rest=_ifplugd_value(body[match.end():])
+    if rest and not _IFP_COMMENT.fullmatch(rest):return '!'
+    name=match.group(1)
+    if name in IFPLUGD_VALUE_NAMES or name.startswith('ARGS_'):return name+'='+ifplugd_quote(value)
+    if name in IFPLUGD_PRESENCE_NAMES:return name+'='
+    return ''
+
+
+def reduce_ifplugd_defaults(data):
+    """Reduce /etc/default/ifplugd to the assignments app/ifplugd_init and app/ifplugd_hotplug read. Nothing is sourced."""
+    result={'text':None,'error':None}
+    if len(data)>IFPLUGD_DEFAULTS_LIMIT:result['error']='over_limit';return result
+    if b'\x00' in data:result['error']='binary';return result
+    try:text=data.decode('utf-8')
+    except UnicodeDecodeError:result['error']='not_utf8';return result
+    lines=text.split('\n')
+    if len(lines)>IFPLUGD_DEFAULTS_LINES:result['error']='over_limit';return result
+    reduced='\n'.join(_ifplugd_line(line) for line in lines)
+    if len(reduced.encode('utf-8','surrogatepass'))>IFPLUGD_DEFAULTS_LIMIT:result['error']='over_limit';return result
+    result['text']=reduced
+    return result
+
+
 # Dovecot (#1620): every regular file under /etc/dovecot is reduced, from the exact hashed bytes, to
 # the statement stream app/dovecot_services reads (Dovecot 2.3.21 lexing). Nothing is run. Section
 # headers, includes and the service/global keys the contract evaluates keep their values; every other
@@ -5081,6 +5153,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         if dovecot and content is None:content=bytearray()
         autofs_config=cron_jobs and autofs_config_reads(str(path))
         if autofs_config and content is None:content=bytearray()
+        ifplugd_defaults=cron_jobs and str(path)==IFPLUGD_DEFAULTS
+        if ifplugd_defaults and content is None:content=bytearray()
         swanctl=cron_jobs and swanctl_reads(str(path))
         if swanctl and content is None:content=bytearray()
         ipsec_conf=cron_jobs and ipsec_conf_reads(str(path))
@@ -5156,6 +5230,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 row['autofs']=parse_autofs_master(bytes(content))
             if autofs_config and row['kind']=='regular':
                 row['autofs_config']=reduce_autofs_config(bytes(content),str(path)!=AUTOFS_CONF)
+            if ifplugd_defaults and row['kind']=='regular':
+                row['ifplugd_defaults']=reduce_ifplugd_defaults(bytes(content))
             if clamav and row['kind']=='regular':
                 row['clamav']=parse_clamav_conf(bytes(content),clamav)
             if lvm and row['kind']=='regular':

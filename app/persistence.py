@@ -1,5 +1,5 @@
 """Compare bounded, immutable startup inventories; differences are not malware verdicts."""
-from . import git_system_config, haproxy_programs, host_lifecycle, samba_commands
+from . import git_system_config, haproxy_programs, host_lifecycle, ifplugd_init, samba_commands
 import re
 from pathlib import PurePosixPath
 
@@ -424,6 +424,41 @@ def validate_autofs_config(report,path):
     setting='MASTER_MAP_NAME' if environment else 'master_map_name'
     if not all(_autofs_config_line(line,setting,environment) for line in text.split('\n')):raise ValueError('Invalid autofs configuration line')
     return 1
+
+
+# ifplugd defaults (#1377 increment 5): the agent reduces /etc/default/ifplugd, line for line, to the
+# assignments app/ifplugd_init and app/ifplugd_hotplug read. Every line must be empty, the "!" placeholder,
+# a value-keeping assignment whose canonical value parses back completely, or a presence-only "NAME=".
+# Anything else (a comment, another variable, a value of a presence-only variable) is rejected.
+IFPLUGD_DEFAULTS='/etc/default/ifplugd'
+IFPLUGD_DEFAULTS_ERRORS=('over_limit','binary','not_utf8')
+IFPLUGD_VALUE_NAMES=frozenset(('INTERFACES','HOTPLUG_INTERFACES','ARGS','IFPLUGD','DAEMON'))
+IFPLUGD_PRESENCE_NAMES=frozenset(('IFS','PATH','ENV','CDPATH','INTERFACE','ACTION'))
+_IFPLUGD_ARGS_NAME=re.compile(r'ARGS_[A-Za-z0-9_]*')
+
+
+def _ifplugd_defaults_line(line):
+    if line in ('','!'):return True
+    name,sep,value=line.partition('=')
+    if not sep:return False
+    if name in IFPLUGD_PRESENCE_NAMES:return value==''
+    if name not in IFPLUGD_VALUE_NAMES and not _IFPLUGD_ARGS_NAME.fullmatch(name):return False
+    _,rest=ifplugd_init._value(value)
+    return rest==''
+
+
+def validate_ifplugd_defaults(report,path):
+    """Strictly validate the reduced /etc/default/ifplugd (#1377 increment 5)."""
+    if path!=IFPLUGD_DEFAULTS:raise ValueError('ifplugd defaults outside /etc/default/ifplugd')
+    if not isinstance(report,dict) or set(report)!={'text','error'}:raise ValueError('Invalid ifplugd defaults')
+    text,error=report['text'],report['error']
+    if error is not None:
+        if error not in IFPLUGD_DEFAULTS_ERRORS or text is not None:raise ValueError('Invalid ifplugd defaults')
+        return
+    if type(text) is not str or '\x00' in text or any(0xd800<=ord(c)<=0xdfff for c in text) or len(text.encode('utf-8'))>65536:
+        raise ValueError('Invalid ifplugd defaults')
+    lines=text.split('\n')
+    if len(lines)>4096 or not all(_ifplugd_defaults_line(line) for line in lines):raise ValueError('Invalid ifplugd defaults line')
 
 
 # Dovecot (#1620): the agent reduces every regular file under /etc/dovecot to the statement stream
@@ -1682,7 +1717,7 @@ def validate_haproxy(report,path):
 
 def metadata(row):
     """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/autofs configuration/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git/D-Bus service detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service')} if row is not None else None
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','ifplugd_defaults','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service')} if row is not None else None
 
 
 def validate_systemctl_release(report):
@@ -1776,6 +1811,9 @@ def validate(inventory):
         if 'autofs_config' in row:
             if row['kind']!='regular':raise ValueError('autofs configuration requires a regular file')
             validate_autofs_config(row['autofs_config'],path)
+        if 'ifplugd_defaults' in row:
+            if row['kind']!='regular':raise ValueError('ifplugd defaults require a regular file')
+            validate_ifplugd_defaults(row['ifplugd_defaults'],path)
         if 'clamav' in row:
             if row['kind']!='regular':raise ValueError('ClamAV options require a regular file')
             validate_clamav(row['clamav'],path)
