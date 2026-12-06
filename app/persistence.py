@@ -233,6 +233,43 @@ def validate_request_key_order(order,entries):
     if set(order)!=set(request_key_dropins(entries)):raise ValueError('Invalid request-key drop-in order')
 
 
+REQUEST_KEY_DPKG_KEYS={'files','search','packages','error'}
+REQUEST_KEY_DPKG_FILES=65
+REQUEST_KEY_DPKG_OUTPUT=256*1024
+
+
+def _dpkg_output(value):
+    return isinstance(value,str) and len(value)<=REQUEST_KEY_DPKG_OUTPUT and '\x00' not in value
+
+
+def validate_request_key_dpkg(report,entries):
+    """Newer agents on dpkg hosts report dpkg-query evidence for the request-key files they parsed (#1632).
+
+    ``files`` names every parsed request-key file exactly once with the md5 of the bytes the agent hashed.
+    ``search``/``packages`` are raw dpkg-query -S/-W outputs, which app/request_key_provenance parses
+    strictly; here only their shape and size are checked. A failed or refused query carries no output."""
+    if not isinstance(report,dict) or set(report)!=REQUEST_KEY_DPKG_KEYS:raise ValueError('Invalid request-key package evidence')
+    files=report['files'];parsed={e['path'] for e in entries if 'request_key' in e}
+    if not isinstance(files,list) or not files or len(files)>256:raise ValueError('Invalid request-key package evidence')
+    paths=[]
+    for item in files:
+        if not isinstance(item,dict) or set(item)!={'path','md5'} or not isinstance(item['path'],str) or not isinstance(item['md5'],str) or not re.fullmatch('[a-f0-9]{32}',item['md5']):
+            raise ValueError('Invalid request-key package evidence')
+        paths.append(item['path'])
+    if len(set(paths))!=len(paths) or set(paths)!=parsed:raise ValueError('Invalid request-key package evidence')
+    error=report['error']
+    if error is not None:
+        if error not in ('query_failed','too_many_files') or report['search'] is not None or report['packages'] is not None:raise ValueError('Invalid request-key package evidence')
+        if (error=='too_many_files')!=(len(files)>REQUEST_KEY_DPKG_FILES):raise ValueError('Invalid request-key package evidence')
+        return
+    if len(files)>REQUEST_KEY_DPKG_FILES:raise ValueError('Invalid request-key package evidence')
+    search=report['search'];packages=report['packages']
+    if not isinstance(search,dict) or set(search)!={'stdout','stderr','returncode'} or not _dpkg_output(search['stdout']) or not _dpkg_output(search['stderr']) or search['returncode'] not in (0,1) or type(search['returncode']) is not int:
+        raise ValueError('Invalid request-key package evidence')
+    if packages is not None and (not isinstance(packages,dict) or set(packages)!={'stdout','returncode'} or not _dpkg_output(packages['stdout']) or packages['returncode'] not in (0,1) or type(packages['returncode']) is not int):
+        raise ValueError('Invalid request-key package evidence')
+
+
 def _request_key_pattern(value):
     return isinstance(value,str) and 1<=len(value)<=256 and '\x00' not in value
 
@@ -1784,6 +1821,7 @@ def validate(inventory):
         validate_runit_directories(inventory['runit_directories'], scope, missing, seen)
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
     if 'request_key_order' in inventory:validate_request_key_order(inventory['request_key_order'],entries)
+    if 'request_key_dpkg' in inventory:validate_request_key_dpkg(inventory['request_key_dpkg'],entries)
     if 'dbus_service_order' in inventory:validate_dbus_service_order(inventory['dbus_service_order'],entries,missing,scope)
     if inventory['state']=='collected' and (gaps or inventory['skipped']):raise ValueError('Persistence coverage contradicts collected state')
 

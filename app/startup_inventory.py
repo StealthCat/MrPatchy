@@ -1,5 +1,6 @@
 """Read-only review of bounded stored startup metadata and parsed cron jobs, never job/default attestation."""
 from . import autofs_program_maps, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_command_line, dhcpd_execute, dovecot_services, git_system_config, haproxy_programs, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_ipsec_conf, strongswan_updown
+from . import request_key_provenance
 from .db import Host
 from .incidents import digest
 import fnmatch
@@ -241,7 +242,31 @@ def request_key_lookups(inventory):
     # of the files observed: absolute read positions are not established (#1632 review).
     return {'universal_aborts':sorted(aborts),'complete':complete,'read_order':order,
             'read_order_complete':order is not None and inventory['state']=='collected',
-            'shadowed':request_key_shadowed(inventory,order)}
+            'shadowed':request_key_shadowed(inventory,order),'provenance':request_key_provenance_view(inventory)}
+
+
+REQUEST_KEY_PROVENANCE_GAPS=24
+
+
+def request_key_provenance_view(inventory):
+    """Package provenance of the parsed request-key files from agent dpkg-query evidence (#1632 increment 6).
+
+    ``state`` is ``not_reported`` (older agent, or a host without a dpkg database), ``query_failed``,
+    ``too_many_files`` or ``evaluated``. Records come from app/request_key_provenance: custom, modified,
+    unverifiable or unknown, never ``verified_default``; never a safety verdict."""
+    data=inventory.get('request_key_dpkg')
+    base={'records':{},'complete':False,'gaps':[],'safety':'not_assessed','authorizes_response':False}
+    if data is None:
+        return {**base,'state':'not_reported','gaps':[{'code':'provenance_not_reported','detail':'The agent did not report package-database evidence for request-key files (older agent or a host without dpkg).'}]}
+    if data['error'] is not None:
+        return {**base,'state':data['error'],'gaps':[{'code':data['error'],'detail':'dpkg-query evidence for request-key files was not collected.'}]}
+    sha={e['path']:e['sha256'] for e in inventory['entries'] if 'request_key' in e}
+    files=[{'path':f['path'],'sha256':sha[f['path']],'md5':f['md5']} for f in data['files']]
+    result=request_key_provenance.evaluate(files,data['search'],data['packages'])
+    records={r['path']:{k:r.get(k) for k in ('provenance','basis','verification','request_key_file')}|{'gaps':[{'code':g['code'],'detail':g['detail']} for g in r['gaps'][:8]]}
+             for r in result['records']}
+    return {**base,'state':'evaluated','records':records,'complete':result['complete'],
+            'gaps':[{'code':g['code'],'detail':g['detail'],**({'path':g['path']} if g.get('path') else {})} for g in result['gaps'][:REQUEST_KEY_PROVENANCE_GAPS]]}
 
 
 def request_key_read_order(inventory):
@@ -286,7 +311,17 @@ def request_key_view(entry,lookups):
     return {**report,'rules':[{**r,'shadowed_by':shadowed.get(r['line'])} for r in report['rules']],
             'read_position':order.index(entry['path'])+1 if lookups['read_order_complete'] and entry['path'] in order else None,
             'lookups':{'universal_aborts':lookups['universal_aborts'],'complete':lookups['complete'],'read_order':order,
-                       'read_order_complete':lookups['read_order_complete']}}
+                       'read_order_complete':lookups['read_order_complete']},
+            'provenance':request_key_file_provenance(entry['path'],lookups['provenance'])}
+
+
+def request_key_file_provenance(path,view):
+    """One file's provenance record, with the evaluation state and its shared gaps."""
+    record=view['records'].get(path)
+    return {'state':view['state'],'provenance':record['provenance'] if record else 'unknown',
+            'basis':record['basis'] if record else None,'verification':record['verification'] if record else None,
+            'gaps':(record['gaps'] if record else [])+view['gaps'],'complete':view['complete'],
+            'safety':'not_assessed','authorizes_response':False}
 
 
 def request_key_text(entry):

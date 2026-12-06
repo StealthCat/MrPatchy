@@ -1,3 +1,7 @@
+## 1.188.39 — 2026-12-06
+
+1. [PR #2238](https://github.com/StealthCat/MrPatchy/pull/2238): adds bounded dpkg-query package evidence for Debian-family request-key files and exposes per-file custom, modified, unverifiable or unknown provenance in the Startup Files API. Compatibility: optional agent evidence; older agents and RPM hosts report it as not collected, with no schema, authentication, scheduling or response-authorization change. Package-database digest matches remain unverifiable and never establish a safe/default verdict. The Startup Files UI does not yet render this field; broader #1632 work remains open. This source update does not publish a Docker image.
+
 ## 1.188.38 — 2026-12-06
 
 1. [PR #2230](https://github.com/StealthCat/MrPatchy/pull/2230): improves GitHub Actions Ubuntu dependency setup by probing required Noble release metadata and promoting a responsive preconfigured regional mirror when Canonical is unresponsive. Native package, SSH, RPM and browser setup jobs use the probe; APT still performs strict signed metadata verification. Compatibility: CI setup only; no application runtime, schema, API, authentication, scheduling or response-authorization change. The probe is a bounded reachability check, not a guarantee that later downloads succeed; a complete mirror outage can still block setup. This source update does not publish a Docker image.
