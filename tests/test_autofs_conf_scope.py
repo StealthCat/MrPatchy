@@ -211,10 +211,9 @@ def test_catalogs_label_paths_and_state_the_gap():
     assert DEFAULTS in startup_catalog._all_locations('debian') and DEFAULTS not in startup_catalog._all_locations('rpm')
     assert SYSCONFIG in startup_catalog._all_locations('rpm') and SYSCONFIG not in startup_catalog._all_locations('debian')
     gap = next(g for g in startup_inventory.GAPS if g.startswith('autofs:'))
-    assert 'metadata and SHA-256 only' in gap and 'not yet parsed' in gap and 'autofs_ldap_auth.conf' in gap
-    assert all(p in gap for p in NEW) and 'still assumed to be /etc/auto.master' in gap
-    detail = next(g['detail'] for g in startup_inventory.AUTOFS_CAPTURE_GAPS if g['code'] == 'autofs_conf_not_observed')
-    assert 'hashed but not parsed' in detail
+    assert 'metadata and SHA-256 only' in gap and 'reduced lines' in gap and 'autofs_ldap_auth.conf' in gap
+    assert all(p in gap for p in NEW) and 'only when that selection is /etc/auto.master' in gap
+    assert 'autofs_conf_not_observed' not in {g['code'] for g in startup_inventory.AUTOFS_CAPTURE_GAPS}
 
 
 def test_saved_monitor_policy_with_promoted_and_environment_paths_is_accepted(admin):

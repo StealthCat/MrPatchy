@@ -951,6 +951,30 @@ def validate_dhcpd_defaults(report,path):
     if not report['parsed'] and (names or any(v is not None for v in interfaces.values())):raise ValueError('Invalid dhcpd defaults')
 
 
+# syslog-ng option files (#1570 increment 4): agents read /etc/default/syslog-ng and /etc/sysconfig/syslog-ng with
+# systemd's environment-file grammar and keep only the SYSLOGNG_OPTS values, in file order, plus how many other
+# assignments they dropped. Values are bounded by the file the agent read; no other value is accepted.
+SYSLOG_NG_OPTION_FILES=('/etc/default/syslog-ng','/etc/sysconfig/syslog-ng')
+SYSLOG_NG_OPTIONS_ERRORS=('over_limit','binary','not_utf8')
+
+
+def validate_syslog_ng_options(report,path):
+    """Strictly validate a reduced syslog-ng option file (#1570 increment 4)."""
+    if path not in SYSLOG_NG_OPTION_FILES:raise ValueError('syslog-ng options outside the option files')
+    if not isinstance(report,dict) or set(report)!={'values','dropped','error'}:raise ValueError('Invalid syslog-ng options')
+    values,dropped,error=report['values'],report['dropped'],report['error']
+    if type(dropped) is not int or not 0<=dropped<=65536:raise ValueError('Invalid syslog-ng options')
+    if error is not None:
+        if error not in SYSLOG_NG_OPTIONS_ERRORS or values is not None or dropped:raise ValueError('Invalid syslog-ng options')
+        return
+    if not isinstance(values,list) or len(values)>64:raise ValueError('Invalid syslog-ng options')
+    total=0
+    for value in values:
+        if type(value) is not str or '\x00' in value or any(0xd800<=ord(c)<=0xdfff for c in value):raise ValueError('Invalid syslog-ng option value')
+        total+=len(value.encode('utf-8'))
+    if total>65536:raise ValueError('Invalid syslog-ng option value')
+
+
 def dhcpd_retained(tokens):
     """Indexes that may keep a value, the same rule as the agent: from a retaining keyword where a statement can
     start (file start, after a depth-0 ';', after a brace, after a depth-0 case/default label ':' and after a
@@ -1756,9 +1780,68 @@ def validate_haproxy(report,path):
     return len(statements)
 
 
+# fail2ban (#1263 increment 3): agents parse each jail-family file under /etc/fail2ban (target/agent.py
+# parse_fail2ban_ini) and, across all of them, report only the keys app/fail2ban_jails reads and the keys their
+# values interpolate. Every other key is withheld and counted; a reported secret-named key has its value None.
+FAIL2BAN_DIR='/etc/fail2ban'
+FAIL2BAN_JAIL_D=FAIL2BAN_DIR+'/jail.d'
+FAIL2BAN_KEYS={'parsed','error','sections','withheld'}
+FAIL2BAN_ERRORS=('nul_byte','invalid_utf8','parse_error','too_large','unsupported_section','unsupported_key')
+FAIL2BAN_SECTION_LIMIT=512
+FAIL2BAN_VALUE_LIMIT=8192
+FAIL2BAN_REPORTED_LIMIT=4096
+FAIL2BAN_KEY=re.compile(r'[^\s=:\[\]#;A-Z]+')
+FAIL2BAN_SECTION=re.compile(r'[^\x00-\x1f\x7f\[\]]+')
+FAIL2BAN_SECRET=re.compile(r'pass|secret|token|api[_.-]?key|credential|private',re.I)
+
+
+def fail2ban_reads(path):
+    directory,_,name=path.rpartition('/')
+    return directory in (FAIL2BAN_DIR,FAIL2BAN_JAIL_D) and name.endswith(('.conf','.local'))
+
+
+def fail2ban_value_ok(value):
+    """A value the standard parser can produce and that round-trips through key = line1\n\tline2 serialization."""
+    if not isinstance(value,str) or len(value)>FAIL2BAN_VALUE_LIMIT or any(c in value for c in '\x00\r') or value!=value.rstrip():return False
+    lines=value.split('\n')
+    if any(line!=line.strip() or re.search(r'\s;',line) for line in lines):return False
+    return not any(line.startswith(('#',';')) for line in lines[1:])
+
+
+def validate_fail2ban(report,path):
+    """Strictly validate the fail2ban jail-family reduction reported by newer agents (#1263)."""
+    if not fail2ban_reads(path):raise ValueError('fail2ban keys outside the jail-family files')
+    if not isinstance(report,dict) or set(report)!=FAIL2BAN_KEYS or type(report['parsed']) is not bool:raise ValueError('Invalid fail2ban report')
+    sections,withheld=report['sections'],report['withheld']
+    if not isinstance(sections,list) or len(sections)>FAIL2BAN_SECTION_LIMIT or type(withheld) is not int or not 0<=withheld<=10**6:
+        raise ValueError('Invalid fail2ban report')
+    if not report['parsed']:
+        if report['error'] not in FAIL2BAN_ERRORS or sections or withheld:raise ValueError('Invalid fail2ban error')
+        return 0
+    if report['error'] is not None:raise ValueError('Invalid fail2ban error')
+    names=set();count=0
+    for item in sections:
+        if not isinstance(item,list) or len(item)!=2 or not isinstance(item[1],list):raise ValueError('Invalid fail2ban section')
+        name,keys=item
+        if (not isinstance(name,str) or not FAIL2BAN_SECTION.fullmatch(name) or name!=name.strip() or re.search(r'\s;',name)
+                or name in names or (name=='DEFAULT' and names)):
+            raise ValueError('Invalid fail2ban section name')
+        names.add(name);seen=set()
+        for pair in keys:
+            if not isinstance(pair,list) or len(pair)!=2:raise ValueError('Invalid fail2ban key')
+            key,value=pair
+            if not isinstance(key,str) or not FAIL2BAN_KEY.fullmatch(key) or key in seen:raise ValueError('Invalid fail2ban key')
+            if value is None:
+                if not FAIL2BAN_SECRET.search(key):raise ValueError('fail2ban value withheld without a secret name')
+            elif FAIL2BAN_SECRET.search(key) or not fail2ban_value_ok(value):raise ValueError('Invalid fail2ban value')
+            seen.add(key);count+=1
+    if count>FAIL2BAN_REPORTED_LIMIT:raise ValueError('Too many fail2ban keys')
+    return count
+
+
 def metadata(row):
-    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/autofs configuration/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git/D-Bus service detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','ifplugd_defaults','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service')} if row is not None else None
+    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/autofs configuration/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git/D-Bus service/fail2ban and syslog-ng option detail, for comparisons and incident evidence."""
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','ifplugd_defaults','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service','fail2ban','syslog_ng_options')} if row is not None else None
 
 
 def validate_systemctl_release(report):
@@ -1772,6 +1855,20 @@ def validate_systemctl_release(report):
     elif state in ('unavailable', 'unrecognized') and set(report) == {'state'}:
         return
     raise ValueError('Invalid systemctl release report')
+
+
+def validate_systemd_manager(report):
+    """Running PID 1 manager release (#702); the same normalized shape as the installed release."""
+    if not isinstance(report, dict):
+        raise ValueError('Invalid systemd manager report')
+    state = report.get('state')
+    if state == 'observed':
+        release = report.get('release')
+        if set(report) == {'state', 'release'} and type(release) is int and 1 <= release <= 9999:
+            return
+    elif state in ('not_booted', 'unavailable', 'unrecognized') and set(report) == {'state'}:
+        return
+    raise ValueError('Invalid systemd manager report')
 
 
 # 50 built-in paths plus 16 custom paths exceeded 64 when pam_namespace joined built-in scope (#1564).
@@ -1810,6 +1907,10 @@ def validate(inventory):
         if '/etc/systemd/system' not in scope:
             raise ValueError('Unscoped systemctl release report')
         validate_systemctl_release(inventory['systemctl_release'])
+    if 'systemd_manager' in inventory:
+        if '/etc/systemd/system' not in scope:
+            raise ValueError('Unscoped systemd manager report')
+        validate_systemd_manager(inventory['systemd_manager'])
     if not isinstance(entries,list) or len(entries)>256 or not isinstance(gaps,list) or len(gaps)>50 or not all(isinstance(g,str) and len(g)<=8192 for g in gaps):
         raise ValueError('Invalid persistence coverage')
     if not isinstance(missing,list) or any(p not in scope for p in missing):raise ValueError('Invalid missing persistence roots')
@@ -1891,6 +1992,9 @@ def validate(inventory):
         if 'git_config' in row:
             if row['kind']!='regular':raise ValueError('git configuration entries require a regular file')
             validate_git_config(row['git_config'],path)
+        if 'syslog_ng_options' in row:
+            if row['kind']!='regular':raise ValueError('syslog-ng options require a regular file')
+            validate_syslog_ng_options(row['syslog_ng_options'],path)
         if 'collectd' in row:
             if row['kind']!='regular':raise ValueError('collectd items require a regular file')
             validate_collectd(row['collectd'],path)
@@ -1909,6 +2013,9 @@ def validate(inventory):
         if 'dkms' in row:
             if row['kind']!='regular':raise ValueError('DKMS lines require a regular file')
             validate_dkms(row['dkms'],path)
+        if 'fail2ban' in row:
+            if row['kind']!='regular':raise ValueError('fail2ban keys require a regular file')
+            validate_fail2ban(row['fail2ban'],path)
         if 'dbus_service' in row:
             if row['kind']!='regular':raise ValueError('D-Bus service keys require a regular file')
             validate_dbus_service(row['dbus_service'],path)
