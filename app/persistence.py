@@ -228,7 +228,7 @@ def validate_request_key_order(order,entries):
     """Newer agents report the readdir() order their walk met each captured request-key drop-in (#1632).
 
     It must name every captured regular drop-in request-key reads exactly once, and nothing else."""
-    if not isinstance(order,list) or len(order)>256 or not all(isinstance(p,str) for p in order) or len(set(order))!=len(order):
+    if not isinstance(order,list) or len(order)>PERSISTENCE_ENTRY_LIMIT or not all(isinstance(p,str) for p in order) or len(set(order))!=len(order):
         raise ValueError('Invalid request-key drop-in order')
     if set(order)!=set(request_key_dropins(entries)):raise ValueError('Invalid request-key drop-in order')
 
@@ -266,7 +266,7 @@ def _validate_dpkg(report,expected,max_files,label):
     message=f'Invalid {label} package evidence'
     if not isinstance(report,dict) or set(report)!=REQUEST_KEY_DPKG_KEYS:raise ValueError(message)
     files=report['files']
-    if not isinstance(files,list) or not files or len(files)>256:raise ValueError(message)
+    if not isinstance(files,list) or not files or len(files)>PERSISTENCE_ENTRY_LIMIT:raise ValueError(message)
     paths=[]
     for item in files:
         if not isinstance(item,dict) or set(item)!={'path','md5'} or not isinstance(item['path'],str) or not isinstance(item['md5'],str) or not re.fullmatch('[a-f0-9]{32}',item['md5']):
@@ -1857,6 +1857,20 @@ def validate_systemctl_release(report):
     raise ValueError('Invalid systemctl release report')
 
 
+def validate_systemd_manager(report):
+    """Running PID 1 manager release (#702); the same normalized shape as the installed release."""
+    if not isinstance(report, dict):
+        raise ValueError('Invalid systemd manager report')
+    state = report.get('state')
+    if state == 'observed':
+        release = report.get('release')
+        if set(report) == {'state', 'release'} and type(release) is int and 1 <= release <= 9999:
+            return
+    elif state in ('not_booted', 'unavailable', 'unrecognized') and set(report) == {'state'}:
+        return
+    raise ValueError('Invalid systemd manager report')
+
+
 # 50 built-in paths plus 16 custom paths exceeded 64 when pam_namespace joined built-in scope (#1564).
 MAX_SCOPE=128
 RUNIT_DIRECTORY_ROOTS = ('/etc/service', '/etc/runit', '/etc/sv')
@@ -1881,7 +1895,43 @@ def validate_runit_directories(report, scope, missing, files):
         seen.add(path)
 
 
-def validate(inventory):
+# ifplugd host observation (#1377 increment 6): the agent's read-only /sys/class/net listing and the
+# /usr/sbin/ifplugd [ -x ] result, sent only alongside a reduced /etc/default/ifplugd. Names must satisfy both
+# app/ifplugd_init and app/ifplugd_hotplug, and type text is the decimal sysfs ARPHRD value only.
+IFPLUGD_HOST_ERRORS=('unavailable','unreadable','over_limit','unexpected_name','budget_exhausted')
+_IFPLUGD_IFNAME=re.compile(r'[^\x00-\x20/:\x7f]{1,15}')
+_IFPLUGD_TYPE=re.compile(r'[0-9]{1,6}\n?')
+
+
+def validate_ifplugd_host(report,entries):
+    """Strictly validate the ifplugd host observation and bind it to a reduced /etc/default/ifplugd."""
+    if not any(isinstance(row,dict) and row.get('path')==IFPLUGD_DEFAULTS and 'ifplugd_defaults' in row for row in entries):
+        raise ValueError('ifplugd host observation without reduced defaults')
+    if not isinstance(report,dict) or set(report)!={'interfaces','interfaces_error','daemon_executable'}:
+        raise ValueError('Invalid ifplugd host observation')
+    if not isinstance(report['daemon_executable'],bool):raise ValueError('Invalid ifplugd daemon observation')
+    interfaces,error=report['interfaces'],report['interfaces_error']
+    if interfaces is None:
+        if error not in IFPLUGD_HOST_ERRORS:raise ValueError('Invalid ifplugd host observation')
+        return
+    if error is not None or not isinstance(interfaces,list) or len(interfaces)>ifplugd_init.MAX_ENTRIES:
+        raise ValueError('Invalid ifplugd host observation')
+    seen=set()
+    for item in interfaces:
+        if not isinstance(item,dict):raise ValueError('Invalid ifplugd interface')
+        name=item.get('name');state=item.get('type_state')
+        keys={'name','device','type_state'}|({'type_text'} if state=='regular' else set())
+        if set(item)!=keys or not isinstance(name,str) or not _IFPLUGD_IFNAME.fullmatch(name) or name in ('.','..') \
+                or len(name.encode('utf-8','replace'))>15 or any('\ud800'<=c<='\udfff' for c in name) or name in seen or not isinstance(item['device'],bool) \
+                or state not in ifplugd_init.TYPE_STATES or (state=='regular' and not (isinstance(item['type_text'],str) and _IFPLUGD_TYPE.fullmatch(item['type_text']))):
+            raise ValueError('Invalid ifplugd interface')
+        seen.add(name)
+
+
+PERSISTENCE_ENTRY_LIMIT = 1024
+
+
+def validate(inventory,*,entry_limit=None):
     if not isinstance(inventory,dict) or inventory.get('state') not in ('collected','incomplete'):
         raise ValueError('Invalid persistence inventory')
     scope=inventory.get('scope');entries=inventory.get('entries');gaps=inventory.get('gaps');missing=inventory.get('missing_roots')
@@ -1893,7 +1943,20 @@ def validate(inventory):
         if '/etc/systemd/system' not in scope:
             raise ValueError('Unscoped systemctl release report')
         validate_systemctl_release(inventory['systemctl_release'])
-    if not isinstance(entries,list) or len(entries)>256 or not isinstance(gaps,list) or len(gaps)>50 or not all(isinstance(g,str) and len(g)<=8192 for g in gaps):
+    if 'systemd_manager' in inventory:
+        if '/etc/systemd/system' not in scope:
+            raise ValueError('Unscoped systemd manager report')
+        validate_systemd_manager(inventory['systemd_manager'])
+    limit=inventory.get('entry_limit',256)
+    if type(limit) is not int or not 1<=limit<=PERSISTENCE_ENTRY_LIMIT:
+        raise ValueError('Invalid persistence entry budget')
+    if entry_limit is not None and (type(entry_limit) is not int or not 1<=entry_limit<=PERSISTENCE_ENTRY_LIMIT or limit>entry_limit):
+        raise ValueError('Unrequested persistence entry budget')
+    unwalked=inventory.get('unwalked_roots',[])
+    if (not isinstance(unwalked,list) or any(p not in scope for p in unwalked)
+            or len(unwalked)!=len(set(unwalked)) or (unwalked and inventory['state']!='incomplete')):
+        raise ValueError('Invalid unwalked persistence roots')
+    if not isinstance(entries,list) or len(entries)>limit or not isinstance(gaps,list) or len(gaps)>50 or not all(isinstance(g,str) and len(g)<=8192 for g in gaps):
         raise ValueError('Invalid persistence coverage')
     if not isinstance(missing,list) or any(p not in scope for p in missing):raise ValueError('Invalid missing persistence roots')
     if type(inventory.get('skipped')) is not int or inventory['skipped']<0:raise ValueError('Invalid persistence skipped count')
@@ -2007,6 +2070,7 @@ def validate(inventory):
     if 'request_key_order' in inventory:validate_request_key_order(inventory['request_key_order'],entries)
     if 'request_key_dpkg' in inventory:validate_request_key_dpkg(inventory['request_key_dpkg'],entries)
     if 'lvm_dpkg' in inventory:validate_lvm_dpkg(inventory['lvm_dpkg'],entries)
+    if 'ifplugd_host' in inventory:validate_ifplugd_host(inventory['ifplugd_host'],entries)
     if 'dbus_service_order' in inventory:validate_dbus_service_order(inventory['dbus_service_order'],entries,missing,scope)
     if inventory['state']=='collected' and (gaps or inventory['skipped']):raise ValueError('Persistence coverage contradicts collected state')
 

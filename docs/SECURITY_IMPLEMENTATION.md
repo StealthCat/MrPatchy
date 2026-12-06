@@ -4,8 +4,7 @@
 
 User instructions (2026-10-30 and 2026-10-31): keep the application major at **1**;
 allow independent concurrent implementation with one coordinator responsible for
-final version allocation, integration, merging and verified issue closure. Start
-with at most two active implementation streams. Existing schedules are unchanged.
+final version allocation, integration, merging and verified issue closure. The maintainer authorized up to four active implementation streams on 2026-12-01. Existing schedules are unchanged.
 
 Workers use isolated issue-owned branches and leave APP_VERSION, README.md and
 CHANGELOG.md unchanged. They document reproduction, delivered behavior, compatibility impacts
@@ -346,7 +345,7 @@ Package checks use `dpkg --verify-format=rpm --verify` or `rpm --verify --noscri
 
 This is not the independent trusted-vendor verification milestone. Dpkg's local checksum coverage is limited to metadata it has recorded; local databases, binaries and a compromised root/kernel are not independently trusted. A discrepancy may be a legitimate administrative change, and no reported differences is not a clean-host verdict. Exact installed-version artifacts authenticated through repository signatures, approved custom baselines, and broader RPM-native platform validation remain required.
 
-The optional startup inventory covers `/etc/systemd/system`, system cron directories and `/var/spool/cron`, `/etc/init.d`, `/etc/profile.d`, `/etc/crontab`, `/etc/rc.local`, `/etc/ld.so.preload` and `/etc/anacrontab`. It retains paths, ownership, permissions, modification time, symlink targets, and SHA-256 for regular files up to 1 MiB. It does not collect file contents, follow symlinks, or execute startup entries. It uses the descriptor-based traversal and identity checks from the scanner, with a 15-second budget and at most 256 recorded entries. Missing roots are explicit; inaccessible paths, special files, races and limits are gaps. This is an inventory, not a detector that declares startup entries malicious. User home startup files, transient units, kernel mechanisms, runtime injection and other persistence locations remain outside its scope. History permits manual comparison; automatic persistence-change alerts and incident linkage are not yet implemented.
+The optional startup inventory covers `/etc/systemd/system`, system cron directories and `/var/spool/cron`, `/etc/init.d`, `/etc/profile.d`, `/etc/crontab`, `/etc/rc.local`, `/etc/ld.so.preload` and `/etc/anacrontab`. It retains paths, ownership, permissions, modification time, symlink targets, and SHA-256 for regular files up to 1 MiB. It does not collect file contents, follow symlinks, or execute startup entries. It uses the descriptor-based traversal and identity checks from the scanner, with a 15-second budget and up to 1,024 recorded entries when explicitly negotiated; legacy or unnegotiated requests retain 256. Retained entry payloads are capped at 1,000,000 bytes within the 2,000,000-byte receipt limit. Entry, time and byte exhaustion is an explicit coverage gap. Missing roots are explicit; inaccessible paths, special files, races and limits are gaps. This is an inventory, not a detector that declares startup entries malicious. User home startup files, transient units, kernel mechanisms, runtime injection and other persistence locations remain outside its scope. History permits manual comparison; automatic persistence-change alerts and incident linkage are not yet implemented.
 
 Redeploy the collector and bridge with **Finish / verify installation** before using this feature. Older helpers reject the new action rather than returning a fabricated successful report. Unit tests cover native output parsing, safe argument selection, RPM script suppression, deadlines/limits, symlink handling, report immutability, roles and host scoping. A native read-only dpkg check is exercised where available; RPM behavior also requires validation on a real RPM target.
 
@@ -684,9 +683,7 @@ baseline is administrator evidence, not independent vendor authenticity.
 Custom paths may not overlap each other or built-in startup scope. Root `/`, virtual
 filesystem paths (`/proc`, `/sys`, `/dev`, `/run`) and the reserved quarantine tree
 are rejected. Traversal exclusions also apply below selected directories; excluded
-descendants make coverage incomplete. Scope shares the existing 15-second budget,
-256-entry receipt, 10,000 examined-entry/32-level traversal limits and 1 MiB regular
-file hash limit. Adding paths does not increase those budgets. Over-limit or
+descendants make coverage incomplete. Scope shares the existing 15-second budget and negotiated 1,024-entry or legacy 256-entry receipt limit, with a 1,000,000-byte aggregate retained-entry payload cap inside the 2,000,000-byte receipt limit. The 10,000 examined-entry/32-level traversal limits and 1 MiB regular file hash limit remain. Adding paths does not increase those budgets. Over-limit or
 incomplete observations cannot be approved or used to infer removals.
 
 To use: update app/workers and redeploy helpers through **Finish / verify
@@ -5515,7 +5512,7 @@ requirement.
 - Discover vendor, administrator and per-user systemd units, services, timers, drop-ins, overrides, enablement links, generated and transient units. Resolve the effective configuration and precedence; show enabled, disabled, masked, active and inactive entries and timer/service relationships. Include applicable SysV init scripts/runlevel links, rc.local and other supported init systems.
 - Extend discovery to comparable boot, login and event-triggered execution mechanisms: system/user shell startup files, XDG autostart, SSH rc hooks, udev rules, loader/preload configuration and module-load/modprobe configuration, as applicable to supported platforms. Maintain a documented extensible mechanism catalog with distribution-specific locations and an administrator-configurable additional scope.
 - Record file/entry identity, owner, permissions, timestamps, hashes, symlink targets, trigger, effective command and relevant referenced executables/scripts. Read configuration as data without sourcing scripts or executing jobs. Safely inspect supported runtime mechanisms through read-only interfaces; do not silently treat currently excluded runtime paths or symlink targets as covered.
-- Run initial discovery and recurring reconciliation, with change-triggered collection where supported. Retain additions, modifications, deletions and baseline history and link meaningful changes to incidents. Paginate/segment large inventories so current 256-entry and time budgets do not silently become a claim of complete coverage. Report unsupported mechanisms, inaccessible accounts/paths, remote homes, races and omissions explicitly.
+- Run initial discovery and recurring reconciliation, with change-triggered collection where supported. Retain additions, modifications, deletions and baseline history and link meaningful changes to incidents. Paginate/segment large inventories so negotiated 1,024-entry or legacy 256-entry and time budgets do not silently become a claim of complete coverage. Report unsupported mechanisms, inaccessible accounts/paths, remote homes, races and omissions explicitly.
 
 ### Package-default versus custom provenance
 
