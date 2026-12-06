@@ -7,6 +7,8 @@ tests compare that path with the contract run on the full original text, over ha
 and a seeded random grammar, and check that the validator rejects reports an agent never produces.
 """
 import copy
+import grp
+import pwd
 import random
 
 import pytest
@@ -90,14 +92,22 @@ def direct(files, config=DEB, absent=(), absent_dirs=()):
     captured.update({p: None for p in absent})
     directories = listings(files)
     directories.update({p: None for p in absent_dirs})
-    return ce.evaluate(files=captured, directories=directories, config_path=config)
+    return ce.evaluate(files=captured, directories=directories, config_path=config,
+                       passwd_text=HOST_PASSWD, group_text=HOST_GROUP)
+
+
+# The agent looks the Exec account names up through NSS (increment 4); the full-text contract gets this host's
+# passwd and group databases enumerated independently, so both sides see the same accounts.
+HOST_PASSWD = ''.join(f'{e.pw_name}:x:{e.pw_uid}:{e.pw_gid}:::\n' for e in pwd.getpwall())
+HOST_GROUP = ''.join(f'{e.gr_name}:x:{e.gr_gid}:\n' for e in grp.getgrall())
 
 
 def same(view, expected):
     assert view['config_accepted'] == expected['config_accepted']
     assert view['exec_plugin_loaded'] == expected['exec_plugin_loaded']
     assert view['files'] == expected['files']
-    keys = ('kind', 'file', 'line', 'option', 'user', 'group', 'executable', 'path_search', 'argv', 'starts')
+    keys = ('kind', 'file', 'line', 'option', 'user', 'group', 'executable', 'path_search', 'argv', 'starts',
+            'uid', 'gid', 'effective_gid', 'supplementary_gids', 'refused', 'group_status', 'runs_with_root_group')
     assert [{k: p[k] for k in keys} for p in view['programs']] == [{k: p[k] for k in keys} for p in expected['programs']]
     assert view['notes'] == expected['notes']
     view_gaps = [g for g in view['gaps'] if g['code'] not in ('passwd_group_not_captured',)]
@@ -114,9 +124,12 @@ def test_packaged_config_with_dropin_matches_the_full_text():
     assert argv == [['prog.sh', 'a b', '5.000000', '755.000000', '16.000000', 'true', 'On', '1.500000'],
                     ['notify.sh'], ['dropin.sh', '--flag']]
     assert [p['user'] for p in view['programs']] == ['nobody', 'daemon', 'nobody']
-    assert all(p['starts'] is None for p in view['programs'])  # accounts are not captured
-    assert view['config_accepted'] is True
-    assert any(g['code'] == 'passwd_group_not_captured' and g['blocking'] for g in view['gaps'])
+    nobody = pwd.getpwnam('nobody')
+    assert [(p['uid'], p['refused'], p['starts']) for p in view['programs']] == [
+        (nobody.pw_uid, None, True), (pwd.getpwnam('daemon').pw_uid, None, True), (nobody.pw_uid, None, True)]
+    assert view['programs'][0]['effective_gid'] == grp.getgrnam('nogroup').gr_gid
+    assert view['accounts_resolved'] is True and view['config_accepted'] is True
+    assert not any(g['code'] == 'passwd_group_not_captured' for g in view['gaps'])
 
 
 def test_agent_withholds_unrelated_values_such_as_network_passwords():

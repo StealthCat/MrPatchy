@@ -442,8 +442,9 @@ def test_scoring_batch_links_and_persists_outcomes_with_bounded_reads(admin, mon
     assert linked_at_request == [('running', True, True, True)]
     # Admission reads the pair together. Provider policy still reloads configuration.
     assert setting_reads == [{'config', 'openai_key'}, {'config'}]
-    # Read exact scores only for candidate admission and outcome persistence.
-    assert len(score_reads) == 2
+    # Read exact scores for candidate admission, plus evidence revalidation when a
+    # result is persisted. Error outcomes are one attempt-fenced write (#2214).
+    assert len(score_reads) == (2 if outcome in ('complete', 'superseded') else 1)
     assert all('where update_scores.id in (' in query for query in score_reads)
     [(link_update, executemany)] = link_updates
     assert not executemany and 'where update_scores.id in (' in link_update and 'state=' in link_update
@@ -481,9 +482,9 @@ def test_partial_scoring_run_link_rolls_back_before_provider(admin, monkeypatch)
         event.remove(engine, 'before_cursor_execute', omit_score)
 
     with Session() as session:
-        run = session.scalars(select(ai_runs.AIRun)).one()
+        assert session.scalar(select(ai_runs.AIRun.id)) is None
+        assert session.scalar(select(ai_runs.AIRunHost.run_id)) is None
         rows = session.scalars(select(update_scores.UpdateScore)).all()
-        assert run.state == 'error'
         assert len(rows) == 5
         assert {row.run_id for row in rows} == {''}
         assert {row.state for row in rows} == {'error'}

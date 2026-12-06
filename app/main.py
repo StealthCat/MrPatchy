@@ -2,7 +2,7 @@ import base64
 import asyncio
 import json
 import logging
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 import hashlib
 import os
 from pathlib import Path
@@ -71,7 +71,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION='1.186.0'
+APP_VERSION = "1.188.45"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -250,6 +250,8 @@ def public_job(job):
     """Return operation metadata without exposing its internal execution payload."""
     result=object_dict(job,('payload',))
     result['ai_deferred']=isinstance(job.payload,dict) and job.payload.get('_ai_deferred') is True
+    attention=job.payload.get('_probe_attention') if isinstance(job.payload,dict) else None
+    result['probe_attention']=[name for name in attention if isinstance(name,str)] if isinstance(attention,list) else []
     return result
 # A fresh shell must request the scripts and styles that belong to its release.
 shell_html = re.sub(r'((?:src|href)="/static/[^"]+\.(?:js|css))"', rf'\1?v={APP_VERSION}"',
@@ -758,6 +760,18 @@ def fleet_query_results(query_id:str,offset:int=0,limit:int=50,user=Depends(view
 def fleet_patch_compliance(user=Depends(viewer_user)):
     with Session() as s:return fleet_queries.compliance_summary(s)
 
+
+@app.get('/api/fleet/patch-compliance/servers.csv')
+def fleet_patch_compliance_servers_csv(user=Depends(viewer_user)):
+    """One CSV row per server in the compliance population, consistent with the summary at the same time."""
+    with Session() as s:result=fleet_queries.compliance_servers(s)
+    stamp=time.strftime('%Y-%m-%d',time.gmtime(result['as_of']))
+    return PlainTextResponse(fleet_queries.compliance_servers_csv(result),media_type='text/csv; charset=utf-8',headers={
+        'Content-Disposition':f'attachment; filename="mrpatchy-patch-compliance-servers-{stamp}.csv"',
+        'Cache-Control':'no-store','X-MrPatchy-Compliance-Definition-Version':str(result['definition_version']),
+        'X-MrPatchy-Compliance-Export-Truncated':'true' if result['truncated'] else 'false',
+        'X-MrPatchy-Compliance-Export-Max-Servers':str(result['limit'])})
+
 @app.get('/api/fleet/patch-compliance/servers')
 def fleet_patch_compliance_servers(group:str,age:str='',offset:int=0,limit:int=50,user=Depends(viewer_user)):
     """Drill down to the exact servers behind one compliance count, using the same filter it reports."""
@@ -814,24 +828,31 @@ def server_ai_policy(host_id:str,user=Depends(admin_user)):
 @app.put('/api/hosts/{host_id}/security/ai-policy')
 def save_server_ai_policy(host_id:str,body:ServerAIInput,user=Depends(admin_user)):
     from . import ai_policy,ai_claims
-    with worker.Lock('ai-policy-change:'+host_id):
-        with worker.Lock('ai-triage'):
+    # Wait briefly, with one shared budget, for the short policy-change and
+    # admission sections instead of blocking a request thread indefinitely.
+    deadline=time.monotonic()+ai_policy.CHANGE_LOCK_WAIT
+    busy='AI settings are being changed or an investigation is being admitted; retry shortly. State has not changed.'
+    with ExitStack() as held:
+        for name in ('ai-policy-change:'+host_id,'ai-triage'):
+            gate=worker.Lock(name)
+            if not gate.acquire(wait=max(0,deadline-time.monotonic())):raise HTTPException(409,busy)
+            held.callback(gate.release)
+        with Session() as s:
+            host_or_404(s,host_id);current=ai_policy.status(s,host_id)
+            pause_change=body.paused!=current['paused']
+            if pause_change and s.scalar(select(ai_claims.Claim.subject).where(
+                ai_claims.Claim.host_id==host_id,ai_claims.Claim.expires>time.time()).limit(1)):
+                raise HTTPException(409,'AI investigation is active; retry after it finishes. State has not changed.')
+        lock=worker.Lock('ai-provider:'+host_id) if pause_change else None
+        if lock and not lock.acquire(False):raise HTTPException(409,'AI request is in flight; retry after it finishes. State has not changed.')
+        try:
             with Session() as s:
-                host_or_404(s,host_id);current=ai_policy.status(s,host_id)
-                pause_change=body.paused!=current['paused']
-                if pause_change and s.scalar(select(ai_claims.Claim.subject).where(
-                    ai_claims.Claim.host_id==host_id,ai_claims.Claim.expires>time.time()).limit(1)):
-                    raise HTTPException(409,'AI investigation is active; retry after it finishes. State has not changed.')
-            lock=worker.Lock('ai-provider:'+host_id) if pause_change else None
-            if lock and not lock.acquire(False):raise HTTPException(409,'AI request is in flight; retry after it finishes. State has not changed.')
-            try:
-                with Session() as s:
-                    host=host_or_404(s,host_id)
-                    occupancy=ai_claims.occupancy(s,host_id)
-                    return ai_policy.save(s,host,body.paused,body.expected_revision,body.reason,
-                        user['username'],body.concurrency_limit)|occupancy
-            finally:
-                if lock:lock.release()
+                host=host_or_404(s,host_id)
+                occupancy=ai_claims.occupancy(s,host_id)
+                return ai_policy.save(s,host,body.paused,body.expected_revision,body.reason,
+                    user['username'],body.concurrency_limit)|occupancy
+        finally:
+            if lock:lock.release()
 
 @app.get('/api/hosts/{host_id}/summary')
 def host_summary(host_id:str,user=Depends(viewer_user)):
@@ -901,7 +922,7 @@ def fleet_spool_health(user=Depends(viewer_user)):
         # The rollup reads only these columns; load nothing else per server.
         query=select(Host).options(load_only(Host.id,Host.name,Host.enabled,Host.deleted_at,Host.telemetry)).where(Host.deleted_at==0,Host.enabled==True)  # noqa: E712
         rows=s.scalars(readable_host_records(query,Host.id,user)).all()
-        return agent_spool_health.fleet(rows)
+        return agent_spool_health.fleet(rows,limits=agent_spool_health.thresholds(config(s)))
 
 @app.get('/api/hosts/{host_id}/posture')
 def host_posture(host_id:str,user=Depends(viewer_user)):
@@ -916,7 +937,7 @@ def host_spool_health(host_id:str,user=Depends(viewer_user)):
     with Session() as s:
         h=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at,Host.telemetry)])
         require_host_read(s,host_id,user)
-        return agent_spool_health.health(h)
+        return agent_spool_health.health(h,limits=agent_spool_health.thresholds(config(s)))
 
 RECOVERY_RECEIPTS='recovery-receipts'
 @app.get('/api/recovery/readiness')
@@ -1545,7 +1566,9 @@ def settings(user=Depends(admin_user)):
     from . import ai_budget,ai_control_preview,ai_provider_backoff,scoring_block_notifications
     with Session() as s:
         cfg=configured_settings(s)
-        return cfg|{'ai_controls_revision':ai_controls_revision(cfg),'api_key_configured':s.get(Setting,'openai_key') is not None,'api_key_revision':ai_key_revision(s.get(Setting,'openai_key')),'tls':tls.public_state(),
+        spool_warning,spool_critical=agent_spool_health.thresholds(cfg)
+        return cfg|{'spool_warning_percent':spool_warning,'spool_critical_percent':spool_critical,
+            'ai_controls_revision':ai_controls_revision(cfg),'api_key_configured':s.get(Setting,'openai_key') is not None,'api_key_revision':ai_key_revision(s.get(Setting,'openai_key')),'tls':tls.public_state(),
             'ai_budget':ai_budget.status(s, settings=cfg),'ai_provider_backoff':ai_provider_backoff.status(s),
             'ai_scoring_blocked':scoring_block_notifications.blocked_count(s,cfg)[0],
             'ai_control_migration':ai_control_preview.legacy_migration(cfg),
@@ -1788,6 +1811,8 @@ class PatchSettingsInput(BaseModel):
     resource_attention_percent:int|None=Field(default=None,ge=1,le=50,strict=True)
     # Optional for the same reason; whole minutes before the in-app hash-sweep stall notice (#1265).
     integrity_sweep_stalled_minutes:int|None=Field(default=None,ge=10,le=1440,strict=True)
+    spool_warning_percent:int|None=Field(default=None,ge=1,le=99,strict=True)
+    spool_critical_percent:int|None=Field(default=None,ge=2,le=100,strict=True)
 
 class HistorySettingsInput(BaseModel):
     model_config={'extra':'forbid'}
@@ -1805,8 +1830,18 @@ def save_settings_section(values,section,expected_ai_controls_revision=None,conf
                 check_ai_expansion_confirmed(previous,values,confirm_ai_expansion)
             if section=='ai' and values['ai_enabled'] and (not values['ai_model'] or not s.get(Setting,'openai_key')):
                 raise HTTPException(400,'Save an API key and select a model before enabling AI. You can save a key independently above.')
+            previous_spool=None
+            if section=='patching' and {'spool_warning_percent','spool_critical_percent'}&values.keys():
+                previous_spool=agent_spool_health.thresholds(previous)
+                warning=values.get('spool_warning_percent',previous_spool[0])
+                critical=values.get('spool_critical_percent',previous_spool[1])
+                if not agent_spool_health.valid_thresholds(warning,critical):
+                    raise HTTPException(400,'Spool warning percentage must be lower than the critical percentage.')
+                values=values|{'spool_warning_percent':warning,'spool_critical_percent':critical}
             s.merge(Setting(key='config',value=previous|values))
             detail='Saved '+section+' configuration; no provider test was performed'
+            if previous_spool is not None and previous_spool!=(warning,critical):
+                detail+=f'; spool warning and critical thresholds changed from {previous_spool[0]}%/{previous_spool[1]}% to {warning}%/{critical}%'
             from . import ai_control_preview;detail+=ai_control_preview.audit_suffix(previous,values) if section=='ai' else ''
             if section=='ai' and previous['ai_control_mode']!=values['ai_control_mode']:
                 detail+='; AI admission changed from '+previous['ai_control_mode']+' to '+values['ai_control_mode']
@@ -1890,10 +1925,11 @@ class ProviderBackoffClearInput(BaseModel):
 @app.post('/api/ai/provider-backoff/clear')
 def clear_provider_backoff(body:ProviderBackoffClearInput,user=Depends(admin_user)):
     from . import ai_provider_backoff
-    try:active=ai_provider_backoff.clear(expected_revision=body.expected_revision)
-    except ai_provider_backoff.ReviewConflict as error:raise HTTPException(409,str(error)) from error
-    with Session() as s:
-        audit(s,'clear AI provider backoff',user['username']+' cleared reviewed active floor: '+body.reason.strip());s.commit()
+    # The audit row commits with the reset itself (#2206): no unaudited clear.
+    detail=user['username']+' cleared reviewed active floor: '+body.reason.strip()
+    try:active=ai_provider_backoff.clear(expected_revision=body.expected_revision,
+            record=lambda s:audit(s,'clear AI provider backoff',detail))
+    except (ai_provider_backoff.ReviewConflict,ai_provider_backoff.Busy) as error:raise HTTPException(409,str(error)) from error
     return {'cleared':active}
 
 class PriceCatalogConfirmInput(BaseModel):
@@ -2816,46 +2852,77 @@ def observability(host_id:str,body:ObservabilityInput,user=Depends(admin_user)):
         audit(s,'configure eBPF',host_id+' '+str(body.ebpf));s.commit()
     return result
 
+SPOOL_DEFAULT_CAPACITY_BYTES=48_000_000
+SPOOL_DEFAULT_RESERVE_BYTES=0
 class SpoolBatchInput(BaseModel):
     batch_limit_bytes:int=Field(ge=16*1024,le=1024*1024,strict=True)
+    # Omitted capacity/reserve keep the controller's last confirmed value (#1937), so
+    # changing only the batch size never silently resets them.
+    capacity_bytes:int|None=Field(default=None,ge=8_000_000,le=1_000_000_000,strict=True)
+    reserve_bytes:int|None=Field(default=None,ge=0,le=64_000_000_000,strict=True)
+
+def _spool_setting(value):
+    stored=value if isinstance(value,dict) else {}
+    def pick(key,default):
+        item=stored.get(key)
+        return item if type(item) is int else default
+    return {'capacity_bytes':pick('capacity_bytes',SPOOL_DEFAULT_CAPACITY_BYTES),
+            'reserve_bytes':pick('reserve_bytes',SPOOL_DEFAULT_RESERVE_BYTES)}
 
 @app.put('/api/operations/{host_id}/spool')
 def configure_spool(host_id:str,body:SpoolBatchInput,user=Depends(admin_user)):
     limit = body.batch_limit_bytes
-    expected = {'configured': True, 'version': 1, 'batch_limit_bytes': limit}
     with host_change(host_id),Session() as s:
         h = host_or_404(s, host_id)
+        current = s.get(Setting, 'spool:'+host_id)
+        settings = _spool_setting(current.value if current else None)
+        if body.capacity_bytes is not None: settings['capacity_bytes'] = body.capacity_bytes
+        if body.reserve_bytes is not None: settings['reserve_bytes'] = body.reserve_bytes
+        capacity, reserve = settings['capacity_bytes'], settings['reserve_bytes']
+        expected = {'configured': True, 'version': 1, 'batch_limit_bytes': limit, 'capacity_bytes': capacity, 'reserve_bytes': reserve}
+        request = {'action': 'spool-config', 'batch_limit_bytes': limit}
+        # Defaults are sent implicitly so a bridge from before #1937 can still apply them.
+        if capacity != SPOOL_DEFAULT_CAPACITY_BYTES or reserve != SPOOL_DEFAULT_RESERVE_BYTES:
+            request.update(capacity_bytes=capacity, reserve_bytes=reserve)
         rejected = False
         try:
-            result = ssh.call(h, {'action': 'spool-config', 'batch_limit_bytes': limit}, lifecycle_blocking=False)
+            result = ssh.call(h, request, lifecycle_blocking=False)
         except Exception as error:
             if ssh.request_unstarted(error):
                 raise
             rejected = isinstance(error, ssh.RemoteFailure)
             result = None
-        detail = f'{host_id} batch_limit_bytes={limit}'
-        if (result != expected or result['configured'] is not True
-                or type(result['version']) is not int or type(result['batch_limit_bytes']) is not int):
+        if isinstance(result, dict) and 'capacity_bytes' not in result and 'reserve_bytes' not in result:
+            # A bridge from before #1937 reports only the batch limit and applies the defaults.
+            result = {**result, 'capacity_bytes': SPOOL_DEFAULT_CAPACITY_BYTES, 'reserve_bytes': SPOOL_DEFAULT_RESERVE_BYTES}
+        detail = f'{host_id} batch_limit_bytes={limit} capacity_bytes={capacity} reserve_bytes={reserve}'
+        if (result != expected or result['configured'] is not True or type(result['version']) is not int
+                or any(type(result[key]) is not int for key in ('batch_limit_bytes', 'capacity_bytes', 'reserve_bytes'))):
             # The bridge lock serializes this observation with the original request.
             # A lost receipt must never cause a second configuration mutation.
             try:
                 observed = ssh.call(h, {'action': 'spool-config-status'}, timeout=10, lifecycle_blocking=False)
             except Exception:
                 observed = None
+            if isinstance(observed, dict) and 'capacity_bytes' not in observed and 'reserve_bytes' not in observed:
+                observed = {**observed, 'capacity_bytes': SPOOL_DEFAULT_CAPACITY_BYTES, 'reserve_bytes': SPOOL_DEFAULT_RESERVE_BYTES}
             if (isinstance(observed, dict) and type(observed.get('version')) is int and observed['version'] == 1
                     and type(observed.get('batch_limit_bytes')) is int
                     and 16*1024 <= observed['batch_limit_bytes'] <= 1024*1024
+                    and type(observed.get('capacity_bytes')) is int and type(observed.get('reserve_bytes')) is int
                     and type(observed.get('active')) is bool):
-                detail += f" observed_batch_limit_bytes={observed['batch_limit_bytes']} active={observed['active']}"
+                detail += (f" observed_batch_limit_bytes={observed['batch_limit_bytes']} observed_capacity_bytes={observed['capacity_bytes']}"
+                           f" observed_reserve_bytes={observed['reserve_bytes']} active={observed['active']}")
             else:
                 observed = None
                 detail += ' target state unverified'
-            if rejected or observed is None or not observed['active'] or observed['batch_limit_bytes'] != limit:
+            if (rejected or observed is None or not observed['active'] or observed['batch_limit_bytes'] != limit
+                    or observed['capacity_bytes'] != capacity or observed['reserve_bytes'] != reserve):
                 audit(s, 'configure agent spool failed', detail)
                 s.commit()
                 raise HTTPException(502, 'Target did not confirm the requested spool configuration. Check collector state before retrying.')
             detail += ' verified by readback'
-        s.merge(Setting(key='spool:'+host_id, value={'version': 1, 'batch_limit_bytes': limit}))
+        s.merge(Setting(key='spool:'+host_id, value={'version': 1, 'batch_limit_bytes': limit, 'capacity_bytes': capacity, 'reserve_bytes': reserve}))
         audit(s, 'configure agent spool', detail)
         s.commit()
     return expected

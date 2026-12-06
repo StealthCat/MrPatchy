@@ -67,6 +67,7 @@ EXPECTED_ROLES = {
     ('GET','/api/fleet/queries/{query_id}/results'):'viewer',
     ('GET','/api/fleet/patch-compliance'):'viewer',
     ('GET','/api/fleet/patch-compliance/servers'):'viewer',
+    ('GET','/api/fleet/patch-compliance/servers.csv'):'viewer',
     ('GET','/api/hosts/{host_id}/packages'):'viewer',
     ('POST','/api/hosts/{host_id}/patch'):'operator',
     ('GET','/api/hosts/{host_id}/patch-policy'):'viewer',

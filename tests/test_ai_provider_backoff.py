@@ -352,11 +352,12 @@ def test_admin_clear_rejects_backoff_expiring_during_lock_wait(admin, monkeypatc
     clock = SimpleNamespace(now=100)
     original_lock = ai_provider_backoff.Lock
 
-    @contextmanager
-    def delayed_lock(name):
-        with original_lock(name):
+    class delayed_lock(original_lock):
+        # The floor expires while the clear waits for its locks.
+        def acquire(self, *args, **kwargs):
+            acquired = super().acquire(*args, **kwargs)
             clock.now = 111
-            yield
+            return acquired
 
     monkeypatch.setattr(ai_provider_backoff, 'time', SimpleNamespace(time=lambda: clock.now))
     monkeypatch.setattr(ai_provider_backoff, 'Lock', delayed_lock)

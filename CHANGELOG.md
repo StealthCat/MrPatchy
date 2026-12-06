@@ -1,3 +1,203 @@
+## 1.188.45 — 2026-12-06
+
+1. [PR #2247](https://github.com/StealthCat/MrPatchy/pull/2247): Keep the disposable MySQL 8.4 CI service datadir on tmpfs and verify its mount before pytest, reducing fsync-bound schema rebuild time while preserving all four shards and SQLite coverage. This CI-only change leaves runtime and production database behavior unchanged; the measured timing benefit is host-dependent and based on one exact-head sample.
+
+## 1.188.44 — 2026-12-06
+
+1. [PR #2243](https://github.com/StealthCat/MrPatchy/pull/2243): Startup Files now displays each parsed request-key file's package-provenance class, basis, verification strength, collection state and deduplicated coverage gaps, including when a file's rules cannot be parsed. Compatibility: display-only; older agents and hosts without dpkg evidence retain not-reported/not-collected states; no API, agent, schema, authentication, scheduling, AI or response-authorization change. Limits: evidence comes from the target's unauthenticated package database and describes origin, not safety; RPM evidence, authenticated vendor artifacts and AI classification remain open in #1632. This source update does not publish a Docker image.
+
+## 1.188.43 — 2026-12-06
+
+1. [PR #2245](https://github.com/StealthCat/MrPatchy/pull/2245): on dpkg hosts, agents report bounded package-database evidence for captured LVM cascade files, and the Startup Files API classifies each file’s provenance and identifies the file/class behind LVM program settings. Compatibility: additive; older agents and RPM hosts report `not_reported`; no schema, authentication, scheduling, AI, role or response-authorization change, and request-key output is unchanged. Limits: package-database evidence is unauthenticated and never a safety verdict; UI rendering and the remaining #1599 scope are open. This source update does not publish a Docker image.
+
+## 1.188.42 — 2026-12-06
+
+1. [PR #2242](https://github.com/StealthCat/MrPatchy/pull/2242): atomically publishes each scoring run with its host links and exact package-attempt ownership, so a partial takeover rolls back the whole publication and sends no provider request. Compatibility: no schema, API, provider payload, policy, fleet-lock, scheduling or response-authorization change; pre-publication retry timing and post-publication owned-run recovery remain intact. A failed pre-publication key/link is reported at package level without a standalone scoring diagnostic. Material limits: the fleet lock and dispatch behavior remain unchanged; the shorter lock window and other concurrency/performance work stay in #2209. This source update does not publish a Docker image.
+
+## 1.188.41 — 2026-12-06
+
+1. [PR #2240](https://github.com/StealthCat/MrPatchy/pull/2240): reduces captured Debian-family `/etc/default/ifplugd` assignments and evaluates the init and udev boot/hotplug arguments in the Startup Files API. Compatibility: adds optional response fields; older agents report `not_reported`, and clients may ignore the fields. No authentication, scheduling, AI or response-authorization behavior changes. Material limits: `/sys/class/net` and daemon-executable evidence are not collected, so interface selection remains a gap; `/etc/ifplugd` action files are not evaluated, and the result is not yet shown in the UI.
+
+## 1.188.40 — 2026-12-06
+
+1. [PR #2221](https://github.com/StealthCat/MrPatchy/pull/2221): the pure ISC dhcpd execute() contract follows captured include files in their including scope and to their own end of file, attributing programs, gaps and parse errors to their source file. Compatibility: contract version increases to 2 and adds included-file/source attribution fields; Startup Files output is unchanged until agents collect include targets. Missing, relative, unreadable, cyclic or over-limit targets remain gaps, and native dhcpd -t acceptance was not validated.
+
+## 1.188.39 — 2026-12-06
+
+1. [PR #2238](https://github.com/StealthCat/MrPatchy/pull/2238): adds bounded dpkg-query package evidence for Debian-family request-key files and exposes per-file custom, modified, unverifiable or unknown provenance in the Startup Files API. Compatibility: optional agent evidence; older agents and RPM hosts report it as not collected, with no schema, authentication, scheduling or response-authorization change. Package-database digest matches remain unverifiable and never establish a safe/default verdict. The Startup Files UI does not yet render this field; broader #1632 work remains open. This source update does not publish a Docker image.
+
+## 1.188.38 — 2026-12-06
+
+1. [PR #2230](https://github.com/StealthCat/MrPatchy/pull/2230): improves GitHub Actions Ubuntu dependency setup by probing required Noble release metadata and promoting a responsive preconfigured regional mirror when Canonical is unresponsive. Native package, SSH, RPM and browser setup jobs use the probe; APT still performs strict signed metadata verification. Compatibility: CI setup only; no application runtime, schema, API, authentication, scheduling or response-authorization change. The probe is a bounded reachability check, not a guarantee that later downloads succeed; a complete mirror outage can still block setup. This source update does not publish a Docker image.
+
+## 1.188.37 — 2026-12-06
+
+1. [PR #2224](https://github.com/StealthCat/MrPatchy/pull/2224): keeps an exact linked running scoring attempt in the read-only queue's running count beyond its retry threshold. Missing, interrupted and older run links retain existing age-based retry behavior. Compatibility: summary classification only; no schema, API shape, permission, scheduling or provider change. The snapshot still does not poll owner locks or infer unobserved worker liveness. This source update does not publish a Docker image.
+
+## 1.188.36 — 2026-12-06
+
+1. [PR #2220](https://github.com/StealthCat/MrPatchy/pull/2220): prevents an aged running score from re-entering retry admission while it remains linked to an active update-scoring run whose start covers that attempt. Missing links and links to older attempts continue through existing abandoned-run recovery and retry timing. Compatibility: internal admission behavior only; no schema, API, provider, scheduler, budget or response-authorization change. The linked-run lookup runs only for aged running candidates. This source update does not publish a Docker image.
+
+## 1.188.35 — 2026-12-06
+
+1. [PR #2228](https://github.com/StealthCat/MrPatchy/pull/2228): preserves the absolute shared refill deadline when persisting rate-deferred AI triage retries, preventing slow handling from shifting `next_at` past the gate refill. Existing relative-delay fallback, pacing behind other rate waiters, budget/provider/pause handling, attempt refunds and outbound admission checks remain. Compatibility: internal retry timing only; no schema, API, configuration, provider-policy, authentication, scheduling or response-authorization change. A refill already elapsed at persistence makes the retry immediately eligible, while normal admission still runs before transmission. This source update does not publish a Docker image.
+
+## 1.188.34 — 2026-12-05
+
+1. [PR #2218](https://github.com/StealthCat/MrPatchy/pull/2218): adds a pure contract for classifying the LVM2 configuration cascade (`lvm.conf`, `lvmlocal.conf` and accepted host-tag files) from dpkg ownership and conffile evidence, and attributes LVM program/library settings to their source file. Shared fail-closed dpkg reducers now serve both LVM and request-key provenance, whose output is unchanged. Compatibility: additive contract-only analysis; no agent collection, schema, API, UI, authentication, scheduling or response-authorization change. A package-database md5 match remains unverifiable and makes no safety/authenticity claim; RPM defaults, `LVM_PATH`, and the account invoking `lvmlockctl --kill` remain outside scope, and wider Roadmap F issue #1599 remains partial. This source update does not publish a Docker image.
+
+## 1.188.33 — 2026-12-05
+
+1. [PR #2169](https://github.com/StealthCat/MrPatchy/pull/2169): scoring outcome persistence now selects only score ID, host ID and package name rather than all 16 assessment columns; omitted fields reject accidental lazy reads. Existing package/host evidence revalidation and outcome semantics remain. Compatibility: internal query projection only; no schema, provider, model, configuration, pause, budget, lifecycle, role or response-authorization change. Failure outcomes already use attempt-fenced writes and skip the outcome read. This measures selected fields, not database wire bytes, production latency or throughput; wider Roadmap A acceptance remains in #2209. This source update does not publish a Docker image.
+
+## 1.188.32 — 2026-12-05
+
+1. [PR #2215](https://github.com/StealthCat/MrPatchy/pull/2215): update-score writes are conditionally bound to the exact scoring attempt, so a stale pass cannot overwrite a successor’s score or retry state. Compatibility: internal only; no schema, API, configuration, model, budget, pause, scheduling, authentication or response-authorization change. The fleet scoring lock and serial dispatch remain in place; this prerequisite does not yet deliver parallel scoring or its throughput acceptance. This source update does not publish a Docker image.
+
+## 1.188.31 — 2026-12-05
+
+1. [PR #2213](https://github.com/StealthCat/MrPatchy/pull/2213): scoring recovery now preserves attempts with a live owner and requeues abandoned attempts using existing retry behavior. New attempts acquire one of sixteen stable owner-lock buckets before their run is published; recovery keeps the existing transaction and fleet scoring lock. Compatibility: internal only; no schema, provider, budget, retry, API, serial-dispatch, or response-authorization change. A held bucket can defer recovery of another run in the same bucket. Parallel dispatch and full failover acceptance remain in #2209. This source update does not publish a Docker image.
+
+## 1.188.30 — 2026-12-05
+
+1. [PR #2204](https://github.com/StealthCat/MrPatchy/pull/2204): pre-admission verification now selects only the six identity and state fields it checks, and diagnostic timing flush selects only the run ID. Existing identity comparisons, terminal timing history, and buffer cleanup behavior are unchanged. Compatibility: no schema, API, scheduling, authorization, or runtime-policy change; reported projection counts measure local SQLite query shape, not end-to-end performance. This source update does not publish a Docker image.
+
+## 1.188.29 — 2026-12-05
+
+1. [PR #2208](https://github.com/StealthCat/MrPatchy/pull/2208): clearing the shared AI provider backoff now waits at most five seconds for AI admission and commits the floor reset, provider-only wait revocation, and audit row together. A busy lock returns 409 with no state change; failures roll back the complete clear. Compatibility: internal only; no schema, API shape, authentication, scheduling, budget, pause, or response-authorization changes. The busy route may take up to five seconds before 409; provider-call paths and existing revision/expiry checks remain unchanged. This source update does not publish a Docker image.
+
+## 1.188.28 — 2026-12-05
+
+1. [PR #2207](https://github.com/StealthCat/MrPatchy/pull/2207): server AI pause, resume and concurrency saves now wait at most five seconds total for the per-server policy-change and fleet AI-admission locks. If either remains busy, the existing 409 response is returned without a policy or audit write; a released lock allows the save to continue. Compatibility: internal only; no schema, API shape, authentication, scheduling, budget, pause semantics, role or response-authorization changes. A busy save may take up to five seconds before 409. Existing provider-in-flight, revision and audit behavior remain unchanged; this route’s wait constant remains independently defined and may be unified later. This source update does not publish a Docker image.
+
+## 1.188.27 — 2026-12-05
+
+1. [PR #2202](https://github.com/StealthCat/MrPatchy/pull/2202): server enable, disable and delete operations now wait up to five seconds for the fleet AI admission lock instead of refusing immediately during another worker’s short critical section. If the lock remains busy, the existing 409 response is returned without changing lifecycle state; a refused lock is no longer incorrectly released, which had caused HTTP 500. Compatibility: internal only; no schema, API shape, authentication, scheduling, budget, pause or response-authorization changes. A busy lifecycle request may take up to five seconds before returning 409. Per-server AI policy saves and worker-side AI triage sections retain their existing unbounded waits. This source update does not publish a Docker image.
+
+## 1.188.26 — 2026-12-05
+
+1. [PR #2198](https://github.com/StealthCat/MrPatchy/pull/2198): live AI triage lease renewal now validates and extends its own claim with a token- and expiry-fenced update without waiting for the fleet-wide admission lock; fenced, replaced and near-expiry claims retain the locked fallback, and renewal preserves concurrent mutation revisions. Compatibility: internal only; no schema, API, role, lifecycle, scheduling or response-authorization changes. `Lease.mutation()` still uses the admission lock; no production throughput figure is claimed. This source update does not publish a Docker image.
+
+## 1.188.25 — 2026-12-05
+
+1. [PR #2191](https://github.com/StealthCat/MrPatchy/pull/2191): a finished AI investigation releases its own live claim with a token- and expiry-fenced delete without waiting for the fleet-wide triage admission lock; lost, replaced, recovered, fenced and near-expiry claims retain the locked recovery path, and owner shutdown fences claims before reading run IDs. Compatibility: internal only; no schema, API, lifecycle, authorization or scheduling changes. `Lease.renew()` and `Lease.mutation()` still use the admission lock; no production throughput figure is claimed. This source update does not publish a Docker image.
+
+## 1.188.24 — 2026-12-05
+
+1. [PR #2186](https://github.com/StealthCat/MrPatchy/pull/2186): initialized spool readers now skip repeated payload-scan counter backfills and the epoch insert when required metadata already exists, avoiding a write lock on the normal read path. Missing metadata still uses guarded inserts. Compatibility: no schema, controller/API, event ordering, accounting, or authorization changes; legacy or incomplete metadata still needs initialization writes. The 12,000-row timing is a local SQLite initialization measurement, not end-to-end delivery. This source update does not publish a Docker image.
+
+## 1.188.23 — 2026-12-05
+
+1. [PR #2182](https://github.com/StealthCat/MrPatchy/pull/2182): index the agent spool's observation timestamp so oldest-backlog lookup uses a covering SQLite index while event delivery order and accounting stay unchanged. Existing databases create the index during initialization; a disk-full error falls back to the table scan. Compatibility: local SQLite index only; no controller migration or API change. The reported 12,000-row benchmark measures lookup/insertion only, not full drain throughput. This source update does not publish a Docker image.
+
+## 1.188.22 — 2026-12-05
+
+1. [PR #2167](https://github.com/StealthCat/MrPatchy/pull/2167): agent spool telemetry now includes a stable opaque epoch for each spool database; the identifier survives restarts and changes when the database is recreated, so the controller treats replacement loss counters as newly observed. Compatibility: additive telemetry field and local SQLite identity table; no controller migration or remote operation changes. Restoring the same database restores its epoch; broader loss history, retry policy and dashboard display remain in #107/#108. This source update does not publish a Docker image.
+
+## 1.188.21 — 2026-12-05
+
+1. [PR #2177](https://github.com/StealthCat/MrPatchy/pull/2177): lighttpd Startup Files evaluation scopes variables to the conditional block that assigns them, matching native behavior; conditional values no longer leak into later blocks, and block-local keys resolve inside their block (contract version 3). Compatibility: contract/scanner-only; no runtime command execution or authorization changes. Remaining #1603 scope includes `include_shell` output capture, passwd/group capture for `server.username`, package provenance and AI classification.
+
+## 1.188.20 — 2026-12-05
+
+1. [PR #2180](https://github.com/StealthCat/MrPatchy/pull/2180): the fleet spool endpoint now returns the effective warning and critical thresholds, and Fleet Overview labels pressure counts with that pair (70%/90% by default). Legacy or malformed threshold data keeps the counts but omits asserted percentages. Compatibility: additive fleet API `thresholds` object; no schema, agent, classification, notification or authorization change. Values reflect stored telemetry, not a live probe. This source update does not publish a Docker image.
+
+## 1.188.19 — 2026-12-05
+
+1. [PR #2173](https://github.com/StealthCat/MrPatchy/pull/2173): lighttpd configuration keys without a period now resolve as `var.` variables in assignments and references, matching native lighttpd behavior and enabling Fedora's stock include layout. Startup Files keeps ordinary bare-key values and drops credentials reached through either alias spelling. Compatibility: the lighttpd parser contract advances to version 2; the report envelope, schema, API, roles and response-authorization behavior are unchanged. Limits: conditional-block variable scope, `include_shell` output and account-file capture remain open under #1603. This source update does not publish a Docker image.
+
+## 1.188.18 — 2026-12-05
+
+1. [PR #2070](https://github.com/StealthCat/MrPatchy/pull/2070): ordinary patch jobs on servers with reviewed application probes now collect a trusted baseline before package changes and store a fresh comparison afterwards. An untrustworthy baseline stops the job before patching; newly failing required probes are named and flagged for attention without rollback, restart or job failure. Rollouts and servers without probes retain their behavior. Compatibility: servers with probes receive additional read-only probe calls, and patches are blocked when the baseline is unavailable. No schema, authentication, scheduling or response-authorization changes. This source update does not publish a Docker image.
+
+## 1.188.17 — 2026-12-05
+
+1. [PR #2166](https://github.com/StealthCat/MrPatchy/pull/2166): The existing per-server spool-health API now reports the agent's last acknowledged batch time and cumulative acknowledged-batch count for its current spool. Receipt updates commit with queue-row removal and persist across agent restarts; duplicate or unknown acknowledgments do not advance them. Compatibility: additive agent spool fields and an API `delivery` object; older agents, stale readings and absent receipts are distinguished, while existing acknowledgment behavior and schema remain unchanged. Limits: timestamps use the agent clock and receipts reset when the spool database is replaced; the controller must commit an observation before acknowledging it. Rates, retries, delivery lag and dashboard presentation remain under #108. This source update does not publish a Docker image.
+
+## 1.188.16 — 2026-12-05
+
+1. [PR #2048](https://github.com/StealthCat/MrPatchy/pull/2048): recovery `check` and staged `restore` can write version-2 readiness receipts locally with `--receipt`, accepted unchanged by the readiness API; failed drills record failed receipts. Compatibility: additive CLI options, with prior behavior unchanged when `--receipt` is omitted; the writer only attests the restic adapter and does not contact the controller or alter service state. Limits: receipt upload remains a separate administrator action, the script does not attest key custody or declared backup scope, and boot/application recovery checks and other adapters are outside this change. (Fixes #1951; Refs #345)
+
+## 1.188.15 — 2026-12-05
+
+1. [PR #2056](https://github.com/StealthCat/MrPatchy/pull/2056): administrator single, bulk and known-good re-triage paths clear eligible triage-retry state with one guarded database `DELETE`, atomically checking the provider Retry-After deadline. Compatibility: refusal text and retry behavior remain unchanged; no schema, API, UI, role, audit, pause, lifecycle or admission change. Limits: an eligible retry row takes one statement, while a missing row takes a zero-row `DELETE` plus deadline read-back; this measures statement count, not production latency. Broader Roadmap A throughput acceptance remains open. (Fixes #2055)
+
+## 1.188.14 — 2026-12-05
+
+1. [PR #2157](https://github.com/StealthCat/MrPatchy/pull/2157): administrators can configure fleet-wide agent-spool warning and critical pressure thresholds in Settings → Patch policy; host/fleet health and the existing in-app notice use those values. Defaults remain 70%/90%; validation requires warning below critical, omitted values are retained, and changes are audited. Compatibility: the defaults preserve prior behavior, older agents need no update, and no schema or migration is added. Limits: this changes pressure classification and notification thresholds only; agent collection, queue admission and loss accounting are unchanged, while ingest/flush rates, retries and delivery latency remain open under #108. No change to response authorization. (Refs #108)
+
+## 1.188.13 — 2026-12-05
+
+1. [PR #2158](https://github.com/StealthCat/MrPatchy/pull/2158): agents reduce captured `/etc/autofs.conf` and known service environment files to only master-map-selection inputs; the controller validates the reduced report and excludes it from metadata comparisons. Compatibility: additive optional report; older agents remain accepted. No schema, route, UI, authentication, scheduling or response-authorization change. Limits: Startup Files still assumes `/etc/auto.master`; the selection is not yet used there. Only plain settings in the known files are modelled; other settings/comments/secrets are removed, while unmodelled lines remain conservative placeholders. Includes, `auto.master.d`, native differential and broader map sources remain outstanding. (Refs #1375, increment 6)
+
+## 1.188.12 — 2026-12-05
+
+1. [PR #2155](https://github.com/StealthCat/MrPatchy/pull/2155): adds a pure, fail-closed contract for selecting the autofs master map from `/etc/autofs.conf` and the service environment file, and evaluates a map only when selection is determined. Compatibility: additive contract only; no agent, controller, schema, route, UI, authentication, scheduling or response-authorization behavior changes. Limits: unusual, conflicting, unobserved or near-line-limit settings and non-empty `OPTIONS` remain undetermined; only known environment files and plain settings are modelled. No native differential, agent collection, Startup Files integration, includes or `auto.master.d` support is delivered yet. (Refs #1375, increment 5)
+
+## 1.188.11 — 2026-12-05
+
+1. [PR #2156](https://github.com/StealthCat/MrPatchy/pull/2156): Startup Files now reports whether literal DKMS module hook programs run or are skipped, using lstat kind and execute-bit metadata for paths named in captured `/usr/src/<module>-<version>/dkms.conf` files. Compatibility: older agent reports remain accepted, but new agents require a controller that validates the optional hook metadata. No schema, route, authentication, scheduling or response-authorization change. Limits: mapping assumes the default `source_tree`, DKMS's source link and `cp -a` build copy; symlinks, override-set hooks and unresolved values stay unknown, and module registration/kernel mapping remain unobserved. Hook contents are never read and no command is run. (Refs #1524, increment 5)
+
+## 1.188.10 — 2026-12-04
+
+1. [PR #2144](https://github.com/StealthCat/MrPatchy/pull/2144): Add a pure syslog-ng service command-line contract that applies systemd 255 environment-file precedence to `SYSLOGNG_OPTS` and models syslog-ng 4.3.1 account, configuration, chroot, module-path, capability and exit options; unsupported forms fail closed. Compatibility: additive pure-module functionality only, with no schema, route, agent, authentication, scheduling or response-authorization change. Limits: unit overrides and alternate init systems are not observed, some argument forms remain unresolved, and the contract is not yet wired into Startup Files. (Refs #1570, increment 3)
+
+## 1.188.9 — 2026-12-04
+
+1. [PR #2154](https://github.com/StealthCat/MrPatchy/pull/2154): Pin opentelemetry-api to the hash-locked 1.45.2 in requirements.txt so fresh development and CI installs remain compatible with FastAPI 0.165.0. Compatibility: requirements.txt now matches the already hash-locked runtime version; runtime image dependencies and hashes are unchanged. Limit: defer an opentelemetry-api upgrade until a FastAPI release accepts 1.46.0.
+
+## 1.188.8 — 2026-12-04
+
+1. [PR #2142](https://github.com/StealthCat/MrPatchy/pull/2142): Resolve collectd Exec and NotificationExec account names through agent NSS lookups, so Startup Files shows each program's uid, gid and effective gid, whether collectd refuses it or ignores its group, and whether it keeps the root group. Older agents retain the blocking accounts-not-captured gap. Compatibility: additive agent report fields; upgrade the controller before new agents because older controllers reject the additional key. Limits: lookups are a collection-time snapshot, and collectd's root service identity remains based on the packaged service assumption. No schema, route, authentication, scheduling, AI or response-authorization change. (Refs #1551, increment 4)
+
+## 1.188.7 — 2026-12-04
+
+1. [PR #2141](https://github.com/StealthCat/MrPatchy/pull/2141): Add `/etc/kdump` and its crash-capture hook directories to Startup Files as additive built-in scope, with metadata and SHA-256 only. Earlier baselines list the root as newly in scope; saved custom paths within it remain valid. Limits: hook files are not read, parsed or run, empty directories are not inventoried, and hook evaluation remains in #1538. No schema, route, authentication, scheduling, AI or response-authorization change. (Refs #1538)
+
+## 1.188.6 — 2026-12-04
+
+1. [PR #2140](https://github.com/StealthCat/MrPatchy/pull/2140): Add `/etc/autofs.conf` and the platform service environment file (`/etc/default/autofs` on Debian/Ubuntu, `/etc/sysconfig/autofs` on RHEL-family) to Startup Files as metadata and SHA-256 only. Earlier baselines list the paths as newly in scope, not as added files; update agents to collect them. Limits: the files are not parsed, and master maps or programs they name are neither read nor run. No schema, authentication, scheduling, AI, API or response-authorization change. (Refs #1375)
+
+## 1.188.5 — 2026-12-04
+
+1. [PR #2139](https://github.com/StealthCat/MrPatchy/pull/2139): Add a live differential that checks the TCP wrappers `hosts.allow`/`hosts.deny` contract against compiled Debian/Ubuntu libwrap (`tcpdmatch`, tcpd 7.6.q-33) using fixed and seeded random rule sets. CI installs `tcpd` in the SQLite shards. This change adds tests and CI tooling only; it changes no runtime behavior or product dependencies. Limits: `tcpdmatch` is a dry run, so command execution and non-zero `aclexec` effects are not exercised; `user`/`group` and `%` expansions are outside the differential. (Refs #1390)
+
+## 1.188.4 — 2026-12-04
+
+1. [PR #2137](https://github.com/StealthCat/MrPatchy/pull/2137): Add GDM display-manager script and configuration directories (`/etc/gdm3` and `/etc/gdm`) to Startup Files as metadata and SHA-256 only. Both are additive built-in scope, so earlier baselines keep comparing and list the new roots as newly in scope; saved custom paths inside them remain valid. Limits: files are not parsed or executed, and which script GDM selects for a display or its login effects are not evaluated; follow-up remains in #1405. No schema, route, authentication, scheduling, AI or response-authorization change. (Refs #1405)
+
+## 1.188.3 — 2026-12-04
+
+1. [PR #2138](https://github.com/StealthCat/MrPatchy/pull/2138): Add `/etc/ifplugd` and Debian `/etc/default/ifplugd` to built-in startup inventory as metadata and SHA-256 only, with Startup Files labels and a coverage-gap note. Compatibility: ifplugd hosts report additional inventory after agent update; earlier baselines list the new roots as newly in scope, and saved custom paths inside the promoted paths remain valid. Limits: configuration and command contents are not parsed or evaluated, and action scripts are not run; follow-up scope remains tracked under #1377. No schema, route, authentication, scheduling, AI or response-authorization change.
+
+## 1.188.2 — 2026-12-04
+
+1. [PR #2129](https://github.com/StealthCat/MrPatchy/pull/2129): Add system Mercurial `/etc/mercurial` as built-in startup inventory, hashing file metadata and SHA-256 and labeling it in Startup Files. Compatibility: Mercurial hosts gain inventory entries; earlier baselines list the root as newly in scope, and saved custom paths inside remain valid. Limits: configuration is not parsed, so hooks, extensions, aliases, prefix-specific and per-user, repository or bundled settings are not evaluated. No schema, route, authentication, scheduling or response-authorization change; #1932 remains open for follow-up.
+
+## 1.188.1 — 2026-12-04
+
+1. [PR #2134](https://github.com/StealthCat/MrPatchy/pull/2134): Add `/etc/fail2ban` as built-in startup inventory scope, recording file metadata and SHA-256 only; Startup Files labels the files and earlier baselines report the directory as newly in scope. Compatibility: fail2ban hosts gain inventory entries after the agent update; no schema, route, authentication, scheduling or response-authorization change. Limits: jail, filter and action configuration is not parsed, and shell or Python actions are neither executed nor evaluated; alternate configuration directories and watched log files remain unmodeled. Also fix the intermittent notification-toast browser test by waiting for its summary before counting it (#2135); #1263 remains open for its follow-up scope.
+
+## 1.188.0 — 2026-12-04
+
+1. [PR #2131](https://github.com/StealthCat/MrPatchy/pull/2131): Add an authenticated per-server patch-compliance CSV export. A bounded aggregate query returns rows consistent with the summary, including evaluation-time, definition and freshness metadata; unknown servers have blank overdue counts, formula-like cells are neutralized, and the 10,000-server cap is signaled in response headers. Compatibility: additive read-only endpoint and Servers-page button for signed-in viewers and above; no schema or authentication changes. Limits: the export is evaluated at download time and may differ from the displayed summary; it is truncated beyond 10,000 servers (with a flag) and has no pagination. CVE/hash dimensions, owner/site grouping and time-to-effective-fix remain outside this increment in #344.
+
+## 1.187.2 — 2026-12-04
+
+1. [PR #2132](https://github.com/StealthCat/MrPatchy/pull/2132): Add cloud-init's `/var/lib/cloud/scripts` directories (per-boot, per-instance, per-once and vendor) to the agent's built-in startup inventory as metadata and SHA-256 only. Overlapping saved custom paths keep their walk, and earlier baselines list the directory as newly in scope. Compatibility: cloud-init hosts gain these inventory entries after the agent update; there is no schema, route, authentication, scheduling or response-authorization change. Limits: directory contents are not sent or executed, symlinks are recorded but not followed, and the capture is not yet evaluated against the cloud-init contract; followed-stat, noexec and complete-listing evidence, cloud-init enablement/module/semaphore state and user-data script sources remain unmodeled. #1271 remains open for those follow-ups.
+
+## 1.187.1 — 2026-12-04
+
+1. [PR #2128](https://github.com/StealthCat/MrPatchy/pull/2128): Add Exim's Debian-family `/etc/exim4` and generated `/var/lib/exim4`, plus RPM-family `/etc/exim`, to the agent's built-in startup inventory as file metadata and SHA-256 only. An earlier baseline records the roots as newly in scope; overlapping saved custom paths retain their walk, and unrelated neighboring paths are not promoted. Compatibility: Exim-equipped hosts gain inventory scope after the agent update; no schema, route, authentication, scheduling or response-authorization change. Limits: configuration files are not parsed, so active commands, transports, routers, macros and accounts are not identified; no configured command is executed. This is an incremental #1887 slice; controller validation, the Exim view, provenance and AI classification remain open.
+
+## 1.187.0 — 2026-12-04
+
+1. [PR #2044](https://github.com/StealthCat/MrPatchy/pull/2044): Add per-server agent spool capacity (8–1000 MB, default 48 MB), configurable batch size and optional filesystem free-space reserve. Oldest-first reserve eviction accounts for reusable SQLite pages before appending, preventing a persistent external disk deficit from repeatedly draining queued evidence; losses and unmeasurable reserve readings are counted and effective settings appear in spool health. Compatibility: defaults retain version 1 spool configuration and existing behavior; non-default settings require updated agents, because an older bridge ignores them and its mismatched readback is rejected and audited. No schema, authentication, scheduling or response-authorization change. Limits: SQLite does not shrink its file and projected growth excludes partially filled pages and WAL overhead; the reserve cannot reclaim space used by other processes, and an empty queue can still count a dropped incoming batch. Priority admission and the remaining crash/retry/counter-epoch work stay in #107. This source update does not publish a Docker image.
+
+## 1.186.1 — 2026-12-04
+
+1. [PR #2126](https://github.com/StealthCat/MrPatchy/pull/2126): Make the Integrity findings browser check path-specific so a delayed administrator request for another host cannot falsely fail the viewer-isolation test, while a viewer request for that host still fails the check. Compatibility: test-only; no runtime, UI, API, schema, authentication, scheduling or response-authorization change. The check covers the host opened by the viewer scenario.
+
 ## 1.186.0 — 2026-12-03
 
 1. [PR #2113](https://github.com/StealthCat/MrPatchy/pull/2113): Add explicitly activated `incident_plan` AI routing for manual and automatic security plans. Activation is admin-only, audited, revision-checked and price-verified; queued jobs freeze their route and revalidate it before provider transmission, refusing malformed stored routes safely without an AI call. A revision-only change shared with `startup_plan` does not invalidate an unchanged route. Compatibility: additive with no schema change; the default model remains in use without an active override, while a route change after queueing fails the job instead of silently switching models; older queued jobs resolve their route at dispatch. Limits: the other four runtime routes and Settings activation controls remain in #1939. This source update does not publish a Docker image.

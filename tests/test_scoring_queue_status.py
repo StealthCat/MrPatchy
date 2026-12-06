@@ -159,7 +159,7 @@ def test_retry_wait_reports_the_hourly_retry_boundary(admin):
     assert summary(now)['next_eligible_at'] == pytest.approx(now - 600 + 3600)
 
 
-def test_interrupted_scoring_attempt_enters_retry_wait_without_mutating_scores(admin):
+def test_queue_distinguishes_live_and_interrupted_scoring_across_retry_age(admin):
     now = seed()
     attempted = now - 30
     with Session() as s:
@@ -186,10 +186,20 @@ def test_interrupted_scoring_attempt_enters_retry_wait_without_mutating_scores(a
     assert result['next_eligible_at'] == pytest.approx(attempted + 3600)
     expired = summary(attempted + 3600)
     assert expired['counts']['retry_wait'] == 0
-    assert expired['counts']['eligible'] == result['counts']['eligible'] + 3
-    with Session() as s:
+    assert expired['counts']['eligible'] == result['counts']['eligible'] + 2
+    # The exact live link remains running. The unrelated newer attempt has not aged out yet.
+    assert expired['counts']['running'] == 2
+    later = summary(attempted + 3603)
+    assert later['counts']['running'] == 1
+    assert later['counts']['eligible'] == result['counts']['eligible'] + 3
+    with Session.begin() as s:
         row = s.get(update_scores.UpdateScore, interrupted_id)
         assert (row.state, row.run_id, row.attempted) == ('running', 'interrupted', attempted)
+        live = s.get(ai_runs.AIRun, 'live')
+        live.state = 'interrupted'
+    recovered = summary(attempted + 3603)
+    assert recovered['counts']['running'] == 0
+    assert recovered['counts']['eligible'] == later['counts']['eligible'] + 1
 
 
 def test_eligible_updates_are_exactly_the_ones_the_scheduler_sends(admin, monkeypatch):
