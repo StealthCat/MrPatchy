@@ -193,6 +193,15 @@ def test_an_assessment_gap_other_than_unevaluated_definitions_is_incomplete():
     assert origins['complete'] is False and origins['jails'] == []
 
 
+def test_a_malformed_jail_after_an_assessment_gap_reports_only_the_malformed_input():
+    stock = assessment('stock')
+    stock['gaps'].append({'code': 'parse_error', 'detail': JAIL_LOCAL, 'blocking': True})
+    stock['jails'].append({'jail': 'x', 'status': 'starts', 'actions': None})
+    origins = fp.jail_origins(stock, provenance('stock'))
+    assert origins['complete'] is False and [g['code'] for g in origins['gaps']] == ['malformed_assessment']
+    assert origins['loaded_files'] == [] and origins['jails'] == [] and origins['review'] == []
+
+
 def test_a_non_blocking_gap_does_not_make_the_result_incomplete():
     stock = assessment('stock')
     stock['gaps'].append({'code': 'note', 'detail': 'informational', 'blocking': False})

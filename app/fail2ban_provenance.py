@@ -117,7 +117,8 @@ def _string_list(value: Any) -> bool:
 
 
 def _malformed(result: dict[str, Any], detail: str) -> dict[str, Any]:
-    result['gaps'].append({'code': 'malformed_assessment', 'detail': detail})
+    # Replace any gap recorded before the malformed part was reached: nothing else in the result holds.
+    result['gaps'][:] = [{'code': 'malformed_assessment', 'detail': detail}]
     result['loaded_files'], result['jails'], result['review'] = [], [], []
     return result
 
@@ -133,9 +134,8 @@ def jail_origins(assessment: Any, provenance: Any) -> dict[str, Any]:
     ``no_provenance_record`` when the file has no record, for example a ``*.py`` action that the
     inventory never observed.
 
-    ``review`` lists once each file in ``REVIEW_CLASSES``, and each ``unverifiable`` file whose basis is
-    not ``UNREVIEWED_BASIS``, as ``{'path', 'file_provenance',
-    'file_basis', 'used_by'}``. ``used_by`` is ``['*']`` for a loaded jail file (every jail depends on
+    ``review`` lists, once each, every file in ``REVIEW_CLASSES`` and every ``unverifiable`` file whose
+    basis is not ``UNREVIEWED_BASIS``, as ``{'path', 'file_provenance', 'file_basis', 'used_by'}``. ``used_by`` is ``['*']`` for a loaded jail file (every jail depends on
     it) and otherwise the sorted names of the starting jails that read it. The result is ``complete``
     only when the assessment's only blocking gap is ``definitions_not_evaluated``, the provenance is
     complete, and every attributed file has a class other than ``unknown``."""
