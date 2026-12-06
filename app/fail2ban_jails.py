@@ -123,10 +123,15 @@ def _as_bool(val: Any) -> bool:
 class _FS:
     """Observed files and complete directory listings."""
 
-    def __init__(self, files: Mapping[str, Any], listed_dirs: Iterable[str]):
+    def __init__(self, files: Mapping[str, Any], listed_dirs: Iterable[str],
+                 uncaptured: Mapping[str, str] | None = None, observed_trees: Iterable[str] = ()):
         self.files: dict[str, str] = {}
         self.bad: dict[str, str] = {}
         self.dirs = {posixpath.normpath(d) for d in listed_dirs}
+        self.trees = tuple(posixpath.normpath(t) for t in observed_trees)
+        # Files known to exist whose text was not captured: existence checks
+        # succeed, reading one is the named blocking gap.
+        self.uncaptured = {posixpath.normpath(p): code for p, code in (uncaptured or {}).items()}
         for path, raw in files.items():
             key = posixpath.normpath(path)
             if isinstance(raw, bytes):
@@ -147,6 +152,13 @@ class _FS:
             # open() in text mode translates universal newlines.
             self.files[key] = raw.replace('\r\n', '\n').replace('\r', '\n')
 
+    def listed(self, key: str) -> bool:
+        if key in self.dirs:
+            return True
+        # Inside a fully walked tree, but never at or behind a file the walk did not open (a symlink).
+        return (any(key == t or key.startswith(t + '/') for t in self.trees)
+                and not any(key == u or key.startswith(u + '/') for u in self.uncaptured))
+
     def _key(self, path: str) -> str:
         if '..' in path.split('/'):
             raise _Unresolved('path_traversal', path)
@@ -158,21 +170,26 @@ class _FS:
         key = self._key(path)
         if key in self.bad:
             raise _Unresolved(self.bad[key], path)
-        if key in self.files:
+        if key in self.files or key in self.uncaptured:
             return True
-        if posixpath.dirname(key) in self.dirs:
+        if self.listed(posixpath.dirname(key)):
             return False
         raise _Unresolved('file_not_observed', path)
 
     def text(self, path: str) -> str | None:
-        return self.files[self._key(path)] if self.exists(path) else None
+        if not self.exists(path):
+            return None
+        key = self._key(path)
+        if key not in self.files:
+            raise _Unresolved(self.uncaptured[key], path)
+        return self.files[key]
 
     def glob(self, directory: str, suffix: str) -> list[str]:
         key = self._key(directory)
-        if key not in self.dirs:
+        if not self.listed(key):
             raise _Unresolved('file_not_observed', directory + '/*' + suffix)
         names = []
-        for path in list(self.files) + list(self.bad):
+        for path in list(self.files) + list(self.bad) + list(self.uncaptured):
             if posixpath.dirname(path) == key:
                 base = posixpath.basename(path)
                 if base.endswith(suffix) and not base.startswith('.'):
@@ -586,13 +603,19 @@ def _digest(obj: Any) -> str:
     return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()
 
 
-def assess(files: Mapping[str, Any] | None, listed_dirs: Iterable[str] | None) -> dict[str, Any]:
+def assess(files: Mapping[str, Any] | None, listed_dirs: Iterable[str] | None,
+           uncaptured: Mapping[str, str] | None = None, observed_trees: Iterable[str] = ()) -> dict[str, Any]:
     """Resolve enabled fail2ban jails and their action specs.
 
     ``files`` maps absolute paths under ``/etc/fail2ban`` to captured text
     (``str`` or ``bytes``); ``listed_dirs`` names every directory whose full
     file listing was observed (an observed-empty or absent directory is listed
-    with no files). A file outside both is unobserved.
+    with no files). A file outside both is unobserved. ``uncaptured`` maps
+    files known to exist but whose text was not captured to the blocking gap
+    code reported if the contract has to read one (#1263 increment 3): a
+    filter or action file only needs to exist, a jail file must be read.
+    Every directory at or below an ``observed_trees`` root counts as listed,
+    except at or behind an ``uncaptured`` path (a symlink is not followed).
     """
     result: dict[str, Any] = {
         'contract_version': CONTRACT_VERSION, 'source_versions': list(SOURCE_VERSIONS),
@@ -602,10 +625,10 @@ def assess(files: Mapping[str, Any] | None, listed_dirs: Iterable[str] | None) -
     if files is None or listed_dirs is None:
         result['gaps'].append({'code': 'file_not_observed', 'detail': BASEDIR, 'blocking': True})
         return result
-    if len(files) > MAX_FILES:
+    if len(files) + len(uncaptured or ()) > MAX_FILES:
         result['gaps'].append({'code': 'too_large', 'detail': 'files', 'blocking': True})
         return result
-    fs = _FS(files, listed_dirs)
+    fs = _FS(files, listed_dirs, uncaptured, observed_trees)
     ctx = _Ctx(fs)
     any_filter = [False]
     try:
