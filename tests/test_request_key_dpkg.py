@@ -7,6 +7,7 @@ custom, modified, unverifiable or unknown, never verified_default and never a sa
 """
 import copy
 import hashlib
+import subprocess
 import time
 
 import pytest
@@ -99,7 +100,8 @@ def test_agent_skips_the_owner_query_when_nothing_is_owned(tmp_path, monkeypatch
     persistence.validate(report)
 
 
-@pytest.mark.parametrize('error', [RuntimeError('exit 2'), TimeoutError('slow'), FileNotFoundError('dpkg-query')])
+@pytest.mark.parametrize('error', [RuntimeError('exit 2'), TimeoutError('slow'), FileNotFoundError('dpkg-query'),
+                                   subprocess.TimeoutExpired(['dpkg-query'], 1)])
 def test_agent_reports_a_failed_query_without_output(tmp_path, monkeypatch, error):
     def bounded(args):
         raise error

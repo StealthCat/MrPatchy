@@ -2201,7 +2201,9 @@ def request_key_dpkg(digests,deadline):
                                limit=REQUEST_KEY_DPKG_OUTPUT,allowed_codes=(0,1),return_status=True)
             packages={'stdout':out,'returncode':code}
         result.update(search=search,packages=packages)
-    except (OSError,RuntimeError,TimeoutError):
+    except (OSError,RuntimeError,TimeoutError,subprocess.SubprocessError):
+        # bridge.bounded's final wait raises subprocess.TimeoutExpired when dpkg-query closes its
+        # pipes but does not exit; that must degrade to a gap, not abort the whole inventory.
         result['error']='query_failed'
     return result
 
