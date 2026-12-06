@@ -1780,7 +1780,7 @@ _DKMS_HOOKS={name:(where,when) for name,where,when in dkms_hooks.HOOKS}
 _DKMS_COMMANDS=('MAKE','MAKE_MATCH','CLEAN')
 
 
-def _dkms_modules(inventory,entries,paths,observed,unparsed,listed,gaps):
+def _dkms_modules(inventory,entries,paths,observed,unparsed,listed,gaps,tree=dkms_hooks.DEFAULT_DKMS_TREE):
     """Evaluate each captured /usr/src/<module>-<version>/dkms.conf (#1524 increment 4) as the head of that module's
     sourced-as-root chain: dkms.conf, then its /etc/dkms overrides. A module is identified only when the file's own
     literal PACKAGE_NAME and PACKAGE_VERSION name its directory. Registration in the dkms tree and hook executable
@@ -1847,9 +1847,7 @@ def _dkms_modules(inventory,entries,paths,observed,unparsed,listed,gaps):
                 if (g['code'],g.get('path')) in seen:continue
                 seen.add((g['code'],g.get('path')))
                 gaps.append({**g,'blocking':g['code'] in dkms_hooks.BLOCKING or g['code']=='kernel_override_unresolved'})
-    if rows:
-        gaps.append({'code':'module_registration_not_observed','blocking':True,
-                     'detail':'the dkms tree is not observed, so which of these modules dkms has added, built or installed, and for which kernels, is not known; a module added from another source tree is not listed'})
+    if rows:_dkms_registration(inventory,rows,tree,gaps)
     hooks=[h for r in rows for h in r.get('hooks',())]
     if any(h['state'] in ('runs','skipped_not_executable') for h in hooks):
         gaps.append({'code':'hook_bits_from_source_tree','blocking':False,
@@ -1861,6 +1859,55 @@ def _dkms_modules(inventory,entries,paths,observed,unparsed,listed,gaps):
                                if reported else
                                'dkms runs a hook program only when it is executable; this agent version does not collect the bits, so no hook is reported as running or skipped')})
     return rows
+
+
+def _dkms_registration(inventory,rows,tree,gaps):
+    """Mark each captured module dkms.conf as added to the dkms tree or not (#1524 increment 6), from the agent's
+    lstat/readlink listing of /var/lib/dkms. dkms 3.0.11 treats <module>/<version> as added when its source is a
+    symlink or directory (is_module_added); add_module links source to $source_tree/<module>-<version>, so only a
+    link naming exactly this /usr/src directory means dkms sources this file for that registration. Built means a
+    <kernel>/<arch>/module directory exists (the .ko files are not checked); installed means the
+    kernel-<kernel>-<arch> link is dkms_install's <version>/<kernel>/<arch>. Registrations whose source is
+    anywhere else are listed as a blocking gap, because their dkms.conf is not observed."""
+    report=inventory.get('dkms_tree')
+    def unobserved(detail):
+        gaps.append({'code':'module_registration_not_observed','blocking':True,'detail':detail})
+        for row in rows:row['registration']={'state':'unknown'}
+    if report is None:
+        return unobserved('this agent version does not list the dkms tree, so which of these modules dkms has added, built or installed, and for which kernels, is not known; a module added from another source tree is not listed')
+    if tree!=dkms_hooks.DEFAULT_DKMS_TREE:
+        return unobserved(f'framework dkms_tree is {tree or "not resolved"}; agents list only {persistence.DKMS_TREE}, so registrations are not known')
+    if report['state']=='unreadable':
+        return unobserved(f'{persistence.DKMS_TREE} could not be listed safely (inaccessible, symlinked or changed during the listing)')
+    if report['truncated'] or report['skipped']:
+        gaps.append({'code':'dkms_tree_listing_incomplete','path':persistence.DKMS_TREE,'blocking':True,
+                     'detail':f'the listing reached its limit of {persistence.DKMS_TREE_LIMIT} registrations or {persistence.DKMS_TREE_KERNELS} kernels each, or skipped {report["skipped"]} name(s) outside the reported patterns, so a registration may be missing'})
+    by_conf={}
+    outside=[]
+    for item in report['modules']:
+        if item['source'] not in ('link','directory'):continue
+        target=(item['target'] or '').rstrip('/')
+        conf=f'{target}/dkms.conf' if item['source']=='link' and item['target'] else None
+        expected=f"{persistence.DKMS_SOURCE_ROOT}/{item['module']}-{item['version']}"
+        if conf and target==expected:by_conf[conf]=item
+        else:outside.append(item)
+    for row in rows:
+        if row.get('identity')!='resolved':row['registration']={'state':'unknown'};continue
+        item=by_conf.pop(row['path'],None)
+        if item is None:row['registration']={'state':'not_added'};continue
+        row['registration']={'state':'added','kernels':[{'kernel':k['kernel'],'arch':k['arch'],
+            'state':('installed' if k['installed'] else 'built') if k['built'] else 'not_built',
+            'install_link':{True:'this_version',False:'not_this_version',None:'unresolved'}[k['installed']]} for k in item['kernels']]}
+    # A link to a /usr/src directory whose dkms.conf was not captured is also unobserved.
+    outside+=by_conf.values()
+    if outside:
+        outside.sort(key=lambda i:(i['module'],i['version']))
+        gaps.append({'code':'modules_registered_outside_source_tree','blocking':True,
+                     'modules':[{'module':i['module'],'version':i['version'],'source':i['source'],'target':i['target']} for i in outside[:16]],
+                     'detail':'dkms has these modules added from a source that is not a captured /usr/src/<module>-<version>, so the dkms.conf it sources for them, and their hooks, are not observed'})
+    if any(k['built'] for i in report['modules'] for k in i['kernels']):
+        gaps.append({'code':'built_state_from_module_directory','blocking':False,
+                     'detail':'built means the dkms tree holds <kernel>/<arch>/module; whether each declared module file is there, which dkms status also checks, is not observed'})
 
 
 def _dkms_hook_executables(result,entries):
@@ -1890,9 +1937,8 @@ def _dkms_hook_executables(result,entries):
 
 def dkms_view(inventory):
     """Evaluate app/dkms_hooks over the agents' reduced /etc/dkms files: the framework chain dkms sources as root
-    (and the dkms_tree it sets), and each per-module override's hook, MAKE and CLEAN assignments. Module dkms.conf
-    files, the dkms tree and hook executable bits are not collected, so which module sources which override and
-    which hooks actually run stay unresolved. Never a safety verdict and never authorizes a response."""
+    (and the dkms_tree it sets), and each per-module override's hook, MAKE and CLEAN assignments, plus each captured
+    module dkms.conf with its hook bits and dkms tree registration where newer agents report them. Never a safety verdict and never authorizes a response."""
     root,framework,dropins=persistence.DKMS_DIR,persistence.DKMS_FRAMEWORK,persistence.DKMS_FRAMEWORK_D
     entries={e['path']:e for e in inventory['entries']}
     missing=set(inventory['missing_roots']);gaps=[]
@@ -1970,7 +2016,7 @@ def dkms_view(inventory):
                         kept_assignments=len(kept),assignments=assignments[:128])
         overrides.append(item)
     gaps+=[{**g,'blocking':g['code'] in dkms_hooks.BLOCKING} for g in result['gaps']]
-    modules=_dkms_modules(inventory,entries,paths,observed,unparsed,listed,gaps)
+    modules=_dkms_modules(inventory,entries,paths,observed,unparsed,listed,gaps,tree)
     gaps=[_dkms_bounded(g) for g in gaps]
     return {'framework':{'sourced_files':_dkms_bounded(sourced),'dkms_tree':tree,'dkms_tree_default':tree==dkms_hooks.DEFAULT_DKMS_TREE,
                          'sign_file':_dkms_bounded(result['framework']['sign_file'])},

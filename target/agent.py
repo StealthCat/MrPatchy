@@ -5192,6 +5192,106 @@ def dkms_module_confs(report,deadline,gap,capture):
     except OSError:gap(root,'DKMS source root inaccessible or symlinked')
 
 
+# dkms tree registration (#1524 increment 6): dkms 3.0.11 treats <module>/<version> as added when
+# $dkms_tree/<module>/<version> is a directory whose source is a symlink or directory (is_module_added); add_module
+# links source to $source_tree/<module>-<version>. module_status_built treats <kernel>/<arch> (kernel matching
+# +([0-9]).*) as built when it holds a module directory, and _is_module_installed requires the
+# $dkms_tree/<module>/kernel-<kernel>-<arch> symlink to resolve to that directory; dkms_install creates it as
+# <version>/<kernel>/<arch>. Only the default tree is listed, with lstat and readlink: no file is read, no link is
+# followed and nothing is run. Names outside the bounded patterns are counted in 'skipped', never reported.
+DKMS_TREE = '/var/lib/dkms'
+DKMS_TREE_KERNEL = r'[0-9]+\.[A-Za-z0-9_.+~-]{0,199}'
+DKMS_TREE_ARCH = r'[A-Za-z0-9_-]{1,32}'
+DKMS_TREE_TARGET = r'/[A-Za-z0-9_.+:~/-]{1,1023}'
+DKMS_TREE_LIMIT = 64
+DKMS_TREE_KERNELS = 16
+
+
+def dkms_tree_registrations(report,deadline,gap):
+    """List the dkms tree's module/version registrations; metadata only."""
+    tree={'state':'listed','truncated':False,'skipped':0,'modules':[]}
+    report['dkms_tree']=tree
+    def listing(fd):
+        names=[]
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                report['entries_examined']+=1
+                if report['entries_examined']>SCAN_MAX_ENTRIES or time.monotonic()>deadline:raise TimeoutError('Traversal budget exhausted')
+                names.append((entry.name,entry.stat(follow_symlinks=False)))
+        return sorted(names,key=lambda item:item[0].encode('utf-8','surrogateescape'))
+    def opened(fd,name,info):
+        child=os.open(name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+        now=os.fstat(child)
+        if (now.st_dev,now.st_ino)!=(info.st_dev,info.st_ino):os.close(child);raise ValueError('Directory changed')
+        return child
+    walk=_dkms_tree_walk(tree,listing,opened)
+    try:
+        with scan_root(Path(DKMS_TREE)) as root:
+            try:walk(root)
+            except FileNotFoundError as exc:raise ValueError('Tree changed') from exc
+    except FileNotFoundError:tree.update(state='absent',modules=[],truncated=False,skipped=0)
+    except TimeoutError:raise
+    except (OSError,ValueError):
+        tree.update(state='unreadable',modules=[],truncated=False,skipped=0)
+        gap(Path(DKMS_TREE),'DKMS tree inaccessible, symlinked or changed')
+
+
+def dkms_installed_link(target,version,kernel,arch):
+    """True when kernel-<kernel>-<arch> is the link dkms_install makes to this version's build directory, False
+    when it is that form for another version, and None for any other target, which is not resolved here."""
+    if target==f'{version}/{kernel}/{arch}':return True
+    parts=target.split('/')
+    if len(parts)==3 and parts[1:]==[kernel,arch] and re.fullmatch(DKMS_SOURCE_NAME,parts[0]):return False
+    return None
+
+
+def _dkms_tree_walk(tree,listing,opened):
+    def walk(root):
+            for module,minfo in listing(root):
+                if not stat.S_ISDIR(minfo.st_mode):continue
+                if not re.fullmatch(DKMS_SOURCE_NAME,module):tree['skipped']+=1;continue
+                mfd=opened(root,module,minfo)
+                try:
+                    children=listing(mfd)
+                    links={name:info for name,info in children if name.startswith('kernel-') and stat.S_ISLNK(info.st_mode)}
+                    for version,vinfo in children:
+                        if not stat.S_ISDIR(vinfo.st_mode) or version.startswith('kernel-'):continue
+                        if not re.fullmatch(DKMS_SOURCE_NAME,version):tree['skipped']+=1;continue
+                        if len(tree['modules'])>=DKMS_TREE_LIMIT:tree['truncated']=True;return
+                        vfd=opened(mfd,version,vinfo)
+                        try:
+                            item={'module':module,'version':version,'source':'absent','target':None,'kernels':[]}
+                            for name,info in listing(vfd):
+                                if name=='source':
+                                    if stat.S_ISLNK(info.st_mode):
+                                        item['source']='link';target=os.readlink(name,dir_fd=vfd)
+                                        if re.fullmatch(DKMS_TREE_TARGET,target) and not any(p in ('.','..') for p in target.split('/')):item['target']=target
+                                    else:item['source']='directory' if stat.S_ISDIR(info.st_mode) else 'other'
+                                    continue
+                                if not stat.S_ISDIR(info.st_mode) or not re.fullmatch(DKMS_TREE_KERNEL,name):continue
+                                kfd=opened(vfd,name,info)
+                                try:
+                                    for arch,ainfo in listing(kfd):
+                                        if not stat.S_ISDIR(ainfo.st_mode):continue
+                                        if not re.fullmatch(DKMS_TREE_ARCH,arch):tree['skipped']+=1;continue
+                                        afd=opened(kfd,arch,ainfo)
+                                        try:
+                                            try:built=stat.S_ISDIR(os.stat('module',dir_fd=afd,follow_symlinks=False).st_mode)
+                                            except FileNotFoundError:built=False
+                                        finally:os.close(afd)
+                                        installed=False
+                                        if f'kernel-{name}-{arch}' in links:
+                                            target=os.readlink(f'kernel-{name}-{arch}',dir_fd=mfd)
+                                            installed=dkms_installed_link(target,version,name,arch)
+                                        if len(item['kernels'])>=DKMS_TREE_KERNELS:tree['truncated']=True;break
+                                        item['kernels'].append({'kernel':name,'arch':arch,'built':built,'installed':installed})
+                                finally:os.close(kfd)
+                            tree['modules'].append(item)
+                        finally:os.close(vfd)
+                finally:os.close(mfd)
+    return walk
+
+
 def dbus_service_files(report,deadline,gap,capture,value,ordered=False):
     """Capture the top-level *.service files of one D-Bus system service directory (#1874): one listing, never a
     walk. Read-only; scan_root opens every ancestor with O_NOFOLLOW and capture() records a symlinked file
@@ -5478,7 +5578,9 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
             except OSError:gap(path,'Persistence file parent inaccessible')
         if lvm_tag_listing(paths):lvm_host_tag_files(report,deadline,gap,capture)
         # Only the built-in listing: a saved custom /usr/src keeps its own walk, which already captures the files.
-        if dkms_source_listing(paths) and DKMS_SOURCE_ROOT in scope:dkms_module_confs(report,deadline,gap,capture)
+        if dkms_source_listing(paths) and DKMS_SOURCE_ROOT in scope:
+            dkms_module_confs(report,deadline,gap,capture)
+            dkms_tree_registrations(report,deadline,gap)
         for value in paths:
             if promoted_custom_path(value):continue
             path=Path(value);selected=False
