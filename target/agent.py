@@ -5384,13 +5384,30 @@ def inspect_systemd_manager(bounded, deadline):
     return {'state': 'observed', 'release': int(match[1])}
 
 
-def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
+PERSISTENCE_ENTRY_LIMIT = 1024
+PERSISTENCE_ENTRY_BYTES = 1_000_000
+
+
+def persistence_entry_budget(value=None):
+    # Omission keeps the old controller/agent wire contract.
+    if value is None:
+        return 256
+    if type(value) is not int or not 1 <= value <= PERSISTENCE_ENTRY_LIMIT:
+        raise ValueError('Invalid persistence entry budget')
+    return value
+
+
+def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_limit=None):
+    limit = persistence_entry_budget(entry_limit)
     paths=[] if custom_paths is None else custom_paths
     scope=validate_custom_paths(paths)
     report={'scope':scope,'entries':[],'entries_examined':0,
             'skipped':0,'gaps':[],'missing_roots':[],'state':'incomplete'}
     # The order the walk met each request-key drop-in it captured (#1632). scan_entries keeps the
     # unsorted scandir() stream, which is the readdir() order /sbin/request-key reads them in.
+    if entry_limit is not None:report['entry_limit']=limit
+    visited_roots=set();current_root=None
+    entry_bytes=0
     if cron_jobs:report['request_key_order']=[]
     request_key_md5={};lvm_md5={}
     fail2ban_reports=[]
@@ -5412,6 +5429,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         runit_directories['entries'].append({'path': path_text, 'mode': stat.S_IMODE(os.fstat(fd).st_mode)})
 
     def capture(directory_fd,directory,name):
+        nonlocal entry_bytes
         path=directory/name;fd=None;form=cron_format(path) if cron_jobs else None;at_name=at_job_name(path) if cron_jobs else None;anacron=cron_jobs and str(path)==ANACRONTAB;tcpw=cron_jobs and str(path) in TCP_WRAPPERS_FILES;kdump=cron_jobs and str(path)==KDUMP_CONF;request_key=cron_jobs and request_key_reads(str(path));autofs=cron_jobs and str(path)==AUTOFS_MASTER;clamav=CLAMAV_FILES.get(str(path)) if cron_jobs else None;lvm=cron_jobs and lvm_reads(str(path));rsnapshot=cron_jobs and str(path)==RSNAPSHOT_CONF;content=bytearray() if form or at_name or anacron or tcpw or kdump or request_key or autofs or clamav or lvm or rsnapshot else None
         dovecot=cron_jobs and dovecot_reads(str(path))
         if dovecot and content is None:content=bytearray()
@@ -5453,7 +5471,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         if fail2ban and content is None:content=bytearray()
         syslog_ng_options=cron_jobs and str(path) in SYSLOG_NG_OPTION_FILES
         if syslog_ng_options and content is None:content=bytearray()
-        if len(report['entries'])>=256 or time.monotonic()>deadline:
+        if len(report['entries'])>=limit or time.monotonic()>deadline:
             raise TimeoutError('Persistence inventory budget exhausted')
         try:
             before=os.stat(name,dir_fd=directory_fd,follow_symlinks=False)
@@ -5539,21 +5557,28 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
             if dbus and row['kind']=='regular':
                 row['dbus_service']=parse_dbus_service(bytes(content))
             if fail2ban and row['kind']=='regular':
-                row['fail2ban']=parse_fail2ban_ini(bytes(content));fail2ban_reports.append(row['fail2ban'])
+                row['fail2ban']=parse_fail2ban_ini(bytes(content))
             if syslog_ng_options and row['kind']=='regular':
                 row['syslog_ng_options']=parse_syslog_ng_options(bytes(content))
+            encoded_size=len(json.dumps(row).encode())
+            if entry_bytes+encoded_size>PERSISTENCE_ENTRY_BYTES:
+                raise TimeoutError('Persistence inventory byte budget exhausted')
+            entry_bytes+=encoded_size
             report['entries'].append(row)
+            if fail2ban and row['kind']=='regular':fail2ban_reports.append(row['fail2ban'])
             if request_key and row['kind']=='regular' and str(directory)==REQUEST_KEY_DIR:
                 report['request_key_order'].append(str(path))
             if request_key and row['kind']=='regular':
                 request_key_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
             if lvm and row['kind']=='regular':
                 lvm_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
+        except TimeoutError:raise
         except (OSError,ValueError) as error:gap(path,type(error).__name__)
         finally:
             if fd is not None:os.close(fd)
     try:
         for value in PERSISTENCE_ROOTS:
+            current_root=value;visited_roots.add(value)
             path=Path(value)
             # A data root is built in only when no saved custom path equals it: an exact custom root stays in
             # scope as custom and is walked once by the custom-path loop below (#1835 review).
@@ -5581,6 +5606,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                         if stat.S_ISLNK(os.stat(path.name,dir_fd=parent,follow_symlinks=False).st_mode):
                             capture(parent,path.parent,path.name);continue
                 except FileNotFoundError:report['missing_roots'].append(value);continue
+                except TimeoutError:raise
                 except OSError:gap(path,'Persistence root inaccessible');continue
             try:
                 with scan_root(path) as fd:
@@ -5590,8 +5616,10 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                         for directory_fd,directory,name in iterator:capture(directory_fd,directory,name)
                     finally:iterator.close()
             except FileNotFoundError:report['missing_roots'].append(value)
+            except TimeoutError:raise
             except OSError:gap(path,'Persistence root inaccessible or symlinked')
         for value in PERSISTENCE_FILES:
+            current_root=value;visited_roots.add(value)
             path=Path(value)
             try:
                 with scan_root(path.parent) as fd:
@@ -5599,11 +5627,17 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                     except FileNotFoundError:report['missing_roots'].append(value);continue
                     capture(fd,path.parent,path.name)
             except FileNotFoundError:report['missing_roots'].append(value)
+            except TimeoutError:raise
             except OSError:gap(path,'Persistence file parent inaccessible')
-        if lvm_tag_listing(paths):lvm_host_tag_files(report,deadline,gap,capture)
+        if lvm_tag_listing(paths):
+            current_root=LVM_TAG_ROOT;visited_roots.add(current_root)
+            lvm_host_tag_files(report,deadline,gap,capture)
         # Only the built-in listing: a saved custom /usr/src keeps its own walk, which already captures the files.
-        if dkms_source_listing(paths) and DKMS_SOURCE_ROOT in scope:dkms_module_confs(report,deadline,gap,capture)
+        if dkms_source_listing(paths) and DKMS_SOURCE_ROOT in scope:
+            current_root=DKMS_SOURCE_ROOT;visited_roots.add(current_root)
+            dkms_module_confs(report,deadline,gap,capture)
         for value in paths:
+            current_root=value;visited_roots.add(value)
             if promoted_custom_path(value):continue
             path=Path(value);selected=False
             try:
@@ -5629,8 +5663,16 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
             except FileNotFoundError:
                 if selected:gap(path,'Custom directory disappeared during traversal')
                 else:report['missing_roots'].append(value)
+            except TimeoutError:raise
             except (OSError,ValueError):gap(path,'Custom path inaccessible, symlinked ancestor or replaced directory')
-    except TimeoutError:gap('Inventory','Persistence inventory budget exhausted')
+    except TimeoutError:
+        report['unwalked_roots']=[root for root in scope if root==current_root or root not in visited_roots]
+        # Existing consumers use the Inventory: prefix to keep absent files in
+        # later roots unobserved. Retain that global marker even when gaps fill.
+        gap('Inventory','Persistence inventory budget exhausted')
+        marker='Inventory: Persistence inventory budget exhausted'
+        if marker not in report['gaps']:report['gaps'][-1]=marker
+        gap(current_root or 'Inventory','This root may be partial; later scope was not walked')
     fail2ban_finalize(fail2ban_reports)
     if request_key_md5 and not _bridge().rpm_backend():
         report['request_key_dpkg']=request_key_dpkg(request_key_md5,deadline)
@@ -5644,9 +5686,10 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
 SECURITY_INSPECTION_REPORT_LIMIT = 2_000_000
 
 
-def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False):
+def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False,*,entry_limit=None):
     """Local database comparison and metadata-only startup inventory; no remediation."""
     validate_inspection(packages,persistence,custom_paths)
+    persistence_entry_budget(entry_limit)
     bridge=_bridge();bounded,rpm_backend=bridge.bounded,bridge.rpm_backend
     report={'version':1,'started':time.time(),'state':'incomplete','trust_basis':'target_local_package_database',
             'packages':[],'gaps':[],'persistence':None,
@@ -5691,7 +5734,9 @@ def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False
             row['gaps'].append(type(error).__name__+': package verification unavailable or interrupted')
         if time.monotonic()>deadline:
             report['gaps'].append('Inspection time budget exhausted; remaining packages not examined');break
-    if persistence:report['persistence']=persistence_inventory(min(deadline,time.monotonic()+15),custom_paths,cron_jobs is True)
+    if persistence:
+        options={} if entry_limit is None else {'entry_limit':entry_limit}
+        report['persistence']=persistence_inventory(min(deadline,time.monotonic()+15),custom_paths,cron_jobs is True,**options)
     incomplete=report['gaps'] or any(row['state']=='incomplete' for row in report['packages']) or (persistence and report['persistence']['state']=='incomplete')
     report['state']='incomplete' if incomplete else 'collected'
     context = report['persistence']
@@ -5700,16 +5745,27 @@ def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False
         context['systemd_manager'] = inspect_systemd_manager(bounded, deadline)
         report['finished'] = time.time()
         # Keep the same inspection receipt bound as the controller (app/incidents.py).
-        if len(json.dumps(report)) <= 2_000_000:
+        if len(json.dumps(report).encode()) <= SECURITY_INSPECTION_REPORT_LIMIT:
             return report
         del context['systemctl_release'], context['systemd_manager']
     report['finished']=time.time()
     inventory = report['persistence']
-    if inventory is not None and 'runit_directories' in inventory and len(json.dumps(report)) > SECURITY_INSPECTION_REPORT_LIMIT:
+    if inventory is not None and 'runit_directories' in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
         # The optional directory report must not displace the existing file receipt.
         inventory['runit_directories'] = {'entries': [], 'truncated': True}
-        if len(json.dumps(report)) > SECURITY_INSPECTION_REPORT_LIMIT:
+        if len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory['runit_directories']
+    if inventory is not None and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
+        # Never send an oversized receipt that the controller must reject. Do
+        # not retain partial derived order/provenance links without their files.
+        report['persistence']={
+            'scope':inventory['scope'], 'entries':[], 'entries_examined':inventory['entries_examined'],
+            'skipped':max(1,inventory['skipped']), 'missing_roots':inventory['missing_roots'],
+            'state':'incomplete', 'unwalked_roots':inventory['scope'],
+            'gaps':['Inventory: Inspection receipt byte budget exhausted; file inventory unavailable for the named unwalked roots'],
+        }
+        if entry_limit is not None:report['persistence']['entry_limit']=entry_limit
+        report['state']='incomplete'
     return report
 
 
