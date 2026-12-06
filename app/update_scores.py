@@ -307,7 +307,11 @@ def scoring_candidates(s):
 
 
 def _batch_scores(s, ids):
-    return {row.id:row for row in s.scalars(select(UpdateScore).where(UpdateScore.id.in_(ids)))}
+    # Outcome writers need identity and fresh package/host evidence, not the old
+    # assessment text. Assigning new outcomes does not load omitted columns.
+    return {row.id:row for row in s.scalars(select(UpdateScore).options(
+        load_only(UpdateScore.id, UpdateScore.host_id, UpdateScore.name, raiseload=True)
+    ).where(UpdateScore.id.in_(ids)))}
 
 
 def _attempt_rows(ids, attempted, run_id=''):
@@ -331,6 +335,18 @@ def _running_score_exists():
     return select(run.id).where(
         run.purpose == 'update_scoring', run.state == 'running',
     ).exists()
+
+
+def _linked_scoring_run_is_active(session, score_id):
+    # Recovery has already processed abandoned runs under the scoring lock.
+    # A previous link can remain on a newer attempt, so require current linkage.
+    run = ai_runs.AIRun
+    linked = select(UpdateScore.id).join(run, run.id == UpdateScore.run_id).where(
+        UpdateScore.id == score_id, UpdateScore.state == 'running',
+        run.purpose == 'update_scoring', run.state == 'running',
+        UpdateScore.attempted <= run.started,
+    )
+    return session.scalar(select(linked.exists()))
 
 
 def _scoring_candidates_exist():
@@ -434,6 +450,8 @@ def run_one():
                 # A non-transient failure stays blocked until the saved model or key changes.
                 if row and row.state=='blocked' and row.configuration==signature:continue
                 if row and row.state not in ('deferred','blocked') and row.attempted>now-3600:continue
+                if row and row.state == 'running' and _linked_scoring_run_is_active(s, key):
+                    continue
                 if not row:
                     row=UpdateScore(id=key,host_id=host.id,name=package.name,installed=package.installed,candidate=package.candidate);s.add(row)
                 host_ids.add(host.id)
@@ -456,25 +474,29 @@ def run_one():
             admission_seconds = perf_counter() - admission_started
             encrypted=secret.value['encrypted']
         ids=[item['id'] for item in batch]
-        run_id=None
-        linked_run=''
+        linked_run = ''
+        subject = f'{len(batch)} pending updates'
         try:
             ai_policy.require(host_ids)
             with host_lifecycle.activity(host_ids,'ai'):
-                with ai_runs.track('update_scoring', cfg['ai_model'], subject=str(len(batch))+' pending updates',
-                                   host_ids=host_ids, new_run_id=new_run_id) as run_id:
+                key=unseal(encrypted)
+                with Session() as s:
+                    # Publish the diagnostic run only if every pending attempt
+                    # can be bound to it in the same transaction.
+                    linked = _write_owned(s, ids, now, '', state='running', run_id=new_run_id)
+                    if linked != len(ids):
+                        raise RuntimeError('Could not link every admitted package score to its run.')
+                    ai_runs.stage_run(s, 'update_scoring', cfg['ai_model'], subject=subject,
+                                      host_ids=host_ids, run_id=new_run_id)
+                    s.commit()
+                linked_run = new_run_id
+                with ai_runs.track('update_scoring', cfg['ai_model'], subject=subject,
+                                   host_ids=host_ids, run_id=linked_run):
                     ai_runs.timing('admission', admission_seconds)
                     # An unknown timestamp could belong to the oldest update.
                     # Capture only diagnostic age, separate from provider evidence.
                     if all(isinstance(at, (int, float)) and 0 < at <= now for at in availability):
                         ai_runs.timing('oldest_update_age', now - min(availability))
-                    key=unseal(encrypted)
-                    with Session() as s:
-                        linked = _write_owned(s, ids, now, '', state='running', run_id=run_id)
-                        if linked != len(ids):
-                            raise RuntimeError('Could not link every admitted package score to its run.')
-                        s.commit()
-                    linked_run=run_id
                     result=ai.request({'model':cfg['ai_model'],'store':False,'max_output_tokens':4000,'instructions':INSTRUCTIONS,
                         'input':json.dumps(batch),'text':{'format':{'type':'json_schema','name':'update_importance','strict':True,'schema':SCHEMA}}},key)
                     rows=result.get('assessments')
@@ -533,7 +555,7 @@ def run_one():
                     explanation=('Queued until shared AI eligibility; no evidence was discarded.' if deferred else
                         blocked_explanation(error) if blocked else ai_runs.safe_error(error)))
                 s.commit()
-            if deferred:ai_runs.defer(run_id,next_at)
+            if deferred:ai_runs.defer(linked_run,next_at)
 
 
 def historical(s,host_id,name,after,before=None,observed=None,cache=None):

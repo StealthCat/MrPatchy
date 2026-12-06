@@ -482,9 +482,9 @@ def test_partial_scoring_run_link_rolls_back_before_provider(admin, monkeypatch)
         event.remove(engine, 'before_cursor_execute', omit_score)
 
     with Session() as session:
-        run = session.scalars(select(ai_runs.AIRun)).one()
+        assert session.scalar(select(ai_runs.AIRun.id)) is None
+        assert session.scalar(select(ai_runs.AIRunHost.run_id)) is None
         rows = session.scalars(select(update_scores.UpdateScore)).all()
-        assert run.state == 'error'
         assert len(rows) == 5
         assert {row.run_id for row in rows} == {''}
         assert {row.state for row in rows} == {'error'}

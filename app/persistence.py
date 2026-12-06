@@ -1,5 +1,5 @@
 """Compare bounded, immutable startup inventories; differences are not malware verdicts."""
-from . import git_system_config, haproxy_programs, host_lifecycle, samba_commands
+from . import git_system_config, haproxy_programs, host_lifecycle, ifplugd_init, samba_commands
 import re
 from pathlib import PurePosixPath
 
@@ -233,6 +233,59 @@ def validate_request_key_order(order,entries):
     if set(order)!=set(request_key_dropins(entries)):raise ValueError('Invalid request-key drop-in order')
 
 
+REQUEST_KEY_DPKG_KEYS={'files','search','packages','error'}
+REQUEST_KEY_DPKG_FILES=65
+REQUEST_KEY_DPKG_OUTPUT=256*1024
+
+
+def _dpkg_output(value):
+    return isinstance(value,str) and len(value)<=REQUEST_KEY_DPKG_OUTPUT and '\x00' not in value
+
+
+def validate_request_key_dpkg(report,entries):
+    """Newer agents on dpkg hosts report dpkg-query evidence for the request-key files they parsed (#1632).
+
+    ``files`` names every parsed request-key file exactly once with the md5 of the bytes the agent hashed.
+    ``search``/``packages`` are raw dpkg-query -S/-W outputs, which app/request_key_provenance parses
+    strictly; here only their shape and size are checked. A failed or refused query carries no output."""
+    _validate_dpkg(report,{e['path'] for e in entries if 'request_key' in e},REQUEST_KEY_DPKG_FILES,'request-key')
+
+
+# LVM cascade files (#1599 increment 7): lvm.conf, lvmlocal.conf and at most 64 host-tag files, the limit
+# app/lvm_provenance.MAX_FILES applies.
+LVM_DPKG_FILES=66
+
+
+def validate_lvm_dpkg(report,entries):
+    """Newer agents on dpkg hosts report the same dpkg-query evidence for every LVM cascade file they
+    reduced (``lvm`` entries); app/lvm_provenance classifies it."""
+    _validate_dpkg(report,{e['path'] for e in entries if 'lvm' in e},LVM_DPKG_FILES,'LVM')
+
+
+def _validate_dpkg(report,expected,max_files,label):
+    message=f'Invalid {label} package evidence'
+    if not isinstance(report,dict) or set(report)!=REQUEST_KEY_DPKG_KEYS:raise ValueError(message)
+    files=report['files']
+    if not isinstance(files,list) or not files or len(files)>256:raise ValueError(message)
+    paths=[]
+    for item in files:
+        if not isinstance(item,dict) or set(item)!={'path','md5'} or not isinstance(item['path'],str) or not isinstance(item['md5'],str) or not re.fullmatch('[a-f0-9]{32}',item['md5']):
+            raise ValueError(message)
+        paths.append(item['path'])
+    if len(set(paths))!=len(paths) or set(paths)!=expected:raise ValueError(message)
+    error=report['error']
+    if error is not None:
+        if error not in ('query_failed','too_many_files') or report['search'] is not None or report['packages'] is not None:raise ValueError(message)
+        if (error=='too_many_files')!=(len(files)>max_files):raise ValueError(message)
+        return
+    if len(files)>max_files:raise ValueError(message)
+    search=report['search'];packages=report['packages']
+    if not isinstance(search,dict) or set(search)!={'stdout','stderr','returncode'} or not _dpkg_output(search['stdout']) or not _dpkg_output(search['stderr']) or search['returncode'] not in (0,1) or type(search['returncode']) is not int:
+        raise ValueError(message)
+    if packages is not None and (not isinstance(packages,dict) or set(packages)!={'stdout','returncode'} or not _dpkg_output(packages['stdout']) or packages['returncode'] not in (0,1) or type(packages['returncode']) is not int):
+        raise ValueError(message)
+
+
 def _request_key_pattern(value):
     return isinstance(value,str) and 1<=len(value)<=256 and '\x00' not in value
 
@@ -371,6 +424,41 @@ def validate_autofs_config(report,path):
     setting='MASTER_MAP_NAME' if environment else 'master_map_name'
     if not all(_autofs_config_line(line,setting,environment) for line in text.split('\n')):raise ValueError('Invalid autofs configuration line')
     return 1
+
+
+# ifplugd defaults (#1377 increment 5): the agent reduces /etc/default/ifplugd, line for line, to the
+# assignments app/ifplugd_init and app/ifplugd_hotplug read. Every line must be empty, the "!" placeholder,
+# a value-keeping assignment whose canonical value parses back completely, or a presence-only "NAME=".
+# Anything else (a comment, another variable, a value of a presence-only variable) is rejected.
+IFPLUGD_DEFAULTS='/etc/default/ifplugd'
+IFPLUGD_DEFAULTS_ERRORS=('over_limit','binary','not_utf8')
+IFPLUGD_VALUE_NAMES=frozenset(('INTERFACES','HOTPLUG_INTERFACES','ARGS','IFPLUGD','DAEMON'))
+IFPLUGD_PRESENCE_NAMES=frozenset(('IFS','PATH','ENV','CDPATH','INTERFACE','ACTION'))
+_IFPLUGD_ARGS_NAME=re.compile(r'ARGS_[A-Za-z0-9_]*')
+
+
+def _ifplugd_defaults_line(line):
+    if line in ('','!'):return True
+    name,sep,value=line.partition('=')
+    if not sep:return False
+    if name in IFPLUGD_PRESENCE_NAMES:return value==''
+    if name not in IFPLUGD_VALUE_NAMES and not _IFPLUGD_ARGS_NAME.fullmatch(name):return False
+    _,rest=ifplugd_init._value(value)
+    return rest==''
+
+
+def validate_ifplugd_defaults(report,path):
+    """Strictly validate the reduced /etc/default/ifplugd (#1377 increment 5)."""
+    if path!=IFPLUGD_DEFAULTS:raise ValueError('ifplugd defaults outside /etc/default/ifplugd')
+    if not isinstance(report,dict) or set(report)!={'text','error'}:raise ValueError('Invalid ifplugd defaults')
+    text,error=report['text'],report['error']
+    if error is not None:
+        if error not in IFPLUGD_DEFAULTS_ERRORS or text is not None:raise ValueError('Invalid ifplugd defaults')
+        return
+    if type(text) is not str or '\x00' in text or any(0xd800<=ord(c)<=0xdfff for c in text) or len(text.encode('utf-8'))>65536:
+        raise ValueError('Invalid ifplugd defaults')
+    lines=text.split('\n')
+    if len(lines)>4096 or not all(_ifplugd_defaults_line(line) for line in lines):raise ValueError('Invalid ifplugd defaults line')
 
 
 # Dovecot (#1620): the agent reduces every regular file under /etc/dovecot to the statement stream
@@ -1629,7 +1717,7 @@ def validate_haproxy(report,path):
 
 def metadata(row):
     """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/autofs configuration/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git/D-Bus service detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service')} if row is not None else None
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','ifplugd_defaults','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service')} if row is not None else None
 
 
 def validate_systemctl_release(report):
@@ -1723,6 +1811,9 @@ def validate(inventory):
         if 'autofs_config' in row:
             if row['kind']!='regular':raise ValueError('autofs configuration requires a regular file')
             validate_autofs_config(row['autofs_config'],path)
+        if 'ifplugd_defaults' in row:
+            if row['kind']!='regular':raise ValueError('ifplugd defaults require a regular file')
+            validate_ifplugd_defaults(row['ifplugd_defaults'],path)
         if 'clamav' in row:
             if row['kind']!='regular':raise ValueError('ClamAV options require a regular file')
             validate_clamav(row['clamav'],path)
@@ -1784,6 +1875,8 @@ def validate(inventory):
         validate_runit_directories(inventory['runit_directories'], scope, missing, seen)
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
     if 'request_key_order' in inventory:validate_request_key_order(inventory['request_key_order'],entries)
+    if 'request_key_dpkg' in inventory:validate_request_key_dpkg(inventory['request_key_dpkg'],entries)
+    if 'lvm_dpkg' in inventory:validate_lvm_dpkg(inventory['lvm_dpkg'],entries)
     if 'dbus_service_order' in inventory:validate_dbus_service_order(inventory['dbus_service_order'],entries,missing,scope)
     if inventory['state']=='collected' and (gaps or inventory['skipped']):raise ValueError('Persistence coverage contradicts collected state')
 

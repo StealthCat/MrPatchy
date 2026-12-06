@@ -54,6 +54,9 @@ def _agent_tree(tmp_path, monkeypatch):
     monkeypatch.setattr(agent, 'PERSISTENCE_ROOTS', ())
     monkeypatch.setattr(agent, 'PERSISTENCE_FILES', files)
     monkeypatch.setattr(agent, 'NESTED_PERSISTENCE_FILES', files)
+    # Keep the package-database query (#1599 increment 7) off the test host.
+    monkeypatch.setattr(agent._bridge(), 'rpm_backend', lambda: False)
+    monkeypatch.setattr(agent._bridge(), 'bounded', lambda *a, **k: ('', 'dpkg-query: no path found matching pattern x\n', 1))
     return lvm
 
 
@@ -61,7 +64,10 @@ def _as_etc(report, lvm):
     """Map the disposable directory onto /etc/lvm so the controller validates real paths."""
     swap = lambda p: LVM_DIR + p[len(str(lvm)):] if p == str(lvm) or p.startswith(str(lvm) + '/') else p
     return {**report, 'scope': [swap(p) for p in report['scope']], 'missing_roots': [swap(p) for p in report['missing_roots']],
-            'entries': [{**r, 'path': swap(r['path'])} for r in report['entries']]}
+            'entries': [{**r, 'path': swap(r['path'])} for r in report['entries']],
+            # Package evidence (#1599 increment 7) names the same files.
+            **({'lvm_dpkg': {**report['lvm_dpkg'], 'files': [{**f, 'path': swap(f['path'])} for f in report['lvm_dpkg']['files']]}}
+               if 'lvm_dpkg' in report else {})}
 
 
 def test_agent_lists_only_top_level_tag_files_and_the_cascade_follows_them(tmp_path, monkeypatch):

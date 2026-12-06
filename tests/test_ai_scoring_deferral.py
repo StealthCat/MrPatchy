@@ -107,8 +107,8 @@ def test_scoring_recovery_rolls_back_run_if_score_update_fails(admin):
         assert session.get(update_scores.UpdateScore, key).state == 'running'
 
 
-@pytest.mark.parametrize('stop_at', ['before-run', 'before-link'])
-def test_scoring_waits_to_retry_when_worker_stops_before_linkage(admin, monkeypatch, stop_at):
+@pytest.mark.parametrize('stop_at', ['before-run', 'before-link', 'before-commit', 'after-commit'])
+def test_scoring_waits_to_retry_when_worker_stops_around_publication(admin, monkeypatch, stop_at):
     seed()
     attempted = time.time()
     monkeypatch.setattr(time, 'time', lambda: attempted)
@@ -117,7 +117,7 @@ def test_scoring_waits_to_retry_when_worker_stops_before_linkage(admin, monkeypa
     class WorkerStopped(BaseException):
         '''Stop outside the worker's handled error path.'''
 
-    def stop(*_args):
+    def stop(*_args, **_kwargs):
         raise WorkerStopped
 
     def post(*args, **kwargs):
@@ -128,8 +128,12 @@ def test_scoring_waits_to_retry_when_worker_stops_before_linkage(admin, monkeypa
     with monkeypatch.context() as stopping_worker:
         if stop_at == 'before-run':
             stopping_worker.setattr(ai_policy, 'require', stop)
-        else:
+        elif stop_at == 'before-link':
             stopping_worker.setattr(update_scores, 'unseal', stop)
+        elif stop_at == 'before-commit':
+            stopping_worker.setattr(ai_runs, 'stage_run', stop)
+        else:
+            stopping_worker.setattr(ai_runs, 'event', stop)
         with pytest.raises(WorkerStopped):
             update_scores.run_one()
 
@@ -137,13 +141,17 @@ def test_scoring_waits_to_retry_when_worker_stops_before_linkage(admin, monkeypa
 
     with Session() as session:
         row = session.scalars(select(update_scores.UpdateScore)).one()
-        assert (row.state, row.attempted, row.run_id) == ('pending', attempted, '')
+        runs = session.scalars(select(ai_runs.AIRun)).all()
+        if stop_at == 'after-commit':
+            assert [run.state for run in runs] == ['interrupted']
+            assert (row.state, row.attempted, row.run_id) == ('error', attempted, runs[0].id)
+        else:
+            assert not runs
+            assert (row.state, row.attempted, row.run_id) == ('pending', attempted, '')
         status = scoring_queue_status.status(session, config(session), now=attempted)
         assert status['counts']['running'] == 0
         assert status['counts']['retry_wait'] == 1
         assert status['next_eligible_at'] == attempted + 3600
-        runs = session.scalars(select(ai_runs.AIRun)).all()
-        assert [run.state for run in runs] == (['interrupted'] if stop_at == 'before-link' else [])
         assert session.scalars(select(ai_runs.AICall)).all() == []
     assert calls == []
 
