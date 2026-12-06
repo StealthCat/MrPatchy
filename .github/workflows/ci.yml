@@ -272,7 +272,9 @@ jobs:
           MYSQL_USER: mrpatchy_test
           MYSQL_PASSWORD: disposable-test-password
         ports: ['3306:3306']
+        # The datadir lives in memory: see "Disposable MySQL datadir is in memory".
         options: >-
+          --tmpfs /var/lib/mysql:rw
           --health-cmd="mysqladmin ping -h localhost -pdisposable-root-password"
           --health-interval=5s --health-timeout=5s --health-retries=20
     env:
@@ -291,6 +293,21 @@ jobs:
           bash .github/scripts/configure-ci-apt.sh --probe-mirrors
           sudo sh tests/fixtures/ci-apt-update.sh && sudo apt-get install -y --no-install-recommends restic mariadb-client
       - run: pip install -r requirements-dev.txt
+      # The client fixture drops and recreates every table for each test, so
+      # shard time is dominated by DDL file creation and fsync, and job
+      # runtimes followed runner disk speed (#1583). The throwaway service keeps
+      # its datadir on tmpfs. Every test still runs against MySQL 8.4 with the
+      # same engine, SQL semantics and shard assignment. This step proves the
+      # mount is in place before any test runs.
+      - name: Disposable MySQL datadir is in memory
+        timeout-minutes: 2
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          tmpfs=$(docker inspect --format '{{json .HostConfig.Tmpfs}}' "$MYSQL_CONTAINER")
+          echo "MySQL service tmpfs: $tmpfs"
+          grep -q '"/var/lib/mysql"' <<<"$tmpfs"
+          docker exec "$MYSQL_CONTAINER" sh -c 'grep " /var/lib/mysql tmpfs " /proc/mounts'
       # --durations keeps per-test timing in the log so shard imbalance stays visible.
       - run: python -m pytest -q --durations=25
 

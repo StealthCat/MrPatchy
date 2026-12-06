@@ -1,3 +1,23 @@
+## 1.188.45 — 2026-12-06
+
+1. [PR #2247](https://github.com/StealthCat/MrPatchy/pull/2247): Keep the disposable MySQL 8.4 CI service datadir on tmpfs and verify its mount before pytest, reducing fsync-bound schema rebuild time while preserving all four shards and SQLite coverage. This CI-only change leaves runtime and production database behavior unchanged; the measured timing benefit is host-dependent and based on one exact-head sample.
+
+## 1.188.44 — 2026-12-06
+
+1. [PR #2243](https://github.com/StealthCat/MrPatchy/pull/2243): Startup Files now displays each parsed request-key file's package-provenance class, basis, verification strength, collection state and deduplicated coverage gaps, including when a file's rules cannot be parsed. Compatibility: display-only; older agents and hosts without dpkg evidence retain not-reported/not-collected states; no API, agent, schema, authentication, scheduling, AI or response-authorization change. Limits: evidence comes from the target's unauthenticated package database and describes origin, not safety; RPM evidence, authenticated vendor artifacts and AI classification remain open in #1632. This source update does not publish a Docker image.
+
+## 1.188.43 — 2026-12-06
+
+1. [PR #2245](https://github.com/StealthCat/MrPatchy/pull/2245): on dpkg hosts, agents report bounded package-database evidence for captured LVM cascade files, and the Startup Files API classifies each file’s provenance and identifies the file/class behind LVM program settings. Compatibility: additive; older agents and RPM hosts report `not_reported`; no schema, authentication, scheduling, AI, role or response-authorization change, and request-key output is unchanged. Limits: package-database evidence is unauthenticated and never a safety verdict; UI rendering and the remaining #1599 scope are open. This source update does not publish a Docker image.
+
+## 1.188.42 — 2026-12-06
+
+1. [PR #2242](https://github.com/StealthCat/MrPatchy/pull/2242): atomically publishes each scoring run with its host links and exact package-attempt ownership, so a partial takeover rolls back the whole publication and sends no provider request. Compatibility: no schema, API, provider payload, policy, fleet-lock, scheduling or response-authorization change; pre-publication retry timing and post-publication owned-run recovery remain intact. A failed pre-publication key/link is reported at package level without a standalone scoring diagnostic. Material limits: the fleet lock and dispatch behavior remain unchanged; the shorter lock window and other concurrency/performance work stay in #2209. This source update does not publish a Docker image.
+
+## 1.188.41 — 2026-12-06
+
+1. [PR #2240](https://github.com/StealthCat/MrPatchy/pull/2240): reduces captured Debian-family `/etc/default/ifplugd` assignments and evaluates the init and udev boot/hotplug arguments in the Startup Files API. Compatibility: adds optional response fields; older agents report `not_reported`, and clients may ignore the fields. No authentication, scheduling, AI or response-authorization behavior changes. Material limits: `/sys/class/net` and daemon-executable evidence are not collected, so interface selection remains a gap; `/etc/ifplugd` action files are not evaluated, and the result is not yet shown in the UI.
+
 ## 1.188.40 — 2026-12-06
 
 1. [PR #2221](https://github.com/StealthCat/MrPatchy/pull/2221): the pure ISC dhcpd execute() contract follows captured include files in their including scope and to their own end of file, attributing programs, gaps and parse errors to their source file. Compatibility: contract version increases to 2 and adds included-file/source attribution fields; Startup Files output is unchanged until agents collect include targets. Missing, relative, unreadable, cyclic or over-limit targets remain gaps, and native dhcpd -t acceptance was not validated.

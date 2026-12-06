@@ -2182,9 +2182,15 @@ def request_key_owners(stdout):
 
 def request_key_dpkg(digests,deadline):
     """dpkg-query evidence for the request-key files in ``digests`` (path -> md5 of the hashed bytes)."""
+    return dpkg_evidence(digests,deadline,REQUEST_KEY_DPKG_FILES)
+
+
+def dpkg_evidence(digests,deadline,max_files):
+    """Bounded dpkg-query -S/-W evidence for ``digests`` (path -> md5 of the hashed bytes). Shared by the
+    request-key (#1632) and LVM cascade (#1599) collectors; the controller classifies the raw output."""
     files=[{'path':path,'md5':digests[path]} for path in sorted(digests)]
     result={'files':files,'search':None,'packages':None,'error':None}
-    if len(files)>REQUEST_KEY_DPKG_FILES:
+    if len(files)>max_files:
         result['error']='too_many_files';return result
     bounded=_bridge().bounded
     try:
@@ -2439,6 +2445,10 @@ LVM_SPACE = ' \t\n\v\f\r'
 # devices/ and profile/ are never walked. The root is built-in only while no custom path overlaps it,
 # exactly like the PostgreSQL data root, so a saved custom /etc/lvm (or a path inside it) keeps its walk.
 LVM_TAG_ROOT = '/etc/lvm'
+# Package-database evidence for the LVM cascade files the walk hashed (#1599 increment 7): the same bounded
+# dpkg-query -S/-W collection as request-key, classified by app/lvm_provenance. lvm.conf, lvmlocal.conf
+# and at most 64 host-tag files (app/lvm_provenance.MAX_FILES).
+LVM_DPKG_FILES = 66
 LVM_TAG_NAME = re.compile(r'lvm_([A-Za-z0-9._+-]+)\.conf')
 LVM_TAG_FILES = 64
 
@@ -3170,6 +3180,78 @@ def reduce_autofs_config(data,environment):
     except UnicodeDecodeError:result['error']='not_utf8';return result
     setting='MASTER_MAP_NAME' if environment else 'master_map_name'
     result['text']='\n'.join(_autofs_config_line(raw,setting,environment) for raw in text.split('\n'))
+    return result
+
+
+# ifplugd defaults (#1377 increment 5): /etc/default/ifplugd is sourced as root shell code by the init script and
+# the udev hotplug agent. It is reduced, from the exact hashed bytes, with the simple-assignment rules of
+# app/ifplugd_init.parse_config, keeping line numbers. Assignments the two contracts read (INTERFACES,
+# HOTPLUG_INTERFACES, ARGS, ARGS_*, IFPLUGD, DAEMON) keep their parsed value, re-quoted canonically. Variables
+# whose presence alone matters (IFS, PATH, ENV, CDPATH, INTERFACE, ACTION) keep only "NAME=". A line the
+# contract would report as not a simple assignment becomes "!", which gives the same gap. Every other line
+# (comments and other variables, with any value they hold) becomes empty. Nothing is sourced or run.
+IFPLUGD_DEFAULTS='/etc/default/ifplugd'
+IFPLUGD_DEFAULTS_LIMIT=65536
+IFPLUGD_DEFAULTS_LINES=4096
+IFPLUGD_VALUE_NAMES=frozenset(('INTERFACES','HOTPLUG_INTERFACES','ARGS','IFPLUGD','DAEMON'))
+IFPLUGD_PRESENCE_NAMES=frozenset(('IFS','PATH','ENV','CDPATH','INTERFACE','ACTION'))
+_IFP_ASSIGN=re.compile(r'([A-Za-z_][A-Za-z0-9_]*)=')
+_IFP_PLAIN=re.compile(r'[A-Za-z0-9_./,:+=@%^-]+')
+_IFP_SINGLE=re.compile(r"'([^']*)'")
+_IFP_DOUBLE=re.compile(r'"([^"$`\\]*)"')
+_IFP_COMMENT=re.compile(r'[ \t]+(#.*)?')
+
+
+def _ifplugd_value(text):
+    out=[];position=0
+    while position<len(text):
+        for pattern,group in ((_IFP_PLAIN,0),(_IFP_SINGLE,1),(_IFP_DOUBLE,1)):
+            match=pattern.match(text,position)
+            if match:out.append(match.group(group));position=match.end();break
+        else:break
+    return ''.join(out),text[position:]
+
+
+def ifplugd_quote(value):
+    """Shell text that app/ifplugd_init parses back to exactly value: plain bare, else single-quoted, a ' as "'"."""
+    if _IFP_PLAIN.fullmatch(value):return value
+    if "'" not in value:return "'"+value+"'"
+    out=[];position=0
+    while position<len(value):
+        match=_IFP_PLAIN.match(value,position)
+        if match:out.append(match.group(0));position=match.end();continue
+        end=position
+        while end<len(value) and value[end]!="'" and not _IFP_PLAIN.match(value,end):end+=1
+        if end==position:out.append('"\'"');position+=1
+        else:out.append("'"+value[position:end]+"'");position=end
+    return ''.join(out)
+
+
+def _ifplugd_line(line):
+    body=line.lstrip(' \t')
+    if not body or body.startswith('#'):return ''
+    match=_IFP_ASSIGN.match(body)
+    if not match:return '!'
+    value,rest=_ifplugd_value(body[match.end():])
+    if rest and not _IFP_COMMENT.fullmatch(rest):return '!'
+    name=match.group(1)
+    if name in IFPLUGD_VALUE_NAMES or name.startswith('ARGS_'):return name+'='+ifplugd_quote(value)
+    if name in IFPLUGD_PRESENCE_NAMES:return name+'='
+    return ''
+
+
+def reduce_ifplugd_defaults(data):
+    """Reduce /etc/default/ifplugd to the assignments app/ifplugd_init and app/ifplugd_hotplug read. Nothing is sourced."""
+    result={'text':None,'error':None}
+    if len(data)>IFPLUGD_DEFAULTS_LIMIT:result['error']='over_limit';return result
+    if b'\x00' in data:result['error']='binary';return result
+    try:text=data.decode('utf-8')
+    except UnicodeDecodeError:result['error']='not_utf8';return result
+    lines=text.split('\n')
+    if len(lines)>IFPLUGD_DEFAULTS_LINES:result['error']='over_limit';return result
+    reduced='\n'.join(_ifplugd_line(line) for line in lines)
+    if len(reduced.encode('utf-8','surrogatepass'))>IFPLUGD_DEFAULTS_LIMIT:result['error']='over_limit';return result
+    result['text']=reduced
     return result
 
 
@@ -5047,7 +5129,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
     # The order the walk met each request-key drop-in it captured (#1632). scan_entries keeps the
     # unsorted scandir() stream, which is the readdir() order /sbin/request-key reads them in.
     if cron_jobs:report['request_key_order']=[]
-    request_key_md5={}
+    request_key_md5={};lvm_md5={}
     # Each fully listed D-Bus service directory's captured *.service names, in readdir() order (#1874 increment 3).
     if cron_jobs:report['dbus_service_order']={}
     def gap(path,reason):
@@ -5071,6 +5153,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         if dovecot and content is None:content=bytearray()
         autofs_config=cron_jobs and autofs_config_reads(str(path))
         if autofs_config and content is None:content=bytearray()
+        ifplugd_defaults=cron_jobs and str(path)==IFPLUGD_DEFAULTS
+        if ifplugd_defaults and content is None:content=bytearray()
         swanctl=cron_jobs and swanctl_reads(str(path))
         if swanctl and content is None:content=bytearray()
         ipsec_conf=cron_jobs and ipsec_conf_reads(str(path))
@@ -5146,6 +5230,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 row['autofs']=parse_autofs_master(bytes(content))
             if autofs_config and row['kind']=='regular':
                 row['autofs_config']=reduce_autofs_config(bytes(content),str(path)!=AUTOFS_CONF)
+            if ifplugd_defaults and row['kind']=='regular':
+                row['ifplugd_defaults']=reduce_ifplugd_defaults(bytes(content))
             if clamav and row['kind']=='regular':
                 row['clamav']=parse_clamav_conf(bytes(content),clamav)
             if lvm and row['kind']=='regular':
@@ -5189,6 +5275,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 report['request_key_order'].append(str(path))
             if request_key and row['kind']=='regular':
                 request_key_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
+            if lvm and row['kind']=='regular':
+                lvm_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
         except (OSError,ValueError) as error:gap(path,type(error).__name__)
         finally:
             if fd is not None:os.close(fd)
@@ -5273,6 +5361,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
     except TimeoutError:gap('Inventory','Persistence inventory budget exhausted')
     if request_key_md5 and not _bridge().rpm_backend():
         report['request_key_dpkg']=request_key_dpkg(request_key_md5,deadline)
+    if lvm_md5 and not _bridge().rpm_backend():
+        report['lvm_dpkg']=dpkg_evidence(lvm_md5,deadline,LVM_DPKG_FILES)
     report['state']='incomplete' if report['gaps'] else 'collected'
     return report
 

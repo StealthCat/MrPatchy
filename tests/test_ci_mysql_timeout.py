@@ -39,6 +39,27 @@ def test_mysql_pytest_reports_slowest_tests_without_deselecting_any():
 
 
 
+def test_mysql_service_datadir_is_in_memory_and_verified_before_pytest():
+    # The per-test schema rebuild is DDL- and fsync-bound, so runner disk speed
+    # set the shard time (#1583). Only the disposable CI service keeps its
+    # datadir on tmpfs, and a bounded step proves the mount before any test.
+    job = _mysql_job()
+    service = job["services"]["mysql"]
+    assert service["image"] == "mysql:8.4"
+    assert service["options"].split()[:2] == ["--tmpfs", "/var/lib/mysql:rw"]
+    assert "--health-cmd=" in service["options"]
+    steps = job["steps"]
+    names = [s.get("name") for s in steps]
+    check_index = names.index("Disposable MySQL datadir is in memory")
+    pytest_index = next(i for i, s in enumerate(steps) if "pytest" in s.get("run", ""))
+    assert check_index < pytest_index
+    check = steps[check_index]
+    assert check.get("timeout-minutes", 99) <= 2
+    assert check["env"]["MYSQL_CONTAINER"] == "${{ job.services.mysql.id }}"
+    assert "grep -q '\"/var/lib/mysql\"'" in check["run"]
+    assert "/var/lib/mysql tmpfs" in check["run"]
+
+
 def _collect_shards(items, *, mysql):
     shards = []
     for index in range(1, 5):
