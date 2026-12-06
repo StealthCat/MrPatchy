@@ -109,7 +109,7 @@ def mirror(tmp_path):
     server.server_close()
 
 
-def refresh(tmp_path, mirrors, key):
+def refresh(tmp_path, mirrors, key, *, transport_config=None, retries=2, timeout=120):
     """Run real ``apt-get update --error-on=any`` as ci-apt-update.sh does, isolated in tmp_path."""
     work = tmp_path / 'apt-run'
     for name in ['parts', 'prefs', 'conf', 'state/lists/partial', 'cache/archives/partial']:
@@ -125,14 +125,17 @@ def refresh(tmp_path, mirrors, key):
         'Dir::State': work / 'state', 'Dir::State::status': work / 'status', 'Dir::Cache': work / 'cache',
         'APT::Architecture': 'amd64', 'APT::Architectures': 'amd64', 'Debug::NoLocking': 'true',
         'APT::Sandbox::User': 'root' if os.geteuid() == 0 else os.environ.get('USER', ''),
-        # Same network bounds as the runner's 99-mrpatchy-ci-network.
-        'Acquire::Retries': '2', 'Acquire::http::Timeout': '30', 'Acquire::Languages': 'none',
+        'Acquire::Retries': retries, 'Acquire::Languages': 'none',
     }
     command = ['apt-get', 'update', '--error-on=any']
+    if transport_config is None:
+        options['Acquire::http::Timeout'] = '30'
+    else:
+        command += ['-c', str(transport_config)]
     for name, value in options.items():
         command += ['-o', f'{name}={value}']
     env = {**os.environ, 'APT_CONFIG': '/dev/null', 'LC_ALL': 'C'}
-    result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=120)
+    result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=timeout)
     return result.returncode, result.stdout + result.stderr, list((work / 'state/lists').glob('*_Packages*'))
 
 
@@ -204,3 +207,34 @@ def test_omitted_priorities_use_healthy_primary_without_touching_fallback(tmp_pa
                                     mirror['key'])
     assert status == 0 and lists, output
     assert 'Could not connect' not in output and 'Ign:' not in output, output
+
+
+
+def test_stalled_primary_reaches_signed_fallback_within_setup_budget(tmp_path, mirror):
+    # Model a connected archive that never produces headers, not a refused port.
+    release = threading.Event()
+
+    class Stalled(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            release.wait(timeout=30)
+
+    with http.server.ThreadingHTTPServer(('127.0.0.2', 0), Stalled) as primary:
+        thread = threading.Thread(target=primary.serve_forever, daemon=True)
+        thread.start()
+        try:
+            configured = configure(tmp_path, RUNNER_MIRRORS)
+            configured = configured.replace('https://archive.ubuntu.com/ubuntu/',
+                                            f'http://127.0.0.2:{primary.server_port}/')
+            configured = configured.replace('https://security.ubuntu.com/ubuntu/', mirror['dead'] + '/')
+            configured = configured.replace('http://azure.archive.ubuntu.com/ubuntu/', mirror['live'] + '/')
+            # Disable internal retries only in this fixture to isolate one inactivity timeout.
+            # The runner still retries; the fixture's deadline distinguishes 10s from 30s.
+            options = tmp_path / 'etc-apt/apt.conf.d/99-mrpatchy-ci-network'
+            status, output, lists = refresh(tmp_path, configured, mirror['key'],
+                                            transport_config=options, retries=0, timeout=24)
+            assert status == 0, output
+            assert lists and '/dists/noble/InRelease' in mirror['server'].requests
+        finally:
+            release.set()
+            primary.shutdown()
+            thread.join(timeout=2)

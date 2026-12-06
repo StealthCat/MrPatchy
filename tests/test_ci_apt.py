@@ -36,7 +36,7 @@ def test_ci_apt_preserves_signed_sources_and_is_idempotent(tmp_path, existing_so
     assert first == {p.relative_to(root).as_posix(): p.read_text() for p in root.rglob('*') if p.is_file()}
     assert first['apt.conf.d/trusted-policy'] == 'APT::Get::AllowUnauthenticated "false";\n'
     assert first['apt.conf.d/99-mrpatchy-ci-network'] == (
-        'Acquire::Retries "2";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n'
+        'Acquire::Retries "2";\nAcquire::http::Timeout "10";\nAcquire::https::Timeout "10";\n'
         'Acquire::Languages "none";\n')
     if existing_sources:
         expected = original.replace('http://azure.archive.ubuntu.com/ubuntu', 'https://archive.ubuntu.com/ubuntu').replace(

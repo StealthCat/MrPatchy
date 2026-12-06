@@ -70,7 +70,9 @@ if [ -f "$microsoft_source" ]; then
     "$microsoft_source"
 fi
 sudo mkdir -p "$apt_root/apt.conf.d"
-# Native package setup installs named dependencies and does not use translated package descriptions.
-printf '%s\n' 'Acquire::Retries "2";' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' \
+# Give APT time to try the existing mirrors within the native setup deadline.
+# The transport timeout measures inactivity, so progressing transfers continue.
+# Native package setup does not use translated package descriptions.
+printf '%s\n' 'Acquire::Retries "2";' 'Acquire::http::Timeout "10";' 'Acquire::https::Timeout "10";' \
   'Acquire::Languages "none";' |
   sudo tee "$apt_root/apt.conf.d/99-mrpatchy-ci-network" >/dev/null
