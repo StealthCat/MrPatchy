@@ -3339,6 +3339,61 @@ def reduce_ifplugd_defaults(data):
     return result
 
 
+# ifplugd host observation (#1377 increment 6). Only on hosts whose /etc/default/ifplugd was reduced, the agent
+# lists /sys/class/net, read-only, as the init script's all_interfaces and the udev agent see it: each name,
+# whether "$IF/device" exists ([ -e ] follows the sysfs symlink) and the state and text of the "type" file. It also
+# reports whether /usr/sbin/ifplugd passes the udev agent's [ -x ] test. Nothing is run, written or followed
+# outside sysfs, and a name, count or type text outside the contracts' bounds withholds the whole listing.
+IFPLUGD_SYS_NET='/sys/class/net'
+IFPLUGD_DAEMON='/usr/sbin/ifplugd'
+IFPLUGD_INTERFACE_LIMIT=1024
+IFPLUGD_TYPE_LIMIT=64
+_IFP_IFNAME=re.compile(r'[^\x00-\x20/:\x7f]{1,15}')
+_IFP_TYPE=re.compile(r'[0-9]{1,6}\n?')
+
+
+def _ifplugd_type(directory):
+    path=os.path.join(directory,'type')
+    try:before=os.stat(path)
+    except FileNotFoundError:return {'type_state':'absent'}
+    except OSError:return {'type_state':'unknown'}
+    if not stat.S_ISREG(before.st_mode):return {'type_state':'other'}
+    try:
+        with open(path,'rb') as handle:data=handle.read(IFPLUGD_TYPE_LIMIT+1)
+        text=data.decode('ascii')
+    except (OSError,UnicodeDecodeError):return {'type_state':'unknown'}
+    if not _IFP_TYPE.fullmatch(text):return {'type_state':'unknown'}
+    return {'type_state':'regular','type_text':text}
+
+
+def _ifplugd_name_ok(name):
+    try:size=len(name.encode('utf-8'))
+    except UnicodeEncodeError:return False
+    return bool(_IFP_IFNAME.fullmatch(name)) and size<=15 and name not in ('.','..')
+
+
+def ifplugd_host_observation(deadline):
+    """The /sys/class/net listing and daemon [ -x ] result app/ifplugd_init and app/ifplugd_hotplug read."""
+    result={'interfaces':None,'interfaces_error':None,'daemon_executable':os.access(IFPLUGD_DAEMON,os.X_OK)}
+    try:
+        with os.scandir(IFPLUGD_SYS_NET) as listing:
+            names=[]
+            for item in listing:
+                if len(names)>=IFPLUGD_INTERFACE_LIMIT:result['interfaces_error']='over_limit';return result
+                names.append(item.name)
+    except FileNotFoundError:result['interfaces_error']='unavailable';return result
+    except OSError:result['interfaces_error']='unreadable';return result
+    if not all(_ifplugd_name_ok(name) for name in names):
+        result['interfaces_error']='unexpected_name';return result
+    interfaces=[]
+    for name in sorted(names,key=lambda item:item.encode('utf-8')):
+        if time.monotonic()>deadline:result['interfaces_error']='budget_exhausted';return result
+        directory=os.path.join(IFPLUGD_SYS_NET,name)
+        interfaces.append({'name':name,'device':os.path.exists(os.path.join(directory,'device')),**_ifplugd_type(directory)})
+    result['interfaces']=interfaces
+    return result
+
+
 # Dovecot (#1620): every regular file under /etc/dovecot is reduced, from the exact hashed bytes, to
 # the statement stream app/dovecot_services reads (Dovecot 2.3.21 lexing). Nothing is run. Section
 # headers, includes and the service/global keys the contract evaluates keep their values; every other
@@ -5678,6 +5733,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         report['request_key_dpkg']=request_key_dpkg(request_key_md5,deadline)
     if lvm_md5 and not _bridge().rpm_backend():
         report['lvm_dpkg']=dpkg_evidence(lvm_md5,deadline,LVM_DPKG_FILES)
+    if cron_jobs and any(row['path']==IFPLUGD_DEFAULTS and 'ifplugd_defaults' in row for row in report['entries']):
+        report['ifplugd_host']=ifplugd_host_observation(deadline)
     report['state']='incomplete' if report['gaps'] else 'collected'
     return report
 
