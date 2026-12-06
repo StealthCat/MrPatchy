@@ -128,6 +128,7 @@ def failed(s,row,error,now):
             retry.next_at=max(now,budget_reset)
             retry.reason=FOLLOW_UP_BUDGET_WAIT_REASON if cause=='follow_up_budget' else BUDGET_WAIT_REASON
         elif error.retry_after:
+            retry.next_at=defer_until(error,now)
             # Only rate waiters share the pacing queue. Budget and provider
             # waits each have their own time boundary.
             tail=s.scalar(select(func.max(TriageRetry.next_at)).where(TriageRetry.subject!=row.id,
