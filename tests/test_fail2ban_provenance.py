@@ -213,6 +213,40 @@ def test_assessment_digest_is_carried():
     assert fp.jail_origins(stock, provenance('stock'))['assessment_digest'] == stock['digest']
 
 
+@pytest.mark.parametrize('status', [None, 'starting', 'STARTS', 'disabled', 1, True])
+def test_an_unrecognized_or_missing_jail_status_fails_closed(status):
+    # Coordinator review of #2269: a status other than starts/not_started/config_error must not
+    # silently drop the jail's filter and action files while the result stays complete.
+    stock = assessment('stock')
+    assert fp.jail_origins(stock, provenance('stock'))['complete'] is True
+    sshd = next(j for j in stock['jails'] if j['jail'] == 'sshd')
+    if status is None:
+        del sshd['status']
+    else:
+        sshd['status'] = status
+    origins = fp.jail_origins(stock, provenance('stock'))
+    assert origins['complete'] is False
+    assert [g['code'] for g in origins['gaps']] == ['malformed_assessment']
+    assert origins['jails'] == [] and origins['loaded_files'] == [] and origins['review'] == []
+    assert origins['authorizes_response'] is False
+
+
+@pytest.mark.parametrize('status', ['not_started', 'config_error'])
+def test_recognized_non_starting_statuses_are_skipped(status):
+    stock = assessment('stock')
+    for jail in stock['jails']:
+        jail['status'] = status
+    origins = fp.jail_origins(stock, provenance('stock'))
+    assert origins['jails'] == [] and origins['complete'] is True
+
+
+def test_jail_statuses_match_the_assessment_contract():
+    import inspect
+    source = inspect.getsource(fail2ban_jails)
+    for status in fp.JAIL_STATUSES:
+        assert f"'{status}'" in source
+
+
 @pytest.mark.parametrize('mutate', [
     lambda a: a.clear(),
     lambda a: a.update(contract_version=99),

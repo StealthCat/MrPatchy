@@ -60,6 +60,8 @@ UNREVIEWED_BASIS = 'package_db_digest_match'
 # The assessment gap that concerns filter and action text only, not which files are read.
 _PROVENANCE_NEUTRAL_GAPS = frozenset({'definitions_not_evaluated'})
 ALL_JAILS = '*'
+# fail2ban_jails.assess() emits exactly these per-jail statuses (fail2ban 1.0.2 JailsReader).
+JAIL_STATUSES = ('starts', 'not_started', 'config_error')
 
 
 def fail2ban_path(path: Any) -> bool:
@@ -191,7 +193,11 @@ def jail_origins(assessment: Any, provenance: Any) -> dict[str, Any]:
     for jail in assessment['jails']:
         if not isinstance(jail, dict) or not isinstance(jail.get('jail'), str) or not isinstance(jail.get('actions'), list):
             return _malformed(result, 'A jail entry is malformed.')
-        if jail.get('status') != 'starts':
+        status = jail.get('status')
+        if status not in JAIL_STATUSES:
+            # Only a recognized non-starting status may skip a jail's files; anything else fails closed.
+            return _malformed(result, f"Jail {jail['jail']} has an unrecognized status.")
+        if status != 'starts':
             continue
         name = jail['jail']
         out: dict[str, Any] = {'jail': name, 'filter': None, 'actions': []}
