@@ -1,3 +1,7 @@
+## 1.189.3 — 2026-12-06
+
+1. [PR #2264](https://github.com/StealthCat/MrPatchy/pull/2264): Startup Files now displays the bounded `/etc/default/ifplugd` evaluation, including boot and hotplug starts, arguments and sources, skipped interfaces, coverage gaps, and optional `/sys/class/net` and daemon evidence. Compatibility: display-only; no API, schema, agent, authentication, scheduling, AI, role or response-authorization changes. Older agents and withheld observations remain explicitly incomplete. Limits: interface evidence is from collection time, not a live boot or hotplug-event check; `action.d` program evaluation and package provenance remain future work. This source update does not publish a Docker image.
+
 ## 1.189.2 — 2026-12-06
 
 1. [PR #2261](https://github.com/StealthCat/MrPatchy/pull/2261): Startup Files resolves ifplugd boot and hotplug interface selection from a bounded, read-only `/sys/class/net` observation and the daemon executable check, alongside reduced `/etc/default/ifplugd` data. Compatibility: older agents remain supported and retain explicit unknown-state gaps; no schema, auth, scheduling, AI, role, or response-authorization change. Limits: this is collection-time evidence, not a live boot/hotplug check; unreadable, over-limit, unexpected, or withheld interface observations remain incomplete. The coordinator documentation also records the user-authorized four-stream implementation cap without changing worker schedules. This source update does not publish a Docker image.
