@@ -1,3 +1,7 @@
+## 1.188.44 — 2026-12-06
+
+1. [PR #2243](https://github.com/StealthCat/MrPatchy/pull/2243): Startup Files now displays each parsed request-key file's package-provenance class, basis, verification strength, collection state and deduplicated coverage gaps, including when a file's rules cannot be parsed. Compatibility: display-only; older agents and hosts without dpkg evidence retain not-reported/not-collected states; no API, agent, schema, authentication, scheduling, AI or response-authorization change. Limits: evidence comes from the target's unauthenticated package database and describes origin, not safety; RPM evidence, authenticated vendor artifacts and AI classification remain open in #1632. This source update does not publish a Docker image.
+
 ## 1.188.43 — 2026-12-06
 
 1. [PR #2245](https://github.com/StealthCat/MrPatchy/pull/2245): on dpkg hosts, agents report bounded package-database evidence for captured LVM cascade files, and the Startup Files API classifies each file’s provenance and identifies the file/class behind LVM program settings. Compatibility: additive; older agents and RPM hosts report `not_reported`; no schema, authentication, scheduling, AI, role or response-authorization change, and request-key output is unchanged. Limits: package-database evidence is unauthenticated and never a safety verdict; UI rendering and the remaining #1599 scope are open. This source update does not publish a Docker image.
