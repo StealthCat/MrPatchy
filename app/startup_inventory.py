@@ -2339,13 +2339,57 @@ def lighttpd_state(entry):
     return 'not_reported' if entry['kind']=='regular' and persistence.lighttpd_reads(entry['path']) else None
 
 
+_LIGHTTPD_ACCOUNT_GAPS={
+    'not_reported':'This agent version does not look up server.{key} through NSS, so commands show the account by name, without UID or GID or whether lighttpd rejects it. Update the agent and collect a new integrity inspection.',
+    'incomplete':'The agent did not finish the server.{key} lookup (the inventory deadline passed, too many names were assigned or the assigned value was redacted), so commands show the account by name only.',
+    'conflict':'Files report different NSS lookups for server.{key} {name!r}, so commands show the account by name only.',
+    'not_looked_up':'The effective server.{key} {name!r} is built when lighttpd evaluates the configuration (for example from a variable or with +), not assigned as one literal string, so agents do not look it up and commands show it by name only.'}
+
+
+def lighttpd_account_text(entries,user,group):
+    """passwd/group text for app/lighttpd_commands from the agents' NSS lookups (#1603), or None with a blocking gap.
+    Each needed name must be a literal server.username/server.groupname assignment in a parsed file whose agent
+    finished its lookups; a name such a file did not find is one NSS had no entry for."""
+    found={'username':{},'groupname':{}};state={'username':None,'groupname':None}
+    needed={'username':user,'groupname':group}
+    for entry in entries:
+        if lighttpd_state(entry)!='parsed':continue
+        report=entry['lighttpd']
+        if report['truncated'] or any(t[0] in ('error','char') for t in report['tokens']):continue
+        users,groups=persistence.lighttpd_account_names(report['tokens'])
+        for key,names,table in (('username',users,'passwd'),('groupname',groups,'group')):
+            name=needed[key]
+            if name is None or name not in names:continue
+            accounts=report.get('accounts')
+            if accounts is None:state[key]=state[key] or 'not_reported';continue
+            if not accounts['complete']:
+                if state[key]!='found':state[key]='incomplete'
+                continue
+            value=accounts[table].get(name)
+            value=tuple(value) if isinstance(value,list) else value
+            if state[key]=='found' and found[key].get(name,'missing')!=(value if value is not None else 'missing'):
+                return None,None,{'code':'account_lookup_conflict','blocking':True,'path':entry['path'],
+                                  'detail':_LIGHTTPD_ACCOUNT_GAPS['conflict'].format(key=key,name=name[:64])}
+            state[key]='found'
+            found[key][name]=value if value is not None else 'missing'
+    for key,name in needed.items():
+        if name is None or state[key]=='found':continue
+        reason=state[key] or 'not_looked_up'
+        return None,None,{'code':'account_'+reason,'blocking':True,
+                          'detail':_LIGHTTPD_ACCOUNT_GAPS[reason].format(key=key,name=name[:64])}
+    passwd=found['username'].get(user);gid=found['groupname'].get(group) if group is not None else None
+    return ((f'{user}:x:{passwd[0]}:{passwd[1]}:::\n' if isinstance(passwd,tuple) else ''),
+            (f'{group}:x:{gid}:\n' if isinstance(gid,int) else ''),None)
+
+
+
 def lighttpd_view(inventory):
     """Evaluate app/lighttpd_commands from /etc/lighttpd/lighttpd.conf over the reported tokens. Unreported,
     unparsed and truncated files and anything outside /etc/lighttpd stay unobserved; absent paths, include
     glob matches and symlinks to a reported file under /etc/lighttpd (Debian's conf-enabled) are observed
-    only when the stored inventory is a complete collection. include_shell output, /etc/passwd and
-    /etc/group are not captured, and the service is assumed to start with SHELL unset in /. Never a safety
-    verdict."""
+    only when the stored inventory is a complete collection. include_shell output is not captured; accounts
+    come only from the agents' NSS lookups of literal server.username/server.groupname values
+    (lighttpd_account_text). The service is assumed to start with SHELL unset in /. Never a safety verdict."""
     root=LIGHTTPD_ROOT
     entries={e['path']:e for e in inventory['entries'] if e['path'].startswith(root+'/')}
     complete=inventory['state']=='collected' and root not in inventory['missing_roots']
@@ -2385,17 +2429,26 @@ def lighttpd_view(inventory):
         found={k:v for k,v in found.items() if v is not None}
         if not found:break
         globs.update(found)
+    resolved=False
+    if result['server_user']!='invoking_user':
+        passwd_text,group_text,account_gap=lighttpd_account_text(entries.values(),result['server_user'],result['server_group'])
+        if account_gap:gaps.append(account_gap)
+        else:
+            result=lighttpd_commands.evaluate(files=observed,globs=globs,environment={},cwd='/',passwd_text=passwd_text,group_text=group_text)
+            resolved=True
     gaps+=[{'code':'environment_assumed','blocking':False,'detail':'lighttpd is assumed to start as root from its packaged service, with SHELL unset (so /bin/sh) in /; its environment is not observed.'}]
     for row in result['commands']:
         if LIGHTTPD_DROPPED in row['command']:
             gaps.append({'code':'value_not_retained','blocking':True,'source':row['source'],'line':row['line'],
                          'detail':'This command uses a value the agent does not retain, so the command shown is not the one lighttpd runs.'})
-    gaps+=[{k:(str(g[k])[:300] if isinstance(g[k],str) else g[k]) for k in _LIGHTTPD_GAP_KEYS if k in g} for g in result['gaps']]
+    # An account the view could not resolve already carries its specific gap above.
+    gaps+=[{k:(str(g[k])[:300] if isinstance(g[k],str) else g[k]) for k in _LIGHTTPD_GAP_KEYS if k in g} for g in result['gaps']
+           if g['code'] not in ('passwd_not_captured','group_not_captured')]
     notes=[{k:(str(n[k])[:300] if isinstance(n[k],str) else n[k]) for k in ('code','command','source','line') if k in n} for n in result['notes']]
     return {'commands':[{k:r.get(k) for k in _LIGHTTPD_COMMAND_KEYS} for r in result['commands'][:200]],
             'root_commands':[i for i in result['root_commands'] if i<200],'files':result['files'][:100],
             'config_path':result['config_path'],'config_accepted':result['config_accepted'],'server_user':result['server_user'],
-            'server_uid':result['server_uid'],'config_complete':result['complete'],'complete':False,'gaps':gaps[:100],'notes':notes[:100],
+            'server_uid':result['server_uid'],'server_gid':result['server_gid'],'server_group':result['server_group'],'accounts_resolved':resolved,'config_complete':result['complete'],'complete':False,'gaps':gaps[:100],'notes':notes[:100],
             'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
 
 
