@@ -1,3 +1,11 @@
+## 1.188.47 — 2026-12-06
+
+1. [PR #2222](https://github.com/StealthCat/MrPatchy/pull/2222): Startup Files now evaluates the autofs master map selected by the reduced `/etc/autofs.conf` and family-specific service environment file, shows the selected map/source and observation states, and lists `/etc/auto.master` entries only when that file is effective. Unknown-family selection stays undetermined when the counterpart environment file is unobserved. Compatibility: view-only; no agent, schema, route, authentication, scheduling, AI or response-authorization change; older agents retain the prior output with blocking gaps. Limits: native `automount -m` differential, `auto.master.d`, includes/text maps, nsswitch sources, unit drop-in map settings, non-triggering map-path observation, provenance, AI classification and native acceptance remain in #1375. This source update does not publish a Docker image.
+
+## 1.188.46 — 2026-12-06
+
+1. [PR #2248](https://github.com/StealthCat/MrPatchy/pull/2248): Startup Files resolves lighttpd `server.username`/`server.groupname` for piped loggers and FastCGI/SCGI backends from bounded agent-side NSS lookups of literal assignments, displays the effective UID/GID and identifies lighttpd's unknown-user/group rejections. Compatibility: additive optional agent evidence; older agents keep by-name output with a blocking gap; no schema, authentication, scheduling, AI, role or response-authorization change. Limits: only uid/gid lookup results are reported; variable-built or incomplete lookups remain gaps, `include_shell` output is not captured, and package provenance/AI classification remain in #1603. This source update does not publish a Docker image.
+
 ## 1.188.45 — 2026-12-06
 
 1. [PR #2247](https://github.com/StealthCat/MrPatchy/pull/2247): Keep the disposable MySQL 8.4 CI service datadir on tmpfs and verify its mount before pytest, reducing fsync-bound schema rebuild time while preserving all four shards and SQLite coverage. This CI-only change leaves runtime and production database behavior unchanged; the measured timing benefit is host-dependent and based on one exact-head sample.

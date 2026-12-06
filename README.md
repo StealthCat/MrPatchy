@@ -382,6 +382,10 @@ Startup Files also covers ifplugd link-change actions (`/etc/ifplugd`, `/etc/def
 
 Startup Files also captures GDM display-manager scripts and configuration (`/etc/gdm3`, `/etc/gdm`) as metadata and SHA-256 only. Earlier baselines list the new roots as in scope, and the files are not parsed or executed; which script GDM selects for each display is not evaluated yet (#1405).
 
+Startup Files resolves lighttpd `server.username` and `server.groupname` for piped loggers and FastCGI/SCGI `bin-path` backends from bounded agent-side NSS lookups of literal assignments, and shows the effective UID/GID and lighttpd's unknown-user or unknown-group rejections. Older agents, incomplete lookups and accounts built from variables or `+` keep blocking gaps. Lookup results include IDs only; `include_shell` output remains uncaptured, and package provenance and AI classification remain open in #1603.
+
+Startup Files also evaluates the autofs master map selected by the reduced `/etc/autofs.conf` and the Debian- or RPM-family service environment file. It shows the selected map and each source file's observation state, and lists `/etc/auto.master` entries only when that file is effective. Older agents, unknown host families with an unobserved counterpart file, and unsupported map sources remain undetermined with blocking gaps; native `automount -m`, includes, `auto.master.d` and broader map sources remain future work (#1375).
+
 For dpkg hosts, the Startup Files API also exposes provenance for LVM cascade files (`lvm.conf`, `lvmlocal.conf` and captured `lvm_<tag>.conf`) from bounded package-database queries, including the file and class behind each LVM program setting. Older agents and RPM hosts report this as not reported. The data describes origin only: it uses the target's unauthenticated package database, is not a safety verdict, and is not yet rendered by the UI (#1599).
 
 
