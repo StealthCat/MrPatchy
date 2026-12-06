@@ -4,8 +4,7 @@
 
 User instructions (2026-10-30 and 2026-10-31): keep the application major at **1**;
 allow independent concurrent implementation with one coordinator responsible for
-final version allocation, integration, merging and verified issue closure. Start
-with at most two active implementation streams. Existing schedules are unchanged.
+final version allocation, integration, merging and verified issue closure. The maintainer authorized up to four active implementation streams on 2026-12-01. Existing schedules are unchanged.
 
 Workers use isolated issue-owned branches and leave APP_VERSION, README.md and
 CHANGELOG.md unchanged. They document reproduction, delivered behavior, compatibility impacts
