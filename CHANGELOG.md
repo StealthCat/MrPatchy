@@ -1,3 +1,7 @@
+## 1.188.37 — 2026-12-06
+
+1. [PR #2224](https://github.com/StealthCat/MrPatchy/pull/2224): keeps an exact linked running scoring attempt in the read-only queue's running count beyond its retry threshold. Missing, interrupted and older run links retain existing age-based retry behavior. Compatibility: summary classification only; no schema, API shape, permission, scheduling or provider change. The snapshot still does not poll owner locks or infer unobserved worker liveness. This source update does not publish a Docker image.
+
 ## 1.188.36 — 2026-12-06
 
 1. [PR #2220](https://github.com/StealthCat/MrPatchy/pull/2220): prevents an aged running score from re-entering retry admission while it remains linked to an active update-scoring run whose start covers that attempt. Missing links and links to older attempts continue through existing abandoned-run recovery and retry timing. Compatibility: internal admission behavior only; no schema, API, provider, scheduler, budget or response-authorization change. The linked-run lookup runs only for aged running candidates. This source update does not publish a Docker image.
