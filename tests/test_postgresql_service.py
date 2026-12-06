@@ -367,3 +367,82 @@ def test_unit_refusal_matches_systemd_analyze(tmp_path, dropin, refused):
     assert ('Refusing' in out) is refused, out
     r = ps.evaluate(FEDORA, [(DROPIN, dropin)] if dropin else [])
     assert (r['status'] == 'rejected') is refused
+
+
+_SKIP_BASE = '[Service]\nType=notify\nEnvironment=PGDATA=/var/lib/pgsql/data\nExecStart=/usr/bin/postmaster -D ${DATADIR}\n'
+_SKIP_DROPIN = '/etc/systemd/system/postgresql.service.d/o.conf'
+
+
+@pytest.mark.parametrize('env_line', [
+    'Environment=DATADIR=/srv/pg\\x2ddata',
+    'Environment=DATADIR=%h/data',
+])
+def test_execstart_reference_to_a_name_a_skipped_line_may_assign_is_a_gap(env_line):
+    # Review of d4fef44: systemd starts these with -D /srv/pg-data and -D /root/data.
+    r = ps.evaluate(_SKIP_BASE, [(_SKIP_DROPIN, '[Service]\n' + env_line + '\n')])
+    assert r['status'] == 'unresolved' and not r['complete']
+    assert 'environment_unknown' in _kinds(r) and r['data_directory'] is None
+    gap = next(g for g in r['gaps'] if g['kind'] == 'environment_unknown')
+    assert gap['path'] == _SKIP_DROPIN and '$DATADIR' in gap['detail']
+
+
+@pytest.mark.parametrize('form', ['${DATADIR}', '$DATADIR', '/x/${DATADIR}/y'])
+def test_both_expansion_forms_check_skipped_names(form):
+    base = _SKIP_BASE.replace('-D ${DATADIR}', f'-D {form}')
+    r = ps.evaluate(base, [(_SKIP_DROPIN, '[Service]\nEnvironment=DATADIR=%h/data\n')])
+    assert r['status'] == 'unresolved' and 'environment_unknown' in _kinds(r)
+
+
+@pytest.mark.parametrize('env_line', ['Environment=OTHER=/srv/pg\\x2ddata', 'Environment=OTHER=%h/data'])
+def test_skipped_line_for_an_unreferenced_name_still_resolves(env_line):
+    r = _ev(dropins=[(DROPIN, '[Service]\n' + env_line + '\n')])
+    assert r['complete'] and r['status'] == 'starts' and r['data_directory'] == '/var/lib/pgsql/data'
+
+
+def test_later_modelled_assignment_replaces_a_skipped_name():
+    r = ps.evaluate(_SKIP_BASE, [(_SKIP_DROPIN, '[Service]\nEnvironment=DATADIR=%h/data\nEnvironment=DATADIR=/srv/pg\n')])
+    assert r['complete'] and r['data_directory'] == '/srv/pg'
+
+
+def test_environment_file_assignment_replaces_a_skipped_name():
+    dropin = '[Service]\nEnvironment=DATADIR=%h/data\nEnvironmentFile=/etc/sysconfig/pg\n'
+    r = ps.evaluate(_SKIP_BASE, [(_SKIP_DROPIN, dropin)], {'/etc/sysconfig/pg': 'DATADIR=/srv/pg\n'})
+    assert r['complete'] and r['data_directory'] == '/srv/pg'
+
+
+def test_skip_after_assignment_makes_the_name_unknown_again():
+    dropin = '[Service]\nEnvironment=DATADIR=/srv/pg\nEnvironment=X=%h D\\x41TADIR=/elsewhere\n'
+    r = ps.evaluate(_SKIP_BASE, [(_SKIP_DROPIN, dropin)])
+    assert r['status'] == 'unresolved' and 'environment_unknown' in _kinds(r)
+
+
+def test_implicit_pgdata_after_an_escaped_skipped_line_is_a_gap():
+    # Backslash escapes can spell the name: P\x47DATA assigns PGDATA in systemd.
+    base = '[Service]\nEnvironment=PGDATA=/var/lib/pgsql/data\nEnvironment=P\\x47DATA=/srv/pg\nExecStart=/usr/bin/postmaster\n'
+    r = ps.evaluate(base)
+    assert r['status'] == 'unresolved' and 'environment_unknown' in _kinds(r) and r['data_directory'] is None
+
+
+@pytest.mark.parametrize('value', ['/srv/"pg data"', "/srv/'pg'", "'/srv/pg\\x'"])
+def test_bare_variable_value_with_quotes_or_backslashes_fails_closed(value):
+    base = _SKIP_BASE.replace('-D ${DATADIR}', '-D $DATADIR').replace(
+        'Type=notify\n', 'Type=notify\nEnvironmentFile=/etc/sysconfig/pg\n')
+    r = ps.evaluate(base, [], {'/etc/sysconfig/pg': f'DATADIR={value}\n'})
+    assert r['status'] == 'unresolved' and 'exec_form' in _kinds(r) and r['data_directory'] is None
+
+
+@pytest.mark.parametrize('value, names', [
+    ('A=%h/x', {'A'}),
+    ('A=x\\x2d B=%n', {'A', 'B'}),
+    ('"PGDATA=%h"', {'PGDATA'}),
+    ('A="x PGDATA=%h"', {'A', 'PGDATA'}),
+    ('A=x\\ PGDATA=y', {'A', 'PGDATA'}),
+    ('P\\x47DATA=/x', None),
+    ('PGDATA\\x3d/x', None),
+    ('P"G"DATA=%h', None),
+    ('%i=/x', None),
+    ('A=1 %i', None),
+    ('bad-name=%h', set()),
+])
+def test_skipped_names_over_approximate_systemd_word_starts(value, names):
+    assert ps.skipped_names(value) == names

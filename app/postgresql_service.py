@@ -43,7 +43,10 @@ Rules (systemd 255 ``systemd.exec(5)``/``systemd.service(5)``, PostgreSQL 16
 
 Fail-closed rules: an unobserved environment file, unparsable or over-limit
 text, invalid UTF-8 or NUL bytes, ``%`` specifiers, backslashes in a value
-that names ``PGDATA``, quotes, backslashes, ``%`` specifiers or ``$``
+that names ``PGDATA``, an ``ExecStart=`` reference to (or, without ``-D``,
+postmaster's use of) a name that a skipped ``Environment=`` line may assign
+(``skipped_names``), a bare ``$NAME`` whose value holds quotes or
+backslashes, quotes, backslashes, ``%`` specifiers or ``$``
 forms other than ``${NAME}``/``$NAME`` in ``ExecStart=``, the ``@`` and ``:``
 command prefixes, a program that is not ``postgres``/``postmaster``, any
 postmaster option other than ``-D`` (``-c``, ``--name=value`` and the others
@@ -57,7 +60,7 @@ from __future__ import annotations
 
 import posixpath
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from .syslog_ng_service import parse_environment_file
@@ -148,6 +151,31 @@ def environment_words(value: str) -> list[str] | None:
     return words
 
 
+def skipped_names(value: str) -> set[str] | None:
+    """Names an ``Environment=`` value this contract skips may assign, or None for any name.
+
+    systemd splits the value into words at unquoted, unescaped whitespace, so
+    each of its words starts at the start of a raw whitespace-separated chunk;
+    escapes and quotes only join chunks. A chunk whose text before its first
+    ``=`` is a plain name (after any opening quotes) can only assign that
+    name. Escapes, quotes or ``%`` specifiers before the ``=``, or in a chunk
+    without one (``\\x3d`` spells ``=``), can spell any name.
+    """
+    names: set[str] = set()
+    for chunk in value.split():
+        prefix, eq, _ = chunk.partition('=')
+        if not eq:
+            if any(ch in chunk for ch in '\\%'):
+                return None
+            continue
+        prefix = prefix.lstrip('\'"')
+        if _NAME.fullmatch(prefix):
+            names.add(prefix)
+        elif any(ch in prefix for ch in '\\%\'"'):
+            return None
+    return names
+
+
 def _assignment(word: str) -> tuple[str, str] | None:
     name, eq, value = word.partition('=')
     if not eq or not _NAME.fullmatch(name):
@@ -173,10 +201,31 @@ def _merged(layers: Sequence[tuple[str, str]], gaps: _Gaps) -> dict[str, Any]:
     return out
 
 
-def _expand(word: str, env: Mapping[str, str], gaps: _Gaps) -> list[str] | None:
-    """systemd's ``$NAME``/``${NAME}`` expansion of one ExecStart word."""
+def _expand(word: str, env: Mapping[str, str], gaps: _Gaps,
+            unknown: Callable[[str], str | None] = lambda name: None) -> list[str] | None:
+    """systemd's ``$NAME``/``${NAME}`` expansion of one ExecStart word.
+
+    ``unknown(name)`` returns the path of a skipped ``Environment=`` line that
+    may have assigned ``name``, or None; referencing such a name is a blocking gap.
+    """
+    def known(name: str) -> bool:
+        path = unknown(name)
+        if path is not None:
+            gaps.add('environment_unknown',
+                     f'ExecStart references ${name}, which a skipped Environment= line may assign; its value is not modelled.',
+                     path)
+            return False
+        return True
+
     if word.startswith('$') and _NAME.fullmatch(word[1:]):
-        return [w for w in re.split('[ \t\n\r]+', env.get(word[1:], '')) if w]
+        if not known(word[1:]):
+            return None
+        value = env.get(word[1:], '')
+        if any(ch in value for ch in '\'"\\'):
+            # systemd splits a bare $NAME value with EXTRACT_UNQUOTE|EXTRACT_RELAX, which this does not model.
+            gaps.add('exec_form', f'ExecStart word {word!r} expands to a value with quotes or backslashes; systemd\'s splitting of it is not modelled.')
+            return None
+        return [w for w in re.split('[ \t\n\r]+', value) if w]
     out: list[str] = []
     i = 0
     while i < len(word):
@@ -187,6 +236,8 @@ def _expand(word: str, env: Mapping[str, str], gaps: _Gaps) -> list[str] | None:
         m = re.match(r'\$\{([A-Za-z_][A-Za-z0-9_]*)\}', word[i:])
         if not m:
             gaps.add('exec_form', f'ExecStart word {word!r} uses a $ form other than ${{NAME}} or $NAME; it is not modelled.')
+            return None
+        if not known(m.group(1)):
             return None
         out.append(env.get(m.group(1), ''))
         i += m.end()
@@ -237,21 +288,42 @@ def evaluate(fragment: Any, dropins: Sequence[tuple[str, Any]] = (),
     merged = _merged(layers, gaps)
 
     # Environment= first, in order; a later assignment of a name replaces an earlier one.
+    # A skipped line (a % specifier or backslash escapes) leaves the names it may
+    # assign unknown until a later modelled assignment replaces them.
     env: dict[str, str] = {}
+    tainted: dict[str, str] = {}
+    all_tainted_by: str | None = None
+    assigned_since: set[str] = set()
+
+    def assign(name: str, assigned: str) -> None:
+        env[name] = assigned
+        tainted.pop(name, None)
+        assigned_since.add(name)
+
+    def skip(path: str, value: str) -> None:
+        nonlocal all_tainted_by, assigned_since
+        names = skipped_names(value)
+        if names is None:
+            all_tainted_by, assigned_since = path, set()
+        else:
+            tainted.update(dict.fromkeys(names, path))
+
     for path, value in merged['Environment']:
         if '%' in value:
             if VARIABLE in value:
                 gaps.add('specifier', 'An Environment= line naming PGDATA uses a % specifier; expansion is not modelled.', path)
+            skip(path, value)
             continue
         words = environment_words(value)
         if words is None:
             if VARIABLE in value:
                 gaps.add('environment_escape', 'An Environment= line naming PGDATA uses backslash escapes; they are not modelled.', path)
+            skip(path, value)
             continue
         for word in words:
             pair = _assignment(word)
             if pair:
-                env[pair[0]] = pair[1]
+                assign(*pair)
                 if pair[0] == VARIABLE:
                     result['pgdata_source'] = {'setting': 'Environment', 'path': path}
 
@@ -278,7 +350,7 @@ def evaluate(fragment: Any, dropins: Sequence[tuple[str, Any]] = (),
         for key, assigned in parse_environment_file(text):
             pair = _assignment(f'{key}={assigned}')
             if pair:
-                env[pair[0]] = pair[1]
+                assign(*pair)
                 if pair[0] == VARIABLE:
                     result['pgdata_source'] = {'setting': 'EnvironmentFile', 'path': name}
 
@@ -287,6 +359,11 @@ def evaluate(fragment: Any, dropins: Sequence[tuple[str, Any]] = (),
             if any(w == VARIABLE or w.startswith(VARIABLE + '=') for w in value.split()):
                 gaps.add('environment_override', f'{key}= names PGDATA; it is not modelled.', path)
     result['pgdata'] = env.get(VARIABLE)
+
+    def unknown(name: str) -> str | None:
+        if name in tainted:
+            return tainted[name]
+        return all_tainted_by if all_tainted_by is not None and name not in assigned_since else None
 
     if merged['Type'] == 'oneshot':
         gaps.add('service_type', 'Type=oneshot is not how PostgreSQL units start the server; it is not modelled.')
@@ -308,7 +385,7 @@ def evaluate(fragment: Any, dropins: Sequence[tuple[str, Any]] = (),
         return done()
     argv: list[str] = []
     for word in (w for w in re.split('[ \t\n\r]+', command) if w):
-        expanded = _expand(word, env, gaps)
+        expanded = _expand(word, env, gaps, unknown)
         if expanded is None:
             return done()
         argv.extend(expanded)
@@ -342,6 +419,10 @@ def evaluate(fragment: Any, dropins: Sequence[tuple[str, Any]] = (),
             result['status'] = 'rejected'
             result['reason'] = f'postmaster rejects the positional argument {arg!r} and exits'
             return done()
+    if data_dir is None and unknown(VARIABLE) is not None:
+        gaps.add('environment_unknown', 'Without -D postmaster uses PGDATA, which a skipped Environment= line may assign; its value is not modelled.',
+                 unknown(VARIABLE))
+        return done()
     if data_dir is None and result['pgdata']:
         data_dir, source = result['pgdata'], 'environment'
     if not data_dir:
