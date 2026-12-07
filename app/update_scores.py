@@ -517,7 +517,9 @@ def _execute_admitted_batch(run_id, model, key, batch, host_ids, *,
     ids = [item['id'] for item in batch]
     with ai_runs.track('update_scoring', model, subject=f'{len(batch)} pending updates',
                        host_ids=host_ids, run_id=run_id):
-        with host_lifecycle.activity(host_ids, 'ai'):
+        with ExitStack() as activity:
+            with ai_runs.measure('host_activity_wait'):
+                activity.enter_context(host_lifecycle.activity(host_ids, 'ai'))
             ai_runs.timing('admission', admission_seconds)
             # An unknown timestamp could belong to the oldest update.
             # Capture only diagnostic age, separate from provider evidence.
