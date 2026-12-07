@@ -151,8 +151,9 @@ def _origin(path: str, sha256: Any, records: dict[str, dict[str, Any]]) -> tuple
 def script_origins(scripts: Any, provenance: Any) -> dict[str, Any]:
     """Attach file provenance to the root scripts a ``gdm_scripts.evaluate()`` result says GDM runs.
 
-    Each script yields ``{'phase', 'path', 'selector', 'name', 'runs_for', 'failure_aborts_login',
-    'sha256', 'file_provenance', 'file_basis'}``. A script whose selection digest differs from the
+    Each script yields ``{'phase', 'path', 'selector', 'name', 'runs_for', 'applies_to',
+    'failure_aborts_login', 'sha256', 'file_provenance', 'file_basis'}``. ``applies_to`` is the phase's
+    display applicability from ``gdm_scripts`` (``Init`` runs for legacy Xorg displays only). A script whose selection digest differs from the
     digest its provenance record was computed from is ``unknown`` with basis
     ``observation_digest_mismatch``, because the two observations saw different bytes.
 
@@ -200,6 +201,7 @@ def script_origins(scripts: Any, provenance: Any) -> dict[str, Any]:
                 return result
             entry = {'phase': phase['phase'], 'path': path, 'selector': script.get('selector'),
                      'name': script.get('name'), 'runs_for': script.get('runs_for'),
+                     'applies_to': phase.get('applies_to'),
                      'failure_aborts_login': phase.get('failure_aborts_login') is True,
                      'sha256': script.get('sha256')}
             if not in_scope or not gdm_path(path) or path == DAEMON_CONFIG:

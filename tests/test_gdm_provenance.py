@@ -404,3 +404,14 @@ def test_daemon_config_is_never_reported_as_a_script_origin():
     entry = next(e for e in origins['scripts'] if e['path'] == CUSTOM_CONF)
     assert (entry['file_provenance'], entry['file_basis']) == ('unknown', 'outside_contract_scope')
     assert origins['complete'] is False
+
+
+def test_init_origin_reports_legacy_xorg_only_applicability():
+    """#2316: GDM 46.2 runs Init only for legacy Xorg displays, never for XDMCP or remote-login ones."""
+    origins = gp.script_origins(scripts(), gp.evaluate(STOCK, SEARCH, PACKAGES))
+    by_script = {entry['path']: entry for entry in origins['scripts']}
+    assert by_script[INIT]['phase'] == 'Init'
+    assert by_script[INIT]['applies_to'] == 'legacy_xorg_displays'
+    assert 'xdmcp' not in by_script[INIT]['applies_to']
+    for path in (POSTLOGIN_SAMPLE, PRESESSION, POSTSESSION):
+        assert by_script[path]['applies_to'] == 'user_sessions'
