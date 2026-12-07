@@ -1,3 +1,7 @@
+## 1.189.22 — 2026-12-07
+
+1. [PR #2324](https://github.com/StealthCat/MrPatchy/pull/2324): Add a pure fwupd BIOS settings contract that normalizes typed, bounded and redacted records. Malformed or unnamed entries and conflicting/unparseable `pending_reboot` evidence are disclosed rather than appearing complete; string bounds are enforced when supplied. Compatibility: additive, existing records without string bounds retain their behavior, and `authorization` remains false. Limits: no collection, persistence or setting changes are wired; the fixture is not hardware evidence. Bridge collection, UI, baselines, exceptions and reviewed changes remain outside this delivery.
+
 ## 1.189.21 — 2026-12-07
 
 1. [PR #2315](https://github.com/StealthCat/MrPatchy/pull/2315): Add a pure fwupd-published firmware advisory contract for per-device exposure and coverage. Unidentifiable or malformed release rows and fixes limited to another firmware branch remain unknown rather than implying a fix or clean coverage. Only verified metadata counts as published; stale, failed and unordered-version evidence stays unknown. Compatibility: additive and not yet wired to collection or UI; no schema, agent, route, authorization or response-action changes, and `authorization` remains false. Limits: bridge collection and persistence, CVE-exposure integration, BIOS settings, baselines, exceptions, reviewed changes and UI remain outside this delivery.
