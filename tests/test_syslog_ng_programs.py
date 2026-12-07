@@ -233,6 +233,20 @@ def test_relative_include_search_order_and_missing_include():
     assert unknown['starts'] and codes(unknown) == ['file_not_observed'] and not unknown['complete']
 
 
+@pytest.mark.parametrize('config,path,message', [
+    ('destination d { program("unfinished); };', CONF,
+     'Could not tokenize this syslog-ng configuration file.'),
+    ('destination d { program; };', CONF,
+     'Malformed syslog-ng driver definition.'),
+    ('destination d { program("logger");', None,
+     'Malformed or incomplete syslog-ng configuration statement.'),
+])
+def test_public_syntax_gaps_use_fixed_detail(config, path, message):
+    result = run(config)
+    assert not result['complete']
+    assert result['gaps'] == [{'code': 'syntax', 'path': path, 'detail': message, 'blocking': True}]
+
+
 def test_fail_closed_inputs():
     assert codes(sp.resolve({}, {})) == ['file_not_observed']
     assert codes(sp.resolve({CONF: b'\xff'}, {})) == ['invalid_utf8']
