@@ -1,5 +1,5 @@
 """Read-only review of bounded stored startup metadata and parsed cron jobs, never job/default attestation."""
-from . import fail2ban_jails, autofs_program_maps, ifplugd_hotplug, ifplugd_init, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_command_line, dhcpd_execute, dovecot_services, git_system_config, haproxy_programs, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_ipsec_conf, strongswan_updown, syslog_ng_programs, syslog_ng_service
+from . import fail2ban_jails, autofs_program_maps, ifplugd_hotplug, ifplugd_init, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_command_line, dhcpd_execute, dovecot_services, gdm_scripts, git_system_config, haproxy_programs, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_ipsec_conf, strongswan_updown, syslog_ng_programs, syslog_ng_service
 from . import autofs_provenance, lvm_provenance, request_key_provenance
 from .db import Host
 from .incidents import digest
@@ -117,7 +117,7 @@ GAPS=[
     'pam_namespace: /etc/security/namespace.conf, the /etc/security/namespace.d drop-in directory and the default init script /etc/security/namespace.init are hashed as startup files, as metadata and SHA-256 only, by agents that report them. The mode shows whether namespace.init is executable. Agents that report them also reduce namespace.conf and each non-hidden namespace.d/*.conf drop-in, from the hashed bytes, to the lines pam_namespace reads (comments and blank lines dropped; a line over 8192 characters is withheld and more than 1024 lines truncate, either making the view incomplete). This view evaluates which polyinstantiated directories they configure, which init script (namespace.init or a per-directory iscript=) runs as root on every session open with which argv, whether the script state from the recorded mode makes the session fail, and whether a configuration error fails every session. The Linux-PAM version that decides the argv form is not verified. Which PAM services load pam_namespace.so and with which arguments, iscript= programs outside /etc/security/namespace.d, the rest of /etc/security, the polyinstantiated instance directories, whether any session uses pam_namespace and the scripts\' behaviour are not observed or evaluated. A custom /etc/security path saved earlier keeps its own scope and leaves these three paths to built-in scope.',
     'HAProxy: the /etc/haproxy directory (haproxy.cfg, the RPM-family conf.d directory, error pages, Lua files and any other files it holds, including certificates and keys, as metadata and SHA-256 only) and the Debian-family /etc/default/haproxy or RPM-family /etc/sysconfig/haproxy unit environment files (which supply CONFIG, EXTRAOPTS and OPTIONS) are hashed as startup files. Agents that report it tokenize /etc/haproxy/haproxy.cfg and each .cfg file the RPM-family unit loads from /etc/haproxy/conf.d, from the hashed bytes, with the HAProxy 2.8 parse_line rules and keep only the words the evaluation reads (section headers, dot directives, check-type options, external-check, master-worker, chroot, lua-load, default-path and program command lines in full; server, user and group lines with their first value; every other line as its keyword alone, so userlist passwords and stats credentials stay on the host). This view shows which program sections the master process starts with which argv and as which user, which external-check commands workers fork for health checks, and which lua-load and lua-load-per-thread files run as root while the configuration is parsed. command and lua-load values use the same best-effort redaction as cron commands, and kept text is bounded to 512 characters; either makes the view incomplete, as does a line using $.SECTION. The conf.d files are evaluated after haproxy.cfg as one configuration, in the order HAProxy loads them: entries whose name does not start with a dot and whose first .cfg ends the name, sorted by byte value (HAProxy does not set a locale); directories and other non-regular entries are skipped, as HAProxy skips them. The Debian-family unit loads haproxy.cfg only, so entries from conf.d run there only when the unit is changed. A conf.d file from an older agent, not UTF-8 or behind a symlink, a symlinked conf.d directory and an incomplete /etc/haproxy inventory are blocking gaps. Configuration files and Lua files outside /etc/haproxy, the -f arguments set in the service unit or a drop-in, the startup working directory, whether haproxy runs and the programs, check commands and Lua code themselves are not observed or evaluated. A custom /etc/default or /etc/sysconfig path saved earlier keeps its own scope and leaves these files to built-in scope.',
     'Exim: agents that report them hash every file under the Debian-family /etc/exim4 directory (exim4.conf.template, conf.d, update-exim4.conf.conf and any other files it holds), the generated /var/lib/exim4 directory (config.autogenerated, which update-exim4.conf writes and the Debian-family exim4 daemon reads) and the RPM-family /etc/exim directory (exim.conf), as startup files, metadata and SHA-256 only. While Exim handles mail, a driver = pipe transport runs its command as the transport or router account, a queryprogram router runs its command as command_user, and ${run} and ${perl} expansions and perl_startup run code in the Exim process. The files are not yet parsed, so which transports, routers, commands and accounts they configure, files they .include from elsewhere, the binary\'s built-in macros, a configure file outside these directories, whether Exim is installed or running, filter and alias files and the programs themselves are not evaluated.',
-    'GDM: agents that report them hash every file under the Debian-family /etc/gdm3 directory and the upstream and RPM-family /etc/gdm directory (the Init, PostLogin, PreSession and PostSession script directories, custom.conf or daemon.conf, Xsession and any other files they hold) as startup files, metadata and SHA-256 only. gdm runs, as root, the first executable regular file among <phase>/<display name>, <phase>/<remote host> and <phase>/Default in each of those script directories: Init when it starts a legacy Xorg or XDMCP display, PostLogin and PreSession before the user session starts (a non-zero exit blocks the login) and PostSession after it ends. The mode in the inventory shows each script\'s execute bits. The files are not yet evaluated, so which script runs for which display, whether custom.conf enables Wayland or XDMCP and whether a script would block logins are not assessed. Display names and remote hosts in use, whether gdm is installed or running, GDMCONFDIR values compiled into other builds, symlink targets outside these directories and the scripts\' behaviour are not observed or evaluated.',
+    'GDM: agents that report them hash every file under the Debian-family /etc/gdm3 directory and the upstream and RPM-family /etc/gdm directory (the Init, PostLogin, PreSession and PostSession script directories, custom.conf or daemon.conf, Xsession and any other files they hold) as startup files, metadata and SHA-256 only. gdm runs, as root, the first executable regular file among <phase>/<display name>, <phase>/<remote host> and <phase>/Default in each of those script directories: Init when it starts a legacy Xorg display (never for XDMCP, remote-login or user-display-server sessions), PostLogin and PreSession before the user session starts (a non-zero exit blocks the login) and PostSession after it ends. This view evaluates each directory\'s stored metadata (whether each candidate is a regular file with an execute bit) to show, per phase, every script gdm could run, the display name or remote host that selects it, whether its failure blocks the login, and the inert entries. Symlinked scripts are not followed and an incomplete inventory leaves the evaluation incomplete, both as blocking gaps; an empty directory is indistinguishable from an absent one and runs nothing either way. Which of the two directories the installed gdm reads (its compiled GDMCONFDIR), the effective GDM display configuration (custom.conf and the /run/gdm/custom.conf runtime override, which decide whether gdm starts a legacy Xorg display, and so whether Init runs at all, and whether XDMCP is enabled), display names and remote hosts in use, whether gdm is installed or running, symlink targets, package provenance and the scripts\' contents and behaviour are not observed or evaluated.',
     'D-Bus system bus: agents that report them list /usr/local/share/dbus-1/system-services, /usr/share/dbus-1/system-services and /lib/dbus-1/system-services once each and hash their top-level *.service files, as metadata and SHA-256 only (symlinked files are recorded, not followed, and at most 128 files per directory are captured). When any client asks for a name that is not yet owned, dbus-daemon --system either asks systemd to start the file\'s SystemdService= unit or has the setuid-root dbus-daemon-launch-helper run its Exec= command as its User=, usually root. On merged-usr hosts /lib is a symlink to usr/lib and is not followed: the /lib directory is reported missing when /usr/lib/dbus-1/system-services is also absent, and is a coverage gap otherwise. A saved custom path that equals, contains or is inside one of these directories keeps its own walk instead of the listing. The files are not yet parsed, so which name each file activates, its Exec command, User and SystemdService, <servicedir> entries in /etc/dbus-1/system.conf, /usr/share/dbus-1/system.conf and system.d, session-bus services, whether dbus-daemon runs and the programs themselves are not evaluated.',
     'Symlink targets are recorded, not followed. Custom scope does not imply individual jobs or referenced scripts were inspected.',
     'Package ownership/default authenticity and custom-versus-vendor origin are not assessed; no AI classification is made.',
@@ -2173,6 +2173,49 @@ def _dkms_hook_executables(result,entries):
     return executables
 
 
+GDM_CONFDIRS={'/etc/gdm3':'debian','/etc/gdm':'rpm'}
+
+
+def _gdm_file(entry,gaps):
+    """One stored row as the stat() observation gdm_scripts takes. A symlink is recorded, not followed,
+    so what stat() reports through it is unknown."""
+    if entry['kind']=='regular':
+        return {'state':'present','kind':'regular','executable':bool(entry['mode']&0o111),'sha256':entry['sha256']}
+    gaps.append({'code':'symlink_not_followed','path':entry['path']})
+    return {'state':'unknown'}
+
+
+def gdm_view(inventory,confdir):
+    """Evaluate app/gdm_scripts over the stored metadata of one GDM configuration directory (#1405 increment 3).
+
+    The agent records regular files (mode and SHA-256) and symlinks (target, not followed), but no
+    directories. A phase directory is present when a row lies beneath it, and its listing is the set of
+    names directly beneath it; a name with rows below it is a directory. An unreported path is absent only
+    when the walk collected the whole scope with no gap; an empty directory looks the same and, like an
+    absent path, never runs. Nothing is read, sourced or run. Never a safety verdict and never authorizes
+    a response."""
+    if confdir not in GDM_CONFDIRS or confdir not in inventory['scope']:return None
+    prefix=confdir+'/';collected=inventory['state']=='collected';missing=confdir in inventory['missing_roots']
+    entries={e['path']:e for e in inventory['entries'] if e['path'].startswith(prefix)}
+    gaps=[] if collected else [{'code':'inventory_incomplete'}]
+    paths={};listings={}
+    for phase in gdm_scripts.PHASES:
+        directory=prefix+phase;below=sorted(p for p in entries if p.startswith(directory+'/'))
+        if directory in entries:paths[directory]=_gdm_file(entries[directory],gaps)
+        elif below:
+            paths[directory]={'state':'present','kind':'directory'}
+            names=sorted({p[len(directory)+1:].split('/',1)[0] for p in below});listings[directory]=names
+            for name in names:
+                child=directory+'/'+name
+                paths[child]=_gdm_file(entries[child],gaps) if child in entries else {'state':'present','kind':'directory'}
+        elif collected or missing:paths[directory]={'state':'absent'}
+    result=gdm_scripts.evaluate({'confdir':confdir,'paths':paths,'listings':listings})
+    result['gaps']=gaps+result['gaps'];result['complete']=not result['gaps']
+    result.update(family=GDM_CONFDIRS[confdir],directory_present=not missing,
+                  origin='not_assessed',authorizes_response=False)
+    return result
+
+
 def dkms_view(inventory):
     """Evaluate app/dkms_hooks over the agents' reduced /etc/dkms files: the framework chain dkms sources as root
     (and the dkms_tree it sets), and each per-module override's hook, MAKE and CLEAN assignments. Module dkms.conf
@@ -3178,6 +3221,10 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
     if persistence.DKMS_DIR in inventory['scope']:
         holder=next((r for r in rows if r['path']==persistence.DKMS_FRAMEWORK),None) or next((r for r in rows if r['mechanism'] in ('dkms','dkms_modules')),None)
         if holder is not None:holder['dkms']=dkms_view(inventory)
+    # One GDM script evaluation per configuration directory (#1405 increment 3), on its first listed row.
+    for confdir in GDM_CONFDIRS:
+        holder=next((r for r in rows if r['path'].startswith(confdir+'/')),None)
+        if holder is not None:holder['gdm']=gdm_view(inventory,confdir)
     # One fail2ban evaluation (#1263 increment 3), on jail.conf when it is listed, otherwise the first /etc/fail2ban row.
     if persistence.FAIL2BAN_DIR in inventory['scope']:
         holder=next((r for r in rows if r['path']==FAIL2BAN_JAIL_CONF),None) or next((r for r in rows if r['mechanism']=='fail2ban'),None)
