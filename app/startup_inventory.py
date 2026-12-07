@@ -1,6 +1,6 @@
 """Read-only review of bounded stored startup metadata and parsed cron jobs, never job/default attestation."""
 from . import fail2ban_jails, autofs_program_maps, ifplugd_hotplug, ifplugd_init, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_command_line, dhcpd_execute, dovecot_services, git_system_config, haproxy_programs, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_ipsec_conf, strongswan_updown, syslog_ng_programs, syslog_ng_service
-from . import lvm_provenance, request_key_provenance
+from . import lvm_provenance, request_key_provenance, syslog_ng_provenance
 from .db import Host
 from .incidents import digest
 import ast
@@ -1456,7 +1456,47 @@ def syslog_ng_view(inventory):
             'fatal':[{k:(v[:300] if isinstance(v,str) else v) for k,v in f.items()} for f in result['fatal'][:20]],
             'files':result['files'][:100],'gaps':gaps[:64],'notes':[n[:300] for n in result['notes'][:20]],
             'not_observed':result['not_observed'],'origin':'not_assessed','authorizes_response':False,
-            'contract_version':result['contract_version'],'source_versions':result['source_versions']}
+            'contract_version':result['contract_version'],'source_versions':result['source_versions'],
+            'provenance':syslog_ng_provenance_view(inventory,result)}
+
+
+SYSLOG_NG_PROVENANCE_GAPS=24
+_SYSLOG_NG_ORIGIN_KEYS=('kind','context','object','driver','hook','status','path','line','file_provenance','file_basis')
+
+
+def syslog_ng_provenance_view(inventory,resolution):
+    """Package provenance of the syslog-ng files from agent dpkg-query evidence (#1570 increment 11).
+
+    ``state`` is ``not_reported`` (older agent, or a host without a dpkg database), ``query_failed``,
+    ``too_many_files`` or ``evaluated``. ``records`` come from app/syslog_ng_provenance: custom, modified,
+    unverifiable or unknown, never ``verified_default``. ``commands`` gives the file and class behind each
+    command in the resolution (and a confgen generator's use site), ``configuration_files`` and
+    ``environment_files`` the class of every file read, and ``review`` what is not shown to match the
+    package. Never a safety verdict and never authorizes a response."""
+    data=inventory.get('syslog_ng_dpkg')
+    base={'records':{},'commands':[],'configuration_files':[],'environment_files':[],'review':[],'complete':False,
+          'gaps':[],'safety':'not_assessed','authorizes_response':False}
+    if data is None:
+        return {**base,'state':'not_reported','gaps':[{'code':'provenance_not_reported','detail':'The agent did not report package-database evidence for syslog-ng files (older agent or a host without dpkg).'}]}
+    if data['error'] is not None:
+        return {**base,'state':data['error'],'gaps':[{'code':data['error'],'detail':'dpkg-query evidence for syslog-ng files was not collected.'}]}
+    sha={e['path']:e['sha256'] for e in inventory['entries'] if 'syslog_ng' in e or 'syslog_ng_options' in e}
+    files=[{'path':f['path'],'sha256':sha[f['path']],'md5':f['md5']} for f in data['files']]
+    result=syslog_ng_provenance.evaluate(files,data['search'],data['packages'])
+    origins=syslog_ng_provenance.program_origins(resolution,result)
+    def text(value):return value[:300] if isinstance(value,str) else value
+    records={r['path']:{k:r.get(k) for k in ('provenance','basis','verification','syslog_ng_file')}|{'gaps':[{'code':g['code'],'detail':text(g['detail'])} for g in r['gaps'][:8]]}
+             for r in result['records']}
+    commands=[]
+    for command in origins['commands'][:200]:
+        row={k:text(command.get(k)) for k in _SYSLOG_NG_ORIGIN_KEYS}
+        if 'used_at' in command:row['used_at']={k:text(command['used_at'].get(k)) for k in ('path','line','file_provenance','file_basis')}
+        commands.append(row)
+    gaps=[{'code':g['code'],'detail':text(g['detail']),**({'path':g['path']} if g.get('path') else {})} for g in result['gaps']+origins['gaps']]
+    return {**base,'state':'evaluated','records':records,'commands':commands,
+            'configuration_files':[{k:text(v) for k,v in f.items()} for f in origins['configuration_files'][:100]],
+            'environment_files':origins['environment_files'],'review':[text(r) for r in origins['review'][:100]],
+            'complete':result['complete'] and origins['complete'],'gaps':gaps[:SYSLOG_NG_PROVENANCE_GAPS]}
 
 
 def ifplugd_defaults_state(entry):
