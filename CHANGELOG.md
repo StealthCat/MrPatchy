@@ -1,3 +1,7 @@
+## 1.189.15 — 2026-12-07
+
+1. [PR #2290](https://github.com/StealthCat/MrPatchy/pull/2290): Add a pure provenance contract for autofs master-map selection and its files. Path-matched ucf template digests remain `unverifiable`, never verified defaults; edited files remain reviewable, and the view separates evidence coverage from human review. Compatibility: additive internal module and tests only; no agent collection, schema, API, UI, auth, scheduling, AI or response-authorization change. Limits: agent evidence collection and Startup Files provenance display, RPM-family provenance, map/include coverage, native differential and AI classification remain outstanding, so #1375 stays partial. This source update does not publish a Docker image.
+
 ## 1.189.14 — 2026-12-07
 
 1. [PR #2289](https://github.com/StealthCat/MrPatchy/pull/2289): Resolve the built-in `scl-root` to `/usr/share/syslog-ng/include/scl` in the pure syslog-ng command contract, so the stock `getvirtconsole` confgen reports its concrete `tty10.sh` path; redefined built-ins remain unresolved and the generated-output gap stays blocking. Compatibility: output shape is unchanged; no schema, agent, route, auth, scheduling, AI or response-authorization change. Limits: the package value was inspected statically in this increment, not executed; `SYSLOGNG_PREFIX` relocation, generated confgen output, and collection of the SCL tree remain unobserved, so #1570 is partial and this is not a safety verdict. This source update does not publish a Docker image.
