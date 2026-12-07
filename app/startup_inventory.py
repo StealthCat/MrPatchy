@@ -112,7 +112,7 @@ GAPS=[
     'fail2ban: agents that report it hash every file under /etc/fail2ban (jail.conf, jail.local, the jail.d drop-ins, action.d, filter.d, fail2ban.conf, fail2ban.d, the paths-*.conf files and any other files it holds) as startup files, metadata and SHA-256 only. fail2ban-server runs as root: every enabled jail runs the actionstart, actioncheck, actionban, actionunban, actionflush and actionstop shell commands of the actions it names, as root, and loads any *.py action from action.d as Python code into the root server. Agents that reduce the jail files (jail.conf, jail.local, jail.d, paths-*.conf) report only the settings the jail contract reads, with secret-named values withheld, and Startup Files shows which jails start and the actions each names. The commands in the action and filter files, an alternate configuration directory passed with -c, the log files jails watch, whether fail2ban is installed or fail2ban-server runs, and the Python actions themselves are not observed or evaluated.',
     'Squid: the /etc/squid directory (squid.conf, conf.d and any other files it holds, such as cachemgr.conf, mime.conf or errorpage.css, as metadata and SHA-256 only; helper credentials, cachemgr passwords and other values are never stored) is hashed as startup files. Agents that report it split /etc/squid/squid.conf and every other regular file under /etc/squid, from the hashed bytes, into the logical lines Squid 6.10 reads (first-CR cut, # comments, backslash continuation and the 8 KiB line limit), and this view shows the url_rewrite_program, store_id_program, auth_param program and external_acl_type helpers squid starts for proxied requests, with their executable, argv and whether they run as cache_effective_user or the compiled-in default account. Only helper, include, if/else/endif, cache_effective_user/group and configuration_includes_quoted_values lines keep their text, and other helper directives keep only their name; every other value, including cachemgr passwords, stays on the host. Helper lines use the same best-effort redaction as cron commands and kept text is bounded to 512 characters; either makes the view incomplete. Absolute include paths below /etc/squid are resolved from a complete inventory with the glob(3) rules squid uses (the matches of each word sorted, * and ? never matching a leading dot, no match being fatal) and the matched files are evaluated; includes outside /etc/squid or relative to the squid working directory, bracket expressions and wildcards in directory names, symlinks, matched directories, files from older agents or not UTF-8, an incomplete inventory and several matches whose order would depend on the squid locale are blocking gaps. Empty directories are not recorded by the inventory. Per-process macros, the RPM-family /etc/sysconfig/squid options file, configuration passed with squid -f or set in the service unit, the compiled-default helpers (unlinkd, pinger, logfile daemon) and SSL helper programs, whether squid runs and the helper programs themselves are not observed or evaluated.',
     'DKMS: the /etc/dkms directory (framework.conf, the framework.conf.d drop-ins, per-module overrides such as <module>.conf or <module>-<version>.conf, and any other files it holds, such as signing helpers or packaging templates) is hashed as startup files by agents that report it. dkms sources framework.conf, every framework.conf.d/*.conf file and each matching per-module override with bash as root on every add, build, install, status and remove, including when a kernel package or module package triggers it, so any line in them runs as root. Agents that report them also reduce framework.conf, each non-hidden framework.conf.d/*.conf drop-in and each top-level /etc/dkms/*.conf override, from the hashed bytes, to their non-comment lines (a line the best-effort credential redaction would change or over 4096 characters is withheld by number, and more than 1024 lines truncate; either makes the view incomplete). This view evaluates them with the dkms 3.0.11 rules: the framework files in source order, whether each holds only literal assignments, the dkms_tree and sign_file they set, and each override\'s POST_ADD, PRE_BUILD, POST_BUILD, PRE_INSTALL, POST_INSTALL and POST_REMOVE hook and MAKE, MAKE_MATCH and CLEAN values, including values dkms re-parses and command substitutions that run when it sources them. Agents that report it also list /usr/src once (never walking the source trees) and reduce each /usr/src/<module>-<version>/dkms.conf the same way; when the file\'s literal PACKAGE_NAME and PACKAGE_VERSION name its directory, this view evaluates that module\'s chain (dkms.conf, then its /etc/dkms overrides) and shows where each hook program would run from. For each literal hook path a module dkms.conf names, agents that report it also give the lstat kind and execute bit of that path inside /usr/src/<module>-<version> (without following symlinks or reading the file), so this view shows whether dkms runs or skips the hook, assuming the dkms tree source link points there and build is its cp -a copy. Modules whose source tree is elsewhere, which modules are actually added to the dkms tree (/var/lib/dkms) and for which kernels, the contents of the hook scripts, the bits of hooks set by /etc/dkms overrides or through symlinks, which MAKE a kernel selects, the kernel postinst.d hooks that start dkms, whether dkms is installed and the programs themselves are not observed or evaluated, so the result is never complete.',
-    'ifplugd: agents that report it hash every file under /etc/ifplugd (ifplugd.action, the action.d programs and any other files it holds) and the Debian-family /etc/default/ifplugd defaults file as startup files, metadata and SHA-256 only. ifplugd runs its -r program, by default /etc/ifplugd/ifplugd.action, as root on every link up and down, and the stock action script hands the event to run-parts over /etc/ifplugd/action.d, so a new or changed executable there runs as root on the next cable or carrier change. The init script and the udev hotplug agent (/lib/udev/ifplugd.agent) source /etc/default/ifplugd as root shell code, and its INTERFACES, HOTPLUG_INTERFACES and ARGS values decide which daemons start with which options. Agents that report it also reduce /etc/default/ifplugd to the INTERFACES, HOTPLUG_INTERFACES, ARGS, ARGS_*, IFPLUGD and DAEMON assignments (other values are withheld), and this view evaluates which ARGS the init script and the udev agent pass. Those agents also list /sys/class/net read-only (each interface name, whether it has a device entry and its type) and report whether /usr/sbin/ifplugd passes the executable test of the udev agent, so this view resolves which interfaces get a daemon at boot and on hotplug. That listing is taken at collection time, not at boot or at the hotplug event, and an older agent, an unreadable listing or an unexpected interface name keeps interface selection a blocking gap. The /etc/ifplugd files are not yet parsed, so which run program each daemon uses and which action.d programs run, in which order, are not evaluated. The udev rule and agent under /lib/udev, the init script itself, options set in a service unit or on the command line, whether ifplugd is installed or runs and the programs themselves are not observed or evaluated. A custom /etc/default path saved earlier keeps its own scope and leaves the defaults file to built-in scope.',
+    'ifplugd: agents that report it hash every file under /etc/ifplugd (ifplugd.action, the action.d programs and any other files it holds) and the Debian-family /etc/default/ifplugd defaults file as startup files, metadata and SHA-256 only. ifplugd runs its -r program, by default /etc/ifplugd/ifplugd.action, as root on every link up and down, and the stock action script hands the event to run-parts over /etc/ifplugd/action.d, so a new or changed executable there runs as root on the next cable or carrier change. The init script and the udev hotplug agent (/lib/udev/ifplugd.agent) source /etc/default/ifplugd as root shell code, and its INTERFACES, HOTPLUG_INTERFACES and ARGS values decide which daemons start with which options. Agents that report it also reduce /etc/default/ifplugd to the INTERFACES, HOTPLUG_INTERFACES, ARGS, ARGS_*, IFPLUGD and DAEMON assignments (other values are withheld), and this view evaluates which ARGS the init script and the udev agent pass. Those agents also list /sys/class/net read-only (each interface name, whether it has a device entry and its type) and report whether /usr/sbin/ifplugd passes the executable test of the udev agent, so this view resolves which interfaces get a daemon at boot and on hotplug. That listing is taken at collection time, not at boot or at the hotplug event, and an older agent, an unreadable listing or an unexpected interface name keeps interface selection a blocking gap. The /etc/ifplugd action files are not yet parsed for daemon-specific ARGS overrides (-r, -x and -I); the API evaluates the default run program and action.d listing from stored metadata, including run-parts ordering. Package provenance, the init/udev program contents and whether ifplugd runs are not evaluated. The udev rule and agent under /lib/udev, the init script itself, options set in a service unit or on the command line, whether ifplugd is installed or runs and the programs themselves are not observed or evaluated. A custom /etc/default path saved earlier keeps its own scope and leaves the defaults file to built-in scope.',
     'pam_namespace: /etc/security/namespace.conf, the /etc/security/namespace.d drop-in directory and the default init script /etc/security/namespace.init are hashed as startup files, as metadata and SHA-256 only, by agents that report them. The mode shows whether namespace.init is executable. Agents that report them also reduce namespace.conf and each non-hidden namespace.d/*.conf drop-in, from the hashed bytes, to the lines pam_namespace reads (comments and blank lines dropped; a line over 8192 characters is withheld and more than 1024 lines truncate, either making the view incomplete). This view evaluates which polyinstantiated directories they configure, which init script (namespace.init or a per-directory iscript=) runs as root on every session open with which argv, whether the script state from the recorded mode makes the session fail, and whether a configuration error fails every session. The Linux-PAM version that decides the argv form is not verified. Which PAM services load pam_namespace.so and with which arguments, iscript= programs outside /etc/security/namespace.d, the rest of /etc/security, the polyinstantiated instance directories, whether any session uses pam_namespace and the scripts\' behaviour are not observed or evaluated. A custom /etc/security path saved earlier keeps its own scope and leaves these three paths to built-in scope.',
     'HAProxy: the /etc/haproxy directory (haproxy.cfg, the RPM-family conf.d directory, error pages, Lua files and any other files it holds, including certificates and keys, as metadata and SHA-256 only) and the Debian-family /etc/default/haproxy or RPM-family /etc/sysconfig/haproxy unit environment files (which supply CONFIG, EXTRAOPTS and OPTIONS) are hashed as startup files. Agents that report it tokenize /etc/haproxy/haproxy.cfg and each .cfg file the RPM-family unit loads from /etc/haproxy/conf.d, from the hashed bytes, with the HAProxy 2.8 parse_line rules and keep only the words the evaluation reads (section headers, dot directives, check-type options, external-check, master-worker, chroot, lua-load, default-path and program command lines in full; server, user and group lines with their first value; every other line as its keyword alone, so userlist passwords and stats credentials stay on the host). This view shows which program sections the master process starts with which argv and as which user, which external-check commands workers fork for health checks, and which lua-load and lua-load-per-thread files run as root while the configuration is parsed. command and lua-load values use the same best-effort redaction as cron commands, and kept text is bounded to 512 characters; either makes the view incomplete, as does a line using $.SECTION. The conf.d files are evaluated after haproxy.cfg as one configuration, in the order HAProxy loads them: entries whose name does not start with a dot and whose first .cfg ends the name, sorted by byte value (HAProxy does not set a locale); directories and other non-regular entries are skipped, as HAProxy skips them. The Debian-family unit loads haproxy.cfg only, so entries from conf.d run there only when the unit is changed. A conf.d file from an older agent, not UTF-8 or behind a symlink, a symlinked conf.d directory and an incomplete /etc/haproxy inventory are blocking gaps. Configuration files and Lua files outside /etc/haproxy, the -f arguments set in the service unit or a drop-in, the startup working directory, whether haproxy runs and the programs, check commands and Lua code themselves are not observed or evaluated. A custom /etc/default or /etc/sysconfig path saved earlier keeps its own scope and leaves these files to built-in scope.',
     'Exim: agents that report them hash every file under the Debian-family /etc/exim4 directory (exim4.conf.template, conf.d, update-exim4.conf.conf and any other files it holds), the generated /var/lib/exim4 directory (config.autogenerated, which update-exim4.conf writes and the Debian-family exim4 daemon reads) and the RPM-family /etc/exim directory (exim.conf), as startup files, metadata and SHA-256 only. While Exim handles mail, a driver = pipe transport runs its command as the transport or router account, a queryprogram router runs its command as command_user, and ${run} and ${perl} expansions and perl_startup run code in the Exim process. The files are not yet parsed, so which transports, routers, commands and accounts they configure, files they .include from elsewhere, the binary\'s built-in macros, a configure file outside these directories, whether Exim is installed or running, filter and alias files and the programs themselves are not evaluated.',
@@ -1811,6 +1811,87 @@ def pam_namespace_text_search(entry):
     return ' '.join(i['text'] for i in entry.get('pam_namespace',{}).get('lines',()))
 
 
+def ifplugd_actions_view(inventory):
+    """Evaluate app/ifplugd_actions for the default -r program, /etc/ifplugd/ifplugd.action, from the stored
+    Startup Files metadata (#1377 increment 8): the run target's kind, mode and SHA-256 and the recorded
+    /etc/ifplugd/action.d entries. Executability is any execute bit, as access(X_OK) is for root. Symlinks are not
+    followed, and a listing is used only when no recorded gap can concern it. An empty action.d cannot be told
+    from a missing one, so it stays unobserved. Each daemon's ARGS (-r, -x, -I) is not joined yet, so the result
+    covers the default run program with <interface> standing for each started interface. Never a safety verdict
+    and never authorizes a response."""
+    from . import ifplugd_actions
+    run,root=ifplugd_actions.DEFAULT_RUN,ifplugd_actions.ACTION_D
+    entries={e['path']:e for e in inventory['entries']}
+    missing=set(inventory['missing_roots']);gaps=[]
+
+    def covers(scope,path):return path==scope or path.startswith(scope.rstrip('/')+'/')
+
+    def concerns(gap,path):
+        if gap.startswith('Inventory:'):return True
+        where=gap.partition(': ')[0]
+        return covers(where,path) or covers(path,where)
+
+    def in_scope(path):return any(covers(s,path) for s in inventory['scope'])
+
+    def absent(path):return any(covers(m,path) for m in missing)
+
+    def listed(path):
+        # The agent records a gap as '<path>: <reason>' and stops listing at 50, so a directory listing is
+        # complete only when no recorded gap can concern it and no gap went unrecorded.
+        return in_scope(path) and not absent(path) and (inventory['state']=='collected' or (
+            inventory['skipped']<=len(inventory['gaps']) and not any(concerns(g,path) for g in inventory['gaps'])))
+
+    def target(path):
+        entry=entries.get(path)
+        if entry is None:
+            if absent(path):return {'state':'absent'}
+            if any(p.startswith(path+'/') for p in entries):return {'state':'present','kind':'directory'}
+            # Absent and an empty directory both make the exec fail, so a complete listing settles it.
+            if listed(posixpath.dirname(path)):return {'state':'absent'}
+            gaps.append({'code':'file_not_recorded','path':path,'blocking':True});return {'state':'unknown'}
+        if entry['kind']=='symlink':
+            gaps.append({'code':'symlink_not_followed','path':path,'blocking':True});return {'state':'unknown'}
+        return {'state':'present','kind':'regular','executable':bool(entry['mode']&0o111),'sha256':entry['sha256']}
+
+    children={}
+    for path in sorted(entries):
+        if not path.startswith(root+'/'):continue
+        name,_,rest=path[len(root)+1:].partition('/')
+        if rest:children[name]={'name':name,'kind':'directory'}
+        elif entries[path]['kind']=='symlink':
+            children[name]={'name':name,'kind':'unknown'}
+            gaps.append({'code':'symlink_not_followed','path':path,'blocking':True})
+        else:children[name]={'name':name,'kind':'regular','executable':bool(entries[path]['mode']&0o111),'sha256':entries[path]['sha256']}
+    if root in entries and entries[root]['kind']=='symlink':
+        listing={'state':'unknown'};gaps.append({'code':'symlink_not_followed','path':root,'blocking':True})
+    elif absent(root):listing={'state':'absent'}
+    elif not listed(root):listing={'state':'unknown'};gaps.append({'code':'listing_unobserved','path':root,'blocking':True})
+    elif not children:listing={'state':'unknown'};gaps.append({'code':'empty_or_absent','path':root,'blocking':True})
+    else:listing={'state':'listed','entries':list(children.values())}
+    try:
+        result=ifplugd_actions.resolve({'interface':'<interface>','args':{'state':'known','value':''},
+                                        'run_targets':{run:target(run)},'action_d':listing})
+    except ifplugd_actions.Invalid:
+        result=None;gaps.append({'code':'evaluation_refused','blocking':True})
+
+    def bounded(value):
+        if isinstance(value,str):return value[:300]
+        if isinstance(value,list):return [bounded(v) for v in value[:128]]
+        if isinstance(value,dict):return {k:bounded(v) for k,v in value.items()}
+        return value
+    events={}
+    if result is not None:
+        gaps+=[{**bounded(g),'blocking':True} for g in result['gaps']]
+        events={event:bounded(item) for event,item in result['events'].items()}
+    gaps.append({'code':'daemon_args_not_joined','detail':'ARGS can name another -r program, add an -x argument or set -I; '
+                 'this evaluation covers the default run program only','blocking':False})
+    daemon=result['daemon'] if result is not None else None
+    return {'run':run,'run_state':daemon.get('run_state') if daemon else None,'events':events,
+            'interface_placeholder':'<interface>','complete':not any(g['blocking'] for g in gaps),'gaps':gaps[:100],
+            'unobserved':result['unobserved'] if result is not None else [],
+            'origin':'not_assessed','authorizes_response':False,'contract_version':ifplugd_actions.CONTRACT_VERSION}
+
+
 def dkms_state(entry):
     """Whether a file dkms sources from /etc/dkms was reported, refused (NUL or invalid UTF-8) or not reported (older agent)."""
     if 'dkms' in entry:return 'parsed' if entry['dkms']['parsed'] else 'unparsed'
@@ -2939,6 +3020,9 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
     if persistence.PAM_NAMESPACE_CONF in inventory['scope']:
         holder=next((r for r in rows if r['path']==persistence.PAM_NAMESPACE_CONF),None) or next((r for r in rows if r['mechanism'] in _PAM_NAMESPACE_HOLDERS),None)
         if holder is not None:holder['pam_namespace']=pam_namespace_page_view(inventory)
+    # One ifplugd action evaluation (#1377), on ifplugd.action when it is listed, otherwise the first action.d row.
+    holder=next((r for r in rows if r['path']=='/etc/ifplugd/ifplugd.action'),None) or next((r for r in rows if r['path'].startswith('/etc/ifplugd/action.d/')),None)
+    if holder is not None:holder['ifplugd_actions']=ifplugd_actions_view(inventory)
     # One rsnapshot jobs evaluation (#1530), on /etc/rsnapshot.conf when it is listed, otherwise on the first listed
     # file that holds a job running rsnapshot, so jobs using -c files show even when the default file is absent.
     jobs_view=rsnapshot_invocations_view(inventory,loading)
