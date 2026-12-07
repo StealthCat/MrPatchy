@@ -434,9 +434,9 @@ def _file(state: _State, path: str, depth: int, included_from: str | None) -> No
     record['sha256'] = hashlib.sha256(raw.encode('utf-8', 'surrogatepass')).hexdigest()
     try:
         _tokenize(state, raw, path, depth)
-    except _Syntax as exc:
+    except _Syntax:
         record['status'] = 'syntax_error'
-        state.gap('syntax', path, str(exc))
+        state.gap('syntax', path, 'Could not tokenize this syslog-ng configuration file.')
 
 
 # --- statement parser -------------------------------------------------------------------------------------
@@ -584,8 +584,8 @@ def _commands(state: _State, objects: list[_Object], blocks: dict[str, set[str]]
     for obj in objects:
         try:
             drivers = _drivers(obj.body)
-        except _Syntax as exc:
-            state.gap('syntax', obj.token.path, str(exc))
+        except _Syntax:
+            state.gap('syntax', obj.token.path, 'Malformed syslog-ng driver definition.')
             continue
         for name_token, args in drivers:
             driver = _norm(name_token.value)
@@ -810,8 +810,8 @@ def resolve(files: Mapping[str, str | bytes | None], listings: Mapping[str, Iter
     if not any(gap['code'] == 'syntax' for gap in state.gaps):
         try:
             objects, refs, blocks = _parse(state)
-        except _Syntax as exc:
-            state.gap('syntax', None, str(exc))
+        except _Syntax:
+            state.gap('syntax', None, 'Malformed or incomplete syslog-ng configuration statement.')
             refs, blocks = [], {}
         named: dict[tuple[str, str], _Object] = {}
         dups_allowed = state.defines.get('allow-config-dups', '0').strip() not in ('', '0')
