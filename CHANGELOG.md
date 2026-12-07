@@ -1,3 +1,7 @@
+## 1.189.6 — 2026-12-07
+
+1. [PR #2270](https://github.com/StealthCat/MrPatchy/pull/2270): Adds pure ifplugd package-provenance evaluation for its action program, action.d programs, defaults and init script. It recognizes path-specific postinst templates only as unverifiable and leaves other unowned bytes custom; joined program origins remain incomplete for missing evidence and never become a safety or response-authorization verdict. Compatibility: pure module and tests only; no agent, API, persistence, schema, UI, auth, scheduling, AI or role changes. Limits: installed package version is not verified against the template, /lib/udev/ifplugd.agent provenance and live installed/running status remain out of scope, and #1377 stays open for remaining follow-ups. This source update does not publish a Docker image.
+
 ## 1.189.5 — 2026-12-06
 
 1. [PR #2266](https://github.com/StealthCat/MrPatchy/pull/2266): The Startup Files API now evaluates the default `/etc/ifplugd/ifplugd.action` and the `action.d` programs from stored metadata, showing root run targets, event ordering and skipped entries. Compatibility: additive API view; no agent, schema, authentication, scheduling, AI, role, UI or response-authorization change. Limits: per-daemon `ARGS` overrides and package provenance are not joined; symlinks, missing or empty listings, unrecorded files and incomplete receipts remain explicitly incomplete; the result is not a safety verdict and does not authorize a response. This source update does not publish a Docker image.
