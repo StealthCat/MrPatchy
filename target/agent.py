@@ -4834,6 +4834,132 @@ def parse_syslog_ng_options(data):
     return result
 
 
+
+# syslog-ng configuration (#1570 increment 5): every regular file below /etc/syslog-ng is reduced, from the exact
+# hashed bytes, with a port of app/syslog_ng_programs.reduce_text (syslog-ng 4.3.1 lexing). The result is a
+# line-preserving text that keeps only what the command contract reads: pragma lines (redacted, and a @define
+# whose name looks like a secret keeps only its name), statement keywords and names, option names,
+# source()/destination() references (parentheses are counted within one brace body, as the contract does), and the strings of a body-level program() and of hook-commands() hooks
+# (redacted). Every other string becomes "", every other value word inside parentheses becomes _, other
+# punctuation inside parentheses and comments are dropped. Nothing is run.
+SYSLOG_NG_DIR='/etc/syslog-ng/'
+SYSLOG_NG_TEXT_LIMIT=262144
+SYSLOG_NG_REDUCED_LIMIT=65536  # app/syslog_ng_programs.MAX_REDUCED; the inventory's entry byte budget is shared
+SYSLOG_NG_HOOKS=('setup','startup','teardown','shutdown')
+_SYSLOG_NG_WORD=re.compile(r'[A-Za-z0-9_.@:/*+\-]+')
+_SYSLOG_NG_DEFINE_NAME=re.compile(r'[A-Za-z0-9_-]+')
+_SYSLOG_NG_SECRET=re.compile(r'(?i)'+_CRON_SECRET_WORDS)
+_SYSLOG_NG_ESCAPES={'t':'\t','n':'\n','r':'\r','a':'\a','b':'\b','f':'\f','v':'\v'}
+
+
+def syslog_ng_reads(path):
+    return path.startswith(SYSLOG_NG_DIR)
+
+
+def _syslog_ng_decode(body):
+    out=[];i=0
+    while i<len(body):
+        c=body[i]
+        if c!='\\' or i+1>=len(body):out.append(c);i+=1;continue
+        nxt=body[i+1]
+        if nxt=='x' and re.fullmatch(r'[0-9A-Fa-f]{2}',body[i+2:i+4]):out.append(chr(int(body[i+2:i+4],16)));i+=4;continue
+        out.append(_SYSLOG_NG_ESCAPES.get(nxt,nxt));i+=2
+    return ''.join(out)
+
+
+def _syslog_ng_encode(value,newlines):
+    esc={'\\':'\\\\','"':'\\"','\n':'\\n','\t':'\\t','\r':'\\r'}
+    body=''.join(esc.get(c) or ('\\x%02x'%ord(c) if ord(c)<0x20 or c=='\x7f' else c) for c in value)
+    return '"'+body+'\n'*newlines+'"'
+
+
+def _syslog_ng_lex(text):
+    items=[];i=0;start=True;n=len(text)
+    while i<n:
+        c=text[i]
+        if c=='\n':items.append(('nl','\n',''));i+=1;start=True;continue
+        if c in ' \t\r':i+=1;continue
+        if c=='#':
+            end=text.find('\n',i);i=n if end<0 else end;continue
+        if c=='@' and start:
+            end=text.find('\n',i);end=n if end<0 else end
+            items.append(('pragma',text[i:end].rstrip('\r'),''));i=end;continue
+        start=False
+        if c in '"\'':
+            end=i+1
+            while True:
+                if end>=n:items.append(('open',c,''));return items
+                if c=='"' and text[end]=='\\':end+=2;continue
+                if text[end]==c:break
+                end+=1
+            body=text[i+1:end]
+            items.append(('string',text[i:end+1],_syslog_ng_decode(body) if c=='"' else body));i=end+1;continue
+        if c in '{}();':items.append((c,c,c));i+=1;continue
+        if c=='`':
+            end=text.find('`',i+1)
+            if end<0:items.append(('open','`',''));return items
+            items.append(('backtick',text[i:end+1],text[i+1:end]));i=end+1;continue
+        m=_SYSLOG_NG_WORD.match(text,i)
+        if not m:items.append(('other',c,c));i+=1;continue
+        items.append(('word',m.group(0),m.group(0)));i=m.end()
+    return items
+
+
+def syslog_ng_reduce(text):
+    # Backtick references are kept whole, so redaction can never hide an unresolved name.
+    redact=lambda value:''.join(p if k%2 else redact_cron_command(p)[0] for k,p in enumerate(re.split(r'(`[^`]*`)',value)))
+    items=_syslog_ng_lex(text)
+    sig=[k for k,item in enumerate(items) if item[0]!='nl']
+    following={sig[k]:items[sig[k+1]][0] for k in range(len(sig)-1)}
+    out=[];stack=[];outer=[];previous=None;last=None
+    for position,(kind,raw,value) in enumerate(items):
+        if kind=='nl':out.append('\n');last=None;continue
+        emitted=raw
+        if kind=='pragma':
+            parts=raw.split(None,2)
+            if parts[0].rstrip(':')=='@define' and len(parts)>=2 and _SYSLOG_NG_SECRET.search(parts[1]):
+                emitted=parts[0]+' '+parts[1]+' "[REDACTED]"'
+            else:emitted=redact(raw)
+        elif kind=='{':outer.append(stack);stack=[]
+        elif kind=='}':
+            stack=outer.pop() if outer else []
+            if not outer:stack=[]
+        elif kind==';' and not outer:stack=[]
+        elif kind=='(':
+            stack.append(previous[1].replace('_','-').lower() if previous and previous[0]=='word' else None)
+        elif kind==')':
+            if stack:stack.pop()
+        elif stack and kind in ('string','word','backtick','other'):
+            reference=stack[-1] in ('source','destination')
+            command=(len(stack)==1 and stack[0]=='program') or (len(stack)>=2 and stack[-2]=='hook-commands' and stack[-1] in SYSLOG_NG_HOOKS)
+            if kind=='string':
+                if command:
+                    redacted=redact(value)
+                    if redacted!=value:emitted=_syslog_ng_encode(redacted,raw.count('\n'))
+                elif not reference:emitted='"'+'\n'*raw.count('\n')+'"'
+            elif kind=='word':
+                if not reference and following.get(position)!='(':emitted='_'
+            elif kind=='other':emitted=''
+        if kind=='backtick' and not _SYSLOG_NG_DEFINE_NAME.fullmatch(value):emitted='`?`'
+        if emitted:
+            if last=='word' and kind=='word':out.append(' ')
+            out.append(emitted);last=kind
+        previous=(kind,value)
+    return ''.join(out)
+
+
+def parse_syslog_ng_config(data):
+    """Reduce a syslog-ng configuration file to app/syslog_ng_programs.reduce_text output (#1570). Nothing is run."""
+    result={'version':1,'text':None,'error':None}
+    if len(data)>SYSLOG_NG_TEXT_LIMIT:result['error']='over_limit';return result
+    if b'\x00' in data:result['error']='binary';return result
+    try:text=data.decode('utf-8')
+    except UnicodeDecodeError:result['error']='not_utf8';return result
+    reduced=syslog_ng_reduce(text)
+    if len(reduced.encode('utf-8','surrogatepass'))>SYSLOG_NG_REDUCED_LIMIT:result['error']='over_limit';return result
+    result['text']=reduced
+    return result
+
 def parse_dhcpd_defaults(data):
     """Reduce /etc/default/isc-dhcp-server to variable names and the interface values. Nothing is sourced."""
     result={'parsed':False,'names':[],'interfaces':{v:None for v in DHCPD_INTERFACE_VARIABLES},
@@ -5526,6 +5652,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         if fail2ban and content is None:content=bytearray()
         syslog_ng_options=cron_jobs and str(path) in SYSLOG_NG_OPTION_FILES
         if syslog_ng_options and content is None:content=bytearray()
+        syslog_ng=cron_jobs and syslog_ng_reads(str(path))
+        if syslog_ng and content is None:content=bytearray()
         if len(report['entries'])>=limit or time.monotonic()>deadline:
             raise TimeoutError('Persistence inventory budget exhausted')
         try:
@@ -5615,6 +5743,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 row['fail2ban']=parse_fail2ban_ini(bytes(content))
             if syslog_ng_options and row['kind']=='regular':
                 row['syslog_ng_options']=parse_syslog_ng_options(bytes(content))
+            if syslog_ng and row['kind']=='regular':
+                row['syslog_ng']=parse_syslog_ng_config(bytes(content))
             encoded_size=len(json.dumps(row).encode())
             if entry_bytes+encoded_size>PERSISTENCE_ENTRY_BYTES:
                 raise TimeoutError('Persistence inventory byte budget exhausted')

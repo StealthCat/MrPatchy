@@ -1,5 +1,5 @@
 """Compare bounded, immutable startup inventories; differences are not malware verdicts."""
-from . import git_system_config, haproxy_programs, host_lifecycle, ifplugd_init, samba_commands
+from . import git_system_config, haproxy_programs, host_lifecycle, ifplugd_init, samba_commands, syslog_ng_programs
 import re
 from pathlib import PurePosixPath
 
@@ -975,6 +975,26 @@ def validate_syslog_ng_options(report,path):
     if total>65536:raise ValueError('Invalid syslog-ng option value')
 
 
+
+SYSLOG_NG_CONFIG_DIR='/etc/syslog-ng/'
+
+
+def validate_syslog_ng_config(report,path):
+    """Strictly validate a reduced syslog-ng configuration file (#1570 increment 5). The reduced text must be a
+    fixed point of app/syslog_ng_programs.reduce_text, so it can hold only what the command contract reads."""
+    if not path.startswith(SYSLOG_NG_CONFIG_DIR):raise ValueError('syslog-ng configuration outside /etc/syslog-ng')
+    if not isinstance(report,dict) or set(report)!={'version','text','error'}:raise ValueError('Invalid syslog-ng configuration')
+    if report['version']!=syslog_ng_programs.REDUCTION_VERSION or type(report['version']) is not int:
+        raise ValueError('Invalid syslog-ng configuration')
+    text,error=report['text'],report['error']
+    if error is not None:
+        if error not in SYSLOG_NG_OPTIONS_ERRORS or text is not None:raise ValueError('Invalid syslog-ng configuration')
+        return
+    if type(text) is not str or '\x00' in text or any(0xd800<=ord(c)<=0xdfff for c in text):
+        raise ValueError('Invalid syslog-ng configuration')
+    if len(text.encode('utf-8'))>syslog_ng_programs.MAX_REDUCED:raise ValueError('Invalid syslog-ng configuration')
+    if syslog_ng_programs.reduce_text(text)!=text:raise ValueError('syslog-ng configuration is not reduced')
+
 def dhcpd_retained(tokens):
     """Indexes that may keep a value, the same rule as the agent: from a retaining keyword where a statement can
     start (file start, after a depth-0 ';', after a brace, after a depth-0 case/default label ':' and after a
@@ -1841,7 +1861,7 @@ def validate_fail2ban(report,path):
 
 def metadata(row):
     """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/autofs configuration/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git/D-Bus service/fail2ban and syslog-ng option detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','ifplugd_defaults','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service','fail2ban','syslog_ng_options')} if row is not None else None
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','ifplugd_defaults','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service','fail2ban','syslog_ng_options','syslog_ng')} if row is not None else None
 
 
 def validate_systemctl_release(report):
@@ -2040,6 +2060,9 @@ def validate(inventory,*,entry_limit=None):
         if 'syslog_ng_options' in row:
             if row['kind']!='regular':raise ValueError('syslog-ng options require a regular file')
             validate_syslog_ng_options(row['syslog_ng_options'],path)
+        if 'syslog_ng' in row:
+            if row['kind']!='regular':raise ValueError('syslog-ng configuration requires a regular file')
+            validate_syslog_ng_config(row['syslog_ng'],path)
         if 'collectd' in row:
             if row['kind']!='regular':raise ValueError('collectd items require a regular file')
             validate_collectd(row['collectd'],path)
