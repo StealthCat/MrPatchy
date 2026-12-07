@@ -12,7 +12,16 @@ module.exports=async(page,capture)=>{
   gaps:[gap('map_paths_not_observed','The agent never looks up map paths.'),gap('stat_not_observed','A map path was not stat-ed in this capture.',{path:'/etc/auto.misc',mount_point:'/misc'})],
   selection:{master_map_name:null,effective_name:'auto.master',source:'default',environment_path:'/etc/default/autofs',family:'debian',candidates:[],complete:true,reads_auto_master:true,
    sources:[{path:'/etc/autofs.conf',state:'reported'},{path:'/etc/default/autofs',state:'absent'},{path:'/etc/sysconfig/autofs',state:'not_in_scope'}]}};
+ // #1375 increment 10: provenance from agent dpkg evidence. Stock ucf templates, an edited master map (custom), escaped paths.
+ autofs.provenance={state:'evaluated',complete:true,safety:'not_assessed',authorizes_response:false,records:{},
+  files:[{path:'/etc/autofs.conf',role:'autofs_conf',file_provenance:'unverifiable',file_basis:'maintainer_script_template'},
+   {path:'/etc/auto.master',role:'master_map',file_provenance:'custom',file_basis:'no_owning_package'}],
+  selection:{source:'autofs.conf',decided_by:'/etc/autofs.conf',file_provenance:'unverifiable',reads_auto_master:true},
+  entries:[],review:{required:true,files:['/etc/autofs.conf','/etc/auto.master'],entries:['/prog','/<img src=x onerror=window.__autofsInjected=true>']},
+  gaps:[{code:'ucf_managed_path',detail:'autofs postinst installs this path through <b>ucf</b>.',path:'/etc/auto.master'}]};
  const custom={...autofs,entries:[],selection:{...autofs.selection,master_map_name:'<i>auto.custom</i>',effective_name:'<i>auto.custom</i>',source:'autofs.conf',candidates:['<i>auto.custom</i>'],reads_auto_master:false}};
+ custom.provenance={state:'not_reported',records:{},files:[],selection:null,entries:[],review:{required:false,files:[],entries:[]},complete:false,safety:'not_assessed',authorizes_response:false,
+  gaps:[{code:'provenance_not_reported',detail:'The agent did not report package-database evidence for autofs files.'}]};
  const undetermined={...autofs,entries:autofs.entries.slice(0,1),gaps:[...autofs.gaps,gap('autofs_conf_not_observed','/etc/autofs.conf was not observed.')],selection:{...autofs.selection,master_map_name:null,effective_name:null,source:'undetermined',complete:false,reads_auto_master:null,
    sources:[{path:'/etc/autofs.conf',state:'not_reported'},{path:'/etc/default/autofs',state:'not_followed'},{path:'/etc/sysconfig/autofs',state:'absent'}]}};
  const row=(path,extra)=>({path,mechanism:'autofs',mechanism_label:'autofs master map',kind:'regular',uid:0,gid:0,mode:420,sha256:'d'.repeat(64),change:'not_compared',jobs_state:'not_crontab',...extra});
@@ -36,6 +45,17 @@ module.exports=async(page,capture)=>{
   assert.match(await selections.nth(1).innerText(),/Master map: <i>auto\.custom<\/i> \(set in autofs\.conf\)\. That map is not captured, so \/etc\/auto\.master is not read and no entries are listed\./);
   assert.match(await selections.nth(2).innerText(),/Master map selection: undetermined\. The entries below are from \/etc\/auto\.master, the assumed default.*not reported by this agent version; \/etc\/default\/autofs symlink, not followed/s);
   assert.equal(await page.locator('#content i').filter({hasText:'auto.custom'}).count(),0);
+  const prov=page.locator('.startup-autofs-provenance');
+  await prov.first().waitFor();
+  const ptext=await prov.nth(0).innerText();
+  assert.match(ptext,/Package provenance · review required\n/);assert.match(ptext,/not a safety verdict and never authorizes a response/);
+  assert.match(ptext,/The master map was chosen in \/etc\/autofs\.conf \(Package template, not verified\)\./);
+  assert.match(ptext,/\/etc\/autofs\.conf\tselection settings\tPackage template, not verified/);
+  assert.match(ptext,/\/etc\/auto\.master\tmaster map\tCustom: no installed package owns this file/);
+  assert.match(ptext,/Mount points defined in a file to review: \/prog, \/<img src=x onerror=window\.__autofsInjected=true>\./);
+  assert.match(ptext,/autofs postinst installs this path through <b>ucf<\/b>\./);
+  assert.match(await prov.nth(1).innerText(),/Package provenance: not reported\. This agent version or host did not report dpkg evidence for autofs files/);
+  assert.equal(await prov.count(),3);  // the undetermined fixture spreads the evaluated provenance
   await page.locator('.startup-autofs-gaps summary').first().click();
   await page.getByText('A map path was not stat-ed in this capture.',{exact:false}).first().waitFor();
   await page.getByText('autofs master-map entries: not reported by this agent version.',{exact:false}).waitFor();
