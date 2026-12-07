@@ -229,3 +229,78 @@ def test_summary_counts_reasons():
     assert summary['total'] == 5 and summary['sensitive'] == 1
     assert summary['locked'] == 2 and summary['reasons']['read_only'] == 1
     assert 'not known to be unset' in summary['disclaimer']
+
+
+# --- #2322: malformed entries and conflicting pending_reboot evidence ---
+
+OK = {'Name': 'WakeOnLan', 'BiosSettingType': 1, 'BiosSettingReadOnly': False,
+      'BiosSettingCurrentValue': 'Enable', 'BiosSettingPossibleValues': ['Disable', 'Enable']}
+
+
+def reboot(value):
+    return {'Name': 'pending_reboot', 'BiosSettingCurrentValue': value}
+
+
+def listing(*entries):
+    return json.dumps({'BiosSettings': list(entries)})
+
+
+def test_valid_collection_reports_no_evidence_gap():
+    report = classify(result())
+    assert report['reason'] is None and report['malformed_entries'] == 0
+    assert report['summary']['malformed_entries'] == 0
+    assert report['reboot_pending_conflict'] is False
+
+
+@pytest.mark.parametrize('bad', [None, 5, 'WakeOnLan', [], {'BiosSettingType': 1},
+                                 {'Name': ''}, {'Name': '   '}, {'Name': 7}])
+def test_malformed_entry_is_counted_and_disclosed(bad):
+    report = classify(result(listing(OK, bad)))
+    assert report['status'] == 'reported' and report['authorization'] is False
+    assert [s['id'] for s in report['settings']] == ['WakeOnLan']
+    assert not report['settings'][0]['locked']
+    assert report['malformed_entries'] == 1
+    assert report['summary']['malformed_entries'] == 1 and report['summary']['total'] == 1
+    assert report['reason'] == '1 malformed BIOS settings entry was not reported'
+
+
+def test_several_malformed_entries_are_all_counted():
+    report = classify(result(listing(None, OK, {'BiosSettingType': 1}, 3)))
+    assert report['malformed_entries'] == 3
+    assert report['reason'] == '3 malformed BIOS settings entries were not reported'
+
+
+def test_only_malformed_entries_is_empty_output_with_count():
+    report = classify(result(listing(None, {'Name': ''})))
+    assert report['status'] == 'empty_output' and report['settings'] == []
+    assert report['malformed_entries'] == 2
+    assert '2 malformed BIOS settings entries' in report['reason']
+
+
+def test_stale_collection_still_discloses_malformed_entries():
+    report = classify(result(listing(OK, None), observed_at=None))
+    assert report['status'] == 'stale' and report['withheld'] == 1
+    assert report['malformed_entries'] == 1
+
+
+@pytest.mark.parametrize('values', [('1', '0'), ('0', '1'), ('0', 'garbage'),
+                                    ('garbage', '1'), ('1', None), ('1', '1', '0')])
+def test_conflicting_or_unparseable_pending_reboot_is_unknown(values):
+    report = classify(result(listing(OK, *[reboot(v) for v in values])))
+    assert report['status'] == 'reported'
+    assert report['reboot_pending'] is None and report['reboot_pending_conflict'] is True
+    assert report['reason'] == 'pending_reboot entries conflict or do not parse'
+
+
+@pytest.mark.parametrize('value, expected', [('1', True), ('0', False)])
+def test_matching_duplicate_pending_reboot_keeps_value(value, expected):
+    report = classify(result(listing(OK, reboot(value), reboot(value))))
+    assert report['reboot_pending'] is expected
+    assert report['reboot_pending_conflict'] is False and report['reason'] is None
+
+
+def test_malformed_entry_and_reboot_conflict_are_both_disclosed():
+    report = classify(result(listing(OK, None, reboot('1'), reboot('0'))))
+    assert report['reboot_pending'] is None and report['malformed_entries'] == 1
+    assert report['reason'] == ('1 malformed BIOS settings entry was not reported; '
+                                'pending_reboot entries conflict or do not parse')

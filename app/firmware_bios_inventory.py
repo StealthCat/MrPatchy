@@ -14,7 +14,11 @@ yields settings. Sensitive settings keep no value at all. ``locked`` means the
 setting is not eligible for a change preview: fwupd reports it read-only, its
 read-only flag is missing, or its evidence is malformed or unsupported.
 fwupd's ``pending_reboot`` attribute becomes a host-level ``reboot_pending``
-value; fwupd exposes no per-setting pending value, so none is reported.
+value; fwupd exposes no per-setting pending value, so none is reported. More
+than one ``pending_reboot`` entry that disagrees or does not parse makes it
+unknown. A ``BiosSettings`` entry that is not an object or has no usable
+``Name`` is counted in ``malformed_entries`` and disclosed in ``reason``; it
+never disappears silently.
 
 This module performs no collection, persistence or BIOS change and never
 authorizes one.
@@ -188,19 +192,46 @@ def _pending_reboot(raw: dict[str, Any]) -> bool | None:
     return None
 
 
-def summarize(settings: list[dict[str, Any]]) -> dict[str, Any]:
+def _reboot_state(values: list[bool | None]) -> tuple[bool | None, bool]:
+    """Combine every ``pending_reboot`` entry: ``(value, conflicting)``.
+
+    No entry is unknown. Matching parseable entries keep their value. Any
+    unparseable entry, or entries that disagree, are unknown and conflicting:
+    a conflict must never lower the reported state to ``False``.
+    """
+    if not values:
+        return None, False
+    if len(set(values)) == 1:
+        return values[0], False
+    return None, True
+
+
+def summarize(settings: list[dict[str, Any]], malformed_entries: int = 0) -> dict[str, Any]:
     reasons = {reason: 0 for reason in SETTING_REASONS}
     for setting in settings:
         for reason in setting['reasons']:
             reasons[reason] += 1
     return {'total': len(settings), 'locked': sum(1 for s in settings if s['locked']),
             'sensitive': sum(1 for s in settings if s['sensitive']), 'reasons': reasons,
-            'disclaimer': DISCLAIMER}
+            'malformed_entries': malformed_entries, 'disclaimer': DISCLAIMER}
 
 
-def _empty(status: str, reason: str, base: dict[str, Any], **extra: Any) -> dict[str, Any]:
+def _empty(status: str, reason: str, base: dict[str, Any], *, malformed_entries: int = 0,
+           reboot_pending_conflict: bool = False, **extra: Any) -> dict[str, Any]:
     return {**base, 'status': status, 'reason': reason, 'settings': [],
-            'reboot_pending': None, 'truncated': False, 'summary': summarize([]), **extra}
+            'reboot_pending': None, 'reboot_pending_conflict': reboot_pending_conflict,
+            'truncated': False, 'malformed_entries': malformed_entries,
+            'summary': summarize([], malformed_entries), **extra}
+
+
+def _evidence_gaps(malformed: int, conflict: bool) -> str | None:
+    gaps = []
+    if malformed:
+        gaps.append(f'{malformed} malformed BIOS settings '
+                    f"{'entry was' if malformed == 1 else 'entries were'} not reported")
+    if conflict:
+        gaps.append('pending_reboot entries conflict or do not parse')
+    return '; '.join(gaps) or None
 
 
 def classify_collection(result: Any, *, now: float | None = None,
@@ -213,8 +244,11 @@ def classify_collection(result: Any, *, now: float | None = None,
     seconds) and ``error``.
 
     Returns ``{'contract_version', 'status', 'reason', 'observed_at',
-    'settings', 'reboot_pending', 'truncated', 'summary', 'authorization'}``.
-    Only ``reported`` carries settings; ``stale`` reports how many it withheld.
+    'settings', 'reboot_pending', 'reboot_pending_conflict', 'truncated',
+    'malformed_entries', 'summary', 'authorization'}``. Only ``reported``
+    carries settings; ``stale`` reports how many it withheld. A ``reported``
+    collection with malformed entries or conflicting ``pending_reboot``
+    evidence keeps its valid settings and names the gap in ``reason``.
     """
     now = time.time() if now is None else now
     base: dict[str, Any] = {'contract_version': CONTRACT_VERSION, 'observed_at': None,
@@ -262,15 +296,21 @@ def classify_collection(result: Any, *, now: float | None = None,
         return _empty('invalid_output', 'BiosSettings list missing or malformed', base)
     if not raw_settings:
         return _empty('unsupported', 'fwupd reports no firmware settings', base)
-    reboot_pending: bool | None = None
+    reboot_values: list[bool | None] = []
+    malformed = 0
     settings: list[dict[str, Any]] = []
     for raw in raw_settings[:MAX_SETTINGS]:
         if isinstance(raw, dict) and _text(raw.get('Name')) == PENDING_REBOOT:
-            reboot_pending = _pending_reboot(raw)
+            reboot_values.append(_pending_reboot(raw))
             continue
         record = normalize_setting(raw)
-        if record is not None:
+        if record is None:
+            malformed += 1
+        else:
             settings.append(record)
+    reboot_pending, conflict = _reboot_state(reboot_values)
+    gaps = _evidence_gaps(malformed, conflict)
+    gap_extra = {'malformed_entries': malformed, 'reboot_pending_conflict': conflict}
     counts: dict[str, int] = {}
     for setting in settings:
         counts[setting['id']] = counts.get(setting['id'], 0) + 1
@@ -283,13 +323,15 @@ def classify_collection(result: Any, *, now: float | None = None,
             setting['locked'] = True
     truncated = len(raw_settings) > MAX_SETTINGS
     if not settings:
-        return _empty('empty_output', 'no usable BIOS settings reported', base,
-                      truncated=truncated, reboot_pending=reboot_pending)
+        reason = 'no usable BIOS settings reported'
+        return _empty('empty_output', f'{reason}; {gaps}' if gaps else reason, base,
+                      truncated=truncated, reboot_pending=reboot_pending, **gap_extra)
     fresh = observed is not None and 0 <= now - observed <= max_age
     if not fresh:
         return _empty('stale', 'BIOS settings evidence is stale or has no collection time',
-                      base, truncated=truncated, withheld=len(settings))
+                      base, truncated=truncated, withheld=len(settings), **gap_extra)
     settings.sort(key=lambda s: s['id'])
-    return {**base, 'status': 'reported', 'reason': None, 'settings': settings,
-            'reboot_pending': reboot_pending, 'truncated': truncated,
-            'summary': summarize(settings)}
+    return {**base, 'status': 'reported', 'reason': gaps, 'settings': settings,
+            'reboot_pending': reboot_pending, 'reboot_pending_conflict': conflict,
+            'truncated': truncated, 'malformed_entries': malformed,
+            'summary': summarize(settings, malformed)}
