@@ -288,22 +288,32 @@ def scoring_candidates(s):
                   UpdateScore.attempted, UpdateScore.next_at, UpdateScore.configuration)
         keys = [key for _, _, key in current]
         scopes = {(package.host_id, package.name) for package, _, _ in current}
-        exact = select(*fields, literal(False).label('scope_match')).where(UpdateScore.id.in_(keys))
-        by_scope = select(*fields, literal(True).label('scope_match')).where(
+        # Recovery runs under the scoring lock before this read. A previous
+        # link can remain on a newer attempt, so check the exact attempt time.
+        run = ai_runs.AIRun
+        linked_run_live = select(run.id).where(
+            run.id == UpdateScore.run_id, UpdateScore.state == 'running',
+            run.purpose == 'update_scoring', run.state == 'running',
+            UpdateScore.attempted <= run.started,
+        ).correlate(UpdateScore).exists()
+        exact = select(*fields, literal(False).label('scope_match'), linked_run_live.label('run_live')).where(
+            UpdateScore.id.in_(keys))
+        by_scope = select(*fields, literal(True).label('scope_match'), literal(False).label('run_live')).where(
             UpdateScore.state == 'deferred', tuple_(UpdateScore.host_id, UpdateScore.name).in_(scopes))
         # Each branch keeps its own indexed filter. The marker preserves both
         # memberships when the current score is also deferred.
-        score_query = select(UpdateScore, column('scope_match', Boolean)).options(
+        score_query = select(UpdateScore, column('scope_match', Boolean), column('run_live', Boolean)).options(
             load_only(*fields, raiseload=True)).from_statement(exact.union_all(by_scope))
         scores = {}
         deferred = {}
-        for row, scope_match in s.execute(score_query):
+        for row, scope_match, run_live in s.execute(score_query):
             if scope_match:
                 deferred.setdefault((row.host_id, row.name), []).append(row)
             else:
-                scores[row.id] = row
+                scores[row.id] = row, run_live
         for package,host,key in current:
-            yield package,host,key,scores.get(key),deferred.get((host.id,package.name),())
+            row, run_live = scores.get(key, (None, False))
+            yield package,host,key,row,deferred.get((host.id,package.name),()),run_live
 
 
 def _batch_scores(s, ids):
@@ -335,18 +345,6 @@ def _running_score_exists():
     return select(run.id).where(
         run.purpose == 'update_scoring', run.state == 'running',
     ).exists()
-
-
-def _linked_scoring_run_is_active(session, score_id):
-    # Recovery has already processed abandoned runs under the scoring lock.
-    # A previous link can remain on a newer attempt, so require current linkage.
-    run = ai_runs.AIRun
-    linked = select(UpdateScore.id).join(run, run.id == UpdateScore.run_id).where(
-        UpdateScore.id == score_id, UpdateScore.state == 'running',
-        run.purpose == 'update_scoring', run.state == 'running',
-        UpdateScore.attempted <= run.started,
-    )
-    return session.scalar(select(linked.exists()))
 
 
 def _scoring_candidates_exist():
@@ -440,7 +438,7 @@ def run_one():
             host_ids = set()
             batch=[]
             availability=[]
-            for package,host,key,row,deferred in scoring_candidates(s):
+            for package,host,key,row,deferred,run_live in scoring_candidates(s):
                 for stale in deferred:
                     if stale.id==key:continue
                     stale.state='superseded';stale.next_at=0
@@ -450,7 +448,7 @@ def run_one():
                 # A non-transient failure stays blocked until the saved model or key changes.
                 if row and row.state=='blocked' and row.configuration==signature:continue
                 if row and row.state not in ('deferred','blocked') and row.attempted>now-3600:continue
-                if row and row.state == 'running' and _linked_scoring_run_is_active(s, key):
+                if run_live:
                     continue
                 if not row:
                     row=UpdateScore(id=key,host_id=host.id,name=package.name,installed=package.installed,candidate=package.candidate);s.add(row)
