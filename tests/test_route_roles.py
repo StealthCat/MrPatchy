@@ -185,6 +185,7 @@ EXPECTED_ROLES = {
     ('PUT','/api/investigations/{behavior_id}'):'admin',
     ('GET','/api/investigations/{behavior_id}/history'):'admin',
     ('GET','/api/investigations/{behavior_id}/history/{assessment_id}'):'admin',
+    ('GET','/api/investigations/retriage-candidates'):'admin',
     ('POST','/api/investigations/retriage'):'admin',
     ('POST','/api/investigations/{behavior_id}/retriage'):'admin',
     ('POST','/api/investigations/blocked/retry'):'admin',

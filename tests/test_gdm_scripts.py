@@ -124,7 +124,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(by['PostLogin']['scripts'], [])
         self.assertEqual(by['PostLogin']['inert'][0]['skipped_because'], 'no_execute_bit')
         self.assertTrue(by['PreSession']['failure_aborts_login'])
-        self.assertEqual(by['Init']['applies_to'], 'legacy_xorg_and_xdmcp_displays')
+        self.assertEqual(by['Init']['applies_to'], 'legacy_xorg_displays')
 
     def test_display_host_and_unused_names(self) -> None:
         o = self._full({f'{CONF}/PostLogin/:0': exe(), f'{CONF}/PostLogin/ws1': exe(), f'{CONF}/Init/ws1': exe()},

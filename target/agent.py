@@ -2187,7 +2187,7 @@ def request_key_dpkg(digests,deadline):
 
 def dpkg_evidence(digests,deadline,max_files):
     """Bounded dpkg-query -S/-W evidence for ``digests`` (path -> md5 of the hashed bytes). Shared by the
-    request-key (#1632) and LVM cascade (#1599) collectors; the controller classifies the raw output."""
+    request-key (#1632), LVM cascade (#1599) and autofs (#1375) collectors; the controller classifies the raw output."""
     files=[{'path':path,'md5':digests[path]} for path in sorted(digests)]
     result={'files':files,'search':None,'packages':None,'error':None}
     if len(files)>max_files:
@@ -2449,6 +2449,10 @@ LVM_TAG_ROOT = '/etc/lvm'
 # dpkg-query -S/-W collection as request-key, classified by app/lvm_provenance. lvm.conf, lvmlocal.conf
 # and at most 64 host-tag files (app/lvm_provenance.MAX_FILES).
 LVM_DPKG_FILES = 66
+# autofs (#1375 increment 10): /etc/auto.master, /etc/autofs.conf and /etc/default/autofs, the files
+# app/autofs_provenance classifies. /etc/sysconfig/autofs is RPM-family and never queried.
+AUTOFS_DPKG_PATHS = ('/etc/auto.master', '/etc/autofs.conf', '/etc/default/autofs')
+AUTOFS_DPKG_FILES = len(AUTOFS_DPKG_PATHS)
 LVM_TAG_NAME = re.compile(r'lvm_([A-Za-z0-9._+-]+)\.conf')
 LVM_TAG_FILES = 64
 
@@ -3336,6 +3340,61 @@ def reduce_ifplugd_defaults(data):
     reduced='\n'.join(_ifplugd_line(line) for line in lines)
     if len(reduced.encode('utf-8','surrogatepass'))>IFPLUGD_DEFAULTS_LIMIT:result['error']='over_limit';return result
     result['text']=reduced
+    return result
+
+
+# ifplugd host observation (#1377 increment 6). Only on hosts whose /etc/default/ifplugd was reduced, the agent
+# lists /sys/class/net, read-only, as the init script's all_interfaces and the udev agent see it: each name,
+# whether "$IF/device" exists ([ -e ] follows the sysfs symlink) and the state and text of the "type" file. It also
+# reports whether /usr/sbin/ifplugd passes the udev agent's [ -x ] test. Nothing is run, written or followed
+# outside sysfs, and a name, count or type text outside the contracts' bounds withholds the whole listing.
+IFPLUGD_SYS_NET='/sys/class/net'
+IFPLUGD_DAEMON='/usr/sbin/ifplugd'
+IFPLUGD_INTERFACE_LIMIT=1024
+IFPLUGD_TYPE_LIMIT=64
+_IFP_IFNAME=re.compile(r'[^\x00-\x20/:\x7f]{1,15}')
+_IFP_TYPE=re.compile(r'[0-9]{1,6}\n?')
+
+
+def _ifplugd_type(directory):
+    path=os.path.join(directory,'type')
+    try:before=os.stat(path)
+    except FileNotFoundError:return {'type_state':'absent'}
+    except OSError:return {'type_state':'unknown'}
+    if not stat.S_ISREG(before.st_mode):return {'type_state':'other'}
+    try:
+        with open(path,'rb') as handle:data=handle.read(IFPLUGD_TYPE_LIMIT+1)
+        text=data.decode('ascii')
+    except (OSError,UnicodeDecodeError):return {'type_state':'unknown'}
+    if not _IFP_TYPE.fullmatch(text):return {'type_state':'unknown'}
+    return {'type_state':'regular','type_text':text}
+
+
+def _ifplugd_name_ok(name):
+    try:size=len(name.encode('utf-8'))
+    except UnicodeEncodeError:return False
+    return bool(_IFP_IFNAME.fullmatch(name)) and size<=15 and name not in ('.','..')
+
+
+def ifplugd_host_observation(deadline):
+    """The /sys/class/net listing and daemon [ -x ] result app/ifplugd_init and app/ifplugd_hotplug read."""
+    result={'interfaces':None,'interfaces_error':None,'daemon_executable':os.access(IFPLUGD_DAEMON,os.X_OK)}
+    try:
+        with os.scandir(IFPLUGD_SYS_NET) as listing:
+            names=[]
+            for item in listing:
+                if len(names)>=IFPLUGD_INTERFACE_LIMIT:result['interfaces_error']='over_limit';return result
+                names.append(item.name)
+    except FileNotFoundError:result['interfaces_error']='unavailable';return result
+    except OSError:result['interfaces_error']='unreadable';return result
+    if not all(_ifplugd_name_ok(name) for name in names):
+        result['interfaces_error']='unexpected_name';return result
+    interfaces=[]
+    for name in sorted(names,key=lambda item:item.encode('utf-8')):
+        if time.monotonic()>deadline:result['interfaces_error']='budget_exhausted';return result
+        directory=os.path.join(IFPLUGD_SYS_NET,name)
+        interfaces.append({'name':name,'device':os.path.exists(os.path.join(directory,'device')),**_ifplugd_type(directory)})
+    result['interfaces']=interfaces
     return result
 
 
@@ -4779,6 +4838,132 @@ def parse_syslog_ng_options(data):
     return result
 
 
+
+# syslog-ng configuration (#1570 increment 5): every regular file below /etc/syslog-ng is reduced, from the exact
+# hashed bytes, with a port of app/syslog_ng_programs.reduce_text (syslog-ng 4.3.1 lexing). The result is a
+# line-preserving text that keeps only what the command contract reads: pragma lines (redacted, and a @define
+# whose name looks like a secret keeps only its name), statement keywords and names, option names,
+# source()/destination() references (parentheses are counted within one brace body, as the contract does), and the strings of a body-level program() and of hook-commands() hooks
+# (redacted). Every other string becomes "", every other value word inside parentheses becomes _, other
+# punctuation inside parentheses and comments are dropped. Nothing is run.
+SYSLOG_NG_DIR='/etc/syslog-ng/'
+SYSLOG_NG_TEXT_LIMIT=262144
+SYSLOG_NG_REDUCED_LIMIT=65536  # app/syslog_ng_programs.MAX_REDUCED; the inventory's entry byte budget is shared
+SYSLOG_NG_HOOKS=('setup','startup','teardown','shutdown')
+_SYSLOG_NG_WORD=re.compile(r'[A-Za-z0-9_.@:/*+\-]+')
+_SYSLOG_NG_DEFINE_NAME=re.compile(r'[A-Za-z0-9_-]+')
+_SYSLOG_NG_SECRET=re.compile(r'(?i)'+_CRON_SECRET_WORDS)
+_SYSLOG_NG_ESCAPES={'t':'\t','n':'\n','r':'\r','a':'\a','b':'\b','f':'\f','v':'\v'}
+
+
+def syslog_ng_reads(path):
+    return path.startswith(SYSLOG_NG_DIR)
+
+
+def _syslog_ng_decode(body):
+    out=[];i=0
+    while i<len(body):
+        c=body[i]
+        if c!='\\' or i+1>=len(body):out.append(c);i+=1;continue
+        nxt=body[i+1]
+        if nxt=='x' and re.fullmatch(r'[0-9A-Fa-f]{2}',body[i+2:i+4]):out.append(chr(int(body[i+2:i+4],16)));i+=4;continue
+        out.append(_SYSLOG_NG_ESCAPES.get(nxt,nxt));i+=2
+    return ''.join(out)
+
+
+def _syslog_ng_encode(value,newlines):
+    esc={'\\':'\\\\','"':'\\"','\n':'\\n','\t':'\\t','\r':'\\r'}
+    body=''.join(esc.get(c) or ('\\x%02x'%ord(c) if ord(c)<0x20 or c=='\x7f' else c) for c in value)
+    return '"'+body+'\n'*newlines+'"'
+
+
+def _syslog_ng_lex(text):
+    items=[];i=0;start=True;n=len(text)
+    while i<n:
+        c=text[i]
+        if c=='\n':items.append(('nl','\n',''));i+=1;start=True;continue
+        if c in ' \t\r':i+=1;continue
+        if c=='#':
+            end=text.find('\n',i);i=n if end<0 else end;continue
+        if c=='@' and start:
+            end=text.find('\n',i);end=n if end<0 else end
+            items.append(('pragma',text[i:end].rstrip('\r'),''));i=end;continue
+        start=False
+        if c in '"\'':
+            end=i+1
+            while True:
+                if end>=n:items.append(('open',c,''));return items
+                if c=='"' and text[end]=='\\':end+=2;continue
+                if text[end]==c:break
+                end+=1
+            body=text[i+1:end]
+            items.append(('string',text[i:end+1],_syslog_ng_decode(body) if c=='"' else body));i=end+1;continue
+        if c in '{}();':items.append((c,c,c));i+=1;continue
+        if c=='`':
+            end=text.find('`',i+1)
+            if end<0:items.append(('open','`',''));return items
+            items.append(('backtick',text[i:end+1],text[i+1:end]));i=end+1;continue
+        m=_SYSLOG_NG_WORD.match(text,i)
+        if not m:items.append(('other',c,c));i+=1;continue
+        items.append(('word',m.group(0),m.group(0)));i=m.end()
+    return items
+
+
+def syslog_ng_reduce(text):
+    # Backtick references are kept whole, so redaction can never hide an unresolved name.
+    redact=lambda value:''.join(p if k%2 else redact_cron_command(p)[0] for k,p in enumerate(re.split(r'(`[^`]*`)',value)))
+    items=_syslog_ng_lex(text)
+    sig=[k for k,item in enumerate(items) if item[0]!='nl']
+    following={sig[k]:items[sig[k+1]][0] for k in range(len(sig)-1)}
+    out=[];stack=[];outer=[];previous=None;last=None
+    for position,(kind,raw,value) in enumerate(items):
+        if kind=='nl':out.append('\n');last=None;continue
+        emitted=raw
+        if kind=='pragma':
+            parts=raw.split(None,2)
+            if parts[0].rstrip(':')=='@define' and len(parts)>=2 and _SYSLOG_NG_SECRET.search(parts[1]):
+                emitted=parts[0]+' '+parts[1]+' "[REDACTED]"'
+            else:emitted=redact(raw)
+        elif kind=='{':outer.append(stack);stack=[]
+        elif kind=='}':
+            stack=outer.pop() if outer else []
+            if not outer:stack=[]
+        elif kind==';' and not outer:stack=[]
+        elif kind=='(':
+            stack.append(previous[1].replace('_','-').lower() if previous and previous[0]=='word' else None)
+        elif kind==')':
+            if stack:stack.pop()
+        elif stack and kind in ('string','word','backtick','other'):
+            reference=stack[-1] in ('source','destination')
+            command=(len(stack)==1 and stack[0]=='program') or (len(stack)>=2 and stack[-2]=='hook-commands' and stack[-1] in SYSLOG_NG_HOOKS)
+            if kind=='string':
+                if command:
+                    redacted=redact(value)
+                    if redacted!=value:emitted=_syslog_ng_encode(redacted,raw.count('\n'))
+                elif not reference:emitted='"'+'\n'*raw.count('\n')+'"'
+            elif kind=='word':
+                if not reference and following.get(position)!='(':emitted='_'
+            elif kind=='other':emitted=''
+        if kind=='backtick' and not _SYSLOG_NG_DEFINE_NAME.fullmatch(value):emitted='`?`'
+        if emitted:
+            if last=='word' and kind=='word':out.append(' ')
+            out.append(emitted);last=kind
+        previous=(kind,value)
+    return ''.join(out)
+
+
+def parse_syslog_ng_config(data):
+    """Reduce a syslog-ng configuration file to app/syslog_ng_programs.reduce_text output (#1570). Nothing is run."""
+    result={'version':1,'text':None,'error':None}
+    if len(data)>SYSLOG_NG_TEXT_LIMIT:result['error']='over_limit';return result
+    if b'\x00' in data:result['error']='binary';return result
+    try:text=data.decode('utf-8')
+    except UnicodeDecodeError:result['error']='not_utf8';return result
+    reduced=syslog_ng_reduce(text)
+    if len(reduced.encode('utf-8','surrogatepass'))>SYSLOG_NG_REDUCED_LIMIT:result['error']='over_limit';return result
+    result['text']=reduced
+    return result
+
 def parse_dhcpd_defaults(data):
     """Reduce /etc/default/isc-dhcp-server to variable names and the interface values. Nothing is sourced."""
     result={'parsed':False,'names':[],'interfaces':{v:None for v in DHCPD_INTERFACE_VARIABLES},
@@ -5384,15 +5569,32 @@ def inspect_systemd_manager(bounded, deadline):
     return {'state': 'observed', 'release': int(match[1])}
 
 
-def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
+PERSISTENCE_ENTRY_LIMIT = 1024
+PERSISTENCE_ENTRY_BYTES = 1_000_000
+
+
+def persistence_entry_budget(value=None):
+    # Omission keeps the old controller/agent wire contract.
+    if value is None:
+        return 256
+    if type(value) is not int or not 1 <= value <= PERSISTENCE_ENTRY_LIMIT:
+        raise ValueError('Invalid persistence entry budget')
+    return value
+
+
+def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_limit=None):
+    limit = persistence_entry_budget(entry_limit)
     paths=[] if custom_paths is None else custom_paths
     scope=validate_custom_paths(paths)
     report={'scope':scope,'entries':[],'entries_examined':0,
             'skipped':0,'gaps':[],'missing_roots':[],'state':'incomplete'}
     # The order the walk met each request-key drop-in it captured (#1632). scan_entries keeps the
     # unsorted scandir() stream, which is the readdir() order /sbin/request-key reads them in.
+    if entry_limit is not None:report['entry_limit']=limit
+    visited_roots=set();current_root=None
+    entry_bytes=0
     if cron_jobs:report['request_key_order']=[]
-    request_key_md5={};lvm_md5={}
+    request_key_md5={};lvm_md5={};autofs_md5={}
     fail2ban_reports=[]
     # Each fully listed D-Bus service directory's captured *.service names, in readdir() order (#1874 increment 3).
     if cron_jobs:report['dbus_service_order']={}
@@ -5412,6 +5614,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         runit_directories['entries'].append({'path': path_text, 'mode': stat.S_IMODE(os.fstat(fd).st_mode)})
 
     def capture(directory_fd,directory,name):
+        nonlocal entry_bytes
         path=directory/name;fd=None;form=cron_format(path) if cron_jobs else None;at_name=at_job_name(path) if cron_jobs else None;anacron=cron_jobs and str(path)==ANACRONTAB;tcpw=cron_jobs and str(path) in TCP_WRAPPERS_FILES;kdump=cron_jobs and str(path)==KDUMP_CONF;request_key=cron_jobs and request_key_reads(str(path));autofs=cron_jobs and str(path)==AUTOFS_MASTER;clamav=CLAMAV_FILES.get(str(path)) if cron_jobs else None;lvm=cron_jobs and lvm_reads(str(path));rsnapshot=cron_jobs and str(path)==RSNAPSHOT_CONF;content=bytearray() if form or at_name or anacron or tcpw or kdump or request_key or autofs or clamav or lvm or rsnapshot else None
         dovecot=cron_jobs and dovecot_reads(str(path))
         if dovecot and content is None:content=bytearray()
@@ -5453,7 +5656,9 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         if fail2ban and content is None:content=bytearray()
         syslog_ng_options=cron_jobs and str(path) in SYSLOG_NG_OPTION_FILES
         if syslog_ng_options and content is None:content=bytearray()
-        if len(report['entries'])>=256 or time.monotonic()>deadline:
+        syslog_ng=cron_jobs and syslog_ng_reads(str(path))
+        if syslog_ng and content is None:content=bytearray()
+        if len(report['entries'])>=limit or time.monotonic()>deadline:
             raise TimeoutError('Persistence inventory budget exhausted')
         try:
             before=os.stat(name,dir_fd=directory_fd,follow_symlinks=False)
@@ -5539,21 +5744,32 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
             if dbus and row['kind']=='regular':
                 row['dbus_service']=parse_dbus_service(bytes(content))
             if fail2ban and row['kind']=='regular':
-                row['fail2ban']=parse_fail2ban_ini(bytes(content));fail2ban_reports.append(row['fail2ban'])
+                row['fail2ban']=parse_fail2ban_ini(bytes(content))
             if syslog_ng_options and row['kind']=='regular':
                 row['syslog_ng_options']=parse_syslog_ng_options(bytes(content))
+            if syslog_ng and row['kind']=='regular':
+                row['syslog_ng']=parse_syslog_ng_config(bytes(content))
+            encoded_size=len(json.dumps(row).encode())
+            if entry_bytes+encoded_size>PERSISTENCE_ENTRY_BYTES:
+                raise TimeoutError('Persistence inventory byte budget exhausted')
+            entry_bytes+=encoded_size
             report['entries'].append(row)
+            if fail2ban and row['kind']=='regular':fail2ban_reports.append(row['fail2ban'])
             if request_key and row['kind']=='regular' and str(directory)==REQUEST_KEY_DIR:
                 report['request_key_order'].append(str(path))
             if request_key and row['kind']=='regular':
                 request_key_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
             if lvm and row['kind']=='regular':
                 lvm_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
+            if (autofs or autofs_config) and row['kind']=='regular' and str(path) in AUTOFS_DPKG_PATHS:
+                autofs_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
+        except TimeoutError:raise
         except (OSError,ValueError) as error:gap(path,type(error).__name__)
         finally:
             if fd is not None:os.close(fd)
     try:
         for value in PERSISTENCE_ROOTS:
+            current_root=value;visited_roots.add(value)
             path=Path(value)
             # A data root is built in only when no saved custom path equals it: an exact custom root stays in
             # scope as custom and is walked once by the custom-path loop below (#1835 review).
@@ -5581,6 +5797,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                         if stat.S_ISLNK(os.stat(path.name,dir_fd=parent,follow_symlinks=False).st_mode):
                             capture(parent,path.parent,path.name);continue
                 except FileNotFoundError:report['missing_roots'].append(value);continue
+                except TimeoutError:raise
                 except OSError:gap(path,'Persistence root inaccessible');continue
             try:
                 with scan_root(path) as fd:
@@ -5590,8 +5807,10 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                         for directory_fd,directory,name in iterator:capture(directory_fd,directory,name)
                     finally:iterator.close()
             except FileNotFoundError:report['missing_roots'].append(value)
+            except TimeoutError:raise
             except OSError:gap(path,'Persistence root inaccessible or symlinked')
         for value in PERSISTENCE_FILES:
+            current_root=value;visited_roots.add(value)
             path=Path(value)
             try:
                 with scan_root(path.parent) as fd:
@@ -5599,11 +5818,17 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                     except FileNotFoundError:report['missing_roots'].append(value);continue
                     capture(fd,path.parent,path.name)
             except FileNotFoundError:report['missing_roots'].append(value)
+            except TimeoutError:raise
             except OSError:gap(path,'Persistence file parent inaccessible')
-        if lvm_tag_listing(paths):lvm_host_tag_files(report,deadline,gap,capture)
+        if lvm_tag_listing(paths):
+            current_root=LVM_TAG_ROOT;visited_roots.add(current_root)
+            lvm_host_tag_files(report,deadline,gap,capture)
         # Only the built-in listing: a saved custom /usr/src keeps its own walk, which already captures the files.
-        if dkms_source_listing(paths) and DKMS_SOURCE_ROOT in scope:dkms_module_confs(report,deadline,gap,capture)
+        if dkms_source_listing(paths) and DKMS_SOURCE_ROOT in scope:
+            current_root=DKMS_SOURCE_ROOT;visited_roots.add(current_root)
+            dkms_module_confs(report,deadline,gap,capture)
         for value in paths:
+            current_root=value;visited_roots.add(value)
             if promoted_custom_path(value):continue
             path=Path(value);selected=False
             try:
@@ -5629,13 +5854,25 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
             except FileNotFoundError:
                 if selected:gap(path,'Custom directory disappeared during traversal')
                 else:report['missing_roots'].append(value)
+            except TimeoutError:raise
             except (OSError,ValueError):gap(path,'Custom path inaccessible, symlinked ancestor or replaced directory')
-    except TimeoutError:gap('Inventory','Persistence inventory budget exhausted')
+    except TimeoutError:
+        report['unwalked_roots']=[root for root in scope if root==current_root or root not in visited_roots]
+        # Existing consumers use the Inventory: prefix to keep absent files in
+        # later roots unobserved. Retain that global marker even when gaps fill.
+        gap('Inventory','Persistence inventory budget exhausted')
+        marker='Inventory: Persistence inventory budget exhausted'
+        if marker not in report['gaps']:report['gaps'][-1]=marker
+        gap(current_root or 'Inventory','This root may be partial; later scope was not walked')
     fail2ban_finalize(fail2ban_reports)
     if request_key_md5 and not _bridge().rpm_backend():
         report['request_key_dpkg']=request_key_dpkg(request_key_md5,deadline)
     if lvm_md5 and not _bridge().rpm_backend():
         report['lvm_dpkg']=dpkg_evidence(lvm_md5,deadline,LVM_DPKG_FILES)
+    if autofs_md5 and not _bridge().rpm_backend():
+        report['autofs_dpkg']=dpkg_evidence(autofs_md5,deadline,AUTOFS_DPKG_FILES)
+    if cron_jobs and any(row['path']==IFPLUGD_DEFAULTS and 'ifplugd_defaults' in row for row in report['entries']):
+        report['ifplugd_host']=ifplugd_host_observation(deadline)
     report['state']='incomplete' if report['gaps'] else 'collected'
     return report
 
@@ -5644,9 +5881,10 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
 SECURITY_INSPECTION_REPORT_LIMIT = 2_000_000
 
 
-def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False):
+def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False,*,entry_limit=None):
     """Local database comparison and metadata-only startup inventory; no remediation."""
     validate_inspection(packages,persistence,custom_paths)
+    persistence_entry_budget(entry_limit)
     bridge=_bridge();bounded,rpm_backend=bridge.bounded,bridge.rpm_backend
     report={'version':1,'started':time.time(),'state':'incomplete','trust_basis':'target_local_package_database',
             'packages':[],'gaps':[],'persistence':None,
@@ -5691,7 +5929,9 @@ def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False
             row['gaps'].append(type(error).__name__+': package verification unavailable or interrupted')
         if time.monotonic()>deadline:
             report['gaps'].append('Inspection time budget exhausted; remaining packages not examined');break
-    if persistence:report['persistence']=persistence_inventory(min(deadline,time.monotonic()+15),custom_paths,cron_jobs is True)
+    if persistence:
+        options={} if entry_limit is None else {'entry_limit':entry_limit}
+        report['persistence']=persistence_inventory(min(deadline,time.monotonic()+15),custom_paths,cron_jobs is True,**options)
     incomplete=report['gaps'] or any(row['state']=='incomplete' for row in report['packages']) or (persistence and report['persistence']['state']=='incomplete')
     report['state']='incomplete' if incomplete else 'collected'
     context = report['persistence']
@@ -5700,16 +5940,27 @@ def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False
         context['systemd_manager'] = inspect_systemd_manager(bounded, deadline)
         report['finished'] = time.time()
         # Keep the same inspection receipt bound as the controller (app/incidents.py).
-        if len(json.dumps(report)) <= 2_000_000:
+        if len(json.dumps(report).encode()) <= SECURITY_INSPECTION_REPORT_LIMIT:
             return report
         del context['systemctl_release'], context['systemd_manager']
     report['finished']=time.time()
     inventory = report['persistence']
-    if inventory is not None and 'runit_directories' in inventory and len(json.dumps(report)) > SECURITY_INSPECTION_REPORT_LIMIT:
+    if inventory is not None and 'runit_directories' in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
         # The optional directory report must not displace the existing file receipt.
         inventory['runit_directories'] = {'entries': [], 'truncated': True}
-        if len(json.dumps(report)) > SECURITY_INSPECTION_REPORT_LIMIT:
+        if len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory['runit_directories']
+    if inventory is not None and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
+        # Never send an oversized receipt that the controller must reject. Do
+        # not retain partial derived order/provenance links without their files.
+        report['persistence']={
+            'scope':inventory['scope'], 'entries':[], 'entries_examined':inventory['entries_examined'],
+            'skipped':max(1,inventory['skipped']), 'missing_roots':inventory['missing_roots'],
+            'state':'incomplete', 'unwalked_roots':inventory['scope'],
+            'gaps':['Inventory: Inspection receipt byte budget exhausted; file inventory unavailable for the named unwalked roots'],
+        }
+        if entry_limit is not None:report['persistence']['entry_limit']=entry_limit
+        report['state']='incomplete'
     return report
 
 

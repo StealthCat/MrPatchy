@@ -1,5 +1,5 @@
 """Compare bounded, immutable startup inventories; differences are not malware verdicts."""
-from . import git_system_config, haproxy_programs, host_lifecycle, ifplugd_init, samba_commands
+from . import git_system_config, haproxy_programs, host_lifecycle, ifplugd_init, samba_commands, syslog_ng_programs
 import re
 from pathlib import PurePosixPath
 
@@ -228,7 +228,7 @@ def validate_request_key_order(order,entries):
     """Newer agents report the readdir() order their walk met each captured request-key drop-in (#1632).
 
     It must name every captured regular drop-in request-key reads exactly once, and nothing else."""
-    if not isinstance(order,list) or len(order)>256 or not all(isinstance(p,str) for p in order) or len(set(order))!=len(order):
+    if not isinstance(order,list) or len(order)>PERSISTENCE_ENTRY_LIMIT or not all(isinstance(p,str) for p in order) or len(set(order))!=len(order):
         raise ValueError('Invalid request-key drop-in order')
     if set(order)!=set(request_key_dropins(entries)):raise ValueError('Invalid request-key drop-in order')
 
@@ -262,11 +262,24 @@ def validate_lvm_dpkg(report,entries):
     _validate_dpkg(report,{e['path'] for e in entries if 'lvm' in e},LVM_DPKG_FILES,'LVM')
 
 
+# autofs (#1375 increment 10): /etc/auto.master, /etc/autofs.conf and /etc/default/autofs, the Debian-family files
+# app/autofs_provenance classifies. /etc/sysconfig/autofs is RPM-family and never queried.
+AUTOFS_DPKG_PATHS=('/etc/auto.master','/etc/autofs.conf','/etc/default/autofs')
+AUTOFS_DPKG_FILES=len(AUTOFS_DPKG_PATHS)
+
+
+def validate_autofs_dpkg(report,entries):
+    """Newer agents on dpkg hosts report the same dpkg-query evidence for every regular autofs file they parsed or
+    reduced (the master map and the selection files); app/autofs_provenance classifies it."""
+    expected={e['path'] for e in entries if e['path'] in AUTOFS_DPKG_PATHS and ('autofs' in e or 'autofs_config' in e)}
+    _validate_dpkg(report,expected,AUTOFS_DPKG_FILES,'autofs')
+
+
 def _validate_dpkg(report,expected,max_files,label):
     message=f'Invalid {label} package evidence'
     if not isinstance(report,dict) or set(report)!=REQUEST_KEY_DPKG_KEYS:raise ValueError(message)
     files=report['files']
-    if not isinstance(files,list) or not files or len(files)>256:raise ValueError(message)
+    if not isinstance(files,list) or not files or len(files)>PERSISTENCE_ENTRY_LIMIT:raise ValueError(message)
     paths=[]
     for item in files:
         if not isinstance(item,dict) or set(item)!={'path','md5'} or not isinstance(item['path'],str) or not isinstance(item['md5'],str) or not re.fullmatch('[a-f0-9]{32}',item['md5']):
@@ -974,6 +987,26 @@ def validate_syslog_ng_options(report,path):
         total+=len(value.encode('utf-8'))
     if total>65536:raise ValueError('Invalid syslog-ng option value')
 
+
+
+SYSLOG_NG_CONFIG_DIR='/etc/syslog-ng/'
+
+
+def validate_syslog_ng_config(report,path):
+    """Strictly validate a reduced syslog-ng configuration file (#1570 increment 5). The reduced text must be a
+    fixed point of app/syslog_ng_programs.reduce_text, so it can hold only what the command contract reads."""
+    if not path.startswith(SYSLOG_NG_CONFIG_DIR):raise ValueError('syslog-ng configuration outside /etc/syslog-ng')
+    if not isinstance(report,dict) or set(report)!={'version','text','error'}:raise ValueError('Invalid syslog-ng configuration')
+    if report['version']!=syslog_ng_programs.REDUCTION_VERSION or type(report['version']) is not int:
+        raise ValueError('Invalid syslog-ng configuration')
+    text,error=report['text'],report['error']
+    if error is not None:
+        if error not in SYSLOG_NG_OPTIONS_ERRORS or text is not None:raise ValueError('Invalid syslog-ng configuration')
+        return
+    if type(text) is not str or '\x00' in text or any(0xd800<=ord(c)<=0xdfff for c in text):
+        raise ValueError('Invalid syslog-ng configuration')
+    if len(text.encode('utf-8'))>syslog_ng_programs.MAX_REDUCED:raise ValueError('Invalid syslog-ng configuration')
+    if syslog_ng_programs.reduce_text(text)!=text:raise ValueError('syslog-ng configuration is not reduced')
 
 def dhcpd_retained(tokens):
     """Indexes that may keep a value, the same rule as the agent: from a retaining keyword where a statement can
@@ -1841,7 +1874,7 @@ def validate_fail2ban(report,path):
 
 def metadata(row):
     """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/autofs configuration/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git/D-Bus service/fail2ban and syslog-ng option detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','ifplugd_defaults','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service','fail2ban','syslog_ng_options')} if row is not None else None
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','ifplugd_defaults','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service','fail2ban','syslog_ng_options','syslog_ng')} if row is not None else None
 
 
 def validate_systemctl_release(report):
@@ -1895,7 +1928,43 @@ def validate_runit_directories(report, scope, missing, files):
         seen.add(path)
 
 
-def validate(inventory):
+# ifplugd host observation (#1377 increment 6): the agent's read-only /sys/class/net listing and the
+# /usr/sbin/ifplugd [ -x ] result, sent only alongside a reduced /etc/default/ifplugd. Names must satisfy both
+# app/ifplugd_init and app/ifplugd_hotplug, and type text is the decimal sysfs ARPHRD value only.
+IFPLUGD_HOST_ERRORS=('unavailable','unreadable','over_limit','unexpected_name','budget_exhausted')
+_IFPLUGD_IFNAME=re.compile(r'[^\x00-\x20/:\x7f]{1,15}')
+_IFPLUGD_TYPE=re.compile(r'[0-9]{1,6}\n?')
+
+
+def validate_ifplugd_host(report,entries):
+    """Strictly validate the ifplugd host observation and bind it to a reduced /etc/default/ifplugd."""
+    if not any(isinstance(row,dict) and row.get('path')==IFPLUGD_DEFAULTS and 'ifplugd_defaults' in row for row in entries):
+        raise ValueError('ifplugd host observation without reduced defaults')
+    if not isinstance(report,dict) or set(report)!={'interfaces','interfaces_error','daemon_executable'}:
+        raise ValueError('Invalid ifplugd host observation')
+    if not isinstance(report['daemon_executable'],bool):raise ValueError('Invalid ifplugd daemon observation')
+    interfaces,error=report['interfaces'],report['interfaces_error']
+    if interfaces is None:
+        if error not in IFPLUGD_HOST_ERRORS:raise ValueError('Invalid ifplugd host observation')
+        return
+    if error is not None or not isinstance(interfaces,list) or len(interfaces)>ifplugd_init.MAX_ENTRIES:
+        raise ValueError('Invalid ifplugd host observation')
+    seen=set()
+    for item in interfaces:
+        if not isinstance(item,dict):raise ValueError('Invalid ifplugd interface')
+        name=item.get('name');state=item.get('type_state')
+        keys={'name','device','type_state'}|({'type_text'} if state=='regular' else set())
+        if set(item)!=keys or not isinstance(name,str) or not _IFPLUGD_IFNAME.fullmatch(name) or name in ('.','..') \
+                or len(name.encode('utf-8','replace'))>15 or any('\ud800'<=c<='\udfff' for c in name) or name in seen or not isinstance(item['device'],bool) \
+                or state not in ifplugd_init.TYPE_STATES or (state=='regular' and not (isinstance(item['type_text'],str) and _IFPLUGD_TYPE.fullmatch(item['type_text']))):
+            raise ValueError('Invalid ifplugd interface')
+        seen.add(name)
+
+
+PERSISTENCE_ENTRY_LIMIT = 1024
+
+
+def validate(inventory,*,entry_limit=None):
     if not isinstance(inventory,dict) or inventory.get('state') not in ('collected','incomplete'):
         raise ValueError('Invalid persistence inventory')
     scope=inventory.get('scope');entries=inventory.get('entries');gaps=inventory.get('gaps');missing=inventory.get('missing_roots')
@@ -1911,7 +1980,16 @@ def validate(inventory):
         if '/etc/systemd/system' not in scope:
             raise ValueError('Unscoped systemd manager report')
         validate_systemd_manager(inventory['systemd_manager'])
-    if not isinstance(entries,list) or len(entries)>256 or not isinstance(gaps,list) or len(gaps)>50 or not all(isinstance(g,str) and len(g)<=8192 for g in gaps):
+    limit=inventory.get('entry_limit',256)
+    if type(limit) is not int or not 1<=limit<=PERSISTENCE_ENTRY_LIMIT:
+        raise ValueError('Invalid persistence entry budget')
+    if entry_limit is not None and (type(entry_limit) is not int or not 1<=entry_limit<=PERSISTENCE_ENTRY_LIMIT or limit>entry_limit):
+        raise ValueError('Unrequested persistence entry budget')
+    unwalked=inventory.get('unwalked_roots',[])
+    if (not isinstance(unwalked,list) or any(p not in scope for p in unwalked)
+            or len(unwalked)!=len(set(unwalked)) or (unwalked and inventory['state']!='incomplete')):
+        raise ValueError('Invalid unwalked persistence roots')
+    if not isinstance(entries,list) or len(entries)>limit or not isinstance(gaps,list) or len(gaps)>50 or not all(isinstance(g,str) and len(g)<=8192 for g in gaps):
         raise ValueError('Invalid persistence coverage')
     if not isinstance(missing,list) or any(p not in scope for p in missing):raise ValueError('Invalid missing persistence roots')
     if type(inventory.get('skipped')) is not int or inventory['skipped']<0:raise ValueError('Invalid persistence skipped count')
@@ -1995,6 +2073,9 @@ def validate(inventory):
         if 'syslog_ng_options' in row:
             if row['kind']!='regular':raise ValueError('syslog-ng options require a regular file')
             validate_syslog_ng_options(row['syslog_ng_options'],path)
+        if 'syslog_ng' in row:
+            if row['kind']!='regular':raise ValueError('syslog-ng configuration requires a regular file')
+            validate_syslog_ng_config(row['syslog_ng'],path)
         if 'collectd' in row:
             if row['kind']!='regular':raise ValueError('collectd items require a regular file')
             validate_collectd(row['collectd'],path)
@@ -2025,6 +2106,8 @@ def validate(inventory):
     if 'request_key_order' in inventory:validate_request_key_order(inventory['request_key_order'],entries)
     if 'request_key_dpkg' in inventory:validate_request_key_dpkg(inventory['request_key_dpkg'],entries)
     if 'lvm_dpkg' in inventory:validate_lvm_dpkg(inventory['lvm_dpkg'],entries)
+    if 'autofs_dpkg' in inventory:validate_autofs_dpkg(inventory['autofs_dpkg'],entries)
+    if 'ifplugd_host' in inventory:validate_ifplugd_host(inventory['ifplugd_host'],entries)
     if 'dbus_service_order' in inventory:validate_dbus_service_order(inventory['dbus_service_order'],entries,missing,scope)
     if inventory['state']=='collected' and (gaps or inventory['skipped']):raise ValueError('Persistence coverage contradicts collected state')
 

@@ -1,7 +1,11 @@
+import asyncio
+
+import pytest
+from starlette.requests import ClientDisconnect, Request
 from sqlalchemy import select
 from fastapi.testclient import TestClient
 
-from app import notifications
+from app import main, notifications
 from app.db import Audit, Session, Setting
 from app.identity import User
 from app.security import password_hash
@@ -155,14 +159,112 @@ def test_old_tab_revision_does_not_mark_changed_notification_read(admin):
 
 
 def test_stream_requires_authentication_and_reports_capacity(admin, monkeypatch):
-    with TestClient(admin.app) as anonymous:
+    anonymous = TestClient(admin.app)
+    try:
         assert anonymous.get('/api/notifications/stream').status_code == 401
+    finally:
+        anonymous.close()
     add_user('reader', 'viewer')
     login(admin, 'reader')
     monkeypatch.setattr(notification_streams, 'acquire', lambda: False)
     result = admin.get('/api/notifications/stream')
     assert result.status_code == 429
+    assert result.json() == {'detail': 'Notification stream capacity reached'}
     assert result.headers['retry-after'] == '3'
+
+
+@pytest.mark.parametrize('phase', ['headers', 'event'])
+def test_disconnected_notification_response_returns_its_slot(admin, monkeypatch, phase):
+    add_user('reader', 'viewer')
+    login(admin, 'reader')
+    token = admin.cookies.get('mrpatchy')
+    with Session() as session:
+        generation = session.get(Setting, 'session:' + token_hash(token)).value['generation']
+    gate = notifications.StreamConnections(1)
+    monkeypatch.setattr(main, 'notification_streams', gate)
+
+    async def exercise():
+        scope = {
+            'type': 'http', 'asgi': {'spec_version': '2.4'}, 'method': 'GET',
+            'headers': [(b'cookie', b'mrpatchy=' + token.encode())],
+        }
+
+        async def receive():
+            await asyncio.Event().wait()
+
+        async def send(message):
+            if message['type'] == 'http.response.body':
+                assert b'event: notifications' in message['body']
+            assert gate.active == 1
+            if phase == 'headers' or message['type'] == 'http.response.body':
+                raise OSError('Fixture connection closed')
+
+        for _ in range(2):
+            response = await main.notification_stream(
+                Request(scope, receive), {'username': 'reader', 'generation': generation, 'role': 'viewer'},
+            )
+            with pytest.raises(ClientDisconnect):
+                await response(scope, receive, send)
+            # Keep the response alive. Cleanup should precede garbage collection.
+            assert gate.active == 0
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('blocked_message', ['http.response.start', 'http.response.body'])
+@pytest.mark.parametrize('spec, disconnect', [('2.3', TimeoutError), ('2.4', ClientDisconnect)])
+def test_notification_write_deadline_returns_slot(monkeypatch, blocked_message, spec, disconnect):
+    gate = notifications.StreamConnections(1)
+    monkeypatch.setattr(main, 'notification_streams', gate)
+    monkeypatch.setattr(main._NotificationStreamResponse, '_write_timeout', 0.02, raising=False)
+
+    async def events():
+        yield 'event: notifications'
+        pytest.fail('The stream cannot produce another event while a write is blocked')
+
+    async def exercise():
+        scope = {'type': 'http', 'asgi': {'spec_version': spec}}
+        cancelled = asyncio.Event()
+
+        async def receive():
+            await asyncio.Event().wait()
+
+        async def blocked_send(message):
+            if message['type'] == blocked_message:
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cancelled.set()
+
+        response = main._NotificationStreamResponse(events())
+        task = asyncio.create_task(response(scope, receive, blocked_send))
+        done, _ = await asyncio.wait({task}, timeout=1)
+        if not done:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            pytest.fail('The pending transport write exceeded its deadline')
+        with pytest.raises(disconnect):
+            task.result()
+        assert cancelled.is_set()
+        assert gate.active == 0
+
+        async def healthy_events():
+            yield 'first event'
+            yield 'second event'
+
+        delivered = []
+
+        async def healthy_send(message):
+            if message['type'] == 'http.response.body' and message['more_body']:
+                delivered.append(message['body'])
+
+        response = main._NotificationStreamResponse(healthy_events())
+        await response(scope, receive, healthy_send)
+        assert delivered == [b'first event', b'second event']
+        assert gate.active == 0
+
+    asyncio.run(exercise())
+
 
 
 def test_stream_session_rechecks_generation_enablement_and_expiry(admin):

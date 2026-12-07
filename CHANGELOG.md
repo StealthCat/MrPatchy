@@ -1,3 +1,95 @@
+## 1.189.22 — 2026-12-07
+
+1. [PR #2324](https://github.com/StealthCat/MrPatchy/pull/2324): Add a pure fwupd BIOS settings contract that normalizes typed, bounded and redacted records. Malformed or unnamed entries and conflicting/unparseable `pending_reboot` evidence are disclosed rather than appearing complete; string bounds are enforced when supplied. Compatibility: additive, existing records without string bounds retain their behavior, and `authorization` remains false. Limits: no collection, persistence or setting changes are wired; the fixture is not hardware evidence. Bridge collection, UI, baselines, exceptions and reviewed changes remain outside this delivery.
+
+## 1.189.21 — 2026-12-07
+
+1. [PR #2315](https://github.com/StealthCat/MrPatchy/pull/2315): Add a pure fwupd-published firmware advisory contract for per-device exposure and coverage. Unidentifiable or malformed release rows and fixes limited to another firmware branch remain unknown rather than implying a fix or clean coverage. Only verified metadata counts as published; stale, failed and unordered-version evidence stays unknown. Compatibility: additive and not yet wired to collection or UI; no schema, agent, route, authorization or response-action changes, and `authorization` remains false. Limits: bridge collection and persistence, CVE-exposure integration, BIOS settings, baselines, exceptions, reviewed changes and UI remain outside this delivery.
+
+## 1.189.20 — 2026-12-07
+
+1. [PR #2311](https://github.com/StealthCat/MrPatchy/pull/2311): Add a pure package-provenance contract for `/etc/gdm3` login scripts and `custom.conf`, joining captured files to dpkg ownership and conffile digests for review. Missing, duplicate or unrecognized phases and malformed provenance records cannot be reported complete (#2313). Correct GDM `Init` applicability to legacy Xorg displays only—not XDMCP, remote-login or Wayland—in the script contract, provenance output and Startup Files coverage note (#2316). Compatibility: additive pure helper and per-script `applies_to` output, plus corrected metadata and explanatory text; no schema, agent, route, auth, scheduling, UI or response-authorization behavior changes. Limits: Ubuntu/Debian `/etc/gdm3` only; package-derived fixtures rather than a live `dpkg-query` transcript, and the package signature was not checked. No runtime collector, caller, persistence, API or UI; response authorization remains false. This source update does not publish a Docker image.
+
+## 1.189.19 — 2026-12-07
+
+1. [PR #2309](https://github.com/StealthCat/MrPatchy/pull/2309): Add a pure firmware activation verification contract that confirms an install only from fresh post-submission fwupd history with the expected version and artifact checksum plus a unique matching post-update device. Pending activation, failures, stale or missing evidence, and ambiguous matches never verify. Compatibility: additive pure helper with no runtime behavior change until a later collection/dispatch integration. No schema, agent, route, auth, scheduling, UI or response-authorization change. Limits: no target-side history collection, durable receipt/persistence, dispatch, locking, reboot reconciliation, API or UI; the contract authorizes no firmware operation. Closes scoped child #2308; broader firmware lifecycle #399 remains open. This source update does not publish a Docker image.
+
+## 1.189.18 — 2026-12-07
+
+1. [PR #2305](https://github.com/StealthCat/MrPatchy/pull/2305): Add a pure firmware compliance report combining fwupd device evidence with effective firmware policies into per-device, per-host and fleet categories, including coverage gaps and source limits. Compatibility: additive normalized `update_state` evidence; existing callers can ignore it. No collection, persistence, schema, API, UI, auth, scheduling, AI or response-authorization behavior changes, and the report authorizes no firmware operation. Limits: not wired to stored evidence, notifications, exports, campaigns, scheduling or UI; only fwupd-reported devices are covered, versions outside dotted-number formats remain unknown, and observation time is not installation time. Resolves child #2304; broader #400 remains open. This source update does not publish a Docker image.
+
+## 1.189.17 — 2026-12-07
+
+1. [PR #2296](https://github.com/StealthCat/MrPatchy/pull/2296): Add optional Debian-family agent dpkg evidence for autofs master-map and selection files and show their package provenance, selected source and review targets in Startup Files. Stock ucf templates remain package templates, not verified defaults. Compatibility: additive inventory key validated only when present; older agents remain accepted and report provenance as not reported. No schema, route, auth, scheduling, AI, role or response-authorization change. Limits: evidence is from the host's own unauthenticated package database and is not a safety verdict; RPM-family provenance, native `automount -m` differential, broader map sources, AI classification and native acceptance remain open; #1375 remains partial. This source update does not publish a Docker image.
+
+## 1.189.16 — 2026-12-07
+
+1. [PR #2294](https://github.com/StealthCat/MrPatchy/pull/2294): Add a pure autofs 5.1.9 reader for the `automount:` nsswitch line, preserving autofs-specific source, criteria and parse-failure behavior in a bounded contract. Compatibility: internal pure function and tests only; no agent collection, schema, API, UI, auth, scheduling, AI or response-authorization change. Limits: static source transcription has no native differential and is not yet captured or shown in Startup Files; #1375 remains partial. This source update does not publish a Docker image.
+
+## 1.189.15 — 2026-12-07
+
+1. [PR #2290](https://github.com/StealthCat/MrPatchy/pull/2290): Add a pure provenance contract for autofs master-map selection and its files. Path-matched ucf template digests remain `unverifiable`, never verified defaults; edited files remain reviewable, and the view separates evidence coverage from human review. Compatibility: additive internal module and tests only; no agent collection, schema, API, UI, auth, scheduling, AI or response-authorization change. Limits: agent evidence collection and Startup Files provenance display, RPM-family provenance, map/include coverage, native differential and AI classification remain outstanding, so #1375 stays partial. This source update does not publish a Docker image.
+
+## 1.189.14 — 2026-12-07
+
+1. [PR #2289](https://github.com/StealthCat/MrPatchy/pull/2289): Resolve the built-in `scl-root` to `/usr/share/syslog-ng/include/scl` in the pure syslog-ng command contract, so the stock `getvirtconsole` confgen reports its concrete `tty10.sh` path; redefined built-ins remain unresolved and the generated-output gap stays blocking. Compatibility: output shape is unchanged; no schema, agent, route, auth, scheduling, AI or response-authorization change. Limits: the package value was inspected statically in this increment, not executed; `SYSLOGNG_PREFIX` relocation, generated confgen output, and collection of the SCL tree remain unobserved, so #1570 is partial and this is not a safety verdict. This source update does not publish a Docker image.
+
+## 1.189.13 — 2026-12-07
+
+1. [PR #2282](https://github.com/StealthCat/MrPatchy/pull/2282): Add a pure contract that classifies syslog-ng configuration files and service environment files from dpkg evidence, then reports provenance for command definitions, confgen use sites and every read configuration file. Compatibility: additive internal module; no schema, route, UI, agent, auth, scheduling, AI or response-authorization changes. Limits: dpkg evidence is not an attestation and best-case bytes remain `unverifiable`; collection and Startup Files display are not yet wired, with SCL, unit overrides and AI classification still outstanding under #1570. This source update does not publish a Docker image.
+
+## 1.189.12 — 2026-12-07
+
+1. [PR #2293](https://github.com/StealthCat/MrPatchy/pull/2293): Add a pure syslog-ng contract for evaluating the effective `syslog-ng.service` fragment, drop-ins and overrides, including command, environment-file precedence, account and masking behavior; native systemd refusal cases match `systemd-analyze`. Compatibility: additive; existing evaluators are unchanged, and `not_started` is returned only by the new evaluator. Limits: no agent collection or Startup Files/UI wiring yet; #1570 remains partial, with SCL collection, provenance and AI classification still outstanding. This source update does not publish a Docker image.
+
+## 1.189.11 — 2026-12-07
+
+1. [PR #2292](https://github.com/StealthCat/MrPatchy/pull/2292): Batch exact linked-run liveness checks into scoring candidate selection, reducing SQL ownership reads from 20 to one in the 20-candidate fixture while preserving attempt-time fencing and stale/missing-link retry behavior. Compatibility: no schema, API, scheduling, provider or authorization changes. Limits: the query reduction is scoped to candidate ownership checks and the measured fixture; the fleet lock still spans the provider call. This source update does not publish a Docker image; resolves #2291.
+
+## 1.189.10 — 2026-12-07
+
+1. [PR #2287](https://github.com/StealthCat/MrPatchy/pull/2287): Keep exception-derived parser text out of public syslog-ng Startup Files syntax diagnostics using fixed messages for tokenization, malformed drivers, and malformed or incomplete statements. Blocking syntax-gap status, source attribution, response shape, role checks and inventory behavior remain unchanged. Compatibility: diagnostic text changes only; no API, schema, role or dependency changes. Limits: four native differential cases were skipped because the syslog-ng binary was unavailable; confirm alert 27's resolution through the fresh post-merge CodeQL scan. This source update does not publish a Docker image.
+
+## 1.189.9 — 2026-12-07
+
+1. [PR #2281](https://github.com/StealthCat/MrPatchy/pull/2281): Bound each pending notification stream write to 30 seconds so stalled controller ASGI writes release the server-side stream slot; healthy idle heartbeats, reconnect and authenticated polling remain unchanged. Compatibility: no API, payload, schema, client or authorization changes. Limits: the deadline covers writes pending inside the controller ASGI server; buffering already accepted by downstream proxies and controller failover remain out of scope. This resolves #2280. This source update does not publish a Docker image.
+
+## 1.189.8 — 2026-12-07
+
+1. [PR #2279](https://github.com/StealthCat/MrPatchy/pull/2279): Startup Files now evaluates the reduced `/etc/syslog-ng` configuration and includes, listing `program()`, `hook-commands()` and `confgen exec()` commands with their source lines, log-path status and modeled service account. Compatibility: additive optional row data; older agents report `not_reported`; no schema, route, authentication, scheduling, AI or response-authorization change. Limits: complete bounded collection is required; SCL/`scl-root`, unit drop-ins/overrides, package provenance and live status remain unobserved. This is not a safety verdict; #1570 remains open for later increments. This source update does not publish a Docker image.
+
+## 1.189.7 — 2026-12-07
+
+1. [PR #2276](https://github.com/StealthCat/MrPatchy/pull/2276): Agents now send bounded, line-preserving reductions of regular /etc/syslog-ng files, keeping only command-contract inputs and redacted command strings; persistence accepts only a validated fixed-point reduction. Compatibility: additive optional inventory field, with older agents unchanged; no schema, route, UI, authentication, scheduling, AI, role or response-authorization change. Limits: files above 256 KiB or reductions above 64 KiB are withheld with explicit errors; this increment does not evaluate commands in Startup Files. Issue #1570 remains open for later increments. This source update does not publish a Docker image.
+
+## 1.189.6 — 2026-12-07
+
+1. [PR #2270](https://github.com/StealthCat/MrPatchy/pull/2270): Adds pure ifplugd package-provenance evaluation for its action program, action.d programs, defaults and init script. It recognizes path-specific postinst templates only as unverifiable and leaves other unowned bytes custom; joined program origins remain incomplete for missing evidence and never become a safety or response-authorization verdict. Compatibility: pure module and tests only; no agent, API, persistence, schema, UI, auth, scheduling, AI or role changes. Limits: installed package version is not verified against the template, /lib/udev/ifplugd.agent provenance and live installed/running status remain out of scope, and #1377 stays open for remaining follow-ups. This source update does not publish a Docker image.
+
+## 1.189.5 — 2026-12-06
+
+1. [PR #2266](https://github.com/StealthCat/MrPatchy/pull/2266): The Startup Files API now evaluates the default `/etc/ifplugd/ifplugd.action` and the `action.d` programs from stored metadata, showing root run targets, event ordering and skipped entries. Compatibility: additive API view; no agent, schema, authentication, scheduling, AI, role, UI or response-authorization change. Limits: per-daemon `ARGS` overrides and package provenance are not joined; symlinks, missing or empty listings, unrecorded files and incomplete receipts remain explicitly incomplete; the result is not a safety verdict and does not authorize a response. This source update does not publish a Docker image.
+
+## 1.189.4 — 2026-12-06
+
+1. [PR #2274](https://github.com/StealthCat/MrPatchy/pull/2274): Notification streaming releases its bounded connection slot when a client disconnects before headers or during event delivery; response-level cleanup also handles completion and cancellation. Compatibility: event shape, polling fallback, authentication, admission limits and per-iteration authorization behavior are preserved. Limits: controlled ASGI transport tests cover response cleanup; production Caddy backpressure and multi-controller failover remain separate acceptance work. This source update does not publish a Docker image.
+
+## 1.189.3 — 2026-12-06
+
+1. [PR #2264](https://github.com/StealthCat/MrPatchy/pull/2264): Startup Files now displays the bounded `/etc/default/ifplugd` evaluation, including boot and hotplug starts, arguments and sources, skipped interfaces, coverage gaps, and optional `/sys/class/net` and daemon evidence. Compatibility: display-only; no API, schema, agent, authentication, scheduling, AI, role or response-authorization changes. Older agents and withheld observations remain explicitly incomplete. Limits: interface evidence is from collection time, not a live boot or hotplug-event check; `action.d` program evaluation and package provenance remain future work. This source update does not publish a Docker image.
+
+## 1.189.2 — 2026-12-06
+
+1. [PR #2261](https://github.com/StealthCat/MrPatchy/pull/2261): Startup Files resolves ifplugd boot and hotplug interface selection from a bounded, read-only `/sys/class/net` observation and the daemon executable check, alongside reduced `/etc/default/ifplugd` data. Compatibility: older agents remain supported and retain explicit unknown-state gaps; no schema, auth, scheduling, AI, role, or response-authorization change. Limits: this is collection-time evidence, not a live boot/hotplug check; unreadable, over-limit, unexpected, or withheld interface observations remain incomplete. The coordinator documentation also records the user-authorized four-stream implementation cap without changing worker schedules. This source update does not publish a Docker image.
+
+## 1.189.1 — 2026-12-06
+
+1. [PR #2268](https://github.com/StealthCat/MrPatchy/pull/2268): Fixes persistence inventory truncation on common fail2ban/systemd hosts by explicitly negotiating up to 1,024 entries; legacy and unnegotiated requests retain the 256-entry cap. Entry/time/byte exhaustion identifies incomplete scope and preserves fail-closed coverage markers. Aggregate retained entry payloads remain capped at 1,000,000 bytes within the 2,000,000-byte receipt limit; an overlarge receipt withholds persistence entries and dependent reductions instead of rejecting the whole inspection. Compatibility: no schema, provider/AI, role or response-authorization change; upgrade controller readers before opting newer agents into expanded receipts. Limits: inventory remains finite, and unsupported paths and traversal/count/time/byte exhaustion remain explicitly incomplete. This source update does not publish a Docker image.
+
+## 1.189.0 — 2026-12-06
+
+1. [PR #2255](https://github.com/StealthCat/MrPatchy/pull/2255): Administrators can use Select all matching to fill the existing Re-triage selection from eligible completed investigations across every page of the current fleet or server view, including the exact Cached known-good filter. The additive admin-only read endpoint returns current revisions, excludes rows that the bulk action cannot accept, and reports matches beyond the existing 50-item limit; changed visible rows are left unselected for review. Selection makes no provider call or write, while submission keeps its all-or-nothing revision checks and explicit approval-withdrawal confirmation. Compatibility: no schema or runtime dependency, and existing clients are unaffected. Limits: one submission remains capped at 50; additional matches require another selection. This source update does not publish a Docker image.
+
 ## 1.188.51 — 2026-12-06
 
 1. [PR #2250](https://github.com/StealthCat/MrPatchy/pull/2250): Update scoring now publishes an owned run and exact score links after its initial AI-policy check but before waiting for per-host AI activity. The existing host-activity guard continues to fence provider calls and score persistence, and provider-time policy checks still apply. A stopped worker leaves an exact attempt for recovery; a host disabled during the wait records a linked failure without a provider call or charge. Compatibility: no schema or runtime dependency; scheduler dispatch, fleet lock, model routing and result guards remain in place. Total diagnostic timing now includes the host wait. Limits: fleet capacity, admission critical-section duration and mixed-version protection remain open in #2209. This source update does not publish a Docker image.

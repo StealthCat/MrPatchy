@@ -71,7 +71,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.188.51"
+APP_VERSION = '1.189.22'
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -550,11 +550,33 @@ def _notification_sse(cursor):
     return f'id: {cursor}\nretry: 3000\nevent: notifications\ndata: {{"cursor":"{cursor}"}}\n\n'
 
 
+class _NotificationStreamResponse(StreamingResponse):
+    _write_timeout = 30
+
+    async def stream_response(self, send):
+        async def send_with_deadline(message):
+            # Only bound a pending transport write. Idle streams keep their
+            # normal heartbeat interval and can remain connected indefinitely.
+            async with asyncio.timeout(self._write_timeout):
+                await send(message)
+
+        await super().stream_response(send_with_deadline)
+
+    async def __call__(self, scope, receive, send):
+        connections = notification_streams
+        if not connections.acquire():
+            raise HTTPException(429, 'Notification stream capacity reached', headers={'Retry-After': '3'})
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # The connection can close before the event iterator starts or
+            # while response sending is suspended between yielded events.
+            connections.release()
+
+
 @app.get('/api/notifications/stream')
 async def notification_stream(request:Request,user=Depends(self_user)):
     """Stream bounded invalidations; list/count APIs remain authoritative."""
-    if not notification_streams.acquire():
-        raise HTTPException(429,'Notification stream capacity reached',headers={'Retry-After':'3'})
     token=request.cookies.get('mrpatchy','')
     session_key='session:'+token_hash(token)
     username=user['username'];generation=user['generation'];role=user['role']
@@ -564,29 +586,26 @@ async def notification_stream(request:Request,user=Depends(self_user)):
     async def events():
         nonlocal last
         heartbeat=time.monotonic()
-        try:
-            while not await request.is_disconnected():
-                with Session() as s:
-                    if not _notification_stream_session(
-                            s,session_key,username,generation,role):
-                        yield 'event: close\ndata: {}\n\n'
-                        return
-                    cursor=notification_events.stream_cursor(s,username)
-                if cursor is None:
+        while not await request.is_disconnected():
+            with Session() as s:
+                if not _notification_stream_session(
+                        s,session_key,username,generation,role):
                     yield 'event: close\ndata: {}\n\n'
                     return
-                if cursor!=last:
-                    last=cursor
-                    yield _notification_sse(cursor)
-                    heartbeat=time.monotonic()
-                elif time.monotonic()-heartbeat>=15:
-                    yield ': heartbeat\n\n'
-                    heartbeat=time.monotonic()
-                await asyncio.sleep(1)
-        finally:
-            notification_streams.release()
+                cursor=notification_events.stream_cursor(s,username)
+            if cursor is None:
+                yield 'event: close\ndata: {}\n\n'
+                return
+            if cursor!=last:
+                last=cursor
+                yield _notification_sse(cursor)
+                heartbeat=time.monotonic()
+            elif time.monotonic()-heartbeat>=15:
+                yield ': heartbeat\n\n'
+                heartbeat=time.monotonic()
+            await asyncio.sleep(1)
 
-    return StreamingResponse(events(),media_type='text/event-stream',headers={
+    return _NotificationStreamResponse(events(),media_type='text/event-stream',headers={
         'Cache-Control':'no-store','X-Accel-Buffering':'no','Connection':'keep-alive'})
 
 class NotificationStateInput(BaseModel):
@@ -1270,6 +1289,25 @@ def investigations(host_id:str='',offset:int=0,limit:int=500,cached:bool=False,i
             else:
                 result.append(object_dict(row)|{'retry':retry,'revision':ai_assessments.revision(row),'known_good_reuse':reused.get(row.id)})
         return result
+@app.get('/api/investigations/retriage-candidates')
+def retriage_candidates(host_id:str='',cached:bool=False,user=Depends(admin_user)):
+    """List the completed investigations in this view that bulk Re-triage would accept now.
+
+    Read-only and bounded by the bulk Re-triage limit. Each item carries its exact
+    current revision, so submission stays revision-bound and all-or-nothing.
+    """
+    from . import ai_assessments
+    limit=RETRIAGE_BULK_LIMIT
+    with Session() as s:
+        stmt=select(Behavior).order_by(Behavior.approved,Behavior.last_seen.desc(),Behavior.id)
+        if host_id:
+            host_or_404(s,host_id);require_host_read(s,host_id,user)
+            stmt=stmt.where(Behavior.host_id==host_id)
+        stmt=stmt.where(Behavior.host_id.in_(host_lifecycle.active_ids()))
+        rows,more=ai_assessments.retriage_candidates(s,stmt,Behavior.id,limit,cached)
+        return {'limit':limit,'more':more,'items':[{'id':row.id,'host_id':row.host_id,'expected_revision':ai_assessments.revision(row),
+            'approved':bool(row.approved),'executable':row.evidence.get('executable') if isinstance(row.evidence,dict) and isinstance(row.evidence.get('executable'),str) else row.id}
+            for row in rows]}
 class ApproveInput(BaseModel):
     approved:bool
     expected_revision:str=Field(pattern=r'^[a-f0-9]{64}$')
@@ -1299,8 +1337,11 @@ class RetriageItem(BaseModel):
     expected_revision:str=Field(pattern=r'^[a-f0-9]{64}$')
 
 
+RETRIAGE_BULK_LIMIT=50
+
+
 class BulkRetriageInput(BaseModel):
-    items:list[RetriageItem]=Field(min_length=1,max_length=50)
+    items:list[RetriageItem]=Field(min_length=1,max_length=RETRIAGE_BULK_LIMIT)
     reason:str=Field(min_length=10,max_length=4000)
     withdraw_approval:bool=False
 
