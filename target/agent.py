@@ -2187,7 +2187,7 @@ def request_key_dpkg(digests,deadline):
 
 def dpkg_evidence(digests,deadline,max_files):
     """Bounded dpkg-query -S/-W evidence for ``digests`` (path -> md5 of the hashed bytes). Shared by the
-    request-key (#1632) and LVM cascade (#1599) collectors; the controller classifies the raw output."""
+    request-key (#1632), LVM cascade (#1599) and autofs (#1375) collectors; the controller classifies the raw output."""
     files=[{'path':path,'md5':digests[path]} for path in sorted(digests)]
     result={'files':files,'search':None,'packages':None,'error':None}
     if len(files)>max_files:
@@ -2449,6 +2449,10 @@ LVM_TAG_ROOT = '/etc/lvm'
 # dpkg-query -S/-W collection as request-key, classified by app/lvm_provenance. lvm.conf, lvmlocal.conf
 # and at most 64 host-tag files (app/lvm_provenance.MAX_FILES).
 LVM_DPKG_FILES = 66
+# autofs (#1375 increment 10): /etc/auto.master, /etc/autofs.conf and /etc/default/autofs, the files
+# app/autofs_provenance classifies. /etc/sysconfig/autofs is RPM-family and never queried.
+AUTOFS_DPKG_PATHS = ('/etc/auto.master', '/etc/autofs.conf', '/etc/default/autofs')
+AUTOFS_DPKG_FILES = len(AUTOFS_DPKG_PATHS)
 LVM_TAG_NAME = re.compile(r'lvm_([A-Za-z0-9._+-]+)\.conf')
 LVM_TAG_FILES = 64
 
@@ -5590,7 +5594,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
     visited_roots=set();current_root=None
     entry_bytes=0
     if cron_jobs:report['request_key_order']=[]
-    request_key_md5={};lvm_md5={}
+    request_key_md5={};lvm_md5={};autofs_md5={}
     fail2ban_reports=[]
     # Each fully listed D-Bus service directory's captured *.service names, in readdir() order (#1874 increment 3).
     if cron_jobs:report['dbus_service_order']={}
@@ -5757,6 +5761,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 request_key_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
             if lvm and row['kind']=='regular':
                 lvm_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
+            if (autofs or autofs_config) and row['kind']=='regular' and str(path) in AUTOFS_DPKG_PATHS:
+                autofs_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
         except TimeoutError:raise
         except (OSError,ValueError) as error:gap(path,type(error).__name__)
         finally:
@@ -5863,6 +5869,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         report['request_key_dpkg']=request_key_dpkg(request_key_md5,deadline)
     if lvm_md5 and not _bridge().rpm_backend():
         report['lvm_dpkg']=dpkg_evidence(lvm_md5,deadline,LVM_DPKG_FILES)
+    if autofs_md5 and not _bridge().rpm_backend():
+        report['autofs_dpkg']=dpkg_evidence(autofs_md5,deadline,AUTOFS_DPKG_FILES)
     if cron_jobs and any(row['path']==IFPLUGD_DEFAULTS and 'ifplugd_defaults' in row for row in report['entries']):
         report['ifplugd_host']=ifplugd_host_observation(deadline)
     report['state']='incomplete' if report['gaps'] else 'collected'

@@ -1,3 +1,43 @@
+## 1.189.23 — 2026-12-07
+
+1. [PR #2267](https://github.com/StealthCat/MrPatchy/pull/2267): Extract execution of an already published update-scoring batch into a separate function. The serial caller retains recovery, admission, fleet/per-run locking and error handling; the helper preserves provider validation and exact-attempt result writes. Compatibility: behavior and configuration remain unchanged. Limits: the fleet lock still spans the provider call, so this does not enable parallel scoring; bounded dispatch, group fencing and native SQLite/MySQL equivalence remain for #2209.
+
+## 1.189.22 — 2026-12-07
+
+1. [PR #2324](https://github.com/StealthCat/MrPatchy/pull/2324): Add a pure fwupd BIOS settings contract that normalizes typed, bounded and redacted records. Malformed or unnamed entries and conflicting/unparseable `pending_reboot` evidence are disclosed rather than appearing complete; string bounds are enforced when supplied. Compatibility: additive, existing records without string bounds retain their behavior, and `authorization` remains false. Limits: no collection, persistence or setting changes are wired; the fixture is not hardware evidence. Bridge collection, UI, baselines, exceptions and reviewed changes remain outside this delivery.
+
+## 1.189.21 — 2026-12-07
+
+1. [PR #2315](https://github.com/StealthCat/MrPatchy/pull/2315): Add a pure fwupd-published firmware advisory contract for per-device exposure and coverage. Unidentifiable or malformed release rows and fixes limited to another firmware branch remain unknown rather than implying a fix or clean coverage. Only verified metadata counts as published; stale, failed and unordered-version evidence stays unknown. Compatibility: additive and not yet wired to collection or UI; no schema, agent, route, authorization or response-action changes, and `authorization` remains false. Limits: bridge collection and persistence, CVE-exposure integration, BIOS settings, baselines, exceptions, reviewed changes and UI remain outside this delivery.
+
+## 1.189.20 — 2026-12-07
+
+1. [PR #2311](https://github.com/StealthCat/MrPatchy/pull/2311): Add a pure package-provenance contract for `/etc/gdm3` login scripts and `custom.conf`, joining captured files to dpkg ownership and conffile digests for review. Missing, duplicate or unrecognized phases and malformed provenance records cannot be reported complete (#2313). Correct GDM `Init` applicability to legacy Xorg displays only—not XDMCP, remote-login or Wayland—in the script contract, provenance output and Startup Files coverage note (#2316). Compatibility: additive pure helper and per-script `applies_to` output, plus corrected metadata and explanatory text; no schema, agent, route, auth, scheduling, UI or response-authorization behavior changes. Limits: Ubuntu/Debian `/etc/gdm3` only; package-derived fixtures rather than a live `dpkg-query` transcript, and the package signature was not checked. No runtime collector, caller, persistence, API or UI; response authorization remains false. This source update does not publish a Docker image.
+
+## 1.189.19 — 2026-12-07
+
+1. [PR #2309](https://github.com/StealthCat/MrPatchy/pull/2309): Add a pure firmware activation verification contract that confirms an install only from fresh post-submission fwupd history with the expected version and artifact checksum plus a unique matching post-update device. Pending activation, failures, stale or missing evidence, and ambiguous matches never verify. Compatibility: additive pure helper with no runtime behavior change until a later collection/dispatch integration. No schema, agent, route, auth, scheduling, UI or response-authorization change. Limits: no target-side history collection, durable receipt/persistence, dispatch, locking, reboot reconciliation, API or UI; the contract authorizes no firmware operation. Closes scoped child #2308; broader firmware lifecycle #399 remains open. This source update does not publish a Docker image.
+
+## 1.189.18 — 2026-12-07
+
+1. [PR #2305](https://github.com/StealthCat/MrPatchy/pull/2305): Add a pure firmware compliance report combining fwupd device evidence with effective firmware policies into per-device, per-host and fleet categories, including coverage gaps and source limits. Compatibility: additive normalized `update_state` evidence; existing callers can ignore it. No collection, persistence, schema, API, UI, auth, scheduling, AI or response-authorization behavior changes, and the report authorizes no firmware operation. Limits: not wired to stored evidence, notifications, exports, campaigns, scheduling or UI; only fwupd-reported devices are covered, versions outside dotted-number formats remain unknown, and observation time is not installation time. Resolves child #2304; broader #400 remains open. This source update does not publish a Docker image.
+
+## 1.189.17 — 2026-12-07
+
+1. [PR #2296](https://github.com/StealthCat/MrPatchy/pull/2296): Add optional Debian-family agent dpkg evidence for autofs master-map and selection files and show their package provenance, selected source and review targets in Startup Files. Stock ucf templates remain package templates, not verified defaults. Compatibility: additive inventory key validated only when present; older agents remain accepted and report provenance as not reported. No schema, route, auth, scheduling, AI, role or response-authorization change. Limits: evidence is from the host's own unauthenticated package database and is not a safety verdict; RPM-family provenance, native `automount -m` differential, broader map sources, AI classification and native acceptance remain open; #1375 remains partial. This source update does not publish a Docker image.
+
+## 1.189.16 — 2026-12-07
+
+1. [PR #2294](https://github.com/StealthCat/MrPatchy/pull/2294): Add a pure autofs 5.1.9 reader for the `automount:` nsswitch line, preserving autofs-specific source, criteria and parse-failure behavior in a bounded contract. Compatibility: internal pure function and tests only; no agent collection, schema, API, UI, auth, scheduling, AI or response-authorization change. Limits: static source transcription has no native differential and is not yet captured or shown in Startup Files; #1375 remains partial. This source update does not publish a Docker image.
+
+## 1.189.15 — 2026-12-07
+
+1. [PR #2290](https://github.com/StealthCat/MrPatchy/pull/2290): Add a pure provenance contract for autofs master-map selection and its files. Path-matched ucf template digests remain `unverifiable`, never verified defaults; edited files remain reviewable, and the view separates evidence coverage from human review. Compatibility: additive internal module and tests only; no agent collection, schema, API, UI, auth, scheduling, AI or response-authorization change. Limits: agent evidence collection and Startup Files provenance display, RPM-family provenance, map/include coverage, native differential and AI classification remain outstanding, so #1375 stays partial. This source update does not publish a Docker image.
+
+## 1.189.14 — 2026-12-07
+
+1. [PR #2289](https://github.com/StealthCat/MrPatchy/pull/2289): Resolve the built-in `scl-root` to `/usr/share/syslog-ng/include/scl` in the pure syslog-ng command contract, so the stock `getvirtconsole` confgen reports its concrete `tty10.sh` path; redefined built-ins remain unresolved and the generated-output gap stays blocking. Compatibility: output shape is unchanged; no schema, agent, route, auth, scheduling, AI or response-authorization change. Limits: the package value was inspected statically in this increment, not executed; `SYSLOGNG_PREFIX` relocation, generated confgen output, and collection of the SCL tree remain unobserved, so #1570 is partial and this is not a safety verdict. This source update does not publish a Docker image.
+
 ## 1.189.13 — 2026-12-07
 
 1. [PR #2282](https://github.com/StealthCat/MrPatchy/pull/2282): Add a pure contract that classifies syslog-ng configuration files and service environment files from dpkg evidence, then reports provenance for command definitions, confgen use sites and every read configuration file. Compatibility: additive internal module; no schema, route, UI, agent, auth, scheduling, AI or response-authorization changes. Limits: dpkg evidence is not an attestation and best-case bytes remain `unverifiable`; collection and Startup Files display are not yet wired, with SCL, unit overrides and AI classification still outstanding under #1570. This source update does not publish a Docker image.
