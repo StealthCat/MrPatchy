@@ -236,7 +236,7 @@ def test_catalogs_label_paths_and_state_the_gap():
     assert DEFAULTS in startup_catalog._all_locations('debian') and DEFAULTS not in startup_catalog._all_locations('rpm')
     assert SYSCONFIG in startup_catalog._all_locations('rpm') and SYSCONFIG not in startup_catalog._all_locations('debian')
     gap = next(g for g in startup_inventory.GAPS if g.startswith('syslog-ng:'))
-    assert 'not yet evaluated' in gap and 'program()' in gap and 'hook-commands()' in gap and 'confgen' in gap
+    assert 'not yet evaluated' not in gap and 'complete collection' in gap and 'program()' in gap and 'hook-commands()' in gap and 'confgen' in gap
     assert '/usr/share/syslog-ng/include' in gap and '--user' in gap and DEFAULTS in gap and SYSCONFIG in gap
 
 

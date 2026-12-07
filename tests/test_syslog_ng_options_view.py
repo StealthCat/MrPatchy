@@ -238,4 +238,4 @@ def test_startup_inventory_api_attaches_the_view_to_option_file_rows(admin):
 
 def test_coverage_gap_describes_the_evaluated_command_line():
     gap = next(g for g in startup_inventory.GAPS if g.startswith('syslog-ng:'))
-    assert 'SYSLOGNG_OPTS values' in gap and '--user/--group' in gap and 'not yet evaluated' in gap
+    assert 'SYSLOGNG_OPTS values' in gap and '--user/--group' in gap and 'program() sources and destinations' in gap
