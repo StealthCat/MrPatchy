@@ -228,7 +228,7 @@ def test_refusals_match_systemd_analyze(dropin, refusal):
         os.makedirs(os.path.join(root, 'usr/sbin'))
         with open(os.path.join(root, 'usr/sbin/syslog-ng'), 'w') as fh:
             fh.write('#!/bin/sh\n')
-        os.chmod(os.path.join(root, 'usr/sbin/syslog-ng'), 0o755)
+        os.chmod(os.path.join(root, 'usr/sbin/syslog-ng'), 0o700)
         with open(os.path.join(unit_dir, 'syslog-ng.service'), 'w') as fh:
             fh.write(UBUNTU_UNIT)
         with open(os.path.join(root, DROPIN_DIR.lstrip('/'), '00-test.conf'), 'w') as fh:
