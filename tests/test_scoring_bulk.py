@@ -77,7 +77,7 @@ def test_candidate_host_reads_only_load_scoring_inputs(admin):
         assert all(field in str(bindings) for field in ('os', 'package_manager', 'rpm_packages'))
         assert [package.id for package,*_ in candidates]==expected_order
         full_hosts={host.id:host for host in s.scalars(select(Host))}
-        for package,host,key,score,deferred in candidates:
+        for package,host,key,score,deferred,run_live in candidates:
             full_host=full_hosts[package.host_id]
             assert host.context == ({
                 'distribution': {'ID': 'almalinux', 'VERSION_ID': '9'}, 'package_manager': 'rpm',
@@ -86,7 +86,7 @@ def test_candidate_host_reads_only_load_scoring_inputs(admin):
             })
             assert update_scores.evidence(host,package)==update_scores.evidence(full_host,package)
             assert key==update_scores.identity(full_host,package)
-            assert score is None and not deferred
+            assert score is None and not deferred and not run_live
         rpm_package,rpm_host,*_=candidates[1]
         assert update_scores.evidence(rpm_host,rpm_package)['installed']==['0:1-1']
 
@@ -101,7 +101,7 @@ def test_candidate_host_projection_preserves_inventory_defaults_and_nulls(admin)
     with Session() as session:
         actual = list(update_scores.scoring_candidates(session))
         assert len(actual) == len(inventories)
-        for package, projected, identity, _, _ in actual:
+        for package, projected, identity, _, _, _ in actual:
             original = session.get(Host, package.host_id)
             assert update_scores.evidence(projected, package) == update_scores.evidence(original, package)
             assert identity == update_scores.identity(original, package)
@@ -133,7 +133,7 @@ def test_scoring_memo_survives_unrelated_inventory_refresh(admin, monkeypatch):
     def candidates():
         with Session() as session:
             return {host.id: (key, score.state if score else None)
-                    for _, host, key, score, _ in update_scores.scoring_candidates(session)}
+                    for _, host, key, score, _, _ in update_scores.scoring_candidates(session)}
 
     monkeypatch.setattr(update_scores, '_MEMO', {})
     original = candidates()
@@ -211,8 +211,8 @@ def test_scoring_memo_retains_warm_hosts_above_capacity(admin, monkeypatch):
     def candidates():
         with Session() as session:
             rows = list(update_scores.scoring_candidates(session))
-            assert all(score and score.state == 'complete' for _, _, _, score, _ in rows)
-            return {package.id: key for package, _, key, _, _ in rows}
+            assert all(score and score.state == 'complete' for _, _, _, score, _, _ in rows)
+            return {package.id: key for package, _, key, _, _, _ in rows}
 
     original = candidates()
     assert len(original) == 402
@@ -302,7 +302,7 @@ def test_scoring_candidate_page_reads_exact_and_deferred_together(admin, state):
                 assert branch.partition(' AS scope_match')[0].rsplit(', ', 1)[0] == projection
 
         assert [package.id for package, *_ in candidates] == package_ids
-        for _, _, key, row, deferred in candidates:
+        for _, _, key, row, deferred, _ in candidates:
             assert row.id == key and row.state == state
             if state == 'deferred':
                 assert deferred == [row]
@@ -326,7 +326,7 @@ def test_scoring_and_queue_status_omit_unused_package_columns_across_pages(admin
     try:
         with Session() as session:
             candidate_order = [(package.id, key)
-                               for package, _, key, _, _ in update_scores.scoring_candidates(session)]
+                               for package, _, key, _, _, _ in update_scores.scoring_candidates(session)]
         with Session() as session:
             status_order = [(package.id, key)
                             for package, key in scoring_queue_status._current_candidates(session)]

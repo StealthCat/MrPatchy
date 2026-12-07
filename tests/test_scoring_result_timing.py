@@ -133,7 +133,6 @@ def test_host_activity_wait_excludes_provider_and_guard_release(admin, monkeypat
     }
     assert 'host_activity_wait' not in admin.get('/api/ai/triage/timings').json()['stages']
 
-
 @pytest.mark.parametrize(('offsets', 'expected'), [
     ((-80, -20), 80_000.0),
     ((0, 0), 0.0),

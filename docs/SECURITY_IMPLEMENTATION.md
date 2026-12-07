@@ -26,6 +26,13 @@ Only the coordinator merges and verifies fully delivered issues close. Read
 for ownership, handoff, transition and the copyable coordinator prompt. Historical
 delivery records below describe the policy in force when they were written.
 
+Current merge-group tracking (maintainer instruction, 2026-12-07): create exactly one
+GitHub coordination issue per merge group (one PR or one batch), link it from the
+integration PR, keep all integration checkpoints there, and close it after that PR
+closes and its outcome is verified. Keep #1032 as the worker-stream roster/index,
+not a per-merge log. The historical references to #222 and #1032 in older records
+below are retained as history.
+
 From 2026-11-25, new roadmap and delivery checkpoints are recorded one file per issue
 in [docs/checkpoints/](checkpoints/README.md) rather than appended here (issue #1523).
 The sections below remain the history up to that date.
