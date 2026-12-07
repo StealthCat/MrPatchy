@@ -88,7 +88,7 @@ def test_stock_install_files_are_maintainer_templates_in_startup_files():
                                                                 (MASTER, 'master_map')]
     assert prov['selection'] == {'source': 'autofs.conf', 'decided_by': CONF, 'file_provenance': 'unverifiable',
                                  'reads_auto_master': True}
-    assert prov['review'] == {'files': [CONF, ENV, MASTER], 'entries': []}
+    assert prov['review'] == {'required': True, 'files': [CONF, ENV, MASTER], 'entries': []}
     assert prov['safety'] == 'not_assessed' and prov['authorizes_response'] is False
     # Provenance never changes the master-map evaluation itself.
     assert result['complete'] is False and result['origin'] == 'not_assessed' and result['authorizes_response'] is False
@@ -136,6 +136,7 @@ def test_older_agent_reports_no_evidence_as_a_gap_without_changing_the_evaluatio
     result = view(value)
     prov = result['provenance']
     assert prov['state'] == 'not_reported' and prov['complete'] is False and prov['records'] == {}
+    assert prov['review'] == {'required': False, 'files': [], 'entries': []}
     assert prov['gaps'][0]['code'] == 'provenance_not_reported'
     with_evidence = view(inventory())
     strip = lambda v: {k: x for k, x in v.items() if k != 'provenance'}

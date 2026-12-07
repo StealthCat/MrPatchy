@@ -17,10 +17,10 @@ module.exports=async(page,capture)=>{
   files:[{path:'/etc/autofs.conf',role:'autofs_conf',file_provenance:'unverifiable',file_basis:'maintainer_script_template'},
    {path:'/etc/auto.master',role:'master_map',file_provenance:'custom',file_basis:'no_owning_package'}],
   selection:{source:'autofs.conf',decided_by:'/etc/autofs.conf',file_provenance:'unverifiable',reads_auto_master:true},
-  entries:[],review:{files:['/etc/autofs.conf','/etc/auto.master'],entries:['/prog','/<img src=x onerror=window.__autofsInjected=true>']},
+  entries:[],review:{required:true,files:['/etc/autofs.conf','/etc/auto.master'],entries:['/prog','/<img src=x onerror=window.__autofsInjected=true>']},
   gaps:[{code:'ucf_managed_path',detail:'autofs postinst installs this path through <b>ucf</b>.',path:'/etc/auto.master'}]};
  const custom={...autofs,entries:[],selection:{...autofs.selection,master_map_name:'<i>auto.custom</i>',effective_name:'<i>auto.custom</i>',source:'autofs.conf',candidates:['<i>auto.custom</i>'],reads_auto_master:false}};
- custom.provenance={state:'not_reported',records:{},files:[],selection:null,entries:[],review:{files:[],entries:[]},complete:false,safety:'not_assessed',authorizes_response:false,
+ custom.provenance={state:'not_reported',records:{},files:[],selection:null,entries:[],review:{required:false,files:[],entries:[]},complete:false,safety:'not_assessed',authorizes_response:false,
   gaps:[{code:'provenance_not_reported',detail:'The agent did not report package-database evidence for autofs files.'}]};
  const undetermined={...autofs,entries:autofs.entries.slice(0,1),gaps:[...autofs.gaps,gap('autofs_conf_not_observed','/etc/autofs.conf was not observed.')],selection:{...autofs.selection,master_map_name:null,effective_name:null,source:'undetermined',complete:false,reads_auto_master:null,
    sources:[{path:'/etc/autofs.conf',state:'not_reported'},{path:'/etc/default/autofs',state:'not_followed'},{path:'/etc/sysconfig/autofs',state:'absent'}]}};
@@ -48,7 +48,7 @@ module.exports=async(page,capture)=>{
   const prov=page.locator('.startup-autofs-provenance');
   await prov.first().waitFor();
   const ptext=await prov.nth(0).innerText();
-  assert.match(ptext,/Package provenance\n/);assert.match(ptext,/not a safety verdict and never authorizes a response/);
+  assert.match(ptext,/Package provenance · review required\n/);assert.match(ptext,/not a safety verdict and never authorizes a response/);
   assert.match(ptext,/The master map was chosen in \/etc\/autofs\.conf \(Package template, not verified\)\./);
   assert.match(ptext,/\/etc\/autofs\.conf\tselection settings\tPackage template, not verified/);
   assert.match(ptext,/\/etc\/auto\.master\tmaster map\tCustom: no installed package owns this file/);

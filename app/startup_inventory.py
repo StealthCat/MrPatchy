@@ -435,10 +435,11 @@ def autofs_provenance_view(inventory,view):
     ``too_many_files`` or ``evaluated``. ``records`` come from app/autofs_provenance.evaluate: custom, modified,
     unverifiable (a stock autofs ucf template) or unknown, never ``verified_default``. ``files``, ``selection``,
     ``entries`` and ``review`` come from app/autofs_provenance.view_origins: the class of every file automount
-    reads, the file that chose the master map, each master-map entry's defining file and what to review. Never a
+    reads, the file that chose the master map, each master-map entry's defining file and what to review
+    (``review.required``). ``complete`` is evidence coverage: a complete result can still require review. Never a
     safety verdict, never authorizes a response, and missing provenance never changes the master-map evaluation."""
     data=(inventory or {}).get('autofs_dpkg')
-    base={'records':{},'files':[],'selection':None,'entries':[],'review':{'files':[],'entries':[]},'complete':False,'gaps':[],
+    base={'records':{},'files':[],'selection':None,'entries':[],'review':{'required':False,'files':[],'entries':[]},'complete':False,'gaps':[],
           'safety':'not_assessed','authorizes_response':False}
     if data is None:
         return {**base,'state':'not_reported','gaps':[{'code':'provenance_not_reported','detail':'The agent did not report package-database evidence for autofs files (older agent or a host without dpkg).'}]}

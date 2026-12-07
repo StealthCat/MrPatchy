@@ -1496,7 +1496,7 @@ function startupAutofsProvenance(record){
  const decided=sel&&sel.decided_by?`<p class="help">The master map was chosen in <code>${esc(sel.decided_by)}</code> (${esc(label({file_provenance:sel.file_provenance,file_basis:(files.find(f=>f.path===sel.decided_by)||{}).file_basis}))}).</p>`:'';
  const table=files.length?`<div class="table-wrap"><table class="startup-autofs-provenance-files"><thead><tr><th>File</th><th>Read as</th><th>Provenance</th></tr></thead><tbody>${files.map(f=>`<tr><td><code>${esc(f.path)}</code></td><td>${esc(STARTUP_AUTOFS_ROLE[f.role]||f.role)}</td><td>${esc(label(f))}<br><small>${esc(basis(f))}</small></td></tr>`).join('')}</tbody></table></div>`:'';
  const entries=review.entries&&review.entries.length?`<p class="help">Mount points defined in a file to review: ${review.entries.map(m=>`<code>${esc(m??'')}</code>`).join(', ')}.</p>`:'';
- return `<section class="startup-autofs-provenance"><h4>Package provenance${record.complete?'':' · incomplete'}</h4><p class="help">Where each file automount reads came from, from the target's own package database. This is not a safety verdict and never authorizes a response.</p>${decided}${table}${entries}${gapList}</section>`;
+ return `<section class="startup-autofs-provenance"><h4>Package provenance${record.complete?'':' · incomplete'}${review.required?' · review required':''}</h4><p class="help">Where each file automount reads came from, from the target's own package database. This is not a safety verdict and never authorizes a response.</p>${decided}${table}${entries}${gapList}</section>`;
 }
 function startupRequestKeyOrigin(row){
  const record=row.request_key&&row.request_key.provenance;
