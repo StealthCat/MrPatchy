@@ -284,7 +284,8 @@ def test_stale_collection_still_discloses_malformed_entries():
 
 
 @pytest.mark.parametrize('values', [('1', '0'), ('0', '1'), ('0', 'garbage'),
-                                    ('garbage', '1'), ('1', None), ('1', '1', '0')])
+                                    ('garbage', '1'), ('1', None), ('1', '1', '0'),
+                                    ('garbage', 'garbage'), (None, None), ('2', '2', '2')])
 def test_conflicting_or_unparseable_pending_reboot_is_unknown(values):
     report = classify(result(listing(OK, *[reboot(v) for v in values])))
     assert report['status'] == 'reported'

@@ -195,13 +195,16 @@ def _pending_reboot(raw: dict[str, Any]) -> bool | None:
 def _reboot_state(values: list[bool | None]) -> tuple[bool | None, bool]:
     """Combine every ``pending_reboot`` entry: ``(value, conflicting)``.
 
-    No entry is unknown. Matching parseable entries keep their value. Any
-    unparseable entry, or entries that disagree, are unknown and conflicting:
-    a conflict must never lower the reported state to ``False``.
+    No entry is unknown, and one entry keeps its own value (``None`` when it
+    does not parse). With more than one entry, matching parseable values keep
+    their value; any unparseable entry, or entries that disagree, are unknown
+    and conflicting: a conflict must never lower the reported state to ``False``.
     """
     if not values:
         return None, False
-    if len(set(values)) == 1:
+    if len(values) == 1:
+        return values[0], False
+    if None not in values and len(set(values)) == 1:
         return values[0], False
     return None, True
 
