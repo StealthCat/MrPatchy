@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import threading
 import time
 import uuid
 from contextlib import ExitStack
@@ -402,7 +403,28 @@ def _scoring_run_is_live(run_id):
     return False
 
 
-def run_one():
+class ScoringGroup:
+    """Own the fleet fence while one scheduler drains published batches."""
+    def __init__(self):
+        self.fence = Lock('ai-update-scoring')
+        self.admission = threading.Lock()
+        self.active_hosts = set()
+        self.active = False
+
+    def acquire(self):
+        self.active = self.fence.acquire(False)
+        return self.active
+
+    def release(self):
+        self.active = False
+        self.fence.release()
+
+    def release_hosts(self, host_ids):
+        with self.admission:
+            self.active_hosts.difference_update(host_ids)
+
+
+def run_one(*, group=None):
     if not _MEMO:
         # A warm memo still uses the locked pass so an exhausted walk can prune
         # absent hosts. This probe only skips idle work. The worker rechecks
@@ -410,10 +432,16 @@ def run_one():
         with Session() as s:
             if not _cold_scoring_work(s):
                 return
-    lock=Lock('ai-update-scoring')
-    if not lock.acquire(False):return
-    with ExitStack() as locks:
-        locks.callback(lock.release)
+    with ExitStack() as locks, ExitStack() as admission:
+        if group is None:
+            lock = Lock('ai-update-scoring')
+            if not lock.acquire(False):
+                return
+            locks.callback(lock.release)
+        else:
+            if not group.active:
+                raise RuntimeError('Scoring group does not own the fleet fence')
+            admission.enter_context(group.admission)
         with Session() as s:
             for run in ai_runs.reconcile(s, 'update_scoring', is_live=_scoring_run_is_live):
                 # A new attempt can temporarily retain the previous run link.
@@ -439,6 +467,8 @@ def run_one():
             batch=[]
             availability=[]
             for package,host,key,row,deferred,run_live in scoring_candidates(s):
+                if group is not None and host.id in group.active_hosts:
+                    continue
                 for stale in deferred:
                     if stale.id==key:continue
                     stale.state='superseded';stale.next_at=0
@@ -487,6 +517,11 @@ def run_one():
                                   host_ids=host_ids, run_id=new_run_id)
                 s.commit()
             linked_run = new_run_id
+            if group is not None:
+                group.active_hosts.update(host_ids)
+                locks.callback(group.release_hosts, host_ids)
+                # Publish exact ownership before another batch may select.
+                admission.close()
             _execute_admitted_batch(
                 linked_run, cfg['ai_model'], key, batch, host_ids, now=now,
                 availability=availability, admission_seconds=admission_seconds,
