@@ -218,20 +218,27 @@ async function overview(revision=renderRevision){
  bindPager(state,12,'#fleet-review',draw);
  draw();
 }
-const osMigrationContext={offset:0,evidence:0};
+const osMigrationContext={offset:0,evidence:0,group:'release'};
+const OS_MIGRATION_GROUPS={release:'Release',owner:'Owner',site:'Site',criticality:'Criticality'};
 async function renderOsMigrationQueue(root,revision){
  const size=50,state=osMigrationContext;
  let result;
- try{result=await api('/os-lifecycle/migration-queue?'+new URLSearchParams({limit:size,offset:state.offset,evidence_limit:size,evidence_offset:state.evidence}));}
+ try{result=await api('/os-lifecycle/migration-queue?'+new URLSearchParams({limit:size,offset:state.offset,evidence_limit:size,evidence_offset:state.evidence,group_by:state.group}));}
  catch(error){if(currentView(revision,'overview')&&root.isConnected){root.innerHTML=empty('Migration queue could not be loaded',esc(error.message),'<button id="os-migration-retry">Retry</button>');root.querySelector('#os-migration-retry').onclick=()=>renderOsMigrationQueue(root,revision);}return;}
  if(!currentView(revision,'overview')||!root.isConnected)return;
  const days=n=>n<0?Math.abs(n).toLocaleString()+' day'+(n===-1?'':'s')+' ago':n===0?'today':'in '+n.toLocaleString()+' day'+(n===1?'':'s');
  const path=c=>c?esc(c.label)+' <span class="help">('+esc(c.method)+')</span>':'<span class="help">None known</span>';
  const windowNote=result.warning_days?'Warning window: '+esc(result.warning_days)+' days.':'The advance warning window is off; only ended or past-standard releases are listed.';
- const groups=result.groups.map(g=>`<section class="os-migration-group" aria-label="${esc(g.label)}"><h3>${esc(g.label)}</h3><p class="help">Earliest deadline ${esc(g.deadline)} · Supported path: ${path(g.candidate)}</p><div class="table-wrap"><table><thead><tr><th>Server</th><th>Phase</th><th>Deadline</th><th>Days remaining</th><th>Last contact</th></tr></thead><tbody>${g.servers.map(r=>`<tr><td><a href="${serverLink(r.host_id)}">${esc(r.name)}</a></td><td>${esc(r.phase_label)}${r.coverage_gaps.length?'<br><span class="help">'+r.coverage_gaps.map(esc).join(' ')+'</span>':''}</td><td>${esc(r.deadline)}</td><td>${esc(days(r.days_remaining))}</td><td>${date(r.last_seen)}</td></tr>`).join('')}</tbody></table></div></section>`).join('');
+ const byRelease=result.group_by!=='owner'&&result.group_by!=='site'&&result.group_by!=='criticality';
+ const asset=r=>r.asset_valid===false?'<br><span class="help">Asset details are invalid; edit them on the server page.</span>':'';
+ const row=r=>`<tr><td><a href="${serverLink(r.host_id)}">${esc(r.name)}</a>${asset(r)}</td>${byRelease?'':`<td>${esc(r.label)}</td>`}<td>${esc(r.phase_label)}${r.coverage_gaps.length?'<br><span class="help">'+r.coverage_gaps.map(esc).join(' ')+'</span>':''}</td><td>${esc(r.deadline)}</td><td>${esc(days(r.days_remaining))}</td>${byRelease?'':`<td>${path(r.candidate)}</td>`}<td>${date(r.last_seen)}</td></tr>`;
+ const head=`<thead><tr><th>Server</th>${byRelease?'':'<th>Release</th>'}<th>Phase</th><th>Deadline</th><th>Days remaining</th>${byRelease?'':'<th>Supported path</th>'}<th>Last contact</th></tr></thead>`;
+ const summary=g=>byRelease?`Earliest deadline ${esc(g.deadline)} · Supported path: ${path(g.candidate)}`:`${esc(OS_MIGRATION_GROUPS[result.group_by])} · ${g.servers.length.toLocaleString()} server${g.servers.length===1?'':'s'} on this page · Earliest deadline ${esc(g.deadline)} · Releases: ${g.releases.map(esc).join(', ')}`;
+ const groups=result.groups.map(g=>`<section class="os-migration-group" aria-label="${esc(g.label)}"><h3>${esc(g.label)}</h3><p class="help">${summary(g)}</p><div class="table-wrap"><table>${head}<tbody>${g.servers.map(row).join('')}</tbody></table></div></section>`).join('');
+ const picker=`<label class="os-migration-group-by">Group by <select id="os-migration-group-by">${Object.entries(OS_MIGRATION_GROUPS).map(([value,label])=>`<option value="${value}"${value===state.group?' selected':''}>${label}</option>`).join('')}</select></label>`;
  const ev=result.needs_evidence,evidence=ev.items.map(r=>`<tr><td><a href="${serverLink(r.host_id)}">${esc(r.name)}</a></td><td>${esc([r.vendor,r.release].filter(Boolean).join(' ')||'Not identified')}</td><td>${esc(r.reason)}</td></tr>`).join('');
  const pager=(prefix,offset,total)=>total>size?`<div class="actions"><button id="${prefix}-prev"${offset?'':' disabled'}>Previous</button><span class="help">Page ${offset/size+1} of ${Math.ceil(total/size)}</span><button id="${prefix}-next"${offset+size>=total?' disabled':''}>Next</button></div>`:'';
- root.innerHTML=`<div class="card-head"><div><h2>Migration queue</h2><p class="help" role="status">${result.total.toLocaleString()} server${result.total===1?'':'s'} to plan, sorted by deadline. ${windowNote} Lifecycle catalog reviewed ${esc(result.catalog_reviewed)}.</p></div></div>
+ root.innerHTML=`<div class="card-head os-migration-head"><div><h2>Migration queue</h2><p class="help" role="status">${result.total.toLocaleString()} server${result.total===1?'':'s'} to plan, sorted by deadline. ${windowNote} Lifecycle catalog reviewed ${esc(result.catalog_reviewed)}.</p></div>${picker}</div>
   ${groups||empty('No verified release needs migrating','No enabled server with verified lifecycle evidence is past standard support or inside the warning window. Servers listed under Needs evidence are not included.')}
   ${pager('os-migration',state.offset,result.total)}
   <h2>Needs evidence (${ev.total.toLocaleString()})</h2><p class="help">Missing, stale, unmatched or unsupported releases. These are not verified as supported and are never counted as safe.</p>
@@ -239,6 +246,7 @@ async function renderOsMigrationQueue(root,revision){
   ${pager('os-evidence',state.evidence,ev.total)}
   <p class="help">This page is a report. It never starts, schedules or approves an upgrade; open a server to prepare a reviewed release plan.</p>`;
  const move=(id,key,delta)=>{const button=root.querySelector('#'+id);if(button)button.onclick=()=>{state[key]=Math.max(0,state[key]+delta);renderOsMigrationQueue(root,revision);};};
+ root.querySelector('#os-migration-group-by').onchange=e=>{state.group=OS_MIGRATION_GROUPS[e.target.value]?e.target.value:'release';state.offset=0;renderOsMigrationQueue(root,revision);};
  move('os-migration-prev','offset',-size);move('os-migration-next','offset',size);move('os-evidence-prev','evidence',-size);move('os-evidence-next','evidence',size);
 }
 const fleetIntegrityContext={offset:0};

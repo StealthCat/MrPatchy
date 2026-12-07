@@ -567,6 +567,9 @@ button.danger { border-color: var(--red); color: var(--red); }
 .fleet-spool-list { margin:12px 0;padding-left:20px;overflow-wrap:anywhere; }
 .os-migration-group { margin-top:20px; }
 .os-migration-group h3 { margin:0 0 4px; }
+.os-migration-head { flex-wrap:wrap; }
+.os-migration-group-by { display:flex; align-items:center; gap:8px; white-space:nowrap; }
+.os-migration-group-by select { min-width:9em; }
 .badge.ok,.badge.warning{background:#274a40;color:#a8efd3}
 .badge.warning{background:#4c402a;color:var(--amber)}
 .badge.unavailable{color:var(--muted);background:#a7bdc714}
