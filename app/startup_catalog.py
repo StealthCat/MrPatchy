@@ -204,7 +204,7 @@ _MECHANISMS: tuple[dict[str, Any], ...] = (
      'scope': 'system', 'parse': 'metadata',
      'locations': (_loc('/etc/clamav', ('debian',)), _loc('/etc/clamd.d', ('rpm',)), _loc('/etc/freshclam.conf', ('rpm',)))},
     {'id': 'dovecot', 'label': 'Dovecot master service executables', 'trigger': 'event', 'scope': 'system',
-     'parse': 'metadata', 'locations': (_loc('/etc/dovecot'),)},
+     'parse': 'metadata', 'locations': (_loc('/etc/dovecot'), _loc('/usr/share/dovecot/protocols.d', ('debian',)))},
     {'id': 'strongswan', 'label': 'strongSwan swanctl CHILD_SA updown commands', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata',
      'locations': (_loc('/etc/swanctl', ('debian',)), _loc('/etc/strongswan.conf', ('debian',)),

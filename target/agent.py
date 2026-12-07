@@ -1375,7 +1375,8 @@ def parse_dbus_service(data):
 PERSISTENCE_ROOTS = ('/etc/systemd/system','/etc/cron.d','/etc/cron.daily',
                      '/etc/cron.hourly','/etc/cron.weekly','/etc/cron.monthly',
                      '/var/spool/cron','/etc/init.d','/etc/profile.d','/etc/request-key.d','/etc/mercurial',
-                     '/etc/clamav','/etc/clamd.d','/etc/dovecot','/etc/swanctl','/etc/strongswan',
+                     '/etc/clamav','/etc/clamd.d','/etc/dovecot','/usr/share/dovecot/protocols.d',
+                     '/etc/swanctl','/etc/strongswan',
                      '/etc/strongswan.d','/etc/ipsec.d',
                      '/etc/sv','/etc/runit','/etc/service','/etc/lighttpd','/etc/postgresql',
                      '/var/lib/postgresql','/var/lib/pgsql','/var/lib/cloud/scripts',
@@ -1517,6 +1518,9 @@ def validate_custom_paths(paths):
     # /var/lib or /var/lib/cloud keeps its own walk.
     step_aside=(POSTGRESQL_DATA_ROOT,POSTGRESQL_RPM_ROOT,EXIM_GENERATED_ROOT)+DBUS_SERVICE_DIRS
     step_aside+=(CLOUD_INIT_SCRIPTS_ROOT,)
+    # Dovecot's packaged protocol includes (#1620 increment 4) step aside the same way, so a saved custom
+    # /usr, /usr/share or /usr/share/dovecot keeps its own walk.
+    step_aside+=(DOVECOT_PROTOCOLS_DIR,)
     selected=[p for p in PERSISTENCE_ROOTS if p not in step_aside]+list(PERSISTENCE_FILES)
     for value in paths:
         if promoted_custom_path(value):
@@ -3400,6 +3404,10 @@ def ifplugd_host_observation(deadline):
 # value (passwords, SQL connect strings, key material) is dropped and only its key and line are kept.
 # Executables get the best-effort credential redaction used for cron commands.
 DOVECOT_DIR = '/etc/dovecot'
+# The stock Debian/Ubuntu dovecot.conf ends with `!include_try /usr/share/dovecot/protocols.d/*.protocol`,
+# where each installed dovecot-imapd/-pop3d/-lmtpd/... package adds its protocol (#1620 increment 4). The
+# directory is built-in scope and its regular files are reduced the same way.
+DOVECOT_PROTOCOLS_DIR = '/usr/share/dovecot/protocols.d'
 DOVECOT_TEXT_LIMIT = 1024*1024
 DOVECOT_STATEMENT_LIMIT = 2000
 DOVECOT_VALUE_LIMIT = 1024
@@ -3410,7 +3418,7 @@ _DC_ASSIGN = re.compile(r'([A-Za-z0-9_/-]+)\s*=(.*)$')
 
 
 def dovecot_reads(path):
-    return path.startswith(DOVECOT_DIR+'/')
+    return path.startswith(DOVECOT_DIR+'/') or path.startswith(DOVECOT_PROTOCOLS_DIR+'/')
 
 
 def _dc_strip_comment(line):
@@ -5777,6 +5785,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 continue
             # A saved custom path at, inside or above it walks the cloud-init script directories instead.
             if value==CLOUD_INIT_SCRIPTS_ROOT and (value not in scope or value in paths):continue
+            # The same for Dovecot's packaged protocol includes.
+            if value==DOVECOT_PROTOCOLS_DIR and (value not in scope or value in paths):continue
             if value in DBUS_SERVICE_DIRS:
                 # Only top-level *.service files, never a walk of /usr or /lib (#1874 increment 2).
                 if value in scope and value not in paths:dbus_service_files(report,deadline,gap,capture,value,cron_jobs)
