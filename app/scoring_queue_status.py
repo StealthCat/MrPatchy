@@ -61,7 +61,7 @@ def _scheduler_state(cfg, *, configured):
     return 'enabled'
 
 
-def classify(row, signature, now, *, interrupted=False):
+def classify(row, signature, now, *, linked_run_state=None):
     """Return (class, wait_until) for the exact current row, mirroring ``run_one``'s skip order."""
     if row is None:
         return 'eligible', None
@@ -71,8 +71,10 @@ def classify(row, signature, now, *, interrupted=False):
         return 'deferred', row.next_at
     if row.state == 'blocked' and signature is not None and row.configuration == signature:
         return 'blocked', None
+    if row.state == 'running' and linked_run_state == 'running':
+        return 'running', None
     if row.state not in ('deferred', 'blocked') and row.attempted > now - RETRY_SECONDS:
-        if row.state == 'running' and not interrupted:
+        if row.state == 'running' and linked_run_state != 'interrupted':
             return 'running', None
         return 'retry_wait', row.attempted + RETRY_SECONDS
     return 'eligible', None
@@ -109,9 +111,9 @@ def status(session, cfg, now=None):
     # A new attempt can still reference a previous run while the worker links its new run.
     state = (
         select(UpdateScore.id, UpdateScore.state, UpdateScore.attempted, UpdateScore.next_at,
-               UpdateScore.configuration, AIRun.id.is_not(None).label('interrupted'))
+               UpdateScore.configuration, AIRun.state.label('linked_run_state'))
         .outerjoin(AIRun, and_(AIRun.id == UpdateScore.run_id, AIRun.purpose == 'update_scoring',
-                              AIRun.state == 'interrupted', AIRun.started >= UpdateScore.attempted,
+                              AIRun.state.in_(('running', 'interrupted')), AIRun.started >= UpdateScore.attempted,
                               UpdateScore.state == 'running'))
     )
     batch = []
@@ -122,7 +124,7 @@ def status(session, cfg, now=None):
                 session.execute(state.where(UpdateScore.id.in_([key for _, key in batch])))}
         for package, key in batch:
             row = rows.get(key)
-            name, wait = classify(row, signature, now, interrupted=row is not None and row.interrupted)
+            name, wait = classify(row, signature, now, linked_run_state=row.linked_run_state if row is not None else None)
             counts[name] += 1
             if name != 'complete' and (oldest_waiting is None or package.available_since < oldest_waiting):
                 oldest_waiting = package.available_since

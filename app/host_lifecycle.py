@@ -15,6 +15,9 @@ class Busy(ValueError):pass
 class QueueFull(ValueError):pass
 
 ACTIVITY_READ_BATCH=200
+# A lifecycle change waits this long for another worker's short ai-triage
+# section (#2201), the same bound administrator investigation actions use.
+ADMISSION_WAIT=5
 
 
 def active(host):
@@ -67,11 +70,14 @@ def activity(host_ids,kind,blocking=True,wait=None):
 def changing(host_id):
     locks=[]
     admission=Lock('ai-triage')
+    # Workers on other servers hold ai-triage only briefly. Wait a bounded
+    # time instead of refusing at once; a refusal never acquired the lock and
+    # must not release it.
+    if not admission.acquire(wait=ADMISSION_WAIT):raise Busy('Server communication or AI work is active; retry after it finishes')
     try:
         # Match claim admission's lock order. Once the server activity locks
         # are held, a later claim waits on queue and must re-read lifecycle
-        # state before it can commit.
-        if not admission.acquire(False):raise Busy('Server communication or AI work is active; retry after it finishes')
+        # state before it can commit. These stay non-blocking.
         for kind in ('queue','polling','telemetry','control','ai'):
             lock=Lock('server-'+kind+':'+host_id)
             if not lock.acquire(False):raise Busy('Server communication or AI work is active; retry after it finishes')

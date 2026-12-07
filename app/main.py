@@ -2,7 +2,7 @@ import base64
 import asyncio
 import json
 import logging
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 import hashlib
 import os
 from pathlib import Path
@@ -71,7 +71,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.188.5"
+APP_VERSION = '1.189.19'
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -250,6 +250,8 @@ def public_job(job):
     """Return operation metadata without exposing its internal execution payload."""
     result=object_dict(job,('payload',))
     result['ai_deferred']=isinstance(job.payload,dict) and job.payload.get('_ai_deferred') is True
+    attention=job.payload.get('_probe_attention') if isinstance(job.payload,dict) else None
+    result['probe_attention']=[name for name in attention if isinstance(name,str)] if isinstance(attention,list) else []
     return result
 # A fresh shell must request the scripts and styles that belong to its release.
 shell_html = re.sub(r'((?:src|href)="/static/[^"]+\.(?:js|css))"', rf'\1?v={APP_VERSION}"',
@@ -548,11 +550,33 @@ def _notification_sse(cursor):
     return f'id: {cursor}\nretry: 3000\nevent: notifications\ndata: {{"cursor":"{cursor}"}}\n\n'
 
 
+class _NotificationStreamResponse(StreamingResponse):
+    _write_timeout = 30
+
+    async def stream_response(self, send):
+        async def send_with_deadline(message):
+            # Only bound a pending transport write. Idle streams keep their
+            # normal heartbeat interval and can remain connected indefinitely.
+            async with asyncio.timeout(self._write_timeout):
+                await send(message)
+
+        await super().stream_response(send_with_deadline)
+
+    async def __call__(self, scope, receive, send):
+        connections = notification_streams
+        if not connections.acquire():
+            raise HTTPException(429, 'Notification stream capacity reached', headers={'Retry-After': '3'})
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # The connection can close before the event iterator starts or
+            # while response sending is suspended between yielded events.
+            connections.release()
+
+
 @app.get('/api/notifications/stream')
 async def notification_stream(request:Request,user=Depends(self_user)):
     """Stream bounded invalidations; list/count APIs remain authoritative."""
-    if not notification_streams.acquire():
-        raise HTTPException(429,'Notification stream capacity reached',headers={'Retry-After':'3'})
     token=request.cookies.get('mrpatchy','')
     session_key='session:'+token_hash(token)
     username=user['username'];generation=user['generation'];role=user['role']
@@ -562,29 +586,26 @@ async def notification_stream(request:Request,user=Depends(self_user)):
     async def events():
         nonlocal last
         heartbeat=time.monotonic()
-        try:
-            while not await request.is_disconnected():
-                with Session() as s:
-                    if not _notification_stream_session(
-                            s,session_key,username,generation,role):
-                        yield 'event: close\ndata: {}\n\n'
-                        return
-                    cursor=notification_events.stream_cursor(s,username)
-                if cursor is None:
+        while not await request.is_disconnected():
+            with Session() as s:
+                if not _notification_stream_session(
+                        s,session_key,username,generation,role):
                     yield 'event: close\ndata: {}\n\n'
                     return
-                if cursor!=last:
-                    last=cursor
-                    yield _notification_sse(cursor)
-                    heartbeat=time.monotonic()
-                elif time.monotonic()-heartbeat>=15:
-                    yield ': heartbeat\n\n'
-                    heartbeat=time.monotonic()
-                await asyncio.sleep(1)
-        finally:
-            notification_streams.release()
+                cursor=notification_events.stream_cursor(s,username)
+            if cursor is None:
+                yield 'event: close\ndata: {}\n\n'
+                return
+            if cursor!=last:
+                last=cursor
+                yield _notification_sse(cursor)
+                heartbeat=time.monotonic()
+            elif time.monotonic()-heartbeat>=15:
+                yield ': heartbeat\n\n'
+                heartbeat=time.monotonic()
+            await asyncio.sleep(1)
 
-    return StreamingResponse(events(),media_type='text/event-stream',headers={
+    return _NotificationStreamResponse(events(),media_type='text/event-stream',headers={
         'Cache-Control':'no-store','X-Accel-Buffering':'no','Connection':'keep-alive'})
 
 class NotificationStateInput(BaseModel):
@@ -826,24 +847,31 @@ def server_ai_policy(host_id:str,user=Depends(admin_user)):
 @app.put('/api/hosts/{host_id}/security/ai-policy')
 def save_server_ai_policy(host_id:str,body:ServerAIInput,user=Depends(admin_user)):
     from . import ai_policy,ai_claims
-    with worker.Lock('ai-policy-change:'+host_id):
-        with worker.Lock('ai-triage'):
+    # Wait briefly, with one shared budget, for the short policy-change and
+    # admission sections instead of blocking a request thread indefinitely.
+    deadline=time.monotonic()+ai_policy.CHANGE_LOCK_WAIT
+    busy='AI settings are being changed or an investigation is being admitted; retry shortly. State has not changed.'
+    with ExitStack() as held:
+        for name in ('ai-policy-change:'+host_id,'ai-triage'):
+            gate=worker.Lock(name)
+            if not gate.acquire(wait=max(0,deadline-time.monotonic())):raise HTTPException(409,busy)
+            held.callback(gate.release)
+        with Session() as s:
+            host_or_404(s,host_id);current=ai_policy.status(s,host_id)
+            pause_change=body.paused!=current['paused']
+            if pause_change and s.scalar(select(ai_claims.Claim.subject).where(
+                ai_claims.Claim.host_id==host_id,ai_claims.Claim.expires>time.time()).limit(1)):
+                raise HTTPException(409,'AI investigation is active; retry after it finishes. State has not changed.')
+        lock=worker.Lock('ai-provider:'+host_id) if pause_change else None
+        if lock and not lock.acquire(False):raise HTTPException(409,'AI request is in flight; retry after it finishes. State has not changed.')
+        try:
             with Session() as s:
-                host_or_404(s,host_id);current=ai_policy.status(s,host_id)
-                pause_change=body.paused!=current['paused']
-                if pause_change and s.scalar(select(ai_claims.Claim.subject).where(
-                    ai_claims.Claim.host_id==host_id,ai_claims.Claim.expires>time.time()).limit(1)):
-                    raise HTTPException(409,'AI investigation is active; retry after it finishes. State has not changed.')
-            lock=worker.Lock('ai-provider:'+host_id) if pause_change else None
-            if lock and not lock.acquire(False):raise HTTPException(409,'AI request is in flight; retry after it finishes. State has not changed.')
-            try:
-                with Session() as s:
-                    host=host_or_404(s,host_id)
-                    occupancy=ai_claims.occupancy(s,host_id)
-                    return ai_policy.save(s,host,body.paused,body.expected_revision,body.reason,
-                        user['username'],body.concurrency_limit)|occupancy
-            finally:
-                if lock:lock.release()
+                host=host_or_404(s,host_id)
+                occupancy=ai_claims.occupancy(s,host_id)
+                return ai_policy.save(s,host,body.paused,body.expected_revision,body.reason,
+                    user['username'],body.concurrency_limit)|occupancy
+        finally:
+            if lock:lock.release()
 
 @app.get('/api/hosts/{host_id}/summary')
 def host_summary(host_id:str,user=Depends(viewer_user)):
@@ -913,7 +941,7 @@ def fleet_spool_health(user=Depends(viewer_user)):
         # The rollup reads only these columns; load nothing else per server.
         query=select(Host).options(load_only(Host.id,Host.name,Host.enabled,Host.deleted_at,Host.telemetry)).where(Host.deleted_at==0,Host.enabled==True)  # noqa: E712
         rows=s.scalars(readable_host_records(query,Host.id,user)).all()
-        return agent_spool_health.fleet(rows)
+        return agent_spool_health.fleet(rows,limits=agent_spool_health.thresholds(config(s)))
 
 @app.get('/api/hosts/{host_id}/posture')
 def host_posture(host_id:str,user=Depends(viewer_user)):
@@ -928,7 +956,7 @@ def host_spool_health(host_id:str,user=Depends(viewer_user)):
     with Session() as s:
         h=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at,Host.telemetry)])
         require_host_read(s,host_id,user)
-        return agent_spool_health.health(h)
+        return agent_spool_health.health(h,limits=agent_spool_health.thresholds(config(s)))
 
 RECOVERY_RECEIPTS='recovery-receipts'
 @app.get('/api/recovery/readiness')
@@ -1261,6 +1289,25 @@ def investigations(host_id:str='',offset:int=0,limit:int=500,cached:bool=False,i
             else:
                 result.append(object_dict(row)|{'retry':retry,'revision':ai_assessments.revision(row),'known_good_reuse':reused.get(row.id)})
         return result
+@app.get('/api/investigations/retriage-candidates')
+def retriage_candidates(host_id:str='',cached:bool=False,user=Depends(admin_user)):
+    """List the completed investigations in this view that bulk Re-triage would accept now.
+
+    Read-only and bounded by the bulk Re-triage limit. Each item carries its exact
+    current revision, so submission stays revision-bound and all-or-nothing.
+    """
+    from . import ai_assessments
+    limit=RETRIAGE_BULK_LIMIT
+    with Session() as s:
+        stmt=select(Behavior).order_by(Behavior.approved,Behavior.last_seen.desc(),Behavior.id)
+        if host_id:
+            host_or_404(s,host_id);require_host_read(s,host_id,user)
+            stmt=stmt.where(Behavior.host_id==host_id)
+        stmt=stmt.where(Behavior.host_id.in_(host_lifecycle.active_ids()))
+        rows,more=ai_assessments.retriage_candidates(s,stmt,Behavior.id,limit,cached)
+        return {'limit':limit,'more':more,'items':[{'id':row.id,'host_id':row.host_id,'expected_revision':ai_assessments.revision(row),
+            'approved':bool(row.approved),'executable':row.evidence.get('executable') if isinstance(row.evidence,dict) and isinstance(row.evidence.get('executable'),str) else row.id}
+            for row in rows]}
 class ApproveInput(BaseModel):
     approved:bool
     expected_revision:str=Field(pattern=r'^[a-f0-9]{64}$')
@@ -1290,8 +1337,11 @@ class RetriageItem(BaseModel):
     expected_revision:str=Field(pattern=r'^[a-f0-9]{64}$')
 
 
+RETRIAGE_BULK_LIMIT=50
+
+
 class BulkRetriageInput(BaseModel):
-    items:list[RetriageItem]=Field(min_length=1,max_length=50)
+    items:list[RetriageItem]=Field(min_length=1,max_length=RETRIAGE_BULK_LIMIT)
     reason:str=Field(min_length=10,max_length=4000)
     withdraw_approval:bool=False
 
@@ -1557,7 +1607,9 @@ def settings(user=Depends(admin_user)):
     from . import ai_budget,ai_control_preview,ai_provider_backoff,scoring_block_notifications
     with Session() as s:
         cfg=configured_settings(s)
-        return cfg|{'ai_controls_revision':ai_controls_revision(cfg),'api_key_configured':s.get(Setting,'openai_key') is not None,'api_key_revision':ai_key_revision(s.get(Setting,'openai_key')),'tls':tls.public_state(),
+        spool_warning,spool_critical=agent_spool_health.thresholds(cfg)
+        return cfg|{'spool_warning_percent':spool_warning,'spool_critical_percent':spool_critical,
+            'ai_controls_revision':ai_controls_revision(cfg),'api_key_configured':s.get(Setting,'openai_key') is not None,'api_key_revision':ai_key_revision(s.get(Setting,'openai_key')),'tls':tls.public_state(),
             'ai_budget':ai_budget.status(s, settings=cfg),'ai_provider_backoff':ai_provider_backoff.status(s),
             'ai_scoring_blocked':scoring_block_notifications.blocked_count(s,cfg)[0],
             'ai_control_migration':ai_control_preview.legacy_migration(cfg),
@@ -1800,6 +1852,8 @@ class PatchSettingsInput(BaseModel):
     resource_attention_percent:int|None=Field(default=None,ge=1,le=50,strict=True)
     # Optional for the same reason; whole minutes before the in-app hash-sweep stall notice (#1265).
     integrity_sweep_stalled_minutes:int|None=Field(default=None,ge=10,le=1440,strict=True)
+    spool_warning_percent:int|None=Field(default=None,ge=1,le=99,strict=True)
+    spool_critical_percent:int|None=Field(default=None,ge=2,le=100,strict=True)
 
 class HistorySettingsInput(BaseModel):
     model_config={'extra':'forbid'}
@@ -1817,8 +1871,18 @@ def save_settings_section(values,section,expected_ai_controls_revision=None,conf
                 check_ai_expansion_confirmed(previous,values,confirm_ai_expansion)
             if section=='ai' and values['ai_enabled'] and (not values['ai_model'] or not s.get(Setting,'openai_key')):
                 raise HTTPException(400,'Save an API key and select a model before enabling AI. You can save a key independently above.')
+            previous_spool=None
+            if section=='patching' and {'spool_warning_percent','spool_critical_percent'}&values.keys():
+                previous_spool=agent_spool_health.thresholds(previous)
+                warning=values.get('spool_warning_percent',previous_spool[0])
+                critical=values.get('spool_critical_percent',previous_spool[1])
+                if not agent_spool_health.valid_thresholds(warning,critical):
+                    raise HTTPException(400,'Spool warning percentage must be lower than the critical percentage.')
+                values=values|{'spool_warning_percent':warning,'spool_critical_percent':critical}
             s.merge(Setting(key='config',value=previous|values))
             detail='Saved '+section+' configuration; no provider test was performed'
+            if previous_spool is not None and previous_spool!=(warning,critical):
+                detail+=f'; spool warning and critical thresholds changed from {previous_spool[0]}%/{previous_spool[1]}% to {warning}%/{critical}%'
             from . import ai_control_preview;detail+=ai_control_preview.audit_suffix(previous,values) if section=='ai' else ''
             if section=='ai' and previous['ai_control_mode']!=values['ai_control_mode']:
                 detail+='; AI admission changed from '+previous['ai_control_mode']+' to '+values['ai_control_mode']
@@ -1902,10 +1966,11 @@ class ProviderBackoffClearInput(BaseModel):
 @app.post('/api/ai/provider-backoff/clear')
 def clear_provider_backoff(body:ProviderBackoffClearInput,user=Depends(admin_user)):
     from . import ai_provider_backoff
-    try:active=ai_provider_backoff.clear(expected_revision=body.expected_revision)
-    except ai_provider_backoff.ReviewConflict as error:raise HTTPException(409,str(error)) from error
-    with Session() as s:
-        audit(s,'clear AI provider backoff',user['username']+' cleared reviewed active floor: '+body.reason.strip());s.commit()
+    # The audit row commits with the reset itself (#2206): no unaudited clear.
+    detail=user['username']+' cleared reviewed active floor: '+body.reason.strip()
+    try:active=ai_provider_backoff.clear(expected_revision=body.expected_revision,
+            record=lambda s:audit(s,'clear AI provider backoff',detail))
+    except (ai_provider_backoff.ReviewConflict,ai_provider_backoff.Busy) as error:raise HTTPException(409,str(error)) from error
     return {'cleared':active}
 
 class PriceCatalogConfirmInput(BaseModel):
