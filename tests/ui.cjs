@@ -285,6 +285,7 @@ const assert=require('assert/strict');
     await require('./ui_startup_collectd.cjs')(page,capture);
     await require('./ui_startup_syslog_ng.cjs')(page,capture);
     await require('./ui_startup_ifplugd.cjs')(page,capture);
+    await require('./ui_startup_ifplugd_actions.cjs')(page,capture);
     await require('./ui_startup_dovecot.cjs')(page,capture);
     await require('./ui_startup_postgresql.cjs')(page,capture);
     await require('./ui_startup_dhcpd.cjs')(page,capture);
