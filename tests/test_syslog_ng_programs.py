@@ -72,8 +72,7 @@ def test_double_quoted_escapes(body, expected):
 def test_ubuntu_default_with_scl(console):
     # Observed natively with the packaged configuration: syslog-ng ran
     # "sh -c -- /usr/share/syslog-ng/include/scl/getvirtconsole/tty10.sh" as root because
-    # d_console_all is used by a log path. `scl-root` is a built-in variable, so the contract
-    # reports the command as unresolved instead of guessing the path.
+    # d_console_all is used by a log path. `scl-root` is the build's built-in SCL directory.
     scl_dir = '/usr/share/syslog-ng/include/scl'
     result = sp.resolve(
         {CONF: UBUNTU + (UBUNTU_CONSOLE if console else ''), '/usr/share/syslog-ng/include/scl.conf': SCL,
@@ -81,15 +80,18 @@ def test_ubuntu_default_with_scl(console):
              '@module confgen context(destination) name(getvirtconsole) exec("`scl-root`/getvirtconsole/tty10.sh")\n'},
         {CONF_D: [], '/etc/syslog-ng': ['conf.d', 'syslog-ng.conf'], scl_dir: ['getvirtconsole'],
          f'{scl_dir}/getvirtconsole': ['plugin.conf']})
-    assert result['starts'] and result['running'] == []
+    assert result['starts']
     (gen,) = result['commands']
     assert (gen['kind'], gen['driver'], gen['object']) == ('confgen', 'getvirtconsole', 'd_console_all')
-    assert gen['argv'] == ['sh', '-c', '--', '`scl-root`/getvirtconsole/tty10.sh']
+    assert gen['argv'] == ['sh', '-c', '--', f'{scl_dir}/getvirtconsole/tty10.sh']
+    assert gen['unresolved_backticks'] == []
     if console:
-        assert gen['status'] == 'unresolved' and gen['unresolved_backticks'] == ['scl-root']
-        assert codes(result) == ['confgen_output', 'backtick_unresolved'] and not result['complete']
+        assert gen['status'] == 'runs' and result['running'] == [gen]
+        # The generated configuration is still not observed, so the result stays incomplete.
+        assert codes(result) == ['confgen_output'] and not result['complete']
     else:
-        assert gen['status'] == 'not_referenced' and result['complete'] and result['gaps'] == []
+        assert gen['status'] == 'not_referenced' and result['running'] == []
+        assert result['complete'] and result['gaps'] == []
     assert result['origin'] == 'not_assessed' and result['authorizes_response'] is False
     assert [f['path'] for f in result['files']] == [
         CONF, '/usr/share/syslog-ng/include/scl.conf', f'{scl_dir}/getvirtconsole/plugin.conf']
@@ -334,3 +336,42 @@ def test_live_differential(body):
         assert seen == {'|'.join(c['argv']) for c in expected['running']}
     finally:
         shutil.rmtree(directory, ignore_errors=True)
+
+
+def test_scl_root_expands_in_program_strings_and_includes():
+    # `scl-root` is a built-in, so it needs no @define; it expands inside any string and in @include.
+    scl = sp.BUILTIN_VARIABLES['scl-root']
+    result = run(head('destination d { program("`scl-root`/x.sh --flag"); };\n'
+                      '@include "`scl-root`/extra/x.conf"\n'
+                      'log { source(s); destination(d); };\n'),
+                 {f'{scl}/extra/x.conf': '# empty\n'}, {CONF_D: [], f'{scl}/extra': ['x.conf']})
+    assert running(result) == [('program_destination', f'{scl}/x.sh --flag')]
+    assert result['complete'] and result['gaps'] == []
+    assert [f['path'] for f in result['files']] == [CONF, f'{scl}/extra/x.conf']
+
+
+@pytest.mark.parametrize('order', ['before', 'after'])
+def test_a_redefined_builtin_is_not_resolved(order):
+    # Which value wins when a configuration @defines a built-in name was not observed, so uses that
+    # follow the definition stay unresolved. A use earlier in configuration order sees only the built-in.
+    define = '@define scl-root "/tmp/elsewhere"\n'
+    use = 'destination d { program("`scl-root`/x.sh"); };\n'
+    body = (define + use) if order == 'before' else (use + define)
+    result = run(head(body + 'log { source(s); destination(d); };\n'))
+    (cmd,) = result['commands']
+    if order == 'before':
+        assert cmd['status'] == 'unresolved' and cmd['unresolved_backticks'] == ['scl-root']
+        assert cmd['command'] == '`scl-root`/x.sh'
+        assert 'backtick_unresolved' in codes(result) and not result['complete']
+    else:
+        assert cmd['status'] == 'runs' and cmd['command'] == '/usr/share/syslog-ng/include/scl/x.sh'
+        assert result['complete']
+
+
+def test_other_builtins_and_environment_names_stay_unresolved():
+    result = run(head('destination d { program("`module-install-dir`/x `HOME`/y"); };\n'
+                      'log { source(s); destination(d); };\n'))
+    (cmd,) = result['commands']
+    assert cmd['status'] == 'unresolved' and cmd['unresolved_backticks'] == ['module-install-dir', 'HOME']
+    assert not result['complete']
+    assert any('SYSLOGNG_PREFIX' in line for line in result['not_observed'])
