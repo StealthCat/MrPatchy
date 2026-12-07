@@ -587,6 +587,19 @@ function controllerRegistrations(data){
  const table=data.items.length?`<div class="table-wrap"><table class="controller-registry-table"><thead><tr><th>Identity / runtime</th><th>Liveness</th><th>Version / scheduler</th><th>Last report</th></tr></thead><tbody>${data.items.map(row=>`<tr><td><strong>${field(row.id)}</strong><small>controller · ${field(row.deployment_type)}<br>Boot ${field(row.boot_id)}</small></td><td>${badge(row.state)}<small>${field(row.reason)}</small><small>Readiness: not assessed</small></td><td>${field(row.version)}<small>Scheduler: ${row.scheduler==='embedded'?'embedded in this process':row.scheduler==='disabled'?'disabled in this process':'not reported'}</small></td><td>${row.heartbeat?date(row.heartbeat):'Not reported'}<small>Reported uptime: ${row.uptime_seconds===null||row.uptime_seconds===undefined?'unavailable':field(Math.floor(row.uptime_seconds))+' seconds'}</small></td></tr>`).join('')}</tbody></table></div>${data.more?'<p class="help">Showing the 50 most recently reporting controller registrations; older history is not listed.</p>':''}${data.truncated?'<p class="help controller-registry-truncated">Retained registration history exceeds the scan limit. This instance and expected controllers are always included; other controllers may be missing from this list.</p>':''}`:empty('No controllers registered yet','Restart controllers on this version to begin reporting.');
  return `<section class="card" id="controller-registrations"><h2>Controllers</h2><p class="help">Web instances that recently wrote to the shared database. A fresh report does not verify HTTPS serving, Caddy routing or readiness, and carries no failover or response authority.</p><ul class="help">${(data.gaps||[]).map(gap=>`<li>${esc(gap)}</li>`).join('')}</ul>${expected}${table}</section>`;
 }
+function haHosts(hosts){
+ const part=(row,noun)=>{
+  if(!row||typeof row!=='object'||!Number.isFinite(row.declared_hosts))return `unknown ${noun}`;
+  return `${row.complete===true?'':'at least '}${esc(row.declared_hosts)} ${noun}`;
+ };
+ return `Distinct declared hosts: ${part(hosts?.controllers,'controller')}, ${part(hosts?.workers,'worker')} (declared, not verified).`;
+}
+function haReadiness(ha){
+ if(!ha||typeof ha!=='object')return '';
+ const drill=ha.recovery_drill&&Number.isFinite(ha.recovery_drill.age_seconds)?`Latest recovery drill receipt: ${esc(Math.floor(ha.recovery_drill.age_seconds/86400))} days old (completed ${date(ha.recovery_drill.completed)}).`:'No recovery drill receipt is recorded.';
+ const count=value=>Number.isFinite(value)?esc(value):'unknown';
+ return `<div class="ha-readiness" id="ha-readiness"><h3>High availability</h3><p><strong>Not supported.</strong> ${esc(ha.mode_text||'The deployment mode cannot be established.')}</p><p class="help">Reporting instances: ${count(ha.instances?.controllers)} controllers, ${count(ha.instances?.workers)} separate workers. ${haHosts(ha.hosts)}</p><ul class="ha-unsupported">${(ha.unsupported||[]).map(gap=>`<li>${esc(gap.text)}</li>`).join('')}</ul><p class="help">${drill}${ha.recovery_drill?' It is an operator attestation, not an HA failure drill.':''}</p><ul class="help">${(ha.gaps||[]).map(gap=>`<li>${esc(gap)}</li>`).join('')}</ul></div>`;
+}
 function durableFileReadiness(data){
  if(!data)return '';
  const categories={authoritative:'Authoritative',cache:'Rebuildable',coordination:'Coordination'};
@@ -611,13 +624,21 @@ function durableFileReadiness(data){
   <p><strong>${status}</strong> · ${backend}</p><p class="help">This assessment covers shared storage across controllers. Local storage is expected in a single-controller deployment. Missing capabilities are unverified for shared use.</p>
   <div class="table-wrap" tabindex="0" role="region" aria-labelledby="durable-file-title"><table class="durable-files-table"><thead><tr><th scope="col">Consumer</th><th scope="col">Category</th><th scope="col">Unmet requirements</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
+function hostPlacement(data){
+ if(!data||!Array.isArray(data.components))return '';
+ const labels={declared:'Declared',unknown:'Unknown host',stale:'Stale'};
+ const rows=data.components.map(item=>`<tr><th scope="row">${esc(item.kind==='controller'?'Controller':'Worker')} ${esc(item.id)}</th><td>${item.host_identity?esc(item.host_identity):'<span class="help">not declared</span>'}</td><td>${esc(labels[item.state]??item.state)}${item.co_located?` · co-located with ${esc(item.co_located_with.join(', '))}`:''}</td></tr>`).join('');
+ return `<section aria-labelledby="host-placement-title" id="host-placement"><h3 id="host-placement-title">Host placement</h3>
+  <p><strong>Declared, not verified</strong> · no component is counted as host-redundant.</p>${data.complete===false?`<p class="host-placement-partial" role="status"><strong>Partial placement</strong> · ${[['controllers','Controllers'],['workers','Workers']].map(([key,label])=>{const c=(data.counts||{})[key]||{};return `${label}: ${esc(c.listed??0)} listed${c.complete===false?' (more retained, not shown)':''}`;}).join(' · ')}. Counts are not fleet totals.</p>`:''}<ul class="help">${(data.gaps||[]).map(gap=>`<li>${esc(gap)}</li>`).join('')}</ul>
+  ${rows?`<div class="table-wrap" tabindex="0" role="region" aria-labelledby="host-placement-title"><table class="host-placement-table"><thead><tr><th scope="col">Component</th><th scope="col">Declared host</th><th scope="col">Placement</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="help">No controller or worker registrations are retained.</p>'}</section>`;
+}
 function deploymentHealth(data){
  if(data.error)return `<section class="card" id="deployment-health"><h2>Deployment health</h2><p role="alert">${esc(data.error)}</p></section>`;
  const states=Array.isArray(data.states)?data.states:['offline','degraded','unknown','maintenance','healthy'],labels={controllers:'Controllers',workers:'Workers',endpoint_agents:'Endpoint agents'},sources={configuration:'expected list from controller configuration',registrations:'retained registrations',servers:'enabled servers'};
  const overall=data.overall||{state:'unknown',reason:'Deployment health is unavailable.'};
  const rows=Object.keys(labels).map(key=>{const row=(data.components||{})[key]||{counts:{},total:0,state:null,gaps:[]};
   return `<tr><th scope="row">${labels[key]}<small>${esc(sources[row.source]||'source not reported')}</small></th><td>${row.state?badge(row.state):'<span class="help">none counted</span>'}${row.error?`<small role="alert">${esc(row.error)}</small>`:''}</td><td><span class="deployment-health-counts">${states.filter(state=>(row.counts||{})[state]).map(state=>`<span>${esc(row.counts[state])} ${esc(state)}</span>`).join('')||'<span>0 counted</span>'}</span>${(row.gaps||[]).map(gap=>`<small>${esc(gap)}</small>`).join('')}</td></tr>`;}).join('');
- return `<section class="card" id="deployment-health"><h2>Deployment health</h2><p class="deployment-health-overall">${badge(overall.state)} <span>${esc(overall.reason)}</span></p><div class="table-wrap"><table class="deployment-health-table"><thead><tr><th>Component</th><th>Worst state</th><th>Counts</th></tr></thead><tbody>${rows}</tbody></table></div><ul class="help">${(data.gaps||[]).map(gap=>`<li>${esc(gap)}</li>`).join('')}</ul><p class="help">Details for each component are listed below.</p>${durableFileReadiness(data.durable_files)}</section>`;
+ return `<section class="card" id="deployment-health"><h2>Deployment health</h2><p class="deployment-health-overall">${badge(overall.state)} <span>${esc(overall.reason)}</span></p><div class="table-wrap"><table class="deployment-health-table"><thead><tr><th>Component</th><th>Worst state</th><th>Counts</th></tr></thead><tbody>${rows}</tbody></table></div><ul class="help">${(data.gaps||[]).map(gap=>`<li>${esc(gap)}</li>`).join('')}</ul>${haReadiness(data.ha_readiness)}<p class="help">Details for each component are listed below.</p>${hostPlacement(data.placement)}${durableFileReadiness(data.durable_files)}</section>`;
 }
 async function loadDeploymentHealth(revision){
  const data=await api('/operations/deployment-health').catch(error=>({error:error.message||'Deployment health is unavailable.'}));
