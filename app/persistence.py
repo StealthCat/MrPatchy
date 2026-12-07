@@ -262,6 +262,19 @@ def validate_lvm_dpkg(report,entries):
     _validate_dpkg(report,{e['path'] for e in entries if 'lvm' in e},LVM_DPKG_FILES,'LVM')
 
 
+# autofs (#1375 increment 10): /etc/auto.master, /etc/autofs.conf and /etc/default/autofs, the Debian-family files
+# app/autofs_provenance classifies. /etc/sysconfig/autofs is RPM-family and never queried.
+AUTOFS_DPKG_PATHS=('/etc/auto.master','/etc/autofs.conf','/etc/default/autofs')
+AUTOFS_DPKG_FILES=len(AUTOFS_DPKG_PATHS)
+
+
+def validate_autofs_dpkg(report,entries):
+    """Newer agents on dpkg hosts report the same dpkg-query evidence for every regular autofs file they parsed or
+    reduced (the master map and the selection files); app/autofs_provenance classifies it."""
+    expected={e['path'] for e in entries if e['path'] in AUTOFS_DPKG_PATHS and ('autofs' in e or 'autofs_config' in e)}
+    _validate_dpkg(report,expected,AUTOFS_DPKG_FILES,'autofs')
+
+
 def _validate_dpkg(report,expected,max_files,label):
     message=f'Invalid {label} package evidence'
     if not isinstance(report,dict) or set(report)!=REQUEST_KEY_DPKG_KEYS:raise ValueError(message)
@@ -2093,6 +2106,7 @@ def validate(inventory,*,entry_limit=None):
     if 'request_key_order' in inventory:validate_request_key_order(inventory['request_key_order'],entries)
     if 'request_key_dpkg' in inventory:validate_request_key_dpkg(inventory['request_key_dpkg'],entries)
     if 'lvm_dpkg' in inventory:validate_lvm_dpkg(inventory['lvm_dpkg'],entries)
+    if 'autofs_dpkg' in inventory:validate_autofs_dpkg(inventory['autofs_dpkg'],entries)
     if 'ifplugd_host' in inventory:validate_ifplugd_host(inventory['ifplugd_host'],entries)
     if 'dbus_service_order' in inventory:validate_dbus_service_order(inventory['dbus_service_order'],entries,missing,scope)
     if inventory['state']=='collected' and (gaps or inventory['skipped']):raise ValueError('Persistence coverage contradicts collected state')
