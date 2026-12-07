@@ -1,3 +1,7 @@
+## 1.189.12 — 2026-12-07
+
+1. [PR #2293](https://github.com/StealthCat/MrPatchy/pull/2293): Add a pure syslog-ng contract for evaluating the effective `syslog-ng.service` fragment, drop-ins and overrides, including command, environment-file precedence, account and masking behavior; native systemd refusal cases match `systemd-analyze`. Compatibility: additive; existing evaluators are unchanged, and `not_started` is returned only by the new evaluator. Limits: no agent collection or Startup Files/UI wiring yet; #1570 remains partial, with SCL collection, provenance and AI classification still outstanding. This source update does not publish a Docker image.
+
 ## 1.189.11 — 2026-12-07
 
 1. [PR #2292](https://github.com/StealthCat/MrPatchy/pull/2292): Batch exact linked-run liveness checks into scoring candidate selection, reducing SQL ownership reads from 20 to one in the 20-candidate fixture while preserving attempt-time fencing and stale/missing-link retry behavior. Compatibility: no schema, API, scheduling, provider or authorization changes. Limits: the query reduction is scoped to candidate ownership checks and the measured fixture; the fleet lock still spans the provider call. This source update does not publish a Docker image; resolves #2291.
