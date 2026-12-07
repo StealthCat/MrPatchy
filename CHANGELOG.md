@@ -1,3 +1,7 @@
+## 1.189.11 — 2026-12-07
+
+1. [PR #2292](https://github.com/StealthCat/MrPatchy/pull/2292): Batch exact linked-run liveness checks into scoring candidate selection, reducing SQL ownership reads from 20 to one in the 20-candidate fixture while preserving attempt-time fencing and stale/missing-link retry behavior. Compatibility: no schema, API, scheduling, provider or authorization changes. Limits: the query reduction is scoped to candidate ownership checks and the measured fixture; the fleet lock still spans the provider call. This source update does not publish a Docker image; resolves #2291.
+
 ## 1.189.10 — 2026-12-07
 
 1. [PR #2287](https://github.com/StealthCat/MrPatchy/pull/2287): Keep exception-derived parser text out of public syslog-ng Startup Files syntax diagnostics using fixed messages for tokenization, malformed drivers, and malformed or incomplete statements. Blocking syntax-gap status, source attribution, response shape, role checks and inventory behavior remain unchanged. Compatibility: diagnostic text changes only; no API, schema, role or dependency changes. Limits: four native differential cases were skipped because the syslog-ng binary was unavailable; confirm alert 27's resolution through the fresh post-merge CodeQL scan. This source update does not publish a Docker image.
