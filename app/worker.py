@@ -1,4 +1,5 @@
 import concurrent.futures
+from contextlib import ExitStack
 import copy
 import hashlib
 import importlib
@@ -1051,8 +1052,15 @@ def _loop(reporter):
     from .worker_registry import IdentityLost,capacities
     capacity=getattr(reporter,'capacity',None) or capacities()
     reserve_scoring_slot=getattr(reporter,'reserve_scoring',False)
-    # Exactly one scheduler process. Pools isolate slow APT and AI from 30-second SSH collection.
-    with concurrent.futures.ThreadPoolExecutor(max_workers=capacity['polls']) as polls, concurrent.futures.ThreadPoolExecutor(max_workers=capacity['jobs']) as jobs, concurrent.futures.ThreadPoolExecutor(max_workers=capacity['ai']) as ai:
+    scoring_concurrency = getattr(reporter, 'scoring_concurrency', 1)
+    scoring_group = None
+    # Drain the AI pool before releasing a scoring fence, even after identity loss.
+    with (
+        concurrent.futures.ThreadPoolExecutor(max_workers=capacity['polls']) as polls,
+        concurrent.futures.ThreadPoolExecutor(max_workers=capacity['jobs']) as jobs,
+        ExitStack() as scoring_lifetime,
+        concurrent.futures.ThreadPoolExecutor(max_workers=capacity['ai']) as ai,
+    ):
         leader=Lock('scheduler');is_leader=False
         active_polls={}; active_jobs={}; ai_tasks={}; last_poll=0; leader_since=0; last_cleanup=0; notification_task=None; tick_state={}; last_ai=0; last_advisory_reconcile=0; next_ai='scoring'
         shutting_down=False
@@ -1099,6 +1107,9 @@ def _loop(reporter):
                         try:future.result()
                         except Exception as error:ai_runs.task_failure(error)
                         del ai_tasks[future]
+                if scoring_group is not None and 'scoring' not in ai_tasks.values():
+                    scoring_lifetime.close()
+                    scoring_group = None
                 for key,(future,_) in list(active_jobs.items()):
                     if future.done():
                         try: future.result()
@@ -1177,9 +1188,11 @@ def _loop(reporter):
                     owner=(reporter.id,reporter.boot) if hasattr(reporter,'id') else None
                     open_slots = capacity['ai'] - len(ai_tasks)
                     reserve_scoring = is_leader and reserve_scoring_slot
-                    scoring_active = 'scoring' in ai_tasks.values()
-                    scoring_available = is_leader and not scoring_active
+                    scoring_active = sum(kind == 'scoring' for kind in ai_tasks.values())
+                    scoring_available = is_leader and scoring_active < scoring_concurrency
                     scoring_turn = open_slots > 1 or (open_slots == 1 and (reserve_scoring or next_ai == 'scoring'))
+                    if scoring_available and scoring_turn and scoring_group is not None:
+                        scoring_available = scoring_group.fence.owned()
                     if scoring_available and scoring_turn:
                         try:
                             with Session() as s:
@@ -1190,8 +1203,19 @@ def _loop(reporter):
                             log.exception('Update scoring dispatch check failed')
                     while len(ai_tasks)<capacity['ai']:
                         if scoring_available and (reserve_scoring or next_ai == 'scoring'):
-                            ai_tasks[ai.submit(update_scores.run_one)] = 'scoring'
-                            scoring_active = True
+                            if scoring_concurrency > 1:
+                                if scoring_group is None:
+                                    group = update_scores.ScoringGroup()
+                                    if not group.acquire():
+                                        scoring_available = False
+                                        continue
+                                    scoring_lifetime.callback(group.release)
+                                    scoring_group = group
+                                future = ai.submit(update_scores.run_one, group=scoring_group)
+                            else:
+                                future = ai.submit(update_scores.run_one)
+                            ai_tasks[future] = 'scoring'
+                            scoring_active += 1
                             next_ai = 'triage'
                             scoring_available = False
                         elif reserve_scoring and not scoring_active and len(ai_tasks) == capacity['ai'] - 1:

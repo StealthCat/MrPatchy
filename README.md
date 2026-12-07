@@ -735,6 +735,13 @@ To reserve one coordinator AI thread for update scoring, set `MRPATCHY_AI_RESERV
 capacity stays reserved while that worker is coordinator; a value of 1 with fewer than two AI threads
 refuses startup.
 
+For opt-in overlap of update-scoring batches on different servers, set
+`MRPATCHY_AI_SCORING_CONCURRENCY` (1–8, default 1) no higher than
+`MRPATCHY_AI_CONCURRENCY`, then recreate the workers. It shares the configured AI
+executor and provider controls; it adds no threads or capacity. The scheduler
+retains the scoring fleet fence until its assigned batch group drains, and a host
+is not scored by two active batches.
+
 Independent servers can undergo process triage concurrently. Each server has an
 administrator-configurable process-investigation occupancy of one to four AI slots,
 defaulting to two for legacy or absent policy. Each subject remains exclusive under
