@@ -272,6 +272,96 @@ def test_malformed_provenance_fails_closed(provenance):
     assert {e['file_provenance'] for e in origins['scripts']} == {'unknown'}
 
 
+def _phases_without_scripts():
+    evaluation = copy.deepcopy(scripts())
+    for phase in evaluation['phases']:
+        phase['scripts'] = []
+    return evaluation
+
+
+@pytest.mark.parametrize('phases', [
+    [],
+    ['Init', 'PostLogin', 'PreSession'],
+    ['Init', 'PostLogin', 'PreSession', 'PostSession', 'PostSession'],
+    ['Init', 'PostLogin', 'PreSession', 'PreSession'],
+    ['Init', 'PostLogin', 'PreSession', 'Prime'],
+    ['Init', 'PostLogin', 'PreSession', 'PostSession', 'Prime'],
+])
+def test_phase_set_must_be_exactly_the_four_login_phases(phases):
+    """#2313: a missing, duplicated or unrecognised phase is a malformed evaluation, even with no scripts."""
+    template = {phase['phase']: phase for phase in _phases_without_scripts()['phases']}
+    evaluation = {'contract_version': gdm_scripts.CONTRACT_VERSION, 'confdir': '/etc/gdm3', 'complete': True,
+                  'phases': [dict(template.get(name, template['Init']), phase=name) for name in phases]}
+    origins = gp.script_origins(evaluation, {'schema': gp.SCHEMA, 'contract_version': gp.CONTRACT_VERSION,
+                                             'records': [], 'complete': True})
+    assert origins['complete'] is False and origins['scripts'] == []
+    assert [gap['code'] for gap in origins['gaps']] == ['malformed_scripts']
+
+
+def test_reported_empty_phases_reproduction_is_not_complete():
+    """#2313's exact reproduction."""
+    origins = gp.script_origins({'contract_version': 1, 'confdir': '/etc/gdm3', 'phases': [], 'complete': True},
+                                {'schema': gp.SCHEMA, 'records': [], 'complete': True})
+    assert origins['complete'] is False and origins['gaps']
+
+
+def test_four_phases_without_scripts_remain_complete():
+    """A valid evaluation in which no phase has a script needs no provenance and stays complete."""
+    evaluation = _phases_without_scripts()
+    assert evaluation['complete'] is True
+    origins = gp.script_origins(evaluation, {'schema': gp.SCHEMA, 'contract_version': gp.CONTRACT_VERSION,
+                                             'records': [], 'complete': True})
+    assert origins['complete'] is True and origins['gaps'] == [] and origins['scripts'] == []
+    assert origins['daemon_config']['file_provenance'] == 'not_observed'
+    assert origins['authorizes_response'] is False
+    shuffled = copy.deepcopy(evaluation)
+    shuffled['phases'].reverse()
+    assert gp.script_origins(shuffled, {'schema': gp.SCHEMA, 'contract_version': gp.CONTRACT_VERSION,
+                                        'records': [], 'complete': True})['complete'] is True
+
+
+@pytest.mark.parametrize('mutate', [
+    lambda records: records.append(None),
+    lambda records: records.append('record'),
+    lambda records: records.append({}),
+    lambda records: records[0].pop('path'),
+    lambda records: records[0].__setitem__('path', 7),
+    lambda records: records[0].__setitem__('path', '/etc/passwd'),
+    lambda records: records[0].pop('provenance'),
+    lambda records: records[0].pop('observed_sha256'),
+    lambda records: records[0].__setitem__('observed_sha256', None),
+])
+def test_malformed_provenance_records_fail_closed(mutate):
+    """#2313: a malformed record is never dropped silently; every record is discarded."""
+    provenance = gp.evaluate(STOCK, SEARCH, PACKAGES)
+    assert provenance['complete'] is True
+    mutate(provenance['records'])
+    origins = gp.script_origins(scripts(), provenance)
+    assert origins['complete'] is False
+    assert any(gap['code'] == 'malformed_provenance' for gap in origins['gaps'])
+    assert {e['file_provenance'] for e in origins['scripts']} == {'unknown'}
+    assert origins['daemon_config']['file_provenance'] == 'not_observed' and origins['review'] == [
+        e['path'] for e in origins['scripts']]
+
+
+@pytest.mark.parametrize('records', [[None], ['x'], [{}]])
+def test_reported_malformed_record_reproduction_is_not_complete(records):
+    """#2313: ``records: [None]`` with no scripts to join must not be complete either."""
+    origins = gp.script_origins(_phases_without_scripts(),
+                                {'schema': gp.SCHEMA, 'contract_version': gp.CONTRACT_VERSION,
+                                 'records': records, 'complete': True})
+    assert origins['complete'] is False
+    assert [gap['code'] for gap in origins['gaps']] == ['malformed_provenance']
+
+
+def test_provenance_contract_version_must_match():
+    provenance = gp.evaluate(STOCK, SEARCH, PACKAGES)
+    provenance['contract_version'] = gp.CONTRACT_VERSION + 1
+    origins = gp.script_origins(scripts(), provenance)
+    assert origins['complete'] is False
+    assert {e['file_provenance'] for e in origins['scripts']} == {'unknown'}
+
+
 def test_duplicate_provenance_records_fail_closed():
     provenance = gp.evaluate(STOCK, SEARCH, PACKAGES)
     provenance['records'].append(copy.deepcopy(provenance['records'][0]))

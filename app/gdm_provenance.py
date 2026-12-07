@@ -108,19 +108,32 @@ def evaluate(files: Any, search: Any, packages: Any) -> dict[str, Any]:
     return result
 
 
+def _valid_record(record: Any) -> bool:
+    """A record this module's ``evaluate`` could have produced: a contract path, a known class and the
+    observed SHA-256 the class was computed for."""
+    return (isinstance(record, dict) and gdm_path(record.get('path'))
+            and record.get('provenance') in startup_provenance.CLASSES
+            and isinstance(record.get('observed_sha256'), str))
+
+
 def _records(provenance: Any, gaps: list[dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], bool]:
+    """Index the provenance records by path. Any malformed or duplicate record discards them all, so a
+    caller's broken result can never stand in for a complete one."""
     records: dict[str, dict[str, Any]] = {}
     if not (isinstance(provenance, dict) and provenance.get('schema') == SCHEMA
+            and provenance.get('contract_version') == CONTRACT_VERSION
             and isinstance(provenance.get('records'), list)):
         gaps.append({'code': 'malformed_provenance', 'detail': 'No GDM provenance result was supplied.'})
         return records, False
     for record in provenance['records']:
-        if isinstance(record, dict) and isinstance(record.get('path'), str):
-            if record['path'] in records:
-                gaps.append({'code': 'malformed_provenance', 'detail': 'A file has two provenance records.',
-                             'path': record['path']})
-                return {}, False
-            records[record['path']] = record
+        if not _valid_record(record):
+            gaps.append({'code': 'malformed_provenance', 'detail': 'A provenance record is malformed.'})
+            return {}, False
+        if record['path'] in records:
+            gaps.append({'code': 'malformed_provenance', 'detail': 'A file has two provenance records.',
+                         'path': record['path']})
+            return {}, False
+        records[record['path']] = record
     return records, provenance.get('complete') is True
 
 
@@ -147,7 +160,9 @@ def script_origins(scripts: Any, provenance: Any) -> dict[str, Any]:
     ``not_observed`` otherwise. ``review`` lists the scripts, and ``custom.conf``, whose class is in
     ``REVIEW_CLASSES``. The result is ``complete`` only when the script evaluation is complete, the
     configuration directory is ``/etc/gdm3``, the provenance is complete and every script was
-    classified from matching bytes."""
+    classified from matching bytes. An evaluation that does not report each of the four phases exactly
+    once, and a provenance result with any malformed or duplicate record, are never complete. A phase
+    with no scripts is valid."""
     result: dict[str, Any] = {'schema': SCHEMA, 'contract_version': CONTRACT_VERSION, 'confdir': None,
                               'scripts': [], 'daemon_config': None, 'review': [], 'complete': False,
                               'gaps': [], 'safety': 'not_assessed', 'authorizes_response': False}
@@ -155,6 +170,13 @@ def script_origins(scripts: Any, provenance: Any) -> dict[str, Any]:
     if (not isinstance(scripts, dict) or scripts.get('contract_version') != gdm_scripts.CONTRACT_VERSION
             or not isinstance(scripts.get('phases'), list) or not isinstance(scripts.get('confdir'), str)):
         gaps.append({'code': 'malformed_scripts', 'detail': 'The GDM script evaluation is missing or malformed.'})
+        return result
+    phases = scripts['phases']
+    names = [phase.get('phase') if isinstance(phase, dict) else None for phase in phases]
+    if sorted(names, key=str) != sorted(gdm_scripts.PHASES):
+        # Every login phase must be reported exactly once. A missing phase would hide its scripts.
+        gaps.append({'code': 'malformed_scripts',
+                     'detail': 'The GDM script evaluation does not report each login phase exactly once.'})
         return result
     records, provenance_complete = _records(provenance, gaps)
     confdir = scripts['confdir']
@@ -166,7 +188,7 @@ def script_origins(scripts: Any, provenance: Any) -> dict[str, Any]:
                      'confdir': confdir})
 
     classified_all = True
-    for phase in scripts['phases']:
+    for phase in phases:
         listed = phase.get('scripts') if isinstance(phase, dict) else None
         if not isinstance(listed, list) or phase.get('phase') not in gdm_scripts.PHASES:
             gaps.append({'code': 'malformed_scripts', 'detail': 'A phase of the GDM script evaluation is malformed.'})
