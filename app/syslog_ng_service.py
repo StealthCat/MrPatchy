@@ -48,9 +48,11 @@ values that start with ``-``, ``--flag=value`` for a flag, positional
 arguments, the unverified ``--fd-limit``/``--log-level``/``--process-mode``/
 ``--worker-threads`` values, ``--chroot``, ``--module-path`` and a
 non-default or relative ``--cfgfile`` are blocking gaps. A result with any
-gap is not ``complete``. Options set by a unit drop-in, ``systemctl edit`` or
-another init system are not observed and are always listed as a fixed
-limitation. ``origin`` is always ``not_assessed``, ``authorizes_response`` is
+gap is not ``complete``. ``evaluate`` and ``evaluate_reduced`` assume the
+packaged unit and list drop-ins, ``systemctl edit`` and other init systems as
+a fixed limitation; ``evaluate_unit`` reads the effective unit resolved by
+``app/systemd_units.py`` instead (ExecStart=, EnvironmentFile=,
+Environment=, User=/Group= and masking after every drop-in). ``origin`` is always ``not_assessed``, ``authorizes_response`` is
 always false and no result is a safety verdict.
 """
 from __future__ import annotations
@@ -100,7 +102,7 @@ EXITS = {
     'config_id': 'prints the configuration ID and exits',
 }
 UNVERIFIED_VALUES = frozenset({'fd_limit', 'log_level', 'process_mode', 'worker_threads'})
-STATUSES = ('starts', 'exits', 'rejected', 'unresolved')
+STATUSES = ('starts', 'exits', 'rejected', 'unresolved', 'not_started')
 
 _NEWLINE = '\n\r'
 _WHITESPACE = ' \t\n\r'
@@ -349,6 +351,8 @@ def evaluate(files: Mapping[str, str | bytes | None]) -> dict[str, Any]:
     return _evaluate(opts, source, gaps)
 
 
+_PACKAGED = object()
+
 REDUCED_ERRORS = {
     'over_limit': ('over_limit', 'The option file is larger than the contract reads.'),
     'binary': ('binary', 'The option file holds NUL bytes, which systemd does not read as text.'),
@@ -384,8 +388,9 @@ def evaluate_reduced(reports: Mapping[str, Mapping[str, Any] | None]) -> dict[st
     return _evaluate(value, source, gaps)
 
 
-def _evaluate(opts: str | None, source: str | None, gaps: _Gaps) -> dict[str, Any]:
-    argv = expand_exec_start(opts, gaps) if not any(g['kind'] in ('invalid_utf8', 'binary', 'over_limit') for g in gaps.items) else None
+def _evaluate(opts: str | None, source: str | None, gaps: _Gaps, argv: Any = _PACKAGED) -> dict[str, Any]:
+    if argv is _PACKAGED:
+        argv = expand_exec_start(opts, gaps) if not any(g['kind'] in ('invalid_utf8', 'binary', 'over_limit') for g in gaps.items) else None
     result: dict[str, Any] = {
         'contract_version': CONTRACT_VERSION, 'source_versions': dict(SOURCE_VERSIONS),
         'opts': opts, 'opts_source': source, 'argv': argv, 'status': 'unresolved',
@@ -430,3 +435,197 @@ def _evaluate(opts: str | None, source: str | None, gaps: _Gaps) -> dict[str, An
     if gaps.items and result['status'] == 'starts':
         result['status'] = 'unresolved' if any(g['kind'] in ('file_not_observed', 'opts_quoting', 'option_form', 'positional_argument') for g in gaps.items) else 'starts'
     return result
+
+
+# --- Effective systemd unit (#1570 increment 9) ----------------------------------------------------------
+UNIT_NAME = 'syslog-ng.service'
+PACKAGED_EXEC_START = '/usr/sbin/syslog-ng -F $SYSLOGNG_OPTS'
+PACKAGED_ENVIRONMENT_FILES = tuple('-' + path for path in OPTION_FILES)
+PROGRAM = '/usr/sbin/syslog-ng'
+ROOT_ACCOUNTS = frozenset({'root', '0'})
+# Resolution gaps that may hide a fragment, drop-in or mask for this unit. Gaps about other units
+# (missing timer targets, drop-ins for no unit) do not.
+COVERAGE_GAPS = frozenset({
+    'search_path_not_collected', 'unreadable', 'oversized', 'invalid_path', 'invalid_observation',
+    'invalid_observations', 'observation_cap', 'unsupported_entry_kind', 'unresolved_link', 'invalid_unit_name',
+    'systemd_version_invalid',
+})
+UNIT_BLOCKING = frozenset({
+    'unit_not_observed', 'unit_coverage', 'unit_incomplete', 'unit_not_found', 'environment_file_not_observed',
+    'environment_quoting', 'environment_file_form', 'account_combination', 'dynamic_user', 'root_directory',
+    'multiple_exec_start',
+})
+UNIT_LIMITATIONS = (
+    'Unit settings the systemd unit contract does not resolve (such as UnsetEnvironment=, PassEnvironment=, '
+    'ExecStartPre= commands and sandboxing) and another init system are not evaluated.',
+    'Account and group names are not resolved to IDs, and whether the account exists is not checked.',
+    'Whether syslog-ng is installed, enabled or running is not evaluated.',
+)
+_UNQUOTED_WORD = re.compile(r'[^\s\'"\\]+')
+
+
+def _service_values(unit: Mapping[str, Any], key: str) -> Any:
+    """A [Service] setting after drop-ins, with fixed specifiers expanded when the resolver expanded them."""
+    expanded = unit.get('expanded')
+    if isinstance(expanded, Mapping) and key in expanded.get('Service', {}):
+        return expanded['Service'][key]
+    return unit.get('config', {}).get('Service', {}).get(key)
+
+
+def _environment_assignments(entries: list[str], gaps: _Gaps) -> str | None:
+    """``SYSLOGNG_OPTS`` from ``Environment=`` lines (last wins), or None when unset."""
+    value: str | None = None
+    for entry in entries:
+        if 'SYSLOGNG_OPTS' not in entry.replace('"', '').replace("'", ''):
+            continue
+        if any(ch in entry for ch in '\'"\\%$'):
+            gaps.add('environment_quoting', 'An Environment= line naming SYSLOGNG_OPTS uses quotes, escapes, specifiers or variables; systemd\'s unquoting is not modelled.')
+            return None
+        for word in entry.split():
+            key, eq, assigned = word.partition('=')
+            if eq and key == VARIABLE:
+                value = assigned
+    return value
+
+
+def _exec_argv(line: str, opts: str | None, gaps: _Gaps) -> list[str] | None:
+    """argv of one ExecStart= line after ``$SYSLOGNG_OPTS`` expansion, or None when it is not modelled."""
+    if any(ch in line for ch in '\'"\\') or '%' in line:
+        gaps.add('exec_quoting', 'ExecStart= uses quotes, escapes or unexpanded specifiers; systemd\'s word splitting is not modelled here.')
+        return None
+    words = line.split()
+    if not words:
+        return None
+    program = words[0]
+    prefix = re.match(r'[-@:+!]*', program).group(0)
+    if prefix.replace('-', ''):
+        gaps.add('exec_prefix', f'ExecStart= uses the {prefix} prefix, which changes argv[0], variable expansion or privileges; it is not modelled.')
+        return None
+    program = program[len(prefix):]
+    if program != PROGRAM:
+        gaps.add('exec_program', f'ExecStart= runs {program} instead of {PROGRAM}; what that program starts is not evaluated.')
+        return None
+    argv = [program]
+    for word in words[1:]:
+        if word == '$' + VARIABLE:
+            expanded = expand_exec_start(opts, gaps)
+            if expanded is None:
+                return None
+            argv.extend(expanded[len(UNIT_ARGV):])
+        elif word == '${' + VARIABLE + '}' and opts and not any(ord(ch) < 32 or ord(ch) == 127 for ch in opts):
+            argv.append(opts)
+        elif '$' in word.replace('$$', ''):
+            gaps.add('exec_variable', f'ExecStart= word {word!r} uses a variable form the contract does not model.')
+            return None
+        else:
+            argv.append(word.replace('$$', '$'))
+    if len(argv) > MAX_ARGS:
+        gaps.add('over_limit', 'ExecStart= holds more words than the contract reads.')
+        return None
+    return argv
+
+
+def evaluate_unit(resolution: Mapping[str, Any] | None,
+                  reports: Mapping[str, Mapping[str, Any] | None]) -> dict[str, Any]:
+    """Evaluate the command line from the effective ``syslog-ng.service`` (#1570 increment 9).
+
+    ``resolution`` is the result of ``app.systemd_units.resolve`` over the
+    captured system unit directories, so the fragment and every drop-in and
+    ``systemctl edit`` override are already applied in systemd's order;
+    None means the unit directories were not observed. ``reports`` holds
+    the agent-reduced option files, as for ``evaluate_reduced``.
+
+    Rules confirmed against ``systemd-analyze verify`` (systemd 255):
+    a ``Type=notify`` unit with no ExecStart= or with more than one is
+    refused, so syslog-ng does not start. Following ``systemd.exec(5)``,
+    ``EnvironmentFile=`` settings override ``Environment=`` and load in list
+    order, and a missing file without the ``-`` prefix fails the start.
+    """
+    gaps = _Gaps()
+    unit_info: dict[str, Any] = {'name': UNIT_NAME, 'state': None, 'fragment': None, 'dropins': [],
+                                 'exec_start': None, 'environment_files': None, 'packaged_command': None}
+
+    def finish(result: dict[str, Any]) -> dict[str, Any]:
+        result['unit'] = unit_info
+        result['limitations'] = list(UNIT_LIMITATIONS)
+        result['gaps'] = gaps.items
+        if result['status'] == 'starts' and any(g['kind'] in UNIT_BLOCKING for g in gaps.items):
+            result['status'] = 'unresolved'
+        result['complete'] = not gaps.items and result['status'] in ('starts', 'exits', 'rejected', 'not_started')
+        return result
+
+    def not_started(reason: str) -> dict[str, Any]:
+        result = _evaluate(None, None, gaps, argv=None)
+        result['status'], result['not_started_reason'] = 'not_started', reason
+        return finish(result)
+
+    if not isinstance(resolution, Mapping):
+        gaps.add('unit_not_observed', 'The systemd unit directories were not observed, so a drop-in or override may change the command line.')
+        return finish(_evaluate(None, None, gaps, argv=None))
+    coverage = sorted({g.get('code', '') for g in resolution.get('gaps', []) if g.get('code') in COVERAGE_GAPS})
+    if coverage:
+        gaps.add('unit_coverage', 'The unit directories were not fully observed (' + ', '.join(coverage) + '), so a fragment, drop-in or mask for this unit may be missing.')
+    unit = next((u for u in resolution.get('units', []) if u.get('name') == UNIT_NAME), None)
+    if unit is None or unit.get('state') == 'not_found':
+        gaps.add('unit_not_found', f'No {UNIT_NAME} unit was found; how syslog-ng is started is not evaluated.')
+        return finish(_evaluate(None, None, gaps, argv=None))
+    unit_info.update(state=unit.get('state'), fragment=unit.get('fragment'),
+                     dropins=[d.get('path') for d in unit.get('dropins', [])])
+    if unit.get('incomplete') or unit.get('state') == 'unknown':
+        gaps.add('unit_incomplete', 'The unit or one of its drop-ins could not be read completely.', unit.get('fragment'))
+    if unit.get('state') == 'masked':
+        return not_started(f'{UNIT_NAME} is masked')
+
+    exec_start = list(_service_values(unit, 'ExecStart') or [])
+    env_files = list(_service_values(unit, 'EnvironmentFile') or [])
+    unit_info.update(exec_start=exec_start, environment_files=env_files,
+                     packaged_command=exec_start == [PACKAGED_EXEC_START] and tuple(env_files) == PACKAGED_ENVIRONMENT_FILES)
+    service_type = _service_values(unit, 'Type') or 'simple'
+    if not exec_start:
+        return not_started('systemd refuses the unit: it has no ExecStart=')
+    if len(exec_start) > 1:
+        if service_type != 'oneshot':
+            return not_started('systemd refuses the unit: more than one ExecStart= outside Type=oneshot')
+        gaps.add('multiple_exec_start', 'A Type=oneshot unit runs several ExecStart= commands in turn; only the first is evaluated.')
+
+    value = _environment_assignments(list(unit.get('config', {}).get('Service', {}).get('Environment') or []), gaps)
+    source = 'Environment=' if value is not None else None
+    for entry in env_files:
+        optional = entry.startswith('-')
+        path = entry[1:] if optional else entry
+        if not path.startswith('/') or any(ch in path for ch in '*?['):
+            gaps.add('environment_file_form', 'An EnvironmentFile= entry is relative or a glob; which files systemd reads is not modelled.', path)
+            continue
+        if path not in OPTION_FILES:
+            gaps.add('environment_file_not_observed', 'This EnvironmentFile= is not collected, so an assignment in it may be missing.', path)
+            continue
+        if path not in reports:
+            gaps.add('file_not_observed', 'This option file was not observed, so an assignment in it may be missing.', path)
+            continue
+        report = reports[path]
+        if report is None:
+            if not optional:
+                return not_started(f'systemd fails the start: EnvironmentFile={path} is missing and has no "-" prefix')
+            continue
+        if report['error'] is not None:
+            gaps.add(*REDUCED_ERRORS[report['error']], path)
+            continue
+        if report['values']:
+            value, source = report['values'][-1], path
+    if any(g['kind'] in ('invalid_utf8', 'binary', 'over_limit') for g in gaps.items):
+        argv = None
+    else:
+        argv = _exec_argv(exec_start[0], value, gaps)
+    result = _evaluate(value, source, gaps, argv=argv)
+
+    user, group = _service_values(unit, 'User'), _service_values(unit, 'Group')
+    if str(_service_values(unit, 'DynamicUser') or '').lower() in ('yes', 'true', '1', 'on'):
+        gaps.add('dynamic_user', 'DynamicUser= runs syslog-ng as an allocated account; it is not modelled.')
+    if _service_values(unit, 'RootDirectory'):
+        gaps.add('root_directory', 'RootDirectory= changes which programs the configured commands resolve to; it is not modelled.')
+    if result['status'] in ('starts', 'exits') and (user and user not in ROOT_ACCOUNTS or group):
+        if result['account']['source'] == 'option' or result['account']['group'] is not None:
+            gaps.add('account_combination', 'The unit sets User=/Group= and syslog-ng also switches account with --user/--group; whether that succeeds is not modelled.')
+        else:
+            result['account'] = {'user': user or DEFAULT_ACCOUNT, 'group': group, 'source': 'unit'}
+    return finish(result)
