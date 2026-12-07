@@ -2417,10 +2417,10 @@ def freeze_view(s):
         stored=freezes.load(s);clear_at=freezes.clear_at(s,now)
     except (ValueError,TypeError,OverflowError):
         return {**base,'freezes':[],'ended_by_scope':[],'active':[],'servers':{},'clear_at':None,'blocked':True,'scoped_active':0,'policy_valid':False,
-                'error':'Saved change freeze policy is malformed; dispatch remains blocked until an administrator repairs it.'}
+                'error':'Saved change freeze policy or holiday calendar is malformed; dispatch remains blocked until an administrator repairs it.'}
     servers=freeze_live_servers(s,{value for row in stored for value in row.get('server_ids',[])})
     rows,ended=freezes.resolve(stored,servers)
-    active=[row for row in rows if row['start']<=now<row['end']]
+    active=[row for row in rows+freezes.holiday_rows(freezes.load_holidays(s),now) if row['start']<=now<row['end']]
     return {**base,'freezes':rows,'ended_by_scope':ended,'active':active,'servers':servers,'clear_at':clear_at,
             'blocked':any(freezes.fleet_wide(row) for row in active),'scoped_active':sum(not freezes.fleet_wide(row) for row in active),'policy_valid':True}
 @app.get('/api/operations/freezes')
@@ -2441,6 +2441,38 @@ def save_freezes(body:FreezeInput,user=Depends(admin_user)):
         audit(s,'change freezes',json.dumps({'actor':user['username'],'before':before,'after':rows,'previous_revision':body.expected_revision},sort_keys=True))
         s.commit()
         return freeze_view(s)
+class HolidayInput(BaseModel):
+    model_config={'extra':'forbid'}
+    holidays:list[dict]=Field(default_factory=list,max_length=50)
+    expected_revision:str=Field(default='',pattern=r'^(?:[a-f0-9]{64})?$')
+def holiday_view(s):
+    now=time.time()
+    base={'revision':freezes.holiday_revision(s),
+          'precedence':'Each holiday recurs every year from local midnight on its start date to local midnight after its last day, in its own timezone. While an occurrence is in force it blocks scheduled, manual and urgent patch/repair/release-upgrade dispatch across the whole fleet, like a fleet-wide change freeze.'}
+    try: rows=freezes.load_holidays(s)
+    except (ValueError,TypeError,OverflowError):
+        return {**base,'holidays':[],'active':False,'policy_valid':False,
+                'error':'Saved holiday freeze calendar is malformed; dispatch remains blocked until an administrator repairs it.'}
+    items=[]
+    for row in rows:
+        start,end=freezes.next_occurrence(row,now)
+        items.append({**row,'next_start':start,'next_end':end,'active':start<=now<end})
+    return {**base,'holidays':items,'active':any(item['active'] for item in items),'policy_valid':True}
+@app.get('/api/operations/freezes/holidays')
+def get_freeze_holidays(user=Depends(admin_user)):
+    with Session() as s: return holiday_view(s)
+@app.put('/api/operations/freezes/holidays')
+def save_freeze_holidays(body:HolidayInput,user=Depends(admin_user)):
+    try: rows=freezes.clean_holidays(body.holidays,user['username'])
+    except ValueError as error: raise HTTPException(400,str(error))
+    with worker.Lock('change-freeze-config'),Session() as s:
+        if body.expected_revision!=freezes.holiday_revision(s):raise HTTPException(409,'Holiday freeze calendar changed; reload it before editing')
+        old=s.get(Setting,freezes.HOLIDAY_KEY)
+        before=old.value.get('holidays',[]) if old and isinstance(old.value,dict) else []
+        s.merge(Setting(key=freezes.HOLIDAY_KEY,value={'holidays':rows}))
+        audit(s,'change freeze holidays',json.dumps({'actor':user['username'],'before':before,'after':rows,'previous_revision':body.expected_revision},sort_keys=True))
+        s.commit()
+        return holiday_view(s)
 @app.get('/api/operations/{host_id}/freeze')
 def get_host_freeze(host_id:str,user=Depends(admin_user)):
     """Whether change freezes block dispatch to this server now, and until when."""
@@ -2449,10 +2481,10 @@ def get_host_freeze(host_id:str,user=Depends(admin_user)):
         try: active=freezes.active(s,now,host_id);clear_at=freezes.clear_at(s,now,host_id)
         except (ValueError,TypeError,OverflowError):
             return {'host_id':host_id,'frozen':True,'policy_valid':False,'active':[],'clear_at':None,
-                    'error':'Saved change freeze policy is malformed; dispatch remains blocked until an administrator repairs it.'}
+                    'error':'Saved change freeze policy or holiday calendar is malformed; dispatch remains blocked until an administrator repairs it.'}
         return {'host_id':host_id,'frozen':bool(active),'policy_valid':True,'clear_at':clear_at,
                 'active':[{'start':row['start'],'end':row['end'],'reason':row['reason'],'owner':row['owner'],
-                           'scope':'fleet' if freezes.fleet_wide(row) else 'server'} for row in active]}
+                           'scope':'holiday' if row.get('holiday') else 'fleet' if freezes.fleet_wide(row) else 'server'} for row in active]}
 
 class NotificationInput(BaseModel):
     enabled:bool=False

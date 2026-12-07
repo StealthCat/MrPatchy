@@ -10,18 +10,29 @@ input) it applies to the whole fleet, so freezes saved before scoping existed
 keep their meaning. A scoped freeze applies only to the listed servers. A
 deleted server drops out of the scope, and a scoped freeze whose servers are
 all deleted ends: it never widens to the whole fleet.
+
+A separate holiday calendar (``HOLIDAY_KEY``) holds fleet-wide freezes that
+recur every year on a month/day in an explicit IANA timezone. Each occurrence
+runs from local midnight on its first day to local midnight after its last day
+and blocks dispatch exactly like a fleet-wide absolute freeze. A malformed
+calendar blocks dispatch, like a malformed freeze policy.
 """
 import datetime
 import time
 import math
 import json
 import hashlib
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .db import Setting
 
 KEY = 'freeze:global'
 MAX_FREEZES = 50
 MAX_SCOPE = 500
 MALFORMED = 'Saved change freeze policy is malformed'
+HOLIDAY_KEY = 'freeze:holidays'
+MAX_HOLIDAYS = 50
+MAX_HOLIDAY_DAYS = 31
+HOLIDAY_MALFORMED = 'Saved holiday freeze calendar is malformed'
 
 
 def parse_instant(text):
@@ -111,9 +122,9 @@ def applies(row, host_id):
 
 
 def in_force(s, now=None):
-    """Every freeze in force now, or None when the saved policy is malformed."""
+    """Every freeze in force now (holiday occurrences included), or None when a saved policy is malformed."""
     now = time.time() if now is None else now
-    try:return [row for row in load(s) if row['start'] <= now < row['end']]
+    try:return [row for row in effective(s, now) if row['start'] <= now < row['end']]
     except (ValueError,TypeError,OverflowError):return None
 
 
@@ -125,7 +136,7 @@ def host_blocked(current, host_id):
 def active(s, now=None, host_id=None):
     """Freezes in force now, soonest first; with host_id, only those covering that server."""
     now = time.time() if now is None else now
-    return [row for row in load(s) if row['start'] <= now < row['end'] and (host_id is None or applies(row, host_id))]
+    return [row for row in effective(s, now) if row['start'] <= now < row['end'] and (host_id is None or applies(row, host_id))]
 
 
 def clear_at(s, now=None, host_id=None):
@@ -134,7 +145,7 @@ def clear_at(s, now=None, host_id=None):
     Without host_id only fleet-wide freezes count; with it, fleet-wide freezes and those listing the server.
     """
     now = time.time() if now is None else now
-    rows, moved = [row for row in load(s) if applies(row, host_id)], True
+    rows, moved = [row for row in effective(s, now) if applies(row, host_id)], True
     point = now
     while moved:
         moved = False
@@ -160,3 +171,94 @@ def resolve(rows, live_ids):
         ids = [value for value in row['server_ids'] if value in live_ids]
         (current if ids else ended).append({**row, 'server_ids': ids, 'removed_servers': len(row['server_ids'])-len(ids)})
     return current, ended
+
+
+def valid_timezone(value):
+    if not isinstance(value, str) or not 1 <= len(value) <= 64: return False
+    try: ZoneInfo(value); return True
+    except (ZoneInfoNotFoundError, ValueError): return False
+
+
+def _holiday_fields(item):
+    """Validated (reason, month, day, days, timezone); raises ValueError."""
+    month, day, days, zone, reason = (item.get(key) for key in ('month', 'day', 'days', 'timezone', 'reason'))
+    for name, value, high in (('month', month, 12), ('day', day, 31), ('days', days, MAX_HOLIDAY_DAYS)):
+        if type(value) is not int or not 1 <= value <= high: raise ValueError(f'A holiday {name} must be an integer from 1 to {high}')
+    try: datetime.date(2001, month, day)  # a non-leap year: Feb 29 would skip most years
+    except ValueError: raise ValueError('A holiday must start on a date that exists every year') from None
+    if not valid_timezone(zone): raise ValueError('A holiday requires a valid IANA timezone')
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > 200: raise ValueError('A holiday requires a reason of at most 200 characters')
+    return reason.strip(), month, day, days, zone
+
+
+def clean_holidays(items, owner):
+    """Validate a submitted holiday calendar and return stored rows."""
+    if not isinstance(items, list) or len(items) > MAX_HOLIDAYS: raise ValueError(f'At most {MAX_HOLIDAYS} holidays are allowed')
+    rows = []
+    for item in items:
+        if not isinstance(item, dict) or set(item) - {'month', 'day', 'days', 'timezone', 'reason'} or not {'month', 'day', 'timezone', 'reason'} <= set(item):
+            raise ValueError('Each holiday requires month, day, timezone and reason')
+        reason, month, day, days, zone = _holiday_fields({'days': 1, **item})
+        rows.append({'month': month, 'day': day, 'days': days, 'timezone': zone, 'reason': reason, 'owner': owner})
+    return sorted(rows, key=lambda row: (row['month'], row['day'], row['timezone'], row['reason']))
+
+
+def load_holidays(s):
+    row = s.get(Setting, HOLIDAY_KEY)
+    if not row: return []
+    rows = row.value.get('holidays') if isinstance(row.value, dict) else None
+    if not isinstance(rows, list) or len(rows) > MAX_HOLIDAYS: raise ValueError(HOLIDAY_MALFORMED)
+    for item in rows:
+        if (not isinstance(item, dict) or set(item) != {'month', 'day', 'days', 'timezone', 'reason', 'owner'}
+                or not isinstance(item['owner'], str) or len(item['owner']) > 80):
+            raise ValueError(HOLIDAY_MALFORMED)
+        try: _holiday_fields(item)
+        except ValueError: raise ValueError(HOLIDAY_MALFORMED) from None
+    return rows
+
+
+def holiday_revision(s):
+    row = s.get(Setting, HOLIDAY_KEY)
+    return hashlib.sha256(json.dumps(row.value, sort_keys=True, separators=(',', ':')).encode()).hexdigest() if row else ''
+
+
+def _day_start(date, zone):
+    """First instant of local ``date``: midnight, the end of a DST gap that skips midnight,
+    or the first of two midnights when clocks fall back onto it."""
+    stamps = [datetime.datetime.combine(date, datetime.time(0, fold=fold), tzinfo=zone).timestamp() for fold in (0, 1)]
+    same_day = [value for value in stamps if datetime.datetime.fromtimestamp(value, zone).date() == date]
+    return min(same_day or stamps)
+
+
+def occurrence(row, year):
+    """(start, end) epoch seconds of a holiday's occurrence that starts in ``year``: from the first
+    instant of its first local day to the first instant of the local day after its last day."""
+    zone = ZoneInfo(row['timezone'])
+    first = datetime.date(year, row['month'], row['day'])
+    return _day_start(first, zone), _day_start(first + datetime.timedelta(days=row['days']), zone)
+
+
+def holiday_rows(rows, now):
+    """Fleet-wide freeze rows for every occurrence that can be in force or chained near ``now``."""
+    year = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).year
+    found = []
+    for row in rows:
+        for offset in (-1, 0, 1, 2):
+            start, end = occurrence(row, year+offset)
+            found.append({'start': start, 'end': end, 'reason': row['reason'], 'owner': row['owner'], 'holiday': True,
+                          'timezone': row['timezone']})
+    return sorted(found, key=lambda item: (item['start'], item['end']))
+
+
+def next_occurrence(row, now):
+    """The occurrence in force at ``now`` or, failing that, the next one to start."""
+    year = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).year
+    for offset in (-1, 0, 1, 2):
+        start, end = occurrence(row, year+offset)
+        if end > now: return start, end
+    return None
+
+
+def effective(s, now):
+    """Stored absolute freezes plus holiday occurrences around ``now``; raises ValueError when either is malformed."""
+    return load(s) + holiday_rows(load_holidays(s), now)
