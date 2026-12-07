@@ -1,3 +1,7 @@
+## 1.189.14 — 2026-12-07
+
+1. [PR #2289](https://github.com/StealthCat/MrPatchy/pull/2289): Resolve the built-in `scl-root` to `/usr/share/syslog-ng/include/scl` in the pure syslog-ng command contract, so the stock `getvirtconsole` confgen reports its concrete `tty10.sh` path; redefined built-ins remain unresolved and the generated-output gap stays blocking. Compatibility: output shape is unchanged; no schema, agent, route, auth, scheduling, AI or response-authorization change. Limits: the package value was inspected statically in this increment, not executed; `SYSLOGNG_PREFIX` relocation, generated confgen output, and collection of the SCL tree remain unobserved, so #1570 is partial and this is not a safety verdict. This source update does not publish a Docker image.
+
 ## 1.189.13 — 2026-12-07
 
 1. [PR #2282](https://github.com/StealthCat/MrPatchy/pull/2282): Add a pure contract that classifies syslog-ng configuration files and service environment files from dpkg evidence, then reports provenance for command definitions, confgen use sites and every read configuration file. Compatibility: additive internal module; no schema, route, UI, agent, auth, scheduling, AI or response-authorization changes. Limits: dpkg evidence is not an attestation and best-case bytes remain `unverifiable`; collection and Startup Files display are not yet wired, with SCL, unit overrides and AI classification still outstanding under #1570. This source update does not publish a Docker image.
