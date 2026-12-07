@@ -40,6 +40,10 @@ PROVIDERS = {
     },
 }
 SENSITIVE_DEVICE_FIELDS = ('serial',)
+# fwupd ``FwupdUpdateState`` (fwupd-enums.h): ``UpdateState`` is serialized as
+# the enum's integer value; the string names are accepted too.
+UPDATE_STATES = ('unknown', 'pending', 'success', 'failed', 'needs-reboot',
+                 'failed-transient')
 _BLOCKED_RELEASE_FLAGS = frozenset({
     'blocked-version', 'blocked-approval', 'trusted-report-missing',
 })
@@ -75,6 +79,17 @@ def _strings(value: Any, limit: int) -> list[str]:
 
 def _flags(value: Any) -> list[str]:
     return sorted({f.lower() for f in _strings(value, MAX_FLAGS)})
+
+
+def update_state(value: Any) -> str | None:
+    """Return the fwupd update-state name, or None when absent or unknown."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int) and 0 <= value < len(UPDATE_STATES):
+        return UPDATE_STATES[value]
+    if isinstance(value, str) and value.strip().lower() in UPDATE_STATES:
+        return value.strip().lower()
+    return None
 
 
 def normalize_release(raw: Any) -> dict[str, Any] | None:
@@ -125,6 +140,7 @@ def normalize_device(raw: Any, *, include_private: bool = False) -> dict[str, An
         'flags': flags,
         'updatable': 'updatable' in flags,
         'unreachable': 'unreachable' in flags,
+        'update_state': update_state(raw.get('UpdateState')),
         'releases': releases,
         'malformed': malformed,
     }
