@@ -1,5 +1,5 @@
 """Compare bounded, immutable startup inventories; differences are not malware verdicts."""
-from . import git_system_config, haproxy_programs, host_lifecycle, ifplugd_init, samba_commands, syslog_ng_programs
+from . import dhcpd_execute, git_system_config, haproxy_programs, host_lifecycle, ifplugd_init, samba_commands, syslog_ng_programs
 import re
 from pathlib import PurePosixPath
 
@@ -1024,9 +1024,74 @@ def dhcpd_retained(tokens):
     return keep
 
 
-def validate_dhcpd(report,path):
-    """Strictly validate the dhcpd.conf token stream; no value outside the reported statements is accepted."""
-    if path not in DHCPD_CONFS:raise ValueError('dhcpd tokens outside /etc/dhcp/dhcpd.conf and /etc/ltsp/dhcpd.conf')
+# Included files (#1593 increment 8): beside /etc/dhcp/dhcpd.conf and /etc/ltsp/dhcpd.conf, agents report the files
+# their retained `include "path";` statements name, when the kept target is an already normalised absolute path below
+# /etc. They follow includes inside included files the same way, depth first in dhcpd's reading order, to the
+# contract's nesting depth and at most 32 files, reading each path once and never following a symlink. Each file is
+# reduced like dhcpd.conf, so only the values the contract reads are kept.
+DHCPD_INCLUDES=32
+DHCPD_INCLUDE_DEPTH=dhcpd_execute.MAX_INCLUDE_DEPTH
+DHCPD_INCLUDE_ROOT='/etc/'
+DHCPD_INCLUDE_STATES=('regular','absent','not_regular','unknown')
+# All included files together keep at most this many tokens; agents report later files as unknown past it.
+DHCPD_INCLUDE_TOKENS=40000
+
+
+def dhcpd_include_target(value):
+    """The include target agents open, or None."""
+    if not isinstance(value,str) or not value.startswith(DHCPD_INCLUDE_ROOT) or '\x00' in value or len(value)>4096:return None
+    parts=value.split('/')[1:]
+    if len(parts)<2 or any(p in ('','.','..') for p in parts):return None
+    return value
+
+
+def dhcpd_include_values(report):
+    """The kept include targets of one reduced report, in file order."""
+    if not report or not report.get('parsed'):return
+    tokens=report['tokens'];keep=dhcpd_retained(tokens)
+    for index,(_,kind,value) in enumerate(tokens[:-1]):
+        nxt=tokens[index+1]
+        if kind=='name' and value.lower()=='include' and nxt[1]=='string' and keep[index+1]:yield nxt[2]
+
+
+def dhcpd_include_paths(report,path,reports):
+    """The include paths agents read for a main report, given the reports already read (path -> report or None)."""
+    out=[];seen={path}
+    def walk(current,depth):
+        if depth>DHCPD_INCLUDE_DEPTH:return
+        for value in dhcpd_include_values(current):
+            target=dhcpd_include_target(value)
+            if target is None or target in seen:continue
+            if len(out)>=DHCPD_INCLUDES:return
+            seen.add(target);out.append(target)
+            if reports.get(target) is not None:walk(reports[target],depth+1)
+    walk(report,1)
+    return out
+
+
+def validate_dhcpd_includes(includes,report,path):
+    """Strictly validate the included files agents report beside a dhcpd configuration (#1593 increment 8)."""
+    if path not in DHCPD_CONFS or not isinstance(includes,list) or len(includes)>DHCPD_INCLUDES:raise ValueError('Invalid dhcpd includes')
+    reports={}
+    for item in includes:
+        if not isinstance(item,dict) or set(item)!={'path','state','dhcpd'} or item['state'] not in DHCPD_INCLUDE_STATES:
+            raise ValueError('Invalid dhcpd include')
+        if not isinstance(item['path'],str) or item['path'] in reports:raise ValueError('Invalid dhcpd include')
+        if item['state']=='regular':
+            if not isinstance(item['dhcpd'],dict):raise ValueError('Invalid dhcpd include')
+            validate_dhcpd(item['dhcpd'],item['path'],included=True)
+        elif item['dhcpd'] is not None:raise ValueError('Invalid dhcpd include')
+        reports[item['path']]=item['dhcpd']
+    if sum(len(r['tokens']) for r in reports.values() if r is not None)>DHCPD_INCLUDE_TOKENS:raise ValueError('dhcpd includes over the token budget')
+    if [i['path'] for i in includes]!=dhcpd_include_paths(report,path,reports):
+        raise ValueError('dhcpd includes do not match the include statements')
+
+
+def validate_dhcpd(report,path,included=False):
+    """Strictly validate the dhcpd.conf token stream; no value outside the reported statements is accepted. With
+    ``included`` the path is one a dhcpd configuration includes (increment 8)."""
+    if path not in DHCPD_CONFS and not (included and dhcpd_include_target(path)==path):
+        raise ValueError('dhcpd tokens outside /etc/dhcp/dhcpd.conf and /etc/ltsp/dhcpd.conf')
     if not isinstance(report,dict) or set(report)!=DHCPD_KEYS:raise ValueError('Invalid dhcpd tokens')
     if any(type(report[k]) is not bool for k in ('parsed','truncated','redacted')):raise ValueError('Invalid dhcpd tokens')
     tokens,gaps=report['tokens'],report['lex_gaps']
@@ -1861,7 +1926,7 @@ def validate_fail2ban(report,path):
 
 def metadata(row):
     """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/autofs configuration/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git/D-Bus service/fail2ban and syslog-ng option detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','ifplugd_defaults','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service','fail2ban','syslog_ng_options','syslog_ng')} if row is not None else None
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','ifplugd_defaults','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_includes','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service','fail2ban','syslog_ng_options','syslog_ng')} if row is not None else None
 
 
 def validate_systemctl_release(report):
@@ -2045,6 +2110,9 @@ def validate(inventory,*,entry_limit=None):
         if 'dhcpd' in row:
             if row['kind']!='regular':raise ValueError('dhcpd tokens require a regular file')
             validate_dhcpd(row['dhcpd'],path)
+        if 'dhcpd_includes' in row:
+            if 'dhcpd' not in row:raise ValueError('dhcpd includes require reduced dhcpd tokens')
+            validate_dhcpd_includes(row['dhcpd_includes'],row['dhcpd'],path)
         if 'dhcpd_defaults' in row:
             if row['kind']!='regular':raise ValueError('dhcpd defaults require a regular file')
             validate_dhcpd_defaults(row['dhcpd_defaults'],path)
