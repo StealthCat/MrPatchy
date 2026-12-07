@@ -1,3 +1,11 @@
+## 1.189.17 — 2026-12-07
+
+1. [PR #2296](https://github.com/StealthCat/MrPatchy/pull/2296): Add optional Debian-family agent dpkg evidence for autofs master-map and selection files and show their package provenance, selected source and review targets in Startup Files. Stock ucf templates remain package templates, not verified defaults. Compatibility: additive inventory key validated only when present; older agents remain accepted and report provenance as not reported. No schema, route, auth, scheduling, AI, role or response-authorization change. Limits: evidence is from the host's own unauthenticated package database and is not a safety verdict; RPM-family provenance, native `automount -m` differential, broader map sources, AI classification and native acceptance remain open; #1375 remains partial. This source update does not publish a Docker image.
+
+## 1.189.16 — 2026-12-07
+
+1. [PR #2294](https://github.com/StealthCat/MrPatchy/pull/2294): Add a pure autofs 5.1.9 reader for the `automount:` nsswitch line, preserving autofs-specific source, criteria and parse-failure behavior in a bounded contract. Compatibility: internal pure function and tests only; no agent collection, schema, API, UI, auth, scheduling, AI or response-authorization change. Limits: static source transcription has no native differential and is not yet captured or shown in Startup Files; #1375 remains partial. This source update does not publish a Docker image.
+
 ## 1.189.15 — 2026-12-07
 
 1. [PR #2290](https://github.com/StealthCat/MrPatchy/pull/2290): Add a pure provenance contract for autofs master-map selection and its files. Path-matched ucf template digests remain `unverifiable`, never verified defaults; edited files remain reviewable, and the view separates evidence coverage from human review. Compatibility: additive internal module and tests only; no agent collection, schema, API, UI, auth, scheduling, AI or response-authorization change. Limits: agent evidence collection and Startup Files provenance display, RPM-family provenance, map/include coverage, native differential and AI classification remain outstanding, so #1375 stays partial. This source update does not publish a Docker image.

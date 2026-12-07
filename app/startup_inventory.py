@@ -1,6 +1,6 @@
 """Read-only review of bounded stored startup metadata and parsed cron jobs, never job/default attestation."""
 from . import fail2ban_jails, autofs_program_maps, ifplugd_hotplug, ifplugd_init, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_command_line, dhcpd_execute, dovecot_services, git_system_config, haproxy_programs, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_ipsec_conf, strongswan_updown, syslog_ng_programs, syslog_ng_service
-from . import lvm_provenance, request_key_provenance
+from . import autofs_provenance, lvm_provenance, request_key_provenance
 from .db import Host
 from .incidents import digest
 import ast
@@ -416,11 +416,45 @@ def autofs_view(entry,inventory=None,family=None):
     gaps+=selection['gaps']
     gaps+=result['gaps']
     entries=[{k:e.get(k) for k in ('mount_point','type','format','map','resolved','path')} for e in result['entries']]
-    return {'programs':[{k:p[k] for k in ('path','argv','user','cwd','trigger')} for p in result['programs']],
+    view={'programs':[{k:p[k] for k in ('path','argv','user','cwd','trigger')} for p in result['programs']],
             'entries':entries,'gaps':[{'code':g['code'],'detail':g['detail'],'blocking':bool(g.get('blocking')),
             **{k:str(g[k])[:200] for k in ('path','mount_point','source','line') if g.get(k) is not None}} for g in gaps[:autofs_program_maps.MAX_GAPS]],
             'selection':{k:v for k,v in selection.items() if k!='gaps'},
             'complete':False,'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version']}
+    view['provenance']=autofs_provenance_view(inventory,view)
+    return view
+
+
+AUTOFS_PROVENANCE_GAPS=24
+
+
+def autofs_provenance_view(inventory,view):
+    """Package provenance of the files automount reads, from agent dpkg-query evidence (#1375 increment 10).
+
+    ``state`` is ``not_reported`` (older agent, or a host without a dpkg database), ``query_failed``,
+    ``too_many_files`` or ``evaluated``. ``records`` come from app/autofs_provenance.evaluate: custom, modified,
+    unverifiable (a stock autofs ucf template) or unknown, never ``verified_default``. ``files``, ``selection``,
+    ``entries`` and ``review`` come from app/autofs_provenance.view_origins: the class of every file automount
+    reads, the file that chose the master map, each master-map entry's defining file and what to review
+    (``review.required``). ``complete`` is evidence coverage: a complete result can still require review. Never a
+    safety verdict, never authorizes a response, and missing provenance never changes the master-map evaluation."""
+    data=(inventory or {}).get('autofs_dpkg')
+    base={'records':{},'files':[],'selection':None,'entries':[],'review':{'required':False,'files':[],'entries':[]},'complete':False,'gaps':[],
+          'safety':'not_assessed','authorizes_response':False}
+    if data is None:
+        return {**base,'state':'not_reported','gaps':[{'code':'provenance_not_reported','detail':'The agent did not report package-database evidence for autofs files (older agent or a host without dpkg).'}]}
+    if data['error'] is not None:
+        return {**base,'state':data['error'],'gaps':[{'code':data['error'],'detail':'dpkg-query evidence for autofs files was not collected.'}]}
+    sha={e['path']:e['sha256'] for e in inventory['entries'] if e['path'] in persistence.AUTOFS_DPKG_PATHS}
+    files=[{'path':f['path'],'sha256':sha[f['path']],'md5':f['md5']} for f in data['files']]
+    result=autofs_provenance.evaluate(files,data['search'],data['packages'])
+    origins=autofs_provenance.view_origins(view,result)
+    records={r['path']:{k:r.get(k) for k in ('provenance','basis','verification','autofs_file','generated_by')}|{'gaps':[{'code':g['code'],'detail':g['detail']} for g in r['gaps'][:8]]}
+             for r in result['records']}
+    gaps=[{'code':g['code'],'detail':g['detail'],**({'path':g['path']} if g.get('path') else {})} for g in result['gaps']+origins['gaps']]
+    return {**base,'state':'evaluated','records':records,'files':origins['files'],'selection':origins['selection'],
+            'entries':origins['entries'][:autofs_provenance.MAX_ENTRIES],'review':origins['review'],
+            'complete':result['complete'] and origins['complete'],'gaps':gaps[:AUTOFS_PROVENANCE_GAPS]}
 
 
 def autofs_text(entry,inventory=None,family=None):
