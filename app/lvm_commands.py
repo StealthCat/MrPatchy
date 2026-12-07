@@ -54,6 +54,18 @@ Semantics follow lvm2 2.03.16 (Ubuntu 24.04 package ``2.03.16-3ubuntu3.2``):
   command lvmlockctl only logs that the VG's LVs must be deactivated. A
   command that fails leaves the VG's locks held; one that exits 0 makes
   lvmlockctl drop them.
+* Who runs ``lvmlockctl --kill`` (native ``lvm2-lockd`` and ``sanlock``
+  binaries on Ubuntu 24.04). ``LVM_PATH`` is the build-time
+  ``/usr/sbin/lvm``. lvmlockctl reads the setting by running
+  ``/usr/sbin/lvm config --typeconfig full global/lvmlockctl_kill_command``,
+  split the same way, so ``LVM_SYSTEM_DIR`` in its environment changes the
+  file it reads. lvmlockd builds ``LVM_PATH`` + ``lockctl`` and registers
+  ``/usr/sbin/lvmlockctl --kill <vg>`` with ``sanlock_killpath()`` when it
+  adds a sanlock lockspace. dlm VGs register no killpath. The sanlock daemon
+  runs the killpath when it cannot renew the VG's lease, and an administrator
+  may also run it by hand. The account of sanlock's killpath helper is not
+  verified, so the kill command's ``run_as`` carries ``run_as_verified``
+  false.
 * ``daemons/dmeventd/plugins/thin/dmeventd_thin.c``. A command starting
   ``lvm `` runs inside dmeventd as an lvm command with ``vg/lv`` appended. A
   command starting ``/`` is ``execvp()``'d with the *whole value* as
@@ -132,12 +144,27 @@ NOT_MODELLED = (
     'global_library_dir_library_resolution',
     'program_existence_and_executable_bits',
     'which_lvs_are_thin_cache_vdo_or_monitored',
-    'lvmlockctl_kill_invoker_and_lvm_path',
+    'sanlock_killpath_helper_account',
+    'lvm_path_on_other_builds',
 )
 
 KILL_VALUE_MAX = 256
 KILL_MAX_ARGS = 32
 VG_PLACEHOLDER = '<vg>'
+LVM_PATH = '/usr/sbin/lvm'
+LVMLOCKCTL = LVM_PATH + 'lockctl'
+KILL_SETTING = 'global/lvmlockctl_kill_command'
+KILL_INVOKER = {
+    'program': LVMLOCKCTL,
+    'argv': [LVMLOCKCTL, '--kill', VG_PLACEHOLDER],
+    'registered_by': 'lvmlockd_sanlock_killpath',
+    'started_by': 'sanlock_daemon_when_the_vg_lease_cannot_be_renewed',
+    'lock_types': ['sanlock'],
+    'not_registered_for': ['dlm'],
+    'manual': 'an_administrator_may_run_it',
+    'account': 'not_verified',
+}
+KILL_READ_ARGV = [LVM_PATH, 'config', '--typeconfig', 'full', KILL_SETTING]
 # Stand-in for the appended VG name while splitting. VG names use only
 # [A-Za-z0-9+_.-], which _run_command_pipe() keeps as one argument.
 _VG = '\ue000'
@@ -657,6 +684,9 @@ def _split_command_line(line: str, vg_at: int | None = None) -> tuple[list[str] 
 def _kill_command(entry: dict[str, Any], raw: list[tuple[str, Any]] | None) -> None:
     """How ``lvmlockctl --kill <vg>`` runs ``global/lvmlockctl_kill_command``."""
     entry['shell'] = False
+    entry['invoked_by'] = {k: list(v) if isinstance(v, list) else v for k, v in KILL_INVOKER.items()}
+    entry['read_by_argv'] = list(KILL_READ_ARGV)
+    entry['run_as_verified'] = False
     entry['on_success'] = 'lvmlockctl_drops_the_vg_locks'
     entry['on_failure'] = 'vg_locks_stay_held_deactivate_lvs_manually'
 
