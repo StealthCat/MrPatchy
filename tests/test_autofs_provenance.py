@@ -53,6 +53,7 @@ def test_pinned_digests_are_the_native_template_bytes():
 
 def test_stock_ucf_files_are_maintainer_templates_not_custom():
     result = ap.evaluate(files(), SEARCH, None)
+    # complete is query coverage. The per-record template_digest_pinned gap limits the class, not coverage.
     assert result['complete'] is True and result['gaps'] == []
     assert result['authorizes_response'] is False and result['safety'] == 'not_assessed'
     for path, record in by_path(result).items():
@@ -75,7 +76,8 @@ def test_plain_dpkg_ownership_would_call_every_stock_file_custom():
 def test_edited_files_stay_custom_with_a_ucf_gap():
     result = ap.evaluate(files(**{CONF: EDITED_CONF, MASTER: EDITED_MASTER}), SEARCH, None)
     records = by_path(result)
-    assert result['complete'] is True
+    # Coverage is complete even though the edited files need review; the ucf gap is on each record.
+    assert result['complete'] is True and result['gaps'] == []
     for path in (CONF, MASTER):
         assert records[path]['provenance'] == 'custom' and records[path]['basis'] == 'no_owning_package'
         assert 'generated_by' not in records[path]
@@ -189,7 +191,8 @@ def test_stock_install_selection_and_entries_are_maintainer_templates():
     # The stock master map holds only +dir: and +auto.master includes, which the view reports as gaps.
     assert view['entries'] == [] and origins['entries'] == []
     # unverifiable is a review class: a pinned template digest is never an authenticated default.
-    assert origins['review']['files'] == [CONF, ENV, MASTER]
+    assert origins['review'] == {'required': True, 'files': [CONF, ENV, MASTER], 'entries': []}
+    # Coverage is complete, yet review is required: complete never means stock or approved.
     assert origins['complete'] is True and origins['gaps'] == []
     assert origins['authorizes_response'] is False and origins['safety'] == 'not_assessed'
 
@@ -201,7 +204,8 @@ def test_an_entry_added_to_the_master_map_is_reviewed_as_custom():
     assert srv and srv[0]['file_provenance'] == 'custom' and srv[0]['map'] == '/usr/local/sbin/srv-map'
     assert '/srv' in origins['review']['entries'] and srv[0]['defined_in'] == MASTER and srv[0]['assumed'] is False
     assert {f['path']: f['file_provenance'] for f in origins['files']}[MASTER] == 'custom'
-    assert origins['complete'] is True
+    assert origins['review']['required'] is True and MASTER in origins['review']['files']
+    assert origins['complete'] is True and origins['gaps'] == []
 
 
 def test_selection_from_an_edited_autofs_conf_names_that_file():
@@ -221,6 +225,7 @@ def test_absent_configuration_files_leave_the_built_in_default():
     origins = ap.view_origins(view, provenance(**{CONF: None, ENV: None}))
     assert origins['selection']['source'] == 'default' and origins['selection']['decided_by'] is None
     assert [f['path'] for f in origins['files']] == [MASTER]
+    assert origins['review'] == {'required': True, 'files': [MASTER], 'entries': []}
     assert origins['complete'] is True
 
 
@@ -229,7 +234,8 @@ def test_a_file_without_a_provenance_record_is_unknown_and_incomplete():
     origins = ap.view_origins(view, provenance(**{ENV: None}))
     env = {f['path']: f for f in origins['files']}[ENV]
     assert env['file_provenance'] == 'unknown' and env['file_basis'] == 'no_provenance_record'
-    assert ENV in origins['review']['files'] and origins['complete'] is False
+    assert ENV in origins['review']['files'] and origins['review']['required'] is True
+    assert origins['complete'] is False
     assert 'file_unclassified' in {g['code'] for g in origins['gaps']}
 
 
@@ -278,3 +284,23 @@ def test_foreign_or_missing_provenance_is_incomplete(bad):
 
 def test_classes_are_the_shared_startup_provenance_classes():
     assert set(ap.REVIEW_CLASSES) <= set(startup_provenance.CLASSES)
+
+
+def test_review_is_not_required_when_every_read_file_is_package_verified():
+    """review.required follows the review lists alone; complete follows coverage alone."""
+    view = autofs_view()
+    records = [{'path': path, 'provenance': 'verified_default', 'basis': 'dpkg_conffile_md5'}
+               for path in (CONF, ENV, MASTER)]
+    origins = ap.view_origins(view, {'schema': ap.SCHEMA, 'records': records, 'complete': True})
+    assert origins['review'] == {'required': False, 'files': [], 'entries': []}
+    assert origins['complete'] is True and origins['gaps'] == []
+    # Incomplete package evidence makes the result incomplete without inventing a review item.
+    partial = ap.view_origins(view, {'schema': ap.SCHEMA, 'records': records, 'complete': False})
+    assert partial['complete'] is False and partial['review']['required'] is False
+
+
+@pytest.mark.parametrize('bad', [None, {}])
+def test_a_malformed_view_is_incomplete_and_lists_nothing_for_review(bad):
+    origins = ap.view_origins(bad, provenance())
+    assert origins['complete'] is False and origins['review'] == {'required': False, 'files': [], 'entries': []}
+    assert 'malformed_view' in {g['code'] for g in origins['gaps']}
