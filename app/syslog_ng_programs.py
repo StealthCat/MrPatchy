@@ -620,6 +620,178 @@ def _commands(state: _State, objects: list[_Object], blocks: dict[str, set[str]]
     return commands
 
 
+# --- agent reduction (#1570 increment 5) ------------------------------------------------------------------
+#
+# Agents do not send syslog-ng configuration text. They reduce each file below /etc/syslog-ng, from the exact
+# hashed bytes, to a line-preserving text that keeps only what ``resolve`` reads (target/agent.py
+# ``reduce_syslog_ng`` is a port of ``reduce_text``):
+#
+# - pragma lines (``@include``, ``@define``, ``@module`` ...), redacted; a ``@define`` whose name looks like a
+#   secret keeps the name with the value ``[REDACTED]``; redaction never touches a backtick reference;
+# - statement keywords, object and driver names, braces, parentheses and semicolons outside parentheses;
+# - inside parentheses (counted within one brace body, as the contract groups them): option names (a word
+#   followed by ``(``), references in ``source()`` and ``destination()``, and the strings of a body-level ``program()`` and of ``hook-commands()`` hooks
+#   (redacted);
+# - backtick names; a name that is not a valid ``@define`` name, which can never resolve, becomes ```?```.
+#
+# Every other string becomes ``""`` (keeping its raw line feeds inside the quotes, so line numbers and
+# pragma detection are unchanged), every other word inside parentheses becomes ``_``, other punctuation
+# inside parentheses and comments are dropped. A reduced text is a fixed point of the reduction, which is
+# how app/persistence validates what an agent sends.
+REDUCTION_VERSION = 1
+MAX_REDUCED = 65536  # a reduced file shares the agent inventory's entry byte budget
+_DEFINE_NAME = re.compile(r'[A-Za-z0-9_-]+')
+_SECRET_DEFINE = re.compile(r'(?i)(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key|access[_-]?key|'
+                            r'private[_-]?key|auth(?:orization)?|credentials?)')
+
+
+def _encode_double(value: str, newlines: int) -> str:
+    """A double-quoted string that decodes to ``value`` followed by ``newlines`` raw line feeds."""
+    escapes = {'\\': '\\\\', '"': '\\"', '\n': '\\n', '\t': '\\t', '\r': '\\r'}
+    body = ''.join(escapes.get(char) or ('\\x%02x' % ord(char) if ord(char) < 0x20 or char == '\x7f' else char)
+                   for char in value)
+    return '"' + body + '\n' * newlines + '"'
+
+
+def _reduction_lex(text: str) -> tuple[list[tuple[str, str, str]], bool]:
+    """(kind, raw, value) items exactly as ``_tokenize`` splits them, plus raw line feeds; and whether the
+    text ends in an unterminated string or backtick (the remainder is not emitted)."""
+    items: list[tuple[str, str, str]] = []
+    index = 0
+    at_line_start = True
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char == '\n':
+            items.append(('nl', '\n', ''))
+            index += 1
+            at_line_start = True
+            continue
+        if char in ' \t\r':
+            index += 1
+            continue
+        if char == '#':
+            end = text.find('\n', index)
+            index = length if end < 0 else end
+            continue
+        if char == '@' and at_line_start:
+            end = text.find('\n', index)
+            end = length if end < 0 else end
+            items.append(('pragma', text[index:end].rstrip('\r'), ''))
+            index = end
+            continue
+        at_line_start = False
+        if char in '"\'':
+            end = index + 1
+            while True:
+                if end >= length:
+                    items.append(('open', char, ''))
+                    return items, True
+                if char == '"' and text[end] == '\\':
+                    end += 2
+                    continue
+                if text[end] == char:
+                    break
+                end += 1
+            body = text[index + 1:end]
+            items.append(('string', text[index:end + 1], decode_double(body) if char == '"' else body))
+            index = end + 1
+            continue
+        if char in '{}();':
+            items.append((char, char, char))
+            index += 1
+            continue
+        if char == '`':
+            end = text.find('`', index + 1)
+            if end < 0:
+                items.append(('open', '`', ''))
+                return items, True
+            items.append(('backtick', text[index:end + 1], text[index + 1:end]))
+            index = end + 1
+            continue
+        match = _WORD.match(text, index)
+        if not match:
+            items.append(('other', char, char))
+            index += 1
+            continue
+        items.append(('word', match.group(0), match.group(0)))
+        index = match.end()
+    return items, False
+
+
+def reduce_text(text: str, redact: Any = None) -> str:
+    """Reduce one syslog-ng configuration file as the agent does. ``redact`` maps a string to its redacted
+    form (the agent's command redaction); the controller's fixed-point check passes none."""
+    redact_all = redact or (lambda value: value)
+
+    def redact(value: str) -> str:
+        # Backtick references are kept whole, so redaction can never hide an unresolved name.
+        return ''.join(part if index % 2 else redact_all(part)
+                       for index, part in enumerate(re.split(r'(`[^`]*`)', value)))
+
+    items, _ = _reduction_lex(text)
+    significant = [position for position, item in enumerate(items) if item[0] != 'nl']
+    following = {significant[i]: items[significant[i + 1]][0] for i in range(len(significant) - 1)}
+    out: list[str] = []
+    stack: list[str | None] = []
+    outer: list[list[str | None]] = []
+    previous: tuple[str, str] | None = None
+    last = None
+    for position, (kind, raw, value) in enumerate(items):
+        if kind == 'nl':
+            out.append('\n')
+            last = None
+            continue
+        emitted = raw
+        if kind == 'pragma':
+            parts = raw.split(None, 2)
+            if parts[0].rstrip(':') == '@define' and len(parts) >= 2 and _SECRET_DEFINE.search(parts[1]):
+                emitted = f'{parts[0]} {parts[1]} "[REDACTED]"'
+            else:
+                emitted = redact(raw)
+        elif kind == '{':
+            # The contract groups parentheses only within one brace body, so each body starts afresh.
+            outer.append(stack)
+            stack = []
+        elif kind == '}':
+            stack = outer.pop() if outer else []
+            if not outer:
+                stack = []
+        elif kind == ';' and not outer:
+            # Top-level parentheses group nothing: the contract reads statements from keyword to brace.
+            stack = []
+        elif kind == '(':
+            stack.append(_norm(previous[1]) if previous and previous[0] == 'word' else None)
+        elif kind == ')':
+            if stack:
+                stack.pop()
+        elif stack and kind in ('string', 'word', 'backtick', 'other'):
+            reference = stack[-1] in ('source', 'destination')
+            command = (len(stack) == 1 and stack[0] == 'program') or \
+                (len(stack) >= 2 and stack[-2] == 'hook-commands' and stack[-1] in HOOKS)
+            if kind == 'string':
+                if command:
+                    redacted = redact(value)
+                    if redacted != value:
+                        emitted = _encode_double(redacted, raw.count('\n'))
+                elif not reference:
+                    emitted = '"' + '\n' * raw.count('\n') + '"'
+            elif kind == 'word':
+                if not reference and following.get(position) != '(':
+                    emitted = '_'
+            elif kind == 'other':
+                emitted = ''
+        if kind == 'backtick' and not _DEFINE_NAME.fullmatch(value):
+            emitted = '`?`'
+        if emitted:
+            if last == 'word' and kind == 'word':
+                out.append(' ')
+            out.append(emitted)
+            last = kind
+        previous = (kind, value)
+    return ''.join(out)
+
+
 def resolve(files: Mapping[str, str | bytes | None], listings: Mapping[str, Iterable[str] | None] | None = None,
             config: str = DEFAULT_CONFIG,
             include_path: Iterable[str] = DEFAULT_INCLUDE_PATH) -> dict[str, Any]:
