@@ -319,6 +319,20 @@ controller shows them on the Workers page, but the attention notifications are r
 the coordinator tick, which runs in a worker because the app sets `DISABLE_SCHEDULER`. Drain workers
 through the existing UI and verify their state before planned maintenance.
 
+## Declared host identity
+
+Set `MRPATCHY_HOST_ID` (1–64 letters, numbers, dot, underscore, colon or hyphen) on a
+controller or worker to record which host it runs on. Use the same value for every
+process on one machine and a different value on each machine. The value is stored in
+the process registration and shown under **Activity → Workers → Deployment health →
+Host placement**, where components that share a value are reported as co-located.
+
+The identity is *declared*, never verified: Mr Patchy does not read hostnames, IP
+addresses, the Docker socket or host commands to check it, and declared placement is
+never counted as proof of independent failure domains. Components without the
+variable are shown as an unknown host; stale or stopped registrations are shown as
+stale. A malformed value stops the process at startup.
+
 ## Worker identity persistence
 
 A worker or embedded scheduler without `MRPATCHY_WORKER_ID` generates its identity
