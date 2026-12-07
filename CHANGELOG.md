@@ -1,3 +1,7 @@
+## 1.189.9 — 2026-12-07
+
+1. [PR #2281](https://github.com/StealthCat/MrPatchy/pull/2281): Bound each pending notification stream write to 30 seconds so stalled controller ASGI writes release the server-side stream slot; healthy idle heartbeats, reconnect and authenticated polling remain unchanged. Compatibility: no API, payload, schema, client or authorization changes. Limits: the deadline covers writes pending inside the controller ASGI server; buffering already accepted by downstream proxies and controller failover remain out of scope. This resolves #2280. This source update does not publish a Docker image.
+
 ## 1.189.8 — 2026-12-07
 
 1. [PR #2279](https://github.com/StealthCat/MrPatchy/pull/2279): Startup Files now evaluates the reduced `/etc/syslog-ng` configuration and includes, listing `program()`, `hook-commands()` and `confgen exec()` commands with their source lines, log-path status and modeled service account. Compatibility: additive optional row data; older agents report `not_reported`; no schema, route, authentication, scheduling, AI or response-authorization change. Limits: complete bounded collection is required; SCL/`scl-root`, unit drop-ins/overrides, package provenance and live status remain unobserved. This is not a safety verdict; #1570 remains open for later increments. This source update does not publish a Docker image.
