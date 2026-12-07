@@ -1,3 +1,7 @@
+## 1.189.10 — 2026-12-07
+
+1. [PR #2287](https://github.com/StealthCat/MrPatchy/pull/2287): Keep exception-derived parser text out of public syslog-ng Startup Files syntax diagnostics using fixed messages for tokenization, malformed drivers, and malformed or incomplete statements. Blocking syntax-gap status, source attribution, response shape, role checks and inventory behavior remain unchanged. Compatibility: diagnostic text changes only; no API, schema, role or dependency changes. Limits: four native differential cases were skipped because the syslog-ng binary was unavailable; confirm alert 27's resolution through the fresh post-merge CodeQL scan. This source update does not publish a Docker image.
+
 ## 1.189.9 — 2026-12-07
 
 1. [PR #2281](https://github.com/StealthCat/MrPatchy/pull/2281): Bound each pending notification stream write to 30 seconds so stalled controller ASGI writes release the server-side stream slot; healthy idle heartbeats, reconnect and authenticated polling remain unchanged. Compatibility: no API, payload, schema, client or authorization changes. Limits: the deadline covers writes pending inside the controller ASGI server; buffering already accepted by downstream proxies and controller failover remain out of scope. This resolves #2280. This source update does not publish a Docker image.
