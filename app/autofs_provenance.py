@@ -12,6 +12,13 @@ shared Debian package-database reducers in ``app/dpkg_provenance``:
   master-map entry. Entries and files in a ``custom``, ``modified``, ``unverifiable`` or unclassified file are
   listed for review.
 
+``complete`` means **evidence coverage**, as in ``app/lvm_provenance`` and ``app/ifplugd_provenance``. It never
+means the files are stock or approved. In ``evaluate`` it is the package-database query coverage; a record's
+own ``gaps`` (``template_digest_pinned``, ``ucf_managed_path``) disclose limits on that record's class and do
+not make the result incomplete. In ``view_origins`` it also needs a determined selection and every read file
+observed and classified. A file or entry whose class needs human review is listed in ``review`` and sets
+``review.required``; that alone does not make the result incomplete.
+
 The module performs no I/O and runs nothing. It never authenticates anything. ``safety`` stays ``not_assessed``
 and ``authorizes_response`` is always false.
 
@@ -139,11 +146,15 @@ def view_origins(view: Any, provenance: Any) -> dict[str, Any]:
     The view lists entries only from ``/etc/auto.master``, which is either the selected map or the assumed
     default of an undetermined selection (``assumed`` is then true).
 
-    ``review`` lists the files and entry mount points whose defining file's class is in ``REVIEW_CLASSES``.
-    The result is ``complete`` only when the provenance input is complete, the selection is determined, every
-    read file was observed and classified, and no review-class gap is unresolved."""
+    ``review`` lists the files and entry mount points whose defining file's class is in ``REVIEW_CLASSES``, and
+    ``review.required`` is true when either list is non-empty.
+
+    ``complete`` is evidence coverage: true only when the provenance input is complete, the selection is
+    determined, and every read file was observed and has a provenance record. Review is reported separately:
+    a complete result can still require review (stock ucf templates are ``unverifiable``, edited files
+    ``custom``), and ``complete`` never means the files are stock or safe."""
     result: dict[str, Any] = {'schema': SCHEMA, 'contract_version': CONTRACT_VERSION, 'files': [],
-                              'selection': None, 'entries': [], 'review': {'files': [], 'entries': []},
+                              'selection': None, 'entries': [], 'review': {'required': False, 'files': [], 'entries': []},
                               'complete': False, 'gaps': [], 'safety': 'not_assessed',
                               'authorizes_response': False}
     gaps = result['gaps']
@@ -224,6 +235,7 @@ def view_origins(view: Any, provenance: Any) -> dict[str, Any]:
                                   'file_provenance': master['file_provenance'], 'file_basis': master['file_basis']})
         if master['file_provenance'] in REVIEW_CLASSES:
             result['review']['entries'].append(mount_point)
+    result['review']['required'] = bool(result['review']['files'] or result['review']['entries'])
     if not classified_all:
         _gap(gaps, 'file_unclassified', 'A file automount reads has no complete provenance record.')
     result['complete'] = provenance_complete and complete_selection and observed_all and classified_all
