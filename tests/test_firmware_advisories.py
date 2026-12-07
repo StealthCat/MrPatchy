@@ -176,3 +176,68 @@ def test_inputs_are_not_mutated_and_output_is_deterministic():
     assert evaluate(r) == evaluate(r)
     assert r == snapshot
     assert [x['id'] for x in only(evaluate(r))['references']] == ['CVE-2024-0001', 'CVE-2024-0010']
+
+
+def assert_incomplete(out):
+    assert out['complete'] is False and out['authorization'] is False
+    for d in out['devices']:
+        assert d['partial'] and 'malformed_release_rows' in d['reasons']
+        assert d['coverage'] != 'no_published_advisories'
+        assert all(r['state'] == 'unknown' for r in d['references'])
+    assert out['summary']['reference_states']['fixed_installed'] == 0
+    assert out['summary']['coverage']['no_published_advisories'] == 0
+
+
+def test_malformed_release_rows_are_never_dropped_silently():
+    # #2321: a non-object member of Releases or of the update Devices list hid
+    # a coverage gap and gave complete no_published_advisories or fixed_installed.
+    out = evaluate(result([dev('1.0', [rel('1.0'), None])]))
+    assert_incomplete(out)
+    assert only(out)['coverage'] == 'unknown'
+    out = evaluate(result([dev('1.0', [rel('1.0', ['CVE-2024-0001']), None])]))
+    assert_incomplete(out)
+    ref, = only(out)['references']
+    assert ref['id'] == 'CVE-2024-0001' and 'malformed' in ref['reason']
+    out = evaluate(result([dev('1.0', [rel('1.0')])], {'Devices': [None]}))
+    assert_incomplete(out)
+    assert only(out)['coverage'] == 'unknown'
+
+
+def test_malformed_and_truncated_rows_in_both_listings():
+    good = [rel('1.0', ['CVE-2024-0011'])]
+    offered = {'DeviceId': 'dev1', 'Releases': [rel('1.2', ['CVE-2024-0012'])]}
+    cases = [
+        # Malformed release member in the update listing for this device.
+        result([dev('1.0', good)], {'Devices': [{'DeviceId': 'dev1', 'Releases': [7]}]}),
+        # Update rows whose device cannot be identified.
+        result([dev('1.0', good)], {'Devices': [offered, 'x']}),
+        result([dev('1.0', good)], {'Devices': [{'Releases': [rel('1.2')]}]}),
+        result([dev('1.0', good)], {'Devices': [{'DeviceId': ' ', 'Releases': []}]}),
+        # Catalog row without an identifiable device next to a valid device.
+        result([dev('1.0', good), {'Name': 'x', 'Releases': [rel('1.0')]}]),
+        # Truncated release and device lists.
+        result([dev('1.0', good + [rel('0.9')] * fa.firmware_inventory.MAX_RELEASES)]),
+        result([dev('1.0', good)], {'Devices': [{'DeviceId': 'other'}]
+                                    * (fa.firmware_inventory.MAX_DEVICES + 1)}),
+    ]
+    for r in cases:
+        out = evaluate(r)
+        assert_incomplete(out)
+        assert any(d['device_id'] == 'dev1' for d in out['devices'])
+    # A malformed row for another device leaves this device's evidence intact.
+    upd = {'Devices': [{'DeviceId': 'other', 'Releases': [None]}, offered]}
+    out = evaluate(result([dev('1.0', good)], upd))
+    d = only(out)
+    assert not d['partial'] and out['complete'] is True
+    assert {r['id']: r['state'] for r in d['references']} == {
+        'CVE-2024-0011': 'fixed_installed', 'CVE-2024-0012': 'exposed_fix_available'}
+
+
+def test_valid_empty_updates_and_no_references_stay_complete():
+    out = evaluate(result([dev('1.0', [rel('1.0')])], {'Devices': []}))
+    assert only(out)['coverage'] == 'no_published_advisories' and out['complete'] is True
+    upd = {'Devices': [{'DeviceId': 'dev1'}, {'Name': 'no releases'}, {'DeviceId': 'dev1', 'Releases': []}]}
+    out = evaluate(result([dev('1.0', [rel('1.0')])], upd))
+    d = only(out)
+    assert d['coverage'] == 'no_published_advisories' and not d['partial'] and d['reasons'] == []
+    assert out['complete'] is True and out['authorization'] is False

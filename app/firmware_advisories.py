@@ -78,24 +78,49 @@ def _remote(raw: dict[str, Any]) -> str | None:
     return None
 
 
-def _raw_releases(payload: Any) -> dict[str, list[dict[str, Any]]] | None:
-    """Map DeviceId -> raw release dicts; None when the payload is malformed."""
+class _Listing:
+    """Release rows per device, plus the rows that could not be read.
+
+    ``incomplete`` holds device IDs with a malformed or truncated ``Releases``
+    member; ``unattributed`` is true when a malformed or truncated device row
+    means some release evidence cannot be assigned to any device.
+    """
+
+    def __init__(self) -> None:
+        self.releases: dict[str, list[dict[str, Any]]] = {}
+        self.incomplete: set[str] = set()
+        self.unattributed = False
+
+    def gap(self, device_id: Any) -> bool:
+        return self.unattributed or device_id in self.incomplete
+
+
+def _raw_releases(payload: Any) -> _Listing | None:
+    """Read DeviceId -> raw release dicts; None when the payload is malformed."""
     if not isinstance(payload, dict) or not isinstance(payload.get('Devices'), list):
         return None
-    out: dict[str, list[dict[str, Any]]] = {}
-    for raw in payload['Devices'][:firmware_inventory.MAX_DEVICES]:
+    out = _Listing()
+    rows = payload['Devices']
+    if len(rows) > firmware_inventory.MAX_DEVICES:
+        out.unattributed = True
+    for raw in rows[:firmware_inventory.MAX_DEVICES]:
         if not isinstance(raw, dict):
+            out.unattributed = True
             continue
         device_id = raw.get('DeviceId')
         releases = raw.get('Releases')
-        if not isinstance(device_id, str) or not device_id.strip():
-            continue
         if releases is None:
+            continue
+        if not isinstance(device_id, str) or not device_id.strip():
+            out.unattributed = True
             continue
         if not isinstance(releases, list):
             return None
-        out.setdefault(device_id.strip(), []).extend(
-            r for r in releases[:firmware_inventory.MAX_RELEASES] if isinstance(r, dict))
+        device_id = device_id.strip()
+        kept = [r for r in releases[:firmware_inventory.MAX_RELEASES] if isinstance(r, dict)]
+        if len(kept) != len(releases):
+            out.incomplete.add(device_id)
+        out.releases.setdefault(device_id, []).extend(kept)
     return out
 
 
@@ -141,13 +166,17 @@ def _collect(device: dict[str, Any], releases: list[dict[str, Any]], offered: bo
             counts['rejected'] += len(issues) - MAX_ISSUES
 
 
-def _reference_state(device: dict[str, Any], entry: dict[str, Any], known: bool) -> dict[str, Any]:
+def _reference_state(device: dict[str, Any], entry: dict[str, Any], known: bool,
+                     malformed: bool = False) -> dict[str, Any]:
     installed = _version(device, device.get('version')) if known else None
     comparable = [f for f in entry['fixes'] if f['parsed'] is not None]
     out = {'id': entry['id'], 'kind': entry['kind'], 'state': 'unknown', 'fixed_in': None,
            'remote': None, 'urgency': None, 'reason': None}
     if not known:
         out['reason'] = 'device evidence is failed, stale or disconnected'
+        return out
+    if malformed:
+        out['reason'] = 'some release rows for this device are malformed or truncated'
         return out
     if installed is None:
         out['reason'] = 'installed version is missing or not an ordered version'
@@ -200,7 +229,7 @@ def evaluate(result: Any, *, now: float | None = None,
         return base
     catalog = _raw_releases(result.get('devices'))
     updates = result.get('updates')
-    offered = _raw_releases(updates) if updates is not None else {}
+    offered = _raw_releases(updates) if updates is not None else None
     updates_known = updates is not None and offered is not None
     seen: dict[str, int] = {}
     for dev in inventory['devices']:
@@ -217,7 +246,7 @@ def evaluate(result: Any, *, now: float | None = None,
     return base
 
 
-def _device(dev: dict[str, Any], catalog: dict[str, list] | None, offered: dict[str, list] | None,
+def _device(dev: dict[str, Any], catalog: _Listing | None, offered: _Listing | None,
             remotes: frozenset[str] | None, *, duplicate: bool) -> dict[str, Any]:
     device_id = dev.get('device_id')
     record = {'device_id': device_id, 'name': dev.get('name'), 'version': dev.get('version'),
@@ -235,15 +264,20 @@ def _device(dev: dict[str, Any], catalog: dict[str, list] | None, offered: dict[
         return record
     refs: dict[str, dict[str, Any]] = {}
     counts: dict[str, Any] = {'metadata': False, 'rejected': 0, 'unverified': set()}
-    _collect(dev, catalog.get(device_id, []), False, remotes, refs, counts)
+    _collect(dev, catalog.releases.get(device_id, []), False, remotes, refs, counts)
     if offered is None:
         record['reasons'].append('update_listing_unknown')
     else:
-        _collect(dev, offered.get(device_id, []), True, remotes, refs, counts)
-    has_releases = bool(catalog.get(device_id)) or bool(offered and offered.get(device_id))
+        _collect(dev, offered.releases.get(device_id, []), True, remotes, refs, counts)
+    has_releases = bool(catalog.releases.get(device_id)) or bool(
+        offered and offered.releases.get(device_id))
+    # A malformed or truncated row could hide a release, its fix or its advisory.
+    malformed = catalog.gap(device_id) or (offered is not None and offered.gap(device_id))
+    if malformed:
+        record['reasons'].append('malformed_release_rows')
     record['rejected_references'] = min(counts['rejected'], MAX_REJECTED)
     record['unverified_references'] = sorted(counts['unverified'] - set(refs))
-    record['references'] = sorted((_reference_state(dev, e, offered is not None)
+    record['references'] = sorted((_reference_state(dev, e, offered is not None, malformed)
                                    for e in refs.values()), key=lambda r: r['id'])
     if offered is None:
         record['coverage'] = 'unknown'
@@ -257,7 +291,7 @@ def _device(dev: dict[str, Any], catalog: dict[str, list] | None, offered: dict[
         record['reasons'].append('rejected_references')
     if record['unverified_references']:
         record['reasons'].append('unverified_references')
-    record['partial'] = bool(counts['rejected'] or record['unverified_references'])
+    record['partial'] = bool(counts['rejected'] or record['unverified_references'] or malformed)
     if record['partial'] and record['coverage'] == 'no_published_advisories':
         record['coverage'] = 'unknown'
     return record
