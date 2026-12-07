@@ -1,3 +1,7 @@
+## 1.190.1 — 2026-12-07
+
+1. [PR #2298](https://github.com/StealthCat/MrPatchy/pull/2298): Report update-scoring host-activity acquisition as a retained timing stage, including refused acquisition as an error. Compatibility: no API, schema, scheduling or provider-payload changes; older run histories have no sample. Limits: the metric excludes provider, persistence and guard-release time, is diagnostic rather than a production performance measure, and does not complete database-outage recovery or throughput validation tracked by #2209.
+
 ## 1.190.0 — 2026-12-07
 
 1. [PR #2302](https://github.com/StealthCat/MrPatchy/pull/2302): Add opt-in bounded overlap for update-scoring batches on different servers within the existing shared AI executor. Compatibility: the new startup-only setting defaults to one, preserving serial dispatch; no extra executor capacity or schema change. Limits: active hosts stay exclusive, the scheduler holds the fleet compatibility fence until the assigned group drains, and database-loss failover plus deployment throughput remain unverified under #2209.
