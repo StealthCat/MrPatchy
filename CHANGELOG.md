@@ -1,3 +1,7 @@
+## 1.189.16 — 2026-12-07
+
+1. [PR #2294](https://github.com/StealthCat/MrPatchy/pull/2294): Add a pure autofs 5.1.9 reader for the `automount:` nsswitch line, preserving autofs-specific source, criteria and parse-failure behavior in a bounded contract. Compatibility: internal pure function and tests only; no agent collection, schema, API, UI, auth, scheduling, AI or response-authorization change. Limits: static source transcription has no native differential and is not yet captured or shown in Startup Files; #1375 remains partial. This source update does not publish a Docker image.
+
 ## 1.189.15 — 2026-12-07
 
 1. [PR #2290](https://github.com/StealthCat/MrPatchy/pull/2290): Add a pure provenance contract for autofs master-map selection and its files. Path-matched ucf template digests remain `unverifiable`, never verified defaults; edited files remain reviewable, and the view separates evidence coverage from human review. Compatibility: additive internal module and tests only; no agent collection, schema, API, UI, auth, scheduling, AI or response-authorization change. Limits: agent evidence collection and Startup Files provenance display, RPM-family provenance, map/include coverage, native differential and AI classification remain outstanding, so #1375 stays partial. This source update does not publish a Docker image.
