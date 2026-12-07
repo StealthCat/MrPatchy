@@ -1,3 +1,7 @@
+## 1.189.23 — 2026-12-07
+
+1. [PR #2267](https://github.com/StealthCat/MrPatchy/pull/2267): Extract execution of an already published update-scoring batch into a separate function. The serial caller retains recovery, admission, fleet/per-run locking and error handling; the helper preserves provider validation and exact-attempt result writes. Compatibility: behavior and configuration remain unchanged. Limits: the fleet lock still spans the provider call, so this does not enable parallel scoring; bounded dispatch, group fencing and native SQLite/MySQL equivalence remain for #2209.
+
 ## 1.189.22 — 2026-12-07
 
 1. [PR #2324](https://github.com/StealthCat/MrPatchy/pull/2324): Add a pure fwupd BIOS settings contract that normalizes typed, bounded and redacted records. Malformed or unnamed entries and conflicting/unparseable `pending_reboot` evidence are disclosed rather than appearing complete; string bounds are enforced when supplied. Compatibility: additive, existing records without string bounds retain their behavior, and `authorization` remains false. Limits: no collection, persistence or setting changes are wired; the fixture is not hardware evidence. Bridge collection, UI, baselines, exceptions and reviewed changes remain outside this delivery.
