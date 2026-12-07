@@ -44,6 +44,19 @@ _UNKNOWN_DEVICE_STATUSES = frozenset({'collection_failed', 'stale_unknown', 'dis
 _CVE = re.compile(r'^CVE-\d{4}-\d{4,7}$')
 _VENDOR = re.compile(r'^[A-Z][A-Z0-9]{1,15}-[A-Za-z0-9][A-Za-z0-9._:-]{0,47}$')
 _BLOCKED = frozenset({'blocked-version', 'blocked-approval', 'trusted-report-missing'})
+ALTERNATE_FLAG = 'is-alternate-branch'
+# Sentinel for a Branch member that is present but not a usable string.
+_MALFORMED = object()
+
+
+def _branch(raw: dict[str, Any]) -> Any:
+    """Return a stripped branch name, None for the default branch, or _MALFORMED."""
+    if 'Branch' not in raw or raw['Branch'] is None:
+        return None
+    value = raw['Branch']
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return _MALFORMED
 
 
 def reference_kind(value: Any) -> str | None:
@@ -83,11 +96,13 @@ class _Listing:
 
     ``incomplete`` holds device IDs with a malformed or truncated ``Releases``
     member; ``unattributed`` is true when a malformed or truncated device row
-    means some release evidence cannot be assigned to any device.
+    means some release evidence cannot be assigned to any device. ``branches``
+    holds each identified device row's active firmware branch (None = default).
     """
 
     def __init__(self) -> None:
         self.releases: dict[str, list[dict[str, Any]]] = {}
+        self.branches: dict[str, Any] = {}
         self.incomplete: set[str] = set()
         self.unattributed = False
 
@@ -108,15 +123,25 @@ def _raw_releases(payload: Any) -> _Listing | None:
             out.unattributed = True
             continue
         device_id = raw.get('DeviceId')
-        releases = raw.get('Releases')
-        if releases is None:
-            continue
+        # An unidentifiable row may carry releases for any device, whether or
+        # not it has a Releases member, so it is a gap for the whole listing.
         if not isinstance(device_id, str) or not device_id.strip():
             out.unattributed = True
             continue
+        device_id = device_id.strip()
+        branch = _branch(raw)
+        if out.branches.get(device_id, branch) != branch:
+            branch = _MALFORMED
+        out.branches[device_id] = branch
+        if 'Releases' not in raw:
+            continue
+        releases = raw['Releases']
+        if releases is None:
+            # An explicit null is malformed provider output, not an omission.
+            out.incomplete.add(device_id)
+            continue
         if not isinstance(releases, list):
             return None
-        device_id = device_id.strip()
         kept = [r for r in releases[:firmware_inventory.MAX_RELEASES] if isinstance(r, dict)]
         if len(kept) != len(releases):
             out.incomplete.add(device_id)
@@ -133,7 +158,7 @@ def _version(device: dict[str, Any], value: Any) -> tuple[int, ...] | None:
 
 def _collect(device: dict[str, Any], releases: list[dict[str, Any]], offered: bool,
              trusted_remotes: frozenset[str] | None, refs: dict[str, dict[str, Any]],
-             counts: dict[str, Any]) -> None:
+             counts: dict[str, Any], active_branch: Any = None) -> None:
     for raw in releases:
         issues = raw.get('Issues')
         if issues is None:
@@ -147,6 +172,12 @@ def _collect(device: dict[str, Any], releases: list[dict[str, Any]], offered: bo
         trusted = TRUSTED_FLAG in flags and (
             trusted_remotes is None or (remote is not None and remote in trusted_remotes))
         version = raw.get('Version') if isinstance(raw.get('Version'), str) else None
+        # A release fixes the active firmware only on the same branch (#2323):
+        # fwupd flags releases on another branch as alternates, and dotted
+        # versions are not comparable across branches.
+        release_branch = _branch(raw)
+        same_branch = (ALTERNATE_FLAG not in flags and active_branch is not _MALFORMED
+                       and release_branch is not _MALFORMED and release_branch == active_branch)
         for issue in issues[:MAX_ISSUES]:
             kind = reference_kind(issue)
             if kind is None:
@@ -158,7 +189,7 @@ def _collect(device: dict[str, Any], releases: list[dict[str, Any]], offered: bo
             entry = refs.setdefault(issue, {'id': issue, 'kind': kind, 'fixes': []})
             entry['fixes'].append({
                 'version': version, 'parsed': _version(device, version) if version else None,
-                'remote': remote, 'offered': offered,
+                'remote': remote, 'offered': offered, 'same_branch': same_branch,
                 'blocked': bool(flags & _BLOCKED), 'urgency': raw.get('Urgency')
                 if isinstance(raw.get('Urgency'), str) else None,
             })
@@ -169,7 +200,8 @@ def _collect(device: dict[str, Any], releases: list[dict[str, Any]], offered: bo
 def _reference_state(device: dict[str, Any], entry: dict[str, Any], known: bool,
                      malformed: bool = False) -> dict[str, Any]:
     installed = _version(device, device.get('version')) if known else None
-    comparable = [f for f in entry['fixes'] if f['parsed'] is not None]
+    fixes = [f for f in entry['fixes'] if f['same_branch']]
+    comparable = [f for f in fixes if f['parsed'] is not None]
     out = {'id': entry['id'], 'kind': entry['kind'], 'state': 'unknown', 'fixed_in': None,
            'remote': None, 'urgency': None, 'reason': None}
     if not known:
@@ -178,13 +210,16 @@ def _reference_state(device: dict[str, Any], entry: dict[str, Any], known: bool,
     if malformed:
         out['reason'] = 'some release rows for this device are malformed or truncated'
         return out
+    if not fixes:
+        out['reason'] = 'fix is published only for a different or unknown firmware branch'
+        return out
     if installed is None:
         out['reason'] = 'installed version is missing or not an ordered version'
         return out
     if not comparable:
         out['reason'] = 'fixing release version is not an ordered version'
         return out
-    if len(comparable) != len(entry['fixes']):
+    if len(comparable) != len(fixes):
         out['reason'] = 'some fixing releases have unordered versions'
         return out
     lowest = min(comparable, key=lambda f: f['parsed'])
@@ -264,11 +299,12 @@ def _device(dev: dict[str, Any], catalog: _Listing | None, offered: _Listing | N
         return record
     refs: dict[str, dict[str, Any]] = {}
     counts: dict[str, Any] = {'metadata': False, 'rejected': 0, 'unverified': set()}
-    _collect(dev, catalog.releases.get(device_id, []), False, remotes, refs, counts)
+    branch = catalog.branches.get(device_id)
+    _collect(dev, catalog.releases.get(device_id, []), False, remotes, refs, counts, branch)
     if offered is None:
         record['reasons'].append('update_listing_unknown')
     else:
-        _collect(dev, offered.releases.get(device_id, []), True, remotes, refs, counts)
+        _collect(dev, offered.releases.get(device_id, []), True, remotes, refs, counts, branch)
     has_releases = bool(catalog.releases.get(device_id)) or bool(
         offered and offered.releases.get(device_id))
     # A malformed or truncated row could hide a release, its fix or its advisory.
@@ -291,6 +327,8 @@ def _device(dev: dict[str, Any], catalog: _Listing | None, offered: _Listing | N
         record['reasons'].append('rejected_references')
     if record['unverified_references']:
         record['reasons'].append('unverified_references')
+    if any(not f['same_branch'] for e in refs.values() for f in e['fixes']):
+        record['reasons'].append('other_branch_references')
     record['partial'] = bool(counts['rejected'] or record['unverified_references'] or malformed)
     if record['partial'] and record['coverage'] == 'no_published_advisories':
         record['coverage'] = 'unknown'

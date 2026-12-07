@@ -236,8 +236,72 @@ def test_malformed_and_truncated_rows_in_both_listings():
 def test_valid_empty_updates_and_no_references_stay_complete():
     out = evaluate(result([dev('1.0', [rel('1.0')])], {'Devices': []}))
     assert only(out)['coverage'] == 'no_published_advisories' and out['complete'] is True
-    upd = {'Devices': [{'DeviceId': 'dev1'}, {'Name': 'no releases'}, {'DeviceId': 'dev1', 'Releases': []}]}
+    upd = {'Devices': [{'DeviceId': 'dev1'}, {'DeviceId': 'dev1', 'Releases': []}]}
     out = evaluate(result([dev('1.0', [rel('1.0')])], upd))
     d = only(out)
     assert d['coverage'] == 'no_published_advisories' and not d['partial'] and d['reasons'] == []
     assert out['complete'] is True and out['authorization'] is False
+
+
+def test_unidentified_rows_without_releases_and_null_releases_are_gaps():
+    # Coordinator review on #2315 (#2321): a row with no usable DeviceId was
+    # skipped when it had no Releases, and an explicit null was treated as an
+    # omitted field.
+    good = [rel('1.0', ['CVE-2024-0011'])]
+    cases = [
+        result([dev('1.0', good)], {'Devices': [{'Name': 'unknown'}]}),
+        result([dev('1.0', good)], {'Devices': [{'DeviceId': None, 'Releases': None}]}),
+        result([dev('1.0', good)], {'Devices': [{'DeviceId': 'dev1', 'Releases': None}]}),
+        result([dev('1.0', good), {'Name': 'unknown'}]),
+        result([dev('1.0', None, Releases=None)]),
+    ]
+    for r in cases:
+        out = evaluate(r)
+        assert_incomplete(out)
+        assert any(d['device_id'] == 'dev1' for d in out['devices'])
+    # An identified row that omits Releases keeps the accepted result.
+    out = evaluate(result([dev('1.0', good)], {'Devices': [{'DeviceId': 'dev1'}]}))
+    d = only(out)
+    assert out['complete'] is True and not d['partial'] and d['reasons'] == []
+    assert d['references'][0]['state'] == 'fixed_installed'
+
+
+def test_other_branch_fix_never_decides_the_active_branch():
+    # #2323: a beta-branch release listing a fix must not make a stable device
+    # fixed_installed or exposed by comparing dotted versions across branches.
+    fix = 'CVE-2024-0001'
+    alt = TRUST + ['is-alternate-branch']
+    cases = [
+        result([dev('2.0', [rel('1.0', [fix], Branch='beta', flags=alt)], Branch='stable')]),
+        result([dev('2.0', [rel('1.0', [fix], Branch='beta')], Branch='stable')]),
+        result([dev('2.0', [rel('1.0', [fix], flags=alt)])]),
+        result([dev('2.0', [rel('1.0', [fix], Branch='beta')])]),
+        result([dev('2.0', [rel('1.0', [fix])], Branch='stable')]),
+        result([dev('2.0', [rel('1.0', [fix], Branch='stable')], Branch=7)]),
+        result([dev('2.0', [rel('1.0', [fix], Branch=7)], Branch='stable')]),
+        result([dev('1.0', [], Branch='stable')], {'Devices': [{'DeviceId': 'dev1', 'Releases': [
+            rel('3.0', [fix], Branch='beta', flags=alt)]}]}),
+    ]
+    for r in cases:
+        out = evaluate(r)
+        d = only(out)
+        ref, = d['references']
+        assert ref['state'] == 'unknown' and 'branch' in ref['reason'], (r, ref)
+        assert 'other_branch_references' in d['reasons']
+        assert out['summary']['reference_states']['fixed_installed'] == 0
+        assert out['summary']['exposed_references'] == []
+        assert out['authorization'] is False
+    # Same-branch and default-branch controls keep their results, and an
+    # alternate release beside a same-branch fix is ignored.
+    same = evaluate(result([dev('2.0', [rel('1.0', [fix], Branch='stable')], Branch='stable')]))
+    assert only(same)['references'][0]['state'] == 'fixed_installed'
+    assert 'other_branch_references' not in only(same)['reasons']
+    default = evaluate(result([dev('2.0', [rel('1.0', [fix])])]))
+    assert only(default)['references'][0]['state'] == 'fixed_installed'
+    mixed = evaluate(result([dev('1.0', [rel('0.9', [fix], Branch='beta', flags=alt)])],
+                            {'Devices': [{'DeviceId': 'dev1', 'Releases': [rel('1.5', [fix])]}]}))
+    ref, = only(mixed)['references']
+    assert ref['state'] == 'exposed_fix_available' and ref['fixed_in'] == '1.5'
+    # Trust checks still apply on the active branch.
+    untrusted = evaluate(result([dev('2.0', [rel('1.0', [fix], flags=['is-alternate-branch'])])]))
+    assert only(untrusted)['references'] == [] and only(untrusted)['unverified_references'] == [fix]
