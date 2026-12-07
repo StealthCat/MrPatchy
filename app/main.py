@@ -71,7 +71,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.189.2"
+APP_VERSION = "1.189.4"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -550,11 +550,22 @@ def _notification_sse(cursor):
     return f'id: {cursor}\nretry: 3000\nevent: notifications\ndata: {{"cursor":"{cursor}"}}\n\n'
 
 
+class _NotificationStreamResponse(StreamingResponse):
+    async def __call__(self, scope, receive, send):
+        connections = notification_streams
+        if not connections.acquire():
+            raise HTTPException(429, 'Notification stream capacity reached', headers={'Retry-After': '3'})
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # The connection can close before the event iterator starts or
+            # while response sending is suspended between yielded events.
+            connections.release()
+
+
 @app.get('/api/notifications/stream')
 async def notification_stream(request:Request,user=Depends(self_user)):
     """Stream bounded invalidations; list/count APIs remain authoritative."""
-    if not notification_streams.acquire():
-        raise HTTPException(429,'Notification stream capacity reached',headers={'Retry-After':'3'})
     token=request.cookies.get('mrpatchy','')
     session_key='session:'+token_hash(token)
     username=user['username'];generation=user['generation'];role=user['role']
@@ -564,29 +575,26 @@ async def notification_stream(request:Request,user=Depends(self_user)):
     async def events():
         nonlocal last
         heartbeat=time.monotonic()
-        try:
-            while not await request.is_disconnected():
-                with Session() as s:
-                    if not _notification_stream_session(
-                            s,session_key,username,generation,role):
-                        yield 'event: close\ndata: {}\n\n'
-                        return
-                    cursor=notification_events.stream_cursor(s,username)
-                if cursor is None:
+        while not await request.is_disconnected():
+            with Session() as s:
+                if not _notification_stream_session(
+                        s,session_key,username,generation,role):
                     yield 'event: close\ndata: {}\n\n'
                     return
-                if cursor!=last:
-                    last=cursor
-                    yield _notification_sse(cursor)
-                    heartbeat=time.monotonic()
-                elif time.monotonic()-heartbeat>=15:
-                    yield ': heartbeat\n\n'
-                    heartbeat=time.monotonic()
-                await asyncio.sleep(1)
-        finally:
-            notification_streams.release()
+                cursor=notification_events.stream_cursor(s,username)
+            if cursor is None:
+                yield 'event: close\ndata: {}\n\n'
+                return
+            if cursor!=last:
+                last=cursor
+                yield _notification_sse(cursor)
+                heartbeat=time.monotonic()
+            elif time.monotonic()-heartbeat>=15:
+                yield ': heartbeat\n\n'
+                heartbeat=time.monotonic()
+            await asyncio.sleep(1)
 
-    return StreamingResponse(events(),media_type='text/event-stream',headers={
+    return _NotificationStreamResponse(events(),media_type='text/event-stream',headers={
         'Cache-Control':'no-store','X-Accel-Buffering':'no','Connection':'keep-alive'})
 
 class NotificationStateInput(BaseModel):
