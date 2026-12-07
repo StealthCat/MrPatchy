@@ -241,3 +241,13 @@ def test_baseline_status_and_startup_view_mark_newly_covered_paths(admin):
     assert rows[DEBIAN + '/PostLogin/Default']['change'] == 'not_in_baseline'
     assert rows[DEBIAN + '/custom.conf']['mechanism'] == 'gdm3'
     assert rows['/etc/cron.d/etckeeper']['change'] == 'unchanged'
+
+
+def test_coverage_note_says_init_runs_only_for_legacy_xorg_displays():
+    """#2316: GDM 46.2 runs Init only from gdm-legacy-display's GdmServer, never for XDMCP displays."""
+    note = next(gap for gap in startup_inventory.GAPS if gap.startswith('GDM:'))
+    assert 'Init when it starts a legacy Xorg display (never for XDMCP' in note
+    assert 'legacy Xorg or XDMCP' not in note
+    # The decision belongs to the effective display configuration, including the runtime override.
+    assert 'effective GDM display configuration' in note and '/run/gdm/custom.conf' in note
+    assert 'which decides whether Init runs at all' not in note
