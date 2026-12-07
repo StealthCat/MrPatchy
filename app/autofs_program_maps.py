@@ -1085,3 +1085,260 @@ def evaluate_configured_master(autofs_conf: Mapping[str, Any] | None = None,
         'origin': 'not_assessed',
         'authorizes_response': False,
     }
+
+
+# ---------------------------------------------------------------------------
+# Increment 9: autofs's own reader for the ``automount:`` line of
+# /etc/nsswitch.conf (``lib/nss_tok.l``, ``lib/nss_parse.y`` and
+# ``lib/nsswitch.c`` in autofs 5.1.9 as shipped in the Ubuntu 24.04
+# ``autofs_5.1.9-1ubuntu4.1`` source). autofs does not use glibc's parser, and
+# its grammar differs from glibc's in ways that change which sources are read:
+#
+# - Only a line that starts with ``automount:`` (letters in any case, the colon
+#   right after them) is read. Every other line is skipped.
+# - On that line a source is a run of ASCII letters, digits and
+#   ``@$%^&*()+_":;?,<>./'{}~``` (the lexer class ``()-+`` is the range ``)``
+#   to ``+``, so ``-`` is not part of a name). Any other character, including
+#   ``#``, ``-``, ``=``, ``!``, ``]`` and non-ASCII bytes, is skipped, so text
+#   after a ``#`` is still read as further sources: there are no comments.
+# - Only ``files``, ``yp``, ``nis``, ``ldap``, ``nisplus``, ``hesiod`` and
+#   ``sss`` (exact, case-sensitive) are added; other names are ignored.
+# - ``[STATUS=ACTION ...]`` takes ``SUCCESS``, ``NOTFOUND``, ``UNAVAIL`` or
+#   ``TRYAGAIN`` and ``continue`` or ``return`` in any case, optionally
+#   prefixed by ``!``. ``merge`` and anything else is a syntax error.
+# - The criteria are stored in one global table that is never reset, and each
+#   bracketed source copies every entry that has ever been set. Criteria
+#   therefore carry into later bracketed sources, and from the end of one parse
+#   into the first bracketed source of the next.
+# - ``file: sources NL | <empty>``: the line must hold at least one source and
+#   end with a newline, and nothing may follow it. A second ``automount:`` line,
+#   an ``automount:`` line with no sources followed by a newline, a final
+#   ``automount:`` line with sources but no newline, a syntax error in criteria
+#   or a missing file make ``nsswitch_parse`` fail, so automount logs "can't to
+#   read name service switch config" and every nsswitch lookup is unavailable.
+# - A final ``automount:`` line with no sources and no newline parses as an
+#   empty list. Without any ``automount:`` line the list is ``files``.
+# - Tokens are copied with ``strcpy`` into a 128-byte buffer, so a source of
+#   128 bytes or more overflows it; that input is not modelled.
+# ---------------------------------------------------------------------------
+
+NSSWITCH_PATH = '/etc/nsswitch.conf'
+NSS_TOKEN_BUFFER = 128  # %union { char strval[128]; }
+NSS_STATUSES = ('SUCCESS', 'NOTFOUND', 'UNAVAIL', 'TRYAGAIN')
+NSS_ACTIONS = ('continue', 'return')
+NSS_ACCEPTED = ('files', 'yp', 'nis', 'ldap', 'nisplus', 'hesiod', 'sss')
+NSS_MAX_LISTED = 64
+_NSS_SOURCE_CHARS = frozenset('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+                              '@$%^&*()+_":;?,<>./\'{}~`')
+_NSS_KEYWORDS = tuple(sorted(NSS_STATUSES + tuple(a.upper() for a in NSS_ACTIONS), key=len, reverse=True))
+NSSWITCH_BLOCKING = frozenset({
+    'nsswitch_not_observed', 'nsswitch_missing', 'nsswitch_text_invalid', 'nsswitch_token_over_limit',
+    'nsswitch_parse_failed', 'nsswitch_actions_vary',
+})
+NSSWITCH_NOT_OBSERVED = (
+    ('Whether automount reads this file at all: a map with an explicit type, or a master map named with a type, '
+     'does not consult nsswitch.'),
+    'What automount does after nsswitch cannot be read, beyond every nsswitch lookup being unavailable.',
+    'How each source answers a lookup, and so which [STATUS=ACTION] criteria take effect.',
+)
+
+
+class _NssAbort(Exception):
+    def __init__(self, line: int, detail: str) -> None:
+        super().__init__(detail)
+        self.line = line
+        self.detail = detail
+
+
+def _nss_tokens(text: str, skipped: list[dict[str, Any]]) -> tuple[list[tuple[str, str, int]], int | None]:
+    """Run the ``nss_tok.l`` lexer. Returns the tokens (kind, value, line) and the first automount line."""
+    tokens: list[tuple[str, str, int]] = []
+    state = 'INITIAL'
+    found: int | None = None
+    line = 1
+    bol = True
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if state == 'INITIAL':
+            if bol and text[i:i + 9].isascii() and text[i:i + 9].lower() == 'automount' and text[i + 9:i + 10] == ':':
+                found = found or line
+                state = 'AUTOMOUNT'
+                bol = False
+                i += 10
+                continue
+            bol = c == '\n'
+            line += c == '\n'
+            i += 1
+            continue
+        if c in ' \t':
+            i += 1
+            continue
+        if c == '\n':
+            tokens.append(('NL', '', line))
+            state = 'INITIAL'
+            bol = True
+            line += 1
+            i += 1
+            continue
+        if state == 'AUTOMOUNT':
+            if c in _NSS_SOURCE_CHARS:
+                j = i
+                while j < n and text[j] in _NSS_SOURCE_CHARS:
+                    j += 1
+                tokens.append(('SOURCE', text[i:j], line))
+                i = j
+            elif c == '[':
+                state = 'ACTIONSTR'
+            else:
+                # flex's default rule echoes the character and returns nothing.
+                if len(skipped) < NSS_MAX_LISTED:
+                    skipped.append({'line': line, 'character': c if c.isprintable() else f'U+{ord(c):04X}'})
+                i += 1
+            continue
+        # ACTIONSTR: the keyword rules win over "." by length (flex longest match).
+        word = next((k for k in _NSS_KEYWORDS if text[i:i + len(k)].isascii()
+                     and text[i:i + len(k)].upper() == k), None)
+        if word is not None:
+            tokens.append(('STATUS' if word in NSS_STATUSES else 'ACTION', text[i:i + len(word)], line))
+            i += len(word)
+        elif c in '[]=!':
+            tokens.append(({'[': 'LBRACKET', ']': 'RBRACKET', '=': 'EQUAL', '!': 'BANG'}[c], c, line))
+            if c == ']':
+                state = 'AUTOMOUNT'
+            i += 1
+        else:
+            state = 'AUTOMOUNT'  # BEGIN(AUTOMOUNT); yyless(0)
+    return tokens, found
+
+
+def _nss_parse(tokens: list[tuple[str, str, int]], act: dict[str, dict[str, Any]]
+               ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Run the ``nss_parse.y`` grammar; ``act`` is the global criteria table and is updated in place."""
+    pos = 0
+    end = ('END', '', tokens[-1][2] if tokens else 1)
+
+    def peek(k: int = 0) -> tuple[str, str, int]:
+        return tokens[pos + k] if pos + k < len(tokens) else end
+
+    if peek()[0] == 'END':
+        return [], []
+    added: list[dict[str, Any]] = []
+    ignored: list[dict[str, Any]] = []
+    while True:
+        kind, value, source_line = peek()
+        if kind != 'SOURCE':
+            raise _NssAbort(source_line, 'A source name was expected.')
+        pos += 1
+        bracketed = peek()[0] == 'LBRACKET'
+        if bracketed:
+            pos += 1
+            count = 0
+            while True:
+                kind, _, line = peek()
+                if kind == 'RBRACKET' and count:
+                    pos += 1
+                    break
+                negated = kind == 'BANG'
+                if negated:
+                    pos += 1
+                status, equal, action = peek(), peek(1), peek(2)
+                if status[0] != 'STATUS' or equal[0] != 'EQUAL' or action[0] != 'ACTION':
+                    raise _NssAbort(status[2], 'Criteria must be [STATUS=ACTION ...] with SUCCESS, NOTFOUND, '
+                                    'UNAVAIL or TRYAGAIN and continue or return, and a closing bracket.')
+                act[status[1].upper()] = {'action': action[1].lower(), 'negated': negated}
+                pos += 3
+                count += 1
+        record: dict[str, Any] = {'source': value, 'line': source_line}
+        if value in NSS_ACCEPTED:
+            record['actions'] = {s: dict(act[s]) for s in NSS_STATUSES if s in act} if bracketed else {}
+            added.append(record)
+        else:
+            ignored.append(record)
+        if peek()[0] == 'SOURCE':
+            continue
+        kind, _, line = peek()
+        if kind == 'NL':
+            if peek(1)[0] == 'END':
+                return added, ignored
+            raise _NssAbort(peek(1)[2], 'A second automount: line makes the whole file unreadable to automount.')
+        raise _NssAbort(line, 'The automount: line must end with a newline.' if kind == 'END' else
+                        'Criteria must follow a source name.')
+
+
+def parse_automount_nsswitch(file: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Read /etc/nsswitch.conf the way autofs 5.1.9 does and list the ``automount:`` sources.
+
+    ``file`` is ``{'text': str}`` for the captured file, ``{'missing': True}``
+    when it is proven absent, or ``None`` when it was not observed.
+    ``nss_sources`` is the list to pass to ``evaluate`` and ``read_master`` when
+    the parse succeeds, and ``None`` otherwise.
+    """
+    gaps: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    out: dict[str, Any] = {'contract_version': CONTRACT_VERSION, 'source_versions': list(SOURCE_VERSIONS),
+                           'path': NSSWITCH_PATH, 'state': 'undetermined', 'automount_line': None,
+                           'sources': None, 'nss_sources': None, 'ignored': [], 'skipped': skipped,
+                           'error': None}
+
+    def finish() -> dict[str, Any]:
+        for g in gaps:
+            g['blocking'] = g['code'] in NSSWITCH_BLOCKING
+        out.update(gaps=gaps[:MAX_GAPS], complete=not any(g['blocking'] for g in gaps), origin='not_assessed',
+                   not_observed=list(NSSWITCH_NOT_OBSERVED), authorizes_response=False)
+        return out
+
+    if isinstance(file, Mapping) and file.get('missing') is True and 'text' not in file:
+        out['state'] = 'failed'
+        _gap(gaps, 'nsswitch_missing', 'automount cannot open /etc/nsswitch.conf, so every nsswitch lookup is '
+             'unavailable.', path=NSSWITCH_PATH)
+        return finish()
+    text = file.get('text') if isinstance(file, Mapping) else None
+    if not isinstance(text, str):
+        _gap(gaps, 'nsswitch_not_observed', 'The automount: sources in /etc/nsswitch.conf were not captured.',
+             path=NSSWITCH_PATH)
+        return finish()
+    if len(text) > MAX_TEXT or '\x00' in text or any(0xD800 <= ord(ch) <= 0xDFFF for ch in text):
+        _gap(gaps, 'nsswitch_text_invalid', 'The captured nsswitch.conf is over the size limit or holds NUL bytes '
+             'or unpaired surrogates, and is not read.', path=NSSWITCH_PATH)
+        return finish()
+
+    tokens, found = _nss_tokens(text, skipped)
+    out['automount_line'] = found
+    for kind, value, line in tokens:
+        if kind == 'SOURCE' and len(value.encode()) >= NSS_TOKEN_BUFFER:
+            _gap(gaps, 'nsswitch_token_over_limit', f'A source name of {NSS_TOKEN_BUFFER} bytes or more overflows '
+                 'the parser buffer; what automount reads is undefined.', path=NSSWITCH_PATH, line=line)
+            return finish()
+    for s in skipped:
+        _gap(gaps, 'nsswitch_characters_skipped', 'automount skips this character on the automount: line, so any '
+             'text after it, including after a #, is still read as sources.', path=NSSWITCH_PATH, line=s['line'])
+        if len(gaps) >= 8:
+            break
+
+    first: dict[str, dict[str, Any]] = {}
+    try:
+        added, ignored = _nss_parse(tokens, first)
+    except _NssAbort as exc:
+        out.update(state='failed', error={'line': exc.line, 'detail': exc.detail})
+        _gap(gaps, 'nsswitch_parse_failed', 'automount cannot parse the automount: line ("can\'t to read name '
+             'service switch config"), so every nsswitch lookup is unavailable. ' + exc.detail,
+             path=NSSWITCH_PATH, line=exc.line)
+        return finish()
+    # A later parse starts from the table the previous one left behind.
+    later, _ = _nss_parse(tokens, dict(first))
+    for record, again in zip(added, later):
+        record['later_actions'] = again['actions']
+        if again['actions'] != record['actions']:
+            _gap(gaps, 'nsswitch_actions_vary', 'autofs keeps [STATUS=ACTION] criteria in one table that is never '
+                 'reset, so this source\'s criteria differ between the first and later reads of nsswitch.conf.',
+                 path=NSSWITCH_PATH, line=record['line'], source=record['source'])
+    for record in ignored:
+        _gap(gaps, 'nsswitch_source_ignored', 'autofs ignores this nsswitch source name.', path=NSSWITCH_PATH,
+             line=record['line'], source=record['source'][:200])
+    if found is None:
+        added = [{'source': 'files', 'line': None, 'actions': {}, 'later_actions': {}}]
+    out.update(state='parsed' if found is not None else 'default', sources=added[:NSS_MAX_LISTED],
+               nss_sources=[r['source'] for r in added], ignored=ignored[:NSS_MAX_LISTED])
+    return finish()
