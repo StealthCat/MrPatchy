@@ -277,17 +277,26 @@ def review(s,row,state,reason,actor,expected_updated):
     audit(s,'security incident reviewed',row.id+' '+actor+' '+state)
 
 
+CASE_EVENT_KINDS=('assign','case-priority','case-link')
+CASE_LINK_KINDS=('ticket','recovery')
+CASE_LINK_LIMIT=20
+
+
 def case_state(s,row,*,now=None):
     """Project case metadata and its shared edit revision from the timeline."""
-    state={'owner':'','revision':0,'severity':None,'deadline':None}
+    state={'owner':'','revision':0,'severity':None,'deadline':None,'links':[]}
     priority_revision=-1
     events=select(IncidentEvent).where(
-        IncidentEvent.incident_id==row.id,IncidentEvent.kind.in_(('assign','case-priority'))
+        IncidentEvent.incident_id==row.id,IncidentEvent.kind.in_(CASE_EVENT_KINDS)
     ).order_by(IncidentEvent.created,IncidentEvent.id)
     for entry in s.scalars(events):
         state['revision']+=1
         if entry.kind=='assign':
             state['owner']=entry.details.get('to','')
+        elif entry.kind=='case-link':
+            link=entry.details['link']
+            state['links']=[item for item in state['links'] if item['id']!=link['id']]
+            if entry.details['action']=='add':state['links'].append(dict(link))
         elif entry.details['expected_revision']>priority_revision:
             # Revision order also holds if workers' clocks differ.
             priority_revision=entry.details['expected_revision']
@@ -317,6 +326,50 @@ def update_case_priority(s,row,severity,deadline,reason,actor,expected_revision)
     event(s,row.id,actor,'case-priority',{'from':previous,'to':updated,
         'reason':reason,'expected_revision':expected_revision})
     audit(s,'security incident case priority updated',row.id+' '+actor+' '+severity)
+
+
+def case_link_url(url):
+    """Return a normalized absolute http(s) reference URL, or raise ValueError.
+
+    Links are references for administrators only. Mr Patchy never fetches them."""
+    from urllib.parse import urlsplit
+    if not isinstance(url,str) or not 1<=len(url)<=2000:raise ValueError('Provide a link URL of 1–2000 characters')
+    if any(c.isspace() or ord(c)<32 or ord(c)==127 for c in url):raise ValueError('Link URLs cannot contain spaces or control characters')
+    try:
+        parts=urlsplit(url)
+        parts.port  # raises ValueError for a malformed port
+    except ValueError:raise ValueError('Provide a valid link URL') from None
+    if parts.scheme.lower() not in ('http','https') or not parts.hostname:raise ValueError('Link URLs must be absolute http or https addresses')
+    if '@' in parts.netloc:raise ValueError('Link URLs cannot contain user names or passwords')
+    return url
+
+
+def add_case_link(s,row,kind,label,url,reason,actor,expected_revision):
+    """Record a ticket or recovery reference without updating the incident or its response plans."""
+    current=case_state(s,row)
+    if current['revision']!=expected_revision:raise CaseRevisionConflict('Case changed; reopen it before saving')
+    if kind not in CASE_LINK_KINDS:raise ValueError('Link kind must be ticket or recovery')
+    label=label.strip();reason=reason.strip();url=case_link_url(url)
+    if not 1<=len(label)<=200 or any(ord(c)<32 or ord(c)==127 for c in label):raise ValueError('Provide a link label of 1–200 characters')
+    if not 10<=len(reason)<=4000:raise ValueError('Provide a reason of 10–4000 characters')
+    if any(item['kind']==kind and item['url']==url for item in current['links']):raise ValueError('The case already has this link')
+    if len(current['links'])>=CASE_LINK_LIMIT:raise ValueError(f'A case can have at most {CASE_LINK_LIMIT} links')
+    link={'id':str(uuid.uuid4()),'kind':kind,'label':label,'url':url}
+    event(s,row.id,actor,'case-link',{'action':'add','link':link,'reason':reason,'expected_revision':expected_revision})
+    audit(s,'security incident case link added',row.id+' '+actor+' '+kind)
+    return link
+
+
+def remove_case_link(s,row,link_id,reason,actor,expected_revision):
+    """Remove a case reference; the timeline keeps the original link and reason."""
+    current=case_state(s,row)
+    if current['revision']!=expected_revision:raise CaseRevisionConflict('Case changed; reopen it before saving')
+    link=next((item for item in current['links'] if item['id']==link_id),None)
+    if link is None:raise LookupError('Case link not found')
+    reason=reason.strip()
+    if not 10<=len(reason)<=4000:raise ValueError('Provide a reason of 10–4000 characters')
+    event(s,row.id,actor,'case-link',{'action':'remove','link':link,'reason':reason,'expected_revision':expected_revision})
+    audit(s,'security incident case link removed',row.id+' '+actor+' '+link['kind'])
 
 
 def assign(s,row,owner,reason,actor,expected_revision):

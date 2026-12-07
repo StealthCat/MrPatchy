@@ -114,6 +114,8 @@ EXPECTED_ROLES = {
     ('GET','/api/hosts/{host_id}/security/incidents/{incident_id}/timeline'):'admin',
     ('GET','/api/hosts/{host_id}/security/incidents/{incident_id}/case'):'admin',
     ('PUT','/api/hosts/{host_id}/security/incidents/{incident_id}/case'):'admin',
+    ('POST','/api/hosts/{host_id}/security/incidents/{incident_id}/case/links'):'admin',
+    ('DELETE','/api/hosts/{host_id}/security/incidents/{incident_id}/case/links/{link_id}'):'admin',
     ('PUT','/api/hosts/{host_id}/security/incidents/{incident_id}/owner'):'admin',
     ('POST','/api/hosts/{host_id}/security/incidents/{incident_id}/notes'):'admin',
     ('GET','/api/hosts/{host_id}/security/inspections'):'admin',
