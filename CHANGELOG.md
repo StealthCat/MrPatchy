@@ -1,3 +1,7 @@
+## 1.190.0 — 2026-12-07
+
+1. [PR #2302](https://github.com/StealthCat/MrPatchy/pull/2302): Add opt-in bounded overlap for update-scoring batches on different servers within the existing shared AI executor. Compatibility: the new startup-only setting defaults to one, preserving serial dispatch; no extra executor capacity or schema change. Limits: active hosts stay exclusive, the scheduler holds the fleet compatibility fence until the assigned group drains, and database-loss failover plus deployment throughput remain unverified under #2209.
+
 ## 1.189.23 — 2026-12-07
 
 1. [PR #2267](https://github.com/StealthCat/MrPatchy/pull/2267): Extract execution of an already published update-scoring batch into a separate function. The serial caller retains recovery, admission, fleet/per-run locking and error handling; the helper preserves provider validation and exact-attempt result writes. Compatibility: behavior and configuration remain unchanged. Limits: the fleet lock still spans the provider call, so this does not enable parallel scoring; bounded dispatch, group fencing and native SQLite/MySQL equivalence remain for #2209.
