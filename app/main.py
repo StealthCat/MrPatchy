@@ -71,7 +71,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.189.8"
+APP_VERSION = "1.189.9"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -551,6 +551,17 @@ def _notification_sse(cursor):
 
 
 class _NotificationStreamResponse(StreamingResponse):
+    _write_timeout = 30
+
+    async def stream_response(self, send):
+        async def send_with_deadline(message):
+            # Only bound a pending transport write. Idle streams keep their
+            # normal heartbeat interval and can remain connected indefinitely.
+            async with asyncio.timeout(self._write_timeout):
+                await send(message)
+
+        await super().stream_response(send_with_deadline)
+
     async def __call__(self, scope, receive, send):
         connections = notification_streams
         if not connections.acquire():
