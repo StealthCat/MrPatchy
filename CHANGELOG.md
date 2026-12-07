@@ -1,3 +1,7 @@
+## 1.189.13 — 2026-12-07
+
+1. [PR #2282](https://github.com/StealthCat/MrPatchy/pull/2282): Add a pure contract that classifies syslog-ng configuration files and service environment files from dpkg evidence, then reports provenance for command definitions, confgen use sites and every read configuration file. Compatibility: additive internal module; no schema, route, UI, agent, auth, scheduling, AI or response-authorization changes. Limits: dpkg evidence is not an attestation and best-case bytes remain `unverifiable`; collection and Startup Files display are not yet wired, with SCL, unit overrides and AI classification still outstanding under #1570. This source update does not publish a Docker image.
+
 ## 1.189.12 — 2026-12-07
 
 1. [PR #2293](https://github.com/StealthCat/MrPatchy/pull/2293): Add a pure syslog-ng contract for evaluating the effective `syslog-ng.service` fragment, drop-ins and overrides, including command, environment-file precedence, account and masking behavior; native systemd refusal cases match `systemd-analyze`. Compatibility: additive; existing evaluators are unchanged, and `not_started` is returned only by the new evaluator. Limits: no agent collection or Startup Files/UI wiring yet; #1570 remains partial, with SCL collection, provenance and AI classification still outstanding. This source update does not publish a Docker image.
