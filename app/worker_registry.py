@@ -159,13 +159,14 @@ class Registration:
         try:owned=self.lock.owned()
         except Exception as error:raise IdentityLost('Unable to verify worker identity lock; refusing scheduler tick') from error
         if not owned:raise IdentityLost('Worker identity lock lost; refusing scheduler tick')
-    def write(self,state,coordinator,jobs,polls,ai_active,initial=False,pending_polls=0,notification_active=False,observed_action=None):
+    def write(self,state,coordinator,jobs,polls,ai_active,initial=False,pending_polls=0,notification_active=False,observed_action=None,active_scoring_tasks=0):
         self.check_identity()
         from .worker_preflight import RESULT,STRUCTURE_RESULT
         value={'schema_structure':STRUCTURE_RESULT,'controller_state':RESULT,'id':self.id,'boot_id':self.boot,'role':self.role,'deployment_type':self.deployment,'version':self.version,
                'started':self.started,'heartbeat':time.time(),'uptime_seconds':max(0,time.monotonic()-self.monotonic),
                'state':state,'coordinator':bool(coordinator),'active_jobs':list(jobs)[:16],
                'active_polls':polls,'pending_polls':pending_polls,'notification_active':bool(notification_active),'ai_active':bool(ai_active),'active_ai_tasks':int(ai_active),'job_capacity':self.capacity['jobs'],'poll_capacity':self.capacity['polls'],'ai_capacity':self.capacity['ai'],
+               'active_scoring_tasks':active_scoring_tasks,'scoring_capacity':self.scoring_concurrency,
                'ai_http_capacity':self.ai_http_capacity,'control_revision':self.control_revision,
                'readiness':'not_assessed'}
         with Session() as s:
@@ -176,7 +177,7 @@ class Registration:
             if state=='drained' and self.last_state!='drained':audit(s,'worker drained',self.id+' '+self.boot+' '+str(self.control_revision))
             s.commit()
         self.last=time.monotonic();self.last_state=state
-    def heartbeat(self,coordinator,jobs,polls,ai_active,pending_polls=0,notification_active=False):
+    def heartbeat(self,coordinator,jobs,polls,ai_active,pending_polls=0,notification_active=False,active_scoring_tasks=0):
         # The ownership check is on every tick; periodic writes are every 15 seconds, with immediate state/control changes.
         self.check_identity()
         with Session() as s:control=control_value(s,self.id,self.boot)
@@ -184,7 +185,9 @@ class Registration:
         self.control_revision=control['revision'];self.draining=control['action']=='drain' or getattr(self,'stopping',False)
         state=('draining' if jobs or polls or pending_polls or ai_active or notification_active else 'drained') if self.draining else 'reporting'
         if changed or state!=self.last_state or time.monotonic()-self.last>=15:
-            try:self.write(state,coordinator and not self.draining,jobs,polls,ai_active,pending_polls=pending_polls,notification_active=notification_active,observed_action=control['action'] if changed else None)
+            try:self.write(state,coordinator and not self.draining,jobs,polls,ai_active,pending_polls=pending_polls,
+                           notification_active=notification_active,observed_action=control['action'] if changed else None,
+                           active_scoring_tasks=active_scoring_tasks)
             except Exception:self.control_revision=previous_revision;raise
         return self.draining
     def __exit__(self,*args):
@@ -222,6 +225,11 @@ def page(offset=0,now=None):
             for key in ('started','heartbeat','uptime_seconds','active_polls','pending_polls','active_ai_tasks','job_capacity','poll_capacity','ai_capacity','ai_http_capacity','control_revision'):
                 value=item[key]
                 if not isinstance(value,(int,float)) or isinstance(value,bool) or not math.isfinite(value) or value<0:item[key]=None
+            scoring_capacity=data.get('scoring_capacity')
+            scoring_tasks=data.get('active_scoring_tasks')
+            item['scoring_capacity']=scoring_capacity if type(scoring_capacity) is int and 1<=scoring_capacity<=8 else None
+            item['active_scoring_tasks']=(scoring_tasks if item['scoring_capacity'] is not None
+                                          and type(scoring_tasks) is int and 0<=scoring_tasks<=scoring_capacity else None)
             item['id']=data.get('id') if isinstance(data.get('id'),str) and re.fullmatch(r'[A-Za-z0-9_.:-]{1,48}',data['id']) else row.key[len(PREFIX):]
             item['active_jobs']=[value for value in data.get('active_jobs',[])[:16] if isinstance(value,str) and len(value)<=64] if isinstance(data.get('active_jobs'),list) else []
             state,reason,age=report_state(data,now)
