@@ -1,3 +1,7 @@
+## 1.190.16 — 2026-12-08
+
+1. [PR #2394](https://github.com/StealthCat/MrPatchy/pull/2394): Keep worker and controller registration lists available when retained reports contain unrepresentable numbers. Invalid metrics are unavailable and invalid heartbeats report unknown; worker control retains its existing HTTP 409 refusal without writing control state. Compatibility: valid numeric values, API/schema format, role checks and readiness semantics are unchanged. Limits: malformed oversized stored values are exercised in disposable SQLite route tests; no persistence or authorization behavior changes.
+
 ## 1.190.15 — 2026-12-08
 
 1. [PR #2391](https://github.com/StealthCat/MrPatchy/pull/2391): Make SSH posture evidence evaluation and ingest share one bounded collection-time check; invalid or out-of-range timestamps now yield unknown instead of raising an overflow. Compatibility: valid evidence and stored-report behavior remain unchanged because ingest already enforced the same bound; no schema, route, agent, authentication, scheduling, AI or response change. Limits: the sibling posture evaluators tracked in #2390 remain for follow-up; no runtime authorization behavior is changed.
