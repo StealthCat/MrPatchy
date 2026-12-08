@@ -14,10 +14,9 @@ Evidence shape (bounded, produced by a future collector):
                   'enforce': int, 'complain': int}}     # loaded profile counts by mode
 A framework key that is missing or None was not checked. A framework with present=False must
 carry no other status. Kernel command-line overrides are out of scope."""
-import math
 import re
 
-from app.posture import DEFAULT_MAX_AGE,FUTURE_SKEW,STATES
+from app.posture import DEFAULT_MAX_AGE,FUTURE_SKEW,STATES,valid_collected_at
 
 RULESET_VERSION=1
 MODES=('enforcing','permissive','disabled')
@@ -45,7 +44,7 @@ def _evidence_problem(evidence,now,max_age):
     if not isinstance(evidence,dict):return 'No evidence collected'
     if evidence.get('error'):return 'Collection failed: '+_CONTROL.sub(' ',str(evidence['error']))[:200]
     at=evidence.get('collected_at')
-    if type(at) not in (int,float) or not math.isfinite(at):return 'Evidence has no valid collection time'
+    if not valid_collected_at(at):return 'Evidence has no valid collection time'
     if at>now+FUTURE_SKEW:return 'Evidence collection time is in the future'
     if now-at>max_age:return 'Evidence is stale'
     return None

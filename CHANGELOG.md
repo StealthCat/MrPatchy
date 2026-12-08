@@ -1,3 +1,7 @@
+## 1.190.26 — 2026-12-08
+
+1. [PR #2374](https://github.com/StealthCat/MrPatchy/pull/2374): Add a pure, unwired SELinux/AppArmor posture evaluator for confinement state, SELinux runtime and boot modes, and AppArmor enforcement. It uses the shared collection-time bound so oversized or otherwise invalid timestamps return unknown instead of raising OverflowError. Compatibility: additive module, tests and checkpoint only; no schema, API, authentication, scheduling, AI, UI or response-authorization changes. Limits: target collection, storage, API and UI remain unimplemented; #2390 remains partial for the audit/logging sibling guard, and #335 remains open.
+
 ## 1.190.25 — 2026-12-08
 
 1. [PR #2365](https://github.com/StealthCat/MrPatchy/pull/2365): Add a pure, unwired sudo posture evaluator for passwordless ALL grants, authentication defaults, pseudo-terminal use and sudo logging. It uses the shared collection-time bound so oversized or otherwise unusable timestamps return unknown rather than raising OverflowError. Compatibility: additive module, tests and checkpoint only; no schema, API, authentication, scheduling, AI or response-authorization changes. Limits: target collection, storage, API and UI remain unimplemented; #2390 remains partial for sibling evaluator guards, and #335 remains open.

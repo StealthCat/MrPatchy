@@ -178,3 +178,10 @@ def test_pure_and_deterministic():
     before=copy.deepcopy(evidence)
     first=mac.evaluate_mac(evidence,NOW)
     assert mac.evaluate_mac(evidence,NOW)==first and evidence==before
+
+
+@pytest.mark.parametrize('collected_at',[10**400,-10**400,0,-1,253402300800,float('nan'),float('inf'),-float('inf'),True])
+def test_out_of_range_collection_times_fail_closed_without_overflow(collected_at):
+    report=mac.evaluate_mac(ev(collected_at=collected_at),NOW)
+    assert report['state']=='unknown' and report['counts']['pass']==0
+    assert report['counts']['unknown']==len(mac.MAC_RULES)
