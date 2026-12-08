@@ -2028,7 +2028,7 @@ def blocked_update_scores(user=Depends(admin_user)):
         return {'blocked':scoring_block_notifications.blocked_count(s,config(s))[0]}
 
 @app.get('/api/update-scores/status')
-def update_score_queue_status(user=Depends(admin_user)):
+def update_score_queue_status(host_id:str|None=None,user=Depends(admin_user)):
     """Summarize the update-importance scoring queue (#917). Read-only.
 
     Counts and timestamps only; shared AI start gates and pause still decide
@@ -2036,7 +2036,11 @@ def update_score_queue_status(user=Depends(admin_user)):
     """
     from . import scoring_queue_status
     with Session() as s:
-        return scoring_queue_status.status(s,config(s))
+        if host_id is None:
+            return scoring_queue_status.status(s,config(s))
+        host=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at)])
+        return scoring_queue_status.status(s,config(s),host_id=host.id)|{
+            'server_inactive':not host_lifecycle.active(host)}
 
 @app.post('/api/update-scores/blocked/retry')
 def retry_blocked_update_scores(user=Depends(admin_user)):
