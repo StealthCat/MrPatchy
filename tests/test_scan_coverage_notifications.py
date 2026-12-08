@@ -650,3 +650,15 @@ def test_alert_cleanup_cannot_delete_an_inactive_marker_written_by_a_concurrent_
     assert resume_marker() == {'inactive': True}  # the next tick restarts the coverage clock from the return
     with Session() as s:
         assert s.get(Host, HOST).enabled is True
+
+
+def test_oversized_receipt_and_policy_times_classify_without_overflow():
+    # #2398: ints too large for a float must be invalid values, not OverflowError.
+    now = time.time()
+    for signatures in ({'state': 'recent', 'built_at': 10**400}, {'state': 'recent', 'built_at': -10**400}):
+        s = type('Scan', (), {'id': 'j', 'created': now, 'report': report(signatures=signatures)})()
+        attempt = type('Job', (), {'id': 'j', 'state': 'complete', 'created': now})()
+        assert coverage.classify(s, attempt, {'interval_hours': 24}, now) == 'incomplete'
+    for invalid in (10**400, -10**400):
+        assert coverage._valid_time(invalid, now) is False
+        assert coverage.classify(None, None, {'interval_hours': 24, 'enabled_since': invalid}, now) is None
