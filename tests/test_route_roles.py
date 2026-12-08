@@ -84,6 +84,7 @@ EXPECTED_ROLES = {
     ('GET','/api/hosts/{host_id}/repository-access'):'admin',
     ('PUT','/api/hosts/{host_id}/repository-access'):'admin',
     ('GET','/api/hosts/{host_id}/sbom'):'viewer',
+    ('GET','/api/hosts/{host_id}/firmware/rpi-eeprom'):'admin',
     ('GET','/api/hosts/{host_id}/security'):'admin',
     ('POST','/api/hosts/{host_id}/security'):'admin',
     ('GET','/api/hosts/{host_id}/security/agent'):'admin',

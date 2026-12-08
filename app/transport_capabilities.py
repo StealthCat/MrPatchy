@@ -87,6 +87,7 @@ CAPABILITIES = MappingProxyType({
     'repository': Capability('repair', True, 'large', SSH_ONLY),
     'response-service-health': Capability('response', False, 'medium', SSH_ONLY),
     'rollback-patch': Capability('reboot', True, 'medium', SSH_ONLY),
+    'rpi-eeprom-status': Capability('inventory', False, 'small', SSH_ONLY),
     'security-inspect': Capability('evidence', False, 'large', SSH_ONLY),
     'security-inspect-custom': Capability('evidence', False, 'large', SSH_ONLY),
     'security-scan': Capability('evidence', False, 'large', SSH_ONLY),
