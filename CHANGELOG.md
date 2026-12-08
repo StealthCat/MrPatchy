@@ -1,3 +1,7 @@
+## 1.190.6 — 2026-12-08
+
+1. [PR #2362](https://github.com/StealthCat/MrPatchy/pull/2362): Add a dedicated Linux MySQL 8.4 restart acceptance fixture for capped scoring. It verifies sent reservations and original attempt timestamps survive a database outage, transmitted requests are not replayed after restart, and an unrelated eligible batch can complete. Compatibility: CI/test and issue-checkpoint changes only; no application runtime, schema, API, provider-payload or authorization behavior changes. Limits: the fixture uses simulated provider replies and a disposable retained-volume MySQL service; it does not establish live-fleet throughput or production-topology restart behavior. The broader #2209 remains open.
+
 ## 1.190.5 — 2026-12-08
 
 1. [PR #2108](https://github.com/StealthCat/MrPatchy/pull/2108): Show the existing report-only OS upgrade badge in fleet overview tiles and the “Servers needing review” preview. Compatibility: UI-only reuse of validated host data; no API, schema, role, authentication, request or response-authorization change. Limits: the badge appears only for an available upgrade; notification references, RPM-family detection and probe-freshness display remain in #305.
