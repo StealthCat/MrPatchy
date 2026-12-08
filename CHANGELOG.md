@@ -1,3 +1,7 @@
+## 1.190.4 — 2026-12-08
+
+1. [PR #2090](https://github.com/StealthCat/MrPatchy/pull/2090): Add bounded read-only capacity telemetry for separate `/boot`, `/boot/efi` and `/var` mounts and fixed advisory low-space/inode warnings in patch preflight; older agents explicitly show these mounts as not checked. Compatibility: additive telemetry only, with no schema, route or response-authorization change. Limits: only the three fixed paths use the 10% preflight threshold, no mount notifications are added, and the broader #342 scope remains open.
+
 ## 1.190.3 — 2026-12-08
 
 1. [PR #2093](https://github.com/StealthCat/MrPatchy/pull/2093): Warn administrators when multiple distinct fresh controller registrations share one database, surface the same bounded overlap observation in deployment health and Activity → Workers, and publish a deduplicated administrator-only notification that resolves on a confirmed clear scan and reopens on recurrence. Compatibility: additive overlap response fields and notification kind; no schema, enrollment, authentication, startup, election or dispatch change. Limits: this is advisory visibility only—no controller is promoted, demoted, fenced, stopped or routed; truncated scans cannot certify absence, and multi-controller HA remains unsupported under #446.
