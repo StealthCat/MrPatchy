@@ -202,6 +202,12 @@ major-1 version in APP_VERSION and prepend one numbered, PR-linked changelog ent
 preserving existing history. Keep version tracking out of README. Version the integration commit, final PR title and merge subject; add
 the matching label when possible and skip Git tags.
 
+For a PR that changes a capability listed in `docs/CAPABILITY_MATRIX.md`, require
+proposed row text in the PR body. During integration, reconcile that row against
+merged behavior and the changelog; pure contracts without runtime callers stay
+**Partial (unwired)**, not **Delivered**. Update the matrix's status line to the
+integration version and leave remaining acceptance explicit.
+
 Run the strict version checker with the current main commit and PR number, and
 require all applicable checks on the exact final head, including
 integration-version. Recheck main, head, readiness and reviews immediately before
