@@ -80,7 +80,7 @@ def classify(row, signature, now, *, linked_run_state=None):
     return 'eligible', None
 
 
-def _current_candidates(session, host_id):
+def _current_candidates(session, *, host_id=None):
     """Yield (package, exact identity) like ``update_scores.scoring_candidates``, without shared memo writes."""
     hosts = {}
     cursor = None
@@ -132,7 +132,7 @@ def status(session, cfg, now=None, *, host_id=None):
                 next_eligible_at = float(wait)
         batch.clear()
 
-    for package, key in _current_candidates(session, host_id):
+    for package, key in _current_candidates(session, host_id=host_id):
         batch.append((package, key))
         if len(batch) >= CHUNK:
             flush()
