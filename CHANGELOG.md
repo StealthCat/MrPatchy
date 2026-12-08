@@ -1,3 +1,7 @@
+## 1.190.11 — 2026-12-08
+
+1. [PR #2334](https://github.com/StealthCat/MrPatchy/pull/2334): Add a pure, digest-bound contract for scoped package patch deferrals with owner, reason and a 90-day maximum expiry, second-person review for critical updates, and revision history. Invalid clocks fail closed so expired deferrals do not keep patches withheld. Compatibility: additive module, tests and checkpoint; no schema, API, authentication, scheduling, dispatch or response-authorization change. Limits: the contract is not wired into persistence, routes, scheduling or UI; broader #340 remains open.
+
 ## 1.190.10 — 2026-12-08
 
 1. [PR #2339](https://github.com/StealthCat/MrPatchy/pull/2339): Add a pure certificate-expiry contract for administrator-listed paths, classifying collected PEM/DER certificates with bounded timestamps, private-key refusal and rotation detection. Compatibility: additive pure Python contract/tests/docs only; no schema, API, collection, authentication, scheduling, UI or response-authorization change. Limits: certificate paths are not collected or persisted, and settings, alerts, UI and real-target coverage remain open under #342.
