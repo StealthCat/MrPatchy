@@ -1195,6 +1195,7 @@ rather than matched production performance measurements.
 Administrators can load the same summary from Fleet AI logs in a dedicated AI
 stage timings panel. Its Activity selector switches between Process triage and
 Update importance; the API also accepts `purpose=update_scoring` for scoring runs.
+The retained `host_activity_wait` stage measures acquisition of the host activity guard, including refused acquisition as an error; provider work, result persistence and guard release are outside that measurement.
 The panel distinguishes measured zero from missing percentiles, shows sample/error
 counts and coverage or truncation warnings, and can retry without interrupting the
 individual-run list. Changing activity clears prior results, and late responses for
