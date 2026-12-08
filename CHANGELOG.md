@@ -1,3 +1,7 @@
+## 1.190.10 — 2026-12-08
+
+1. [PR #2339](https://github.com/StealthCat/MrPatchy/pull/2339): Add a pure certificate-expiry contract for administrator-listed paths, classifying collected PEM/DER certificates with bounded timestamps, private-key refusal and rotation detection. Compatibility: additive pure Python contract/tests/docs only; no schema, API, collection, authentication, scheduling, UI or response-authorization change. Limits: certificate paths are not collected or persisted, and settings, alerts, UI and real-target coverage remain open under #342.
+
 ## 1.190.9 — 2026-12-08
 
 1. [PR #2354](https://github.com/StealthCat/MrPatchy/pull/2354): Add a pure, unwired scoped suppression contract bound to a detection fingerprint and explicit server list, with admin creation/revocation, bounded expiry and tamper-evident history. Changed evidence resurfaces; the result never authorizes execution. Compatibility: additive Python contract/tests only; no schema, API, runtime, notification, authentication or response-authorization change. Limits: persistence and integration into notifications/attention remain undelivered; broader #343 remains open.
