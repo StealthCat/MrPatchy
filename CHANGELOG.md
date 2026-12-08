@@ -1,3 +1,7 @@
+## 1.190.8 — 2026-12-08
+
+1. [PR #2349](https://github.com/StealthCat/MrPatchy/pull/2349): Add a pure, unwired contract for explicit, second-admin-reviewed emergency freeze exceptions bound to one freeze digest, named hosts and operations, and bounded expiry; evaluation fails closed, verifies append-only review/revocation history and never authorizes dispatch. Compatibility: additive Python contract and tests only; no schema, API, runtime, scheduling, authentication or response-authorization behavior change. Limits: storage, routes, UI, notifications, dispatch-policy wiring and asset-group freeze handling remain undelivered; broader #340 remains open.
+
 ## 1.190.7 — 2026-12-08
 
 1. [PR #2307](https://github.com/StealthCat/MrPatchy/pull/2307): Verify capped parallel-scoring recovery when a worker process stops with two provider requests unresolved; retain their uncertain budget reservations and retry timestamps, avoid replay, and complete separate eligible work. Compatibility: acceptance tests and issue checkpoints only; no runtime, schema, API, provider-payload or authorization change. Limits: this exercises process loss with a functioning disposable database and simulated provider replies; it does not establish database-outage recovery or production throughput, which remain in #2209.
