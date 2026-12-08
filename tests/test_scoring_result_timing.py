@@ -1,4 +1,5 @@
 """Update scoring records one result-persistence timing per revalidated reply (#1159)."""
+from contextlib import contextmanager
 import json
 import re
 import time
@@ -86,6 +87,51 @@ def test_admission_timing_tracks_batch_selection_and_commit_before_provider(admi
         'samples': 1, 'errors': 0, 'p50_ms': 125.0, 'p95_ms': 125.0,
     }
 
+
+@pytest.mark.parametrize('refused', [False, True])
+def test_host_activity_wait_excludes_provider_and_guard_release(admin, monkeypatch, refused):
+    seed()
+    elapsed = 10.0
+    held = False
+    provider_calls = []
+
+    @contextmanager
+    def activity(host_ids, kind):
+        nonlocal elapsed, held
+        assert host_ids == {'persist-host'} and kind == 'ai'
+        elapsed += 1.25
+        if refused:
+            raise update_scores.host_lifecycle.Inactive('Fixture host is disabled')
+        held = True
+        try:
+            yield
+        finally:
+            held = False
+            elapsed += 5
+
+    def provider(payload, key):
+        nonlocal elapsed
+        assert held
+        elapsed += 9
+        provider_calls.append(1)
+        return reply(payload, key)
+
+    monkeypatch.setattr(update_scores.host_lifecycle, 'activity', activity)
+    monkeypatch.setattr(ai_runs.time, 'perf_counter', lambda: elapsed)
+    monkeypatch.setattr(ai, 'request', provider)
+    update_scores.run_one()
+
+    assert provider_calls == ([] if refused else [1])
+    assert not held
+    run, persisted, _ = outcomes()
+    assert run.state == ('error' if refused else 'complete')
+    assert persisted == ([] if refused else ['complete'])
+    scoring = admin.get('/api/ai/triage/timings', params={'purpose': 'update_scoring'})
+    assert scoring.status_code == 200
+    assert scoring.json()['stages']['host_activity_wait'] == {
+        'samples': 1, 'errors': int(refused), 'p50_ms': 1250.0, 'p95_ms': 1250.0,
+    }
+    assert 'host_activity_wait' not in admin.get('/api/ai/triage/timings').json()['stages']
 
 @pytest.mark.parametrize(('offsets', 'expected'), [
     ((-80, -20), 80_000.0),

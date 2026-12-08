@@ -45,5 +45,9 @@ notes, prepends a numbered PR-linked changelog entry,
 and merges only after all applicable checks pass on the final integrated commit.
 The `integration-version` check deliberately fails on an unversioned development PR
 until that preparation is complete. Workers must still pass the other applicable
-checks. See [AGENTS.md](AGENTS.md) for ownership and authorization rules and
-[the coordinator guide](docs/DEVELOPMENT_COORDINATOR.md) for the copyable prompt.
+checks. Each merge group (one PR or one integration batch) has exactly one dedicated
+GitHub coordination issue linked from its integration PR. Keep group checkpoints in
+that issue and close it after the integration PR closes and the outcome is verified;
+#1032 remains the worker-stream roster/index, not a per-merge log. See [AGENTS.md](AGENTS.md)
+for ownership and authorization rules and [the coordinator guide](docs/DEVELOPMENT_COORDINATOR.md)
+for the copyable prompt.
