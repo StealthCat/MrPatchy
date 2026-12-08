@@ -1,3 +1,7 @@
+## 1.190.18 — 2026-12-08
+
+1. [PR #2401](https://github.com/StealthCat/MrPatchy/pull/2401): Reject integers too large for a float in malware-response policies and detections. Normalization reports invalid input, evaluation fails closed with no authorized or would-authorize actions, and the policy API returns 400 without writing. Compatibility: valid values, API shape and authorization behavior are unchanged. Limit: MySQL JSON cannot store the raw overflow value, so invalid stored-row recovery is exercised only on SQLite.
+
 ## 1.190.17 — 2026-12-08
 
 1. [PR #2400](https://github.com/StealthCat/MrPatchy/pull/2400): Overflow-safe scan signature time checks keep Security coverage and scan-coverage notifications available; affected engines are marked incomplete. Compatibility: finite receipt values, API shape and authorization behavior are unchanged. Limits: MySQL JSON cannot persist raw out-of-range integers; lossless receipt storage remains tracked in #2395.
