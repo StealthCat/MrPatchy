@@ -185,7 +185,7 @@ ACCOUNT_MAX_KEYS=1000
 ACCOUNT_DEADLINE=20
 ACCOUNT_MAX_UID=2**32-2
 ACCOUNT_KEY_FILES=('.ssh/authorized_keys','.ssh/authorized_keys2')
-ACCOUNT_PATHS={'login_defs':'/etc/login.defs','passwd':'/etc/passwd','shadow':'/etc/shadow'}
+ACCOUNT_PATHS={'login_defs':'/etc/login.defs','users':'/etc/passwd','shadow':'/etc/shadow'}
 ACCOUNT_KEY_PREFIXES=('ssh-','ecdsa-','sk-')
 _ACCOUNT_KEY_TYPE=re.compile(r'[a-z0-9][a-z0-9@._-]{0,63}')
 _ACCOUNT_CRYPT=re.compile(r'\$[A-Za-z0-9]{1,16}\$[^\s:]+|[./0-9A-Za-z]{13}')
@@ -216,7 +216,7 @@ def account_uid_min(data):
     return int(value) if value is not None and re.fullmatch('[0-9]{1,6}',value) else None
 
 
-def account_password_state(field):
+def account_field_state(field):
     if field=='':return 'empty'
     if field[0] in '!*':return 'locked'
     return 'usable' if _ACCOUNT_CRYPT.fullmatch(field) else 'unreadable'
@@ -320,7 +320,7 @@ def account_posture():
             'accounts_complete':False,'keys_complete':False,'accounts':[],'key_files':[]}
     try:result['uid_min']=account_uid_min(account_read(ACCOUNT_PATHS['login_defs'],ACCOUNT_FILE_LIMIT)[0])
     except (OSError,ValueError):pass
-    try:passwd=account_read(ACCOUNT_PATHS['passwd'],ACCOUNT_FILE_LIMIT)[0].decode('utf-8','replace')
+    try:users=account_read(ACCOUNT_PATHS['users'],ACCOUNT_FILE_LIMIT)[0].decode('utf-8','replace')
     except (OSError,ValueError):return dict(result,error='passwd_unreadable')
     complete=True;shadow=None
     try:
@@ -332,15 +332,15 @@ def account_posture():
             shadow.setdefault(fields[0],fields[1])
     except (OSError,ValueError):complete=False;shadow=None
     homes=[]
-    for line in passwd.split('\n'):
+    for line in users.split('\n'):
         if not line:continue
         fields=line.split(':')
         if line[0] in '+-' or len(fields)!=7 or not fields[0] or not re.fullmatch('[0-9]{1,10}',fields[2]) or int(fields[2])>ACCOUNT_MAX_UID:
             complete=False;continue
         if len(result['accounts'])==ACCOUNT_MAX:complete=False;break
-        name,secret,uid=fields[0],fields[1],int(fields[2])
-        if secret=='x':state='unreadable' if shadow is None or name not in shadow else account_password_state(shadow[name])
-        else:state=account_password_state(secret)
+        name,field,uid=fields[0],fields[1],int(fields[2])
+        if field=='x':state='unreadable' if shadow is None or name not in shadow else account_field_state(shadow[name])
+        else:state=account_field_state(field)
         result['accounts'].append({'name':name,'uid':uid,'password':state})
         homes.append((name,uid,fields[5]))
     result['accounts_complete']=complete

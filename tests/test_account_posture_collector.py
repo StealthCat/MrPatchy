@@ -45,7 +45,7 @@ def target(tmp_path,monkeypatch):
     keys=home/'.ssh'/'authorized_keys'
     keys.write_text(f'# admin keys\n\n{ED25519} alice@laptop\nfrom="10.0.0.1",command="echo \\"x y\\"" {rsa_blob(3072)} secret-comment\n')
     keys.chmod(0o600)
-    monkeypatch.setattr(bridge,'ACCOUNT_PATHS',{'login_defs':str(etc/'login.defs'),'passwd':str(etc/'passwd'),'shadow':str(etc/'shadow')})
+    monkeypatch.setattr(bridge,'ACCOUNT_PATHS',{'login_defs':str(etc/'login.defs'),'users':str(etc/'passwd'),'shadow':str(etc/'shadow')})
     monkeypatch.setattr(bridge,'account_sshd_key_files',lambda:True)
     return {'etc':etc,'home':home,'keys':keys}
 
@@ -75,7 +75,7 @@ def test_rejects_arguments():
 @pytest.mark.parametrize('field,state',[('','empty'),('!','locked'),('!!','locked'),('*','locked'),('*LK*','locked'),
     (HASH,'usable'),('$6$salt$hash','usable'),('abcdefghijklm','usable'),('x','unreadable'),('NP','unreadable'),('$6$','unreadable')])
 def test_password_classification(field,state):
-    assert bridge.account_password_state(field)==state
+    assert bridge.account_field_state(field)==state
 
 
 def test_empty_password_in_shadow_or_passwd_fails(target):
