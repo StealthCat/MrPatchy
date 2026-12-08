@@ -1,3 +1,7 @@
+## 1.190.19 — 2026-12-08
+
+1. [PR #2407](https://github.com/StealthCat/MrPatchy/pull/2407): Keep Deployment health available when a controller has an out-of-range timestamp, classify that controller as invalid, reject invalid recovery receipt timestamps with existing HTTP 400 errors and no receipt/audit write, and keep readiness unknown for invalid retained backup times. Compatibility: finite values, API/schema and role behavior remain unchanged; no scheduling, recovery action or response authorization changes. Limit: the retained oversized JSON fixture is SQLite-only because MySQL JSON rejects that raw value; receipt validation runs on both engines.
+
 ## 1.190.18 — 2026-12-08
 
 1. [PR #2401](https://github.com/StealthCat/MrPatchy/pull/2401): Reject integers too large for a float in malware-response policies and detections. Normalization reports invalid input, evaluation fails closed with no authorized or would-authorize actions, and the policy API returns 400 without writing. Compatibility: valid values, API shape and authorization behavior are unchanged. Limit: MySQL JSON cannot store the raw overflow value, so invalid stored-row recovery is exercised only on SQLite.
