@@ -1,4 +1,5 @@
 import copy
+import pytest
 
 from app import posture_mac as mac
 
