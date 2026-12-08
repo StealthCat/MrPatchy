@@ -12,10 +12,9 @@ Evidence shape (bounded, produced by a future collector):
      'defaults': [{'name': str, 'negated': bool, 'value': str|None}, ...]  # global Defaults, file order
      'rules': [{'principal': str, 'nopasswd': bool, 'all_commands': bool}, ...]}
 Scoped Defaults (Defaults:user, Defaults@host, ...) are out of scope and must not be included."""
-import math
 import re
 
-from app.posture import DEFAULT_MAX_AGE,FUTURE_SKEW,STATES
+from app.posture import DEFAULT_MAX_AGE,FUTURE_SKEW,STATES,valid_collected_at
 
 RULESET_VERSION=1
 MAX_ENTRIES=5000
@@ -44,7 +43,7 @@ def _evidence_problem(evidence,now,max_age):
     if not isinstance(evidence,dict):return 'unknown','No evidence collected'
     if evidence.get('error'):return 'unknown','Collection failed: '+_CONTROL.sub(' ',str(evidence['error']))[:200]
     at=evidence.get('collected_at')
-    if type(at) not in (int,float) or not math.isfinite(at):return 'unknown','Evidence has no valid collection time'
+    if not valid_collected_at(at):return 'unknown','Evidence has no valid collection time'
     if at>now+FUTURE_SKEW:return 'unknown','Evidence collection time is in the future'
     if now-at>max_age:return 'unknown','Evidence is stale'
     if evidence.get('applicable') is False:

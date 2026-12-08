@@ -1,3 +1,7 @@
+## 1.190.25 — 2026-12-08
+
+1. [PR #2365](https://github.com/StealthCat/MrPatchy/pull/2365): Add a pure, unwired sudo posture evaluator for passwordless ALL grants, authentication defaults, pseudo-terminal use and sudo logging. It uses the shared collection-time bound so oversized or otherwise unusable timestamps return unknown rather than raising OverflowError. Compatibility: additive module, tests and checkpoint only; no schema, API, authentication, scheduling, AI or response-authorization changes. Limits: target collection, storage, API and UI remain unimplemented; #2390 remains partial for sibling evaluator guards, and #335 remains open.
+
 ## 1.190.24 — 2026-12-08
 
 1. [PR #2384](https://github.com/StealthCat/MrPatchy/pull/2384): Add a pure local-account and authorized-keys posture evaluator for UID 0, password state, authorized_keys permissions/ownership and weak SSH keys; incomplete or unreadable evidence never reports compliance. The evaluator reuses the shared collection-time range guard. Compatibility: additive, unwired module only; no schema, API, authentication, scheduling, AI or response-authorization change. Limit: target collection, storage, API and UI remain unimplemented; #2390 remains partial for sibling evaluator guards.

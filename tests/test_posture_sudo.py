@@ -179,3 +179,10 @@ def test_duplicate_principals_are_listed_once():
     rules=[{'principal':'ops','nopasswd':True,'all_commands':True}]*3
     r=by_setting(ps.evaluate_sudo(ev(rules=rules),NOW))['nopasswd_all']
     assert r['measured']=='ops' and '3 rule' in r['reason']
+
+
+@pytest.mark.parametrize('collected_at',[10**400,-10**400,0,-1,253402300800,float('nan'),float('inf'),-float('inf'),True])
+def test_out_of_range_collection_times_fail_closed_without_overflow(collected_at):
+    report=ps.evaluate_sudo(ev(collected_at=collected_at),NOW)
+    assert report['state']=='unknown' and report['counts']['pass']==0
+    assert report['counts']['unknown']==len(ps.SUDO_RULES)
