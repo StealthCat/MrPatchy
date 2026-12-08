@@ -1,3 +1,7 @@
+## 1.190.5 — 2026-12-08
+
+1. [PR #2108](https://github.com/StealthCat/MrPatchy/pull/2108): Show the existing report-only OS upgrade badge in fleet overview tiles and the “Servers needing review” preview. Compatibility: UI-only reuse of validated host data; no API, schema, role, authentication, request or response-authorization change. Limits: the badge appears only for an available upgrade; notification references, RPM-family detection and probe-freshness display remain in #305.
+
 ## 1.190.4 — 2026-12-08
 
 1. [PR #2090](https://github.com/StealthCat/MrPatchy/pull/2090): Add bounded read-only capacity telemetry for separate `/boot`, `/boot/efi` and `/var` mounts and fixed advisory low-space/inode warnings in patch preflight; older agents explicitly show these mounts as not checked. Compatibility: additive telemetry only, with no schema, route or response-authorization change. Limits: only the three fixed paths use the 10% preflight threshold, no mount notifications are added, and the broader #342 scope remains open.
