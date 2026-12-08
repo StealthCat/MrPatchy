@@ -13,7 +13,9 @@ no-ops while a new deadline, severity or reopened case appends a revision that
 is unread again. Advisory only: nothing here changes an incident, its plans,
 evidence, ownership or any response authorization.
 """
-from sqlalchemy import select
+from types import SimpleNamespace
+
+from sqlalchemy import literal, select, union_all
 
 from . import incidents, notifications
 from .db import Host
@@ -31,30 +33,44 @@ def message(severity):
             'does not change the incident or authorize any response.')
 
 
-def overdue_cases(s, now):
-    """Return {(incident_id, host_id): case_state} for open overdue cases on enabled servers."""
+def _observe(s):
+    """Return (candidate incidents, active event keys) in one statement.
+
+    Candidates are non-closed incidents on enabled, non-deleted servers that
+    have a case-priority event; active keys are (incident_id, host_id) of this
+    producer's events whose current revision is active.
+    """
+    I = incidents.Incident
+    N = notifications.NotificationEvent
+    R = notifications.NotificationRevision
     with_priority = select(incidents.IncidentEvent.incident_id).where(
         incidents.IncidentEvent.kind == 'case-priority').distinct()
-    rows = s.scalars(select(incidents.Incident).join(Host, Host.id == incidents.Incident.host_id).where(
-        incidents.Incident.id.in_(with_priority),
-        incidents.Incident.state.not_in(incidents.CLOSED_STATES),
+    candidates = select(literal('case').label('tag'), I.id.label('subject_id'), I.host_id.label('host_id'),
+                        I.state.label('state')).join(Host, Host.id == I.host_id).where(
+        I.id.in_(with_priority), I.state.not_in(incidents.CLOSED_STATES),
         Host.enabled == True,  # noqa: E712 - SQL expression
-        Host.deleted_at == 0,
-    ).order_by(incidents.Incident.id)).all()
+        Host.deleted_at == 0)
+    active = select(literal('event').label('tag'), N.subject_id, N.host_id, literal('').label('state')).join(
+        R, (R.event_id == N.id) & (R.revision == N.revision)).where(
+        N.source == SOURCE, N.kind == KIND, R.lifecycle == 'active')
+    cases, events = [], set()
+    for tag, subject_id, host_id, state in s.execute(union_all(candidates, active)):
+        if tag == 'case':
+            cases.append(SimpleNamespace(id=subject_id, host_id=host_id, state=state))
+        else:
+            events.add((subject_id, host_id))
+    return sorted(cases, key=lambda row: row.id), events
+
+
+def overdue_cases(s, now, cases=None):
+    """Return {(incident_id, host_id): case_state} for open overdue cases on enabled servers."""
     found = {}
-    for row in rows:
+    for row in _observe(s)[0] if cases is None else cases:
+        # case_state reads only the incident ID and state, which the candidate read already holds.
         state = incidents.case_state(s, row, now=now)
         if state['overdue']:
             found[(row.id, row.host_id)] = state
     return found
-
-
-def _active(s):
-    N = notifications.NotificationEvent
-    R = notifications.NotificationRevision
-    return set(s.execute(select(N.subject_id, N.host_id).join(
-        R, (R.event_id == N.id) & (R.revision == N.revision)).where(
-        N.source == SOURCE, N.kind == KIND, R.lifecycle == 'active')).all())
 
 
 def publish(s, now):
@@ -62,7 +78,8 @@ def publish(s, now):
 
     The caller owns the transaction.
     """
-    overdue = overdue_cases(s, now)
+    cases, active = _observe(s)
+    overdue = overdue_cases(s, now, cases)
     for (incident_id, host_id), state in overdue.items():
         severity = state['severity'] if state['severity'] in SEVERITIES else 'high'
         notifications.publish(
@@ -71,7 +88,7 @@ def publish(s, now):
             subject_revision='overdue:' + repr(state['deadline']) + ':' + severity,
             severity=severity, reason=message(state['severity']),
             deep_link='#servers/' + host_id + '/security', minimum_role='admin', now=now)
-    for incident_id, host_id in sorted(_active(s) - set(overdue)):
+    for incident_id, host_id in sorted(active - set(overdue)):
         notifications.publish(
             s, source=SOURCE, kind=KIND, subject_type=incidents.NOTIFICATION_SUBJECT,
             subject_id=incident_id, host_id=host_id, subject_revision='resolved',

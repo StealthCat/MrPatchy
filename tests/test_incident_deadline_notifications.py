@@ -179,3 +179,28 @@ def test_only_overdue_cases_publish(case):
     with Session() as s:
         assert set(producer.overdue_cases(s, now + 61)) == {(case, HOST), (other, 'b')}
 
+
+
+def test_one_statement_without_deadlines_and_one_per_case(case):
+    """The pass shares the leader's 30 s budget (#181): one read, plus one projection per case."""
+    from sqlalchemy import event
+    from app.db import engine
+    statements = []
+
+    def observe(conn, cursor, statement, *args):
+        statements.append(statement)
+    now = time.time()
+    event.listen(engine, 'before_cursor_execute', observe)
+    try:
+        with Session() as s:
+            producer.publish(s, now)
+            assert len(statements) == 1, statements
+            s.rollback()
+        prioritize(case, 'high', now + 3600)
+        statements.clear()
+        with Session() as s:
+            producer.publish(s, now)
+            assert len(statements) == 2, statements
+            s.rollback()
+    finally:
+        event.remove(engine, 'before_cursor_execute', observe)
