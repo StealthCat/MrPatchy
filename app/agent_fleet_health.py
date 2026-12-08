@@ -123,6 +123,44 @@ def _record(telemetry, key):
     return record if isinstance(record, dict) and record.get('version') == 1 else None
 
 
+# The fixed paths the agent may report in ``mount_capacity`` (target/agent.py SEPARATE_MOUNTS, #2089).
+SEPARATE_MOUNT_PATHS = ('/boot', '/boot/efi', '/var')
+
+
+def separate_mounts(telemetry):
+    """Validate the agent's separate-mount capacity record. Pure and redacted.
+
+    Returns None when the record is absent (older agents) or malformed as a whole (wrong
+    version, not a list, an unexpected or duplicated path). Otherwise returns one entry per
+    fixed path: ``{'mount': 'separate', 'disk': ..., 'inodes': ..., 'inodes_applicable': bool}`` with
+    validated capacity (``None`` when unknown), ``{'mount': 'not-separate'}``, or ``{'mount': 'unknown'}`` for a
+    path the agent could not read or did not report.
+    """
+    record = _record(telemetry, 'mount_capacity') if isinstance(telemetry, dict) else None
+    paths = record.get('paths') if record is not None else None
+    if not isinstance(paths, list) or len(paths) > len(SEPARATE_MOUNT_PATHS):
+        return None
+    result = {}
+    for entry in paths:
+        path = entry.get('path') if isinstance(entry, dict) else None
+        if path not in SEPARATE_MOUNT_PATHS or path in result:
+            return None
+        mount = entry.get('mount')
+        if mount == 'separate':
+            gaps = entry.get('gaps')
+            # File systems without inode accounting (vfat EFI partitions) report f_files=0; the agent
+            # records that as an 'unsupported' inode gap, which is not-applicable rather than unknown.
+            unsupported = isinstance(gaps, list) and {'signal': 'inodes', 'reason': 'unsupported'} in gaps
+            result[path] = {'mount': 'separate', 'disk': _capacity(entry.get('bytes'), 'bytes'),
+                            'inodes': _capacity(entry.get('inodes'), 'inodes'),
+                            'inodes_applicable': not unsupported}
+        elif mount == 'not-separate':
+            result[path] = {'mount': 'not-separate'}
+        else:
+            result[path] = {'mount': 'unknown'}
+    return {path: result.get(path, {'mount': 'unknown'}) for path in SEPARATE_MOUNT_PATHS}
+
+
 def resources(telemetry, telemetry_state):
     """Summarize the agent's retained resource observations. Pure, advisory and redacted.
 

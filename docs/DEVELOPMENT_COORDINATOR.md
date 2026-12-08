@@ -96,13 +96,21 @@ every applicable check must pass before the coordinator merges.
 
 ## Coordinator ownership and integration
 
-Designate one coordinator, not one coordinator per worker. Use a persistent
-GitHub coordination issue for session identity, UTC checkpoints, active PR,
-head/base, validation and explicit handoffs. Never overlap coordinator sessions.
-Comments and AGENTS.md are advisory coordination, not atomic locks or changes to
-GitHub permissions. Requiring `integration-version` and the other applicable CI
-checks in repository protection would enforce the check requirement at GitHub;
-this workflow does not itself configure repository protection.
+Designate one coordinator, not one coordinator per worker. Never overlap coordinator
+sessions. For each merge group, create or reuse exactly one dedicated GitHub
+coordination issue, link it from the integration PR, and record session identity,
+UTC checkpoints, member PRs, exact head/base, validation, dependencies, handoffs
+and next action there. A group is either one PR or one integration batch; do not
+create a separate coordination issue for each member of a batch. Keep #1032 as
+the repository-wide worker-stream roster/index only, not as an integration log.
+Keep the group issue open while its integration PR is open. Once that PR closes,
+verify and record the merge outcome, version, checks and issue closures, then close
+the group issue. If the integration PR closes unmerged, record why and leave
+unfinished implementation issues open. Comments and AGENTS.md are advisory
+coordination, not atomic locks or changes to GitHub permissions. Requiring
+`integration-version` and other applicable CI checks in repository protection
+would enforce the check requirement at GitHub; this workflow does not itself
+configure repository protection.
 
 Accept a worker's ready handoff and prepare one integration at a time: a single PR, or a batch of up to 8 independent ready PRs as described in AGENTS.md (Batched integration). Review actual scope
 and dependencies, merge current main into the branch without rewriting commits,
@@ -164,10 +172,13 @@ Read current main, AGENTS.md, CONTRIBUTING.md, docs/DEVELOPMENT_COORDINATOR.md a
 docs/SECURITY_IMPLEMENTATION.md. Follow the coordinator role rather than the
 implementation-worker role.
 
-Refresh all open issues/PRs, ownership checkpoints, comments, reviews, dependencies
-and CI results. Record your session identity and UTC checkpoint in the persistent
-coordination issue. If another coordinator is active, obtain an explicit handoff
-before integrating; never run two integrations concurrently.
+Refresh all open issues/PRs, worker ownership, comments, reviews, dependencies and
+CI results. Reconcile the #1032 worker roster, then identify the one open merge-group
+coordination issue for the active integration. If none exists, create one before
+integration and link it from the PR; do not create a second issue for that group.
+Record session identity and UTC checkpoints in the group issue. If another
+coordinator or integration is active, obtain an explicit handoff before proceeding;
+never run two integrations concurrently.
 
 Reconcile the four-stream implementation roster in #1032. Follow the Implementation
 capacity section of docs/DEVELOPMENT_COORDINATOR.md for explicit parks, ready
