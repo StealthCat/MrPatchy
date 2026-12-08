@@ -1066,7 +1066,7 @@ Controller web instances are listed separately. When `MRPATCHY_EXPECTED_CONTROLL
 is set, each listed controller that is missing, stale, stopped, has an invalid or
 unrecognized report, or runs a different version raises one administrator-only
 in-app notification, which resolves
-when it reports again. An invalid setting raises its own notification. These notifications grant no readiness, failover or response authority. Activity →
+when it reports again. An invalid setting raises its own notification. These notifications grant no readiness, failover or response authority. Deployment health also reports display-only controller eligibility from fresh heartbeat, matching version, membership protocol and schema evidence. Older controllers without protocol/schema evidence appear invalid until updated and restarted. Roles, leadership, failure domains and host-level redundancy remain unassessed; this display never promotes, demotes, fences or routes controllers. Activity →
 Workers → Endpoint agents now shows root filesystem space and inodes, available
 memory, CPU/memory pressure, and the kernel's clock-discipline state and maximum
 error from retained telemetry. The clock indicator uses read-only adjtimex() data;
