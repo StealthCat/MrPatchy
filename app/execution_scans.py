@@ -39,8 +39,12 @@ class Trigger(Base):
     detail:Mapped[str]=mapped_column(Text,default='')
 
 
-def policy(s,host_id):
-    row=s.get(Setting,'execution-scan-policy:'+host_id)
+_UNREAD=object()
+
+
+def policy(s,host_id,row=_UNREAD):
+    """Effective policy. ``row`` lets a batch caller pass the setting it already read (None when absent)."""
+    if row is _UNREAD:row=s.get(Setting,'execution-scan-policy:'+host_id)
     return {**DEFAULT,**(row.value if row else {})}
 
 
