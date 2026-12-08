@@ -8,7 +8,6 @@ import logging
 import threading
 import time
 import uuid
-import math
 import re
 from sqlalchemy import select, delete, update
 from . import host_lifecycle,response_status,worker_health, app_probes, notifications
@@ -18,6 +17,7 @@ from target.bridge import AGENT_FILES, AGENT_DROPIN
 from .agent_spool_health import counter_epoch
 from .security import unseal
 from .coordination import Lock
+from .posture import MAX_COLLECTED_AT
 log=logging.getLogger(__name__)
 stop=threading.Event()
 host_locks={}; locks_guard=threading.Lock()
@@ -178,6 +178,14 @@ def record_behavior(s,h,p,observed):
         s.add(Behavior(id=key,host_id=h.id,evidence=e,first_seen=observed,last_seen=observed))
         s.flush()
 
+def collector_time(value):
+    """True for an int/float epoch time strictly inside (-MAX_COLLECTED_AT, MAX_COLLECTED_AT).
+
+    A range comparison rather than math.isfinite: an int too large for a float would raise
+    OverflowError there, and an absurd but finite time would otherwise be stored. NaN and
+    +/-inf fail the comparison. Existing int/float type checks (including bool) are kept."""
+    return isinstance(value,(int,float)) and -MAX_COLLECTED_AT<value<MAX_COLLECTED_AT
+
 def ingest_events(s,h,snapshot):
     from . import execution_scans
     execution_policy=execution_scans.policy(s,h.id)
@@ -186,7 +194,7 @@ def ingest_events(s,h,snapshot):
     if not isinstance(events,list) or len(events)>8: raise ValueError('Invalid event batch')
     for event in events:
         eid=str(uuid.UUID(event['id']));observed=event['observed']
-        if not isinstance(observed,(int,float)) or not math.isfinite(observed) or observed>time.time()+120: raise ValueError('Invalid event time')
+        if not collector_time(observed) or observed>time.time()+120: raise ValueError('Invalid event time')
         key=hashlib.sha256((h.id+eid).encode()).hexdigest()
         if not s.get(Observation,key):
             for process in event.get('processes',[]): record_behavior(s,h,process,observed)
@@ -258,7 +266,7 @@ def ebpf_diagnostic_current(status,diagnostic):
     # A tagged status comes from a collector that tags every warning it records.
     if diagnostic.get('instance')!=current:return False
     at,since=diagnostic.get('at'),status.get('since')
-    numeric=lambda value:isinstance(value,(int,float)) and not isinstance(value,bool) and math.isfinite(value)
+    numeric=lambda value:not isinstance(value,bool) and collector_time(value)
     return not (status.get('state')=='active' and numeric(at) and numeric(since) and at<since)
 
 def collector_finding(error):
@@ -276,7 +284,7 @@ def ingest(s,h,snapshot,include_inventory=True):
     if not t: raise RuntimeError('Collector has not produced telemetry yet')
     for name in ('collected','hashed_at'):
         value=t.get(name,0)
-        if not isinstance(value,(int,float)) or not math.isfinite(value):
+        if not collector_time(value):
             raise ValueError('Invalid telemetry timestamp: '+name)
     if t.get('collected',0)>time.time()+120: raise RuntimeError('Target clock is ahead; cannot verify telemetry freshness')
     if t.get('collected',0)<h.telemetry.get('collected',0):
