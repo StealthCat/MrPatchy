@@ -7,7 +7,7 @@ import uuid
 from decimal import Decimal
 from contextvars import ContextVar
 from contextlib import contextmanager
-from sqlalchemy import String, Text, Double, Integer, JSON, Index, select, delete, func, and_, case, union_all, update
+from sqlalchemy import String, Text, Double, Integer, JSON, Index, select, delete, func, and_, or_, case, union_all, update
 from sqlalchemy.orm import Mapped, mapped_column
 from .db import Base, Session, Setting, Behavior, Package, Job, config
 from . import ai_pricing
@@ -82,6 +82,17 @@ def prune_history(s, cutoff):
     s.execute(delete(AIRun).where(AIRun.started < cutoff, AIRun.state != 'running'))
 
 
+def runs_for_host(host_id):
+    """Match server AI history, including scores linked before durable membership."""
+    from .update_scores import UpdateScore
+
+    return or_(
+        AIRun.host_id == host_id,
+        AIRun.id.in_(select(AIRunHost.run_id).where(AIRunHost.host_id == host_id)),
+        AIRun.id.in_(select(UpdateScore.run_id).where(UpdateScore.host_id == host_id)),
+    )
+
+
 def shared_run_ids(s, run_ids):
     """Return the visible runs with score or membership links to multiple servers."""
     if not run_ids:
@@ -115,17 +126,19 @@ TIMING_SUMMARY_EVENT_LIMIT = 2048
 _TIMING_MESSAGE = re.compile(r'([a-z ]{1,32}): ([0-9]{1,16}\.[0-9]{3}) ms; outcome=(complete|error)')
 
 
-def triage_timing_summary(s, limit, purpose='triage'):
+def triage_timing_summary(s, limit, purpose='triage', *, host_id=None):
     """Summarize a bounded sample of retained timing events for one AI activity.
 
     Process triage is the default; update scoring records the same stage events.
     """
     if purpose not in TIMING_SUMMARY_PURPOSES:
         raise ValueError('unsupported timing summary purpose')
+    runs = select(AIRun.id).where(
+        AIRun.purpose == purpose, AIRun.state.in_(('complete', 'error')), AIRun.finished > 0)
+    if host_id is not None:
+        runs = runs.where(runs_for_host(host_id))
     sampled_runs = (
-        select(AIRun.id)
-        .where(AIRun.purpose == purpose, AIRun.state.in_(('complete', 'error')), AIRun.finished > 0)
-        .order_by(AIRun.started.desc(), AIRun.id)
+        runs.order_by(AIRun.started.desc(), AIRun.id)
         .limit(limit)
         .cte('sampled_timing_runs')
     )

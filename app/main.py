@@ -3096,13 +3096,15 @@ def delete_patch_schedule(schedule_id:str,body:ScheduleRevision,user=Depends(adm
 
 @app.get('/api/ai/triage/timings')
 def ai_triage_timings(limit: int = ai_runs.TIMING_SUMMARY_RUN_LIMIT, purpose: str = 'triage',
-                      user=Depends(admin_user)):
+                      host_id: str | None = None, user=Depends(admin_user)):
     if not 1 <= limit <= ai_runs.TIMING_SUMMARY_RUN_LIMIT:
         raise HTTPException(400, 'Invalid timing sample limit')
     if purpose not in ai_runs.TIMING_SUMMARY_PURPOSES:
         raise HTTPException(400, 'Invalid timing summary activity')
     with Session() as s:
-        return ai_runs.triage_timing_summary(s, limit, purpose)
+        if host_id is not None:
+            host_id = host_or_404(s, host_id, options=[load_only(Host.id)]).id
+        return ai_runs.triage_timing_summary(s, limit, purpose, host_id=host_id)
 
 
 @app.get('/api/ai/runs')
@@ -3117,9 +3119,7 @@ def ai_run_list(purpose:str='',host_id:str='',offset:int=0,limit:int=50,state:st
         if state:query=query.where(ai_runs.AIRun.state==state)
         if host_id:
             host_or_404(s,host_id)
-            query=query.where((ai_runs.AIRun.host_id==host_id)|ai_runs.AIRun.id.in_(
-                select(ai_runs.AIRunHost.run_id).where(ai_runs.AIRunHost.host_id==host_id))|ai_runs.AIRun.id.in_(
-                select(update_scores.UpdateScore.run_id).where(update_scores.UpdateScore.host_id==host_id)))
+            query=query.where(ai_runs.runs_for_host(host_id))
         rows=list(s.scalars(query.order_by(ai_runs.AIRun.started.desc(),ai_runs.AIRun.id).offset(offset).limit(limit+1)))
         receipts=ai_runs.call_receipts(s,[r.id for r in rows[:limit]])
         shared=ai_runs.shared_run_ids(s,[r.id for r in rows[:limit]])
