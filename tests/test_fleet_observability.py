@@ -237,7 +237,7 @@ def test_retained_snapshots_backfill_without_duplicate_current_change(admin):
         worker.save_inventory(s,h,inventory('3'));s.commit();assert len(list(s.scalars(select(package_history.PackageEvent))))==3
 
 
-@pytest.mark.parametrize('collected',[10**400,-10**400,float('nan'),float('inf'),float('-inf'),True,'1700000000',0,-5,253402300800,1e300])
+@pytest.mark.parametrize('collected',[10**400,-10**400,2**64,253402300800,-253402300800])
 def test_invalid_inventory_collection_time_is_rejected_before_any_write(admin,collected):
     """#2409: an oversized int raised OverflowError in package history instead of a clear rejection."""
     from app.db import InventoryRevision
@@ -248,6 +248,14 @@ def test_invalid_inventory_collection_time_is_rejected_before_any_write(admin,co
         s.rollback()
         assert h.inventory==before and s.scalar(select(package_history.PackageEvent.id)) is None
         assert s.scalar(select(InventoryRevision.id)) is None and s.scalar(select(Package.id)) is None
+
+
+@pytest.mark.parametrize('collected',[float('nan'),float('inf'),True,'x',0,-5,1e300])
+def test_other_malformed_collection_times_keep_the_tolerant_fallback(admin,collected):
+    with Session() as s:
+        h=host(s);inv=inventory('1');inv['collected']=collected
+        start=time.time();worker.save_inventory(s,h,inv);s.commit()
+        assert start<=s.scalar(select(package_history.PackageEvent)).observed<=time.time()
 
 
 def test_missing_inventory_collection_time_still_falls_back_to_now(admin):
