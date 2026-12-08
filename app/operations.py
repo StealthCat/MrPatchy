@@ -433,6 +433,10 @@ def collect_alerts(now=None,observing_since=None):
         ai_provider_backoff.publish_notification(s,cfg,now)
         from . import deadline_notifications
         deadline_notifications.publish(s,hosts,cfg,now,lambda *args:_operational_notification(s,*args),published)
+        # In-app only: fixed text naming the case severity; never changes the incident (#2357).
+        from . import incident_deadline_notifications
+        try:incident_deadline_notifications.publish(s,now)
+        except ValueError:logging.getLogger(__name__).warning('Skipped in-app incident case deadline notifications')
         for alert in s.scalars(select(Alert).where(Alert.state!='resolved')):
             if alert.id not in active:alert.state='resolved'
         _resolve_operational_notifications(s,published,now)
