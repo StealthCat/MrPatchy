@@ -33,6 +33,7 @@ from . import fleet_queries, operations, incidents, connections, host_lifecycle,
 from .identity import User,consume_otp,new_secret
 from .security import unseal
 from . import rollout_ring_store
+from . import patch_deferral_store
 
 @asynccontextmanager
 async def lifespan(app):
@@ -2453,6 +2454,81 @@ def get_host_freeze(host_id:str,user=Depends(admin_user)):
         return {'host_id':host_id,'frozen':bool(active),'policy_valid':True,'clear_at':clear_at,
                 'active':[{'start':row['start'],'end':row['end'],'reason':row['reason'],'owner':row['owner'],
                            'scope':'fleet' if freezes.fleet_wide(row) else 'server'} for row in active]}
+
+class DeferralCreateInput(BaseModel):
+    model_config={'extra':'forbid'}
+    package:str=Field(max_length=240)
+    version:str|None=Field(default=None,max_length=240)
+    server_ids:list[str]=Field(default_factory=list,max_length=500)
+    reason:str=Field(max_length=200)
+    expires_at:str=Field(max_length=40)
+    expected_revision:str=Field(default='',pattern=r'^(?:[a-f0-9]{64})?$')
+class DeferralReviseInput(BaseModel):
+    model_config={'extra':'forbid'}
+    action:str=Field(pattern=r'^(extended|reviewed|revoked)$')
+    expires_at:str|None=Field(default=None,max_length=40)
+    expected_revision:str=Field(default='',pattern=r'^(?:[a-f0-9]{64})?$')
+DEFERRAL_MALFORMED='Saved package deferrals are malformed; an administrator must repair them before they can change.'
+def deferral_view(s):
+    """Stored package deferrals with state; storage only, never consulted at dispatch (#2457)."""
+    now=time.time()
+    base={'revision':patch_deferral_store.revision(s),'authorizes_dispatch':False,'applied_by_scheduler':False,
+          'note':'Deferrals are recorded for review only. Scheduling does not consult them yet, so they do not change what is dispatched.'}
+    try: rows=patch_deferral_store.load(s)
+    except ValueError: return {**base,'deferrals':[],'servers':{},'policy_valid':False,'error':DEFERRAL_MALFORMED}
+    ids={item for row in rows for item in (row['deferral'].get('server_ids') if isinstance(row['deferral'].get('server_ids'),list) else []) if isinstance(item,str)}
+    servers=freeze_live_servers(s,ids)
+    return {**base,'deferrals':patch_deferral_store.view(rows,now,servers),'servers':servers,'policy_valid':True}
+def deferral_write(s,expected):
+    """Current rows under the deferral lock, refusing stale or malformed state."""
+    if expected!=patch_deferral_store.revision(s):raise HTTPException(409,'Package deferrals changed; reload them before editing')
+    try: return patch_deferral_store.load(s)
+    except ValueError: raise HTTPException(409,DEFERRAL_MALFORMED) from None
+def deferral_commit(s,action,user,rows,before,changed,expected):
+    patch_deferral_store.save(s,rows)
+    audit(s,action,json.dumps({'actor':user['username'],'id':(changed or before)['id'],'before':before,'after':changed,
+                               'previous_revision':expected},sort_keys=True))
+    s.commit()
+@app.get('/api/operations/deferrals')
+def get_deferrals(user=Depends(admin_user)):
+    with Session() as s: return deferral_view(s)
+@app.post('/api/operations/deferrals')
+def create_deferral(body:DeferralCreateInput,user=Depends(admin_user)):
+    try: expires=freezes.parse_instant(body.expires_at)
+    except (ValueError,OverflowError) as error: raise HTTPException(400,'expires_at: '+str(error))
+    with worker.Lock('patch-deferral-config'),Session() as s:
+        rows=deferral_write(s,body.expected_revision)
+        unknown=sorted(set(body.server_ids)-set(freeze_live_servers(s,[item for item in body.server_ids if isinstance(item,str)])))
+        if unknown:raise HTTPException(400,'Unknown or deleted server: '+unknown[0])
+        after,row=patch_deferral_store.create(rows,body.package,body.version,body.server_ids,user['username'],body.reason,time.time(),expires)
+        if after is None:raise HTTPException(400,row)
+        deferral_commit(s,'package deferral created',user,after,None,row,body.expected_revision)
+        return {**deferral_view(s),'id':row['id']}
+@app.post('/api/operations/deferrals/{deferral_id}/revise')
+def revise_deferral(deferral_id:str,body:DeferralReviseInput,user=Depends(admin_user)):
+    expires=None
+    if body.action=='extended':
+        if body.expires_at is None:raise HTTPException(400,'An extension requires expires_at')
+        try: expires=freezes.parse_instant(body.expires_at)
+        except (ValueError,OverflowError) as error: raise HTTPException(400,'expires_at: '+str(error))
+    elif body.expires_at is not None:raise HTTPException(400,'Only an extension takes expires_at')
+    with worker.Lock('patch-deferral-config'),Session() as s:
+        rows=deferral_write(s,body.expected_revision)
+        index=patch_deferral_store.find(rows,deferral_id)
+        if index is None:raise HTTPException(404,'Deferral not found')
+        before=rows[index]
+        after,row=patch_deferral_store.revise(rows,deferral_id,body.action,user['username'],time.time(),expires)
+        if after is None:raise HTTPException(400,row)
+        deferral_commit(s,'package deferral '+body.action,user,after,before,row,body.expected_revision)
+        return deferral_view(s)
+@app.delete('/api/operations/deferrals/{deferral_id}')
+def delete_deferral(deferral_id:str,expected_revision:str=Query('',pattern=r'^(?:[a-f0-9]{64})?$'),user=Depends(admin_user)):
+    with worker.Lock('patch-deferral-config'),Session() as s:
+        rows=deferral_write(s,expected_revision)
+        after,row=patch_deferral_store.remove(rows,deferral_id,time.time())
+        if after is None:raise HTTPException(404 if row is None else 400,row or 'Deferral not found')
+        deferral_commit(s,'package deferral deleted',user,after,row,None,expected_revision)
+        return deferral_view(s)
 
 class NotificationInput(BaseModel):
     enabled:bool=False

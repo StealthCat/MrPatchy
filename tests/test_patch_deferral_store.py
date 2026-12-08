@@ -1,0 +1,227 @@
+"""Stored package patch deferrals and their administrator API (#2457, part of #340)."""
+import datetime as dt
+import json
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from app import patch_deferral_store as store, patch_deferrals
+from app.db import Audit, Host, Session, Setting
+from app.identity import User
+from app.main import app
+from app.security import password_hash
+
+URL = '/api/operations/deferrals'
+
+
+def iso(epoch):
+    return dt.datetime.fromtimestamp(epoch, dt.timezone.utc).isoformat()
+
+
+def add_hosts(*ids, deleted=()):
+    with Session() as s:
+        for host_id in ids:
+            s.add(Host(id=host_id, name='srv-'+host_id, address='192.0.2.1', fingerprint='', state='online',
+                       deleted_at=time.time() if host_id in deleted else 0))
+        s.commit()
+
+
+def revision(client):
+    return client.get(URL).json()['revision']
+
+
+def create(client, **fields):
+    body = {'package': 'openssl', 'reason': 'Vendor certification pending', 'expires_at': iso(time.time()+7*86400),
+            'expected_revision': revision(client), **fields}
+    return client.post(URL, json=body)
+
+
+def login(username, role='admin'):
+    with Session() as s:
+        s.add(User(username=username, password=password_hash(username+'-password'), role=role))
+        s.commit()
+    other = TestClient(app)
+    result = other.post('/api/login', json={'username': username, 'password': username+'-password'})
+    assert result.status_code == 200
+    other.headers['X-CSRF-Token'] = result.json()['csrf']
+    return other
+
+
+def audits(action):
+    with Session() as s:
+        return [json.loads(row.detail) for row in s.scalars(select(Audit).where(Audit.action == action))]
+
+
+# ---- Pure store helpers ----
+
+def test_store_create_revise_remove_keep_ids_history_and_bounds():
+    now = 1_000_000.0
+    rows, row = store.create([], 'curl', None, [], 'alice', 'r', now, now+3600)
+    assert len(rows) == 1 and len(row['id']) == store.ID_LENGTH and row['history'][0]['action'] == 'created'
+    revised, changed = store.revise(rows, row['id'], 'reviewed', 'bob', now+1)
+    assert changed['id'] == row['id'] and [item['action'] for item in changed['history']] == ['created', 'reviewed']
+    assert changed['history'][1]['before'] == row['deferral']['digest'] == changed['history'][0]['after']
+    assert store.revise(rows, 'missing', 'revoked', 'bob', now) == (None, None)
+    assert store.revise(rows, row['id'], 'reviewed', 'ALICE', now+1)[0] is None
+    # An active deferral cannot be deleted; a revoked or expired one can.
+    assert store.remove(revised, row['id'], now+2)[0] is None
+    assert store.remove(revised, row['id'], now+3600)[0] == []
+    revoked, _ = store.revise(revised, row['id'], 'revoked', 'alice', now+2)
+    assert store.remove(revoked, row['id'], now+2)[0] == []
+    full = [{'id': str(i).zfill(32), 'deferral': {}, 'history': []} for i in range(store.MAX_DEFERRALS)]
+    assert store.create(full, 'curl', None, [], 'alice', 'r', now, now+60) == (None, f'At most {store.MAX_DEFERRALS} deferrals can be stored; delete ended deferrals first')
+    long_history = [{**row, 'history': [row['history'][0]]*store.MAX_HISTORY}]
+    assert store.revise(long_history, row['id'], 'revoked', 'alice', now+1)[0] is None
+
+
+def test_load_rejects_malformed_containers_but_keeps_tampered_rows_as_invalid(client):
+    rows, row = store.create([], 'curl', None, [], 'alice', 'r', time.time(), time.time()+3600)
+    tampered = {**row, 'deferral': {**row['deferral'], 'reason': 'changed'}}
+    with Session() as s:
+        store.save(s, [tampered]); s.commit()
+        assert store.view(store.load(s), time.time(), {})[0]['state'] == 'invalid'
+        for value in ({'deferrals': 'x'}, [], {'deferrals': [{'id': 'short', 'deferral': {}, 'history': []}]},
+                      {'deferrals': [row, row]}, {'deferrals': [{**row, 'history': None}]}):
+            s.merge(Setting(key=store.KEY, value=value)); s.commit()
+            with pytest.raises(ValueError):
+                store.load(s)
+
+
+# ---- API ----
+
+def test_create_list_review_revoke_and_delete_with_audit(admin):
+    add_hosts('db1', 'web1')
+    response = create(admin, version='3.0.13-1', server_ids=['db1', 'db1'])
+    assert response.status_code == 200
+    body = response.json()
+    assert body['authorizes_dispatch'] is False and body['applied_by_scheduler'] is False and body['policy_valid'] is True
+    item = body['deferrals'][0]
+    assert item['id'] == body['id'] and item['state'] == 'active' and item['scope'] == 'server'
+    assert item['deferral']['owner'] == 'admin' and item['deferral']['server_ids'] == ['db1']
+    assert item['deferral']['created_at'] == pytest.approx(time.time(), abs=5)
+    assert body['servers'] == {'db1': 'srv-db1'} and item['missing_servers'] == []
+    assert patch_deferrals.valid(item['deferral'])
+
+    # The owner cannot review their own deferral.
+    own = admin.post(f"{URL}/{item['id']}/revise", json={'action': 'reviewed', 'expected_revision': body['revision']})
+    assert own.status_code == 400 and 'someone other' in own.json()['detail']
+
+    bob = login('bob')
+    reviewed = bob.post(f"{URL}/{item['id']}/revise", json={'action': 'reviewed', 'expected_revision': revision(bob)})
+    assert reviewed.status_code == 200
+    history = reviewed.json()['deferrals'][0]['history']
+    assert [entry['action'] for entry in history] == ['created', 'reviewed'] and history[1]['actor'] == 'bob'
+
+    # An active deferral cannot be deleted before it is revoked.
+    rev = revision(admin)
+    assert admin.delete(f"{URL}/{item['id']}", params={'expected_revision': rev}).status_code == 400
+    revoked = admin.post(f"{URL}/{item['id']}/revise", json={'action': 'revoked', 'expected_revision': rev})
+    assert revoked.status_code == 200 and revoked.json()['deferrals'][0]['state'] == 'revoked'
+    again = admin.post(f"{URL}/{item['id']}/revise", json={'action': 'extended', 'expires_at': iso(time.time()+86400),
+                                                           'expected_revision': revision(admin)})
+    assert again.status_code == 400 and 'revoked' in again.json()['detail']
+    deleted = admin.delete(f"{URL}/{item['id']}", params={'expected_revision': revision(admin)})
+    assert deleted.status_code == 200 and deleted.json()['deferrals'] == []
+
+    assert audits('package deferral created')[0]['after']['id'] == item['id']
+    assert audits('package deferral reviewed')[0]['actor'] == 'bob'
+    assert audits('package deferral revoked')[0]['before']['deferral']['revoked'] is False
+    removed = audits('package deferral deleted')[0]
+    assert removed['before']['deferral']['revoked'] is True and removed['after'] is None
+
+
+def test_create_refuses_bad_input_unknown_servers_and_long_expiry(admin):
+    add_hosts('db1', 'old', deleted={'old'})
+    for fields, status, text in (
+            ({'server_ids': ['missing']}, 400, 'Unknown or deleted server'),
+            ({'server_ids': ['old']}, 400, 'Unknown or deleted server'),
+            ({'expires_at': '2027-01-01T00:00:00'}, 400, 'explicit UTC offset'),
+            ({'expires_at': iso(time.time()+91*86400)}, 400, 'at most 90 days'),
+            ({'expires_at': iso(time.time()-60)}, 400, 'expire after'),
+            ({'package': 'bad name'}, 400, 'package name'),
+            ({'version': 'bad version'}, 400, 'version'),
+            ({'reason': '   '}, 400, 'reason'),
+    ):
+        response = create(admin, **fields)
+        assert response.status_code == status and text in response.json()['detail'], fields
+    assert create(admin, owner='mallory').status_code == 422
+    assert admin.get(URL).json()['deferrals'] == [] and audits('package deferral created') == []
+
+
+def test_extension_must_move_later_and_stay_within_90_days(admin):
+    item = create(admin).json()['deferrals'][0]
+    url = f"{URL}/{item['id']}/revise"
+    earlier = admin.post(url, json={'action': 'extended', 'expires_at': iso(time.time()+86400), 'expected_revision': revision(admin)})
+    assert earlier.status_code == 400 and 'later' in earlier.json()['detail']
+    too_long = admin.post(url, json={'action': 'extended', 'expires_at': iso(time.time()+91*86400), 'expected_revision': revision(admin)})
+    assert too_long.status_code == 400
+    assert admin.post(url, json={'action': 'extended', 'expected_revision': revision(admin)}).status_code == 400
+    assert admin.post(url, json={'action': 'revoked', 'expires_at': iso(time.time()+86400),
+                                 'expected_revision': revision(admin)}).status_code == 400
+    assert admin.post(url, json={'action': 'created', 'expected_revision': revision(admin)}).status_code == 422
+    longer = admin.post(url, json={'action': 'extended', 'expires_at': iso(time.time()+30*86400), 'expected_revision': revision(admin)})
+    assert longer.status_code == 200
+    extended = longer.json()['deferrals'][0]
+    assert extended['deferral']['expires_at'] == pytest.approx(time.time()+30*86400, abs=5)
+    assert [entry['action'] for entry in extended['history']] == ['created', 'extended']
+    assert admin.post(f'{URL}/{"0"*32}/revise', json={'action': 'revoked', 'expected_revision': revision(admin)}).status_code == 404
+    assert admin.delete(f'{URL}/{"0"*32}', params={'expected_revision': revision(admin)}).status_code == 404
+
+
+def test_concurrent_writes_require_the_current_revision(admin):
+    rev = revision(admin)
+
+    def save(index):
+        return admin.post(URL, json={'package': f'pkg{index}', 'reason': 'r', 'expires_at': iso(time.time()+3600),
+                                     'expected_revision': rev})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(save, range(2)))
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    assert len(admin.get(URL).json()['deferrals']) == 1 and len(audits('package deferral created')) == 1
+    # A stale revision is still rejected for revise and delete.
+    item = admin.get(URL).json()['deferrals'][0]
+    assert admin.post(f"{URL}/{item['id']}/revise", json={'action': 'revoked', 'expected_revision': rev}).status_code == 409
+    assert admin.delete(f"{URL}/{item['id']}", params={'expected_revision': rev}).status_code == 409
+
+
+def test_tampered_rows_report_invalid_can_be_deleted_and_never_revise(admin):
+    item = create(admin).json()['deferrals'][0]
+    with Session() as s:
+        rows = store.load(s)
+        rows[0]['deferral']['reason'] = 'quietly changed'
+        store.save(s, rows); s.commit()
+    listed = admin.get(URL).json()['deferrals'][0]
+    assert listed['state'] == 'invalid'
+    refused = admin.post(f"{URL}/{item['id']}/revise", json={'action': 'revoked', 'expected_revision': revision(admin)})
+    assert refused.status_code == 400 and 'digest' in refused.json()['detail']
+    assert admin.delete(f"{URL}/{item['id']}", params={'expected_revision': revision(admin)}).status_code == 200
+
+
+def test_malformed_container_is_reported_and_blocks_writes(admin):
+    with Session() as s:
+        s.merge(Setting(key=store.KEY, value={'deferrals': 'broken'})); s.commit()
+    body = admin.get(URL).json()
+    assert body['policy_valid'] is False and body['deferrals'] == [] and 'malformed' in body['error']
+    assert create(admin).status_code == 409
+
+
+def test_deleted_server_is_reported_missing(admin):
+    add_hosts('db1')
+    create(admin, server_ids=['db1'])
+    with Session() as s:
+        s.get(Host, 'db1').deleted_at = time.time(); s.commit()
+    body = admin.get(URL).json()
+    assert body['servers'] == {} and body['deferrals'][0]['missing_servers'] == ['db1']
+
+
+@pytest.mark.parametrize('role', ['viewer', 'operator'])
+def test_non_admins_cannot_read_or_change_deferrals(admin, role):
+    item = create(admin).json()['deferrals'][0]
+    other = login('user-'+role, role)
+    assert other.get(URL).status_code == 403
+    assert other.post(URL, json={'package': 'curl', 'reason': 'r', 'expires_at': iso(time.time()+60)}).status_code == 403
+    assert other.post(f"{URL}/{item['id']}/revise", json={'action': 'revoked'}).status_code == 403
+    assert other.delete(f"{URL}/{item['id']}").status_code == 403

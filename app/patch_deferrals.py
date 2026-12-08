@@ -120,6 +120,11 @@ def _state(deferral, now):
     return 'active'
 
 
+def state(deferral, now) -> str:
+    """``active``, ``pending``, ``expired``, ``revoked`` or ``invalid`` at ``now``."""
+    return _state(deferral, now)
+
+
 def _in_scope(deferral, host_id):
     return not deferral['server_ids'] or host_id in deferral['server_ids']
 
