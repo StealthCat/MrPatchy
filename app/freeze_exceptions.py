@@ -63,7 +63,9 @@ def _sha(value):
 
 
 def _number(value):
-    return type(value) in (int, float) and math.isfinite(value)
+    if type(value) not in (int, float): return False
+    try: return math.isfinite(value)
+    except OverflowError: return False  # Huge integers cannot be used as clock values.
 
 
 def _text(value, limit, what):
@@ -210,7 +212,7 @@ def revoke_exception(record, expected_digest, actor, actor_roles, note, now):
 
 def status(record, now):
     """invalid, pending, approved, rejected, revoked or expired (pending/approved past expiry)."""
-    if not verify(record): return 'invalid'
+    if not _number(now) or not verify(record): return 'invalid'
     if record['state'] in ('pending', 'approved') and now >= record['expires_at']: return 'expired'
     return record['state']
 

@@ -1,3 +1,7 @@
+## 1.190.13 — 2026-12-08
+
+1. [PR #2387](https://github.com/StealthCat/MrPatchy/pull/2387): Reject unusable emergency freeze-exception clocks and oversized timestamp conversions, keeping status invalid and verification/refusal paths fail-closed while preserving finite expiry boundaries, review history and explicit non-authorization of dispatch. Compatibility: invalid timestamps now report invalid/false or retain typed refusals instead of appearing approved or raising conversion errors; valid finite values are unchanged. Limits: this pure contract remains unwired; persistence, routes, UI, scheduler integration and broader #340 acceptance remain open, with no schema, runtime dispatch or response-authorization change.
+
 ## 1.190.12 — 2026-12-08
 
 1. [PR #2054](https://github.com/StealthCat/MrPatchy/pull/2054): Reconcile the capability and delivery matrix with merged releases through v1.190.11, including scoped freezes, incident controls, OS-upgrade probing/notices, spool capacity and telemetry, readiness receipts, firmware contracts, and controller/durable-file health. Add matrix maintenance to the coordinator checklist and retain explicit distinctions between delivered behavior, partial contracts and unwired work. Compatibility: documentation-only; no runtime, API, schema, authentication, scheduling or response-authorization changes. Limits: #347 remains open for indexing roadmap issues #512 onward; the matrix does not replace issue, PR or merge-group validation records.
