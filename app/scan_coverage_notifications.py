@@ -57,7 +57,7 @@ from sqlalchemy import func, select, update
 from . import host_lifecycle, notifications
 from .db import Job, Setting
 from .incidents import Scan
-from .security_coverage import assessment
+from .security_coverage import assessment, number
 
 SOURCE = 'security-scan'
 KIND = 'scheduled-scan-coverage'
@@ -144,7 +144,8 @@ def classify(scan, attempt, policy, now):
 
 
 def _valid_time(value, now):
-    return type(value) in (int, float) and math.isfinite(value) and value <= now
+    # ``number`` rejects an int too large for a float instead of raising OverflowError (#2398).
+    return number(value) and value <= now
 
 
 def _enabled_age(policy, now):

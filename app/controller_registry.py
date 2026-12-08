@@ -4,7 +4,6 @@ Display only: a record says a controller process reached the shared database rec
 readiness, cluster membership, serving-role or failover evidence and authorizes nothing.
 """
 import logging
-import math
 import os
 import re
 import threading
@@ -15,6 +14,7 @@ from sqlalchemy import select
 from .coordination import Lock
 from .db import Session, Setting, audit
 from .worker_registry import FRESH_SECONDS, source_version
+from .worker_registry import report_number as _number
 
 log = logging.getLogger(__name__)
 PREFIX = 'controller-node:'  # 16 + 64 hex fits settings.key String(80)
@@ -152,10 +152,6 @@ def _expected_identities():
     raw = os.getenv('MRPATCHY_EXPECTED_CONTROLLER_IDS', '')
     values = [value.strip() for value in raw.split(',')] if raw.strip() else []
     return [v for v in values[:100] if re.fullmatch(IDENTITY, v)]
-
-
-def _number(value):
-    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0 else None
 
 
 def _rank(value, now):

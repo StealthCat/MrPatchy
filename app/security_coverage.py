@@ -8,7 +8,11 @@ from .incidents import Scan,Incident
 ENGINES=('ClamAV','YARA')
 
 
-def number(value):return type(value) in (int,float) and math.isfinite(value)
+def number(value):
+    """Return whether ``value`` is a finite int or float; an int too large for a float is not (#2398)."""
+    if type(value) not in (int,float):return False
+    try:return math.isfinite(value)
+    except OverflowError:return False
 
 
 def assessment(scan,attempt,now,max_age):
