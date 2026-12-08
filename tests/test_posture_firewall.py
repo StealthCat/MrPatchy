@@ -117,6 +117,14 @@ def test_unusable_evidence_is_never_compliant():
         assert all(r['remediation'] is None for r in report['results'])
 
 
+@pytest.mark.parametrize('at',[10**400,-10**400,2**1024,-1,0,253402300800,float('-inf')],ids=['huge','huge_negative','2^1024','negative','zero','year_10000','minus_inf'])
+def test_out_of_range_collection_time_is_unknown_not_an_exception(at):
+    # An oversized int overflows float conversion; it must fail closed like any other unusable timestamp.
+    for evidence in (ev(collected_at=at),{'applicable':False,'source':'probe','collected_at':at}):
+        report=pf.evaluate_firewall(evidence,NOW)
+        assert report['state']=='unknown' and report['counts']['unknown']==4 and report['collected_at'] is None
+
+
 def test_not_applicable_only_when_fresh_and_reporting_no_firewall_state():
     for extra in ({},{'backends':[]},{'inbound_default':{}},{'backends':None,'inbound_default':None}):
         report=pf.evaluate_firewall({'applicable':False,'collected_at':NOW-60,'source':'probe',**extra},NOW)

@@ -15,7 +15,6 @@ Evidence shape (bounded, produced by a future collector):
 across every netfilter input hook it observed (a chain policy or a terminal catch-all rule). A deny on
 any hook is final in netfilter, so an observed deny stays a deny even when other hooks were not read;
 an observed accept does not, because an unread hook could still drop."""
-import math
 import re
 
 from app.posture import DEFAULT_MAX_AGE,FUTURE_SKEW,STATES
@@ -32,6 +31,7 @@ INBOUND_V6=('firewall.inbound_default_ipv6','inbound_default_ipv6','unmatched in
 PERSISTENT=('firewall.enabled_at_boot','enabled_at_boot','every active firewall backend is enabled at boot','Enable the firewall service so its rules load at boot (for example systemctl enable nftables).')
 FIREWALL_RULES=(ACTIVE,INBOUND_V4,INBOUND_V6,PERSISTENT)
 
+_MAX_COLLECTED_AT=253402300800  # year 10000 UTC, the bound posture_evidence.normalize applies at ingest
 _CONTROL=re.compile(r'[\x00-\x1f\x7f]')
 _INCOMPLETE='Firewall evidence is incomplete (a backend was not queried or access was denied)'
 
@@ -45,7 +45,8 @@ def _evidence_problem(evidence,now,max_age):
     if not isinstance(evidence,dict):return 'unknown','No evidence collected'
     if evidence.get('error'):return 'unknown','Collection failed: '+_CONTROL.sub(' ',str(evidence['error']))[:200]
     at=evidence.get('collected_at')
-    if type(at) not in (int,float) or not math.isfinite(at):return 'unknown','Evidence has no valid collection time'
+    # A range check, not math.isfinite: an oversized int would raise OverflowError in float conversion.
+    if type(at) not in (int,float) or not 0<at<_MAX_COLLECTED_AT:return 'unknown','Evidence has no valid collection time'
     if at>now+FUTURE_SKEW:return 'unknown','Evidence collection time is in the future'
     if now-at>max_age:return 'unknown','Evidence is stale'
     if evidence.get('applicable') is False:
