@@ -80,7 +80,12 @@ def _enqueue_active(s,host_id,action,payload=None):
     job_id=stage_job(s,host_id,action,payload); s.commit(); return job_id
 
 def save_inventory(s,h,inv):
-    from . import posture_evidence
+    from . import posture,posture_evidence
+    # Reject before any write: an int this large cannot be converted to a float, bound to
+    # SQL or stored in a MySQL JSON column. Other malformed values keep the tolerant path.
+    collected=inv.get('collected')
+    if type(collected) is int and not -posture.MAX_COLLECTED_AT<collected<posture.MAX_COLLECTED_AT:
+        raise ValueError('Invalid inventory collection time')
     posture_evidence.store(s,h.id,inv.get('ssh_posture'))
     inv={key:value for key,value in inv.items() if key!='ssh_posture'}
     items=package_backend.installed(inv)
