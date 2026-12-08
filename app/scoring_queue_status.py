@@ -80,28 +80,28 @@ def classify(row, signature, now, *, linked_run_state=None):
     return 'eligible', None
 
 
-def _current_candidates(session):
+def _current_candidates(session, *, host_id=None):
     """Yield (package, exact identity) like ``update_scores.scoring_candidates``, without shared memo writes."""
     hosts = {}
     cursor = None
     while True:
-        packages = update_scores.scoring_package_page(session, cursor, CHUNK)
+        packages = update_scores.scoring_package_page(session, cursor, CHUNK, host_id=host_id)
         if not packages:
             return
         cursor = (packages[-1].available_since, packages[-1].id)
         missing = list(dict.fromkeys(p.host_id for p in packages if p.host_id not in hosts))
         if missing:
-            for host_id, inventory in update_scores.scoring_inventory_rows(session, missing):
+            for inventory_host_id, inventory in update_scores.scoring_inventory_rows(session, missing):
                 index = version_index(inventory)
                 context = update_scores._inventory_scoring_context(inventory)
-                hosts[host_id] = update_scores._ScoringHost(host_id, context, index)
+                hosts[inventory_host_id] = update_scores._ScoringHost(inventory_host_id, context, index)
         for package in packages:
             host = hosts.get(package.host_id)
             if host is not None:
                 yield package, update_scores.identity(host, package)
 
 
-def status(session, cfg, now=None):
+def status(session, cfg, now=None, *, host_id=None):
     """Return the scoring queue summary in the caller's session. Read-only."""
     now = time.time() if now is None else now
     signature = _signature(session, cfg)
@@ -132,15 +132,18 @@ def status(session, cfg, now=None):
                 next_eligible_at = float(wait)
         batch.clear()
 
-    for package, key in _current_candidates(session):
+    for package, key in _current_candidates(session, host_id=host_id):
         batch.append((package, key))
         if len(batch) >= CHUNK:
             flush()
     if batch:
         flush()
-    paused = session.scalar(select(func.count()).select_from(Package).where(
+    paused_query = select(func.count()).select_from(Package).where(
         Package.candidate != '', Package.host_id.in_(host_lifecycle.active_ids()),
-        Package.host_id.in_(ai_policy.paused_ids()))) or 0
+        Package.host_id.in_(ai_policy.paused_ids()))
+    if host_id is not None:
+        paused_query = paused_query.where(Package.host_id == host_id)
+    paused = session.scalar(paused_query) or 0
     total = sum(counts.values())
     return {
         'scheduler': _scheduler_state(cfg, configured=signature is not None),

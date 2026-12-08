@@ -67,5 +67,37 @@ module.exports=async(page,capture)=>{
   let_go();release=null;await page.waitForTimeout(200);
   assert.equal(await page.locator('#ai-scoring-queue').count(),0);
   assert.equal(await page.getByText('current pending updates',{exact:false}).count(),0);
+
+  const hosts=await (await page.request.get(new URL('/api/hosts',page.url()).href)).json();
+  const host=hosts[0];
+  assert.ok(host?.id,'A managed test server is required');
+  const scopedPattern='**/api/update-scores/status?*';
+  let scopedUrl,resolveScoped;
+  const hold=new Promise(resolve=>{resolveScoped=resolve;});
+  const scoped=async route=>{
+   scopedUrl=new URL(route.request().url());
+   await hold;
+   return route.fulfill({json:{...base,current_updates:0,unscored:0,paused_server_updates:1,
+    counts:{eligible:0,retry_wait:0,deferred:0,blocked:0,running:0,complete:0},
+    next_eligible_at:null,oldest_waiting_since:null,server_inactive:false}});
+  };
+  await page.route(scopedPattern,scoped);
+  try{
+   const target='/#servers/'+encodeURIComponent(host.id)+'/ai';
+   await page.goto(new URL(target,page.url()).href);
+   const serverNotice=page.locator('#server-tab-body #ai-scoring-queue');
+   await serverNotice.getByText('Loading…',{exact:false}).waitFor();
+   await page.locator('#server-tab-body #ai-log-table').waitFor();
+   resolveScoped();
+   await serverNotice.getByText('1 pending update is excluded from the queue.',{exact:false}).waitFor();
+   assert.equal(scopedUrl.searchParams.get('host_id'),host.id);
+   assert.doesNotMatch(await serverNotice.innerText(),/9 current pending updates/);
+   for(const width of [320,768,1440]){
+    await page.setViewportSize({width,height:1000});
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await serverNotice.scrollIntoViewIfNeeded();
+    await capture('server-ai-scoring-queue-'+width);
+   }
+  }finally{resolveScoped();await page.unroute(scopedPattern,scoped);}
  }finally{release=null;await page.unroute(pattern,handler);}
 };

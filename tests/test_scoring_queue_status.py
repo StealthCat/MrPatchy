@@ -279,9 +279,53 @@ def test_payload_is_counts_only_and_admin_only(client):
     seed()
     login_as(client, 'reader', 'viewer')
     assert client.get(STATUS).status_code == 403
+    assert client.get(STATUS, params={'host_id': 'ready'}).status_code == 403
     client.post('/api/logout')
     login_as(client, 'ops', 'operator')
     assert client.get(STATUS).status_code == 403
+    assert client.get(STATUS, params={'host_id': 'ready'}).status_code == 403
+
+
+@pytest.mark.parametrize(('host', 'expected_class', 'paused', 'inactive'), [
+    ('deferred', 'deferred', 0, False),
+    ('paused', None, 1, False),
+    ('disabled', None, 0, True),
+    ('removed', None, 0, True),
+])
+def test_server_queue_only_reads_the_selected_servers_inventory(
+        admin, monkeypatch, host, expected_class, paused, inactive):
+    seed()
+    with Session() as session:
+        session.get(Host, 'done').deleted_at = time.time()
+        session.commit()
+    requested = 'done' if host == 'removed' else host
+    original = update_scores.scoring_inventory_rows
+    inventory_reads = []
+
+    def observed(session, ids):
+        inventory_reads.extend(ids)
+        return original(session, ids)
+
+    monkeypatch.setattr(update_scores, 'scoring_inventory_rows', observed)
+    monkeypatch.setattr(ai.transport, 'post', no_provider)
+    response = admin.get(STATUS, params={'host_id': requested})
+    assert response.status_code == 200
+    report = response.json()
+    assert report['server_inactive'] is inactive
+    assert report['paused_server_updates'] == paused
+    assert report['current_updates'] == int(expected_class is not None)
+    assert report['counts'] == {kind: int(kind == expected_class) for kind in scoring_queue_status.CLASSES}
+    if expected_class:
+        assert inventory_reads == [requested]
+        assert report['next_eligible_at'] > time.time()
+    else:
+        assert inventory_reads == []
+        assert report['next_eligible_at'] is None
+
+
+def test_unknown_server_is_not_a_fleet_query(admin):
+    assert admin.get(STATUS, params={'host_id': 'missing'}).status_code == 404
+    assert admin.get(STATUS, params={'host_id': ''}).status_code == 404
 
 
 def test_admin_endpoint_reports_counts_without_private_data(admin):
