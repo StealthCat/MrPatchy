@@ -16,7 +16,10 @@ Evidence shape (bounded, produced by a future collector; secrets are never part 
 file paths are not accepted. Every Linux host has local accounts, so `applicable: false` is not trusted."""
 import re
 
-from app.posture import DEFAULT_MAX_AGE,FUTURE_SKEW,MAX_COLLECTED_AT,STATES,valid_collected_at
+import app.posture as posture
+from app.posture import DEFAULT_MAX_AGE,FUTURE_SKEW,STATES,valid_collected_at
+
+MAX_COLLECTED_AT=posture.MAX_COLLECTED_AT
 
 RULESET_VERSION=1
 MAX_ACCOUNTS=10000
