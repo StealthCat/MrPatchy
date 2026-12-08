@@ -1,3 +1,7 @@
+## 1.190.15 — 2026-12-08
+
+1. [PR #2391](https://github.com/StealthCat/MrPatchy/pull/2391): Make SSH posture evidence evaluation and ingest share one bounded collection-time check; invalid or out-of-range timestamps now yield unknown instead of raising an overflow. Compatibility: valid evidence and stored-report behavior remain unchanged because ingest already enforced the same bound; no schema, route, agent, authentication, scheduling, AI or response change. Limits: the sibling posture evaluators tracked in #2390 remain for follow-up; no runtime authorization behavior is changed.
+
 ## 1.190.14 — 2026-12-08
 
 1. [PR #2389](https://github.com/StealthCat/MrPatchy/pull/2389): Reject oversized incident-suppression timestamps with the existing typed refusals, invalid verification/evaluation results and visible detections, while retaining finite timestamp and expiry-boundary behavior. Compatibility: malformed or unrepresentable times now fail closed; valid integer and float behavior, record format, digests, scope and authorization results remain unchanged. Limits: contract-only change with no schema or API shape change; persistence integration is a separate PR, and notification/attention wiring remains in #343.

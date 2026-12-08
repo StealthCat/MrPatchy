@@ -23,7 +23,7 @@ def normalize(raw):
     if set(raw)-{'version','collected_at','source','settings','error'}:
         return dict(value,error='Unsupported SSH collection format')
     at=raw.get('collected_at')
-    if type(at) not in (int,float) or not 0<at<253402300800:
+    if not posture.valid_collected_at(at):
         return dict(value,error='SSH evidence has no valid collection time')
     value['collected_at']=at
     if type(raw.get('version')) is not int or raw['version']!=1:return dict(value,error='Unsupported SSH collection format')
