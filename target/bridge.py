@@ -198,10 +198,11 @@ MAC_PROFILE_LINE=re.compile(rb'(?:[^\n]*) \(([a-z_]{1,32})\)')
 
 def mac_read(path,limit,nofollow=False):
     """Read at most ``limit`` bytes; raise ValueError when the file is larger. securityfs
-    and sysfs report size 0, so read until EOF instead of trusting stat."""
-    fd=os.open(path,os.O_RDONLY|os.O_CLOEXEC|os.O_NOCTTY|(os.O_NOFOLLOW if nofollow else 0))
+    and sysfs report size 0, so read until EOF instead of trusting stat. O_NONBLOCK keeps
+    a FIFO or device at a fixed path from blocking the open before the type check."""
+    fd=os.open(path,os.O_RDONLY|os.O_CLOEXEC|os.O_NOCTTY|os.O_NONBLOCK|(os.O_NOFOLLOW if nofollow else 0))
     try:
-        if nofollow and not stat.S_ISREG(os.fstat(fd).st_mode):raise ValueError('not a regular file')
+        if not stat.S_ISREG(os.fstat(fd).st_mode) and (nofollow or stat.S_ISFIFO(os.fstat(fd).st_mode)):raise ValueError('not a regular file')
         chunks=[];size=0
         while True:
             chunk=os.read(fd,min(65536,limit+1-size))

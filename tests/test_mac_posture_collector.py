@@ -1,6 +1,8 @@
 """Read-only SELinux/AppArmor posture collection through the bridge (#2429, part of #335)."""
+import json
 import os
 import subprocess
+import sys
 import time
 
 import pytest
@@ -242,3 +244,19 @@ def evaluate(evidence):
 def test_collected_evidence_cross_checks_with_the_rule_family(fs,setup,overall):
     setup(fs)
     assert evaluate(collect())['state']==overall
+
+
+@pytest.mark.parametrize('key',['selinux_config','selinux_enforce','apparmor_enabled','apparmor_profiles'])
+def test_fifo_at_a_fixed_path_does_not_block(fs,key):
+    """A FIFO with no writer must be refused, not block the open (native child, short deadline)."""
+    fs('selinux_enforce','1');fs('selinux_config','SELINUX=enforcing\n');apparmor(fs,'a (enforce)\n')
+    os.unlink(fs.paths[key]);os.mkfifo(fs.paths[key])
+    script=('import json,sys;sys.path.insert(0,sys.argv[1]);from target import bridge;'
+            'bridge.MAC_PATHS=json.loads(sys.argv[2]);print(json.dumps(bridge.mac_posture()))')
+    root=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    done=subprocess.run([sys.executable,'-c',script,root,json.dumps(fs.paths)],capture_output=True,text=True,timeout=10)
+    assert done.returncode==0,done.stderr
+    result=json.loads(done.stdout)
+    if key=='selinux_config':assert result['selinux']=={'present':True,'mode':'enforcing','config_mode':None}
+    elif key=='selinux_enforce':assert result['selinux'] is None
+    else:assert result['apparmor'] is None
