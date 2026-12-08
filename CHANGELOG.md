@@ -1,3 +1,7 @@
+## 1.190.2 — 2026-12-08
+
+1. [PR #2096](https://github.com/StealthCat/MrPatchy/pull/2096): Add an administrator-only, display-only controller serving-eligibility section to deployment health, comparing fresh version, membership-protocol and schema evidence and distinguishing stale, stopped, incompatible, colliding, invalid and expected-but-missing controllers. Compatibility: the API adds `controller_eligibility`, and controller self-reports add protocol/schema evidence; older controllers lacking those fields appear invalid until updated and restarted; no schema migration. Limits: this is evidence only—serving roles, leadership, failure domains and host-level redundancy are not assessed, and no promotion, fencing or routing occurs; broader #451 HA remains incomplete.
+
 ## 1.190.1 — 2026-12-07
 
 1. [PR #2298](https://github.com/StealthCat/MrPatchy/pull/2298): Report update-scoring host-activity acquisition as a retained timing stage, including refused acquisition as an error. Compatibility: no API, schema, scheduling or provider-payload changes; older run histories have no sample. Limits: the metric excludes provider, persistence and guard-release time, is diagnostic rather than a production performance measure, and does not complete database-outage recovery or throughput validation tracked by #2209.

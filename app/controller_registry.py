@@ -61,6 +61,8 @@ class Presence:
                  'version': self.version, 'scheduler': self.scheduler, 'started': self.started,
                  'heartbeat': time.time(), 'uptime_seconds': max(0, time.monotonic() - self.monotonic),
                  'state': state, 'readiness': 'not_assessed'}
+        from .controller_eligibility import evidence  # membership protocol and schema fingerprint (#1972)
+        value.update(evidence())
         with Session() as s:
             s.merge(Setting(key=record_key(self.id), value=value))
             if event:
