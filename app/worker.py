@@ -80,7 +80,10 @@ def _enqueue_active(s,host_id,action,payload=None):
     job_id=stage_job(s,host_id,action,payload); s.commit(); return job_id
 
 def save_inventory(s,h,inv):
-    from . import posture_evidence
+    from . import posture,posture_evidence
+    # Reject before any write: an unrepresentable time cannot be stored or compared safely.
+    if 'collected' in inv and not posture.valid_collected_at(inv['collected']):
+        raise ValueError('Invalid inventory collection time')
     posture_evidence.store(s,h.id,inv.get('ssh_posture'))
     inv={key:value for key,value in inv.items() if key!='ssh_posture'}
     items=package_backend.installed(inv)
