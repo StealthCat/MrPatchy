@@ -1,3 +1,7 @@
+## 1.190.27 — 2026-12-08
+
+1. [PR #2383](https://github.com/StealthCat/MrPatchy/pull/2383): Add a pure, unwired audit and logging posture evaluator for auditd, kernel auditing, loaded rules and persistent log retention. Reuse the shared collection-time bound so oversized or otherwise invalid timestamps return unknown instead of raising, completing the audit/logging sibling guard in #2390. Compatibility: additive evaluator and tests only; no schema, API, authentication, scheduling, AI, UI or response-authorization changes. Limits: target collection, storage, API and UI remain unimplemented; #335 remains open.
+
 ## 1.190.26 — 2026-12-08
 
 1. [PR #2374](https://github.com/StealthCat/MrPatchy/pull/2374): Add a pure, unwired SELinux/AppArmor posture evaluator for confinement state, SELinux runtime and boot modes, and AppArmor enforcement. It uses the shared collection-time bound so oversized or otherwise invalid timestamps return unknown instead of raising OverflowError. Compatibility: additive module, tests and checkpoint only; no schema, API, authentication, scheduling, AI, UI or response-authorization changes. Limits: target collection, storage, API and UI remain unimplemented; #2390 remains partial for the audit/logging sibling guard, and #335 remains open.
