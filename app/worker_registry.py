@@ -225,11 +225,6 @@ def page(offset=0,now=None):
             for key in ('started','heartbeat','uptime_seconds','active_polls','pending_polls','active_ai_tasks','job_capacity','poll_capacity','ai_capacity','ai_http_capacity','control_revision'):
                 value=item[key]
                 if not isinstance(value,(int,float)) or isinstance(value,bool) or not math.isfinite(value) or value<0:item[key]=None
-            scoring_capacity=data.get('scoring_capacity')
-            scoring_tasks=data.get('active_scoring_tasks')
-            item['scoring_capacity']=scoring_capacity if type(scoring_capacity) is int and 1<=scoring_capacity<=8 else None
-            item['active_scoring_tasks']=(scoring_tasks if item['scoring_capacity'] is not None
-                                          and type(scoring_tasks) is int and 0<=scoring_tasks<=scoring_capacity else None)
             item['id']=data.get('id') if isinstance(data.get('id'),str) and re.fullmatch(r'[A-Za-z0-9_.:-]{1,48}',data['id']) else row.key[len(PREFIX):]
             item['active_jobs']=[value for value in data.get('active_jobs',[])[:16] if isinstance(value,str) and len(value)<=64] if isinstance(data.get('active_jobs'),list) else []
             state,reason,age=report_state(data,now)
@@ -241,6 +236,11 @@ def page(offset=0,now=None):
             item['controllable']=state in ('reporting','draining','drained') and bool(re.fullmatch(r'[0-9a-f]{32}',str(data.get('boot_id','')))) and row.key==record_key(item['id']) and control['revision'] is not None
             item['removable']=removable(row,data,state,age)
             item.update(state=state,reason=reason,age_seconds=max(0,age) if age is not None else None,readiness='not_assessed')
+            scoring_capacity=data.get('scoring_capacity')
+            scoring_tasks=data.get('active_scoring_tasks')
+            item['scoring_capacity']=scoring_capacity if type(scoring_capacity) is int and 1<=scoring_capacity<=8 else None
+            item['active_scoring_tasks']=(scoring_tasks if item['scoring_capacity'] is not None
+                                          and type(scoring_tasks) is int and 0<=scoring_tasks<=scoring_capacity else None)
             items.append(item)
     expected,error=expected_workers(now)
     source='configuration' if configured() else 'registrations'
