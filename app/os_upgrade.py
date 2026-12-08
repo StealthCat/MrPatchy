@@ -3,6 +3,10 @@
 Listing and status reads make no target or provider calls. The only target
 call is the read-only Ubuntu offer probe (#1940) that the worker's ``refresh``
 job makes through the bridge; this module classifies its raw outcome.
+
+Fedora (#2440) is report-only: a reviewed ``dnf system-upgrade`` path is shown
+as ``supported`` because nothing verifies that the target release is offered to
+this server, and release plans remain APT-only (``target.release.TRANSITIONS``).
 """
 import math
 import re
@@ -29,6 +33,14 @@ OFFER_REASONS={
     'probe_failed':'the offer check could not be run on the server',
     'unexpected_version':'Ubuntu offered a release other than the supported next LTS',
 }
+# Reviewed Fedora in-place paths whose target has reached general availability
+# (Fedora 45: 2026-11-03). Kept apart from target.release.TRANSITIONS, which the
+# APT release planner executes; nothing plans or runs a Fedora upgrade.
+FEDORA_TRANSITIONS={'43':'44','44':'45'}
+# Editions and spins that upgrade with dnf system-upgrade. rpm-ostree variants
+# (Silverblue, Kinoite, CoreOS, IoT, atomic desktops), containers and unknown
+# variants are never asserted to have that path.
+FEDORA_DNF_VARIANTS=frozenset({'','server','workstation','cloud','kde','xfce','lxqt','cinnamon','i3','budgie','sway','matecompiz','soas','lxde'})
 OFFERED_VERSION=re.compile(r"^New release '(\d{2}\.\d{2}(?:\.\d{1,3})?)(?: LTS)?' available\.$",re.M)
 NOT_OFFERED=re.compile(r'^No new release found\.?$',re.M)
 
@@ -55,6 +67,10 @@ def snapshot(inventory):
         return result
     result.update(valid=True,collected=collected)
     if not result['has_os']:return result
+    fedora=_fedora_path(inv['os'])
+    if fedora is not None:
+        result['detected']=fedora
+        return result
     try:target=release.transition(inv)
     except ValueError as error:
         result['detected']={'status':'unsupported','message':str(error)[:512]}
@@ -68,6 +84,21 @@ def snapshot(inventory):
             item.update(status='supported',message=f"Ubuntu {target['from_version']} to {target['version']} is a supported path, but Ubuntu's offer is only verified when a plan is prepared.")
         result['detected']=item
     return result
+
+
+def _fedora_path(os_text):
+    """Report-only Fedora path, or None when the server is not Fedora."""
+    try:info=release.os_info(os_text)
+    except Exception:return None
+    if info.get('ID')!='fedora':return None
+    version=info.get('VERSION_ID','');variant=info.get('VARIANT_ID','')
+    if variant not in FEDORA_DNF_VARIANTS:
+        return {'status':'unsupported','message':'This Fedora variant is not upgraded with dnf system-upgrade; no in-place path is asserted.'}
+    target=FEDORA_TRANSITIONS.get(version)
+    if not target:
+        return {'status':'unsupported','message':'No reviewed dnf system-upgrade path for fedora '+str(version)[:32]}
+    return {'status':'supported','distribution':'fedora','from_version':version,'to_version':target,
+            'message':f"Fedora {version} to {target} is a supported dnf system-upgrade path; Mr Patchy does not verify the offer or run the upgrade."}
 
 
 def _offer_target(value):
@@ -195,12 +226,15 @@ def status(host,now=None,*,saved=_UNSET):
         kind=detected.get('distribution');version=detected.get('from_version')
         if not isinstance(kind,str) or not isinstance(version,str):
             return {**result,'status':'unknown','message':'Upgrade inventory summary is malformed.'}
-        target=release.TRANSITIONS.get(kind,{}).get(version)
+        if kind=='fedora':
+            target=(FEDORA_TRANSITIONS[version],) if version in FEDORA_TRANSITIONS else None
+        else:target=release.TRANSITIONS.get(kind,{}).get(version)
         if (not target or target[0]!=detected.get('to_version') or
                 detected['status']!=('available' if kind=='debian' else 'supported')):
             return {**result,'status':'unknown','message':'Upgrade inventory summary is malformed.'}
     result={**result,**{k:detected[k] for k in ('status','message','distribution','from_version','to_version') if k in detected}}
-    if detected['status']=='supported':
+    if detected['status']=='supported' and detected.get('distribution')=='ubuntu':
+        # Only Ubuntu has an offer probe; a stray offer never relabels another distribution.
         overlay=_offer_status(value.get('offer'),detected,now)
         if overlay is not None:result.update(overlay)
     return result
