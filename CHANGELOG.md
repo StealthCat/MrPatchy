@@ -1,3 +1,7 @@
+## 1.190.14 — 2026-12-08
+
+1. [PR #2389](https://github.com/StealthCat/MrPatchy/pull/2389): Reject oversized incident-suppression timestamps with the existing typed refusals, invalid verification/evaluation results and visible detections, while retaining finite timestamp and expiry-boundary behavior. Compatibility: malformed or unrepresentable times now fail closed; valid integer and float behavior, record format, digests, scope and authorization results remain unchanged. Limits: contract-only change with no schema or API shape change; persistence integration is a separate PR, and notification/attention wiring remains in #343.
+
 ## 1.190.13 — 2026-12-08
 
 1. [PR #2387](https://github.com/StealthCat/MrPatchy/pull/2387): Reject unusable emergency freeze-exception clocks and oversized timestamp conversions, keeping status invalid and verification/refusal paths fail-closed while preserving finite expiry boundaries, review history and explicit non-authorization of dispatch. Compatibility: invalid timestamps now report invalid/false or retain typed refusals instead of appearing approved or raising conversion errors; valid finite values are unchanged. Limits: this pure contract remains unwired; persistence, routes, UI, scheduler integration and broader #340 acceptance remain open, with no schema, runtime dispatch or response-authorization change.

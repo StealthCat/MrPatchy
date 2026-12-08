@@ -104,6 +104,47 @@ def test_expiry_is_required_bounded_and_enforced():
     assert sup.evaluate(make(), 'host-a', finding(), float('nan'))['outcome'] == 'invalid'
 
 
+@pytest.mark.parametrize('field', ['now', 'expires_at'])
+def test_create_refuses_unrepresentable_times(field):
+    with pytest.raises(sup.SuppressionRefused, match='Times must be finite'):
+        make(**{field: 10**400})
+
+
+def test_revoke_refuses_unrepresentable_time():
+    record = make()
+    with pytest.raises(sup.SuppressionRefused, match='Revocation time'):
+        sup.revoke(record, record['digest'], 'bob', ADMIN, 'Tool removed', 10**400)
+
+
+@pytest.mark.parametrize('value', [10**400, -(10**400)], ids=['positive', 'negative'])
+def test_unrepresentable_evaluation_times_show_detection(value):
+    result = sup.evaluate(make(), 'host-a', finding(), value)
+    assert result['outcome'] == 'invalid'
+    assert not result['suppressed'] and not result['authorizes_execution']
+
+
+@pytest.mark.parametrize('tamper', [
+    lambda r: r.update(created_at=10**400),
+    lambda r: r.update(expires_at=10**400),
+    lambda r: r['history'][0].update(at=10**400),
+])
+def test_records_with_unrepresentable_times_do_not_verify(tamper):
+    record = make()
+    tamper(record)
+    assert not sup.verify(record)
+    result = sup.evaluate(record, 'host-a', finding(), NOW)
+    assert result['outcome'] == 'invalid'
+    assert not result['suppressed'] and not result['authorizes_execution']
+
+
+def test_finite_integer_times_keep_expiry_boundary():
+    now = int(NOW)
+    record = make(now=now, expires_at=now+1)
+    assert sup.verify(record)
+    assert sup.evaluate(record, 'host-a', finding(), now)['outcome'] == 'suppressed'
+    assert sup.evaluate(record, 'host-a', finding(), now+1)['outcome'] == 'expired'
+
+
 def test_only_administrators_create_or_revoke():
     for roles in ((), ('operator',), ('viewer', 'operator'), 'admin', None):
         with pytest.raises(sup.SuppressionRefused): make(actor_roles=roles)
