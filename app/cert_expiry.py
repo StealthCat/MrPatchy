@@ -28,6 +28,9 @@ DEFAULT_WARN_DAYS = 30
 DEFAULT_CRITICAL_DAYS = 7
 DEFAULT_MAX_AGE = 2 * 24 * 3600
 MAX_THRESHOLD_DAYS = 3650
+# Latest instant datetime can represent (9999-12-31T23:59:59Z). Anything outside
+# [0, MAX_TIMESTAMP], non-finite, boolean or non-numeric is not a usable time.
+MAX_TIMESTAMP = 253402300799
 
 STATES = ('valid', 'expiring', 'critical', 'expired', 'not_yet_valid', 'unknown')
 COLLECTOR_STATUSES = ('read', 'missing', 'permission_denied', 'timeout', 'collection_failed')
@@ -95,6 +98,21 @@ def _result(record_path: Any, state: str, reason: str, collected_at: Any = None,
     return result
 
 
+def _timestamp(value: Any) -> float | None:
+    """Return a usable POSIX time as float, or None. Never raises.
+
+    Integers are bounded before conversion, so huge values such as ``10**400``
+    cannot overflow; NaN and infinities fail the range check.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return float(value) if 0 <= value <= MAX_TIMESTAMP else None
+    if isinstance(value, float) and 0.0 <= value <= MAX_TIMESTAMP:
+        return value
+    return None
+
+
 def _thresholds_problem(warn_days: Any, critical_days: Any, max_age: Any) -> str | None:
     for value in (warn_days, critical_days, max_age):
         if isinstance(value, bool) or not isinstance(value, int):
@@ -125,7 +143,8 @@ def classify(
     if not isinstance(record, dict):
         return _result(None, 'unknown', 'malformed_record')
     path = record.get('path')
-    collected_at = record.get('collected_at')
+    # Only a usable time is ever echoed, so every result stays JSON-safe.
+    collected_at = _timestamp(record.get('collected_at'))
     problem = _thresholds_problem(warn_days, critical_days, max_age)
     if problem:
         return _result(path, 'unknown', problem, collected_at)
@@ -134,13 +153,14 @@ def classify(
     status = record.get('status')
     if status not in COLLECTOR_STATUSES:
         return _result(path, 'unknown', 'malformed_record', collected_at)
-    if isinstance(collected_at, bool) or not isinstance(collected_at, (int, float)):
+    if collected_at is None:
         return _result(path, 'unknown', 'missing_collection_time', None)
-    if isinstance(now, bool) or not isinstance(now, (int, float)):
+    current_time = _timestamp(now)
+    if current_time is None:
         return _result(path, 'unknown', 'invalid_now', collected_at)
-    if collected_at > now + 300:
+    if collected_at > current_time + 300:
         return _result(path, 'unknown', 'collection_time_in_future', collected_at)
-    if now - collected_at > max_age:
+    if current_time - collected_at > max_age:
         return _result(path, 'unknown', 'stale', collected_at)
     if status != 'read':
         return _result(path, 'unknown', status, collected_at)
@@ -159,7 +179,7 @@ def classify(
         fingerprint = hashlib.sha256(cert.public_bytes(Encoding.DER)).hexdigest()
     except Exception:  # noqa: BLE001 - any parse failure is unknown, never valid
         return _result(path, 'unknown', 'unparseable', collected_at)
-    current = datetime.fromtimestamp(now, tz=timezone.utc)
+    current = datetime.fromtimestamp(current_time, tz=timezone.utc)
     remaining = (not_after - current).total_seconds()
     days = int(remaining // 86400)
     if current < not_before:

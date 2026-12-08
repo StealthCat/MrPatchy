@@ -1,4 +1,5 @@
 """Contract tests for the pure certificate-expiry classifier (#2337, part of #342)."""
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -137,6 +138,61 @@ def test_stale_future_and_missing_collection_time_are_unknown():
     assert classify(record(good, collected_at=NOW + 3600))['reason'] == 'collection_time_in_future'
     assert classify(record(good, collected_at=None))['reason'] == 'missing_collection_time'
     assert classify(record(good, collected_at=True))['reason'] == 'missing_collection_time'
+
+
+BAD_TIMES = [float('nan'), float('inf'), float('-inf'), 1e100, -1.0, 10**400, -(10**400),
+             ce.MAX_TIMESTAMP + 1, '1800000000', None, True]
+
+
+def strict_json(out):
+    return json.dumps(out, allow_nan=False)
+
+
+@pytest.mark.parametrize('bad', BAD_TIMES, ids=repr)
+def test_unusable_collection_time_is_unknown_and_never_echoed(bad):
+    # #2369: NaN made both freshness comparisons false and returned 'valid'.
+    out = classify(record(pem(make_cert(200)), collected_at=bad))
+    assert (out['state'], out['reason']) == ('unknown', 'missing_collection_time')
+    assert out['collected_at'] is None and out['fingerprint_sha256'] is None
+    strict_json(out)
+
+
+@pytest.mark.parametrize('bad', BAD_TIMES, ids=repr)
+def test_unusable_now_is_unknown_without_raising(bad):
+    out = ce.classify(record(pem(make_cert(200))), now=bad)
+    assert (out['state'], out['reason']) == ('unknown', 'invalid_now')
+    assert out['fingerprint_sha256'] is None
+    strict_json(out)
+
+
+@pytest.mark.parametrize('value', [1e100, 10**400, float('inf')], ids=repr)
+def test_equal_out_of_range_now_and_collection_time_fail_closed(value):
+    out = ce.classify(record(pem(make_cert(200)), collected_at=value), now=value)
+    assert out['state'] == 'unknown'
+    strict_json(out)
+
+
+@pytest.mark.parametrize('bad', [float('nan'), float('inf'), float('-inf'), 10**400], ids=repr)
+def test_early_unknown_results_do_not_echo_unusable_times(bad):
+    timeout = classify(record(None, status='timeout', collected_at=bad))
+    assert timeout['state'] == 'unknown' and timeout['collected_at'] is None
+    thresholds = classify(record(pem(make_cert(200)), collected_at=bad), warn_days=True)
+    assert thresholds['reason'] == 'invalid_thresholds' and thresholds['collected_at'] is None
+    strict_json(timeout)
+    strict_json(thresholds)
+
+
+def test_finite_control_and_range_edges_still_classify():
+    good = pem(make_cert(200))
+    out = classify(record(good))
+    assert (out['state'], out['collected_at']) == ('valid', NOW - 60)
+    strict_json(out)
+    assert classify(record(None, status='timeout'))['collected_at'] == NOW - 60
+    as_int = ce.classify(record(good, collected_at=int(NOW)), now=int(NOW))
+    assert as_int['state'] == 'valid' and as_int['collected_at'] == NOW
+    far = ce.classify(record(good, collected_at=ce.MAX_TIMESTAMP), now=ce.MAX_TIMESTAMP)
+    assert (far['state'], far['reason']) == ('expired', 'past_not_after')
+    strict_json(far)
 
 
 def test_private_key_is_refused_and_not_echoed():
