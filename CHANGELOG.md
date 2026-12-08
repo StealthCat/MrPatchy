@@ -1,3 +1,7 @@
+## 1.190.12 — 2026-12-08
+
+1. [PR #2054](https://github.com/StealthCat/MrPatchy/pull/2054): Reconcile the capability and delivery matrix with merged releases through v1.190.11, including scoped freezes, incident controls, OS-upgrade probing/notices, spool capacity and telemetry, readiness receipts, firmware contracts, and controller/durable-file health. Add matrix maintenance to the coordinator checklist and retain explicit distinctions between delivered behavior, partial contracts and unwired work. Compatibility: documentation-only; no runtime, API, schema, authentication, scheduling or response-authorization changes. Limits: #347 remains open for indexing roadmap issues #512 onward; the matrix does not replace issue, PR or merge-group validation records.
+
 ## 1.190.11 — 2026-12-08
 
 1. [PR #2334](https://github.com/StealthCat/MrPatchy/pull/2334): Add a pure, digest-bound contract for scoped package patch deferrals with owner, reason and a 90-day maximum expiry, second-person review for critical updates, and revision history. Invalid clocks fail closed so expired deferrals do not keep patches withheld. Compatibility: additive module, tests and checkpoint; no schema, API, authentication, scheduling, dispatch or response-authorization change. Limits: the contract is not wired into persistence, routes, scheduling or UI; broader #340 remains open.
