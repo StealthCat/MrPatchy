@@ -1,3 +1,7 @@
+## 1.190.22 — 2026-12-08
+
+1. [PR #2424](https://github.com/StealthCat/MrPatchy/pull/2424): Four pure contracts (revision freshness, CVE exposure windows, firmware policy and rollout-ring admission) now return their documented invalid/unknown outcomes for integer times beyond float range instead of raising `OverflowError`. Compatibility: finite in-range values and existing NaN/infinity handling remain unchanged; no schema, API, agent, scheduling, AI, role, audit or response-authorization change. Limit: these contracts have no runtime callers on main yet, so this hardens their pure interfaces only.
+
 ## 1.190.21 — 2026-12-08
 
 1. [PR #2418](https://github.com/StealthCat/MrPatchy/pull/2418): Reject out-of-range collector event and telemetry timestamps with the existing clear errors, avoid overflow in eBPF diagnostic time comparisons, and retain validation before writes. Compatibility: in-range values, the telemetry zero default, NaN/infinity rejection and existing future-time behavior are unchanged; no schema, API, authentication, scheduling or response-authorization changes. Limit: malformed batches remain rejected without acknowledgment, as before.

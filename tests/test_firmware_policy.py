@@ -184,3 +184,19 @@ def test_exactly_max_layers_is_not_a_conflict():
         + [{'scope': 'device:d1', 'unattended': _opt()}], NOW)
     assert 'too_many_layers' not in pol['conflicts']
     assert fp.authorize_unattended(pol, 'd1', 'install', 'r1', NOW)['allowed']
+
+
+def test_integers_beyond_float_range_are_invalid_not_overflow():
+    # #2423: math.isfinite() on such an int raised OverflowError instead of failing closed.
+    for value in (10**400, -10**400):
+        r = _allowed(layers({'scope': 'f', 'unattended': _opt(expires_at=value)}))
+        assert not r['allowed'] and r['blockers'] == ['expired_or_missing_expiry']
+        p = fp.resolve_effective_policy(layers(
+            {'scope': 'f', 'min_version': '2.0', 'exception': {'expires_at': value}}), NOW)
+        assert p['exception'] is None
+        pol = fp.resolve_effective_policy(layers(
+            {'scope': 'f', 'min_version': '1.0', 'deferred_until': value}), NOW)
+        assert pol['conflicts'] == ['deferred_until_invalid']
+        assert fp.evaluate_device(pol, '1.0', NOW)['compliant'] is False
+    big = 10**15  # an int within float range still counts as a valid expiry
+    assert _allowed(layers({'scope': 'f', 'unattended': _opt(expires_at=big)}))['allowed']

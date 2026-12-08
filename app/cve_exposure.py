@@ -291,9 +291,16 @@ def _complete_fix(vuln, ecosystem, package, candidates, compare):
 
 
 def _timestamp(value, name):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
-        raise ValueError(name + ' must be a finite non-negative timestamp')
-    return float(value)
+    error = ValueError(name + ' must be a finite non-negative timestamp')
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise error
+    try:  # an int beyond float range is invalid, not an OverflowError (#2423)
+        number = float(value)
+    except OverflowError:
+        raise error from None
+    if not math.isfinite(number) or number < 0:
+        raise error
+    return number
 
 
 def _coverage_gaps(published, monitoring_started_at, offline_periods):
