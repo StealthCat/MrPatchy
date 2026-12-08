@@ -1,3 +1,7 @@
+## 1.190.20 — 2026-12-08
+
+1. [PR #2411](https://github.com/StealthCat/MrPatchy/pull/2411): Reject inventory collection times with unrepresentable integer values before any inventory writes, and use overflow-safe range checks in package history with existing fallbacks. Compatibility: other malformed inventory values retain the tolerant path; no schema, API, scheduling, authentication or response-authorization changes. Limit: finite future times within the supported bound remain accepted, and MySQL JSON cannot store some raw malformed fixtures that are exercised only on SQLite.
+
 ## 1.190.19 — 2026-12-08
 
 1. [PR #2407](https://github.com/StealthCat/MrPatchy/pull/2407): Keep Deployment health available when a controller has an out-of-range timestamp, classify that controller as invalid, reject invalid recovery receipt timestamps with existing HTTP 400 errors and no receipt/audit write, and keep readiness unknown for invalid retained backup times. Compatibility: finite values, API/schema and role behavior remain unchanged; no scheduling, recovery action or response authorization changes. Limit: the retained oversized JSON fixture is SQLite-only because MySQL JSON rejects that raw value; receipt validation runs on both engines.
