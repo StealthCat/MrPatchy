@@ -14,7 +14,6 @@ Evidence shape (bounded, produced by a future collector; secrets are never part 
                     'keys': [{'type': str, 'bits': int|None}, ...]}, ...]}
 `password` is a classification of the shadow field, never the hash. Key material, comments, options and
 file paths are not accepted. Every Linux host has local accounts, so `applicable: false` is not trusted."""
-import math
 import re
 
 from app.posture import DEFAULT_MAX_AGE,FUTURE_SKEW,STATES
@@ -26,6 +25,8 @@ MAX_KEYS_PER_FILE=1000
 MAX_NAMES=10
 NAME_CHARS=64
 MAX_UID=2**32-2
+# Exclusive upper bound for collection times (year 10000 UTC), the bound posture_evidence.normalize uses.
+MAX_COLLECTED_AT=253402300800
 MIN_RSA_BITS=2048
 PASSWORD_STATES=('usable','locked','empty','unreadable')
 USABLE=('usable','empty')
@@ -67,7 +68,8 @@ def _evidence_problem(evidence,now,max_age):
     if not isinstance(evidence,dict):return 'unknown','No evidence collected'
     if evidence.get('error'):return 'unknown','Collection failed: '+_CONTROL.sub(' ',str(evidence['error']))[:200]
     at=evidence.get('collected_at')
-    if type(at) not in (int,float) or not math.isfinite(at):return 'unknown','Evidence has no valid collection time'
+    # A range check rather than math.isfinite, which raises OverflowError for an int too large for a float.
+    if type(at) not in (int,float) or not 0<at<MAX_COLLECTED_AT:return 'unknown','Evidence has no valid collection time'
     if at>now+FUTURE_SKEW:return 'unknown','Evidence collection time is in the future'
     if now-at>max_age:return 'unknown','Evidence is stale'
     if evidence.get('applicable') is False:return 'unknown','Evidence claims no local accounts, which a Linux target always has'

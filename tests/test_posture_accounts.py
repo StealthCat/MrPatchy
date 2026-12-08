@@ -125,6 +125,13 @@ def test_unusable_evidence_is_never_compliant():
     assert pa.evaluate_accounts(ev(applicable=True),NOW)['state']=='pass'
 
 
+@pytest.mark.parametrize('at',[10**400,-10**400,0,-1,0.0,pa.MAX_COLLECTED_AT,pa.MAX_COLLECTED_AT+1,1e300,float('-inf')])
+def test_out_of_range_collection_time_is_unknown_without_raising(at):
+    report=pa.evaluate_accounts(ev(collected_at=at),10**500)
+    assert report['state']=='unknown' and report['counts']['unknown']==len(pa.ACCOUNTS_RULES) and report['collected_at'] is None
+    assert all(r['reason']=='Evidence has no valid collection time' for r in report['results'])
+
+
 def test_custom_max_age_and_future_skew():
     assert pa.evaluate_accounts(ev(collected_at=NOW-3600),NOW,max_age=1800)['state']=='unknown'
     assert pa.evaluate_accounts(ev(collected_at=NOW+200),NOW)['state']=='pass'
