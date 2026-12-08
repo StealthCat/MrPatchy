@@ -1,3 +1,7 @@
+## 1.190.24 — 2026-12-08
+
+1. [PR #2384](https://github.com/StealthCat/MrPatchy/pull/2384): Add a pure local-account and authorized-keys posture evaluator for UID 0, password state, authorized_keys permissions/ownership and weak SSH keys; incomplete or unreadable evidence never reports compliance. The evaluator reuses the shared collection-time range guard. Compatibility: additive, unwired module only; no schema, API, authentication, scheduling, AI or response-authorization change. Limit: target collection, storage, API and UI remain unimplemented; #2390 remains partial for sibling evaluator guards.
+
 ## 1.190.23 — 2026-12-08
 
 1. [PR #2427](https://github.com/StealthCat/MrPatchy/pull/2427): Shared AI start gates now distinguish an active workspace pause from saved AI-disabled settings and link administrators back to the resume control. Compatibility: the read-only status API adds a possible `paused` blocker code; consumers enumerating blocker codes should allow it. Saved enablement, provider enforcement, other gates and resume behavior remain unchanged. Limit: a workspace pause is indefinite until an administrator resumes it; this does not set a scheduled end or authorize provider work.
