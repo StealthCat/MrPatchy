@@ -1,3 +1,19 @@
+## 1.190.17 — 2026-12-08
+
+1. [PR #2400](https://github.com/StealthCat/MrPatchy/pull/2400): Overflow-safe scan signature time checks keep Security coverage and scan-coverage notifications available; affected engines are marked incomplete. Compatibility: finite receipt values, API shape and authorization behavior are unchanged. Limits: MySQL JSON cannot persist raw out-of-range integers; lossless receipt storage remains tracked in #2395.
+
+## 1.190.16 — 2026-12-08
+
+1. [PR #2394](https://github.com/StealthCat/MrPatchy/pull/2394): Keep worker and controller registration lists available when retained reports contain unrepresentable numbers. Invalid metrics are unavailable and invalid heartbeats report unknown; worker control retains its existing HTTP 409 refusal without writing control state. Compatibility: valid numeric values, API/schema format, role checks and readiness semantics are unchanged. Limits: malformed oversized stored values are exercised in disposable SQLite route tests; no persistence or authorization behavior changes.
+
+## 1.190.15 — 2026-12-08
+
+1. [PR #2391](https://github.com/StealthCat/MrPatchy/pull/2391): Make SSH posture evidence evaluation and ingest share one bounded collection-time check; invalid or out-of-range timestamps now yield unknown instead of raising an overflow. Compatibility: valid evidence and stored-report behavior remain unchanged because ingest already enforced the same bound; no schema, route, agent, authentication, scheduling, AI or response change. Limits: the sibling posture evaluators tracked in #2390 remain for follow-up; no runtime authorization behavior is changed.
+
+## 1.190.14 — 2026-12-08
+
+1. [PR #2389](https://github.com/StealthCat/MrPatchy/pull/2389): Reject oversized incident-suppression timestamps with the existing typed refusals, invalid verification/evaluation results and visible detections, while retaining finite timestamp and expiry-boundary behavior. Compatibility: malformed or unrepresentable times now fail closed; valid integer and float behavior, record format, digests, scope and authorization results remain unchanged. Limits: contract-only change with no schema or API shape change; persistence integration is a separate PR, and notification/attention wiring remains in #343.
+
 ## 1.190.13 — 2026-12-08
 
 1. [PR #2387](https://github.com/StealthCat/MrPatchy/pull/2387): Reject unusable emergency freeze-exception clocks and oversized timestamp conversions, keeping status invalid and verification/refusal paths fail-closed while preserving finite expiry boundaries, review history and explicit non-authorization of dispatch. Compatibility: invalid timestamps now report invalid/false or retain typed refusals instead of appearing approved or raising conversion errors; valid finite values are unchanged. Limits: this pure contract remains unwired; persistence, routes, UI, scheduler integration and broader #340 acceptance remain open, with no schema, runtime dispatch or response-authorization change.
