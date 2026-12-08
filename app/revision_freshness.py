@@ -39,9 +39,13 @@ def _revision(value: Any) -> int | None:
 def _number(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if not math.isfinite(value):
+    try:  # an int beyond float range raises OverflowError instead of being unknown (#2423)
+        number = float(value)
+    except OverflowError:
         return None
-    return float(value)
+    if not math.isfinite(number):
+        return None
+    return number
 
 
 def check_freshness(cached_revision: Any, authoritative_revision: Any,

@@ -393,3 +393,27 @@ def test_applicable_while_pending_activation_keeps_the_window_open():
     assert result['closed_at'] is None and result['fix_installed_at'] is None
     assert len(result['intervals']) == 1 and result['duration_seconds'] == 900
     assert any('before the fix took effect' in note for note in result['notes'])
+
+
+HUGE = 10**400
+
+
+@pytest.mark.parametrize('call, name', [
+    (lambda: ce.exposure_window(HUGE, [], now=200), 'published_at'),
+    (lambda: ce.exposure_window(100, [], now=HUGE), 'now'),
+    (lambda: ce.exposure_window(100, [{'kind': 'applicable', 'at': HUGE}], now=200), 'event time'),
+    (lambda: ce.exposure_window(100, [{'kind': 'applicable', 'at': -HUGE}], now=200), 'event time'),
+    (lambda: ce.exposure_window(100, [], now=200, monitoring_started_at=HUGE), 'monitoring_started_at'),
+    (lambda: ce.exposure_window(100, [], now=200, offline_periods=[(HUGE, HUGE)]), 'offline start'),
+    (lambda: ce.exposure_window(100, [], now=200, offline_periods=[(150, HUGE)]), 'offline end'),
+])
+def test_integer_times_beyond_float_range_raise_value_error(call, name):
+    # #2423: these raised OverflowError instead of the documented ValueError.
+    with pytest.raises(ValueError, match=name + ' must be a finite non-negative timestamp'):
+        call()
+
+
+def test_integer_times_in_float_range_are_unchanged():
+    result = ce.exposure_window(100, [{'kind': 'applicable', 'at': 120}], now=500, monitoring_started_at=50)
+    assert result['published_at'] == 100.0 and isinstance(result['published_at'], float)
+    assert result['applicable_at'] == 120.0
