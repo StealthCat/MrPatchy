@@ -61,6 +61,8 @@ class Presence:
                  'version': self.version, 'scheduler': self.scheduler, 'started': self.started,
                  'heartbeat': time.time(), 'uptime_seconds': max(0, time.monotonic() - self.monotonic),
                  'state': state, 'readiness': 'not_assessed'}
+        from .controller_eligibility import evidence  # membership protocol and schema fingerprint (#1972)
+        value.update(evidence())
         with Session() as s:
             s.merge(Setting(key=record_key(self.id), value=value))
             if event:
@@ -179,6 +181,51 @@ def report_state(data, now):
     return 'reporting', 'Controller process wrote to the shared database recently; serving readiness is not assessed.', age
 
 
+def _scan_registrations(s):
+    # Also include the answering instance and expected IDs when retained history is truncated.
+    scanned = list(s.scalars(select(Setting).where(Setting.key.startswith(PREFIX)).order_by(Setting.key).limit(SCAN_LIMIT + 1)))
+    truncated = len(scanned) > SCAN_LIMIT
+    scanned = scanned[:SCAN_LIMIT]
+    if truncated:
+        # The key-ordered scan is a pseudo-random subset of history; always include the instance answering
+        # this page and configured expected controllers so they cannot fall outside it.
+        seen = {row.key for row in scanned}
+        for identity in ([_local] if _local else []) + _expected_identities():
+            row = s.get(Setting, record_key(identity))
+            if row is not None and row.key not in seen:
+                seen.add(row.key)
+                scanned.append(row)
+    return scanned, truncated
+
+
+OVERLAP_ID_LIMIT = 20
+
+
+def _overlap(rows, truncated, now):
+    identities = set()
+    for row in rows:
+        data = row.value if isinstance(row.value, dict) else {}
+        identity = data.get('id')
+        heartbeat = _number(data.get('heartbeat'))
+        if (isinstance(identity, str) and re.fullmatch(IDENTITY, identity)
+                and row.key == record_key(identity) and data.get('state') == 'reporting'
+                and heartbeat is not None and -5 <= now - heartbeat <= FRESH_SECONDS):
+            identities.add(identity)
+    count = len(identities)
+    ids = sorted(identities)[:OVERLAP_ID_LIMIT]
+    if count < 2:
+        return {'state': 'unknown' if truncated else 'clear', 'count': count, 'ids': ids,
+                'truncated': truncated, 'reason': ''}
+    shown = ', '.join(ids)
+    if count > len(ids):
+        shown += f' and {count - len(ids)} more'
+    reason = ('Multiple controllers are reporting to this database. '
+              'Multi-controller operation is unsupported. Fresh controller IDs: ' + shown + '.')
+    if truncated:
+        reason += ' The scan is incomplete; additional controllers may be present.'
+    return {'state': 'multiple', 'count': count, 'ids': ids, 'truncated': truncated, 'reason': reason}
+
+
 def page(offset=0, now=None):
     if offset < 0 or offset > 100000:
         raise ValueError('Invalid controller page')
@@ -187,18 +234,8 @@ def page(offset=0, now=None):
         # Order newest report first so a live controller is never pushed off the first page by retained
         # stopped/stale history (default installs register a new random identity on every start). Heartbeats
         # live in JSON, so sort a bounded scan in Python; a future or invalid heartbeat ranks last.
-        scanned = list(s.scalars(select(Setting).where(Setting.key.startswith(PREFIX)).order_by(Setting.key).limit(SCAN_LIMIT + 1)))
-        truncated = len(scanned) > SCAN_LIMIT
-        scanned = scanned[:SCAN_LIMIT]
-        if truncated:
-            # The key-ordered scan is a pseudo-random subset of history; always include the instance answering
-            # this page and configured expected controllers so they cannot fall outside it.
-            seen = {row.key for row in scanned}
-            for identity in ([_local] if _local else []) + _expected_identities():
-                row = s.get(Setting, record_key(identity))
-                if row is not None and row.key not in seen:
-                    seen.add(row.key)
-                    scanned.append(row)
+        scanned, truncated = _scan_registrations(s)
+        overlap = _overlap(scanned, truncated, now)
         scanned = sorted(scanned, key=lambda row: (-_rank(row.value, now), row.key))
         rows = scanned[offset:offset + 51]
         items = []
@@ -221,7 +258,7 @@ def page(offset=0, now=None):
             items.append(item)
     expected, error = expected_controllers(now)
     return {'items': items, 'more': len(rows) > 50, 'truncated': truncated, 'fresh_seconds': FRESH_SECONDS, 'gaps': GAPS,
-            'expected': expected, 'expectation_error': error}
+            'expected': expected, 'expectation_error': error, 'overlap': overlap}
 
 
 def expected_controllers(now):
@@ -252,6 +289,8 @@ def expected_controllers(now):
 # configured identity and classified state only; reported registration values are never copied.
 NOTIFY_SOURCE = 'deployment'
 NOTIFY_KIND = 'controller-health'
+NOTIFY_OVERLAP_KIND = 'controller-overlap'
+NOTIFY_OVERLAP_SUBJECT = 'shared-database'
 NOTIFY_CONFIG_KIND = 'controller-expectation'
 NOTIFY_CONFIG_SUBJECT = 'MRPATCHY_EXPECTED_CONTROLLER_IDS'
 NOTIFY_LINK = '#activity/workers'
@@ -272,13 +311,13 @@ def _active_controller_events(s):
     Event, Revision = notifications.NotificationEvent, notifications.NotificationRevision
     rows = s.execute(select(Event.kind, Event.subject_id).join(
         Revision, (Revision.event_id == Event.id) & (Revision.revision == Event.revision)).where(
-        Event.source == NOTIFY_SOURCE, Event.kind.in_((NOTIFY_KIND, NOTIFY_CONFIG_KIND)),
+        Event.source == NOTIFY_SOURCE, Event.kind.in_((NOTIFY_KIND, NOTIFY_CONFIG_KIND, NOTIFY_OVERLAP_KIND)),
         Revision.lifecycle == 'active').limit(500))
     return {(kind, subject) for kind, subject in rows}
 
 
 def publish_notifications(now=None, started=None):
-    """Publish/resolve admin-only in-app events for configured expected controllers.
+    """Publish or resolve admin-only events for controller expectations and overlap.
 
     Runs from the elected coordinator's tick in its own transaction. One freshness window of startup grace
     suppresses new attention while co-started controllers register; resolutions always apply. A notification
@@ -300,6 +339,16 @@ def publish_notifications(now=None, started=None):
                 subject_revision=revision, severity=severity, reason=reason, deep_link=NOTIFY_LINK,
                 minimum_role='admin', lifecycle=lifecycle, now=now)
             published += created
+        rows, truncated = _scan_registrations(s)
+        overlap = _overlap(rows, truncated, now)
+        if overlap['state'] == 'multiple':
+            signature = hashlib.sha256(overlap['reason'].encode()).hexdigest()
+            emit(NOTIFY_OVERLAP_KIND, 'deployment-config', NOTIFY_OVERLAP_SUBJECT, signature, 'medium',
+                 overlap['reason'])
+        elif overlap['state'] == 'clear' and (NOTIFY_OVERLAP_KIND, NOTIFY_OVERLAP_SUBJECT) in active:
+            emit(NOTIFY_OVERLAP_KIND, 'deployment-config', NOTIFY_OVERLAP_SUBJECT, 'resolved', 'info',
+                 'Fewer than two controllers are reporting to this database.', lifecycle='resolved')
+
         config = (NOTIFY_CONFIG_KIND, NOTIFY_CONFIG_SUBJECT)
         if error:
             if not grace or config in active:

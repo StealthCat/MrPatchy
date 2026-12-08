@@ -241,3 +241,10 @@ def test_baseline_status_and_startup_view_mark_newly_covered_paths(admin):
     assert rows[DEBIAN + '/PostLogin/Default']['change'] == 'not_in_baseline'
     assert rows[DEBIAN + '/custom.conf']['mechanism'] == 'gdm3'
     assert rows['/etc/cron.d/etckeeper']['change'] == 'unchanged'
+
+
+def test_gdm_coverage_note_attributes_init_to_legacy_xorg_only():
+    """#2316: the Startup Files note must not say Init runs for XDMCP displays."""
+    note = next(gap for gap in startup_inventory.GAPS if DEBIAN + ' ' in gap and 'PostLogin' in gap)
+    assert 'Init when it starts a legacy Xorg display (never for XDMCP' in note
+    assert 'legacy Xorg or XDMCP' not in note

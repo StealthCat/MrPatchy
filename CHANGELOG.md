@@ -1,3 +1,59 @@
+## 1.190.6 — 2026-12-08
+
+1. [PR #2362](https://github.com/StealthCat/MrPatchy/pull/2362): Add a dedicated Linux MySQL 8.4 restart acceptance fixture for capped scoring. It verifies sent reservations and original attempt timestamps survive a database outage, transmitted requests are not replayed after restart, and an unrelated eligible batch can complete. Compatibility: CI/test and issue-checkpoint changes only; no application runtime, schema, API, provider-payload or authorization behavior changes. Limits: the fixture uses simulated provider replies and a disposable retained-volume MySQL service; it does not establish live-fleet throughput or production-topology restart behavior. The broader #2209 remains open.
+
+## 1.190.5 — 2026-12-08
+
+1. [PR #2108](https://github.com/StealthCat/MrPatchy/pull/2108): Show the existing report-only OS upgrade badge in fleet overview tiles and the “Servers needing review” preview. Compatibility: UI-only reuse of validated host data; no API, schema, role, authentication, request or response-authorization change. Limits: the badge appears only for an available upgrade; notification references, RPM-family detection and probe-freshness display remain in #305.
+
+## 1.190.4 — 2026-12-08
+
+1. [PR #2090](https://github.com/StealthCat/MrPatchy/pull/2090): Add bounded read-only capacity telemetry for separate `/boot`, `/boot/efi` and `/var` mounts and fixed advisory low-space/inode warnings in patch preflight; older agents explicitly show these mounts as not checked. Compatibility: additive telemetry only, with no schema, route or response-authorization change. Limits: only the three fixed paths use the 10% preflight threshold, no mount notifications are added, and the broader #342 scope remains open.
+
+## 1.190.3 — 2026-12-08
+
+1. [PR #2093](https://github.com/StealthCat/MrPatchy/pull/2093): Warn administrators when multiple distinct fresh controller registrations share one database, surface the same bounded overlap observation in deployment health and Activity → Workers, and publish a deduplicated administrator-only notification that resolves on a confirmed clear scan and reopens on recurrence. Compatibility: additive overlap response fields and notification kind; no schema, enrollment, authentication, startup, election or dispatch change. Limits: this is advisory visibility only—no controller is promoted, demoted, fenced, stopped or routed; truncated scans cannot certify absence, and multi-controller HA remains unsupported under #446.
+
+## 1.190.2 — 2026-12-08
+
+1. [PR #2096](https://github.com/StealthCat/MrPatchy/pull/2096): Add an administrator-only, display-only controller serving-eligibility section to deployment health, comparing fresh version, membership-protocol and schema evidence and distinguishing stale, stopped, incompatible, colliding, invalid and expected-but-missing controllers. Compatibility: the API adds `controller_eligibility`, and controller self-reports add protocol/schema evidence; older controllers lacking those fields appear invalid until updated and restarted; no schema migration. Limits: this is evidence only—serving roles, leadership, failure domains and host-level redundancy are not assessed, and no promotion, fencing or routing occurs; broader #451 HA remains incomplete.
+
+## 1.190.1 — 2026-12-07
+
+1. [PR #2298](https://github.com/StealthCat/MrPatchy/pull/2298): Report update-scoring host-activity acquisition as a retained timing stage, including refused acquisition as an error. Compatibility: no API, schema, scheduling or provider-payload changes; older run histories have no sample. Limits: the metric excludes provider, persistence and guard-release time, is diagnostic rather than a production performance measure, and does not complete database-outage recovery or throughput validation tracked by #2209.
+
+## 1.190.0 — 2026-12-07
+
+1. [PR #2302](https://github.com/StealthCat/MrPatchy/pull/2302): Add opt-in bounded overlap for update-scoring batches on different servers within the existing shared AI executor. Compatibility: the new startup-only setting defaults to one, preserving serial dispatch; no extra executor capacity or schema change. Limits: active hosts stay exclusive, the scheduler holds the fleet compatibility fence until the assigned group drains, and database-loss failover plus deployment throughput remain unverified under #2209.
+
+## 1.189.23 — 2026-12-07
+
+1. [PR #2267](https://github.com/StealthCat/MrPatchy/pull/2267): Extract execution of an already published update-scoring batch into a separate function. The serial caller retains recovery, admission, fleet/per-run locking and error handling; the helper preserves provider validation and exact-attempt result writes. Compatibility: behavior and configuration remain unchanged. Limits: the fleet lock still spans the provider call, so this does not enable parallel scoring; bounded dispatch, group fencing and native SQLite/MySQL equivalence remain for #2209.
+
+## 1.189.22 — 2026-12-07
+
+1. [PR #2324](https://github.com/StealthCat/MrPatchy/pull/2324): Add a pure fwupd BIOS settings contract that normalizes typed, bounded and redacted records. Malformed or unnamed entries and conflicting/unparseable `pending_reboot` evidence are disclosed rather than appearing complete; string bounds are enforced when supplied. Compatibility: additive, existing records without string bounds retain their behavior, and `authorization` remains false. Limits: no collection, persistence or setting changes are wired; the fixture is not hardware evidence. Bridge collection, UI, baselines, exceptions and reviewed changes remain outside this delivery.
+
+## 1.189.21 — 2026-12-07
+
+1. [PR #2315](https://github.com/StealthCat/MrPatchy/pull/2315): Add a pure fwupd-published firmware advisory contract for per-device exposure and coverage. Unidentifiable or malformed release rows and fixes limited to another firmware branch remain unknown rather than implying a fix or clean coverage. Only verified metadata counts as published; stale, failed and unordered-version evidence stays unknown. Compatibility: additive and not yet wired to collection or UI; no schema, agent, route, authorization or response-action changes, and `authorization` remains false. Limits: bridge collection and persistence, CVE-exposure integration, BIOS settings, baselines, exceptions, reviewed changes and UI remain outside this delivery.
+
+## 1.189.20 — 2026-12-07
+
+1. [PR #2311](https://github.com/StealthCat/MrPatchy/pull/2311): Add a pure package-provenance contract for `/etc/gdm3` login scripts and `custom.conf`, joining captured files to dpkg ownership and conffile digests for review. Missing, duplicate or unrecognized phases and malformed provenance records cannot be reported complete (#2313). Correct GDM `Init` applicability to legacy Xorg displays only—not XDMCP, remote-login or Wayland—in the script contract, provenance output and Startup Files coverage note (#2316). Compatibility: additive pure helper and per-script `applies_to` output, plus corrected metadata and explanatory text; no schema, agent, route, auth, scheduling, UI or response-authorization behavior changes. Limits: Ubuntu/Debian `/etc/gdm3` only; package-derived fixtures rather than a live `dpkg-query` transcript, and the package signature was not checked. No runtime collector, caller, persistence, API or UI; response authorization remains false. This source update does not publish a Docker image.
+
+## 1.189.19 — 2026-12-07
+
+1. [PR #2309](https://github.com/StealthCat/MrPatchy/pull/2309): Add a pure firmware activation verification contract that confirms an install only from fresh post-submission fwupd history with the expected version and artifact checksum plus a unique matching post-update device. Pending activation, failures, stale or missing evidence, and ambiguous matches never verify. Compatibility: additive pure helper with no runtime behavior change until a later collection/dispatch integration. No schema, agent, route, auth, scheduling, UI or response-authorization change. Limits: no target-side history collection, durable receipt/persistence, dispatch, locking, reboot reconciliation, API or UI; the contract authorizes no firmware operation. Closes scoped child #2308; broader firmware lifecycle #399 remains open. This source update does not publish a Docker image.
+
+## 1.189.18 — 2026-12-07
+
+1. [PR #2305](https://github.com/StealthCat/MrPatchy/pull/2305): Add a pure firmware compliance report combining fwupd device evidence with effective firmware policies into per-device, per-host and fleet categories, including coverage gaps and source limits. Compatibility: additive normalized `update_state` evidence; existing callers can ignore it. No collection, persistence, schema, API, UI, auth, scheduling, AI or response-authorization behavior changes, and the report authorizes no firmware operation. Limits: not wired to stored evidence, notifications, exports, campaigns, scheduling or UI; only fwupd-reported devices are covered, versions outside dotted-number formats remain unknown, and observation time is not installation time. Resolves child #2304; broader #400 remains open. This source update does not publish a Docker image.
+
+## 1.189.17 — 2026-12-07
+
+1. [PR #2296](https://github.com/StealthCat/MrPatchy/pull/2296): Add optional Debian-family agent dpkg evidence for autofs master-map and selection files and show their package provenance, selected source and review targets in Startup Files. Stock ucf templates remain package templates, not verified defaults. Compatibility: additive inventory key validated only when present; older agents remain accepted and report provenance as not reported. No schema, route, auth, scheduling, AI, role or response-authorization change. Limits: evidence is from the host's own unauthenticated package database and is not a safety verdict; RPM-family provenance, native `automount -m` differential, broader map sources, AI classification and native acceptance remain open; #1375 remains partial. This source update does not publish a Docker image.
+
 ## 1.189.16 — 2026-12-07
 
 1. [PR #2294](https://github.com/StealthCat/MrPatchy/pull/2294): Add a pure autofs 5.1.9 reader for the `automount:` nsswitch line, preserving autofs-specific source, criteria and parse-failure behavior in a bounded contract. Compatibility: internal pure function and tests only; no agent collection, schema, API, UI, auth, scheduling, AI or response-authorization change. Limits: static source transcription has no native differential and is not yet captured or shown in Startup Files; #1375 remains partial. This source update does not publish a Docker image.

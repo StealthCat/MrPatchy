@@ -335,10 +335,14 @@ def root_filesystem_health(statvfs=os.statvfs,collected=None):
     """Collect one cheap root-filesystem capacity observation without enumerating files."""
     observed=time.time() if collected is None else collected
     base={'version':1,'collected':observed,'source':'statvfs','scope':{'kind':'filesystem','path':'/'},'gaps':[]}
+    return {**base,**_filesystem_capacity('/',statvfs)}
+
+def _filesystem_capacity(path,statvfs):
+    """One statvfs capacity reading for path: applicability, bytes, inodes and gaps. Never enumerates files."""
     unknown={'state':'unknown','unit':'bytes'}
     unknown_inodes={'state':'unknown','unit':'inodes'}
     try:
-        value=statvfs('/')
+        value=statvfs(path)
         fields={name:getattr(value,name) for name in ('f_frsize','f_bsize','f_blocks','f_bfree','f_bavail','f_files','f_ffree','f_favail')}
         if any(type(item) is not int for item in fields.values()):raise ValueError('non-integer capacity value')
         block_size=fields['f_frsize'] or fields['f_bsize']
@@ -347,7 +351,7 @@ def root_filesystem_health(statvfs=os.statvfs,collected=None):
         free=min(fields['f_bfree']*block_size,total)
         available=min(fields['f_bavail']*block_size,total)
         if total>2**63-1:raise ValueError('capacity exceeds supported range')
-        result={**base,'applicability':'supported','bytes':{'state':'collected','unit':'bytes','total':total,'available':available,'used':total-free}}
+        result={'applicability':'supported','gaps':[],'bytes':{'state':'collected','unit':'bytes','total':total,'available':available,'used':total-free}}
         if 0<fields['f_files']<=2**63-1:
             inode_total=fields['f_files'];inode_free=min(fields['f_ffree'],inode_total);inode_available=min(fields['f_favail'],inode_total)
             result['inodes']={'state':'collected','unit':'inodes','total':inode_total,'available':inode_available,'used':inode_total-inode_free}
@@ -360,7 +364,47 @@ def root_filesystem_health(statvfs=os.statvfs,collected=None):
         reason='permission-denied'
     except (OSError,AttributeError,TypeError,ValueError,OverflowError):
         reason='unavailable-or-malformed'
-    return {**base,'applicability':'unknown','bytes':unknown,'inodes':unknown_inodes,'gaps':[{'signal':'filesystem-capacity','reason':reason}]}
+    return {'applicability':'unknown','bytes':unknown,'inodes':unknown_inodes,'gaps':[{'signal':'filesystem-capacity','reason':reason}]}
+
+# Fixed mount points whose separate capacity matters to package installation (#2089): kernels and
+# initramfs images go to /boot (and the EFI loader to /boot/efi); downloads and package databases to /var.
+SEPARATE_MOUNTS=(('/boot','/'),('/boot/efi','/boot'),('/var','/'))
+
+def separate_mounts_health(statvfs=os.statvfs,stat=os.lstat,collected=None):
+    """Report capacity for /boot, /boot/efi and /var only when each is a separate mount point.
+
+    Read-only and bounded to the fixed paths above. A path is separate only when its own lstat()
+    device differs from its parent's (the device-change rule of os.path.ismount). A symlink is never
+    a mount point, so it is 'not-separate' (its target's file system is not measured twice); absent
+    paths and paths on the parent's device are 'not-separate' too. An unreadable path or parent stays
+    'unknown' with a reason."""
+    import stat as stat_mode
+    observed=time.time() if collected is None else collected
+    result={'version':1,'collected':observed,'source':'statvfs','paths':[]}
+    def unknown(entry,error):
+        entry.update({'mount':'unknown','gaps':[{'signal':'mount-point','reason':'permission-denied' if isinstance(error,PermissionError) else 'unavailable-or-malformed'}]})
+    for path,parent in SEPARATE_MOUNTS:
+        entry={'path':path}
+        result['paths'].append(entry)
+        try:
+            own=stat(path)
+            if type(getattr(own,'st_mode',None)) is not int:raise ValueError('invalid stat result')
+        except FileNotFoundError:
+            entry['mount']='not-separate';continue
+        except (OSError,ValueError,TypeError) as error:
+            unknown(entry,error);continue
+        if stat_mode.S_ISLNK(own.st_mode):
+            entry['mount']='not-separate';continue
+        try:
+            up=stat(parent)
+            if any(type(getattr(item,'st_dev',None)) is not int for item in (own,up)):raise ValueError('invalid stat result')
+        except (OSError,ValueError,TypeError) as error:
+            unknown(entry,error);continue
+        if own.st_dev==up.st_dev:
+            entry['mount']='not-separate'
+        else:
+            entry.update({'mount':'separate',**_filesystem_capacity(path,statvfs)})
+    return result
 
 PRESSURE_FILES={'cpu':'/proc/pressure/cpu','memory':'/proc/pressure/memory'}
 _PSI_VALUE=re.compile(r'[0-9]+(?:\.[0-9]+)?')
@@ -477,11 +521,11 @@ def clock_sync(read=_read_adjtimex,collected=None):
     result['gaps'].append({'signal':'clock-sync','reason':reason})
     return result
 
-def telemetry_snapshot(hashed_at,hashes,metadata,processes,errors,clock=time.time,statvfs=os.statvfs,pressure=resource_pressure,sync=clock_sync):
+def telemetry_snapshot(hashed_at,hashes,metadata,processes,errors,clock=time.time,statvfs=os.statvfs,pressure=resource_pressure,sync=clock_sync,mounts=separate_mounts_health):
     collected=clock()
     return {'collected':collected,'hashed_at':hashed_at,'managed':hashes,'managed_metadata':metadata,
             'processes':processes,'errors':errors,'device_health':root_filesystem_health(statvfs,collected),'resource_pressure':pressure(collected=collected),
-            'clock_sync':sync(collected=collected)}
+            'clock_sync':sync(collected=collected),'mount_capacity':mounts(statvfs=statvfs,collected=collected)}
 
 def atomic(path, value):
     """Write value as private JSON through the bridge's one atomic writer (#190).
@@ -2187,7 +2231,7 @@ def request_key_dpkg(digests,deadline):
 
 def dpkg_evidence(digests,deadline,max_files):
     """Bounded dpkg-query -S/-W evidence for ``digests`` (path -> md5 of the hashed bytes). Shared by the
-    request-key (#1632) and LVM cascade (#1599) collectors; the controller classifies the raw output."""
+    request-key (#1632), LVM cascade (#1599) and autofs (#1375) collectors; the controller classifies the raw output."""
     files=[{'path':path,'md5':digests[path]} for path in sorted(digests)]
     result={'files':files,'search':None,'packages':None,'error':None}
     if len(files)>max_files:
@@ -2449,6 +2493,10 @@ LVM_TAG_ROOT = '/etc/lvm'
 # dpkg-query -S/-W collection as request-key, classified by app/lvm_provenance. lvm.conf, lvmlocal.conf
 # and at most 64 host-tag files (app/lvm_provenance.MAX_FILES).
 LVM_DPKG_FILES = 66
+# autofs (#1375 increment 10): /etc/auto.master, /etc/autofs.conf and /etc/default/autofs, the files
+# app/autofs_provenance classifies. /etc/sysconfig/autofs is RPM-family and never queried.
+AUTOFS_DPKG_PATHS = ('/etc/auto.master', '/etc/autofs.conf', '/etc/default/autofs')
+AUTOFS_DPKG_FILES = len(AUTOFS_DPKG_PATHS)
 LVM_TAG_NAME = re.compile(r'lvm_([A-Za-z0-9._+-]+)\.conf')
 LVM_TAG_FILES = 64
 
@@ -5590,7 +5638,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
     visited_roots=set();current_root=None
     entry_bytes=0
     if cron_jobs:report['request_key_order']=[]
-    request_key_md5={};lvm_md5={}
+    request_key_md5={};lvm_md5={};autofs_md5={}
     fail2ban_reports=[]
     # Each fully listed D-Bus service directory's captured *.service names, in readdir() order (#1874 increment 3).
     if cron_jobs:report['dbus_service_order']={}
@@ -5757,6 +5805,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 request_key_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
             if lvm and row['kind']=='regular':
                 lvm_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
+            if (autofs or autofs_config) and row['kind']=='regular' and str(path) in AUTOFS_DPKG_PATHS:
+                autofs_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
         except TimeoutError:raise
         except (OSError,ValueError) as error:gap(path,type(error).__name__)
         finally:
@@ -5863,6 +5913,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         report['request_key_dpkg']=request_key_dpkg(request_key_md5,deadline)
     if lvm_md5 and not _bridge().rpm_backend():
         report['lvm_dpkg']=dpkg_evidence(lvm_md5,deadline,LVM_DPKG_FILES)
+    if autofs_md5 and not _bridge().rpm_backend():
+        report['autofs_dpkg']=dpkg_evidence(autofs_md5,deadline,AUTOFS_DPKG_FILES)
     if cron_jobs and any(row['path']==IFPLUGD_DEFAULTS and 'ifplugd_defaults' in row for row in report['entries']):
         report['ifplugd_host']=ifplugd_host_observation(deadline)
     report['state']='incomplete' if report['gaps'] else 'collected'

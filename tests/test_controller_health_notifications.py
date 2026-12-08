@@ -50,8 +50,10 @@ def test_attention_states_publish_admin_only_fixed_text_and_deduplicate(admin, m
     report('mismatch', version='0.0.1')
     report('future', heartbeat=NOW + 60)
     report('odd', state='<script>alert(1)</script>')
-    assert publish() == 6
+    assert publish() == 7
     rows = events()
+    overlap = rows.pop(('controller-overlap', 'shared-database'))
+    assert 'healthy, mismatch' in overlap['reason']
     names = ('absent', 'old', 'gone', 'mismatch', 'future', 'odd')
     assert set(rows) == {('controller-health', name) for name in names}
     assert {name: rows[('controller-health', name)]['severity'] for name in names} == {
@@ -159,3 +161,63 @@ def test_coordinator_tick_failure_is_contained():
     call = source.index('controller_registry.publish_notifications()')
     assert source.index('worker_registry.publish_notifications()') < call
     assert "except Exception:log.exception('Expected-controller notifications failed')" in source[call:call + 200]
+
+
+def test_overlap_uses_distinct_fresh_registrations_and_resolves(admin, monkeypatch):
+    monkeypatch.delenv(ENV, raising=False)
+    viewer()
+    report('east')
+    report('old', heartbeat=NOW - registry.FRESH_SECONDS - 1)
+    report('stopped', state='stopped')
+    report('future', heartbeat=NOW + 10)
+    with Session() as session:
+        session.add(Setting(key=registry.record_key('forged'), value={
+            'id': 'fake', 'heartbeat': NOW, 'state': 'reporting',
+        }))
+        session.commit()
+    assert publish() == 0
+    report('west', address='192.0.2.1', secret='private-token')
+    event_key = ('controller-overlap', 'shared-database')
+    assert publish() == 1
+    warning = events()[event_key]
+    assert warning['severity'] == 'medium' and warning['lifecycle'] == 'active'
+    assert 'east, west' in warning['reason'] and 'unsupported' in warning['reason']
+    assert '192.0.2.1' not in warning['reason'] and 'private-token' not in warning['reason']
+    assert events('viewer') == {}
+    assert publish(now=NOW + 1) == 0
+    report('west', state='stopped')
+    assert publish() == 1 and events()[event_key]['lifecycle'] == 'resolved'
+    assert events()[event_key]['id'] == warning['id']
+    assert publish() == 0
+    report('west')
+    assert publish() == 1 and events()[event_key]['revision'] == 3
+
+
+def test_truncated_registry_preserves_active_warning_until_coverage_returns(admin, monkeypatch):
+    monkeypatch.delenv(ENV, raising=False)
+    report('east')
+    report('west')
+    assert publish() == 1
+    report('west', state='stopped')
+    with monkeypatch.context() as patch:
+        patch.setattr(registry, 'SCAN_LIMIT', 1)
+        assert registry.page(now=NOW)['overlap']['state'] == 'unknown'
+        assert publish() == 0
+        assert events()[('controller-overlap', 'shared-database')]['lifecycle'] == 'active'
+    assert publish() == 1
+
+
+def test_deployment_health_projects_observed_overlap_even_with_expected_membership(admin, monkeypatch):
+    from app import deployment_health
+    monkeypatch.setenv(ENV, 'east')
+    report('east')
+    report('west')
+    report('stopped', state='stopped')
+    report('old', heartbeat=NOW - registry.FRESH_SECONDS - 1)
+    row = deployment_health.summary(now=NOW)['components']['controllers']
+    assert row['state'] == 'healthy'
+    assert row['overlap']['state'] == 'multiple'
+    assert row['overlap']['ids'] == ['east', 'west'] and row['overlap']['count'] == 2
+    report('west', state='stopped')
+    row = deployment_health.summary(now=NOW)['components']['controllers']
+    assert row['overlap']['state'] == 'clear' and row['overlap']['ids'] == ['east']

@@ -1,7 +1,7 @@
 """Pure BIOS/UEFI settings redaction, drift and change-binding contract (first slice of #401).
 
 Read-only helpers: no database, network, route, UI or runtime-authorization
-effects, and nothing imports this module yet. Previewing or binding a change
+effects. `firmware_bios_inventory` (#2318) produces its records. Previewing or binding a change
 never applies it; applying a setting needs a separate explicit authorization
 that this contract only gates, never grants.
 """
@@ -52,6 +52,10 @@ def validate_value(setting: dict, value) -> str | None:
         return 'type_mismatch'
     if kind == 'enumeration' and value not in (setting.get('allowed') or []):
         return 'not_allowed_value'
+    if kind == 'string':
+        lo, hi = setting.get('min_length'), setting.get('max_length')
+        if (lo is not None and len(value) < lo) or (hi is not None and len(value) > hi):
+            return 'out_of_range'
     return None
 
 

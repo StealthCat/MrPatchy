@@ -106,7 +106,7 @@ TIMING_STAGES = {'provider_admission','provider','receipt_persistence','usage_pe
                  'ssh_evidence','evidence_persistence','result_persistence','run','admission','queue_age',
                  'file_provenance','trusted_verification','known_good_lookup','claim_lock','claim_lock_hold','oldest_update_age',
                  'budget_reserve_lock_wait','budget_reserve_lock_hold',
-                 'budget_reconcile_lock_wait','budget_reconcile_lock_hold'}
+                 'budget_reconcile_lock_wait','budget_reconcile_lock_hold','host_activity_wait'}
 
 
 TIMING_SUMMARY_RUN_LIMIT = 100
@@ -129,7 +129,7 @@ def triage_timing_summary(s, limit, purpose='triage'):
         .limit(limit)
         .cte('sampled_timing_runs')
     )
-    timing_stages = TIMING_STAGES if purpose == 'update_scoring' else TIMING_STAGES - {'oldest_update_age'}
+    timing_stages = TIMING_STAGES if purpose == 'update_scoring' else TIMING_STAGES - {'oldest_update_age', 'host_activity_wait'}
     stage_names = {'timing_' + stage: stage for stage in sorted(timing_stages)}
     sampled_events = (
         select(AIEvent.id, AIEvent.run_id, AIEvent.stage, AIEvent.created,
