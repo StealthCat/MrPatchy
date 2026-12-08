@@ -136,6 +136,12 @@ def test_workspace_pause_reports_resume_guidance_and_preserves_saved_enablement(
         'code': 'paused', 'message': ai_policy.GLOBAL_PAUSE_MESSAGE,
         'next_at': None, 'recheck_at': None,
     }
+    worker = admin.get('/api/investigation-status').json()
+    assert not worker['enabled']
+    assert worker['workspace_paused'] is True
+    assert worker['reason'] == 'paused'
+    assert worker['message'] == ai_policy.GLOBAL_PAUSE_MESSAGE
+    assert admin.get('/api/update-scores/status').json()['scheduler'] == 'ai_paused'
     with Session() as session:
         assert session.get(Setting, 'config').value['ai_enabled'] is enabled
 
@@ -145,6 +151,12 @@ def test_workspace_pause_reports_resume_guidance_and_preserves_saved_enablement(
     expected = ['provider_backoff'] if enabled else ['disabled', 'provider_backoff']
     assert [item['code'] for item in refreshed['blockers']] == expected
     assert refreshed['next_start_at'] == (4_000_000_000 if enabled else None)
+    worker = admin.get('/api/investigation-status').json()
+    assert worker['enabled'] is enabled
+    assert worker['workspace_paused'] is False
+    assert (worker['reason'] == 'disabled') is not enabled
+    expected_scheduler = 'enabled' if enabled else 'ai_disabled'
+    assert admin.get('/api/update-scores/status').json()['scheduler'] == expected_scheduler
 
 
 def test_indefinite_policy_or_configuration_blocker_refuses_a_claimed_time(admin):
