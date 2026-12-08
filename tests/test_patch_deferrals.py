@@ -191,3 +191,41 @@ def test_apply_does_not_mutate_inputs_and_never_adds_packages():
     assert (packages, [d]) == before
     assert len(result['eligible']) + len(result['deferred']) == len(packages)
     assert pd.apply([], [d], 'h1', T0 + DAY)['eligible'] == []
+
+
+BAD_TIMES = [float('nan'), float('inf'), float('-inf'), 1e100, -1.0, 10**400, -(10**400),
+             pd.MAX_TIMESTAMP + 1, '1800000000', None, True]
+
+
+def test_unusable_evaluation_time_never_applies_a_deferral():
+    # A NaN time made both expiry comparisons false and kept an expired deferral active.
+    expired = make(created=T0, expires=T0 + DAY)
+    active = make(package='curl', version=None)
+    packages = [pkg(), pkg('curl', '8.0')]
+    for now in BAD_TIMES:
+        out = pd.apply(packages, [expired, active], 'h1', now)
+        assert out['deferred'] == [] and out['eligible'] == packages, repr(now)
+        assert out['findings'][0]['state'] == 'invalid_now'
+        assert out['requires_review'] is True and out['authorizes_dispatch'] is False
+    control = pd.apply(packages, [expired, active], 'h1', T0 + 2 * DAY)
+    assert [item['package']['name'] for item in control['deferred']] == ['curl']
+
+
+def test_unusable_times_are_refused_without_raising():
+    for bad in BAD_TIMES:
+        assert pd.create_deferral('pkg', None, [], 'a', 'r', bad, T0 + DAY)['ok'] is False, repr(bad)
+        assert pd.create_deferral('pkg', None, [], 'a', 'r', T0, bad)['ok'] is False, repr(bad)
+        d = make()
+        assert pd.revise(d, 'reviewed', 'bob', bad)['ok'] is False, repr(bad)
+        assert pd.revise(d, 'extended', 'alice', T0 + DAY, expires_at=bad)['ok'] is False, repr(bad)
+        forged = dict(make(), created_at=bad)
+        forged['digest'] = 'x' * 64
+        assert pd.valid(forged) is False
+
+
+def test_integer_times_and_range_edge_still_work():
+    d = make(created=int(T0), expires=int(T0 + DAY))
+    assert d['created_at'] == T0 and pd.valid(d)
+    assert len(pd.apply([pkg()], [d], 'h1', int(T0 + 60))['deferred']) == 1
+    edge = pd.create_deferral('pkg', None, [], 'a', 'r', pd.MAX_TIMESTAMP - DAY, pd.MAX_TIMESTAMP)
+    assert edge['ok'] is True

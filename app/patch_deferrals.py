@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import re
 
 MAX_DAYS = 90
@@ -26,10 +25,21 @@ ACTIONS = ('created', 'extended', 'revoked', 'reviewed')
 PACKAGE_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9+._:@-]{0,239}$')
 VERSION = re.compile(r'^[A-Za-z0-9.+~:_-]{1,240}$')
 FIELDS = ('package', 'version', 'server_ids', 'owner', 'reason', 'created_at', 'expires_at')
+# Latest instant datetime can represent (9999-12-31T23:59:59Z).
+MAX_TIMESTAMP = 253402300799
 
 
 def _time(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+    """True for a usable POSIX time. Never raises.
+
+    Integers are bounded before any float conversion, so ``10**400`` cannot
+    overflow; NaN and infinities fail the range check.
+    """
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return 0 <= value <= MAX_TIMESTAMP
+    return isinstance(value, float) and 0.0 <= value <= MAX_TIMESTAMP
 
 
 def _text(value, limit):
@@ -127,6 +137,13 @@ def apply(packages: list, deferrals: list, host_id: str, now: float) -> dict:
     whose pinned version (when set) equals the current candidate. A critical
     package additionally needs a review by someone other than the owner.
     """
+    if not _time(now):
+        # A NaN time makes every expiry comparison false and would keep an expired
+        # deferral active. Without a usable time, no deferral applies.
+        return {'host_id': host_id, 'eligible': list(packages or []), 'deferred': [],
+                'findings': [{'index': None, 'package': None, 'state': 'invalid_now',
+                              'reason': 'The evaluation time is not usable; no deferral applies'}],
+                'expiring_soon': [], 'unused': [], 'requires_review': True, 'authorizes_dispatch': False}
     states = [(index, item, _state(item, now)) for index, item in enumerate(deferrals or [])]
     eligible, deferred, used, findings = [], [], set(), []
     for package in packages or []:
