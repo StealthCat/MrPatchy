@@ -1,3 +1,7 @@
+## 1.190.9 — 2026-12-08
+
+1. [PR #2354](https://github.com/StealthCat/MrPatchy/pull/2354): Add a pure, unwired scoped suppression contract bound to a detection fingerprint and explicit server list, with admin creation/revocation, bounded expiry and tamper-evident history. Changed evidence resurfaces; the result never authorizes execution. Compatibility: additive Python contract/tests only; no schema, API, runtime, notification, authentication or response-authorization change. Limits: persistence and integration into notifications/attention remain undelivered; broader #343 remains open.
+
 ## 1.190.8 — 2026-12-08
 
 1. [PR #2349](https://github.com/StealthCat/MrPatchy/pull/2349): Add a pure, unwired contract for explicit, second-admin-reviewed emergency freeze exceptions bound to one freeze digest, named hosts and operations, and bounded expiry; evaluation fails closed, verifies append-only review/revocation history and never authorizes dispatch. Compatibility: additive Python contract and tests only; no schema, API, runtime, scheduling, authentication or response-authorization behavior change. Limits: storage, routes, UI, notifications, dispatch-policy wiring and asset-group freeze handling remain undelivered; broader #340 remains open.
