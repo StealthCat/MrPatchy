@@ -1,0 +1,220 @@
+"""Persisted firmware policy layers and effective-policy preview (#1962)."""
+import json
+import time
+
+import pytest
+from sqlalchemy import select
+
+from app import firmware_policy_store as store
+from app.db import Audit, Host, Job, Session, Setting
+from tests.test_route_roles import session_for
+
+PATH = '/api/firmware/policies'
+HOST, OTHER = 'fw-host-1', 'fw-host-2'
+DAY = 86400
+
+
+def seed(*ids, deleted=()):
+    with Session() as s:
+        for host_id in ids:
+            s.add(Host(id=host_id, name=host_id, address='192.0.2.1', fingerprint='',
+                       deleted_at=time.time() if host_id in deleted else 0))
+        s.commit()
+
+
+def save(client, layers, revision=''):
+    return client.put(PATH, json={'layers': layers, 'expected_revision': revision})
+
+
+def preview(client, host_id=HOST, device_class='', installed=None):
+    params = {'host_id': host_id, 'device_class': device_class}
+    if installed is not None:
+        params['installed_version'] = installed
+    return client.get(PATH + '/preview', params=params)
+
+
+def fields(response):
+    assert response.status_code == 422, response.text
+    return {e['field']: e['message'] for e in response.json()['detail']['errors']}
+
+
+def unattended(**extra):
+    return {'enabled': True, 'devices': ['dev-1'], 'releases': ['rel-1'], 'actions': ['install'],
+            'expires_at': time.time() + DAY, **extra}
+
+
+def test_pure_validation_rejects_invalid_versions_expired_exceptions_and_unbounded_opt_in():
+    now = time.time()
+    with pytest.raises(store.FieldErrors) as error:
+        store.clean_policy({'min_version': '1.x', 'pin_version': 'latest', 'reboot_rule': 'always',
+                            'exception': {'expires_at': now - 1, 'reason': 'late'},
+                            'unattended': {'enabled': True, 'devices': ['a'], 'actions': ['install'],
+                                           'expires_at': now + 60},
+                            'excluded': 'yes', 'deferred_until': float('inf'), 'bogus': 1}, now)
+    found = {e['field'] for e in error.value.errors}
+    assert found == {'policy.min_version', 'policy.pin_version', 'policy.reboot_rule',
+                     'policy.exception.expires_at', 'policy.unattended.releases', 'policy.excluded',
+                     'policy.deferred_until', 'policy.bogus'}
+    with pytest.raises(store.FieldErrors) as error:
+        store.clean_policy({'min_version': '2.0', 'pin_version': '1.9'}, now)
+    assert error.value.errors == [{'field': 'policy.pin_version', 'message': 'is below min_version'}]
+    with pytest.raises(store.FieldErrors):  # implicit opt-in is never accepted
+        store.clean_policy({'unattended': {'devices': ['a'], 'releases': ['b'], 'actions': ['install'],
+                                           'expires_at': now + 60}}, now)
+    with pytest.raises(store.FieldErrors):  # only stage/install can be opted in
+        store.clean_policy({'unattended': unattended(actions=['flash-anything'])}, now)
+    with pytest.raises(store.FieldErrors):  # huge ints are invalid, not OverflowError
+        store.clean_policy({'deferred_until': 10 ** 400}, now)
+    clean = store.clean_policy({'min_version': ' 1.2 ', 'unattended': {'enabled': False}}, now)
+    assert clean == {'min_version': '1.2', 'unattended': {'enabled': False}}
+
+
+def test_admin_saves_layers_with_revision_audit_and_no_jobs(admin):
+    seed(HOST)
+    with Session() as s:
+        jobs = list(s.scalars(select(Job.id)))
+    assert admin.get(PATH).json()['layers'] == [] and admin.get(PATH).json()['revision'] == ''
+    layers = [
+        {'scope': 'host', 'host_id': HOST, 'policy': {'pin_version': '1.4'}},
+        {'scope': 'fleet', 'policy': {'min_version': '1.2', 'reboot_rule': 'allow'}, 'note': ' baseline '},
+        {'scope': 'device_class', 'device_class': 'UEFI_Capsule', 'policy': {'min_version': '1.3'}},
+    ]
+    response = save(admin, layers)
+    assert response.status_code == 200, response.text
+    view = response.json()
+    assert [layer['key'] for layer in view['layers']] == ['fleet', 'class:uefi_capsule', 'host:' + HOST]
+    assert view['layers'][0]['note'] == 'baseline' and view['layers'][0]['owner'] == 'admin'
+    assert view['policy_valid'] and view['servers'] == {HOST: HOST} and view['revision']
+    assert save(admin, layers).status_code == 409  # stale (empty) revision
+    # Delete the host layer and change the fleet layer in one revisioned write.
+    updated = [{'scope': 'fleet', 'policy': {'min_version': '1.3'}},
+               {'scope': 'device_class', 'device_class': 'uefi_capsule', 'policy': {'min_version': '1.3'}}]
+    second = save(admin, updated, view['revision'])
+    assert second.status_code == 200 and [l['key'] for l in second.json()['layers']] == ['fleet', 'class:uefi_capsule']
+    with Session() as s:
+        entries = [json.loads(a.detail) for a in s.scalars(select(Audit).where(Audit.action == 'firmware policy').order_by(Audit.id))]
+        assert list(s.scalars(select(Job.id))) == jobs
+    assert [e['actor'] for e in entries] == ['admin', 'admin']
+    assert entries[0]['before'] == [] and entries[0]['changes']['added'] == ['class:uefi_capsule', 'fleet', 'host:' + HOST]
+    assert entries[1]['before'] == entries[0]['after']
+    assert entries[1]['changes'] == {'added': [], 'changed': ['fleet'], 'removed': ['host:' + HOST]}
+    assert entries[1]['after'][0]['policy'] == {'min_version': '1.3'}
+
+
+def test_invalid_writes_return_field_errors_and_leave_policy_unchanged(admin):
+    seed(HOST, OTHER, deleted={OTHER})
+    assert save(admin, [{'scope': 'fleet', 'policy': {'min_version': '1.0'}}]).status_code == 200
+    revision = admin.get(PATH).json()['revision']
+    bad = [
+        {'scope': 'fleet', 'policy': {'min_version': 'one'}},
+        {'scope': 'host', 'host_id': OTHER, 'policy': {}},
+        {'scope': 'host', 'host_id': 'missing', 'policy': {}},
+        {'scope': 'device_class', 'policy': {}},
+        {'scope': 'fleet', 'host_id': HOST, 'policy': {'exception': {'expires_at': 1, 'reason': 'old'}}},
+        {'scope': 'galaxy', 'policy': {}},
+    ]
+    errors = fields(save(admin, bad, revision))
+    assert set(errors) == {'layers[0].policy.min_version', 'layers[1].host_id', 'layers[2].host_id',
+                           'layers[3].device_class', 'layers[4].host_id', 'layers[4].policy.exception.expires_at',
+                           'layers[5].scope'}
+    assert 'deleted' in errors['layers[1].host_id']
+    dup = fields(save(admin, [{'scope': 'fleet', 'policy': {}}, {'scope': 'fleet', 'policy': {}}], revision))
+    assert dup == {'layers[1]': 'duplicates another layer for fleet'}
+    assert admin.get(PATH).json()['revision'] == revision
+    with Session() as s:
+        assert len(list(s.scalars(select(Audit).where(Audit.action == 'firmware policy')))) == 1
+
+
+def test_preview_shows_inheritance_conflicts_and_unrecognized_versions(admin):
+    seed(HOST, OTHER)
+    layers = [
+        {'scope': 'fleet', 'policy': {'min_version': '1.2', 'reboot_rule': 'manual'}},
+        {'scope': 'device_class', 'device_class': 'nvme', 'policy': {'min_version': '2.0'}},
+        {'scope': 'host', 'host_id': HOST, 'policy': {'reboot_rule': 'allow'}},
+        {'scope': 'host_device_class', 'host_id': HOST, 'device_class': 'nvme',
+         'policy': {'pin_version': '2.1', 'unattended': unattended()}},
+    ]
+    assert save(admin, layers).status_code == 200
+    result = preview(admin, HOST, 'NVMe', '2.1').json()
+    assert [l['layer'] for l in result['layers_applied']] == ['fleet', 'class:nvme', 'host:' + HOST,
+                                                               'host:' + HOST + '/class:nvme']
+    assert result['effective']['sources'] == {'min_version': 'class:nvme', 'reboot_rule': 'host:' + HOST,
+                                              'pin_version': 'host:' + HOST + '/class:nvme'}
+    assert result['layers_applied'][0]['won'] == [] and result['layers_applied'][1]['won'] == ['min_version']
+    assert result['evaluation']['state'] == 'compliant' and result['conflicts'] == []
+    assert result['unattended_authorized_by_policy'] is True
+    # The opt-in is never inherited by another server or device class.
+    other = preview(admin, OTHER, 'nvme', '2.1').json()
+    assert other['unattended_authorized_by_policy'] is False and other['effective']['unattended']['reason'] == 'not_opted_in'
+    assert preview(admin, HOST, 'uefi_capsule').json()['unattended_authorized_by_policy'] is False
+    # Unrecognized installed versions never meet a minimum.
+    for version in ('2.1-beta', 'unknown', ''):
+        assert preview(admin, OTHER, 'nvme', version).json()['evaluation']['state'] == 'unknown_version'
+    assert preview(admin, OTHER, 'nvme', '1.9').json()['evaluation']['reasons'] == ['below_minimum']
+    # A stored contradiction across layers (pin below an inherited minimum) is a conflict.
+    revision = admin.get(PATH).json()['revision']
+    assert save(admin, layers[:2] + [{'scope': 'host', 'host_id': OTHER, 'policy': {'pin_version': '1.5'}}],
+                revision).status_code == 200
+    conflict = preview(admin, OTHER, 'nvme', '1.5').json()
+    assert conflict['conflicts'] == ['pin_below_minimum'] and not conflict['evaluation']['compliant']
+    assert preview(admin, 'missing').status_code == 404
+    assert preview(admin, HOST, installed='1.0').json()['evaluation']['state'] == 'noncompliant'
+    with Session() as s:
+        s.merge(Setting(key=store.KEY, value={'layers': []}))
+        s.commit()
+    assert preview(admin, HOST, installed='9.9').json()['evaluation']['state'] == 'no_policy'
+
+
+def test_unattended_stays_off_and_package_settings_never_grant_firmware_actions(admin):
+    seed(HOST)
+    with Session() as s:
+        # Package schedules, windows and approvals exist but are never consulted.
+        s.merge(Setting(key='window:' + HOST, value={'windows': [{'days': [0, 1, 2, 3, 4, 5, 6], 'start': '00:00', 'end': '23:59'}]}))
+        s.merge(Setting(key='schedule:' + HOST, value={'enabled': True, 'auto_approve': True}))
+        s.commit()
+    assert save(admin, [{'scope': 'fleet', 'policy': {'min_version': '1.0'}}]).status_code == 200
+    result = preview(admin, HOST, 'nvme', '1.0').json()
+    assert result['unattended_authorized_by_policy'] is False
+    assert result['effective']['unattended']['reason'] == 'not_opted_in'
+    # A broader opt-in does not survive an explicit narrower opt-out.
+    revision = admin.get(PATH).json()['revision']
+    assert save(admin, [{'scope': 'fleet', 'policy': {'unattended': unattended()}},
+                        {'scope': 'host', 'host_id': HOST, 'policy': {'unattended': {'enabled': False}}}],
+                revision).status_code == 200
+    assert preview(admin, HOST, 'nvme').json()['unattended_authorized_by_policy'] is False
+
+
+def test_malformed_saved_policy_fails_closed_and_can_be_replaced(admin):
+    seed(HOST)
+    with Session() as s:
+        s.merge(Setting(key=store.KEY, value={'layers': [{'scope': 'fleet'}]}))
+        s.commit()
+    view = admin.get(PATH).json()
+    assert view['policy_valid'] is False and view['layers'] == [] and 'malformed' in view['error']
+    result = preview(admin, HOST, 'nvme', '9.9').json()
+    assert result['conflicts'] == ['stored_policy_malformed'] and result['unattended_authorized_by_policy'] is False
+    assert result['evaluation']['compliant'] is False
+    repaired = save(admin, [{'scope': 'fleet', 'policy': {'min_version': '1.0'}}], view['revision'])
+    assert repaired.status_code == 200 and repaired.json()['policy_valid'] is True
+
+
+def test_orphaned_host_layers_are_reported(admin):
+    seed(HOST)
+    assert save(admin, [{'scope': 'host', 'host_id': HOST, 'policy': {'min_version': '1.0'}}]).status_code == 200
+    with Session() as s:
+        s.get(Host, HOST).deleted_at = time.time()
+        s.commit()
+    view = admin.get(PATH).json()
+    assert view['orphaned'] == ['host:' + HOST] and view['servers'] == {}
+    assert preview(admin, HOST).status_code == 404
+
+
+@pytest.mark.parametrize('role', ['viewer', 'operator'])
+def test_non_administrators_get_403(admin, role):
+    seed(HOST)
+    user = session_for(admin, role)
+    assert user.get(PATH).status_code == 403
+    assert save(user, [{'scope': 'fleet', 'policy': {}}]).status_code == 403
+    assert preview(user).status_code == 403
+    with Session() as s:
+        assert s.get(Setting, store.KEY) is None
