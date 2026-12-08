@@ -1,3 +1,7 @@
+## 1.190.7 — 2026-12-08
+
+1. [PR #2307](https://github.com/StealthCat/MrPatchy/pull/2307): Verify capped parallel-scoring recovery when a worker process stops with two provider requests unresolved; retain their uncertain budget reservations and retry timestamps, avoid replay, and complete separate eligible work. Compatibility: acceptance tests and issue checkpoints only; no runtime, schema, API, provider-payload or authorization change. Limits: this exercises process loss with a functioning disposable database and simulated provider replies; it does not establish database-outage recovery or production throughput, which remain in #2209.
+
 ## 1.190.6 — 2026-12-08
 
 1. [PR #2362](https://github.com/StealthCat/MrPatchy/pull/2362): Add a dedicated Linux MySQL 8.4 restart acceptance fixture for capped scoring. It verifies sent reservations and original attempt timestamps survive a database outage, transmitted requests are not replayed after restart, and an unrelated eligible batch can complete. Compatibility: CI/test and issue-checkpoint changes only; no application runtime, schema, API, provider-payload or authorization behavior changes. Limits: the fixture uses simulated provider replies and a disposable retained-volume MySQL service; it does not establish live-fleet throughput or production-topology restart behavior. The broader #2209 remains open.
