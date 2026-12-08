@@ -11,6 +11,8 @@ module.exports=async(page,capture)=>{
   indefinite:{generated_at:now,mode:'daily_cap',can_start_now:false,next_start_at:null,blockers:[
    {code:'disabled',message:'Central AI provider calls are disabled by an administrator.',next_at:null,recheck_at:null},
    {code:'daily_cap',message:'The daily spend cap has no remaining recorded headroom; retained prior windows make the configured reset a recheck boundary only.',next_at:null,recheck_at:now+7200}],limitations},
+  paused:{generated_at:now,mode:'rate',can_start_now:false,next_start_at:null,blockers:[
+   {code:'paused',message:'AI integration is paused for this workspace. Resume it in Settings → AI & models to send new provider requests.',next_at:null,recheck_at:null}],limitations},
   legacy:{generated_at:now,mode:'legacy',can_start_now:true,next_start_at:null,blockers:[],limitations,purpose_limits:[
    {purpose:'triage',limit:20,used:20,state:'exhausted',next_at:now+900},
    {purpose:'update_scoring',limit:20,used:3,state:'disabled',next_at:null},
@@ -75,6 +77,19 @@ module.exports=async(page,capture)=>{
   assert.match(indefinite,/Central AI disabled/);assert.match(indefinite,/No scheduled end/);
   assert.match(indefinite,/Recheck at .*not a promised start/);
   assert.doesNotMatch(indefinite,/Next eligible start:/);
+
+  mode='paused';await page.reload();
+  await card.getByText('Workspace AI paused',{exact:true}).waitFor();
+  const resumeLink=card.getByRole('link',{name:'Open AI settings'});
+  assert.equal(await resumeLink.getAttribute('href'),'#settings/ai');
+  assert.match(await card.innerText(),/Resume it in Settings → AI & models/);
+  assert.equal(await card.getByText('Central AI disabled',{exact:true}).count(),0);
+  assert.match(await card.innerText(),/No automatic next start/);
+  for(const width of [320,768,1440]){
+   await page.setViewportSize({width,height:1000});
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+   await capture('ai-control-workspace-pause-'+width);
+  }
 
   mode='error';await page.reload();
   await card.getByText('Shared AI start gates are unavailable right now.',{exact:false}).waitFor();
