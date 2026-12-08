@@ -1,3 +1,31 @@
+## 1.190.7 — 2026-12-08
+
+1. [PR #2307](https://github.com/StealthCat/MrPatchy/pull/2307): Verify capped parallel-scoring recovery when a worker process stops with two provider requests unresolved; retain their uncertain budget reservations and retry timestamps, avoid replay, and complete separate eligible work. Compatibility: acceptance tests and issue checkpoints only; no runtime, schema, API, provider-payload or authorization change. Limits: this exercises process loss with a functioning disposable database and simulated provider replies; it does not establish database-outage recovery or production throughput, which remain in #2209.
+
+## 1.190.6 — 2026-12-08
+
+1. [PR #2362](https://github.com/StealthCat/MrPatchy/pull/2362): Add a dedicated Linux MySQL 8.4 restart acceptance fixture for capped scoring. It verifies sent reservations and original attempt timestamps survive a database outage, transmitted requests are not replayed after restart, and an unrelated eligible batch can complete. Compatibility: CI/test and issue-checkpoint changes only; no application runtime, schema, API, provider-payload or authorization behavior changes. Limits: the fixture uses simulated provider replies and a disposable retained-volume MySQL service; it does not establish live-fleet throughput or production-topology restart behavior. The broader #2209 remains open.
+
+## 1.190.5 — 2026-12-08
+
+1. [PR #2108](https://github.com/StealthCat/MrPatchy/pull/2108): Show the existing report-only OS upgrade badge in fleet overview tiles and the “Servers needing review” preview. Compatibility: UI-only reuse of validated host data; no API, schema, role, authentication, request or response-authorization change. Limits: the badge appears only for an available upgrade; notification references, RPM-family detection and probe-freshness display remain in #305.
+
+## 1.190.4 — 2026-12-08
+
+1. [PR #2090](https://github.com/StealthCat/MrPatchy/pull/2090): Add bounded read-only capacity telemetry for separate `/boot`, `/boot/efi` and `/var` mounts and fixed advisory low-space/inode warnings in patch preflight; older agents explicitly show these mounts as not checked. Compatibility: additive telemetry only, with no schema, route or response-authorization change. Limits: only the three fixed paths use the 10% preflight threshold, no mount notifications are added, and the broader #342 scope remains open.
+
+## 1.190.3 — 2026-12-08
+
+1. [PR #2093](https://github.com/StealthCat/MrPatchy/pull/2093): Warn administrators when multiple distinct fresh controller registrations share one database, surface the same bounded overlap observation in deployment health and Activity → Workers, and publish a deduplicated administrator-only notification that resolves on a confirmed clear scan and reopens on recurrence. Compatibility: additive overlap response fields and notification kind; no schema, enrollment, authentication, startup, election or dispatch change. Limits: this is advisory visibility only—no controller is promoted, demoted, fenced, stopped or routed; truncated scans cannot certify absence, and multi-controller HA remains unsupported under #446.
+
+## 1.190.2 — 2026-12-08
+
+1. [PR #2096](https://github.com/StealthCat/MrPatchy/pull/2096): Add an administrator-only, display-only controller serving-eligibility section to deployment health, comparing fresh version, membership-protocol and schema evidence and distinguishing stale, stopped, incompatible, colliding, invalid and expected-but-missing controllers. Compatibility: the API adds `controller_eligibility`, and controller self-reports add protocol/schema evidence; older controllers lacking those fields appear invalid until updated and restarted; no schema migration. Limits: this is evidence only—serving roles, leadership, failure domains and host-level redundancy are not assessed, and no promotion, fencing or routing occurs; broader #451 HA remains incomplete.
+
+## 1.190.1 — 2026-12-07
+
+1. [PR #2298](https://github.com/StealthCat/MrPatchy/pull/2298): Report update-scoring host-activity acquisition as a retained timing stage, including refused acquisition as an error. Compatibility: no API, schema, scheduling or provider-payload changes; older run histories have no sample. Limits: the metric excludes provider, persistence and guard-release time, is diagnostic rather than a production performance measure, and does not complete database-outage recovery or throughput validation tracked by #2209.
+
 ## 1.190.0 — 2026-12-07
 
 1. [PR #2302](https://github.com/StealthCat/MrPatchy/pull/2302): Add opt-in bounded overlap for update-scoring batches on different servers within the existing shared AI executor. Compatibility: the new startup-only setting defaults to one, preserving serial dispatch; no extra executor capacity or schema change. Limits: active hosts stay exclusive, the scheduler holds the fleet compatibility fence until the assigned group drains, and database-loss failover plus deployment throughput remain unverified under #2209.
