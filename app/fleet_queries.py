@@ -9,9 +9,10 @@ import time
 import uuid
 from urllib.parse import urlencode
 from typing import Literal
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator
 from sqlalchemy import String, JSON, Double, Integer, select, func, or_, and_, case, not_, exists, false
 from sqlalchemy.orm import Mapped, mapped_column
+from . import asset_groups
 from .db import Base, Host, Package, config
 
 PAGE_MAX=100
@@ -45,10 +46,22 @@ class FleetFilter(BaseModel):
     overdue_only:bool=False
     compliance:Literal['','compliant','overdue','unknown']=''
     overdue_age:Literal['','0-7','8-30','31+']=''
+    # Asset metadata (#2434): exact, case-sensitive match on the stored, normalized value.
+    owner:str=Field(default='',max_length=64)
+    site:str=Field(default='',max_length=64)
+    environment:Literal['',*asset_groups.ENVIRONMENTS]=''
+    criticality:Literal['',*asset_groups.CRITICALITIES]=''
 
+    @field_validator('owner','site',mode='before')
+    @classmethod
+    def asset_text(cls,value,info):
+        # Same trimming and 1-64 printable-character rule as stored asset metadata.
+        return asset_groups._text(value,info.field_name)
+
+ASSET_FIELDS=('owner','site','environment','criticality')
 # Filter fields added after saved queries first shipped. They are stored only when set, so a
 # definition saved without them stays readable by a release that predates them.
-OPTIONAL_FIELDS=('compliance','overdue_age')
+OPTIONAL_FIELDS=('compliance','overdue_age',*ASSET_FIELDS)
 
 def definition(f):
     data=f.model_dump()
@@ -118,6 +131,9 @@ def evaluate(s,f,offset=0,limit=50,now=None):
     if f.os:host_filter.append(Host.inventory['os'].as_string().contains(f.os,autoescape=True))
     if f.state:host_filter.append(Host.state==f.state)
     if f.enabled is not None:host_filter.append(Host.enabled==f.enabled)
+    for key in ASSET_FIELDS:
+        # A server without a value for the field never matches a set filter.
+        if getattr(f,key):host_filter.append(Host.asset[key].as_string()==getattr(f,key))
     if f.compliance:
         overdue_host=exists().where(Package.host_id==Host.id,overdue_condition(cfg,now))
         host_filter.append(compliance_condition(f.compliance,is_fresh,overdue_host))
