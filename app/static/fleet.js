@@ -202,14 +202,15 @@ function aiAdmissionControl(status){
 // Shared AI start gates (#727): renders the administrator-only control snapshot
 // from /api/settings/ai-control-status (#546). Display-only; never a promise that
 // a specific call will start.
-const AI_GATE_LABELS={disabled:'Central AI disabled',configuration:'Configuration incomplete',credential:'Saved API key unreadable',pricing:'Verified pricing unavailable',provider_backoff:'Shared provider backoff',rate_throttle:'Smooth-rate throttle',daily_cap:'Daily spend cap'};
+const AI_GATE_LABELS={paused:'Workspace AI paused',disabled:'Central AI disabled',configuration:'Configuration incomplete',credential:'Saved API key unreadable',pricing:'Verified pricing unavailable',provider_backoff:'Shared provider backoff',rate_throttle:'Smooth-rate throttle',daily_cap:'Daily spend cap'};
 const aiGateTime=value=>Number.isFinite(value)&&value>0?date(value):null;
 function aiGateItems(blockers){
  return blockers.map(blocker=>{
   const code=typeof blocker?.code==='string'?blocker.code:'unknown';
   const next=aiGateTime(blocker?.next_at),recheck=aiGateTime(blocker?.recheck_at);
   const timing=next?`Next eligible ${next}`:recheck?`Recheck at ${recheck}. This is not a promised start`:'No scheduled end. An administrator must change this';
-  return `<li><strong>${esc(AI_GATE_LABELS[code]||code.replaceAll('_',' '))}</strong> · ${esc(blocker?.message||'')}<br><small>${esc(timing)}.</small></li>`;
+  const settingsLink=code==='paused'?' <a href="#settings/ai">Open AI settings</a>':'';
+  return `<li><strong>${esc(AI_GATE_LABELS[code]||code.replaceAll('_',' '))}</strong> · ${esc(blocker?.message||'')}<br><small>${esc(timing)}.</small>${settingsLink}</li>`;
  }).join('');
 }
 function hasAiGateSnapshot(snapshot){

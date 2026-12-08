@@ -1,3 +1,7 @@
+## 1.190.23 — 2026-12-08
+
+1. [PR #2427](https://github.com/StealthCat/MrPatchy/pull/2427): Shared AI start gates now distinguish an active workspace pause from saved AI-disabled settings and link administrators back to the resume control. Compatibility: the read-only status API adds a possible `paused` blocker code; consumers enumerating blocker codes should allow it. Saved enablement, provider enforcement, other gates and resume behavior remain unchanged. Limit: a workspace pause is indefinite until an administrator resumes it; this does not set a scheduled end or authorize provider work.
+
 ## 1.190.22 — 2026-12-08
 
 1. [PR #2424](https://github.com/StealthCat/MrPatchy/pull/2424): Four pure contracts (revision freshness, CVE exposure windows, firmware policy and rollout-ring admission) now return their documented invalid/unknown outcomes for integer times beyond float range instead of raising `OverflowError`. Compatibility: finite in-range values and existing NaN/infinity handling remain unchanged; no schema, API, agent, scheduling, AI, role, audit or response-authorization change. Limit: these contracts have no runtime callers on main yet, so this hardens their pure interfaces only.
