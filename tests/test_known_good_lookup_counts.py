@@ -81,31 +81,6 @@ def test_summary_bounds_window_and_retention_prunes_old_days(client):
     assert result['counted_since_day'] == (datetime.date(2026, 11, 13) - datetime.timedelta(days=45)).isoformat()
 
 
-@pytest.mark.parametrize('worker_offset', [401, -10])
-def test_lookup_retention_uses_earlier_worker_or_database_utc_day(client, worker_offset):
-    row = known_good_lookups.LookupCount
-    with Session() as s:
-        db_clock = (func.utc_date(type_=Date) if s.get_bind().dialect.name == 'mysql'
-                    else func.current_date())
-        db_day = s.scalar(select(db_clock))
-        boundary = db_day - datetime.timedelta(days=known_good_lookups.RETENTION_DAYS)
-        expired = boundary - datetime.timedelta(days=1)
-        worker_day = db_day + datetime.timedelta(days=worker_offset)
-        s.add_all(row(day=day.isoformat(), outcome='hit', count=1)
-                  for day in (expired, boundary, db_day))
-        s.commit()
-
-        worker_now = datetime.datetime.combine(worker_day, datetime.time(), datetime.timezone.utc).timestamp()
-        known_good_lookups.record(s, 'no_candidate', worker_now)
-        s.commit()
-
-    expected = {(boundary.isoformat(), 'hit'): 1, (db_day.isoformat(), 'hit'): 1,
-                (worker_day.isoformat(), 'no_candidate'): 1}
-    if worker_offset < 0:
-        expected[(expired.isoformat(), 'hit')] = 1
-    assert rows() == expected
-
-
 def test_worker_counts_a_classified_miss_before_paid_investigation(client, monkeypatch):
     seed()
     monkeypatch.setattr(ai, 'investigate', fresh_result)
@@ -163,3 +138,28 @@ def test_lookup_summary_endpoint_carries_only_fixed_counts(admin):
     assert body['hits'] == 1 and body['total_misses'] == 0 and body['scope'] == 'process_triage'
     assert set(body) == {'window_days', 'since_day', 'timezone', 'counted_since_day',
         'hits', 'misses', 'total_misses', 'scope'}
+
+
+@pytest.mark.parametrize('worker_offset', [401, -10])
+def test_lookup_retention_uses_earlier_worker_or_database_utc_day(client, worker_offset):
+    row = known_good_lookups.LookupCount
+    with Session() as s:
+        db_clock = (func.utc_date(type_=Date) if s.get_bind().dialect.name == 'mysql'
+                    else func.current_date())
+        db_day = s.scalar(select(db_clock))
+        boundary = db_day - datetime.timedelta(days=known_good_lookups.RETENTION_DAYS)
+        expired = boundary - datetime.timedelta(days=1)
+        worker_day = db_day + datetime.timedelta(days=worker_offset)
+        s.add_all(row(day=day.isoformat(), outcome='hit', count=1)
+                  for day in (expired, boundary, db_day))
+        s.commit()
+
+        worker_now = datetime.datetime.combine(worker_day, datetime.time(), datetime.timezone.utc).timestamp()
+        known_good_lookups.record(s, 'no_candidate', worker_now)
+        s.commit()
+
+    expected = {(boundary.isoformat(), 'hit'): 1, (db_day.isoformat(), 'hit'): 1,
+                (worker_day.isoformat(), 'no_candidate'): 1}
+    if worker_offset < 0:
+        expected[(expired.isoformat(), 'hit')] = 1
+    assert rows() == expected
