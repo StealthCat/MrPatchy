@@ -69,12 +69,21 @@ def test_measured_values_are_not_repeated():
     assert "yes" not in str(row) and set(row)=={"host_id","name","state","failing_rules","unknown_rules","evidence_collected_at"}
 
 
-@pytest.mark.parametrize("at",[10**400,float("nan"),float("inf"),-1,True])
-def test_unrepresentable_stored_times_are_unknown_without_raising(at):
+@pytest.mark.parametrize("at",[posture.MAX_COLLECTED_AT,2**62,1e300,-1,True])
+def test_out_of_range_stored_times_are_unknown_without_raising(at):
+    # Values both SQLite and MySQL JSON columns can store.
     add("odd",{**ok(),"collected_at":at})
     result=rollup()
     assert result["counts"]["unknown"]==1 and result["counts"]["pass"]==0
     assert result["servers"][0]["evidence_collected_at"] is None
+
+
+@pytest.mark.parametrize("at",[10**400,float("nan"),float("inf")])
+def test_unstorable_times_are_unknown_without_raising(at):
+    # MySQL refuses these JSON values, so evaluate an unsaved projection row directly.
+    row=HostPosture(host_id="odd",evidence={**ok(),"collected_at":at},rule_version=posture.RULESET_VERSION)
+    result=posture_evidence._evaluate(row,time.time())
+    assert result["state"]=="unknown" and result["evidence_collected_at"] is None
 
 
 def test_disabled_and_deleted_servers_are_excluded(admin):
