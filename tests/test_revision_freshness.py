@@ -52,3 +52,19 @@ def test_require_fresh_raises_unless_fresh():
 def test_only_fresh_is_usable():
     assert {v for v in rf.VERDICTS if v == rf.FRESH} == {rf.FRESH}
     assert len(rf.VERDICTS) == 4
+
+
+@pytest.mark.parametrize('kw', [
+    {'confirmed': 10**400}, {'now': 10**400}, {'max_age': 10**400},
+    {'confirmed': -10**400}, {'now': -10**400},
+])
+def test_integer_beyond_float_range_is_unknown_not_overflow(kw):
+    # #2423: math.isfinite() on such an int raised OverflowError instead of failing closed.
+    r = check(**kw)
+    assert r['verdict'] == rf.UNKNOWN and r['usable'] is False
+    with pytest.raises(ValueError):
+        rf.require_fresh(5, 5, kw.get('confirmed', NOW - 5), kw.get('now', NOW), kw.get('max_age', rf.DEFAULT_MAX_AGE))
+
+
+def test_large_in_range_integer_times_still_classify():
+    assert check(confirmed=1_800_000_000 - 5, now=1_800_000_000)['verdict'] == rf.FRESH
