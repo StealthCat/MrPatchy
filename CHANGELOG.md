@@ -1,3 +1,7 @@
+## 1.190.17 — 2026-12-08
+
+1. [PR #2400](https://github.com/StealthCat/MrPatchy/pull/2400): Overflow-safe scan signature time checks keep Security coverage and scan-coverage notifications available; affected engines are marked incomplete. Compatibility: finite receipt values, API shape and authorization behavior are unchanged. Limits: MySQL JSON cannot persist raw out-of-range integers; lossless receipt storage remains tracked in #2395.
+
 ## 1.190.16 — 2026-12-08
 
 1. [PR #2394](https://github.com/StealthCat/MrPatchy/pull/2394): Keep worker and controller registration lists available when retained reports contain unrepresentable numbers. Invalid metrics are unavailable and invalid heartbeats report unknown; worker control retains its existing HTTP 409 refusal without writing control state. Compatibility: valid numeric values, API/schema format, role checks and readiness semantics are unchanged. Limits: malformed oversized stored values are exercised in disposable SQLite route tests; no persistence or authorization behavior changes.
