@@ -91,18 +91,77 @@ const AdminTools=(()=>{
 
  /* ---------- Fleet patch compliance (Servers page, #1950) ---------- */
  const hoursText=seconds=>{const h=Math.round(seconds/3600);return h===1?'1 hour':h+' hours';};
+ function complianceCsvCell(value){
+  let text=String(value??'');
+  // Treat formula-like text as literal when a spreadsheet opens the report.
+  if(typeof value==='string'&&(/^[=+\-@]/.test(text.trimStart())||/^[\t\r\n]/.test(text)))text="'"+text;
+  return /[",\r\n]/.test(text)?'"'+text.replaceAll('"','""')+'"':text;
+ }
+ function downloadCompliance(data){
+  const evaluatedAt=new Date(data.as_of*1000).toISOString();
+  const freshAfter=new Date(data.freshness.fresh_after*1000).toISOString();
+  const metadata=(key,value)=>['Report',key,'','','','','',value];
+  const rows=[
+   ['Section','Key','Label','Servers','Packages','Lower bound days (exclusive)','Upper bound days (inclusive)','Value'],
+   metadata('evaluated_at_utc',evaluatedAt),metadata('definition_version',data.definition_version),
+   metadata('enabled_servers',data.denominator.servers),metadata('population',data.denominator.description),
+   metadata('freshness_window_seconds',data.freshness.window_seconds),metadata('fresh_after_utc',freshAfter),
+   metadata('freshness_rule',data.freshness.description),metadata('bucket_scope',data.bucket_scope),
+   ...Object.keys(data.deadlines_hours).sort().map(priority=>['Priority deadline (hours)',priority,'','','','','',data.deadlines_hours[priority]]),
+   ...data.groups.map(group=>['Compliance',group.key,group.label,group.servers,'','','','']),
+   ...data.overdue_age_buckets.map(bucket=>['Overdue age',bucket.key,bucket.label,bucket.servers,
+    bucket.packages,bucket.min_days_overdue,bucket.max_days_overdue,'']),
+  ];
+  const csv=rows.map(row=>row.map(complianceCsvCell).join(',')).join('\r\n')+'\r\n';
+  const url=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));
+  const link=document.createElement('a');
+  link.href=url;
+  link.download='mrpatchy-patch-compliance-'+evaluatedAt.slice(0,10)+'.csv';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+ }
+ // Server-side per-server rows (#2130), evaluated fresh with the summary's definition.
+ async function downloadComplianceServers(button,status){
+  const session=sessionRevision;
+  button.disabled=true;status.textContent='Preparing per-server compliance CSV…';
+  try{
+   const response=await fetch('/api/fleet/patch-compliance/servers.csv',{headers:{'X-CSRF-Token':csrf}});
+   if(session!==sessionRevision||!button.isConnected)return;
+   if(!response.ok){
+    let detail;try{detail=(await response.json()).detail;}catch{}
+    // The error body can arrive after a sign-out or new sign-in; never act for a newer session.
+    if(session!==sessionRevision||!button.isConnected)return;
+    if(response.status===401)showLogin(csrf?'Session expired. Sign in again.':'');
+    throw Error(apiErrorMessage(detail)||`Compliance export failed (HTTP ${response.status})`);
+   }
+   const truncated=response.headers.get('X-MrPatchy-Compliance-Export-Truncated')==='true';
+   const limit=response.headers.get('X-MrPatchy-Compliance-Export-Max-Servers')||'';
+   const blob=await response.blob();
+   if(session!==sessionRevision||!button.isConnected)return;
+   const url=URL.createObjectURL(new Blob([blob],{type:'text/csv'})),link=document.createElement('a');
+   link.href=url;link.download='mrpatchy-patch-compliance-servers-'+new Date().toISOString().slice(0,10)+'.csv';
+   document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+   status.textContent=truncated?`Downloaded the first ${limit} servers by name. More servers exist and are not in the file.`:'Per-server compliance CSV downloaded. It was evaluated when downloaded, so counts can differ from the summary shown above.';
+  }catch(error){if(session===sessionRevision&&button.isConnected)status.textContent='Download failed: '+error.message;}
+  finally{if(button.isConnected)button.disabled=false;}
+ }
  async function patchCompliance(root){
-  const head='<div class="card-head"><div><h2>Patch compliance</h2><p class="help">Enabled servers grouped by update deadlines. A server without a fresh observation is counted as unknown, never as compliant.</p></div></div>';
-  root.innerHTML=head+'<p class="help" role="status">Loading patch compliance…</p>';
+  const head=(withDownload=false)=>`<div class="card-head"><div><h2>Patch compliance</h2><p class="help">Enabled servers grouped by update deadlines. A server without a fresh observation is counted as unknown, never as compliant.</p></div>${withDownload?'<div class="actions"><button type="button" id="compliance-download">Download CSV</button><button type="button" id="compliance-servers-download">Download server rows</button></div>':''}</div>`;
+  root.innerHTML=head()+'<p class="help" role="status">Loading patch compliance…</p>';
   let data;
-  try{data=await api('/fleet/patch-compliance');}catch(error){if(root.isConnected)root.innerHTML=head+PatchyUI.error('Unable to load patch compliance',esc(error.message));return;}
+  try{data=await api('/fleet/patch-compliance');}catch(error){if(root.isConnected)root.innerHTML=head()+PatchyUI.error('Unable to load patch compliance',esc(error.message));return;}
   if(!root.isConnected)return;
   const total=data.denominator.servers,drill=new Map();
   const view=(item,label,summary)=>{drill.set(item.results,{label,summary});return item.servers?`<button type="button" data-compliance-results="${esc(item.results)}" aria-label="View ${item.servers} ${esc(label)} servers">View servers</button>`:'';};
   const share=n=>total?` <small>${Math.round(100*n/total)}%</small>`:'';
-  root.innerHTML=head+`<div class="table-wrap"><table class="compliance-table"><thead><tr><th>Group</th><th>Servers</th><th><span class="sr-only">Drill down</span></th></tr></thead><tbody>${data.groups.map(g=>`<tr><td><strong>${esc(g.label)}</strong><small>${esc(g.description)}</small></td><td>${g.servers}${share(g.servers)}</td><td>${view(g,g.label.toLowerCase(),g.description)}</td></tr>`).join('')}</tbody></table></div>
+  root.innerHTML=head(true)+`<div class="table-wrap"><table class="compliance-table"><thead><tr><th>Group</th><th>Servers</th><th><span class="sr-only">Drill down</span></th></tr></thead><tbody>${data.groups.map(g=>`<tr><td><strong>${esc(g.label)}</strong><small>${esc(g.description)}</small></td><td>${g.servers}${share(g.servers)}</td><td>${view(g,g.label.toLowerCase(),g.description)}</td></tr>`).join('')}</tbody></table></div>
    <h3>Overdue updates by time past deadline</h3><div class="table-wrap"><table class="compliance-table"><thead><tr><th>Past deadline</th><th>Packages</th><th>Servers</th><th><span class="sr-only">Drill down</span></th></tr></thead><tbody>${data.overdue_age_buckets.map(b=>`<tr><td>${esc(b.label)}</td><td>${b.packages}</td><td>${b.servers}</td><td>${view(b,b.label.toLowerCase(),'Overdue servers with at least one update '+b.label.toLowerCase())}</td></tr>`).join('')}</tbody></table></div>
+   <p class="help" id="compliance-servers-download-status" role="status"></p>
    <p class="help">Out of <strong>${total}</strong> enabled servers · fresh means contact and inventory within ${esc(hoursText(data.freshness.window_seconds))} · ${esc(data.bucket_scope)} · definition v${data.definition_version} · evaluated ${esc(when(data.as_of))}</p>`;
+  root.querySelector('#compliance-download').onclick=()=>downloadCompliance(data);
+  root.querySelector('#compliance-servers-download').onclick=event=>downloadComplianceServers(event.currentTarget,root.querySelector('#compliance-servers-download-status'));
   root.querySelectorAll('[data-compliance-results]').forEach(button=>button.onclick=()=>{
    const link=button.dataset.complianceResults,item=drill.get(link),sep=link.includes('?')?'&':'?';
    fleetResults('Patch compliance · '+item.label,item.summary,(offset,size)=>link.replace(/^\/api/,'')+`${sep}offset=${offset}&limit=${size}`);
@@ -112,36 +171,51 @@ const AdminTools=(()=>{
  /* ---------- Change freezes (Patch schedules page) ---------- */
  async function changeFreezes(root){
   root.innerHTML='<h2>Change freezes</h2><p class="help">Loading change freezes…</p>';
-  let view;
-  try{view=await api('/operations/freezes');}catch(error){if(root.isConnected)root.innerHTML='<h2>Change freezes</h2>'+PatchyUI.error('Unable to load change freezes',esc(error.message));return;}
+  let view,hostList;
+  try{[view,hostList]=await Promise.all([api('/operations/freezes'),api('/hosts')]);}catch(error){if(root.isConnected)root.innerHTML='<h2>Change freezes</h2>'+PatchyUI.error('Unable to load change freezes',esc(error.message));return;}
   if(!root.isConnected)return;
-  const now=Date.now()/1000;
-  const status=!view.policy_valid?`<div class="notice" role="alert">${esc(view.error)} Save a corrected list below to repair it.</div>`:view.blocked?`<div class="notice" role="status"><strong>A change freeze is active.</strong> Patch, repair and release-upgrade dispatch is blocked${view.clear_at?' until '+esc(when(view.clear_at)):''}.</div>`:'<p>'+badge('clear')+' No freeze is active now.</p>';
+  const now=Date.now()/1000,names={...(view.servers||{})};
+  const choices=(hostList||[]).filter(h=>!h.deleted_at).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+  choices.forEach(h=>{names[h.id]=h.name;});
+  const scopeText=ids=>ids&&ids.length?ids.map(id=>names[id]||id).join(', '):'All servers';
+  const scoped=view.scoped_active?` ${view.scoped_active===1?'One server-scoped freeze is':view.scoped_active+' server-scoped freezes are'} active; only the servers it lists are blocked.`:'';
+  const status=!view.policy_valid?`<div class="notice" role="alert">${esc(view.error)} Save a corrected list below to repair it.</div>`:view.blocked?`<div class="notice" role="status"><strong>A fleet-wide change freeze is active.</strong> Patch, repair and release-upgrade dispatch is blocked for every server${view.clear_at?' until '+esc(when(view.clear_at)):''}.${esc(scoped)}</div>`:view.scoped_active?`<div class="notice" role="status"><strong>${esc(scoped.trim())}</strong></div>`:'<p>'+badge('clear')+' No freeze is active now.</p>';
+  const ended=(view.ended_by_scope||[]).length?`<p class="help" role="status">${view.ended_by_scope.length===1?'One server-scoped freeze has':view.ended_by_scope.length+' server-scoped freezes have'} ended because every listed server was deleted (${view.ended_by_scope.map(r=>esc(r.reason)).join(', ')}). ${view.ended_by_scope.length===1?'It is':'They are'} not applied to other servers and will be removed the next time you save.</p>`:'';
   const rows=view.freezes||[];
-  root.innerHTML=`<h2>Change freezes</h2><p class="help">${esc(view.precedence)}</p>${status}
-   <form id="freeze-form"><div class="table-wrap"><table class="freeze-table"><thead><tr><th>Starts</th><th>Ends</th><th>Reason</th><th>Owner</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody id="freeze-rows"></tbody></table></div>
-   <fieldset class="freeze-add"><legend>Add a freeze</legend><div class="form-grid"><label>Starts (local time)<input type="datetime-local" name="start"></label><label>Ends (local time)<input type="datetime-local" name="end"></label></div><label>Reason<input name="reason" maxlength="200" placeholder="Quarter-end trading window"></label><button type="button" id="freeze-add">Add to list</button></fieldset>
-   <p class="help">Freezes are saved as one list. Times are shown in ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)} and stored in UTC. A freeze ends on its own at its end time.</p><button class="primary" id="freeze-save">Save change freezes</button><p class="help" role="status" id="freeze-status"></p></form>`;
-  const draft=rows.map(r=>({start:epochToIso(r.start),end:epochToIso(r.end),reason:r.reason,owner:r.owner,startEpoch:r.start,endEpoch:r.end}));
+  root.innerHTML=`<h2>Change freezes</h2><p class="help">${esc(view.precedence)}</p>${status}${ended}
+   <form id="freeze-form"><div class="table-wrap"><table class="freeze-table"><thead><tr><th>Starts</th><th>Ends</th><th>Applies to</th><th>Reason</th><th>Owner</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody id="freeze-rows"></tbody></table></div>
+   <fieldset class="freeze-add"><legend>Add a freeze</legend><div class="form-grid"><label>Starts (local time)<input type="datetime-local" name="start"></label><label>Ends (local time)<input type="datetime-local" name="end"></label></div><label>Reason<input name="reason" maxlength="200" placeholder="Quarter-end trading window"></label><label>Servers<select name="servers" multiple size="${Math.min(6,Math.max(2,choices.length))}">${choices.map(h=>`<option value="${esc(h.id)}">${esc(h.name)}</option>`).join('')}</select></label><p class="help">Select no servers to freeze the whole fleet. Selected servers are the only ones the freeze blocks.</p><button type="button" id="freeze-add">Add to list</button></fieldset>
+   <p class="help">Freezes are saved as one list. Times are shown in ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)} and stored in UTC. A freeze ends on its own at its end time. A deleted server drops out of a freeze's server list.</p><button class="primary" id="freeze-save">Save change freezes</button><p class="help" role="status" id="freeze-status"></p></form>`;
+  const draft=rows.map(r=>({start:epochToIso(r.start),end:epochToIso(r.end),reason:r.reason,owner:r.owner,startEpoch:r.start,endEpoch:r.end,server_ids:r.server_ids||[],removed:r.removed_servers||0}));
   const body=root.querySelector('#freeze-rows'),form=root.querySelector('#freeze-form'),statusNode=root.querySelector('#freeze-status');
-  const draw=()=>{body.innerHTML=draft.length?draft.map((r,i)=>`<tr><td>${esc(when(r.startEpoch))}</td><td>${esc(when(r.endEpoch))}${r.endEpoch<=now?' <small>ended</small>':r.startEpoch<=now?' <small>active</small>':''}</td><td>${esc(r.reason)}</td><td>${esc(r.owner||'You, when saved')}</td><td><button type="button" data-freeze-remove="${i}">Remove</button></td></tr>`).join(''):'<tr><td colspan="5" class="help">No change freezes are saved.</td></tr>';
+  const draw=()=>{body.innerHTML=draft.length?draft.map((r,i)=>`<tr><td>${esc(when(r.startEpoch))}</td><td>${esc(when(r.endEpoch))}${r.endEpoch<=now?' <small>ended</small>':r.startEpoch<=now?' <small>active</small>':''}</td><td>${esc(scopeText(r.server_ids))}${r.removed?` <small>${r.removed} deleted server${r.removed===1?'':'s'} removed</small>`:''}</td><td>${esc(r.reason)}</td><td>${esc(r.owner||'You, when saved')}</td><td><button type="button" data-freeze-remove="${i}">Remove</button></td></tr>`).join(''):'<tr><td colspan="6" class="help">No change freezes are saved.</td></tr>';
    body.querySelectorAll('[data-freeze-remove]').forEach(b=>b.onclick=()=>{draft.splice(+b.dataset.freezeRemove,1);draw();statusNode.textContent='Removed from the list. Save to apply.';});};
   draw();
   root.querySelector('#freeze-add').onclick=()=>{
-   const start=form.elements.start.value,end=form.elements.end.value,reason=form.elements.reason.value.trim();
+   const start=form.elements.start.value,end=form.elements.end.value,reason=form.elements.reason.value.trim(),servers=[...form.elements.servers.selectedOptions].map(o=>o.value);
    try{
     if(!reason)throw Error('Enter a reason for the freeze');
     const s=toIsoInstant(start),e=toIsoInstant(end),se=new Date(start).getTime()/1000,ee=new Date(end).getTime()/1000;
     if(ee<=se)throw Error('A freeze must end after it starts');
-    draft.push({start:s,end:e,reason,owner:'',startEpoch:se,endEpoch:ee});draft.sort((a,b)=>a.startEpoch-b.startEpoch);
-    form.elements.start.value=form.elements.end.value=form.elements.reason.value='';draw();statusNode.textContent='Added to the list. Save to apply.';
+    draft.push({start:s,end:e,reason,owner:'',startEpoch:se,endEpoch:ee,server_ids:servers,removed:0});draft.sort((a,b)=>a.startEpoch-b.startEpoch);
+    form.elements.start.value=form.elements.end.value=form.elements.reason.value='';[...form.elements.servers.options].forEach(o=>{o.selected=false;});draw();statusNode.textContent='Added to the list. Save to apply.';
    }catch(error){statusNode.textContent=error.message;}
   };
   form.onsubmit=async event=>{
    event.preventDefault();
-   const saved=await run(root.querySelector('#freeze-save'),statusNode,()=>api('/operations/freezes','PUT',{freezes:draft.map(({start,end,reason})=>({start,end,reason})),expected_revision:view.revision}));
+   const saved=await run(root.querySelector('#freeze-save'),statusNode,()=>api('/operations/freezes','PUT',{freezes:draft.map(({start,end,reason,server_ids})=>server_ids.length?{start,end,reason,server_ids}:{start,end,reason}),expected_revision:view.revision}));
    if(saved&&root.isConnected){toast('Change freezes saved');await changeFreezes(root);}
   };
+ }
+
+ /* ---------- Change freeze state (server Maintenance tab) ---------- */
+ async function serverFreeze(root,hostId){
+  root.innerHTML='<h3>Change freeze</h3><p class="help">Checking change freezes…</p>';
+  let data;
+  try{data=await api('/operations/'+encodeURIComponent(hostId)+'/freeze');}catch(error){if(root.isConnected)root.innerHTML='<h3>Change freeze</h3>'+PatchyUI.error('Unable to load change freeze state',esc(error.message));return;}
+  if(!root.isConnected)return;
+  const list=data.active.map(r=>`<li>${esc(r.reason)} · ${r.scope==='fleet'?'whole fleet':'this server'} · ends ${esc(when(r.end))} · ${esc(r.owner)}</li>`).join('');
+  root.innerHTML='<h3>Change freeze</h3>'+(!data.policy_valid?`<div class="notice" role="alert">${esc(data.error)}</div>`:data.frozen?`<div class="notice" role="status"><strong>This server is frozen${data.clear_at?' until '+esc(when(data.clear_at)):''}.</strong> Patch, repair and release-upgrade dispatch waits until then; queued jobs are re-checked at dispatch.</div><ul>${list}</ul>`:'<p>'+badge('clear')+' No change freeze applies to this server now.</p>')+'<p class="help">Edit freezes under Patch schedules → Change freezes.</p>';
  }
 
  /* ---------- Application probes (server Maintenance tab) ---------- */
@@ -151,13 +225,13 @@ const AdminTools=(()=>{
   try{data=await api('/operations/'+encodeURIComponent(hostId)+'/probes');}catch(error){if(root.isConnected)root.innerHTML='<h3>Application probes</h3>'+PatchyUI.error('Unable to load probes',esc(error.message));return;}
   if(!root.isConnected)return;
   const probes=data.probes.map(p=>({...p}));
-  root.innerHTML=`<h3>Application probes</h3><p class="help">Staged rollouts check these loopback HTTP or TCP probes on this server before and after patching. A required probe that was healthy and then fails stops later rollout stages. Probes are reviewed definitions, never commands, and they only connect to the server's own loopback address.${data.reviewed_by?' Last reviewed by '+esc(data.reviewed_by)+'.':''}</p>
+  root.innerHTML=`<h3>Application probes</h3><p class="help">Patch jobs check these loopback HTTP or TCP probes on this server before and after patching. If the baseline cannot be collected, the job stops before changing packages. A required probe that was healthy and then fails stops later rollout stages, or marks a single patch job as needing attention without rolling back or restarting anything. Probes are reviewed definitions, never commands, and they only connect to the server's own loopback address.${data.reviewed_by?' Last reviewed by '+esc(data.reviewed_by)+'.':''}</p>
    <form id="probe-form"><div id="probe-rows"></div><div class="actions"><button type="button" id="probe-add">+ Add probe</button><button class="primary" id="probe-save">Save probes</button></div><p class="help" role="status" id="probe-status"></p></form>`;
   const rowsNode=root.querySelector('#probe-rows'),form=root.querySelector('#probe-form'),statusNode=root.querySelector('#probe-status');
   const capture=()=>{rowsNode.querySelectorAll('[data-probe]').forEach(fs=>{const i=+fs.dataset.probe,v=name=>fs.querySelector(`[name=${name}]`);
    probes[i]={name:v('name').value.trim(),kind:v('kind').value,port:v('port').value,path:v('path').value,expect_status:v('expect_status').value,timeout:v('timeout').value,required:v('required').checked,reason:v('reason').value};});};
   const draw=()=>{
-   rowsNode.innerHTML=probes.length?probes.map((p,i)=>`<fieldset class="probe-row" data-probe="${i}"><legend>Probe ${i+1}</legend><div class="form-grid"><label>Name<input name="name" required pattern="[a-z0-9][a-z0-9_.\\-]{0,39}" value="${esc(p.name||'')}" placeholder="web-health"></label><label>Type<select name="kind"><option value="http">HTTP</option><option value="tcp">TCP</option></select></label><label>Port<input name="port" type="number" min="1" max="65535" required value="${esc(p.port??'')}"></label><label>Timeout · seconds<input name="timeout" type="number" min="1" max="10" value="${esc(p.timeout??5)}"></label><label data-http>Path<input name="path" value="${esc(p.path??'/')}"></label><label data-http>Expected HTTP status<input name="expect_status" type="number" min="100" max="599" value="${esc(p.expect_status??200)}"></label></div><label>Why this probe is required<input name="reason" required maxlength="200" value="${esc(p.reason||'')}"></label><div class="actions"><label class="check"><input type="checkbox" name="required" ${p.required!==false?'checked':''}>Required: a new failure stops the rollout</label><button type="button" data-probe-remove="${i}">Remove probe</button></div></fieldset>`).join(''):'<p class="help">No probes are configured. Rollouts rely on patch results and service health only.</p>';
+   rowsNode.innerHTML=probes.length?probes.map((p,i)=>`<fieldset class="probe-row" data-probe="${i}"><legend>Probe ${i+1}</legend><div class="form-grid"><label>Name<input name="name" required pattern="[a-z0-9][a-z0-9_.\\-]{0,39}" value="${esc(p.name||'')}" placeholder="web-health"></label><label>Type<select name="kind"><option value="http">HTTP</option><option value="tcp">TCP</option></select></label><label>Port<input name="port" type="number" min="1" max="65535" required value="${esc(p.port??'')}"></label><label>Timeout · seconds<input name="timeout" type="number" min="1" max="10" value="${esc(p.timeout??5)}"></label><label data-http>Path<input name="path" value="${esc(p.path??'/')}"></label><label data-http>Expected HTTP status<input name="expect_status" type="number" min="100" max="599" value="${esc(p.expect_status??200)}"></label></div><label>Why this probe is required<input name="reason" required maxlength="200" value="${esc(p.reason||'')}"></label><div class="actions"><label class="check"><input type="checkbox" name="required" ${p.required!==false?'checked':''}>Required: a new failure stops a rollout or flags the patch job</label><button type="button" data-probe-remove="${i}">Remove probe</button></div></fieldset>`).join(''):'<p class="help">No probes are configured. Rollouts rely on patch results and service health only.</p>';
    rowsNode.querySelectorAll('[data-probe]').forEach(fs=>{const kind=fs.querySelector('[name=kind]'),sync=()=>fs.querySelectorAll('[data-http]').forEach(n=>n.hidden=kind.value!=='http');kind.value=probes[+fs.dataset.probe].kind||'http';kind.onchange=sync;sync();});
    rowsNode.querySelectorAll('[data-probe-remove]').forEach(b=>b.onclick=()=>{capture();probes.splice(+b.dataset.probeRemove,1);draw();});
   };
@@ -171,16 +245,27 @@ const AdminTools=(()=>{
   };
  }
 
- /* ---------- Agent spool batch limit (server Agent health tab) ---------- */
+ /* ---------- Agent spool settings (server Agent health tab, #519/#1937) ---------- */
  function spoolBatchLimit(root,hostId){
-  root.innerHTML=`<h3>Event spool batch size</h3><p class="help">Sets the largest event batch the agent sends in one delivery (16–1024 KiB). Saving contacts the agent over SSH and checks the result by reading it back. Nothing is saved if the agent does not confirm the change.</p><form id="spool-limit-form" class="inline-form"><label>Batch limit · KiB<input name="kib" type="number" min="16" max="1024" step="1" required value="256"></label><button class="primary">Apply to agent</button></form><p class="help" role="status" id="spool-limit-status"></p>`;
+  const MB=1000000;
+  root.innerHTML=`<h3>Event spool settings</h3><p class="help">The batch limit sets the largest event batch the agent sends in one delivery (16–1024 KiB). Capacity caps the queued events kept on the server while the controller cannot collect them (8–1000 MB, default 48). The free-space reserve keeps that much disk free on the spool's filesystem (0–64000 MB, 0 turns it off). When either limit is reached the agent removes the oldest queued batches first and counts them as capacity loss. Saving contacts the agent over SSH and checks the result by reading it back. Nothing is saved if the agent does not confirm the change.</p><form id="spool-limit-form" class="inline-form"><label>Batch limit · KiB<input name="kib" type="number" min="16" max="1024" step="1" required value="256"></label><label>Capacity · MB<input name="capacity" type="number" min="8" max="1000" step="1" required value="48"></label><label>Free-space reserve · MB<input name="reserve" type="number" min="0" max="64000" step="1" required value="0"></label><button class="primary">Apply to agent</button></form><p class="help" role="status" id="spool-limit-status"></p>`;
   const form=root.querySelector('#spool-limit-form');
+  // Prefill from the last reported agent values so saving one field keeps the others.
+  api('/hosts/'+encodeURIComponent(hostId)+'/spool-health').then(health=>{
+   const q=health&&health.queue;if(!q||!form.isConnected||form.dataset.edited)return;
+   if(Number.isInteger(q.batch_limit_bytes))form.elements.kib.value=Math.round(q.batch_limit_bytes/1024);
+   if(Number.isInteger(q.capacity_bytes)&&q.capacity_bytes%MB===0)form.elements.capacity.value=q.capacity_bytes/MB;
+   if(q.reserve&&Number.isInteger(q.reserve.reserve_bytes)&&q.reserve.reserve_bytes%MB===0)form.elements.reserve.value=q.reserve.reserve_bytes/MB;
+  }).catch(()=>{});
+  form.oninput=()=>{form.dataset.edited='1';};
   form.onsubmit=async event=>{
-   event.preventDefault();const kib=Number(form.elements.kib.value);
+   event.preventDefault();const kib=Number(form.elements.kib.value),capacity=Number(form.elements.capacity.value),reserve=Number(form.elements.reserve.value);
    const status=root.querySelector('#spool-limit-status');
-   if(!Number.isInteger(kib)||kib<16||kib>1024){status.textContent='Enter a whole number from 16 to 1024.';return;}
-   const result=await run(form.querySelector('button'),status,()=>api('/operations/'+encodeURIComponent(hostId)+'/spool','PUT',{batch_limit_bytes:kib*1024}));
-   if(result&&status.isConnected)status.textContent=`The agent confirmed a ${Math.round(result.batch_limit_bytes/1024)} KiB batch limit.`;
+   if(!Number.isInteger(kib)||kib<16||kib>1024){status.textContent='Enter a batch limit from 16 to 1024 KiB.';return;}
+   if(!Number.isInteger(capacity)||capacity<8||capacity>1000){status.textContent='Enter a capacity from 8 to 1000 MB.';return;}
+   if(!Number.isInteger(reserve)||reserve<0||reserve>64000){status.textContent='Enter a free-space reserve from 0 to 64000 MB.';return;}
+   const result=await run(form.querySelector('button'),status,()=>api('/operations/'+encodeURIComponent(hostId)+'/spool','PUT',{batch_limit_bytes:kib*1024,capacity_bytes:capacity*MB,reserve_bytes:reserve*MB}));
+   if(result&&status.isConnected)status.textContent=`The agent confirmed a ${Math.round(result.batch_limit_bytes/1024)} KiB batch limit, ${Math.round(result.capacity_bytes/MB)} MB capacity and ${result.reserve_bytes?Math.round(result.reserve_bytes/MB)+' MB free-space reserve':'no free-space reserve'}.`;
   };
  }
 
@@ -301,7 +386,7 @@ const AdminTools=(()=>{
   if(focusEditor)form.querySelector('input')?.focus();
  }
 
- /* ---------- Incident case owner and notes (server Security tab) ---------- */
+ /* ---------- Incident case metadata and notes (server Security tab) ---------- */
  async function incidentCase(hostId,incident,reload){
   const base='/hosts/'+encodeURIComponent(hostId)+'/security/incidents/'+encodeURIComponent(incident.id);
   // Discard the responses if the administrator navigated or opened another dialog meanwhile,
@@ -312,13 +397,34 @@ const AdminTools=(()=>{
   try{[state,users]=await Promise.all([api(base+'/case'),api('/users')]);}catch(error){if(!stale())toast(error.message);return;}
   if(stale())return;
   const admins=users.filter(u=>u.role==='admin'&&u.enabled);
-  modal('Incident case',`<p>Server: <strong>${esc(hostName(hostId))}</strong></p><p>${esc(incident.evidence?.path||incident.id)}</p><p>Owner: <strong>${esc(state.owner||'Unassigned')}</strong></p><p class="help">Ownership and notes are recorded on the incident timeline and in the audit log. They never change the incident status, evidence or response plans.</p>
+  const deadlineStatus=()=>state.overdue?'Response deadline overdue':state.deadline!=null?'Response deadline set':'No response deadline';
+  modal('Incident case',`<p>Server: <strong>${esc(hostName(hostId))}</strong></p><p>${esc(incident.evidence?.path||incident.id)}</p><p>Owner: <strong>${esc(state.owner||'Unassigned')}</strong></p><p class="help">Case edits and notes are recorded on the incident timeline and in the audit log. Incident status, evidence and response plans are maintained separately.</p>
    <form id="incident-owner-form"><h3>Assign owner</h3><label>Responsible administrator<select name="owner"><option value="">Unassigned</option>${admins.map(u=>`<option value="${esc(u.username)}" ${u.username===state.owner?'selected':''}>${esc(u.username)}</option>`).join('')}</select></label><label>Reason<textarea name="reason" required minlength="10" maxlength="4000"></textarea></label><button>Save owner</button><p class="help" role="status"></p></form>
+   <form id="incident-priority-form"><h3>Case priority</h3>
+    <div class="form-grid"><label>Severity<select name="severity" required><option value="" disabled ${!state.severity?'selected':''}>Unset</option>${['low','medium','high','critical'].map(level=>`<option value="${level}" ${level===state.severity?'selected':''}>${level[0].toUpperCase()+level.slice(1)}</option>`).join('')}</select></label>
+    <label>Response deadline (local time)<input name="deadline" type="datetime-local" value="${esc(toLocalInput(state.deadline))}"></label></div>
+    <p id="incident-deadline-status" class="help">${deadlineStatus()}</p>
+    <label>Reason<textarea name="reason" rows="3" required minlength="10" maxlength="4000"></textarea></label><button>Save case priority</button><p class="help" role="status"></p>
+   </form>
    <form id="incident-note-form"><h3>Add investigator note</h3><label>Note<textarea name="note" required maxlength="4000"></textarea></label><button>Add note</button><p class="help" role="status"></p></form>`);
   const revision=modalRevision,owner=$('#incident-owner-form'),note=$('#incident-note-form');
+  const priority=$('#incident-priority-form'),deadline=$('#incident-deadline-status');
   owner.onsubmit=async event=>{event.preventDefault();const d=new FormData(owner);
    const saved=await run(owner.querySelector('button'),owner.querySelector('[role=status]'),()=>api(base+'/owner','PUT',{owner:d.get('owner'),reason:d.get('reason'),expected_revision:state.revision}));
    if(saved&&revision===modalRevision){$('#modal').close();toast('Case owner saved');if(reload)await reload();}};
+  priority.onsubmit=async event=>{
+   event.preventDefault();
+   const fields=new FormData(priority),input=fields.get('deadline'),reason=priority.elements.namedItem('reason');
+   const saved=await run(priority.querySelector('button'),priority.querySelector('[role=status]'),()=>{
+    const value=input===toLocalInput(state.deadline)?state.deadline:input?Date.parse(toIsoInstant(input))/1000:null;
+    return api(base+'/case','PUT',{severity:fields.get('severity'),deadline:value,reason:fields.get('reason'),expected_revision:state.revision});
+   },'Case priority saved.');
+   if(saved&&revision===modalRevision){
+    state=saved;
+    deadline.textContent=deadlineStatus();
+    if(reason.value===fields.get('reason'))reason.value='';
+   }
+  };
   note.onsubmit=async event=>{event.preventDefault();const d=new FormData(note);
    const saved=await run(note.querySelector('button'),note.querySelector('[role=status]'),()=>api(base+'/notes','POST',{note:d.get('note')}),'Note added to the incident timeline.');
    if(saved&&revision===modalRevision)note.reset();};
@@ -334,5 +440,5 @@ const AdminTools=(()=>{
   container.querySelector('#open-expert').onclick=expertWorkflows;
  }
 
- return {savedFleetQueries,patchCompliance,changeFreezes,applicationProbes,spoolBatchLimit,ssoBindings,recoveryReadiness,aiConnections,incidentCase,integrations,toLocalInput,toIsoInstant};
+ return {savedFleetQueries,patchCompliance,changeFreezes,serverFreeze,applicationProbes,spoolBatchLimit,ssoBindings,recoveryReadiness,aiConnections,incidentCase,integrations,toLocalInput,toIsoInstant};
 })();

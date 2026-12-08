@@ -1,5 +1,5 @@
 """Compare bounded, immutable startup inventories; differences are not malware verdicts."""
-from . import git_system_config, haproxy_programs, host_lifecycle, samba_commands
+from . import git_system_config, haproxy_programs, host_lifecycle, ifplugd_init, samba_commands, syslog_ng_programs
 import re
 from pathlib import PurePosixPath
 
@@ -228,9 +228,75 @@ def validate_request_key_order(order,entries):
     """Newer agents report the readdir() order their walk met each captured request-key drop-in (#1632).
 
     It must name every captured regular drop-in request-key reads exactly once, and nothing else."""
-    if not isinstance(order,list) or len(order)>256 or not all(isinstance(p,str) for p in order) or len(set(order))!=len(order):
+    if not isinstance(order,list) or len(order)>PERSISTENCE_ENTRY_LIMIT or not all(isinstance(p,str) for p in order) or len(set(order))!=len(order):
         raise ValueError('Invalid request-key drop-in order')
     if set(order)!=set(request_key_dropins(entries)):raise ValueError('Invalid request-key drop-in order')
+
+
+REQUEST_KEY_DPKG_KEYS={'files','search','packages','error'}
+REQUEST_KEY_DPKG_FILES=65
+REQUEST_KEY_DPKG_OUTPUT=256*1024
+
+
+def _dpkg_output(value):
+    return isinstance(value,str) and len(value)<=REQUEST_KEY_DPKG_OUTPUT and '\x00' not in value
+
+
+def validate_request_key_dpkg(report,entries):
+    """Newer agents on dpkg hosts report dpkg-query evidence for the request-key files they parsed (#1632).
+
+    ``files`` names every parsed request-key file exactly once with the md5 of the bytes the agent hashed.
+    ``search``/``packages`` are raw dpkg-query -S/-W outputs, which app/request_key_provenance parses
+    strictly; here only their shape and size are checked. A failed or refused query carries no output."""
+    _validate_dpkg(report,{e['path'] for e in entries if 'request_key' in e},REQUEST_KEY_DPKG_FILES,'request-key')
+
+
+# LVM cascade files (#1599 increment 7): lvm.conf, lvmlocal.conf and at most 64 host-tag files, the limit
+# app/lvm_provenance.MAX_FILES applies.
+LVM_DPKG_FILES=66
+
+
+def validate_lvm_dpkg(report,entries):
+    """Newer agents on dpkg hosts report the same dpkg-query evidence for every LVM cascade file they
+    reduced (``lvm`` entries); app/lvm_provenance classifies it."""
+    _validate_dpkg(report,{e['path'] for e in entries if 'lvm' in e},LVM_DPKG_FILES,'LVM')
+
+
+# autofs (#1375 increment 10): /etc/auto.master, /etc/autofs.conf and /etc/default/autofs, the Debian-family files
+# app/autofs_provenance classifies. /etc/sysconfig/autofs is RPM-family and never queried.
+AUTOFS_DPKG_PATHS=('/etc/auto.master','/etc/autofs.conf','/etc/default/autofs')
+AUTOFS_DPKG_FILES=len(AUTOFS_DPKG_PATHS)
+
+
+def validate_autofs_dpkg(report,entries):
+    """Newer agents on dpkg hosts report the same dpkg-query evidence for every regular autofs file they parsed or
+    reduced (the master map and the selection files); app/autofs_provenance classifies it."""
+    expected={e['path'] for e in entries if e['path'] in AUTOFS_DPKG_PATHS and ('autofs' in e or 'autofs_config' in e)}
+    _validate_dpkg(report,expected,AUTOFS_DPKG_FILES,'autofs')
+
+
+def _validate_dpkg(report,expected,max_files,label):
+    message=f'Invalid {label} package evidence'
+    if not isinstance(report,dict) or set(report)!=REQUEST_KEY_DPKG_KEYS:raise ValueError(message)
+    files=report['files']
+    if not isinstance(files,list) or not files or len(files)>PERSISTENCE_ENTRY_LIMIT:raise ValueError(message)
+    paths=[]
+    for item in files:
+        if not isinstance(item,dict) or set(item)!={'path','md5'} or not isinstance(item['path'],str) or not isinstance(item['md5'],str) or not re.fullmatch('[a-f0-9]{32}',item['md5']):
+            raise ValueError(message)
+        paths.append(item['path'])
+    if len(set(paths))!=len(paths) or set(paths)!=expected:raise ValueError(message)
+    error=report['error']
+    if error is not None:
+        if error not in ('query_failed','too_many_files') or report['search'] is not None or report['packages'] is not None:raise ValueError(message)
+        if (error=='too_many_files')!=(len(files)>max_files):raise ValueError(message)
+        return
+    if len(files)>max_files:raise ValueError(message)
+    search=report['search'];packages=report['packages']
+    if not isinstance(search,dict) or set(search)!={'stdout','stderr','returncode'} or not _dpkg_output(search['stdout']) or not _dpkg_output(search['stderr']) or search['returncode'] not in (0,1) or type(search['returncode']) is not int:
+        raise ValueError(message)
+    if packages is not None and (not isinstance(packages,dict) or set(packages)!={'stdout','returncode'} or not _dpkg_output(packages['stdout']) or packages['returncode'] not in (0,1) or type(packages['returncode']) is not int):
+        raise ValueError(message)
 
 
 def _request_key_pattern(value):
@@ -337,6 +403,75 @@ def validate_autofs(autofs,path):
         return 0
     if not isinstance(text,str) or len(text)>AUTOFS_TEXT_LIMIT or '\x00' in text or any(ord(c)>0xFF for c in text):raise ValueError('Invalid autofs master map')
     return 1
+
+
+# autofs master-map selection inputs (#1375 increment 6): the agent reduces autofs.conf and the service
+# environment file to the lines app/autofs_program_maps.select_master_map reads. Every line must be one of
+# the reduced forms; anything else (another setting, a comment, a secret) is rejected.
+AUTOFS_CONF='/etc/autofs.conf'
+AUTOFS_ENVIRONMENT_FILES=('/etc/default/autofs','/etc/sysconfig/autofs')
+AUTOFS_CONFIG_ERRORS=('over_limit','binary','not_utf8')
+AUTOFS_OVER_LIMIT_LINE='#'*255
+_AUTOFS_SECTION=re.compile(r'\[[ \t]*[A-Za-z0-9_./-]+[ \t]*\][ \t]*')
+_AUTOFS_VALUE=re.compile(r'[^\s"\'#\\$`]+')
+
+
+def _autofs_config_line(line,setting,environment):
+    if line in ('','[',AUTOFS_OVER_LIMIT_LINE,setting,setting+'=') or _AUTOFS_SECTION.fullmatch(line):return True
+    if environment and line in ('OPTIONS','OPTIONS='):return True
+    key,sep,value=line.partition('=')
+    return bool(sep) and key.lower()==setting.lower() and bool(_AUTOFS_VALUE.fullmatch(value))
+
+
+def validate_autofs_config(report,path):
+    """Strictly validate reduced autofs.conf or autofs environment-file text (#1375 increment 6)."""
+    if path!=AUTOFS_CONF and path not in AUTOFS_ENVIRONMENT_FILES:raise ValueError('autofs configuration outside its files')
+    if not isinstance(report,dict) or set(report)!=AUTOFS_KEYS:raise ValueError('Invalid autofs configuration')
+    text,error=report['text'],report['error']
+    if error is not None:
+        if error not in AUTOFS_CONFIG_ERRORS or text is not None:raise ValueError('Invalid autofs configuration')
+        return 0
+    if type(text) is not str or len(text)>AUTOFS_TEXT_LIMIT or '\x00' in text or any(0xd800<=ord(c)<=0xdfff for c in text):
+        raise ValueError('Invalid autofs configuration')
+    environment=path!=AUTOFS_CONF
+    setting='MASTER_MAP_NAME' if environment else 'master_map_name'
+    if not all(_autofs_config_line(line,setting,environment) for line in text.split('\n')):raise ValueError('Invalid autofs configuration line')
+    return 1
+
+
+# ifplugd defaults (#1377 increment 5): the agent reduces /etc/default/ifplugd, line for line, to the
+# assignments app/ifplugd_init and app/ifplugd_hotplug read. Every line must be empty, the "!" placeholder,
+# a value-keeping assignment whose canonical value parses back completely, or a presence-only "NAME=".
+# Anything else (a comment, another variable, a value of a presence-only variable) is rejected.
+IFPLUGD_DEFAULTS='/etc/default/ifplugd'
+IFPLUGD_DEFAULTS_ERRORS=('over_limit','binary','not_utf8')
+IFPLUGD_VALUE_NAMES=frozenset(('INTERFACES','HOTPLUG_INTERFACES','ARGS','IFPLUGD','DAEMON'))
+IFPLUGD_PRESENCE_NAMES=frozenset(('IFS','PATH','ENV','CDPATH','INTERFACE','ACTION'))
+_IFPLUGD_ARGS_NAME=re.compile(r'ARGS_[A-Za-z0-9_]*')
+
+
+def _ifplugd_defaults_line(line):
+    if line in ('','!'):return True
+    name,sep,value=line.partition('=')
+    if not sep:return False
+    if name in IFPLUGD_PRESENCE_NAMES:return value==''
+    if name not in IFPLUGD_VALUE_NAMES and not _IFPLUGD_ARGS_NAME.fullmatch(name):return False
+    _,rest=ifplugd_init._value(value)
+    return rest==''
+
+
+def validate_ifplugd_defaults(report,path):
+    """Strictly validate the reduced /etc/default/ifplugd (#1377 increment 5)."""
+    if path!=IFPLUGD_DEFAULTS:raise ValueError('ifplugd defaults outside /etc/default/ifplugd')
+    if not isinstance(report,dict) or set(report)!={'text','error'}:raise ValueError('Invalid ifplugd defaults')
+    text,error=report['text'],report['error']
+    if error is not None:
+        if error not in IFPLUGD_DEFAULTS_ERRORS or text is not None:raise ValueError('Invalid ifplugd defaults')
+        return
+    if type(text) is not str or '\x00' in text or any(0xd800<=ord(c)<=0xdfff for c in text) or len(text.encode('utf-8'))>65536:
+        raise ValueError('Invalid ifplugd defaults')
+    lines=text.split('\n')
+    if len(lines)>4096 or not all(_ifplugd_defaults_line(line) for line in lines):raise ValueError('Invalid ifplugd defaults line')
 
 
 # Dovecot (#1620): the agent reduces every regular file under /etc/dovecot to the statement stream
@@ -513,6 +648,12 @@ def validate_ipsec_conf(report,path):
 # where the contract reads them, every other string is a 'drop' marker carrying no value.
 LIGHTTPD_DIR='/etc/lighttpd'
 LIGHTTPD_KEYS={'parsed','tokens','truncated','dropped','redacted'}
+# server.username/server.groupname NSS lookups (#1603 increment 5), as target/agent.py lighttpd_accounts reports them.
+LIGHTTPD_ACCOUNT_KEYS=('server.username','server.groupname')
+LIGHTTPD_ACCOUNTS=16
+LIGHTTPD_ACCOUNT_NAME=256
+LIGHTTPD_ID_MAX=2**32-2
+LIGHTTPD_EXPRESSION_OPS=('=','+=',':=','+','(',',','=>','==','!=','=~','!~','=^','=$')
 LIGHTTPD_TOKENS=4000
 LIGHTTPD_STRING=1024
 LIGHTTPD_LINES=1024*1024+1
@@ -526,10 +667,44 @@ def lighttpd_reads(path):
     return path.startswith(LIGHTTPD_DIR+'/') and path.endswith('.conf')
 
 
+def lighttpd_account_names(tokens):
+    """The literal names a file assigns to server.username/server.groupname with = or := and no '+' continuation,
+    exactly as target/agent.py lighttpd_account_names selects them for NSS lookup."""
+    users=[];groups=[]
+    for index in range(len(tokens)-2):
+        (k0,v0,_),(k1,v1,_),(k2,v2,_)=tokens[index][:3],tokens[index+1][:3],tokens[index+2][:3]
+        if k0!='word' or v0 not in LIGHTTPD_ACCOUNT_KEYS or k1!='op' or v1 not in ('=',':=') or k2!='str':continue
+        if index and tokens[index-1][0]=='op' and tokens[index-1][1] in LIGHTTPD_EXPRESSION_OPS:continue
+        if index+3<len(tokens) and list(tokens[index+3][:2])==['op','+']:continue
+        if not 0<len(v2)<=LIGHTTPD_ACCOUNT_NAME or ':' in v2 or not v2.isprintable():continue
+        names=users if v0=='server.username' else groups
+        if v2 not in names:names.append(v2)
+    return users,groups
+
+
+def _lighttpd_accounts(report):
+    """Only the literal server.username/server.groupname names the file's own tokens assign may be looked up, so no
+    other passwd/group entry leaves the host. Lookups cut short report nothing, so no name reads as missing."""
+    if 'accounts' not in report:return
+    accounts=report['accounts']
+    if not report['parsed'] or report['truncated'] or any(t[0] in ('error','char') for t in report['tokens']):
+        raise ValueError('lighttpd accounts without evaluated tokens')
+    if not isinstance(accounts,dict) or set(accounts)!={'passwd','group','complete'} or type(accounts['complete']) is not bool:raise ValueError('Invalid lighttpd accounts')
+    passwd,table=accounts['passwd'],accounts['group']
+    if not isinstance(passwd,dict) or not isinstance(table,dict) or len(passwd)>LIGHTTPD_ACCOUNTS or len(table)>LIGHTTPD_ACCOUNTS:raise ValueError('Invalid lighttpd accounts')
+    if not accounts['complete'] and (passwd or table):raise ValueError('Invalid lighttpd accounts')
+    users,groups=lighttpd_account_names(report['tokens'])
+    if not set(passwd)<=set(users) or not set(table)<=set(groups):raise ValueError('lighttpd account not assigned by this file')
+    def number(value):return type(value) is int and 0<=value<=LIGHTTPD_ID_MAX
+    for entry in passwd.values():
+        if not isinstance(entry,list) or len(entry)!=2 or not all(number(v) for v in entry):raise ValueError('Invalid lighttpd accounts')
+    if not all(number(v) for v in table.values()):raise ValueError('Invalid lighttpd accounts')
+
+
 def validate_lighttpd(report,path):
     """Strictly validate one file's lighttpd token stream."""
     if not lighttpd_reads(path):raise ValueError('lighttpd tokens outside /etc/lighttpd')
-    if not isinstance(report,dict) or set(report)!=LIGHTTPD_KEYS:raise ValueError('Invalid lighttpd tokens')
+    if not isinstance(report,dict) or set(report)-{'accounts'}!=LIGHTTPD_KEYS:raise ValueError('Invalid lighttpd tokens')
     if any(type(report[k]) is not bool for k in ('parsed','truncated','redacted')) or type(report['dropped']) is not int or not 0<=report['dropped']<=LIGHTTPD_TOKENS:
         raise ValueError('Invalid lighttpd tokens')
     items=report['tokens']
@@ -564,6 +739,7 @@ def validate_lighttpd(report,path):
             if value not in LIGHTTPD_OPS:raise ValueError('Invalid lighttpd operator')
         else:raise ValueError('Invalid lighttpd token')
     if dropped!=report['dropped']:raise ValueError('Invalid lighttpd dropped count')
+    _lighttpd_accounts(report)
     return len(items)
 
 
@@ -787,6 +963,50 @@ def validate_dhcpd_defaults(report,path):
     if not isinstance(ltsp,dict) or set(ltsp)!={'4','6'} or any(v not in DHCPD_LTSP_STATES for v in ltsp.values()):raise ValueError('Invalid dhcpd defaults LTSP state')
     if not report['parsed'] and (names or any(v is not None for v in interfaces.values())):raise ValueError('Invalid dhcpd defaults')
 
+
+# syslog-ng option files (#1570 increment 4): agents read /etc/default/syslog-ng and /etc/sysconfig/syslog-ng with
+# systemd's environment-file grammar and keep only the SYSLOGNG_OPTS values, in file order, plus how many other
+# assignments they dropped. Values are bounded by the file the agent read; no other value is accepted.
+SYSLOG_NG_OPTION_FILES=('/etc/default/syslog-ng','/etc/sysconfig/syslog-ng')
+SYSLOG_NG_OPTIONS_ERRORS=('over_limit','binary','not_utf8')
+
+
+def validate_syslog_ng_options(report,path):
+    """Strictly validate a reduced syslog-ng option file (#1570 increment 4)."""
+    if path not in SYSLOG_NG_OPTION_FILES:raise ValueError('syslog-ng options outside the option files')
+    if not isinstance(report,dict) or set(report)!={'values','dropped','error'}:raise ValueError('Invalid syslog-ng options')
+    values,dropped,error=report['values'],report['dropped'],report['error']
+    if type(dropped) is not int or not 0<=dropped<=65536:raise ValueError('Invalid syslog-ng options')
+    if error is not None:
+        if error not in SYSLOG_NG_OPTIONS_ERRORS or values is not None or dropped:raise ValueError('Invalid syslog-ng options')
+        return
+    if not isinstance(values,list) or len(values)>64:raise ValueError('Invalid syslog-ng options')
+    total=0
+    for value in values:
+        if type(value) is not str or '\x00' in value or any(0xd800<=ord(c)<=0xdfff for c in value):raise ValueError('Invalid syslog-ng option value')
+        total+=len(value.encode('utf-8'))
+    if total>65536:raise ValueError('Invalid syslog-ng option value')
+
+
+
+SYSLOG_NG_CONFIG_DIR='/etc/syslog-ng/'
+
+
+def validate_syslog_ng_config(report,path):
+    """Strictly validate a reduced syslog-ng configuration file (#1570 increment 5). The reduced text must be a
+    fixed point of app/syslog_ng_programs.reduce_text, so it can hold only what the command contract reads."""
+    if not path.startswith(SYSLOG_NG_CONFIG_DIR):raise ValueError('syslog-ng configuration outside /etc/syslog-ng')
+    if not isinstance(report,dict) or set(report)!={'version','text','error'}:raise ValueError('Invalid syslog-ng configuration')
+    if report['version']!=syslog_ng_programs.REDUCTION_VERSION or type(report['version']) is not int:
+        raise ValueError('Invalid syslog-ng configuration')
+    text,error=report['text'],report['error']
+    if error is not None:
+        if error not in SYSLOG_NG_OPTIONS_ERRORS or text is not None:raise ValueError('Invalid syslog-ng configuration')
+        return
+    if type(text) is not str or '\x00' in text or any(0xd800<=ord(c)<=0xdfff for c in text):
+        raise ValueError('Invalid syslog-ng configuration')
+    if len(text.encode('utf-8'))>syslog_ng_programs.MAX_REDUCED:raise ValueError('Invalid syslog-ng configuration')
+    if syslog_ng_programs.reduce_text(text)!=text:raise ValueError('syslog-ng configuration is not reduced')
 
 def dhcpd_retained(tokens):
     """Indexes that may keep a value, the same rule as the agent: from a retaining keyword where a statement can
@@ -1157,9 +1377,35 @@ def dkms_reads(path):
     return False
 
 
+# Hook program bits (#1524 increment 5): mirrors target/agent.py dkms_hook_paths/dkms_hook_bits. Only a parsed
+# module dkms.conf may carry them: the relative paths its literal hook assignments name, sorted and unique, with
+# the lstat kind and, for a regular file only, whether an execute bit is set.
+DKMS_HOOK_PATH=re.compile(r'[A-Za-z0-9_.+-]+(?:/[A-Za-z0-9_.+-]+){0,15}')
+DKMS_HOOK_KINDS=('regular','symlink','directory','other','absent','unreadable')
+DKMS_HOOK_LIMIT=16
+
+
+def validate_dkms_hook_programs(items):
+    if not isinstance(items,list) or len(items)>DKMS_HOOK_LIMIT:raise ValueError('Invalid DKMS hook programs')
+    previous=None
+    for item in items:
+        if not isinstance(item,dict) or set(item)!={'path','kind','executable'}:raise ValueError('Invalid DKMS hook program')
+        rel,kind,executable=item['path'],item['kind'],item['executable']
+        if not isinstance(rel,str) or len(rel)>1024 or not DKMS_HOOK_PATH.fullmatch(rel) or any(p in ('.','..') for p in rel.split('/')):
+            raise ValueError('Invalid DKMS hook program path')
+        if previous is not None and rel<=previous:raise ValueError('Unsorted DKMS hook programs')
+        if kind not in DKMS_HOOK_KINDS or (type(executable) is not bool if kind=='regular' else executable is not None):
+            raise ValueError('Invalid DKMS hook program kind')
+        previous=rel
+
+
 def validate_dkms(report,path):
     """Strictly validate the /etc/dkms lines reported by newer agents (#1524)."""
     if not dkms_reads(path):raise ValueError('DKMS lines outside the /etc/dkms and module dkms.conf files dkms sources')
+    if isinstance(report,dict) and 'hook_programs' in report:
+        if not dkms_module_conf(path) or report.get('parsed') is not True:raise ValueError('DKMS hook programs outside a parsed module dkms.conf')
+        validate_dkms_hook_programs(report['hook_programs'])
+        report={k:v for k,v in report.items() if k!='hook_programs'}
     if not isinstance(report,dict) or set(report)!=DKMS_KEYS or type(report['parsed']) is not bool or type(report['truncated']) is not bool:
         raise ValueError('Invalid DKMS lines')
     lines,withheld=report['lines'],report['withheld']
@@ -1303,6 +1549,8 @@ COLLECTD_ERRORS=('nul_byte','invalid_utf8','too_deep')
 COLLECTD_ITEM_LIMIT=2000
 COLLECTD_VALUE_LIMIT=4096
 COLLECTD_VALUES=64
+COLLECTD_ACCOUNTS=128
+COLLECTD_ID_MAX=2**32-2
 COLLECTD_LINES=1024*1024+1
 COLLECTD_TOP=('include','loadplugin','autoloadplugin','plugindir','plugin')
 COLLECTD_SYNTAX=('option_without_value','expecting_eol','unexpected_block_end','block_name_expected',
@@ -1344,7 +1592,8 @@ COLLECTD_OPTION_BLOCKS=('loadplugin','autoloadplugin','plugindir')
 def validate_collectd(report,path):
     """Strictly validate the collectd configuration items reported by newer agents (#1551)."""
     if not collectd_reads(path):raise ValueError('collectd items outside the collectd configuration')
-    if not isinstance(report,dict) or set(report)!=COLLECTD_KEYS:raise ValueError('Invalid collectd items')
+    # Agents from increment 4 also report the NSS lookups of the Exec account names; older agents do not.
+    if not isinstance(report,dict) or set(report)-{'accounts'}!=COLLECTD_KEYS:raise ValueError('Invalid collectd items')
     for key in ('parsed','truncated','redacted'):
         if type(report[key]) is not bool:raise ValueError('Invalid collectd items')
     items=report['items']
@@ -1353,6 +1602,7 @@ def validate_collectd(report,path):
     if not report['parsed']:
         if report['error'] not in COLLECTD_ERRORS or items or report['syntax_error'] is not None or report['dropped'] or report['truncated'] or report['redacted']:
             raise ValueError('Invalid collectd error')
+        _collectd_accounts(report,set(),set())
         return 0
     if report['error'] is not None:raise ValueError('Invalid collectd error')
     error=report['syntax_error']
@@ -1360,6 +1610,7 @@ def validate_collectd(report,path):
         if (not isinstance(error,dict) or set(error)!={'line','reason'} or error['reason'] not in COLLECTD_SYNTAX
                 or type(error['line']) is not int or not 0<error['line']<=COLLECTD_LINES or items or report['dropped'] or report['truncated'] or report['redacted']):
             raise ValueError('Invalid collectd syntax error')
+        _collectd_accounts(report,set(),set())
         return 0
     total=0;previous=0
     for item in items:
@@ -1382,7 +1633,33 @@ def validate_collectd(report,path):
             if child['children']!=[] or not item['line']<child['line']:raise ValueError('Invalid collectd child')
         total+=1+len(children)
     if total>COLLECTD_ITEM_LIMIT:raise ValueError('Too many collectd items')
+    users=set();groups=set()
+    for item in items:
+        if item['key'].lower()!='plugin':continue
+        for child in item['children']:
+            values=child['values']
+            if child['key'].lower() in ('exec','notificationexec') and values and values[0][0]=='string':
+                user,sep,group=values[0][1].partition(':');users.add(user)
+                if sep and group:groups.add(group)
+    # A truncated report is not evaluated, so it carries no lookups.
+    _collectd_accounts(report,set() if report['truncated'] else users,set() if report['truncated'] else groups)
     return len(items)
+
+
+def _collectd_accounts(report,users,groups):
+    """Only the user and group names the file's Exec lines name may be looked up (no other passwd/group entry leaves the host)."""
+    if 'accounts' not in report:return
+    accounts=report['accounts']
+    if not isinstance(accounts,dict) or set(accounts)!={'passwd','group','complete'} or type(accounts['complete']) is not bool:raise ValueError('Invalid collectd accounts')
+    passwd,table=accounts['passwd'],accounts['group']
+    # Lookups cut short by the inventory deadline report nothing, so no name is mistaken for a missing account.
+    if not accounts['complete'] and (passwd or table):raise ValueError('Invalid collectd accounts')
+    if not isinstance(passwd,dict) or not isinstance(table,dict) or len(passwd)>COLLECTD_ACCOUNTS or len(table)>COLLECTD_ACCOUNTS:raise ValueError('Invalid collectd accounts')
+    if not set(passwd)<=users or not set(table)<=groups:raise ValueError('collectd account not named by an Exec line')
+    def number(value):return type(value) is int and 0<=value<=COLLECTD_ID_MAX
+    for entry in passwd.values():
+        if not isinstance(entry,list) or len(entry)!=2 or not all(number(v) for v in entry):raise ValueError('Invalid collectd accounts')
+    if not all(number(v) for v in table.values()):raise ValueError('Invalid collectd accounts')
 
 
 # Squid (#1519): the agent splits /etc/squid/squid.conf and every other regular file under /etc/squid into the logical lines Squid 6.10 reads (target/agent.py
@@ -1536,9 +1813,68 @@ def validate_haproxy(report,path):
     return len(statements)
 
 
+# fail2ban (#1263 increment 3): agents parse each jail-family file under /etc/fail2ban (target/agent.py
+# parse_fail2ban_ini) and, across all of them, report only the keys app/fail2ban_jails reads and the keys their
+# values interpolate. Every other key is withheld and counted; a reported secret-named key has its value None.
+FAIL2BAN_DIR='/etc/fail2ban'
+FAIL2BAN_JAIL_D=FAIL2BAN_DIR+'/jail.d'
+FAIL2BAN_KEYS={'parsed','error','sections','withheld'}
+FAIL2BAN_ERRORS=('nul_byte','invalid_utf8','parse_error','too_large','unsupported_section','unsupported_key')
+FAIL2BAN_SECTION_LIMIT=512
+FAIL2BAN_VALUE_LIMIT=8192
+FAIL2BAN_REPORTED_LIMIT=4096
+FAIL2BAN_KEY=re.compile(r'[^\s=:\[\]#;A-Z]+')
+FAIL2BAN_SECTION=re.compile(r'[^\x00-\x1f\x7f\[\]]+')
+FAIL2BAN_SECRET=re.compile(r'pass|secret|token|api[_.-]?key|credential|private',re.I)
+
+
+def fail2ban_reads(path):
+    directory,_,name=path.rpartition('/')
+    return directory in (FAIL2BAN_DIR,FAIL2BAN_JAIL_D) and name.endswith(('.conf','.local'))
+
+
+def fail2ban_value_ok(value):
+    """A value the standard parser can produce and that round-trips through key = line1\n\tline2 serialization."""
+    if not isinstance(value,str) or len(value)>FAIL2BAN_VALUE_LIMIT or any(c in value for c in '\x00\r') or value!=value.rstrip():return False
+    lines=value.split('\n')
+    if any(line!=line.strip() or re.search(r'\s;',line) for line in lines):return False
+    return not any(line.startswith(('#',';')) for line in lines[1:])
+
+
+def validate_fail2ban(report,path):
+    """Strictly validate the fail2ban jail-family reduction reported by newer agents (#1263)."""
+    if not fail2ban_reads(path):raise ValueError('fail2ban keys outside the jail-family files')
+    if not isinstance(report,dict) or set(report)!=FAIL2BAN_KEYS or type(report['parsed']) is not bool:raise ValueError('Invalid fail2ban report')
+    sections,withheld=report['sections'],report['withheld']
+    if not isinstance(sections,list) or len(sections)>FAIL2BAN_SECTION_LIMIT or type(withheld) is not int or not 0<=withheld<=10**6:
+        raise ValueError('Invalid fail2ban report')
+    if not report['parsed']:
+        if report['error'] not in FAIL2BAN_ERRORS or sections or withheld:raise ValueError('Invalid fail2ban error')
+        return 0
+    if report['error'] is not None:raise ValueError('Invalid fail2ban error')
+    names=set();count=0
+    for item in sections:
+        if not isinstance(item,list) or len(item)!=2 or not isinstance(item[1],list):raise ValueError('Invalid fail2ban section')
+        name,keys=item
+        if (not isinstance(name,str) or not FAIL2BAN_SECTION.fullmatch(name) or name!=name.strip() or re.search(r'\s;',name)
+                or name in names or (name=='DEFAULT' and names)):
+            raise ValueError('Invalid fail2ban section name')
+        names.add(name);seen=set()
+        for pair in keys:
+            if not isinstance(pair,list) or len(pair)!=2:raise ValueError('Invalid fail2ban key')
+            key,value=pair
+            if not isinstance(key,str) or not FAIL2BAN_KEY.fullmatch(key) or key in seen:raise ValueError('Invalid fail2ban key')
+            if value is None:
+                if not FAIL2BAN_SECRET.search(key):raise ValueError('fail2ban value withheld without a secret name')
+            elif FAIL2BAN_SECRET.search(key) or not fail2ban_value_ok(value):raise ValueError('Invalid fail2ban value')
+            seen.add(key);count+=1
+    if count>FAIL2BAN_REPORTED_LIMIT:raise ValueError('Too many fail2ban keys')
+    return count
+
+
 def metadata(row):
-    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git/D-Bus service detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service')} if row is not None else None
+    """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/autofs configuration/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git/D-Bus service/fail2ban and syslog-ng option detail, for comparisons and incident evidence."""
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','ifplugd_defaults','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service','fail2ban','syslog_ng_options','syslog_ng')} if row is not None else None
 
 
 def validate_systemctl_release(report):
@@ -1552,6 +1888,20 @@ def validate_systemctl_release(report):
     elif state in ('unavailable', 'unrecognized') and set(report) == {'state'}:
         return
     raise ValueError('Invalid systemctl release report')
+
+
+def validate_systemd_manager(report):
+    """Running PID 1 manager release (#702); the same normalized shape as the installed release."""
+    if not isinstance(report, dict):
+        raise ValueError('Invalid systemd manager report')
+    state = report.get('state')
+    if state == 'observed':
+        release = report.get('release')
+        if set(report) == {'state', 'release'} and type(release) is int and 1 <= release <= 9999:
+            return
+    elif state in ('not_booted', 'unavailable', 'unrecognized') and set(report) == {'state'}:
+        return
+    raise ValueError('Invalid systemd manager report')
 
 
 # 50 built-in paths plus 16 custom paths exceeded 64 when pam_namespace joined built-in scope (#1564).
@@ -1578,7 +1928,43 @@ def validate_runit_directories(report, scope, missing, files):
         seen.add(path)
 
 
-def validate(inventory):
+# ifplugd host observation (#1377 increment 6): the agent's read-only /sys/class/net listing and the
+# /usr/sbin/ifplugd [ -x ] result, sent only alongside a reduced /etc/default/ifplugd. Names must satisfy both
+# app/ifplugd_init and app/ifplugd_hotplug, and type text is the decimal sysfs ARPHRD value only.
+IFPLUGD_HOST_ERRORS=('unavailable','unreadable','over_limit','unexpected_name','budget_exhausted')
+_IFPLUGD_IFNAME=re.compile(r'[^\x00-\x20/:\x7f]{1,15}')
+_IFPLUGD_TYPE=re.compile(r'[0-9]{1,6}\n?')
+
+
+def validate_ifplugd_host(report,entries):
+    """Strictly validate the ifplugd host observation and bind it to a reduced /etc/default/ifplugd."""
+    if not any(isinstance(row,dict) and row.get('path')==IFPLUGD_DEFAULTS and 'ifplugd_defaults' in row for row in entries):
+        raise ValueError('ifplugd host observation without reduced defaults')
+    if not isinstance(report,dict) or set(report)!={'interfaces','interfaces_error','daemon_executable'}:
+        raise ValueError('Invalid ifplugd host observation')
+    if not isinstance(report['daemon_executable'],bool):raise ValueError('Invalid ifplugd daemon observation')
+    interfaces,error=report['interfaces'],report['interfaces_error']
+    if interfaces is None:
+        if error not in IFPLUGD_HOST_ERRORS:raise ValueError('Invalid ifplugd host observation')
+        return
+    if error is not None or not isinstance(interfaces,list) or len(interfaces)>ifplugd_init.MAX_ENTRIES:
+        raise ValueError('Invalid ifplugd host observation')
+    seen=set()
+    for item in interfaces:
+        if not isinstance(item,dict):raise ValueError('Invalid ifplugd interface')
+        name=item.get('name');state=item.get('type_state')
+        keys={'name','device','type_state'}|({'type_text'} if state=='regular' else set())
+        if set(item)!=keys or not isinstance(name,str) or not _IFPLUGD_IFNAME.fullmatch(name) or name in ('.','..') \
+                or len(name.encode('utf-8','replace'))>15 or any('\ud800'<=c<='\udfff' for c in name) or name in seen or not isinstance(item['device'],bool) \
+                or state not in ifplugd_init.TYPE_STATES or (state=='regular' and not (isinstance(item['type_text'],str) and _IFPLUGD_TYPE.fullmatch(item['type_text']))):
+            raise ValueError('Invalid ifplugd interface')
+        seen.add(name)
+
+
+PERSISTENCE_ENTRY_LIMIT = 1024
+
+
+def validate(inventory,*,entry_limit=None):
     if not isinstance(inventory,dict) or inventory.get('state') not in ('collected','incomplete'):
         raise ValueError('Invalid persistence inventory')
     scope=inventory.get('scope');entries=inventory.get('entries');gaps=inventory.get('gaps');missing=inventory.get('missing_roots')
@@ -1590,7 +1976,20 @@ def validate(inventory):
         if '/etc/systemd/system' not in scope:
             raise ValueError('Unscoped systemctl release report')
         validate_systemctl_release(inventory['systemctl_release'])
-    if not isinstance(entries,list) or len(entries)>256 or not isinstance(gaps,list) or len(gaps)>50 or not all(isinstance(g,str) and len(g)<=8192 for g in gaps):
+    if 'systemd_manager' in inventory:
+        if '/etc/systemd/system' not in scope:
+            raise ValueError('Unscoped systemd manager report')
+        validate_systemd_manager(inventory['systemd_manager'])
+    limit=inventory.get('entry_limit',256)
+    if type(limit) is not int or not 1<=limit<=PERSISTENCE_ENTRY_LIMIT:
+        raise ValueError('Invalid persistence entry budget')
+    if entry_limit is not None and (type(entry_limit) is not int or not 1<=entry_limit<=PERSISTENCE_ENTRY_LIMIT or limit>entry_limit):
+        raise ValueError('Unrequested persistence entry budget')
+    unwalked=inventory.get('unwalked_roots',[])
+    if (not isinstance(unwalked,list) or any(p not in scope for p in unwalked)
+            or len(unwalked)!=len(set(unwalked)) or (unwalked and inventory['state']!='incomplete')):
+        raise ValueError('Invalid unwalked persistence roots')
+    if not isinstance(entries,list) or len(entries)>limit or not isinstance(gaps,list) or len(gaps)>50 or not all(isinstance(g,str) and len(g)<=8192 for g in gaps):
         raise ValueError('Invalid persistence coverage')
     if not isinstance(missing,list) or any(p not in scope for p in missing):raise ValueError('Invalid missing persistence roots')
     if type(inventory.get('skipped')) is not int or inventory['skipped']<0:raise ValueError('Invalid persistence skipped count')
@@ -1629,6 +2028,12 @@ def validate(inventory):
         if 'autofs' in row:
             if row['kind']!='regular':raise ValueError('autofs master map requires a regular file')
             validate_autofs(row['autofs'],path)
+        if 'autofs_config' in row:
+            if row['kind']!='regular':raise ValueError('autofs configuration requires a regular file')
+            validate_autofs_config(row['autofs_config'],path)
+        if 'ifplugd_defaults' in row:
+            if row['kind']!='regular':raise ValueError('ifplugd defaults require a regular file')
+            validate_ifplugd_defaults(row['ifplugd_defaults'],path)
         if 'clamav' in row:
             if row['kind']!='regular':raise ValueError('ClamAV options require a regular file')
             validate_clamav(row['clamav'],path)
@@ -1665,6 +2070,12 @@ def validate(inventory):
         if 'git_config' in row:
             if row['kind']!='regular':raise ValueError('git configuration entries require a regular file')
             validate_git_config(row['git_config'],path)
+        if 'syslog_ng_options' in row:
+            if row['kind']!='regular':raise ValueError('syslog-ng options require a regular file')
+            validate_syslog_ng_options(row['syslog_ng_options'],path)
+        if 'syslog_ng' in row:
+            if row['kind']!='regular':raise ValueError('syslog-ng configuration requires a regular file')
+            validate_syslog_ng_config(row['syslog_ng'],path)
         if 'collectd' in row:
             if row['kind']!='regular':raise ValueError('collectd items require a regular file')
             validate_collectd(row['collectd'],path)
@@ -1683,6 +2094,9 @@ def validate(inventory):
         if 'dkms' in row:
             if row['kind']!='regular':raise ValueError('DKMS lines require a regular file')
             validate_dkms(row['dkms'],path)
+        if 'fail2ban' in row:
+            if row['kind']!='regular':raise ValueError('fail2ban keys require a regular file')
+            validate_fail2ban(row['fail2ban'],path)
         if 'dbus_service' in row:
             if row['kind']!='regular':raise ValueError('D-Bus service keys require a regular file')
             validate_dbus_service(row['dbus_service'],path)
@@ -1690,6 +2104,10 @@ def validate(inventory):
         validate_runit_directories(inventory['runit_directories'], scope, missing, seen)
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
     if 'request_key_order' in inventory:validate_request_key_order(inventory['request_key_order'],entries)
+    if 'request_key_dpkg' in inventory:validate_request_key_dpkg(inventory['request_key_dpkg'],entries)
+    if 'lvm_dpkg' in inventory:validate_lvm_dpkg(inventory['lvm_dpkg'],entries)
+    if 'autofs_dpkg' in inventory:validate_autofs_dpkg(inventory['autofs_dpkg'],entries)
+    if 'ifplugd_host' in inventory:validate_ifplugd_host(inventory['ifplugd_host'],entries)
     if 'dbus_service_order' in inventory:validate_dbus_service_order(inventory['dbus_service_order'],entries,missing,scope)
     if inventory['state']=='collected' and (gaps or inventory['skipped']):raise ValueError('Persistence coverage contradicts collected state')
 
@@ -1704,6 +2122,10 @@ def validate(inventory):
 # kdump configuration (#1538): kdump_pre, kdump_post, kdump_emergency and core_collector run as
 # root in the crash-capture environment after a kernel crash.
 # autofs master map (#1375): automount runs program maps it names as root on every key lookup.
+# autofs configuration (#1375 increment 4): automount reads master_map_name and the other [autofs] settings
+# from /etc/autofs.conf, and the packaged unit passes OPTIONS from /etc/default/autofs (Debian family) or
+# /etc/sysconfig/autofs (RPM family), which automount also reads for settings such as MASTER_MAP_NAME.
+# These three files only (not autofs_ldap_auth.conf or the map files), metadata and SHA-256.
 # keyutils request-key configuration (#1632): the kernel's key upcall runs /sbin/request-key as
 # root, which runs the program the best-matching rule names with requester-chosen arguments.
 # ClamAV configuration (#1607): clamd runs VirusEvent on every detection and freshclam runs its
@@ -1746,6 +2168,8 @@ def validate(inventory):
 # HAProxy configuration (#1555): the master forks program sections and runs lua-load files while it parses
 # haproxy.cfg, as root under the packaged unit, and workers fork external-check commands; /etc/haproxy on
 # both families, and the /etc/default/haproxy (Debian) or /etc/sysconfig/haproxy (RPM) unit environment files only.
+# ifplugd (#1377 increment 4): ifplugd runs /etc/ifplugd/ifplugd.action and the action.d programs through run-parts
+# as root on link up/down; the init script and udev agent source /etc/default/ifplugd as root shell. Metadata/SHA-256 only.
 # DKMS (#1524): dkms sources /etc/dkms/framework.conf, framework.conf.d/*.conf and per-module overrides
 # such as /etc/dkms/<module>.conf with bash as root on every add, build, install and status; /etc/dkms only.
 # The /usr/src listing (#1524 increment 4) captures only each /usr/src/<module>-<version>/dkms.conf, which dkms
@@ -1753,26 +2177,50 @@ def validate(inventory):
 # PostgreSQL data directories (#1597): /var/lib/postgresql/<version>/<cluster>/postgresql.auto.conf only,
 # written by ALTER SYSTEM and read last by the server; and the RPM-family /var/lib/pgsql/data and
 # /var/lib/pgsql/<version>/data postgresql.conf and postgresql.auto.conf only (increment 5).
+# cloud-init script directories (#1271 increment 2): the final-stage scripts_per_boot, scripts_per_instance,
+# scripts_per_once and scripts_vendor modules run every executable regular file in per-boot, per-instance,
+# per-once and vendor as root; /var/lib/cloud/scripts only, listed only while no saved custom path overlaps it.
 # pam_namespace (#1564): every login session that polyinstantiates a directory runs namespace.init or a
 # per-directory iscript= as root; /etc/security/namespace.conf, namespace.d and namespace.init only.
 # D-Bus system service directories (#1874 increment 2): on demand, dbus-daemon --system asks systemd to start a
 # *.service file's SystemdService= unit or has the setuid-root launch helper run its Exec= as User=;
 # /usr/local/share, /usr/share and the pre-usrmerge /lib dbus-1/system-services, top-level *.service files only,
 # each listed only while no saved custom path overlaps it.
+# Exim (#1887 increment 2): the Debian-family /etc/exim4 (conf.d, exim4.conf.template, update-exim4.conf.conf),
+# the generated /var/lib/exim4 (config.autogenerated, the file exim4 actually reads there) and the RPM-family
+# /etc/exim; pipe transports, queryprogram routers and ${run} expansions in them run commands while Exim
+# handles mail. Metadata and SHA-256 only.
+# GDM (#1405 increment 2): the Debian-family /etc/gdm3 and the upstream/RPM-family /etc/gdm; gdm runs the
+# Init, PostLogin, PreSession and PostSession scripts there as root, and a failing PostLogin or PreSession
+# script blocks the login. custom.conf/daemon.conf selects Wayland and XDMCP. Metadata and SHA-256 only.
 ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
+                        # System Mercurial configuration (#1932 increment 2): hgrc and hgrc.d/*.rc; every hg invocation
+                        # runs its [hooks] shell commands, loads its [extensions] and offers its ! shell aliases.
+                        # Metadata and SHA-256 only.
+                        '/etc/mercurial',
+                        # kdump hook directories (#1538 increment 4): /etc/kdump/pre.d, post.d and emergency.d; the
+                        # kdump-utils capture environment runs their executable entries as root after a kernel
+                        # crash. Metadata and SHA-256 only.
+                        '/etc/kdump',
                         '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/request-key.d',
                         '/etc/clamav','/etc/clamd.d','/etc/freshclam.conf','/etc/dovecot',
                         '/etc/swanctl','/etc/strongswan','/etc/strongswan.conf','/etc/strongswan.d','/etc/ipsec.conf','/etc/ipsec.d','/etc/service','/etc/runit','/etc/sv','/etc/lighttpd',
                         '/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf','/etc/lvm',
-                        '/etc/postgresql','/var/lib/postgresql','/var/lib/pgsql',
+                        '/etc/autofs.conf','/etc/default/autofs','/etc/sysconfig/autofs',
+                        '/etc/postgresql','/var/lib/postgresql','/var/lib/pgsql','/var/lib/cloud/scripts',
                         '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
                         '/etc/syslog-ng','/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                         '/etc/collectd','/etc/collectd.conf','/etc/collectd.d',
                         '/etc/samba','/etc/sysconfig/samba',
                         '/etc/cups',
+                        # fail2ban (#1263 increment 2): hash all configuration as metadata and SHA-256 only.
+                        '/etc/fail2ban',
                         '/etc/squid',
                         '/etc/haproxy','/etc/default/haproxy','/etc/sysconfig/haproxy',
+                        '/etc/ifplugd','/etc/default/ifplugd',
                         '/etc/dkms','/usr/src',
+                        '/etc/exim4','/var/lib/exim4','/etc/exim',
+                        '/etc/gdm3','/etc/gdm',
                         '/etc/security/namespace.conf','/etc/security/namespace.d','/etc/security/namespace.init')+DBUS_SERVICE_DIRS
 NEWLY_IN_SCOPE_NOTE=(' Newly covered built-in paths are not in the earlier inventory, so they are listed separately '
                      'and not reported as added; collect a new baseline to include them in future comparisons.')

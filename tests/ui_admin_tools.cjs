@@ -93,6 +93,27 @@ module.exports=async(page,capture)=>{
  await freezes.locator('[data-freeze-remove]').first().click();
  await freezes.getByRole('button',{name:'Save change freezes'}).click();
  await freezes.locator('#freeze-status').filter({hasText:'reload it before editing'}).waitFor();
+ // A freeze scoped to one server blocks only that server, and its Maintenance tab says until when (#1947).
+ await page.reload();await freezes.locator('#freeze-form').waitFor();
+ await freezes.locator('#freeze-rows').filter({hasText:'No change freezes'}).waitFor();
+ await freezes.locator('[name=start]').fill(local(-1));await freezes.locator('[name=end]').fill(local(2));
+ await freezes.locator('[name=reason]').fill('Database migration');
+ await freezes.locator('[name=servers]').selectOption([host]);
+ await freezes.getByRole('button',{name:'Add to list'}).click();
+ const hostName=await page.evaluate(async id=>(await(await fetch('/api/hosts')).json()).find(h=>h.id===id).name,host);
+ await freezes.locator('#freeze-rows tr',{hasText:'Database migration'}).filter({hasText:hostName}).waitFor();
+ await freezes.getByRole('button',{name:'Save change freezes'}).click();
+ await freezes.locator('[role=status]').filter({hasText:'server-scoped freeze is active'}).waitFor();
+ freezeView=await (await page.request.get(url('/api/operations/freezes'))).json();
+ assert.deepEqual(freezeView.freezes.map(f=>f.server_ids),[[host]]);assert.equal(freezeView.blocked,false);assert.equal(freezeView.scoped_active,1);
+ if(capture)await capture('change-freezes-scoped');
+ await page.goto(url('/#servers/'+encodeURIComponent(host)+'/maintenance'));
+ await page.locator('#server-freeze').filter({hasText:'This server is frozen until'}).waitFor();
+ assert.match(await page.locator('#server-freeze').textContent(),/Database migration · this server/);
+ const cleared=await page.request.put(url('/api/operations/freezes'),{headers:{'X-CSRF-Token':await csrf()},data:{freezes:[],expected_revision:freezeView.revision}});
+ assert.equal(cleared.status(),200);
+ await page.reload();
+ await page.locator('#server-freeze').filter({hasText:'No change freeze applies to this server now'}).waitFor();
 
  // Application probes on the server Maintenance tab.
  await page.goto(url('/#servers/'+encodeURIComponent(host)+'/maintenance'));
@@ -116,20 +137,34 @@ module.exports=async(page,capture)=>{
  assert.deepEqual(savedProbes.probes,[{name:'web-health',kind:'http',port:8080,timeout:5,required:true,reason:'Storefront must answer after patching',path:'/healthz',expect_status:200},{name:'db',kind:'tcp',port:5432,timeout:5,required:false,reason:'Database listener'}]);
  if(capture)await capture('application-probes');
 
- // Spool batch size on Agent health: success and an unconfirmed target are both reported.
- let spoolReply={status:200,json:{configured:true,version:1,batch_limit_bytes:131072}},spoolBody=null;
+ // Spool settings on Agent health (#519/#1937): the form starts from the last reported
+ // capacity and reserve, so changing the batch size keeps them; success and an
+ // unconfirmed target are both reported.
+ let spoolReply={status:200,json:{configured:true,version:1,batch_limit_bytes:131072,capacity_bytes:200000000,reserve_bytes:5000000}},spoolBody=null;
  await page.route('**/api/operations/*/spool',route=>{spoolBody=route.request().postDataJSON();return route.fulfill(spoolReply);});
+ await page.route('**/api/hosts/*/spool-health',route=>route.fulfill({json:{status:'fresh',pressure:'ok',queue:{pending_batches:0,queued_bytes:0,capacity_bytes:200000000,utilization_percent:0,batch_limit_bytes:262144,reserve:{reserve_bytes:5000000,free_bytes:9000000000,evicted_batches:0,unmeasured:0}},loss:{dropped_batches:0,lost_observations:0,by_reason:{},unclassified_batches:0}}}));
  await page.goto(url('/#servers/'+encodeURIComponent(host)+'/agent'));
  const spool=page.locator('#server-spool-limit');
  await spool.locator('[name=kib]').waitFor();
+ await page.waitForFunction(()=>document.querySelector('#server-spool-limit [name=capacity]')?.value==='200'&&document.querySelector('#server-spool-limit [name=reserve]')?.value==='5');
+ assert.equal(await spool.locator('[name=kib]').inputValue(),'256');
  await spool.locator('[name=kib]').fill('128');
  await spool.getByRole('button',{name:'Apply to agent'}).click();
- await spool.locator('#spool-limit-status').filter({hasText:'confirmed a 128 KiB'}).waitFor();
- assert.deepEqual(spoolBody,{batch_limit_bytes:131072});
+ await spool.locator('#spool-limit-status').filter({hasText:'confirmed a 128 KiB batch limit, 200 MB capacity and 5 MB free-space reserve'}).waitFor();
+ assert.deepEqual(spoolBody,{batch_limit_bytes:131072,capacity_bytes:200000000,reserve_bytes:5000000});
+ // Out-of-range capacity is refused in the browser and never sent.
+ spoolBody=null;
+ await spool.locator('[name=capacity]').fill('7');
+ await spool.getByRole('button',{name:'Apply to agent'}).click();
+ assert.equal(await spool.locator('[name=capacity]').evaluate(input=>input.validity.rangeUnderflow),true);
+ assert.equal(spoolBody,null);
+ await spool.locator('[name=capacity]').fill('200');
+ if(capture)await capture('agent-spool-settings');
  spoolReply={status:502,json:{detail:'Target did not confirm the requested spool configuration. Check collector state before retrying.'}};
  await spool.getByRole('button',{name:'Apply to agent'}).click();
  await spool.locator('#spool-limit-status').filter({hasText:'did not confirm'}).waitFor();
  await page.unroute('**/api/operations/*/spool');
+ await page.unroute('**/api/hosts/*/spool-health');
 
  // SSO identities on Users: list, unbind, and confirm a replacement after a conflict.
  let bindings=[{subject_digest:'0123456789abcdef',username:'admin'}],bindRequests=[],holdNext=null;
@@ -218,19 +253,70 @@ module.exports=async(page,capture)=>{
 
  // Incident case owner and notes, with stale ownership reported in place.
  const caseUrl='**/api/hosts/*/security/incidents/incident-1/';
- let ownerBody=null,noteBody=null;
- await page.route(caseUrl+'case',route=>route.fulfill({json:{owner:'',revision:0}}));
+ let ownerBody=null,noteBody=null,priorityBody=null;
+ const originalDeadline=Date.UTC(2026,5,1,14,30,37)/1000;
+ let caseState={owner:'',revision:0,severity:'high',deadline:originalDeadline,overdue:true};
+ let priorityConflict=false;
+ await page.route(caseUrl+'case',route=>{
+  if(route.request().method()==='PUT'){
+   priorityBody=route.request().postDataJSON();
+   if(priorityConflict)return route.fulfill({status:409,json:{detail:'Case changed; reopen it before saving'}});
+   caseState={...caseState,severity:priorityBody.severity,deadline:priorityBody.deadline,
+    revision:caseState.revision+1,overdue:priorityBody.deadline!==null};
+  }
+  return route.fulfill({json:caseState});
+ });
  await page.route(caseUrl+'owner',route=>{ownerBody=route.request().postDataJSON();return route.fulfill({status:409,json:{detail:'Case ownership changed; refresh before assigning'}});});
  await page.route(caseUrl+'notes',route=>{noteBody=route.request().postDataJSON();return route.fulfill({json:{recorded:true}});});
- await page.evaluate(hostId=>AdminTools.incidentCase(hostId,{id:'incident-1',evidence:{path:'/tmp/sample'}},null),host);
+ const incidentList='**/api/hosts/*/security/incidents?offset=0';
+ await page.route(incidentList,route=>route.fulfill({json:{items:[{
+  id:'incident-1',evidence:{path:'/tmp/sample'},state:'open',updated:originalDeadline
+ }],more:false}}));
+ await page.goto(url('/#servers/'+encodeURIComponent(host)+'/security'));
+ await page.locator('#security-incidents').getByRole('button',{name:'Incident case'}).click();
+ await page.getByRole('heading',{name:'Incident case',exact:true}).waitFor();
  const serverName=await page.evaluate(hostId=>hostName(hostId),host);
  assert.ok((await page.locator('#modal-body').textContent()).includes('Server: '+serverName),'the case dialog names its server');
+ const priorityForm=page.locator('#incident-priority-form');
+ const severity=priorityForm.getByLabel('Severity');
+ const deadline=priorityForm.getByLabel('Response deadline');
+ assert.equal(await severity.inputValue(),'high');
+ assert.equal(await deadline.inputValue(),await page.evaluate(t=>AdminTools.toLocalInput(t),originalDeadline));
+ await priorityForm.getByText('Response deadline overdue').waitFor();
+ const viewport=page.viewportSize();
+ for(const width of [320,768,1440]){
+  await page.setViewportSize({width,height:viewport.height});
+  assert.ok(await page.locator('#modal').evaluate(dialog=>dialog.scrollWidth<=dialog.clientWidth+1),'Incident case fits without horizontal scrolling at '+width);
+  if(capture){await priorityForm.scrollIntoViewIfNeeded();await capture('incident-case-'+width,false);}
+ }
+ await page.setViewportSize(viewport);
+ await severity.selectOption('critical');
+ await priorityForm.getByLabel('Reason').fill('Escalating the investigation');
+ await priorityForm.getByRole('button',{name:'Save case priority'}).click();
+ await priorityForm.getByRole('status').filter({hasText:'Case priority saved.'}).waitFor();
+ assert.deepEqual(priorityBody,{severity:'critical',deadline:originalDeadline,reason:'Escalating the investigation',expected_revision:0});
+
+ await deadline.fill('');
+ await priorityForm.getByLabel('Reason').fill('Clearing the case deadline');
+ await priorityForm.getByRole('button',{name:'Save case priority'}).click();
+ await priorityForm.getByText('No response deadline').waitFor();
+ assert.deepEqual(priorityBody,{severity:'critical',deadline:null,reason:'Clearing the case deadline',expected_revision:1});
+
+ priorityConflict=true;
+ const localDeadline='2026-06-02T10:45';
+ await deadline.fill(localDeadline);
+ await priorityForm.getByLabel('Reason').fill('Updating the case deadline');
+ await priorityForm.getByRole('button',{name:'Save case priority'}).click();
+ await priorityForm.getByRole('status').filter({hasText:'reopen it before saving'}).waitFor();
+ assert.equal(await deadline.inputValue(),localDeadline);
+ assert.equal(priorityBody.deadline,await page.evaluate(value=>new Date(value).getTime()/1000,localDeadline));
+ assert.equal(priorityBody.expected_revision,2);
  const ownerForm=page.locator('#incident-owner-form');
  await ownerForm.locator('[name=owner]').selectOption('admin');
  await ownerForm.locator('[name=reason]').fill('Taking this investigation');
  await ownerForm.getByRole('button',{name:'Save owner'}).click();
  await ownerForm.locator('[role=status]').filter({hasText:'refresh before assigning'}).waitFor();
- assert.deepEqual(ownerBody,{owner:'admin',reason:'Taking this investigation',expected_revision:0});
+ assert.deepEqual(ownerBody,{owner:'admin',reason:'Taking this investigation',expected_revision:2});
  const noteForm=page.locator('#incident-note-form');
  await noteForm.locator('[name=note]').fill('Hash matches a known test file.');
  await noteForm.getByRole('button',{name:'Add note'}).click();
@@ -238,6 +324,7 @@ module.exports=async(page,capture)=>{
  assert.deepEqual(noteBody,{note:'Hash matches a known test file.'});
  await page.locator('#close-modal').click();
  for(const suffix of ['case','owner','notes'])await page.unroute(caseUrl+suffix);
+ await page.unroute(incidentList);
 
  // A case dialog whose requests finish after navigation is discarded, not opened on the new page.
  let releaseCase;const caseGate=new Promise(resolve=>releaseCase=resolve);let caseLoaded=false;

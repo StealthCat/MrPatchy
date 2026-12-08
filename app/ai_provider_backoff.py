@@ -13,6 +13,7 @@ from .db import Base, Session
 
 MAX_PROVIDER_DELAY=86400  # a longer provider Retry-After is capped and flagged for administrator review
 FAILURE_WINDOW=3600  # consecutive transient failures reset after this idle period
+ADMISSION_WAIT=5  # seconds an administrator clear waits for ai-triage (#2206)
 CAPPED_REASON='Provider Retry-After exceeds 24 hours and was capped; an administrator may clear it after review.'
 RETRY_AFTER_REASON='Provider Retry-After floor is active.'
 TRANSIENT_REASON='Transient provider or transport failure; bounded exponential backoff is active.'
@@ -29,6 +30,10 @@ NOTIFICATION_TEXT={
         'deferring new paid AI work across the fleet. Deferred work stays queued and resumes automatically after a '
         'successful provider response. Review the provider status and AI Settings.'),
 }
+
+
+class Busy(Exception):
+    """``ai-triage`` stayed busy for the bounded wait; nothing changed."""
 
 
 class ReviewConflict(Exception):
@@ -129,10 +134,21 @@ def _revision(row):
     return hashlib.sha256(state.encode()).hexdigest()
 
 
-def clear(now=None,expected_revision=None):
-    """Reset a reviewed shared floor; reject changed/expired administrator reviews."""
-    with Lock('ai-provider-backoff'):
-        with Session() as session:
+def clear(now=None,expected_revision=None,record=None,wait=None):
+    """Reset a reviewed shared floor; reject changed/expired administrator reviews.
+
+    The floor reset, the revocation of deferred items' provider-only waits and
+    the caller's ``record(session)`` (the audit row) commit in one transaction,
+    so a failure leaves all three unchanged (#2206). ``ai-triage`` owns retry
+    mutations and is taken first, for at most ``wait`` seconds (default
+    ``ADMISSION_WAIT``); ``Busy`` means nothing changed. Provider calls take
+    only ``ai-provider-backoff``, so this order cannot invert.
+    """
+    admission=Lock('ai-triage')
+    if not admission.acquire(wait=ADMISSION_WAIT if wait is None else wait):
+        raise Busy('AI admission is busy; retry shortly. Provider backoff has not changed.')
+    try:
+        with Lock('ai-provider-backoff'), Session() as session:
             row=session.get(ProviderBackoff,'global')
             now=time.time() if now is None else now
             active=bool(row and row.blocked_until>now)
@@ -141,13 +157,17 @@ def clear(now=None,expected_revision=None):
                 raise ReviewConflict('Provider backoff changed or expired; refresh AI Settings before clearing it.')
             if row:
                 row.blocked_until=0;row.failures=0;row.updated=now;row.reason=''
-                session.commit()
-    # Already-deferred investigations keep their own provider-only wait. Revoke
-    # only that wait; attempt limits, claims and other admission gates remain.
-    return revoke_item_waits(now) or active
+            # Already-deferred investigations keep their own provider-only wait.
+            # Revoke only that wait; attempt limits, claims and other admission
+            # gates remain.
+            revoked=_revoke_item_waits(session,now)
+            if record is not None:record(session)
+            session.commit()
+    finally:admission.release()
+    return revoked or active
 
 
-def revoke_item_waits(now):
+def _revoke_item_waits(session,now):
     from .ai_retry import TriageRetry
 
     # Keep the former exact state comparison under a case-insensitive DB
@@ -166,10 +186,14 @@ def revoke_item_waits(now):
         )
         .execution_options(synchronize_session=False)
     )
+    return session.execute(statement).rowcount > 0
+
+
+def revoke_item_waits(now):
     with Lock('ai-triage'), Session() as session:
-        changed = session.execute(statement).rowcount
+        changed = _revoke_item_waits(session, now)
         session.commit()
-    return changed > 0
+    return changed
 
 
 def status(session,now=None):

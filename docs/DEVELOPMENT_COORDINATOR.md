@@ -3,9 +3,57 @@
 Independent workers implement and test changes; one designated coordinator
 integrates, versions and merges them. This policy follows the user's 2026-10-31
 instruction and replaces version allocation and self-merging by every worker.
-Keep the existing development schedules. Start with two active implementation
-streams; extra runs can resume their stream, review, or report available capacity.
-Ready PRs waiting for integration do not count as active implementation streams.
+Keep the existing development schedules. The maintainer authorizes at most four
+active implementation streams across the repository. Ready handoffs, parked
+streams and read-only review use no slot.
+
+## Implementation capacity
+
+Use issue #1032 to record each stream’s issue, owner/session, PR, exact head,
+state, last substantive progress, blocker and next checkpoint. Treat an owner’s
+explicit freeze at an exact head, with remaining work and a resume trigger, as a
+park that releases capacity. A ready exact-head handoff also releases capacity.
+A green draft still needs its owner’s handoff.
+
+After an owner misses a checkpoint, send one status request asking for a handoff,
+explicit transfer or freeze. The designated coordinator may release stale
+capacity if the request goes unanswered through two subsequent scheduled
+checkpoints and repository evidence shows no substantive commit, validation
+progress, owner checkpoint or in-progress check since the request. A directly
+observed paused or finished session with no newer branch or validation evidence
+also supports a stale designation. Keep the slot if the owner is still active
+or reports unpushed edits. Record the signals, exact head, request and checkpoint
+timestamps, and decision in #1032. Silence, elapsed time, an unchanged head or
+green checks alone do not release a slot.
+
+A capacity-only release preserves the issue owner, PR, branch and history. A
+returning owner posts current state and the next checkpoint before the coordinator
+reconciles capacity and work resumes. Workers need an explicit transfer to take over
+another worker's PR.
+
+## Coordinator-only stale PR recovery
+
+The maintainer authorized the designated coordinator to recover demonstrably
+stale PRs on 2026-12-03. This is a separate decision from releasing a slot.
+At the owner's next missed checkpoint, the coordinator asks once for current
+state and either an exact-head ready handoff, an explicit transfer, or a park
+with edits frozen. Recovery without transfer requires an unanswered request
+through two subsequent scheduled **owner** checkpoints. Verify that there has
+been no substantive branch commit, validation progress, owner checkpoint, or
+required check still in progress since the request. Confirm directly that the
+owner session is inactive and does not have unpushed edits.
+
+Retain the owner and request clarification if any of those facts cannot be
+established, the session is active, or scope, behavior or dependencies remain
+ambiguous. Record the request and checkpoint timestamps, inactivity evidence,
+exact PR head, slot decision and any takeover in #1032 and on the issue or PR.
+A capacity-only release and another worker's comment grant no editing authority.
+
+For an authorized recovery, freeze concurrent edits, preserve owner credit and
+commit history, and continue from the recorded head. Use an expected-head branch
+update and preserve history without force-pushing. Limit changes to the stuck
+issue's accepted scope. Add regression evidence and run every required check.
+Record replacement readiness for the exact recovered head before integration.
 
 ## Worker handoff
 
@@ -14,9 +62,8 @@ APP_VERSION, README.md and CHANGELOG.md unchanged, and put change notes, compati
 impacts, issue links and exact-commit validation in the PR body. There is no shared
 Unreleased section for workers to edit and no current-version field in README.
 All README/changelog notes and updates belong to the coordinator; workers include
-proposed documentation text in their PR description. When a PR changes a row of
-`docs/CAPABILITY_MATRIX.md`, the worker puts the proposed row text in the PR body
-too. Workers do not merge, enable auto-merge or close implementation issues/PRs.
+proposed documentation text in their PR description. Workers do not merge, enable
+auto-merge or close implementation issues/PRs.
 
 Link issues by their own scope: `Fixes #N` when the PR delivers every acceptance
 criterion of issue #N, `Refs #N` with a "Remaining for #N" list otherwise (see
@@ -49,13 +96,21 @@ every applicable check must pass before the coordinator merges.
 
 ## Coordinator ownership and integration
 
-Designate one coordinator, not one coordinator per worker. Use a persistent
-GitHub coordination issue for session identity, UTC checkpoints, active PR,
-head/base, validation and explicit handoffs. Never overlap coordinator sessions.
-Comments and AGENTS.md are advisory coordination, not atomic locks or changes to
-GitHub permissions. Requiring `integration-version` and the other applicable CI
-checks in repository protection would enforce the check requirement at GitHub;
-this workflow does not itself configure repository protection.
+Designate one coordinator, not one coordinator per worker. Never overlap coordinator
+sessions. For each merge group, create or reuse exactly one dedicated GitHub
+coordination issue, link it from the integration PR, and record session identity,
+UTC checkpoints, member PRs, exact head/base, validation, dependencies, handoffs
+and next action there. A group is either one PR or one integration batch; do not
+create a separate coordination issue for each member of a batch. Keep #1032 as
+the repository-wide worker-stream roster/index only, not as an integration log.
+Keep the group issue open while its integration PR is open. Once that PR closes,
+verify and record the merge outcome, version, checks and issue closures, then close
+the group issue. If the integration PR closes unmerged, record why and leave
+unfinished implementation issues open. Comments and AGENTS.md are advisory
+coordination, not atomic locks or changes to GitHub permissions. Requiring
+`integration-version` and other applicable CI checks in repository protection
+would enforce the check requirement at GitHub; this workflow does not itself
+configure repository protection.
 
 Accept a worker's ready handoff and prepare one integration at a time: a single PR, or a batch of up to 8 independent ready PRs as described in AGENTS.md (Batched integration). Review actual scope
 and dependencies, merge current main into the branch without rewriting commits,
@@ -64,10 +119,7 @@ and resolve only understood conflicts. A conflict confined to
 every section, existing text first; new checkpoints live in `docs/checkpoints/<issue>.md`. Return substantive or ambiguous fixes to
 the worker. Handle every README/changelog update from the PR notes, validating
 features/installation/usage against the delivered code without adding a current
-version to README. Apply each member's proposed `docs/CAPABILITY_MATRIX.md` row
-change in the same integration, checked against the delivered code: link the PR and
-its new version, mark a merged pure contract that nothing calls **Partial
-(unwired)**, never **Delivered**, and update the matrix's "Status as of" line. Set a version newer than current main, retaining major 1, and prepend
+version to README. Set a version newer than current main, retaining major 1, and prepend
 one numbered changelog entry with the exact PR link, for example:
 
 ```markdown
@@ -120,13 +172,26 @@ Read current main, AGENTS.md, CONTRIBUTING.md, docs/DEVELOPMENT_COORDINATOR.md a
 docs/SECURITY_IMPLEMENTATION.md. Follow the coordinator role rather than the
 implementation-worker role.
 
-Refresh all open issues/PRs, ownership checkpoints, comments, reviews, dependencies
-and CI results. Record your session identity and UTC checkpoint in the persistent
-coordination issue. If another coordinator is active, obtain an explicit handoff
-before integrating; never run two integrations concurrently.
+Refresh all open issues/PRs, worker ownership, comments, reviews, dependencies and
+CI results. Reconcile the #1032 worker roster, then identify the one open merge-group
+coordination issue for the active integration. If none exists, create one before
+integration and link it from the PR; do not create a second issue for that group.
+Record session identity and UTC checkpoints in the group issue. If another
+coordinator or integration is active, obtain an explicit handoff before proceeding;
+never run two integrations concurrently.
+
+Reconcile the four-stream implementation roster in #1032. Follow the Implementation
+capacity section of docs/DEVELOPMENT_COORDINATOR.md for explicit parks, ready
+handoffs and stale slot releases. Preserve the worker's ownership after a
+capacity-only release. Only the designated coordinator may recover a stuck PR
+under the separate Coordinator-only stale PR recovery procedure, with its direct
+evidence and owner-checkpoint requirements. Apply the 14-day stall clock using
+substantive implementation evidence, as defined in AGENTS.md.
 
 Process ready PRs one at a time, prioritizing reproducible defects and dependency
-order. Require an exact-head ready handoff before writing a worker branch.
+order. Require an exact-head ready handoff before integrating a worker branch.
+Recover unfinished work only with explicit transfer or under the stale PR recovery
+procedure.
 Review actual changes and acceptance criteria. Integrate current main without
 rewriting history or discarding other work; return substantive missing work or
 ambiguous conflicts to the owner.
@@ -134,9 +199,14 @@ ambiguous conflicts to the owner.
 Handle all README.md and CHANGELOG.md notes and updates from the PR description,
 checking documentation against the delivered implementation. Assign the final next
 major-1 version in APP_VERSION and prepend one numbered, PR-linked changelog entry
-preserving existing history. Apply each PR's proposed docs/CAPABILITY_MATRIX.md row
-change, checked against the delivered code. Keep version tracking out of README. Version the integration commit, final PR title and merge subject; add
+preserving existing history. Keep version tracking out of README. Version the integration commit, final PR title and merge subject; add
 the matching label when possible and skip Git tags.
+
+For a PR that changes a capability listed in `docs/CAPABILITY_MATRIX.md`, require
+proposed row text in the PR body. During integration, reconcile that row against
+merged behavior and the changelog; pure contracts without runtime callers stay
+**Partial (unwired)**, not **Delivered**. Update the matrix's status line to the
+integration version and leave remaining acceptance explicit.
 
 Run the strict version checker with the current main commit and PR number, and
 require all applicable checks on the exact final head, including

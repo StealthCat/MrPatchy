@@ -1,6 +1,7 @@
 """Triage policy waits preserve reason, attempt refunds and independent deadlines."""
 import time
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
@@ -98,13 +99,16 @@ def test_budget_retry_uses_its_reset_even_when_another_wait_runs_later(admin, mo
 
 
 @pytest.mark.parametrize('existing_rate_waiter', [False, True])
-def test_rate_retry_spacing_only_follows_other_rate_waiters(admin, existing_rate_waiter):
+@pytest.mark.parametrize('handling_delay', [0, 5, 181])
+def test_rate_retry_preserves_refill_and_rate_tail(admin, monkeypatch, existing_rate_waiter, handling_delay):
     configure(mode='rate_and_daily', rate=20)
     seed()
+    admitted_at = 1_790_000_000.0
+    monkeypatch.setattr(ai_admission, 'time', SimpleNamespace(time=lambda: admitted_at))
     refill = ai_admission.admit('gpt-6-luna')['next_at']
     with pytest.raises(ai.AIError) as refused:
         ai_admission.admit('gpt-6-luna')
-    now = time.time()
+    now = admitted_at + handling_delay
     add_waiter('cap-waiter', refill + 7200, CAP_REASON)
     add_waiter('provider-waiter', refill + 3600, 'Provider wait', provider_until=refill + 3600)
     if existing_rate_waiter:
@@ -113,4 +117,15 @@ def test_rate_retry_spacing_only_follows_other_rate_waiters(admin, existing_rate
     state, attempts, next_at, reason = defer(refused.value, now)
     assert (state, attempts, reason) == ('deferred', 0, RATE_REASON)
     expected = refill + 60 + 3600 / 20 if existing_rate_waiter else refill
-    assert next_at == pytest.approx(expected, abs=1, rel=0)
+    assert next_at == expected
+
+
+@pytest.mark.parametrize('invalid_deadline', [None, float('nan'), True])
+def test_rate_retry_falls_back_without_a_valid_absolute_deadline(admin, invalid_deadline):
+    configure(mode='rate', rate=20)
+    seed()
+    error = ai.AIError('Shared rate wait.', policy_wait=True, retry_after=60)
+    if invalid_deadline is not None:
+        error.rate_wait_until = invalid_deadline
+    now = 1_790_000_005.0
+    assert defer(error, now) == ('deferred', 0, now + 60, RATE_REASON)

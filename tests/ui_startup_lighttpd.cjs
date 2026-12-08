@@ -5,9 +5,9 @@ module.exports=async(page,capture)=>{
  const cmd=(kind,command,extra)=>({kind,key:null,extension:null,command,argv:['/bin/sh','-c',command],account:'www-data',uid:null,gid:null,runs:'daemon_start',source:'/etc/lighttpd/lighttpd.conf',line:3,condition:null,starts:true,privileged_at_service_start:true,max_procs:null,...extra});
  const commands=[cmd('include_shell','/usr/share/lighttpd/use-ipv6.pl 80',{account:'invoking_user',runs:'config_parse',line:2}),
   cmd('piped_logger','/usr/bin/logger --password [REDACTED] ; echo $HOME',{key:'accesslog.filename',condition:'$HTTP["host"] == "<img src=x onerror=window.__ltInjected=true>"',line:9}),
-  cmd('fastcgi','/usr/bin/php-cgi',{key:'fastcgi.server',extension:'.php',argv:['/usr/bin/php-cgi'],source:'/etc/lighttpd/conf-enabled/15-fastcgi-php.conf',uid:33,privileged_at_service_start:false,line:4})];
+  cmd('fastcgi','/usr/bin/php-cgi',{key:'fastcgi.server',extension:'.php',argv:['/usr/bin/php-cgi'],source:'/etc/lighttpd/conf-enabled/15-fastcgi-php.conf',uid:33,gid:33,privileged_at_service_start:false,line:4})];
  const view={commands,root_commands:[0,1],files:[{path:'/etc/lighttpd/lighttpd.conf'},{path:'/etc/lighttpd/conf-enabled/15-fastcgi-php.conf'}],config_path:'/etc/lighttpd/lighttpd.conf',config_accepted:true,server_user:'www-data',server_uid:null,config_complete:false,complete:false,
-  gaps:[{code:'environment_assumed',blocking:false,detail:'lighttpd is assumed to start as root from its packaged service, with SHELL unset (so /bin/sh) in /; its environment is not observed.'},{code:'include_shell_output_not_captured',blocking:true,source:'/etc/lighttpd/lighttpd.conf',line:2,command:'/usr/share/lighttpd/use-ipv6.pl 80'},{code:'passwd_not_captured',blocking:true}],
+  gaps:[{code:'environment_assumed',blocking:false,detail:'lighttpd is assumed to start as root from its packaged service, with SHELL unset (so /bin/sh) in /; its environment is not observed.'},{code:'include_shell_output_not_captured',blocking:true,source:'/etc/lighttpd/lighttpd.conf',line:2,command:'/usr/share/lighttpd/use-ipv6.pl 80'},{code:'account_not_reported',blocking:true,detail:'This agent version does not look up server.username through NSS.'}],
   notes:[],origin:'not_assessed',authorizes_response:false,contract_version:1};
  const row=(path,extra)=>({path,mechanism:'lighttpd',mechanism_label:'lighttpd configuration',kind:'regular',uid:0,gid:0,mode:420,sha256:'f'.repeat(64),change:'not_compared',jobs_state:'not_crontab',...extra});
  const body={inspection_id:'lt-receipt',created:Date.now()/1000,state:'collected',baseline_state:'not_compared',digest:'lt-digest',total:4,more:false,cron:{files:0,jobs:0,unparsed:0,truncated:false,not_reported:0},scope:['/etc/lighttpd'],
@@ -23,14 +23,14 @@ module.exports=async(page,capture)=>{
   assert.match(text,/While parsing the configuration, before the privilege drop/);assert.match(text,/Invoking account \(root at service start\)/);
   assert.match(text,/\/usr\/bin\/logger --password \[REDACTED\] ; echo \$HOME/);assert.match(text,/argv: \/bin\/sh · -c · /);
   assert.match(text,/At daemon start \(conditional block\)/);assert.match(text,/<img src=x onerror=window\.__ltInjected=true>/);assert.match(text,/www-data \(UID not observed\)/);
-  assert.match(text,/FastCGI backend/);assert.match(text,/fastcgi\.server · \.php/);assert.match(text,/www-data \(UID 33\)/);
+  assert.match(text,/FastCGI backend/);assert.match(text,/fastcgi\.server · \.php/);assert.match(text,/www-data \(UID 33, GID 33\)/);
   assert.match(text,/\/etc\/lighttpd\/conf-enabled\/15-fastcgi-php\.conf:4/);
   await page.getByText('Evaluated from 2 files starting at /etc/lighttpd/lighttpd.conf.',{exact:false}).waitFor();
   await page.getByText('This list is incomplete (2 blocking gaps) and is not a safety verdict.',{exact:false}).waitFor();
   await page.locator('.startup-lighttpd-gaps summary').click();
   const gaps=await page.locator('.startup-lighttpd-gaps').innerText();
   assert.match(gaps,/Service environment assumed/);assert.match(gaps,/Blocking: include_shell output not captured \/etc\/lighttpd\/lighttpd\.conf:2 · \/usr\/share\/lighttpd\/use-ipv6\.pl 80/);
-  assert.match(gaps,/Blocking: \/etc\/passwd not captured/);
+  assert.match(gaps,/Blocking: Account not looked up by this agent version/);
   await page.getByText('lighttpd tokens: 41 parsed.',{exact:false}).waitFor();
   await page.getByText('lighttpd tokens: not reported by this agent version.',{exact:false}).waitFor();
   await page.getByText('lighttpd tokens: the file was over 1 MiB, was not UTF-8 or contained NUL bytes',{exact:false}).waitFor();

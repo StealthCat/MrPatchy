@@ -11,10 +11,13 @@ from .coordination import Lock
 
 scope=ContextVar('ai_server_scope',default=())
 PREFIX='server-ai:'
+GLOBAL_PAUSE_MESSAGE='AI integration is paused for this workspace. Resume it in Settings → AI & models to send new provider requests.'
 POLICY_READ_BATCH=200
 MIN_CONCURRENCY=1
 DEFAULT_CONCURRENCY=2
 MAX_CONCURRENCY=4
+# Seconds an administrator save waits, in total, for ai-policy-change and ai-triage.
+CHANGE_LOCK_WAIT=5
 
 
 def investigation_limit(s,host_id):
@@ -89,16 +92,19 @@ def status(s,host_id):
 def require(host_ids):
     from .ai import AIError
     keys = sorted({PREFIX + identifier for identifier in host_ids})
-    if not keys:
-        return
     with Session() as s:
+        cfg=config(s)
+        if cfg['ai_integration_paused']:
+            raise AIError(GLOBAL_PAUSE_MESSAGE, policy_wait=True)
+        if not keys:
+            return
         for start in range(0, len(keys), POLICY_READ_BATCH):
             batch = keys[start:start + POLICY_READ_BATCH]
             values = s.scalars(select(Setting.value).where(Setting.key.in_(batch)))
             # Keep corrupt stored policy closed without an unhandled exception.
             if any(stored_paused(value) for value in values):
                 raise AIError('AI integration is paused for this server; no new provider call was sent.', policy_wait=True)
-        if not config(s)['ai_enabled']:
+        if not cfg['ai_enabled']:
             raise AIError('AI integration is globally disabled; no new provider call was sent.', policy_wait=True)
 
 

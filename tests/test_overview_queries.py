@@ -1,5 +1,6 @@
 """/api/hosts and /api/dashboard must not load per-host blobs or every Package row (#147)."""
 import time
+import re
 from sqlalchemy import event
 from app.db import Session, Host, Package, engine
 
@@ -61,3 +62,28 @@ def test_hosts_preserves_explicit_null_versus_missing_metadata(admin):
     by = {h['id']: h for h in body}
     assert (by['nulls']['architecture'], by['nulls']['os'], by['nulls']['package_manager']) == (None, None, None)
     assert (by['partial']['architecture'], by['partial']['os'], by['partial']['package_manager']) == ('', 'Debian', 'apt')
+
+
+def test_host_overview_aggregates_without_materializing_inventory_rows(admin):
+    seed()
+    body, statements = capture(admin, '/api/hosts/h0/summary')
+    assert not any('hosts.baseline' in q for q in statements)
+    assert body['counts'] == dict(packages=2, updates=2, held=0, overdue=1,
+                                  investigations=0, unapproved=0, pending_ai=0)
+    for table in ('packages', 'behaviors'):
+        reads = [q.lower() for q in statements if f'from {table}' in q.lower()]
+        assert len(reads) == 1
+        assert 'count(' in reads[0] and f'{table}.id' not in reads[0]
+
+    _, spool_reads = capture(admin, '/api/hosts/h0/spool-health')
+    assert not any('hosts.inventory' in q or 'hosts.baseline' in q for q in spool_reads)
+
+
+def test_shell_revalidates_and_loads_matching_release_assets(admin):
+    version = admin.get('/healthz').json()['version']
+    shell = admin.get('/')
+    assert shell.headers['cache-control'] == 'no-cache'
+    assets = re.findall(r'(?:src|href)="(/static/[^"]+\.(?:css|js)[^"]*)"', shell.text)
+    assert any('/file-status.js?' in url for url in assets)
+    assert all(url.endswith('?v=' + version) for url in assets)
+    assert all(admin.get(url).status_code == 200 for url in assets)

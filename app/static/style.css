@@ -468,6 +468,9 @@ body:not([data-role="admin"]) [data-admin], body[data-role="viewer"] [data-opera
 .deployment-health-overall { display:flex;flex-wrap:wrap;gap:8px;align-items:center; }
 .deployment-health-counts { display:flex;flex-wrap:wrap;gap:4px 12px; }
 .deployment-health-table th small,.deployment-health-table td small { display:block; }
+.durable-files-table th { white-space:normal; }
+.durable-files-table th,.durable-files-table td { overflow-wrap:anywhere; }
+@media(max-width:480px) { .durable-files-table th,.durable-files-table td { padding-inline:6px; } }
 .badge.maintenance { color:var(--amber);background:#f7cf8a14; }
 @media(max-width:640px) { .deployment-health-table thead { display:none; }.deployment-health-table tr,.deployment-health-table th,.deployment-health-table td { display:block;width:auto; }.deployment-health-table td { border-top:0; } }
 .endpoint-agent-pager { align-items:center; }
@@ -562,6 +565,8 @@ button.danger { border-color: var(--red); color: var(--red); }
 .known-good-candidates td { overflow-wrap:anywhere; }
 .upgrade-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 6px; font-size: 12px; line-height: 18px; background: #274a40; color: #a8efd3; border: 1px solid #b5cdd91f; vertical-align: middle; }
 .fleet-spool-list { margin:12px 0;padding-left:20px;overflow-wrap:anywhere; }
+.os-migration-group { margin-top:20px; }
+.os-migration-group h3 { margin:0 0 4px; }
 .badge.ok,.badge.warning{background:#274a40;color:#a8efd3}
 .badge.warning{background:#4c402a;color:var(--amber)}
 .badge.unavailable{color:var(--muted);background:#a7bdc714}
@@ -600,10 +605,21 @@ button.danger { border-color: var(--red); color: var(--red); }
 #price-catalog-form td code{white-space:nowrap}
 /* Administrator panels for features that were API-only (#1684). */
 .sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
+#fleet-patch-compliance .card-head { flex-wrap:wrap; align-items:flex-start; }
+#fleet-patch-compliance .card-head > div { flex:1 1 22rem; min-width:0; }
+#compliance-download { flex:none; white-space:nowrap; }
+#fleet-patch-compliance .compliance-table th { overflow-wrap:normal; }
+@media(max-width:560px) {
+ #fleet-patch-compliance .compliance-table :is(th,td) { padding-inline:8px; }
+ #fleet-patch-compliance .compliance-table button { padding-inline:6px; }
+}
 #fleet-patch-compliance { min-width:0; }#fleet-patch-compliance h3 { margin:22px 0 8px; }.compliance-table th, .compliance-table td { white-space:normal; overflow-wrap:anywhere; }.compliance-table td small { display:block; color:var(--muted); }.compliance-table td:nth-child(n+2) { font-variant-numeric: tabular-nums; }.compliance-table td:last-child { text-align:right; }
 .compact-list { margin:0; padding-left:18px; }.compact-list li { margin:2px 0; }
 .fleet-query-table td small, .freeze-table td small { display:block; color:var(--muted); }
+#triage-queue-results td { overflow-wrap:anywhere; vertical-align:top; }
+#triage-queue-results a { text-decoration:underline; text-underline-offset:.15em; }
 .fleet-query-table td, .freeze-table td { vertical-align:top; }
+#freeze-form .table-wrap { position:relative; }
 .probe-row, .freeze-add { border:1px solid var(--line); border-radius:14px; padding:14px 16px; margin:0 0 12px; }
 .probe-row legend, .freeze-add legend { padding:0 6px; color:var(--muted); font-size:12px; }
 .inline-form { display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; }.inline-form label { flex:0 1 220px; }
@@ -769,3 +785,10 @@ tbody tr:hover { background-color: #a2c8d309; }
 #schedule-results article{padding:.75rem 0;border-bottom:1px solid var(--border)}
 
 .calendar-event .schedule-reason{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+
+.posture-rules{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px}
+.posture-rules>li{min-width:0;margin:0}
+.posture-rules h4{overflow-wrap:anywhere}
+.posture-rules .server-facts{grid-template-columns:repeat(2,minmax(0,1fr))}
+/* Descriptive asset values use the shared fact typography, with responsive columns. */
+.asset-facts{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}

@@ -144,6 +144,10 @@ class Registration:
         if reserve_scoring=='1' and self.capacity['ai']<2:
             raise ValueError('MRPATCHY_AI_RESERVE_SCORING_SLOT requires MRPATCHY_AI_CONCURRENCY of at least 2')
         self.reserve_scoring=reserve_scoring=='1'
+        scoring_concurrency = os.getenv('MRPATCHY_AI_SCORING_CONCURRENCY', '1')
+        if not re.fullmatch(r'[1-8]', scoring_concurrency) or int(scoring_concurrency) > self.capacity['ai']:
+            raise ValueError('MRPATCHY_AI_SCORING_CONCURRENCY must be between 1 and MRPATCHY_AI_CONCURRENCY')
+        self.scoring_concurrency = int(scoring_concurrency)
         self.version=source_version();self.ai_http_capacity=ai_transport.connection_limit();self.draining=False;self.control_revision=0;self.last_state=None;self.lock=Lock('worker-identity:'+self.id) if self.id else None
     def __enter__(self):
         if self.lock is None:self.id,self.lock=claim_generated_identity(self.role)

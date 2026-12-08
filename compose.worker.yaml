@@ -17,6 +17,7 @@ services:
       MRPATCHY_JOB_CONCURRENCY: ${MRPATCHY_JOB_CONCURRENCY:-2}
       MRPATCHY_POLL_CONCURRENCY: ${MRPATCHY_POLL_CONCURRENCY:-8}
       MRPATCHY_AI_CONCURRENCY: ${MRPATCHY_AI_CONCURRENCY:-4}
+      MRPATCHY_AI_SCORING_CONCURRENCY: ${MRPATCHY_AI_SCORING_CONCURRENCY:-1}
       MRPATCHY_AI_RESERVE_SCORING_SLOT: ${MRPATCHY_AI_RESERVE_SCORING_SLOT:-0}
       MRPATCHY_AI_HTTP_CONNECTIONS: ${MRPATCHY_AI_HTTP_CONNECTIONS:-16}
       # The coordinator tick runs in workers (the app sets DISABLE_SCHEDULER), so the expected-worker
@@ -45,6 +46,10 @@ services:
     pids_limit: 1024
     # Bound memory exhaustion; raise via the environment variable on large fleets.
     mem_limit: ${MRPATCHY_WORKER_MEM_LIMIT:-4g}
+    # Relative CPU weight under contention: the app and Caddy (1024) outrank workers (512).
+    cpu_shares: 512
+    # Optional hard ceiling in CPU cores; 0 leaves it unlimited. Docker rejects values above the host's CPUs.
+    cpus: ${MRPATCHY_WORKER_CPUS:-0}
     # Immutable root filesystem; writable state is only the named volumes and the /tmp tmpfs.
     read_only: true
     tmpfs: [/tmp]
