@@ -231,3 +231,48 @@ def test_evaluate_uses_live_freeze_rows_and_is_deterministic():
         random.shuffle(shuffled)
         outputs.add(repr(fx.evaluate([freeze], copy.deepcopy(shuffled), 'h1', 'patch', now)))
     assert len(outputs) == 1
+
+
+@pytest.mark.parametrize('now', [float('nan'), float('inf'), float('-inf'), 10**400, -(10**400), True, None, 'clock'],
+                         ids=['nan', 'inf', '-inf', 'huge', '-huge', 'bool', 'none', 'text'])
+def test_status_refuses_unusable_clock_instead_of_retaining_approval(now):
+    record = approve(req())
+    assert fx.status(record, now) == 'invalid'
+    assert fx.status(req(), now) == 'invalid'
+
+
+@pytest.mark.parametrize('field', ['requested_at', 'expires_at', 'decided_at', 'history_at'])
+@pytest.mark.parametrize('value', [10**400, -(10**400)], ids=['huge', '-huge'])
+def test_verify_returns_false_for_unusable_record_timestamps(field, value):
+    record = approve(req())
+    if field == 'history_at':
+        record['history'][0]['at'] = value
+    else:
+        record[field] = value
+    assert fx.verify(record) is False
+
+
+@pytest.mark.parametrize('value', [10**400, -(10**400)], ids=['huge', '-huge'])
+def test_huge_clock_preserves_typed_refusals(value):
+    pending = req()
+    with pytest.raises(fx.ExceptionRefused):
+        req(now=value)
+    with pytest.raises(fx.ExceptionRefused):
+        req(expires=value)
+    with pytest.raises(fx.ExceptionRefused):
+        req(freeze={**FLEET, 'start': value})
+    with pytest.raises(fx.ExceptionRefused):
+        approve(pending, now=value)
+    approved = approve(pending)
+    with pytest.raises(fx.ExceptionRefused):
+        fx.revoke_exception(approved, approved['digest'], 'dave', ADMIN, 'note', value)
+    with pytest.raises(ValueError, match='finite'):
+        gate([FLEET], [approved], now=value)
+
+
+def test_finite_expiry_boundary_and_gate_authorization_are_unchanged():
+    record = approve(req())
+    assert fx.status(record, record['expires_at'] - 0.5) == 'approved'
+    assert fx.status(record, record['expires_at']) == 'expired'
+    assert fx.status(record, record['expires_at'] + 0.5) == 'expired'
+    assert gate([FLEET], [record])['authorizes_dispatch'] is False

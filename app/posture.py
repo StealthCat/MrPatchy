@@ -2,12 +2,20 @@
 
 Each rule yields exactly one of pass/fail/not_applicable/unknown. Missing, failed, stale or
 future-dated evidence is never reported as compliant."""
-import math
-
 RULESET_VERSION=1
 STATES=('pass','fail','not_applicable','unknown')
 DEFAULT_MAX_AGE=86400
 FUTURE_SKEW=300
+# Exclusive upper bound for evidence collection times (year 10000 UTC), shared with ingest normalization.
+MAX_COLLECTED_AT=253402300800
+
+
+def valid_collected_at(at):
+    """True for an int/float epoch time strictly inside (0, MAX_COLLECTED_AT).
+
+    A range comparison rather than math.isfinite: an int too large for a float would raise
+    OverflowError there. NaN and +/-inf fail the comparison."""
+    return type(at) in (int,float) and 0<at<MAX_COLLECTED_AT
 
 
 def _in(*allowed):return lambda v:v in allowed
@@ -37,7 +45,7 @@ def _evidence_problem(evidence,now,max_age):
     if not isinstance(evidence,dict):return 'unknown','No evidence collected'
     if evidence.get('error'):return 'unknown','Collection failed: '+str(evidence['error'])[:200]
     at=evidence.get('collected_at')
-    if type(at) not in (int,float) or not math.isfinite(at):return 'unknown','Evidence has no valid collection time'
+    if not valid_collected_at(at):return 'unknown','Evidence has no valid collection time'
     if at>now+FUTURE_SKEW:return 'unknown','Evidence collection time is in the future'
     if now-at>max_age:return 'unknown','Evidence is stale'
     settings=evidence.get('settings')
