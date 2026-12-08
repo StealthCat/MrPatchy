@@ -1,3 +1,7 @@
+## 1.190.3 — 2026-12-08
+
+1. [PR #2093](https://github.com/StealthCat/MrPatchy/pull/2093): Warn administrators when multiple distinct fresh controller registrations share one database, surface the same bounded overlap observation in deployment health and Activity → Workers, and publish a deduplicated administrator-only notification that resolves on a confirmed clear scan and reopens on recurrence. Compatibility: additive overlap response fields and notification kind; no schema, enrollment, authentication, startup, election or dispatch change. Limits: this is advisory visibility only—no controller is promoted, demoted, fenced, stopped or routed; truncated scans cannot certify absence, and multi-controller HA remains unsupported under #446.
+
 ## 1.190.2 — 2026-12-08
 
 1. [PR #2096](https://github.com/StealthCat/MrPatchy/pull/2096): Add an administrator-only, display-only controller serving-eligibility section to deployment health, comparing fresh version, membership-protocol and schema evidence and distinguishing stale, stopped, incompatible, colliding, invalid and expected-but-missing controllers. Compatibility: the API adds `controller_eligibility`, and controller self-reports add protocol/schema evidence; older controllers lacking those fields appear invalid until updated and restarted; no schema migration. Limits: this is evidence only—serving roles, leadership, failure domains and host-level redundancy are not assessed, and no promotion, fencing or routing occurs; broader #451 HA remains incomplete.
