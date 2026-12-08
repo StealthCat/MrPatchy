@@ -37,6 +37,7 @@ CAPABILITIES = MappingProxyType({
     'app-probe': Capability('evidence', False, 'small', SSH_ONLY),
     'authorized-keys': Capability('agent maintenance', True, 'small', SSH_ONLY),
     'backups': Capability('repair', False, 'large', SSH_ONLY),
+    'cert-read': Capability('inventory', False, 'medium', SSH_ONLY),
     'complete-recovery': Capability('reboot', True, 'medium', SSH_ONLY),
     'container-workloads': Capability('inventory', False, 'large', SSH_ONLY),
     'deploy': Capability('agent maintenance', True, 'large', SSH_ONLY),

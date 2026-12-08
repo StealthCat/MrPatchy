@@ -11,6 +11,8 @@ never authorizes a change.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import posixpath
 from datetime import datetime, timezone
@@ -128,6 +130,36 @@ def _load(content: bytes) -> x509.Certificate:
     return x509.load_der_x509_certificate(content)
 
 
+def _gate(record: Any, now: Any, warn_days: Any, critical_days: Any, max_age: Any) -> dict[str, Any]:
+    """Checks every record passes before its content matters.
+
+    Returns an ``unknown`` result, or ``{path, collected_at, now}`` for a usable,
+    fresh record. Stale or undated evidence never reaches content parsing.
+    """
+    if not isinstance(record, dict):
+        return _result(None, 'unknown', 'malformed_record')
+    path = record.get('path')
+    # Only a usable time is ever echoed, so every result stays JSON-safe.
+    collected_at = _timestamp(record.get('collected_at'))
+    problem = _thresholds_problem(warn_days, critical_days, max_age)
+    if problem:
+        return _result(path, 'unknown', problem, collected_at)
+    if not isinstance(path, str) or _path_problem(path, ('/',)) is not None:
+        return _result(None, 'unknown', 'malformed_record', collected_at)
+    if record.get('status') not in COLLECTOR_STATUSES:
+        return _result(path, 'unknown', 'malformed_record', collected_at)
+    if collected_at is None:
+        return _result(path, 'unknown', 'missing_collection_time', None)
+    current_time = _timestamp(now)
+    if current_time is None:
+        return _result(path, 'unknown', 'invalid_now', collected_at)
+    if collected_at > current_time + 300:
+        return _result(path, 'unknown', 'collection_time_in_future', collected_at)
+    if current_time - collected_at > max_age:
+        return _result(path, 'unknown', 'stale', collected_at)
+    return {'path': path, 'collected_at': collected_at, 'now': current_time}
+
+
 def classify(
     record: Any,
     *,
@@ -140,30 +172,12 @@ def classify(
 
     ``content`` is the raw file bytes; the first certificate (the leaf) is used.
     """
-    if not isinstance(record, dict):
-        return _result(None, 'unknown', 'malformed_record')
-    path = record.get('path')
-    # Only a usable time is ever echoed, so every result stays JSON-safe.
-    collected_at = _timestamp(record.get('collected_at'))
-    problem = _thresholds_problem(warn_days, critical_days, max_age)
-    if problem:
-        return _result(path, 'unknown', problem, collected_at)
-    if not isinstance(path, str) or _path_problem(path, ('/',)) is not None:
-        return _result(None, 'unknown', 'malformed_record', collected_at)
-    status = record.get('status')
-    if status not in COLLECTOR_STATUSES:
-        return _result(path, 'unknown', 'malformed_record', collected_at)
-    if collected_at is None:
-        return _result(path, 'unknown', 'missing_collection_time', None)
-    current_time = _timestamp(now)
-    if current_time is None:
-        return _result(path, 'unknown', 'invalid_now', collected_at)
-    if collected_at > current_time + 300:
-        return _result(path, 'unknown', 'collection_time_in_future', collected_at)
-    if current_time - collected_at > max_age:
-        return _result(path, 'unknown', 'stale', collected_at)
-    if status != 'read':
-        return _result(path, 'unknown', status, collected_at)
+    gate = _gate(record, now, warn_days, critical_days, max_age)
+    if 'state' in gate:
+        return gate
+    path, collected_at, current_time = gate['path'], gate['collected_at'], gate['now']
+    if record['status'] != 'read':
+        return _result(path, 'unknown', record['status'], collected_at)
     content = record.get('content')
     if not isinstance(content, (bytes, bytearray)) or not content:
         return _result(path, 'unknown', 'empty_content', collected_at)
@@ -229,3 +243,73 @@ def compare(previous: Any, current: Any) -> dict[str, Any]:
         'authorizes_change': False,
     }
 
+
+
+# Fixed reasons the ``cert-read`` bridge action may give for a failed read (#2451).
+# Anything else is reported as the plain collector status.
+BRIDGE_DETAILS = ('not_regular_file', 'symlink_outside_roots', 'too_large', 'read_error')
+# Base64 of MAX_CONTENT_BYTES plus padding; longer text is refused before decoding.
+_MAX_B64 = (MAX_CONTENT_BYTES + 2) // 3 * 4 + 4
+
+
+def _bridge_record(item: Any, now: float, thresholds: dict[str, Any]) -> dict[str, Any]:
+    gate = _gate(item, now, **thresholds)
+    if 'state' in gate:
+        return gate
+    path, collected_at = gate['path'], gate['collected_at']
+    status = item['status']
+    if status != 'read':
+        detail = item.get('detail')
+        reason = detail if status == 'collection_failed' and detail in BRIDGE_DETAILS else status
+        return _result(path, 'unknown', reason, collected_at)
+    if item.get('private_key_present') is True:
+        return _result(path, 'unknown', 'private_key_present', collected_at)
+    if item.get('empty') is True:
+        return _result(path, 'unknown', 'empty_content', collected_at)
+    if item.get('not_certificate') is True:
+        return _result(path, 'unknown', 'unparseable', collected_at)
+    text = item.get('content_b64')
+    if not isinstance(text, str) or not text or len(text) > _MAX_B64:
+        return _result(path, 'unknown', 'malformed_record', collected_at)
+    try:
+        content = base64.b64decode(text, validate=True)
+    except (ValueError, binascii.Error):
+        return _result(path, 'unknown', 'malformed_record', collected_at)
+    record = {'path': path, 'status': 'read', 'collected_at': item.get('collected_at'), 'content': content}
+    return classify(record, now=now, **thresholds)
+
+
+def classify_bridge(
+    payload: Any,
+    paths: Any,
+    *,
+    now: float,
+    warn_days: int = DEFAULT_WARN_DAYS,
+    critical_days: int = DEFAULT_CRITICAL_DAYS,
+    max_age: int = DEFAULT_MAX_AGE,
+) -> list[dict[str, Any]]:
+    """Classify a ``cert-read`` bridge response for the watch list it was asked for.
+
+    Returns one result per requested path, in request order. A malformed payload,
+    or a path that is absent, repeated or unrequested in the response, is ``unknown``;
+    nothing is ever ``valid`` without parsed certificate content.
+    """
+    watch = normalize_watch_paths(paths)
+    if not watch['ok']:
+        return []
+    thresholds = {'warn_days': warn_days, 'critical_days': critical_days, 'max_age': max_age}
+    items = payload.get('certificates') if isinstance(payload, dict) and payload.get('version') == 1 else None
+    if not isinstance(items, list) or len(items) > MAX_PATHS:
+        return [_result(path, 'unknown', 'malformed_collection') for path in watch['paths']]
+    by_path: dict[str, list[Any]] = {}
+    for item in items:
+        if isinstance(item, dict) and isinstance(item.get('path'), str):
+            by_path.setdefault(item['path'], []).append(item)
+    results = []
+    for path in watch['paths']:
+        found = by_path.get(path, [])
+        if len(found) != 1:
+            results.append(_result(path, 'unknown', 'missing_from_collection' if not found else 'duplicate_in_collection'))
+        else:
+            results.append(_bridge_record(found[0], now, thresholds))
+    return results
