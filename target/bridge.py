@@ -173,6 +173,98 @@ def ssh_posture():
     except (OSError,ValueError,RuntimeError):return dict(result,error='collection_failed')
 
 
+# Certificate-file collection (#2451). Mirrors app/cert_expiry.normalize_watch_paths;
+# the bridge runs standalone on the target, so the rules are repeated here.
+CERT_ROOTS=('/etc/',)
+CERT_MAX_PATHS=32
+CERT_MAX_PATH_LENGTH=1024
+CERT_MAX_BYTES=64*1024
+CERT_PEM_BEGIN=b'-----BEGIN CERTIFICATE-----'
+CERT_PEM_END=b'-----END CERTIFICATE-----'
+CERT_PRIVATE_KEY=b'PRIVATE KEY-----'
+
+
+def _cert_path_ok(path):
+    return (isinstance(path,str) and 0<len(path)<=CERT_MAX_PATH_LENGTH
+        and not any(ord(ch)<32 or ord(ch)==127 for ch in path)
+        and path.startswith('/') and not path.startswith('//') and '..' not in path.split('/')
+        and os.path.normpath(path)==path and any(path.startswith(root) and len(path)>len(root) for root in CERT_ROOTS))
+
+
+def _der_header(data,offset):
+    """Return (tag, body_start, body_length) for one DER element, or None."""
+    if offset+2>len(data):return None
+    tag=data[offset];first=data[offset+1]
+    if first<0x80:return tag,offset+2,first
+    count=first&0x7f
+    if count==0 or count>4 or offset+2+count>len(data):return None
+    return tag,offset+2+count,int.from_bytes(data[offset+2:offset+2+count],'big')
+
+
+def _der_certificate_shape(data):
+    """True only for Certificate ::= SEQUENCE { tbsCertificate SEQUENCE { [0] | INTEGER, ... } ... }.
+
+    Private keys (PKCS#1, SEC1, PKCS#8, encrypted PKCS#8) never have this shape,
+    so key bytes are not sent to the controller.
+    """
+    outer=_der_header(data,0)
+    if outer is None or outer[0]!=0x30 or outer[1]+outer[2]!=len(data):return False
+    inner=_der_header(data,outer[1])
+    if inner is None or inner[0]!=0x30 or inner[1]+inner[2]>len(data):return False
+    first=_der_header(data,inner[1])
+    return first is not None and first[0] in (0xa0,0x02)
+
+
+def _cert_content(data):
+    """Return only certificate bytes worth sending, or a fixed marker. Never private-key bytes."""
+    if CERT_PRIVATE_KEY in data:return {'private_key_present':True}
+    start=data.find(CERT_PEM_BEGIN)
+    if start>=0:
+        end=data.find(CERT_PEM_END,start)
+        if end<0:return {'not_certificate':True}
+        # The leaf only: later chain certificates and any surrounding text stay on the host.
+        return {'content_b64':base64.b64encode(data[start:end+len(CERT_PEM_END)]+b'\n').decode()}
+    if _der_certificate_shape(data):return {'content_b64':base64.b64encode(data).decode()}
+    return {'not_certificate':True}
+
+
+def _cert_file(path):
+    record={'path':path,'collected_at':time.time()}
+    try:
+        real=os.path.realpath(path)
+        # A link may point to another file below /etc/ (e.g. Let's Encrypt live/ -> archive/).
+        if not _cert_path_ok(real):return dict(record,status='collection_failed',detail='symlink_outside_roots')
+        before=os.stat(real,follow_symlinks=False)
+        # Refuse FIFOs, devices and directories before open() so nothing can block or trigger a device.
+        if not stat.S_ISREG(before.st_mode):return dict(record,status='collection_failed',detail='not_regular_file')
+        if before.st_size>CERT_MAX_BYTES:return dict(record,status='collection_failed',detail='too_large')
+        fd=os.open(real,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC|getattr(os,'O_NOCTTY',0))
+        try:
+            after=os.fstat(fd)
+            if not stat.S_ISREG(after.st_mode) or (after.st_dev,after.st_ino)!=(before.st_dev,before.st_ino):
+                return dict(record,status='collection_failed',detail='not_regular_file')
+            data=bytearray()
+            while len(data)<=CERT_MAX_BYTES:
+                chunk=os.read(fd,CERT_MAX_BYTES+1-len(data))
+                if not chunk:break
+                data.extend(chunk)
+        finally:os.close(fd)
+    except FileNotFoundError:return dict(record,status='missing')
+    except PermissionError:return dict(record,status='permission_denied')
+    except OSError:return dict(record,status='collection_failed',detail='read_error')
+    if len(data)>CERT_MAX_BYTES:return dict(record,status='collection_failed',detail='too_large')
+    if not data:return dict(record,status='read',empty=True)
+    return dict(record,status='read',**_cert_content(bytes(data)))
+
+
+def cert_read(paths):
+    """Read only administrator-listed certificate files; no command runs and nothing is written."""
+    if (not isinstance(paths,list) or len(paths)>CERT_MAX_PATHS or len(set(map(str,paths)))!=len(paths)
+            or not all(_cert_path_ok(path) for path in paths)):
+        raise ValueError('Invalid certificate path list')
+    return {'version':1,'certificates':[_cert_file(path) for path in paths]}
+
+
 def run(args, timeout=1800):
     out,err=bounded(args,timeout=timeout,env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C','DEBIAN_FRONTEND':'noninteractive'})
     return (out+err)[-20000:]
@@ -978,6 +1070,9 @@ def handle(req):
     if action == 'ssh-posture':
         if set(req)!={'action'}:raise ValueError('SSH posture accepts no arguments')
         return ssh_posture()
+    if action == 'cert-read':
+        if set(req)!={'action','paths'}:raise ValueError('Certificate read accepts only a path list')
+        return cert_read(req['paths'])
     if action == 'upgrade-offer':
         return upgrade_offer()
     if action == 'repository':
