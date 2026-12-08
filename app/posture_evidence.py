@@ -1,5 +1,6 @@
 """Bounded current SSH posture evidence; no provider or target I/O on reads."""
 import time
+from sqlalchemy import select
 from . import posture
 from .db import HostPosture
 
@@ -49,12 +50,53 @@ def store(session,host_id,raw):
         row.evidence=value;row.rule_version=posture.RULESET_VERSION
 
 
-def report(session,host_id):
-    row=session.get(HostPosture,host_id)
+COVERAGE='Global sshd defaults only; connection-specific Match blocks are not evaluated. Read-only guidance, not benchmark certification.'
+FLEET_LIMIT=50
+_CHUNK=500
+
+
+def _evaluate(row,now):
     evidence=row.evidence if row else None
     if row and row.rule_version!=posture.RULESET_VERSION:evidence={'error':'Rule version changed; refresh inventory'}
-    result=posture.evaluate_ssh(evidence,time.time())
-    result['evidence_collected_at']=row.evidence.get('collected_at') if row else None
+    result=posture.evaluate_ssh(evidence,now)
+    collected=row.evidence.get('collected_at') if row and isinstance(row.evidence,dict) else None
+    result['evidence_collected_at']=collected if posture.valid_collected_at(collected) else None
     result['collection_rule_version']=row.rule_version if row else None
-    result['coverage']='Global sshd defaults only; connection-specific Match blocks are not evaluated. Read-only guidance, not benchmark certification.'
     return result
+
+
+def report(session,host_id):
+    result=_evaluate(session.get(HostPosture,host_id),time.time())
+    result['coverage']=COVERAGE
+    return result
+
+
+def fleet(session,hosts,now=None,*,limit=FLEET_LIMIT):
+    """Roll up SSH posture for the given enabled, non-deleted servers.
+
+    Each server is evaluated exactly as its own report. Counts are exhaustive; only servers
+    that fail or cannot be verified are listed. Unverified servers are never counted as passing."""
+    now=time.time() if now is None else now
+    hosts=[host for host in hosts if host.enabled and not host.deleted_at]
+    rows={}
+    ids=[host.id for host in hosts]
+    for start in range(0,len(ids),_CHUNK):
+        chunk=ids[start:start+_CHUNK]
+        rows.update((row.host_id,row) for row in session.scalars(select(HostPosture).where(HostPosture.host_id.in_(chunk))))
+    counts=dict(total=0,**dict.fromkeys(posture.STATES,0))
+    rules={rule[0]:{'setting':rule[1],'fail':0,'unknown':0} for rule in posture.SSH_RULES}
+    listed=[]
+    for host in hosts:
+        result=_evaluate(rows.get(host.id),now)
+        counts['total']+=1;counts[result['state']]+=1
+        for item in result['results']:
+            if item['state'] in ('fail','unknown'):rules[item['rule']][item['state']]+=1
+        if result['state'] in ('fail','unknown'):
+            listed.append({'host_id':host.id,'name':host.name,'state':result['state'],
+                           'failing_rules':[item['rule'] for item in result['results'] if item['state']=='fail'],
+                           'unknown_rules':sum(item['state']=='unknown' for item in result['results']),
+                           'evidence_collected_at':result['evidence_collected_at']})
+    listed.sort(key=lambda row:(row['state']!='fail',-len(row['failing_rules']),row['name'] or '',row['host_id']))
+    return {'ruleset':'ssh','version':posture.RULESET_VERSION,'counts':counts,
+            'rules':[{'rule':key,**value} for key,value in rules.items()],
+            'servers':listed[:limit],'truncated':len(listed)>limit,'coverage':COVERAGE}
