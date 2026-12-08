@@ -4,7 +4,7 @@ import hashlib
 from concurrent.futures import ThreadPoolExecutor
 import pytest
 from app import recovery_readiness as rr
-from app.db import Session, Audit
+from app.db import Session, Audit, Setting
 from sqlalchemy import select
 
 NOW=1_800_000_000
@@ -88,6 +88,38 @@ def test_api_records_receipts_audits_and_reports(admin):
     assert body['ready'] is True and 'secret' not in str(body).lower()
     with Session() as s:
         assert len(s.scalars(select(Audit).where(Audit.action=='record recovery receipt')).all())==4
+
+
+@pytest.mark.parametrize(('field', 'message'), [
+    ('completed', 'completed must be an epoch time'),
+    ('key_verified_at', 'key_verified_at must be a valid verification time before receipt completion'),
+])
+def test_out_of_range_receipt_time_is_rejected_without_writes(admin, field, message):
+    now = time.time()
+    body = rec('backup', completed=now - 10, key_verified_at=now - 20)
+    body[field] = 10**400
+
+    response = admin.post('/api/recovery/receipts', json=body)
+    assert response.status_code == 400, response.text
+    assert response.json()['detail'] == message
+    with Session() as s:
+        assert s.get(Setting, 'recovery-receipts') is None
+        assert s.scalar(select(Audit).where(Audit.action == 'record recovery receipt')) is None
+
+
+@pytest.mark.parametrize('field', ['completed', 'key_verified_at'])
+def test_invalid_retained_backup_time_blocks_readiness(field):
+    items = full()
+    invalid = {**items[0], field: 10**400}
+    if field == 'completed':
+        items.append(invalid)
+    else:
+        items[0] = invalid
+
+    report = rr.readiness(items, NOW)
+    assert not report['ready']
+    assert report['stages']['backup']['state'] == 'unknown'
+    assert 'backup: unknown' in report['blockers']
 
 
 def test_viewer_cannot_read_or_record(admin):

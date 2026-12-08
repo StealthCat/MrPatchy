@@ -78,6 +78,22 @@ def test_malformed_or_missing_evidence_is_never_eligible(overrides):
     assert item['state'] == 'invalid'
 
 
+@pytest.mark.parametrize('field', ['heartbeat', 'started'])
+def test_out_of_range_registration_does_not_hide_healthy_controllers(admin, field):
+    with Session() as s:
+        if s.get_bind().dialect.name != 'sqlite':
+            pytest.skip('The out-of-range JSON value can only be retained in SQLite')
+    now = time.time()
+    store('healthy', now)
+    store('invalid', now, **{field: 10**400})
+
+    response = admin.get('/api/operations/deployment-health')
+    assert response.status_code == 200, response.text
+    items = {item['id']: item for item in response.json()['controller_eligibility']['items']}
+    assert items['healthy']['state'] == 'eligible'
+    assert items['invalid']['state'] == 'invalid'
+
+
 def test_registration_without_membership_evidence_is_legacy_invalid():
     now = time.time()
     store('c1', now, protocol=None, schema=None)
