@@ -46,7 +46,7 @@ def target(tmp_path,monkeypatch):
     keys.write_text(f'# admin keys\n\n{ED25519} alice@laptop\nfrom="10.0.0.1",command="echo \\"x y\\"" {rsa_blob(3072)} secret-comment\n')
     keys.chmod(0o600)
     monkeypatch.setattr(bridge,'ACCOUNT_PATHS',{'login_defs':str(etc/'login.defs'),'users':str(etc/'passwd'),'shadow':str(etc/'shadow')})
-    monkeypatch.setattr(bridge,'account_sshd_key_files',lambda:True)
+    monkeypatch.setattr(bridge,'account_sshd_key_files',lambda:('.ssh/authorized_keys','.ssh/authorized_keys2'))
     return {'etc':etc,'home':home,'keys':keys}
 
 
@@ -120,6 +120,40 @@ def test_account_bound(target,monkeypatch):
     monkeypatch.setattr(bridge,'ACCOUNT_MAX',2)
     result=collect()
     assert len(result['accounts'])==2 and result['accounts_complete'] is False
+    # alice was never inspected, so her authorized_keys coverage is unknown (#2452).
+    assert result['keys_complete'] is False and result['key_files']==[]
+    report={r['rule']:r['state'] for r in posture_accounts.evaluate_accounts(result,time.time())['results']}
+    assert report['keys.file_permissions']=='unknown' and report['keys.strong_algorithms']=='unknown'
+
+
+def test_skipped_passwd_line_makes_keys_incomplete(target):
+    with open(target['etc']/'passwd','a') as handle:handle.write('+nisuser:x:1005:1005::/tmp:/bin/sh\n')
+    result=collect()
+    assert result['keys_complete'] is False and len(result['key_files'])==1
+
+
+def test_shadow_gap_leaves_key_coverage_complete(target):
+    # Names and homes come from a fully parsed passwd; a password-evidence gap is reported separately.
+    (target['etc']/'shadow').write_text('root:x\n')
+    result=collect()
+    assert result['accounts_complete'] is False and result['keys_complete'] is True and len(result['key_files'])==1
+
+
+def test_only_the_configured_default_file_is_read(target,monkeypatch):
+    (target['home']/'.ssh'/'authorized_keys2').write_text(rsa_blob(1024)+'\n')
+    monkeypatch.setattr(bridge,'account_sshd_key_files',lambda:('.ssh/authorized_keys',))
+    result=collect()
+    assert result['key_files_checked']==['.ssh/authorized_keys'] and result['keys_complete'] is True
+    assert [k['bits'] for k in result['key_files'][0]['keys']]==[None,3072] and len(result['key_files'])==1
+    monkeypatch.setattr(bridge,'account_sshd_key_files',lambda:('.ssh/authorized_keys2',))
+    result=collect()
+    assert result['key_files_checked']==['.ssh/authorized_keys2'] and result['key_files'][0]['keys']==[{'type':'ssh-rsa','bits':1024}]
+
+
+def test_coverage_scope_is_disclosed(target):
+    result=collect()
+    assert result['key_settings_scope']=='global_sshd_settings'
+    assert result['key_files_checked']==['.ssh/authorized_keys','.ssh/authorized_keys2']
 
 
 @pytest.mark.parametrize('text,value',[('UID_MIN 1000\n',1000),('UID_MIN 0x3e8\n',None),('',None),('UID_MIN\n',None),
@@ -245,7 +279,7 @@ def test_key_file_count_bound_and_deadline(target,monkeypatch):
 
 
 def test_unverified_sshd_key_settings_skip_keys(target,monkeypatch):
-    monkeypatch.setattr(bridge,'account_sshd_key_files',lambda:False)
+    monkeypatch.setattr(bridge,'account_sshd_key_files',lambda:None)
     result=collect()
     assert result['keys_complete'] is False and result['key_files']==[]
     report={r['rule']:r['state'] for r in posture_accounts.evaluate_accounts(result,time.time())['results']}
@@ -256,32 +290,35 @@ SSHD_DEFAULT='authorizedkeysfile .ssh/authorized_keys .ssh/authorized_keys2\naut
 
 
 @pytest.mark.parametrize('output,code,expected',[
-    (SSHD_DEFAULT,0,True),
-    ('authorizedkeysfile .ssh/authorized_keys\nauthorizedkeyscommand none\n',0,True),
-    ('authorizedkeysfile /etc/ssh/keys/%u\nauthorizedkeyscommand none\n',0,False),
-    ('authorizedkeysfile .ssh/authorized_keys\nauthorizedkeyscommand /usr/bin/sss_ssh_authorizedkeys\n',0,False),
-    ('authorizedkeysfile none\nauthorizedkeyscommand none\n',0,False),
-    ('authorizedkeyscommand none\n',0,False),
-    (SSHD_DEFAULT+'authorizedkeysfile .ssh/authorized_keys\n',0,False),
-    (SSHD_DEFAULT,255,False)])
+    (SSHD_DEFAULT,0,('.ssh/authorized_keys','.ssh/authorized_keys2')),
+    ('authorizedkeysfile .ssh/authorized_keys\nauthorizedkeyscommand none\n',0,('.ssh/authorized_keys',)),
+    ('authorizedkeysfile .ssh/authorized_keys2\nauthorizedkeyscommand none\n',0,('.ssh/authorized_keys2',)),
+    ('authorizedkeysfile .ssh/authorized_keys2 .ssh/authorized_keys .ssh/authorized_keys2\nauthorizedkeyscommand none\n',0,('.ssh/authorized_keys2','.ssh/authorized_keys')),
+    ('authorizedkeysfile .ssh/authorized_keys /etc/ssh/keys/%u\nauthorizedkeyscommand none\n',0,None),
+    ('authorizedkeysfile /etc/ssh/keys/%u\nauthorizedkeyscommand none\n',0,None),
+    ('authorizedkeysfile .ssh/authorized_keys\nauthorizedkeyscommand /usr/bin/sss_ssh_authorizedkeys\n',0,None),
+    ('authorizedkeysfile none\nauthorizedkeyscommand none\n',0,None),
+    ('authorizedkeyscommand none\n',0,None),
+    (SSHD_DEFAULT+'authorizedkeysfile .ssh/authorized_keys\n',0,None),
+    (SSHD_DEFAULT,255,None)])
 def test_sshd_key_settings(monkeypatch,output,code,expected):
     calls=[]
     def fake(args,**kwargs):
         calls.append((args,kwargs));return output,'',code
     monkeypatch.setattr(bridge,'bounded',fake)
     monkeypatch.setattr(Path,'is_file',lambda p:p.as_posix()=='/usr/sbin/sshd')
-    assert bridge.account_sshd_key_files() is expected
+    assert bridge.account_sshd_key_files()==expected
     [(args,kw)]=calls
     assert args==['/usr/sbin/sshd','-T'] and kw['stdin'] is subprocess.DEVNULL and kw['env']=={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'}
 
 
 def test_sshd_missing_or_failing(monkeypatch):
     monkeypatch.setattr(Path,'is_file',lambda p:False)
-    assert bridge.account_sshd_key_files() is False
+    assert bridge.account_sshd_key_files() is None
     monkeypatch.setattr(Path,'is_file',lambda p:True)
     def boom(*a,**k):raise TimeoutError('slow')
     monkeypatch.setattr(bridge,'bounded',boom)
-    assert bridge.account_sshd_key_files() is False
+    assert bridge.account_sshd_key_files() is None
 
 
 def test_writerless_fifo_is_refused_without_blocking(tmp_path):

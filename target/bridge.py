@@ -185,6 +185,8 @@ ACCOUNT_MAX_KEYS=1000
 ACCOUNT_DEADLINE=20
 ACCOUNT_MAX_UID=2**32-2
 ACCOUNT_KEY_FILES=('.ssh/authorized_keys','.ssh/authorized_keys2')
+# Key coverage is derived from global `sshd -T` output only; connection-specific Match overrides stay unverified.
+ACCOUNT_KEY_SCOPE='global_sshd_settings'
 ACCOUNT_PATHS={'login_defs':'/etc/login.defs','users':'/etc/passwd','shadow':'/etc/shadow'}
 ACCOUNT_KEY_PREFIXES=('ssh-','ecdsa-','sk-')
 _ACCOUNT_KEY_TYPE=re.compile(r'[a-z0-9][a-z0-9@._-]{0,63}')
@@ -262,23 +264,25 @@ def account_key(line):
 
 
 def account_sshd_key_files():
-    """True only when the global effective sshd settings read exactly the default authorized_keys files
-    and no AuthorizedKeysCommand; Match-block overrides are not evaluated."""
+    """The exact supported authorized_keys files the global effective sshd settings name, in order, or None
+    when that cannot be established, a file outside the defaults is named or AuthorizedKeysCommand is set.
+    Connection-specific Match-block overrides are not evaluated (see ACCOUNT_KEY_SCOPE)."""
     binary=next((name for name in ('/usr/sbin/sshd','/usr/local/sbin/sshd') if Path(name).is_file()),None)
-    if binary is None:return False
+    if binary is None:return None
     try:
         output,_,code=bounded([binary,'-T'],timeout=10,limit=32768,return_status=True,allowed_codes=tuple(range(256)),stdin=subprocess.DEVNULL,
             env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'})
-    except (TimeoutError,subprocess.TimeoutExpired,OSError,ValueError,RuntimeError):return False
-    if code!=0:return False
+    except (TimeoutError,subprocess.TimeoutExpired,OSError,ValueError,RuntimeError):return None
+    if code!=0:return None
     settings={}
     for line in output.splitlines():
         parts=line.split()
         if parts and parts[0] in ('authorizedkeysfile','authorizedkeyscommand'):
-            if parts[0] in settings:return False
+            if parts[0] in settings:return None
             settings[parts[0]]=parts[1:]
     files=settings.get('authorizedkeysfile')
-    return bool(files) and set(files)<=set(ACCOUNT_KEY_FILES) and settings.get('authorizedkeyscommand')==['none']
+    if not files or not set(files)<=set(ACCOUNT_KEY_FILES) or settings.get('authorizedkeyscommand')!=['none']:return None
+    return tuple(dict.fromkeys(files))
 
 
 def account_key_file(account,uid,home,relative):
@@ -317,12 +321,12 @@ def account_posture():
     """Fixed read-only collection of the posture_accounts evidence shape."""
     deadline=time.monotonic()+ACCOUNT_DEADLINE
     result={'version':1,'collected_at':time.time(),'source':'passwd, shadow, login.defs, authorized_keys','uid_min':None,
-            'accounts_complete':False,'keys_complete':False,'accounts':[],'key_files':[]}
+            'accounts_complete':False,'keys_complete':False,'key_settings_scope':ACCOUNT_KEY_SCOPE,'key_files_checked':[],'accounts':[],'key_files':[]}
     try:result['uid_min']=account_uid_min(account_read(ACCOUNT_PATHS['login_defs'],ACCOUNT_FILE_LIMIT)[0])
     except (OSError,ValueError):pass
     try:users=account_read(ACCOUNT_PATHS['users'],ACCOUNT_FILE_LIMIT)[0].decode('utf-8','replace')
     except (OSError,ValueError):return dict(result,error='passwd_unreadable')
-    complete=True;shadow=None
+    complete=True;enumerated=True;shadow=None
     try:
         shadow={}
         for line in account_read(ACCOUNT_PATHS['shadow'],ACCOUNT_FILE_LIMIT)[0].decode('utf-8','replace').split('\n'):
@@ -336,21 +340,25 @@ def account_posture():
         if not line:continue
         fields=line.split(':')
         if line[0] in '+-' or len(fields)!=7 or not fields[0] or not re.fullmatch('[0-9]{1,10}',fields[2]) or int(fields[2])>ACCOUNT_MAX_UID:
-            complete=False;continue
-        if len(result['accounts'])==ACCOUNT_MAX:complete=False;break
+            complete=enumerated=False;continue
+        if len(result['accounts'])==ACCOUNT_MAX:complete=enumerated=False;break
         name,field,uid=fields[0],fields[1],int(fields[2])
         if field=='x':state='unreadable' if shadow is None or name not in shadow else account_field_state(shadow[name])
         else:state=account_field_state(field)
         result['accounts'].append({'name':name,'uid':uid,'password':state})
         homes.append((name,uid,fields[5]))
     result['accounts_complete']=complete
-    keys_complete=account_sshd_key_files()
-    if keys_complete:
+    key_files=account_sshd_key_files()
+    # A skipped or truncated passwd entry was never inspected, so key coverage cannot be complete.
+    # Shadow gaps affect only password evidence: names and homes still come from a fully parsed passwd.
+    keys_complete=key_files is not None and enumerated
+    result['key_files_checked']=list(key_files or ())
+    if key_files is not None:
         for name,uid,home in homes:
             if time.monotonic()>deadline:keys_complete=False;break
             if not home.startswith('/'):continue  # sshd cannot resolve a relative home either
             home=os.path.realpath(home)
-            for relative in ACCOUNT_KEY_FILES:
+            for relative in key_files:
                 entry,ok=account_key_file(name,uid,home,relative)
                 keys_complete=keys_complete and ok
                 if entry is None:continue
