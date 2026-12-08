@@ -7,6 +7,11 @@ module.exports=async(page,capture)=>{
  Object.assign(rows[2],{name:'Cygnus · Database',last_seen:now,enabled:false});
  Object.assign(rows[3],{name:'Delta · Services',last_seen:now,integrity:[{issue:'stored'}],error:'Diagnostic <svg onload="window.__fleetInjected=true">'});
  Object.assign(rows[4],{name:'Echo · Lab',last_seen:now});
+ // Only an 'available' OS upgrade status shows the shared badge (#2106); helper text stays escaped.
+ const upgrade={status:'available',distribution:'debian<img src=x onerror="window.__fleetInjected=true">',from_version:'12',to_version:'13',message:''};
+ const upgradeLabel='Distribution upgrade available: debian<img src=x onerror="window.__fleetInjected=true"> 12 to 13';
+ rows[3].os_upgrade=upgrade;rows[4].os_upgrade={...upgrade,status:'supported'};
+ for(const [i,status] of [[5,'supported'],[6,'not_offered'],[7,'unknown'],[8,'unsupported']])rows[i].os_upgrade={...upgrade,status};
  const hosts=route=>route.fulfill({json:rows});
  const dashboard=route=>route.fulfill(failed?{status:503,json:{detail:'Unavailable <img src=x onerror=window.__fleetInjected=true>'}}:{json:{servers:26,online:2,packages:874,updates:9,overdue:2,integrity_alerts:1,investigations:5,repo_minutes:60}});
  const identity=async route=>{const response=await route.fetch();return route.fulfill({response,json:{...await response.json(),role}});};
@@ -18,6 +23,8 @@ module.exports=async(page,capture)=>{
   assert.equal(await page.locator('#content img[src=x]').count(),0);
   assert.equal(await page.locator('.stat').filter({hasText:'Recent contact'}).locator('strong').innerText(),'1');
   assert.equal(await page.locator('.stat').filter({hasText:'Servers to review'}).locator('strong').innerText(),'25');
+  assert.equal(await page.locator('#content .upgrade-badge').count(),1);
+  assert.equal(await page.locator('.attention-preview li').filter({hasText:'Delta · Services'}).locator('.upgrade-badge').getAttribute('aria-label'),upgradeLabel);
   await page.getByRole('link',{name:'Server attention',exact:true}).click();await page.locator('[data-fleet-section=attention]').waitFor();
   assert.equal(await page.locator('.fleet-observation').count(),12);
   await page.getByText('No contact recorded',{exact:true}).waitFor();await page.getByText('Future contact timestamp',{exact:true}).waitFor();
@@ -34,6 +41,13 @@ module.exports=async(page,capture)=>{
   await page.locator('#fleet-review-filter').selectOption('disabled');await page.locator('.fleet-observation strong').filter({hasText:'Management disabled'}).waitFor();
   await page.locator('#fleet-review-filter').selectOption('recent');await page.getByRole('heading',{name:'Echo · Lab',exact:true}).waitFor();
   assert.equal(await page.locator('.fleet-observation .button').getAttribute('href'),'#servers/fleet-4/overview');
+  await page.locator('#fleet-review-filter').selectOption('all');await page.locator('#fleet-review-search').fill('Delta');
+  assert.equal(await page.locator('.fleet-observation').count(),1);
+  assert.equal(await page.locator('.fleet-observation h3 .upgrade-badge').getAttribute('aria-label'),upgradeLabel);
+  assert.equal(await page.locator('.fleet-observation h3 .upgrade-badge').getAttribute('role'),'img');
+  for(const q of ['Echo','Fleet 0']){await page.locator('#fleet-review-search').fill(q);await page.locator('.fleet-observation').first().waitFor();assert.equal(await page.locator('.fleet-observation .upgrade-badge').count(),0);}
+  assert.equal(await page.locator('.fleet-observation').count(),4);
+  assert.equal(await page.locator('#content img[src=x]').count(),0);
   await page.locator('#fleet-review-search').fill('no matching server');await page.getByRole('heading',{name:'No servers in this view',exact:true}).waitFor();
   await page.locator('#fleet-review-reset').click();
   // Clamp a remembered page after the next snapshot shrinks.
