@@ -289,6 +289,7 @@ SUDO_MAX_ENTRIES=5000  # posture_sudo.MAX_ENTRIES
 SUDO_DEFAULT_NAMES=('authenticate','use_pty','logfile')
 SUDO_TAGS=frozenset(('PASSWD','NOPASSWD','EXEC','NOEXEC','SETENV','NOSETENV','LOG_INPUT','NOLOG_INPUT','LOG_OUTPUT','NOLOG_OUTPUT',
     'MAIL','NOMAIL','FOLLOW','NOFOLLOW','INTERCEPT','NOINTERCEPT'))
+SUDO_AUTH_TAGS=('PASSWD','NOPASSWD')  # the tag pair that toggles sudo's authentication prompt
 SUDO_DIGESTS=frozenset(('sha224','sha256','sha384','sha512'))
 SUDO_OPTIONS=re.compile(r'(?:ROLE|TYPE|TIMEOUT|NOTBEFORE|NOTAFTER|CWD|CHROOT|APPARMOR_PROFILE|PRIVS|LIMITPRIVS)=\S+\s*')
 SUDO_ALIAS_NAME=re.compile(r'[A-Z][A-Z0-9_]*')
@@ -338,8 +339,8 @@ def sudo_host_segments(text):
 
 
 def sudo_commands(text):
-    """Yield (nopasswd, command) per command spec; tags stick until overridden, as sudo applies them."""
-    nopasswd=False
+    """Yield (skips_auth, command) per command spec; the NOPASSWD tag sticks until PASSWD overrides it, as sudo applies tags."""
+    skips_auth=False
     for spec in sudo_split(text,','):
         spec=spec.strip()
         if spec.startswith('('):
@@ -353,10 +354,10 @@ def sudo_commands(text):
         while True:
             match=re.match(r'([A-Z_]+):\s*',spec)
             if not match or match[1] not in SUDO_TAGS:break
-            if match[1] in ('PASSWD','NOPASSWD'):nopasswd=match[1]=='NOPASSWD'
+            if match[1] in SUDO_AUTH_TAGS:skips_auth=match[1]==SUDO_AUTH_TAGS[1]
             spec=spec[match.end():]
         if not spec:raise SudoIncomplete('empty command')
-        yield nopasswd,spec
+        yield skips_auth,spec
 
 
 def sudo_principal(left):
@@ -461,8 +462,8 @@ class SudoParser:
             if index:
                 hosts,equals,segment=segment.partition('=')
                 if not equals or not hosts.strip():raise SudoIncomplete('malformed host segment')
-            for nopasswd,command in sudo_commands(segment):
-                self.rules.append({'principal':principal,'nopasswd':nopasswd,'command':command})
+            for skips_auth,command in sudo_commands(segment):
+                self.rules.append((principal,skips_auth,command))
                 if len(self.rules)>SUDO_MAX_ENTRIES:raise SudoIncomplete('too many rules')
 
     def all_commands(self,command,seen=()):
@@ -471,6 +472,11 @@ class SudoParser:
         if not SUDO_ALIAS_NAME.fullmatch(command):return False
         if command in seen or command not in self.aliases:raise SudoIncomplete('undefined or recursive command alias')
         return any(self.all_commands(member,seen+(command,)) for member in self.aliases[command])
+
+
+def sudo_rule(principal,skips_auth,all_commands):
+    """One rule in the posture_sudo shape: booleans for the NOPASSWD tag and ALL commands, never command text."""
+    return {'principal':principal,'nopasswd':skips_auth is True,'all_commands':all_commands is True}
 
 
 def sudo_version():
@@ -505,13 +511,13 @@ def sudo_posture():
         parser=SudoParser();complete=True
         try:
             parser.parse(SUDO_PATHS['sudoers'])
-            rules=[{'principal':r['principal'],'nopasswd':r['nopasswd'],'all_commands':parser.all_commands(r['command'])} for r in parser.rules]
+            rules=[sudo_rule(principal,skips_auth,parser.all_commands(command)) for principal,skips_auth,command in parser.rules]
         except SudoIncomplete:
             complete=False
             # Keep grants found before the problem: a found NOPASSWD ALL still fails, never passes.
             rules=[]
-            for r in parser.rules:
-                try:rules.append({'principal':r['principal'],'nopasswd':r['nopasswd'],'all_commands':parser.all_commands(r['command'])})
+            for principal,skips_auth,command in parser.rules:
+                try:rules.append(sudo_rule(principal,skips_auth,parser.all_commands(command)))
                 except SudoIncomplete:pass
         if complete and sudo_external_sources():complete=False
         return dict(result,applicable=True,complete=complete,sudo_version=sudo_version(),defaults=parser.defaults[:SUDO_MAX_ENTRIES],rules=rules[:SUDO_MAX_ENTRIES])
