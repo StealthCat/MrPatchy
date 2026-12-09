@@ -1,3 +1,7 @@
+## 1.191.0 — 2026-12-09
+
+1. [PR #2449](https://github.com/StealthCat/MrPatchy/pull/2449): Add a bounded, read-only `account-posture` SSH bridge action and transport capability for account/password classifications and authorized-key metadata; incomplete account enumeration or uncertain effective key-file settings remain incomplete, and only configured global SSH key files are read. This also fixes P3 #2452's false-complete coverage and extra-file findings. Compatibility: additive bridge capability only; no database schema, existing API/UI or response-authorization changes. Limits: connection-specific `Match` overrides, LDAP/SSSD accounts and real-target platform validation are not included; broader controller persistence/API/UI work remains in #335.
+
 ## 1.190.33 — 2026-12-09
 
 1. [PR #2454](https://github.com/StealthCat/MrPatchy/pull/2454): Bound known-good lookup-counter pruning by the earlier of the worker observation day and the shared database's UTC day, preventing a fast worker clock from deleting still-retained counters while preserving the exclusive 400-day boundary, earlier observation dates and the update-only increment path. Compatibility: no schema, API or UI changes. Limit: the safeguard uses the database server's UTC clock and does not correct skew at the database server itself.
