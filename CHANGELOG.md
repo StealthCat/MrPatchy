@@ -1,3 +1,7 @@
+## 1.195.0 — 2026-12-09
+
+1. [PR #2531](https://github.com/StealthCat/MrPatchy/pull/2531): Add a pure, unwired self-maintenance impact planner that evaluates verified placement, health, transaction effects and explicitly supported failover to advise whether a proposed host transaction may proceed, drain first, defer or block. Malformed component kinds/executor IDs fail closed, including P3 fix #2532. Compatibility: no runtime, API, schema, role, scheduler or response-authorization change. Limits: no discovery, operator preview, runtime admission, durable reservations/recovery, drain/failover wiring or end-to-end maintenance; #444 remains open.
+
 ## 1.194.1 — 2026-12-09
 
 1. [PR #2538](https://github.com/StealthCat/MrPatchy/pull/2538): Preserve the latest container-workload collection attempt when helper diagnostics contain malformed JSON types. Failed probes retain the last verified report; partial reports keep readable rows and use fixed coverage or failure text without exposing raw diagnostic values. Compatibility: no schema, migration, API-shape or authorization change. Limits: #1943 and #336 retain their separate open scope.
