@@ -55,6 +55,7 @@ FRAMEWORK_FILE = '/etc/dkms/framework.conf'
 FRAMEWORK_DIR = '/etc/dkms/framework.conf.d'
 ETC_DKMS = '/etc/dkms'
 DEFAULT_DKMS_TREE = '/var/lib/dkms'
+DEFAULT_SOURCE_TREE = '/usr/src'
 HOOKS = (
     ('POST_ADD', 'source', 'dkms add, and autoinstall of a module that is not yet added'),
     ('PRE_BUILD', 'build', 'dkms build/install/autoinstall, before make'),
@@ -259,6 +260,17 @@ def _merge(files: list[tuple[str, str]], wanted: frozenset[str]) -> tuple[list[d
     return reports, values, understood
 
 
+def _framework_path(values: dict, understood: bool, name: str, default: str) -> str | None:
+    """A framework directory variable dkms uses unquoted in a path: known only when literal and absolute."""
+    if not understood:
+        return None
+    entry = values.get((name, 0))
+    if entry is None:
+        return default
+    value = entry.get('value') if entry['state'] == 'known' else None
+    return value if value is not None and value.startswith('/') and ' ' not in value else None
+
+
 def _hook(name: str, where: str, when: str, values: dict, understood: bool, tree: str | None,
           module: str, version: str, executables: dict[str, Any]) -> dict[str, Any]:
     base = {'hook': name, 'directory_kind': where, 'when': when, 'runs_as': RUNS_AS, 'shell': False}
@@ -327,14 +339,8 @@ def assess(paths: Any = None, modules: Any = None, kernels: Any = None,
         _gap(gaps, 'too_many_entries', f'More than {MAX_MODULES} modules; none were evaluated.')
         modules = []
     framework, fw_values, fw_understood = _merge(_framework_files(paths, gaps), FRAMEWORK_VARIABLES)
-    tree_entry = fw_values.get(('dkms_tree', 0))
-    tree: str | None = DEFAULT_DKMS_TREE
-    if not fw_understood:
-        tree = None
-    elif tree_entry is not None:
-        tree = tree_entry.get('value') if tree_entry['state'] == 'known' else None
-        if tree is not None and (not tree.startswith('/') or ' ' in tree):
-            tree = None
+    tree = _framework_path(fw_values, fw_understood, 'dkms_tree', DEFAULT_DKMS_TREE)
+    source_tree = _framework_path(fw_values, fw_understood, 'source_tree', DEFAULT_SOURCE_TREE)
     sign_file = fw_values.get(('sign_file', 0))
     listing = paths.get(ETC_DKMS)
     etc_names: set[str] | None = None
@@ -385,7 +391,7 @@ def assess(paths: Any = None, modules: Any = None, kernels: Any = None,
     return {
         'contract_version': CONTRACT_VERSION,
         'reference': dict(REFERENCE),
-        'framework': {'sourced_files': framework, 'dkms_tree': tree,
+        'framework': {'sourced_files': framework, 'dkms_tree': tree, 'source_tree': source_tree,
                       'sign_file': None if sign_file is None else sign_file.get('value', 'unknown')},
         'modules': results,
         'complete': not blocking,

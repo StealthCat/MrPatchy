@@ -29,9 +29,13 @@ glib 2.80:
   sessions run none of the three. The remote host is passed only for
   non-local (XDMCP) displays.
 * ``Init`` runs as root, with ``USER`` ``gdm``, when the daemon itself starts an
-  Xorg server, which happens only for ``legacy-xorg`` and XDMCP displays. Its
-  remote host is always unset and its result is ignored. User-display-server
-  sessions (the default on current distributions) never run it.
+  Xorg server. Only ``daemon/gdm-legacy-display.c`` creates that server
+  (``GdmServer``, whose ready handler is the sole caller), so ``Init`` runs for
+  legacy Xorg displays only. XDMCP and remote-login displays use the client's
+  X server and never run it, and user-display-server sessions (the default on
+  current distributions) never run it either. Its remote host is always unset
+  and its result is ignored. ``app/gdm_config.py`` decides from ``custom.conf``
+  whether GDM starts such a display.
 
 ``GDMCONFDIR`` is a build setting: ``/etc/gdm3`` on Debian and Ubuntu,
 ``/etc/gdm`` upstream and on Fedora. The caller supplies it.
@@ -60,7 +64,7 @@ FILE_STATES = ('present', 'absent', 'unknown')
 FILE_KINDS = ('regular', 'directory', 'other')
 _PHASE = {
     'Init': {'runs_as': 'root', 'env_user': INIT_USER, 'when': 'gdm_started_xorg_server_ready',
-             'applies_to': 'legacy_xorg_and_xdmcp_displays', 'failure_aborts_login': False,
+             'applies_to': 'legacy_xorg_displays', 'failure_aborts_login': False,
              'remote_host_used': False},
     'PostLogin': {'runs_as': 'root', 'env_user': 'session_user', 'when': 'after_authentication_before_session',
                   'applies_to': 'user_sessions', 'failure_aborts_login': True, 'remote_host_used': True},

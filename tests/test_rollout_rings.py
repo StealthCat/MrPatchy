@@ -118,3 +118,14 @@ def test_unknown_limited_scope_membership_requires_current_inventory():
 def test_strict_definition_rejects_unknown_fields_and_newline_names():
     with pytest.raises(r.RingError):r.validate({**definition(),'soakSeconds':100})
     with pytest.raises(r.RingError):r.validate(definition(rings=[{'name':'ring\n','hosts':['h0']}]))
+
+
+@pytest.mark.parametrize('huge', [10**400, -10**400])
+def test_integer_times_beyond_float_range_raise_ring_error(huge):
+    # #2423: math.isfinite() on such an int raised OverflowError instead of RingError.
+    p = r.plan(definition(), INV)
+    with pytest.raises(r.RingError, match='finite current time'):
+        r.admit(p, {'ring': 0}, huge)
+    with pytest.raises(r.RingError, match='ring_finished_at'):
+        r.admit(p, {'ring': 0, 'done': ['h0'], 'ring_finished_at': huge}, 100)
+    assert r.admit(p, {'ring': 0, 'done': ['h0'], 'ring_finished_at': 100}, 10**15)['action'] == 'advance'

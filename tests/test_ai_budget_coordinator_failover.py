@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import select
 
 from app import ai, ai_budget, ai_pricing, ai_runs, update_scores, worker, worker_registry
+from app.coordination import Lock
 from app.db import Behavior, Host, Package, Session
 from tests.test_ai_daily_cap_billable_paths import (
     MODEL,
@@ -394,3 +395,132 @@ def test_replacement_keeps_the_budget_charge_from_a_crashed_scorer(admin, monkey
         assert (later.state, later.score, restarted_run.state, restarted_run.calls) == ('deferred', None, 'deferred', 0)
         assert later.next_at == pytest.approx(RESET, abs=1)
         assert Decimal(budget['counted_usd']) == transmitted.reservation_usd
+
+
+HOLD_PARALLEL_SCORING = """
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from types import SimpleNamespace
+import sys
+import threading
+import time
+import uuid
+
+import pytest
+
+from app import ai, update_scores
+from app.coordination import Lock
+from tests.pricing_catalog import pin_fresh_pricing_catalog
+from tests.test_ai_daily_cap_billable_paths import respond, scores
+
+ready = Path(sys.argv[1])
+now = float(sys.argv[2])
+first_sent = threading.Event()
+finish = threading.Event()
+sent = 0
+guard = threading.Lock()
+reply = respond(scores)
+
+def post(*args, **kwargs):
+    global sent
+    with guard:
+        sent += 1
+        if sent == 1:
+            first_sent.set()
+        elif sent == 2:
+            ready.touch()
+    assert finish.wait(timeout=60), 'Scoring fixture did not receive a release'
+    return reply(*args, **kwargs)
+
+with pytest.MonkeyPatch.context() as patch, Lock('scheduler'):
+    patch.setattr(time, 'time', lambda: now)
+    patch.setattr(ai.transport, 'post', post)
+    # Use distinct run-lock buckets so a synthetic collision cannot
+    # serialize the two fixture calls.
+    run_ids = iter([uuid.UUID(int=1), uuid.UUID(int=2)])
+    patch.setattr(update_scores, 'uuid', SimpleNamespace(uuid4=lambda: next(run_ids)))
+    pin_fresh_pricing_catalog(patch)
+    group = update_scores.ScoringGroup()
+    assert group.acquire()
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first = executor.submit(update_scores.run_one, group=group)
+            try:
+                assert first_sent.wait(timeout=25), 'First score did not reach the provider'
+                second = executor.submit(update_scores.run_one, group=group)
+                assert sys.stdin.buffer.read(1) == b'f'
+            finally:
+                finish.set()
+            first.result(timeout=20)
+            second.result(timeout=20)
+    finally:
+        group.release()
+"""
+
+
+def test_recovering_parallel_scoring_keeps_both_transmitted_charges(admin, monkeypatch, clock, tmp_path):
+    configure(Decimal('10'))
+    seed_scoring()
+    with Session.begin() as session:
+        # The older host fills the first batch, leaving the second host
+        # available to its sibling while that first request is held.
+        session.add_all([
+            Package(id=f'cap-score:fixture-{n}', host_id='cap-score', name=f'fixture-{n}',
+                    installed='1', candidate='2', available_since=NOW - 3500)
+            for n in range(4)
+        ])
+        session.add(Host(id='cap-score-parallel', name='Parallel fixture', address='192.0.2.12',
+                         fingerprint='', state='online', inventory={'os': 'ID=debian'}))
+        session.add(Package(id='cap-score-parallel:parallel', host_id='cap-score-parallel', name='parallel',
+                            installed='1', candidate='2', available_since=NOW - 60))
+
+    response = respond(scores)
+    sent = []
+
+    def post(*args, **kwargs):
+        sent.extend(item['package'] for item in json.loads(kwargs['json']['input']))
+        return response(*args, **kwargs)
+
+    monkeypatch.setattr(ai.transport, 'post', post)
+    monkeypatch.setattr(update_scores, '_MEMO', {})
+    with former_coordinator(tmp_path / 'parallel-ready', HOLD_PARALLEL_SCORING, str(NOW)) as former:
+        transmitted = {row.id: row for row in ledger_rows()}
+        assert len(transmitted) == 2
+        assert all(row.status == 'sent' and row.call_id and row.reset_at == RESET
+                   for row in transmitted.values())
+        with Session() as session:
+            rows = list(session.scalars(select(update_scores.UpdateScore)))
+            assert len(rows) == 6
+            assert all(row.state == 'running' for row in rows)
+            assert {row.run_id for row in rows} == {row.run_id for row in transmitted.values()}
+        seed_replacement_score()
+        former.kill()
+        assert former.wait(timeout=15) != 0
+
+    clock.value = NOW + 6
+    with Lock('scheduler'):
+        update_scores.run_one()
+
+    assert sent == ['later']
+    with Session() as session:
+        rows = {row.name: row for row in session.scalars(select(update_scores.UpdateScore))}
+        later = rows.pop('later')
+        assert (later.state, later.score) == ('complete', 40)
+        assert len(rows) == 6
+        assert all((row.state, row.score, row.attempted) == ('error', None, NOW) for row in rows.values())
+        for receipt in transmitted.values():
+            run = session.get(ai_runs.AIRun, receipt.run_id)
+            assert (run.state, run.calls) == ('interrupted', 1)
+            prior = session.get(ai_budget.BudgetEntry, receipt.id)
+            assert (prior.status, prior.call_id, prior.reservation_usd) == (
+                'sent', receipt.call_id, receipt.reservation_usd,
+            )
+        [settled] = session.scalars(select(ai_budget.BudgetEntry).where(
+            ai_budget.BudgetEntry.run_id == later.run_id,
+        )).all()
+        assert settled.status == 'settled' and settled.actual_usd > 0
+        budget = ai_budget.status(session)
+        retained = sum((row.reservation_usd for row in transmitted.values()), Decimal(0))
+        assert budget['unreconciled_call_count'] == 2
+        assert Decimal(budget['uncertain_usd']) == retained
+        assert Decimal(budget['counted_usd']) == retained + settled.actual_usd

@@ -1,4 +1,5 @@
 import concurrent.futures
+from contextlib import ExitStack
 import copy
 import hashlib
 import importlib
@@ -7,15 +8,16 @@ import logging
 import threading
 import time
 import uuid
-import math
 import re
 from sqlalchemy import select, delete, update
 from . import host_lifecycle,response_status,worker_health, app_probes, notifications
 from .db import Session, Host, Package, Behavior, Job, Setting, InventoryRevision, Observation, config, audit
 from . import ai_transport, ai_policy, incidents, apt, ssh, operations, releases, scheduling, ai, ai_runs, ai_retry, package_history, update_scores, packages as package_backend  # noqa: F401 (tests reach worker.incidents and worker.apt)
 from target.bridge import AGENT_FILES, AGENT_DROPIN
+from .agent_spool_health import counter_epoch
 from .security import unseal
 from .coordination import Lock
+from .posture import MAX_COLLECTED_AT
 log=logging.getLogger(__name__)
 stop=threading.Event()
 host_locks={}; locks_guard=threading.Lock()
@@ -78,7 +80,12 @@ def _enqueue_active(s,host_id,action,payload=None):
     job_id=stage_job(s,host_id,action,payload); s.commit(); return job_id
 
 def save_inventory(s,h,inv):
-    from . import posture_evidence
+    from . import posture,posture_evidence
+    # Reject before any write: an int this large cannot be converted to a float, bound to
+    # SQL or stored in a MySQL JSON column. Other malformed values keep the tolerant path.
+    collected=inv.get('collected')
+    if type(collected) is int and not -posture.MAX_COLLECTED_AT<collected<posture.MAX_COLLECTED_AT:
+        raise ValueError('Invalid inventory collection time')
     posture_evidence.store(s,h.id,inv.get('ssh_posture'))
     inv={key:value for key,value in inv.items() if key!='ssh_posture'}
     items=package_backend.installed(inv)
@@ -191,6 +198,14 @@ def record_behavior(s,h,p,observed):
         s.add(Behavior(id=key,host_id=h.id,evidence=e,first_seen=observed,last_seen=observed))
         s.flush()
 
+def collector_time(value):
+    """True for an int/float epoch time strictly inside (-MAX_COLLECTED_AT, MAX_COLLECTED_AT).
+
+    A range comparison rather than math.isfinite: an int too large for a float would raise
+    OverflowError there, and an absurd but finite time would otherwise be stored. NaN and
+    +/-inf fail the comparison. Existing int/float type checks (including bool) are kept."""
+    return isinstance(value,(int,float)) and -MAX_COLLECTED_AT<value<MAX_COLLECTED_AT
+
 def ingest_events(s,h,snapshot):
     from . import execution_scans
     execution_policy=execution_scans.policy(s,h.id)
@@ -199,7 +214,7 @@ def ingest_events(s,h,snapshot):
     if not isinstance(events,list) or len(events)>8: raise ValueError('Invalid event batch')
     for event in events:
         eid=str(uuid.UUID(event['id']));observed=event['observed']
-        if not isinstance(observed,(int,float)) or not math.isfinite(observed) or observed>time.time()+120: raise ValueError('Invalid event time')
+        if not collector_time(observed) or observed>time.time()+120: raise ValueError('Invalid event time')
         key=hashlib.sha256((h.id+eid).encode()).hexdigest()
         if not s.get(Observation,key):
             for process in event.get('processes',[]): record_behavior(s,h,process,observed)
@@ -228,6 +243,11 @@ def spool_loss_issue(current,previous):
     """Describe only newly observed loss while retaining cumulative target counters."""
     if not isinstance(current,dict):return None
     previous=previous if isinstance(previous,dict) else {}
+    current_epoch = counter_epoch(current.get('counter_epoch'))
+    previous_epoch = counter_epoch(previous.get('counter_epoch'))
+    if current_epoch and previous_epoch and current_epoch != previous_epoch:
+        # Counters from a replacement spool have no common baseline.
+        previous = {}
     def counter(value):return value if type(value) is int and value>=0 else 0
     def delta(value,old):
         value=counter(value);old=counter(old)
@@ -266,7 +286,7 @@ def ebpf_diagnostic_current(status,diagnostic):
     # A tagged status comes from a collector that tags every warning it records.
     if diagnostic.get('instance')!=current:return False
     at,since=diagnostic.get('at'),status.get('since')
-    numeric=lambda value:isinstance(value,(int,float)) and not isinstance(value,bool) and math.isfinite(value)
+    numeric=lambda value:not isinstance(value,bool) and collector_time(value)
     return not (status.get('state')=='active' and numeric(at) and numeric(since) and at<since)
 
 def collector_finding(error):
@@ -284,7 +304,7 @@ def ingest(s,h,snapshot,include_inventory=True):
     if not t: raise RuntimeError('Collector has not produced telemetry yet')
     for name in ('collected','hashed_at'):
         value=t.get(name,0)
-        if not isinstance(value,(int,float)) or not math.isfinite(value):
+        if not collector_time(value):
             raise ValueError('Invalid telemetry timestamp: '+name)
     if t.get('collected',0)>time.time()+120: raise RuntimeError('Target clock is ahead; cannot verify telemetry freshness')
     if t.get('collected',0)<h.telemetry.get('collected',0):
@@ -546,7 +566,7 @@ def execute_locked(job_id):
                 from . import startup_ai,incidents
                 incident=s.get(incidents.PersistenceIncident,job.payload['incident_id'])
                 if not incident or incident.host_id!=h.id:raise ValueError('Startup incident not found')
-                plan=startup_ai.generate(s,incident,float(job.payload['expected_updated']))
+                plan=startup_ai.generate(s,incident,float(job.payload['expected_updated']),job.payload.get('ai_route'))
                 job.output=json.dumps({'plan_id':plan.id,'execution':'manual_only'})
             elif job.action=='security-plan':
                 from . import incidents,job_notifications
@@ -556,7 +576,7 @@ def execute_locked(job_id):
                     policy=s.get(Setting,'security-policy:'+h.id)
                     if not policy or not policy.value.get('auto_ai_plan'):raise ValueError(job_notifications.AUTOMATIC_PLAN_DISABLED)
                     if incident.state!='open' or incident.scan_id!=job.payload.get('scan_id'):raise ValueError(job_notifications.AUTOMATIC_PLAN_STALE)
-                plan=incidents.generate(s,incident,include_related=job.payload.get('include_related') is True and not job.payload.get('automatic'))
+                plan=incidents.generate(s,incident,include_related=job.payload.get('include_related') is True and not job.payload.get('automatic'),frozen=job.payload.get('ai_route'))
                 job.output=json.dumps({'plan_id':plan.id,'execution':'manual_only'})
             elif job.action=='vendor-inspect':
                 from . import vendor,incidents
@@ -577,6 +597,9 @@ def execute_locked(job_id):
                         raise ValueError('Persistence monitoring policy changed; scheduled inspection cancelled before remote access')
                 # Opt in to parsed crontab jobs: controllers that strip them from change evidence ask for them.
                 request={'action':'security-inspect','packages':job.payload['packages'],'persistence':job.payload['persistence'],'cron_jobs':True}
+                if job.payload['persistence']:
+                    from .persistence import PERSISTENCE_ENTRY_LIMIT
+                    request['persistence_entry_limit']=PERSISTENCE_ENTRY_LIMIT
                 paths=job.payload.get('custom_paths',[])
                 if paths:
                     from target.agent import validate_custom_paths
@@ -585,7 +608,8 @@ def execute_locked(job_id):
                 result=ssh.call(h,request,timeout=210)
                 if paths and set((result.get('persistence') or {}).get('scope',[]))!=set(expected_scope):
                     raise ValueError('Custom inventory scope was not returned; update target helpers')
-                incidents.record_inspection(s,h.id,job.id,result)
+                incidents.record_inspection(s,h.id,job.id,result,
+                    persistence_entry_limit=request.get('persistence_entry_limit',256))
                 job.output=json.dumps({'state':result.get('state'),'packages':len(result.get('packages',[])),
                                        'persistence_entries':len((result.get('persistence') or {}).get('entries',[]))})
             elif job.action in process_response.ACTIONS:
@@ -653,9 +677,10 @@ def execute_locked(job_id):
                     if any(policy.values()) and existing:
                         raise ValueError('Pre-patch health failed: automatic reboot/rollback requires clean service health; no package changes attempted: '+json.dumps(sorted(existing)))
                     job.payload={**job.payload,'_health_before':health_before};s.commit()
-                probes=app_probes.load(s,h.id) if job.action=='patch' and '_depends_on' in job.payload else []
+                # Reviewed application probes apply to every patch job on a server that has them (#1945).
+                probes=app_probes.load(s,h.id) if job.action=='patch' else []
                 if probes:
-                    # Reviewed application probes: a baseline that cannot be collected stops the rollout before any package change.
+                    # A baseline that cannot be collected stops the job before any package change.
                     probes_before=ssh.call(h,app_probes.request(probes),timeout=200)
                     if not app_probes.baseline_trusted(probes,probes_before):
                         raise ValueError('Pre-patch application probe baseline is incomplete or malformed; no package changes attempted')
@@ -693,6 +718,16 @@ def execute_locked(job_id):
                         probe_comparison=app_probes.comparison(probes,job.payload.get('_probes_before'),ssh.call(h,app_probes.request(probes),timeout=200))
                         if not probe_comparison['passed']:raise RuntimeError('Post-patch application probes regressed; rollout stopped: '+json.dumps(probe_comparison))
                         job.output+='\nPost-patch application probe comparison: '+json.dumps(probe_comparison)
+                elif job.action=='patch' and probes:
+                    # Ordinary patch jobs record probe regressions for review only; they never roll back, restart or stop anything.
+                    try:probes_after=ssh.call(h,app_probes.request(probes),timeout=200)
+                    except Exception as error:probes_after={'collection_error':type(error).__name__}
+                    probe_comparison=app_probes.comparison(probes,job.payload.get('_probes_before'),probes_after)
+                    job.payload={**job.payload,'_probe_comparison':probe_comparison,'_probe_attention':probe_comparison['new_probe_failures']}
+                    job.output+='\nPost-patch application probe comparison: '+json.dumps(probe_comparison)
+                    if probe_comparison['new_probe_failures']:
+                        job.output+='\nNeeds attention: required application probes failed after patching: '+', '.join(probe_comparison['new_probe_failures'])
+                        audit(s,'patch probes need attention',h.id+' '+job.id+' '+','.join(probe_comparison['new_probe_failures']))
             else: raise ValueError('Unsupported job')
             job.output=job.output.encode()[:48000].decode(errors='ignore')
             job.state='failed' if result.get('outcome') in ('rolled_back','response_incomplete') else 'complete'
@@ -1045,8 +1080,15 @@ def _loop(reporter):
     from .worker_registry import IdentityLost,capacities
     capacity=getattr(reporter,'capacity',None) or capacities()
     reserve_scoring_slot=getattr(reporter,'reserve_scoring',False)
-    # Exactly one scheduler process. Pools isolate slow APT and AI from 30-second SSH collection.
-    with concurrent.futures.ThreadPoolExecutor(max_workers=capacity['polls']) as polls, concurrent.futures.ThreadPoolExecutor(max_workers=capacity['jobs']) as jobs, concurrent.futures.ThreadPoolExecutor(max_workers=capacity['ai']) as ai:
+    scoring_concurrency = getattr(reporter, 'scoring_concurrency', 1)
+    scoring_group = None
+    # Drain the AI pool before releasing a scoring fence, even after identity loss.
+    with (
+        concurrent.futures.ThreadPoolExecutor(max_workers=capacity['polls']) as polls,
+        concurrent.futures.ThreadPoolExecutor(max_workers=capacity['jobs']) as jobs,
+        ExitStack() as scoring_lifetime,
+        concurrent.futures.ThreadPoolExecutor(max_workers=capacity['ai']) as ai,
+    ):
         leader=Lock('scheduler');is_leader=False
         active_polls={}; active_jobs={}; ai_tasks={}; last_poll=0; leader_since=0; last_cleanup=0; notification_task=None; tick_state={}; last_ai=0; last_advisory_reconcile=0; next_ai='scoring'
         shutting_down=False
@@ -1093,6 +1135,9 @@ def _loop(reporter):
                         try:future.result()
                         except Exception as error:ai_runs.task_failure(error)
                         del ai_tasks[future]
+                if scoring_group is not None and 'scoring' not in ai_tasks.values():
+                    scoring_lifetime.close()
+                    scoring_group = None
                 for key,(future,_) in list(active_jobs.items()):
                     if future.done():
                         try: future.result()
@@ -1171,9 +1216,11 @@ def _loop(reporter):
                     owner=(reporter.id,reporter.boot) if hasattr(reporter,'id') else None
                     open_slots = capacity['ai'] - len(ai_tasks)
                     reserve_scoring = is_leader and reserve_scoring_slot
-                    scoring_active = 'scoring' in ai_tasks.values()
-                    scoring_available = is_leader and not scoring_active
+                    scoring_active = sum(kind == 'scoring' for kind in ai_tasks.values())
+                    scoring_available = is_leader and scoring_active < scoring_concurrency
                     scoring_turn = open_slots > 1 or (open_slots == 1 and (reserve_scoring or next_ai == 'scoring'))
+                    if scoring_available and scoring_turn and scoring_group is not None:
+                        scoring_available = scoring_group.fence.owned()
                     if scoring_available and scoring_turn:
                         try:
                             with Session() as s:
@@ -1184,8 +1231,19 @@ def _loop(reporter):
                             log.exception('Update scoring dispatch check failed')
                     while len(ai_tasks)<capacity['ai']:
                         if scoring_available and (reserve_scoring or next_ai == 'scoring'):
-                            ai_tasks[ai.submit(update_scores.run_one)] = 'scoring'
-                            scoring_active = True
+                            if scoring_concurrency > 1:
+                                if scoring_group is None:
+                                    group = update_scores.ScoringGroup()
+                                    if not group.acquire():
+                                        scoring_available = False
+                                        continue
+                                    scoring_lifetime.callback(group.release)
+                                    scoring_group = group
+                                future = ai.submit(update_scores.run_one, group=scoring_group)
+                            else:
+                                future = ai.submit(update_scores.run_one)
+                            ai_tasks[future] = 'scoring'
+                            scoring_active += 1
                             next_ai = 'triage'
                             scoring_available = False
                         elif reserve_scoring and not scoring_active and len(ai_tasks) == capacity['ai'] - 1:

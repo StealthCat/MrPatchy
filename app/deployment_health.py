@@ -6,7 +6,7 @@ drains or authorizes nothing, and every reason is fixed text (reported values ar
 """
 import time
 
-from . import agent_fleet_health, controller_registry, worker_registry
+from . import agent_fleet_health, controller_eligibility, controller_registry, ha_artifacts, worker_registry
 
 STATES = ('offline', 'degraded', 'unknown', 'maintenance', 'healthy')
 _RANK = {name: index for index, name in enumerate(STATES)}
@@ -66,17 +66,19 @@ def workers(now):
 
 
 def controllers(now):
-    expected, error = controller_registry.expected_controllers(now)
+    snapshot = controller_registry.page(0, now)
+    expected, error = snapshot['expected'], snapshot['expectation_error']
     if error:
-        return _component(_empty(), 'configuration', [], 'Expected-controller configuration is invalid.')
-    if controller_registry._expected_identities():
-        return _component(_registry_counts(expected), 'configuration', [])
-    # Unconfigured: random identities per start leave stopped/stale history behind, so only count controllers
-    # that are currently reporting; never treat retained history as offline.
-    items = controller_registry.page(0, now)['items']
-    counts = _registry_counts([item for item in items if item.get('state') in ('reporting', 'version_mismatch')])
-    return _component(counts, 'registrations', [
-        'MRPATCHY_EXPECTED_CONTROLLER_IDS is not configured, so a missing or stopped controller cannot be detected; only currently reporting controllers are counted.'])
+        result = _component(_empty(), 'configuration', [], 'Expected-controller configuration is invalid.')
+    elif expected:
+        result = _component(_registry_counts(expected), 'configuration', [])
+    else:
+        # Unconfigured: retained stopped or stale history does not count as offline.
+        counts = _registry_counts([item for item in snapshot['items'] if item.get('state') in ('reporting', 'version_mismatch')])
+        result = _component(counts, 'registrations', [
+            'MRPATCHY_EXPECTED_CONTROLLER_IDS is not configured, so a missing or stopped controller cannot be detected; only currently reporting controllers are counted.'])
+    result['overlap'] = snapshot['overlap']
+    return result
 
 
 def endpoint_agents(now):
@@ -84,6 +86,18 @@ def endpoint_agents(now):
     for name, value in agent_fleet_health.page(0, now)['counts'].items():
         counts[name] += value
     return _component(counts, 'servers', ['Only enabled, non-deleted servers are counted.'])
+
+
+def durable_file_readiness(backend=None):
+    # Local storage does not establish that these capabilities are available
+    # across controllers. A future shared backend must provide explicit evidence.
+    assessment = ha_artifacts.assess(backend)
+    return {
+        'backend': 'local_filesystem' if backend is None else 'declared',
+        'ready': assessment['ready'],
+        'declared': assessment['declared'],
+        'consumers': assessment['consumers'],
+    }
 
 
 def summary(now=None):
@@ -101,4 +115,8 @@ def summary(now=None):
         elif affected > 1:
             reason += f' {affected} component groups share this state.'
         overall = {'state': state, 'reason': reason}
-    return {'generated_at': now, 'overall': overall, 'components': components, 'states': list(STATES), 'gaps': GAPS}
+    return {
+        'generated_at': now, 'overall': overall, 'components': components,
+        'states': list(STATES), 'gaps': GAPS, 'durable_files': durable_file_readiness(),
+        'controller_eligibility': controller_eligibility.summary(now),
+    }

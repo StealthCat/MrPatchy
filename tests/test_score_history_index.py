@@ -106,7 +106,8 @@ def test_score_history_and_deferred_lookup_use_package_index(admin):
     try:
         with db.Session() as session:
             history = update_scores.historical(session, 'host', 'target', ['2'], before=['1'])
-            _, _, _, current, deferred = next(update_scores.scoring_candidates(session))
+            _, _, _, current, deferred, run_live = next(update_scores.scoring_candidates(session))
+            assert not run_live
             assert current.id == exact_id
             assert history['score'] == 70 and history['from_version'] == '1' and history['to_version'] == '2'
             assert [row.id for row in deferred] == ['deferred']

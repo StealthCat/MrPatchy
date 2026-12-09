@@ -92,7 +92,8 @@ def test_conf_removal_is_reported_once_both_inventories_cover_it():
     assert [(c['path'], c['kind']) for c in persistence.compare(before, after)['changes']] == [(CONF, 'removed')]
 
 
-@pytest.mark.parametrize('extra', ['/etc/kdump', '/etc/kdump/pre.d', '/etc/sysconfig/kdump', '/etc/default/kdump-tools',
+# /etc/kdump itself became additive built-in scope in increment 4 (tests/test_kdump_hooks_scope.py).
+@pytest.mark.parametrize('extra', ['/etc/kdump/pre.d', '/etc/sysconfig/kdump', '/etc/default/kdump-tools',
                                    '/etc/kdump.conf.rpmnew'])
 def test_unreviewed_neighbouring_paths_remain_non_additive(extra):
     before = inventory()
@@ -123,10 +124,11 @@ def test_catalogs_label_conf_and_state_the_gap():
     assert rows['kdump']['observed_files'] == 1
     mechanism = next(m for m in startup_catalog._MECHANISMS if m['id'] == 'kdump')
     assert mechanism['parse'] == 'metadata' and mechanism['trigger'] == 'event' and mechanism['scope'] == 'system'
-    assert [(loc['path'], loc['families']) for loc in mechanism['locations']] == [(CONF, ('rpm',))]
+    assert [(loc['path'], loc['families']) for loc in mechanism['locations']] == [(CONF, ('rpm',)), ('/etc/kdump', ('rpm',))]
     assert CONF in startup_catalog._all_locations('rpm') and CONF not in startup_catalog._all_locations('debian')
-    # Increment 3 (#1538) parses the configuration; the hook directories remain an explicit gap.
-    assert any(CONF in gap and 'kdump_pre' in gap and 'pre.d' in gap and 'not yet listed' in gap
+    # Increment 3 (#1538) parses the configuration; increment 4 hashes the hook directories, whose
+    # evaluation remains an explicit gap.
+    assert any(CONF in gap and 'kdump_pre' in gap and 'pre.d' in gap and 'not yet evaluated' in gap
                for gap in startup_inventory.GAPS)
 
 

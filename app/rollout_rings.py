@@ -124,6 +124,16 @@ def _hosts(state, key):
     return set(value)
 
 
+def _finite(value):
+    """True for an int or float that is finite; an int beyond float range is not (#2423)."""
+    if type(value) not in (int,float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def admit(effective, state, now):
     """Decide the next step. Returns {'action','ring','hosts','reason','blocked'}.
 
@@ -132,7 +142,7 @@ def admit(effective, state, now):
     Failed, uncertain, in-flight and externally unavailable hosts all consume
     availability budget; capacity is never released on an unknown outcome.
     """
-    if not isinstance(state,dict) or type(now) not in (int,float) or not math.isfinite(now):
+    if not isinstance(state,dict) or not _finite(now):
         raise RingError('state and finite current time are required')
     rings = effective['definition']['rings']
     ring_index = _int(state.get('ring', 0), 'ring', 0, len(rings))
@@ -158,7 +168,7 @@ def admit(effective, state, now):
         finished = state.get('ring_finished_at')
         if finished is None:
             return result('wait', reason='ring finished; record ring_finished_at to begin soak')
-        if type(finished) not in (int,float) or not math.isfinite(finished) or finished<0 or finished > now:
+        if not _finite(finished) or finished<0 or finished > now:
             raise RingError('ring_finished_at must be an epoch not after now')
         remaining = finished + ring['soak_seconds'] - now
         if remaining > 0:

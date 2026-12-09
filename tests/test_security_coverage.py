@@ -73,3 +73,52 @@ def test_missing_receipts_and_pending_attempts_do_not_promote_old_coverage():
     attempt.state='running'
     assert coverage.assessment(scan,attempt,now,86400)['state']=='pending'
     scan.report.pop('signatures');assert coverage.assessment(scan,None,now,86400)['state']=='incomplete'
+
+
+@pytest.mark.parametrize('value', [10**400, -10**400], ids=['huge', 'huge-negative'])
+def test_number_rejects_ints_beyond_float_range_without_raising(value):
+    # #2398: math.isfinite raises OverflowError for an int too large for a float.
+    assert coverage.number(value) is False
+
+
+def test_number_keeps_existing_finite_checks():
+    assert coverage.number(0) and coverage.number(1.5) and coverage.number(2**63)
+    for invalid in (True, None, '1', float('nan'), float('inf'), float('-inf')):
+        assert coverage.number(invalid) is False
+
+
+@pytest.mark.parametrize('engine,signatures,expected', [
+    ('YARA', {'state': 'recent', 'expires': 10**400}, 'stale'),
+    ('YARA', {'state': 'recent', 'expires': -10**400}, 'stale'),
+    ('ClamAV', {'state': 'recent', 'built_at': 10**400}, 'unknown'),
+    ('ClamAV', {'state': 'recent', 'built_at': -10**400}, 'unknown')])
+def test_oversized_signature_times_are_incomplete_not_errors(engine, signatures, expected):
+    scan = SimpleNamespace(id='scan', created=time.time(), report=report(engine, signatures=signatures))
+    result = coverage.assessment(scan, None, time.time(), 86400)
+    assert result['signatures'] == expected and result['state'] == 'incomplete'
+
+
+def test_oversized_yara_built_at_does_not_raise():
+    sig = {'state': 'recent', 'built_at': 10**400, 'expires': time.time() + 3600}
+    scan = SimpleNamespace(id='scan', created=time.time(), report=report('YARA', signatures=sig))
+    assert coverage.assessment(scan, None, time.time(), 86400)['state'] == 'recorded'
+
+
+def test_stored_oversized_receipt_keeps_fleet_coverage_page_available(admin):
+    from app import incidents
+    from app.db import engine
+    # MySQL's JSON type cannot store an int beyond double range, so the receipt is rejected at
+    # commit there; that storage boundary is tracked by #2395. The assessment tests above cover both.
+    if engine.dialect.name in ('mysql', 'mariadb'):pytest.skip('MySQL JSON cannot store the oversized receipt number')
+    with Session() as s:
+        for id in ('bad', 'good'):s.add(Host(id=id, name=id, address='192.0.2.1', fingerprint='', enabled=True, deleted_at=0))
+        s.commit()
+        # A zero-finding receipt is stored unchanged by incidents.record (#2398).
+        incidents.record(s, 'bad', 'bad-yara', report('YARA', signatures={'state': 'recent', 'expires': 10**400}))
+        incidents.record(s, 'good', 'good-yara', report('YARA'))
+        s.commit()
+    r = admin.get('/api/security/coverage')
+    assert r.status_code == 200, r.text
+    engines = {item['id']: item['engines']['YARA'] for item in r.json()['items']}
+    assert engines['bad']['state'] == 'incomplete' and engines['bad']['signatures'] == 'stale'
+    assert engines['good']['state'] == 'recorded'

@@ -28,13 +28,39 @@ SERVICE_PROPERTIES = ('Id','LoadState','ActiveState','SubState','Result','ExecMa
 DEFAULT_SPOOL_BATCH_BYTES = 256*1024
 MIN_SPOOL_BATCH_BYTES = 16*1024
 MAX_SPOOL_BATCH_BYTES = 1024*1024
-SPOOL_CAPACITY_BYTES = 48_000_000
+SPOOL_CAPACITY_BYTES = 48_000_000  # Default logical queue capacity (#1937).
+MIN_SPOOL_CAPACITY_BYTES = 8_000_000
+MAX_SPOOL_CAPACITY_BYTES = 1_000_000_000
+DEFAULT_SPOOL_RESERVE_BYTES = 0  # 0 keeps the pre-#1937 behaviour: no free-space reserve.
+MAX_SPOOL_RESERVE_BYTES = 64_000_000_000
 EVENT_RESPONSE_BUDGET_BYTES = 2*1024*1024
 SPOOL_CONFIG_CACHE = {'identity':object(),'batch_limit_bytes':DEFAULT_SPOOL_BATCH_BYTES}
 SPOOL_CONFIG_LOCK = threading.Lock()
+SPOOL_CONFIG_V1_KEYS = {'version', 'batch_limit_bytes'}
+SPOOL_CONFIG_V2_KEYS = {'version', 'batch_limit_bytes', 'capacity_bytes', 'reserve_bytes'}
 
-def read_spool_config(path, info):
-    """Return verified configuration bytes and cap from a bounded file read."""
+def validate_spool_settings(batch_limit_bytes, capacity_bytes, reserve_bytes):
+    """Raise ValueError unless every spool setting is an integer within its bounds."""
+    if type(batch_limit_bytes) is not int or not MIN_SPOOL_BATCH_BYTES <= batch_limit_bytes <= MAX_SPOOL_BATCH_BYTES:
+        raise ValueError('Invalid agent spool batch limit')
+    if type(capacity_bytes) is not int or not MIN_SPOOL_CAPACITY_BYTES <= capacity_bytes <= MAX_SPOOL_CAPACITY_BYTES:
+        raise ValueError('Invalid agent spool capacity')
+    if type(reserve_bytes) is not int or not 0 <= reserve_bytes <= MAX_SPOOL_RESERVE_BYTES:
+        raise ValueError('Invalid agent spool free-space reserve')
+
+def spool_config_document(batch_limit_bytes, capacity_bytes=None, reserve_bytes=None):
+    """Canonical spool.json content. Default capacity and reserve keep the version 1
+    layout, so an agent from before #1937 can still read the file after a rollback."""
+    capacity_bytes = SPOOL_CAPACITY_BYTES if capacity_bytes is None else capacity_bytes
+    reserve_bytes = DEFAULT_SPOOL_RESERVE_BYTES if reserve_bytes is None else reserve_bytes
+    validate_spool_settings(batch_limit_bytes, capacity_bytes, reserve_bytes)
+    if capacity_bytes == SPOOL_CAPACITY_BYTES and reserve_bytes == DEFAULT_SPOOL_RESERVE_BYTES:
+        return {'version': 1, 'batch_limit_bytes': batch_limit_bytes}
+    return {'version': 2, 'batch_limit_bytes': batch_limit_bytes,
+            'capacity_bytes': capacity_bytes, 'reserve_bytes': reserve_bytes}
+
+def read_spool_settings(path, info):
+    """Return verified configuration bytes and effective settings from a bounded file read."""
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
             or info.st_mode & 0o077 or info.st_size > 1024):
         raise ValueError('Unsafe agent spool configuration')
@@ -54,26 +80,43 @@ def read_spool_config(path, info):
         config = json.loads(data)
     except (UnicodeDecodeError, ValueError):
         raise ValueError('Invalid agent spool configuration') from None
-    if (not isinstance(config, dict) or set(config) != {'version', 'batch_limit_bytes'}
-            or type(config['version']) is not int or config['version'] != 1):
+    if not isinstance(config, dict) or type(config.get('version')) is not int:
         raise ValueError('Invalid agent spool configuration')
-    value = config['batch_limit_bytes']
-    if type(value) is not int or not MIN_SPOOL_BATCH_BYTES <= value <= MAX_SPOOL_BATCH_BYTES:
-        raise ValueError('Invalid agent spool batch limit')
-    return data, value
+    if not ((config['version'] == 1 and set(config) == SPOOL_CONFIG_V1_KEYS)
+            or (config['version'] == 2 and set(config) == SPOOL_CONFIG_V2_KEYS)):
+        raise ValueError('Invalid agent spool configuration')
+    settings = {'batch_limit_bytes': config['batch_limit_bytes'],
+                'capacity_bytes': config.get('capacity_bytes', SPOOL_CAPACITY_BYTES),
+                'reserve_bytes': config.get('reserve_bytes', DEFAULT_SPOOL_RESERVE_BYTES)}
+    validate_spool_settings(**settings)
+    return data, settings
 
-def spool_batch_limit():
-    """Read the root-owned, bridge-written batch cap without per-event file reads."""
+def read_spool_config(path, info):
+    """Return verified configuration bytes and batch cap (pre-#1937 interface)."""
+    data, settings = read_spool_settings(path, info)
+    return data, settings['batch_limit_bytes']
+
+def spool_settings():
+    """Read the root-owned, bridge-written spool settings without per-event file reads.
+
+    An absent file means the defaults. A file that is unsafe or invalid raises, so a
+    bad configuration is never silently replaced by defaults."""
     path=ROOT/'spool.json'
     try:info=path.lstat();identity=(str(path),info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
     except FileNotFoundError:identity=(str(path),None)
     with SPOOL_CONFIG_LOCK:
-        if SPOOL_CONFIG_CACHE['identity']==identity:return SPOOL_CONFIG_CACHE['batch_limit_bytes']
-        if identity[1] is None:value=DEFAULT_SPOOL_BATCH_BYTES
+        if SPOOL_CONFIG_CACHE['identity']==identity and 'capacity_bytes' in SPOOL_CONFIG_CACHE:
+            return {key:SPOOL_CONFIG_CACHE[key] for key in ('batch_limit_bytes','capacity_bytes','reserve_bytes')}
+        if identity[1] is None:
+            settings={'batch_limit_bytes':DEFAULT_SPOOL_BATCH_BYTES,'capacity_bytes':SPOOL_CAPACITY_BYTES,
+                      'reserve_bytes':DEFAULT_SPOOL_RESERVE_BYTES}
         else:
-            _, value = read_spool_config(path, info)
-        SPOOL_CONFIG_CACHE.update(identity=identity,batch_limit_bytes=value)
-        return value
+            _, settings = read_spool_settings(path, info)
+        SPOOL_CONFIG_CACHE.clear();SPOOL_CONFIG_CACHE.update(identity=identity,**settings)
+        return dict(settings)
+
+def spool_batch_limit():
+    return spool_settings()['batch_limit_bytes']
 
 def response_service_units(units):
     if (not isinstance(units,list) or not 1<=len(units)<=16 or
@@ -292,10 +335,14 @@ def root_filesystem_health(statvfs=os.statvfs,collected=None):
     """Collect one cheap root-filesystem capacity observation without enumerating files."""
     observed=time.time() if collected is None else collected
     base={'version':1,'collected':observed,'source':'statvfs','scope':{'kind':'filesystem','path':'/'},'gaps':[]}
+    return {**base,**_filesystem_capacity('/',statvfs)}
+
+def _filesystem_capacity(path,statvfs):
+    """One statvfs capacity reading for path: applicability, bytes, inodes and gaps. Never enumerates files."""
     unknown={'state':'unknown','unit':'bytes'}
     unknown_inodes={'state':'unknown','unit':'inodes'}
     try:
-        value=statvfs('/')
+        value=statvfs(path)
         fields={name:getattr(value,name) for name in ('f_frsize','f_bsize','f_blocks','f_bfree','f_bavail','f_files','f_ffree','f_favail')}
         if any(type(item) is not int for item in fields.values()):raise ValueError('non-integer capacity value')
         block_size=fields['f_frsize'] or fields['f_bsize']
@@ -304,7 +351,7 @@ def root_filesystem_health(statvfs=os.statvfs,collected=None):
         free=min(fields['f_bfree']*block_size,total)
         available=min(fields['f_bavail']*block_size,total)
         if total>2**63-1:raise ValueError('capacity exceeds supported range')
-        result={**base,'applicability':'supported','bytes':{'state':'collected','unit':'bytes','total':total,'available':available,'used':total-free}}
+        result={'applicability':'supported','gaps':[],'bytes':{'state':'collected','unit':'bytes','total':total,'available':available,'used':total-free}}
         if 0<fields['f_files']<=2**63-1:
             inode_total=fields['f_files'];inode_free=min(fields['f_ffree'],inode_total);inode_available=min(fields['f_favail'],inode_total)
             result['inodes']={'state':'collected','unit':'inodes','total':inode_total,'available':inode_available,'used':inode_total-inode_free}
@@ -317,7 +364,47 @@ def root_filesystem_health(statvfs=os.statvfs,collected=None):
         reason='permission-denied'
     except (OSError,AttributeError,TypeError,ValueError,OverflowError):
         reason='unavailable-or-malformed'
-    return {**base,'applicability':'unknown','bytes':unknown,'inodes':unknown_inodes,'gaps':[{'signal':'filesystem-capacity','reason':reason}]}
+    return {'applicability':'unknown','bytes':unknown,'inodes':unknown_inodes,'gaps':[{'signal':'filesystem-capacity','reason':reason}]}
+
+# Fixed mount points whose separate capacity matters to package installation (#2089): kernels and
+# initramfs images go to /boot (and the EFI loader to /boot/efi); downloads and package databases to /var.
+SEPARATE_MOUNTS=(('/boot','/'),('/boot/efi','/boot'),('/var','/'))
+
+def separate_mounts_health(statvfs=os.statvfs,stat=os.lstat,collected=None):
+    """Report capacity for /boot, /boot/efi and /var only when each is a separate mount point.
+
+    Read-only and bounded to the fixed paths above. A path is separate only when its own lstat()
+    device differs from its parent's (the device-change rule of os.path.ismount). A symlink is never
+    a mount point, so it is 'not-separate' (its target's file system is not measured twice); absent
+    paths and paths on the parent's device are 'not-separate' too. An unreadable path or parent stays
+    'unknown' with a reason."""
+    import stat as stat_mode
+    observed=time.time() if collected is None else collected
+    result={'version':1,'collected':observed,'source':'statvfs','paths':[]}
+    def unknown(entry,error):
+        entry.update({'mount':'unknown','gaps':[{'signal':'mount-point','reason':'permission-denied' if isinstance(error,PermissionError) else 'unavailable-or-malformed'}]})
+    for path,parent in SEPARATE_MOUNTS:
+        entry={'path':path}
+        result['paths'].append(entry)
+        try:
+            own=stat(path)
+            if type(getattr(own,'st_mode',None)) is not int:raise ValueError('invalid stat result')
+        except FileNotFoundError:
+            entry['mount']='not-separate';continue
+        except (OSError,ValueError,TypeError) as error:
+            unknown(entry,error);continue
+        if stat_mode.S_ISLNK(own.st_mode):
+            entry['mount']='not-separate';continue
+        try:
+            up=stat(parent)
+            if any(type(getattr(item,'st_dev',None)) is not int for item in (own,up)):raise ValueError('invalid stat result')
+        except (OSError,ValueError,TypeError) as error:
+            unknown(entry,error);continue
+        if own.st_dev==up.st_dev:
+            entry['mount']='not-separate'
+        else:
+            entry.update({'mount':'separate',**_filesystem_capacity(path,statvfs)})
+    return result
 
 PRESSURE_FILES={'cpu':'/proc/pressure/cpu','memory':'/proc/pressure/memory'}
 _PSI_VALUE=re.compile(r'[0-9]+(?:\.[0-9]+)?')
@@ -434,11 +521,11 @@ def clock_sync(read=_read_adjtimex,collected=None):
     result['gaps'].append({'signal':'clock-sync','reason':reason})
     return result
 
-def telemetry_snapshot(hashed_at,hashes,metadata,processes,errors,clock=time.time,statvfs=os.statvfs,pressure=resource_pressure,sync=clock_sync):
+def telemetry_snapshot(hashed_at,hashes,metadata,processes,errors,clock=time.time,statvfs=os.statvfs,pressure=resource_pressure,sync=clock_sync,mounts=separate_mounts_health):
     collected=clock()
     return {'collected':collected,'hashed_at':hashed_at,'managed':hashes,'managed_metadata':metadata,
             'processes':processes,'errors':errors,'device_health':root_filesystem_health(statvfs,collected),'resource_pressure':pressure(collected=collected),
-            'clock_sync':sync(collected=collected)}
+            'clock_sync':sync(collected=collected),'mount_capacity':mounts(statvfs=statvfs,collected=collected)}
 
 def atomic(path, value):
     """Write value as private JSON through the bridge's one atomic writer (#190).
@@ -461,10 +548,25 @@ def spool_db():
                 db.execute('PRAGMA journal_mode=WAL')
                 db.execute('CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, observed REAL, payload TEXT)')
                 db.execute('CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER)')
-                with db:
-                    # Spools created before the running totals existed are measured once.
-                    db.execute("INSERT OR IGNORE INTO counters SELECT 'queued_bytes',COALESCE(SUM(length(CAST(payload AS BLOB))),0) FROM events")
-                    db.execute("INSERT OR IGNORE INTO counters SELECT 'queued_count',count(*) FROM events")
+                db.execute('CREATE TABLE IF NOT EXISTS spool_identity (singleton INTEGER PRIMARY KEY CHECK (singleton=1), epoch TEXT NOT NULL)')
+                # Initialized spools only need reads here. Seed missing metadata
+                # with guarded inserts so another process's work is preserved.
+                totals = db.execute("SELECT count(*) FROM counters WHERE name IN ('queued_bytes','queued_count')").fetchone()[0]
+                has_epoch = db.execute('SELECT 1 FROM spool_identity WHERE singleton=1').fetchone() is not None
+                if totals != 2 or not has_epoch:
+                    with db:
+                        if not has_epoch:
+                            db.execute('INSERT OR IGNORE INTO spool_identity VALUES (1,?)', (uuid.uuid4().hex,))
+                        if totals != 2:
+                            db.execute("INSERT OR IGNORE INTO counters SELECT 'queued_bytes',COALESCE(SUM(length(CAST(payload AS BLOB))),0) FROM events")
+                            db.execute("INSERT OR IGNORE INTO counters SELECT 'queued_count',count(*) FROM events")
+                try:
+                    db.execute('CREATE INDEX IF NOT EXISTS events_observed_idx ON events(observed)')
+                except sqlite3.OperationalError as error:
+                    # A full spool can still report its backlog using the original table scan.
+                    # Python 3.8's sqlite3 exceptions expose the message only.
+                    if str(error) != 'database or disk is full':
+                        raise
                 SPOOL_READY.add(str(path))
         with db: yield db
     finally: db.close()
@@ -503,30 +605,88 @@ def spool_payloads(processes,batch_limit_bytes=None):
     if current or not processes:batches.append(prefix+','.join(current)+suffix)
     return batches,oversize
 
+def spool_free_bytes(statvfs=None):
+    """Free bytes available to the agent on the spool filesystem, or None when unmeasurable."""
+    try:
+        value=(statvfs or os.statvfs)(str(ROOT))
+        free=value.f_bavail*value.f_frsize
+    except (OSError,AttributeError,TypeError,ValueError):
+        return None
+    return free if type(free) is int and free>=0 else None
+
+def spool_reusable_bytes(db):
+    """Bytes of free database pages SQLite reuses before growing the spool file."""
+    try:
+        pages=db.execute('PRAGMA freelist_count').fetchone()[0]
+        size=db.execute('PRAGMA page_size').fetchone()[0]
+    except (sqlite3.Error,TypeError,IndexError):
+        return 0
+    return pages*size if type(pages) is int and type(size) is int and pages>0 and size>0 else 0
+
+def spool_evict_oldest(db,cause):
+    """Drop the oldest queued batch; return its bytes, or None when the queue is empty.
+
+    Reserve evictions are also counted separately; every eviction stays under the
+    capacity drop reason so existing counters keep their meaning (#1937)."""
+    row=db.execute('SELECT id,payload,length(CAST(payload AS BLOB)) FROM events ORDER BY rowid LIMIT 1').fetchone()
+    if row is None:return None
+    db.execute('DELETE FROM events WHERE id=?',(row[0],))
+    if cause=='reserve':spool_counter(db,'dropped_reserve_batches')
+    try:lost=len(json.loads(row[1]).get('processes',[]))
+    except (AttributeError,TypeError,ValueError):lost=0
+    spool_drop(db,'capacity',1,lost)
+    return row[2]
+
 def spool(processes, observed):
     # Bounded durable batches. Individual records stay atomic; overflow is explicit.
+    settings=spool_settings()
+    capacity,reserve=settings['capacity_bytes'],settings['reserve_bytes']
     with spool_db() as db:
-        payloads,oversize=spool_payloads(processes)
+        payloads,oversize=spool_payloads(processes,settings['batch_limit_bytes'])
         if oversize:spool_drop(db,'oversize',oversize,oversize)
+        incoming=sum(len(x.encode()) for x in payloads)
+        size=spool_total(db,'queued_bytes')
+        count=spool_total(db,'queued_count')
+        # Free-space reserve (#1937): evict oldest-first only to stop the spool's own
+        # growth into the reserve. SQLite keeps deleted rows' pages in its freelist
+        # rather than returning them to the filesystem, so the append's projected
+        # growth is what the free pages cannot absorb. Evicting before the append
+        # lets it reuse those pages, and an external deficit that eviction cannot
+        # relieve does not drain the queue on every tick.
+        shortfall=0
+        if reserve:
+            free=spool_free_bytes()
+            if free is None:spool_counter(db,'reserve_unmeasured')
+            else:
+                def reserve_shortfall():
+                    growth=max(0,incoming-spool_reusable_bytes(db))
+                    return min(growth,max(0,reserve-(free-growth)))
+                shortfall=reserve_shortfall()
+                while shortfall>0:
+                    evicted=spool_evict_oldest(db,'reserve')
+                    if evicted is None:break
+                    size-=evicted;count-=1
+                    shortfall=reserve_shortfall()
         db.executemany('INSERT INTO events VALUES (?,?,?)',[(str(uuid.uuid4()),observed,payload) for payload in payloads])
-        size=spool_total(db,'queued_bytes')+sum(len(x.encode()) for x in payloads)
-        count=spool_total(db,'queued_count')+len(payloads)
-        while size>SPOOL_CAPACITY_BYTES:
-            row=db.execute('SELECT id,payload,length(CAST(payload AS BLOB)) FROM events ORDER BY rowid LIMIT 1').fetchone()
-            db.execute('DELETE FROM events WHERE id=?',(row[0],));size-=row[2];count-=1
-            try:lost=len(json.loads(row[1]).get('processes',[]))
-            except (AttributeError,TypeError,ValueError):lost=0
-            spool_drop(db,'capacity',1,lost)
+        size+=incoming;count+=len(payloads)
+        # Capacity, and a reserve shortfall left when no older batch remained: the
+        # new batches themselves are dropped, counted and never silent.
+        while size>capacity or shortfall>0:
+            evicted=spool_evict_oldest(db,'capacity' if size>capacity else 'reserve')
+            if evicted is None:break
+            size-=evicted;count-=1;shortfall-=evicted
         db.executemany('INSERT INTO counters VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',
-                       [('queued_bytes',size),('queued_count',count)])
+                       [('queued_bytes',max(0,size)),('queued_count',max(0,count))])
 
 def pending_events():
-    batch_limit_bytes=spool_batch_limit()
+    settings=spool_settings()
+    batch_limit_bytes=settings['batch_limit_bytes']
     with spool_db() as db:
         # Keep rows, counters and backlog age in one WAL read snapshot while ACKs proceed.
         db.execute('BEGIN')
         rows=db.execute('SELECT id,observed,payload FROM events ORDER BY rowid LIMIT 8').fetchall()
         oldest=db.execute('SELECT MIN(observed) FROM events').fetchone()[0]
+        counter_epoch = db.execute('SELECT epoch FROM spool_identity WHERE singleton=1').fetchone()[0]
         counters=dict(db.execute('SELECT name,value FROM counters').fetchall())
         count=counters.get('queued_count',0);queued_bytes=counters.get('queued_bytes',0)
     oversize_batches=counters.get('dropped_oversize_batches',0);capacity_batches=counters.get('dropped_capacity_batches',0)
@@ -534,9 +694,16 @@ def pending_events():
     report = {'events':[],
             'spool':{'response_bytes':0,'response_budget_bytes':EVENT_RESPONSE_BUDGET_BYTES,
                      'oldest_observed':oldest,'reported_at':time.time(),
-                     'pending':count,'queued_bytes':queued_bytes,'capacity_bytes':SPOOL_CAPACITY_BYTES,
+                     'acknowledged_batches':counters.get('acknowledged_batches',0),
+                     'last_acknowledged_at':counters.get('last_acknowledged_at'),
+                     'pending':count,'queued_bytes':queued_bytes,'capacity_bytes':settings['capacity_bytes'],
                      'batch_limit_bytes':batch_limit_bytes,'dropped':dropped,
+                     'counter_epoch':counter_epoch,
                      'dropped_observations':counters.get('dropped_oversize_observations',0)+counters.get('dropped_capacity_observations',0),
+                     'reserve':{'reserve_bytes':settings['reserve_bytes'],
+                                'free_bytes':spool_free_bytes() if settings['reserve_bytes'] else None,
+                                'evicted_batches':counters.get('dropped_reserve_batches',0),
+                                'unmeasured':counters.get('reserve_unmeasured',0)},
                      'drop_reasons':{'oversize':{'batches':oversize_batches,'observations':counters.get('dropped_oversize_observations',0)},
                                      'capacity':{'batches':capacity_batches,'observations':counters.get('dropped_capacity_observations',0)},
                                      'unclassified_batches':max(0,dropped-oversize_batches-capacity_batches)}}}
@@ -561,6 +728,7 @@ def acknowledge(ids):
     if not isinstance(ids,list) or len(ids)>8 or any(not isinstance(x,str) or len(x)!=36 for x in ids):
         raise ValueError('Invalid event acknowledgement')
     with spool_db() as db:
+        removed = 0
         for x in ids:
             row=db.execute('SELECT length(CAST(payload AS BLOB)) FROM events WHERE id=?',(x,)).fetchone()
             if row:
@@ -569,6 +737,11 @@ def acknowledge(ids):
                 if db.execute('DELETE FROM events WHERE id=?',(x,)).rowcount==1:
                     db.execute("UPDATE counters SET value=MAX(0,value-?) WHERE name='queued_bytes'",(row[0],))
                     db.execute("UPDATE counters SET value=MAX(0,value-1) WHERE name='queued_count'")
+                    removed += 1
+        if removed:
+            spool_counter(db, 'acknowledged_batches', removed)
+            db.execute('INSERT INTO counters VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',
+                       ('last_acknowledged_at', int(time.time())))
     return {'acknowledged':len(ids)}
 
 def hash_artifact(path,cache,expected=None,deadline=None,metadata=None):
@@ -1245,28 +1418,35 @@ def parse_dbus_service(data):
 # Explicit scope only: this inventory is not a complete enumeration of persistence.
 PERSISTENCE_ROOTS = ('/etc/systemd/system','/etc/cron.d','/etc/cron.daily',
                      '/etc/cron.hourly','/etc/cron.weekly','/etc/cron.monthly',
-                     '/var/spool/cron','/etc/init.d','/etc/profile.d','/etc/request-key.d',
+                     '/var/spool/cron','/etc/init.d','/etc/profile.d','/etc/request-key.d','/etc/mercurial',
                      '/etc/clamav','/etc/clamd.d','/etc/dovecot','/etc/swanctl','/etc/strongswan',
                      '/etc/strongswan.d','/etc/ipsec.d',
                      '/etc/sv','/etc/runit','/etc/service','/etc/lighttpd','/etc/postgresql',
-                     '/var/lib/postgresql','/var/lib/pgsql',
+                     '/var/lib/postgresql','/var/lib/pgsql','/var/lib/cloud/scripts',
                      '/etc/syslog-ng',
                      '/etc/collectd','/etc/collectd.d',
                      '/etc/samba',
                      '/etc/cups',
+                     '/etc/fail2ban',
+                     '/etc/kdump',
                      '/etc/squid',
                      '/etc/haproxy',
+                     '/etc/ifplugd',
                      '/etc/dkms',
+                     '/etc/exim4','/var/lib/exim4','/etc/exim',
+                     '/etc/gdm3','/etc/gdm',
                      '/etc/security/namespace.d')+DBUS_SERVICE_DIRS
 PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/anacrontab',
                      '/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
                      '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/freshclam.conf',
                      '/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf',
+                     '/etc/autofs.conf','/etc/default/autofs','/etc/sysconfig/autofs',
                      '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
                      '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                      '/etc/collectd.conf',
                      '/etc/sysconfig/samba',
                      '/etc/default/haproxy','/etc/sysconfig/haproxy',
+                     '/etc/default/ifplugd',
                      '/etc/security/namespace.conf','/etc/security/namespace.init',
                      '/etc/strongswan.conf','/etc/ipsec.conf')
 # Built-in files inside a directory an administrator could previously select as a custom path
@@ -1281,15 +1461,21 @@ PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/a
 # is built-in the same way: /etc/ltsp holds the rest of the LTSP configuration.
 # The syslog-ng command-line defaults files (#1570) are built-in the same way: /etc/default and
 # /etc/sysconfig hold every package's defaults.
+# The autofs service environment files (#1375 increment 4) are built-in the same way: the packaged unit
+# passes their OPTIONS to automount, and automount reads settings such as MASTER_MAP_NAME from them.
+# /etc/autofs.conf sits directly under /etc, like /etc/auto.master, so it is a promoted file, not a nested one.
 # The RPM-family Samba options file (#1580) is built-in the same way: /etc/sysconfig holds every
 # package's options.
 # The HAProxy unit environment files (#1555) are built-in the same way: the packaged units read
 # CONFIG and EXTRAOPTS (Debian family) or OPTIONS (RPM family) from them and pass those to haproxy.
+# The ifplugd defaults file (#1377 increment 4) is sourced by its init and udev agents as root shell code.
 NESTED_PERSISTENCE_FILES = ('/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf',
+                            '/etc/default/autofs','/etc/sysconfig/autofs',
                             '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
                             '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                             '/etc/sysconfig/samba',
                             '/etc/default/haproxy','/etc/sysconfig/haproxy',
+                            '/etc/default/ifplugd',
                             '/etc/security/namespace.conf','/etc/security/namespace.init')
 # pam_namespace (#1564) reads /etc/security/namespace.conf, the namespace.d/*.conf drop-ins and runs
 # namespace.init. /etc/security also holds limits.conf, access.conf and every other PAM module's
@@ -1303,25 +1489,41 @@ NESTED_PERSISTENCE_ROOTS = ('/etc/security/namespace.d',)
 PROMOTED_PERSISTENCE_FILES = ('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf',
                               '/etc/gitconfig','/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf',
                               '/etc/freshclam.conf','/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf',
+                              '/etc/autofs.conf','/etc/default/autofs','/etc/sysconfig/autofs',
                               '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
                               '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                               '/etc/collectd.conf',
                               '/etc/sysconfig/samba',
                               '/etc/default/haproxy','/etc/sysconfig/haproxy',
+                              '/etc/default/ifplugd',
                               '/etc/security/namespace.conf','/etc/security/namespace.init',
                               '/etc/strongswan.conf','/etc/ipsec.conf')
 # Built-in directories that administrators could previously select, or select files inside,
 # as custom paths. Such a stored path is covered by the built-in directory, so it is
 # accepted and inventoried once instead of failing saved policies after an upgrade.
-PROMOTED_PERSISTENCE_ROOTS = ('/etc/request-key.d','/etc/clamav','/etc/clamd.d','/etc/dovecot','/etc/swanctl',
+# The system Mercurial configuration directory (#1932 increment 2): hgrc and hgrc.d/*.rc, whose
+# [hooks], [extensions] and ! aliases every hg invocation runs or loads.
+PROMOTED_PERSISTENCE_ROOTS = ('/etc/request-key.d','/etc/mercurial','/etc/clamav','/etc/clamd.d','/etc/dovecot','/etc/swanctl',
                               '/etc/strongswan','/etc/strongswan.d','/etc/ipsec.d','/etc/sv','/etc/runit','/etc/service','/etc/lighttpd','/etc/postgresql',
                               '/etc/syslog-ng',
                               '/etc/collectd','/etc/collectd.d',
                               '/etc/samba',
                               '/etc/cups',
+                              # fail2ban paths remain valid custom scope when overlapping the promoted root.
+                              '/etc/fail2ban',
+                              # kdump hook directories (#1538 increment 4): pre.d, post.d and emergency.d, whose
+                              # executable entries the kdump-utils capture environment runs as root after a crash.
+                              '/etc/kdump',
                               '/etc/squid',
                               '/etc/haproxy',
+                              # ifplugd (#1377 increment 4): ifplugd.action and action.d, which ifplugd runs as
+                              # root through run-parts on every link up and down.
+                              '/etc/ifplugd',
                               '/etc/dkms',
+                              '/etc/exim4','/etc/exim',
+                              # GDM (#1405 increment 2): the Init, PostLogin, PreSession and PostSession script
+                              # directories and custom.conf/daemon.conf; gdm runs those scripts as root.
+                              '/etc/gdm3','/etc/gdm',
                               '/etc/security/namespace.d')
 # Built-in roots that may themselves be a symlink by design. runit's /etc/service is a directory
 # on some layouts and, on Debian and Ubuntu, the symlink runit/runsvdir/current (#1628). A
@@ -1330,6 +1532,11 @@ SYMLINK_RECORDED_ROOTS = ('/etc/service',)
 RUNIT_DIRECTORY_ROOTS = ('/etc/service', '/etc/runit', '/etc/sv')
 RUNIT_DIRECTORY_LIMIT = 256
 PACKAGE_ID = r'[A-Za-z0-9][A-Za-z0-9+_.:-]{0,199}'
+
+
+# Exim's generated configuration directory (#1887 increment 2): config.autogenerated, which the
+# Debian-family exim4 daemon reads. Built-in only while no saved custom path overlaps it.
+EXIM_GENERATED_ROOT = '/var/lib/exim4'
 
 
 def promoted_custom_path(value):
@@ -1350,7 +1557,10 @@ def validate_custom_paths(paths):
     # /var/lib/pgsql/data or /var/lib/pgsql/data/postgresql.conf keeps its own walk.
     # The D-Bus system service directories (#1874 increment 2) step aside the same way, so a saved custom
     # /usr, /usr/share or /usr/local keeps its own walk.
-    step_aside=(POSTGRESQL_DATA_ROOT,POSTGRESQL_RPM_ROOT)+DBUS_SERVICE_DIRS
+    # The cloud-init script directories (#1271 increment 2) step aside the same way, so a saved custom
+    # /var/lib or /var/lib/cloud keeps its own walk.
+    step_aside=(POSTGRESQL_DATA_ROOT,POSTGRESQL_RPM_ROOT,EXIM_GENERATED_ROOT)+DBUS_SERVICE_DIRS
+    step_aside+=(CLOUD_INIT_SCRIPTS_ROOT,)
     selected=[p for p in PERSISTENCE_ROOTS if p not in step_aside]+list(PERSISTENCE_FILES)
     for value in paths:
         if promoted_custom_path(value):
@@ -1931,6 +2141,14 @@ REQUEST_KEY_MAX_ARGC = 253
 _RK_SPACE = ' \t\n\v\f\r'
 _RK_MACROS = frozenset('oktdcugTPS')
 _RK_CONTROLLED = {'d':'description','c':'callout_info'}
+# Package-database evidence for the request-key files the walk hashed (#1632 increment 6). Only on
+# dpkg hosts: dpkg-query -S names each file's owners, dpkg-query -W their versions and recorded
+# conffile md5s. The raw output is reported; app/request_key_provenance classifies it. Nothing is
+# authenticated here: the md5s come from the target's own database.
+REQUEST_KEY_DPKG_FILES = 65
+REQUEST_KEY_DPKG_OUTPUT = 256*1024
+REQUEST_KEY_DPKG_FORMAT = '-f=${binary:Package}\t${Version}\n${Conffiles}\n'
+_RK_PACKAGE = re.compile(r'[a-z0-9][a-z0-9+.-]*(:[a-z0-9-]+)?')
 
 
 def request_key_reads(path):
@@ -1991,6 +2209,53 @@ def _rk_command(command):
             else:controlled.add('keysub_payload')
     if pipe:controlled.add('stdin_callout_info')
     return program,pipe,words,failure,sorted(controlled)
+
+
+def request_key_owners(stdout):
+    """Owner names from dpkg-query -S output, skipping diversion lines. The controller re-parses the
+    same output strictly, so this only chooses what to ask dpkg-query -W for."""
+    owners=set()
+    for line in stdout.splitlines():
+        if line.startswith(('diversion by ','local diversion ')):continue
+        names,separator,_=line.partition(': ')
+        if not separator:continue
+        for name in names.split(', '):
+            if _RK_PACKAGE.fullmatch(name):owners.add(name)
+    return sorted(owners)
+
+
+def request_key_dpkg(digests,deadline):
+    """dpkg-query evidence for the request-key files in ``digests`` (path -> md5 of the hashed bytes)."""
+    return dpkg_evidence(digests,deadline,REQUEST_KEY_DPKG_FILES)
+
+
+def dpkg_evidence(digests,deadline,max_files):
+    """Bounded dpkg-query -S/-W evidence for ``digests`` (path -> md5 of the hashed bytes). Shared by the
+    request-key (#1632), LVM cascade (#1599) and autofs (#1375) collectors; the controller classifies the raw output."""
+    files=[{'path':path,'md5':digests[path]} for path in sorted(digests)]
+    result={'files':files,'search':None,'packages':None,'error':None}
+    if len(files)>max_files:
+        result['error']='too_many_files';return result
+    bounded=_bridge().bounded
+    try:
+        remaining=deadline-time.monotonic()
+        if remaining<1:raise TimeoutError('Persistence inventory budget exhausted')
+        out,err,code=bounded(['dpkg-query','-S','--',*(f['path'] for f in files)],timeout=min(10,remaining),
+                             limit=REQUEST_KEY_DPKG_OUTPUT,allowed_codes=(0,1),return_status=True)
+        search={'stdout':out,'stderr':err,'returncode':code}
+        owners=request_key_owners(out);packages=None
+        if owners:
+            remaining=deadline-time.monotonic()
+            if remaining<1:raise TimeoutError('Persistence inventory budget exhausted')
+            out,_,code=bounded(['dpkg-query','-W',REQUEST_KEY_DPKG_FORMAT,'--',*owners],timeout=min(10,remaining),
+                               limit=REQUEST_KEY_DPKG_OUTPUT,allowed_codes=(0,1),return_status=True)
+            packages={'stdout':out,'returncode':code}
+        result.update(search=search,packages=packages)
+    except (OSError,RuntimeError,TimeoutError,subprocess.SubprocessError):
+        # bridge.bounded's final wait raises subprocess.TimeoutExpired when dpkg-query closes its
+        # pipes but does not exit; that must degrade to a gap, not abort the whole inventory.
+        result['error']='query_failed'
+    return result
 
 
 def parse_request_key(data):
@@ -2224,6 +2489,14 @@ LVM_SPACE = ' \t\n\v\f\r'
 # devices/ and profile/ are never walked. The root is built-in only while no custom path overlaps it,
 # exactly like the PostgreSQL data root, so a saved custom /etc/lvm (or a path inside it) keeps its walk.
 LVM_TAG_ROOT = '/etc/lvm'
+# Package-database evidence for the LVM cascade files the walk hashed (#1599 increment 7): the same bounded
+# dpkg-query -S/-W collection as request-key, classified by app/lvm_provenance. lvm.conf, lvmlocal.conf
+# and at most 64 host-tag files (app/lvm_provenance.MAX_FILES).
+LVM_DPKG_FILES = 66
+# autofs (#1375 increment 10): /etc/auto.master, /etc/autofs.conf and /etc/default/autofs, the files
+# app/autofs_provenance classifies. /etc/sysconfig/autofs is RPM-family and never queried.
+AUTOFS_DPKG_PATHS = ('/etc/auto.master', '/etc/autofs.conf', '/etc/default/autofs')
+AUTOFS_DPKG_FILES = len(AUTOFS_DPKG_PATHS)
 LVM_TAG_NAME = re.compile(r'lvm_([A-Za-z0-9._+-]+)\.conf')
 LVM_TAG_FILES = 64
 
@@ -2474,6 +2747,90 @@ def parse_rsnapshot_conf(data):
             if first not in result['inexact']:result['inexact'].append(first)
         result['statements'].append({'line':first,'end':i,'directive':var,'values':values})
     return result
+
+# fail2ban jails (#1263 increment 3): each jail-family file (/etc/fail2ban/*.conf|*.local and jail.d/*.conf|*.local)
+# is parsed, from the hashed bytes, with the standard library parser and the options fail2ban 1.0.2 uses (inline ';'
+# comments, strict, no interpolation). Nothing is run and no include is followed. After the walk only the keys
+# app/fail2ban_jails reads (FAIL2BAN_READ) and every key their values interpolate (%(name)s, %(section/name)s) are
+# reported, across all files; every other key is withheld and counted. A reported key whose name looks like a
+# secret has its value replaced with None, so passwords and tokens never leave the server.
+FAIL2BAN_DIR = '/etc/fail2ban'
+FAIL2BAN_JAIL_D = FAIL2BAN_DIR + '/jail.d'
+FAIL2BAN_READ = frozenset(('before', 'after', 'enabled', 'backend', 'maxretry', 'maxmatches', 'findtime', 'bantime',
+                           'bantime.increment', 'bantime.factor', 'bantime.formula', 'bantime.multipliers',
+                           'bantime.maxtime', 'bantime.rndtime', 'bantime.overalljails', 'ignorecommand', 'ignoreself',
+                           'ignoreip', 'ignorecache', 'filter', 'logtimezone', 'logencoding', 'logpath', 'action',
+                           'usedns', 'prefregex', 'ignoreregex', 'failregex', 'maxlines', 'datepattern', 'journalmatch'))
+FAIL2BAN_SECRET = re.compile(r'pass|secret|token|api[_.-]?key|credential|private', re.I)
+FAIL2BAN_REFERENCE = re.compile(r'%\(([^)]*)\)s')
+FAIL2BAN_KEY = re.compile(r'[^\s=:\[\]#;]+')
+FAIL2BAN_SECTION = re.compile(r'[^\x00-\x1f\x7f\[\]]+')
+FAIL2BAN_SECTION_LIMIT = 512
+FAIL2BAN_VALUE_LIMIT = 8192
+FAIL2BAN_REPORTED_LIMIT = 4096
+
+
+def fail2ban_reads(path):
+    directory, _, name = path.rpartition('/')
+    return directory in (FAIL2BAN_DIR, FAIL2BAN_JAIL_D) and name.endswith(('.conf', '.local'))
+
+
+def parse_fail2ban_ini(data):
+    """Parse one jail-family file as fail2ban's ConfigParser reads it; keys are reduced later (fail2ban_finalize)."""
+    import configparser
+    def failed(error):return {'parsed': False, 'error': error, 'sections': [], 'withheld': 0}
+    if b'\0' in data:return failed('nul_byte')
+    try:text = data.decode('utf-8')
+    except UnicodeDecodeError:return failed('invalid_utf8')
+    parser = configparser.RawConfigParser(inline_comment_prefixes=(';',))
+    try:parser.read_string(text.replace('\r\n', '\n').replace('\r', '\n'))
+    except configparser.Error:return failed('parse_error')
+    sections = [('DEFAULT', parser.defaults())] if parser.defaults() else []
+    sections += [(name, parser._sections[name]) for name in parser.sections()]
+    if len(sections) > FAIL2BAN_SECTION_LIMIT:return failed('too_large')
+    for name, keys in sections:
+        if not FAIL2BAN_SECTION.fullmatch(name) or name != name.strip() or re.search(r'\s;', name):
+            return failed('unsupported_section')
+        if any(not isinstance(v, str) or len(v) > FAIL2BAN_VALUE_LIMIT for v in keys.values()):return failed('too_large')
+    return {'parsed': True, 'error': None, 'sections': [[name, [[k, v] for k, v in keys.items()]] for name, keys in sections],
+            'withheld': 0}
+
+
+def fail2ban_references(value):
+    """Option names a value interpolates, as BasicInterpolation and fail2ban's %(section/option)s mapping read them."""
+    names = set()
+    for ref in FAIL2BAN_REFERENCE.findall(value):
+        names.add(ref.lower())
+        if '/' in ref:names.add(ref.split('/', 1)[1].lower())
+    return names
+
+
+def fail2ban_finalize(reports):
+    """Keep FAIL2BAN_READ and their interpolation closure across all reduced files; withhold and count the rest."""
+    parsed = [r for r in reports if r['parsed']]
+    values = [(k, v) for r in parsed for _, keys in r['sections'] for k, v in keys]
+    needed = set(FAIL2BAN_READ);pending = list(needed)
+    by_name = {}
+    for k, v in values:by_name.setdefault(k, []).append(v)
+    while pending:
+        for v in by_name.get(pending.pop(), ()):
+            for name in fail2ban_references(v) - needed:
+                needed.add(name);pending.append(name)
+    total = 0
+    for report in parsed:
+        sections = []
+        for name, keys in report['sections']:
+            kept = []
+            for k, v in keys:
+                if k not in needed:report['withheld'] += 1;continue
+                kept.append([k, None if FAIL2BAN_SECRET.search(k) else v])
+            sections.append([name, kept])
+        total += sum(len(keys) for _, keys in sections)
+        if any(not FAIL2BAN_KEY.fullmatch(k) for _, keys in sections for k, _ in keys):
+            report.update(parsed=False, error='unsupported_key', sections=[], withheld=0);continue
+        report['sections'] = sections
+    if total > FAIL2BAN_REPORTED_LIMIT:
+        for report in parsed:report.update(parsed=False, error='too_large', sections=[], withheld=0)
 
 # System git configuration (#1535): /etc/gitconfig is parsed, from the hashed bytes, with a copy of the git 2.43
 # config.c rules app/git_system_config.parse_config follows. Nothing is run, no include is opened and no command
@@ -2908,6 +3265,183 @@ def parse_autofs_master(data):
     return result
 
 
+# autofs master-map selection (#1375 increment 6): /etc/autofs.conf and the service environment file
+# (/etc/default/autofs or /etc/sysconfig/autofs) are reduced, from the exact hashed bytes, to only what
+# app/autofs_program_maps.select_master_map reads. Line numbers are kept. Plain section headers and plainly
+# written master_map_name / MASTER_MAP_NAME assignments keep their text. A line the contract would report as
+# a gap becomes a fixed placeholder that produces the same gap. Every other line (other settings, comments
+# and any secret they hold) becomes empty. No line has more characters than it had bytes, so the reduced text
+# fits the same bound.
+# Nothing is sourced or run, and the master map that is named is not read.
+AUTOFS_CONF='/etc/autofs.conf'
+AUTOFS_ENVIRONMENT_FILES=('/etc/default/autofs','/etc/sysconfig/autofs')
+AUTOFS_CONFIG_TEXT_LIMIT=65536
+AUTOFS_CONFIG_LINE_MAX=256  # automount's MAX_LINE_LEN; a line of 255 bytes or more is a gap
+AUTOFS_OVER_LIMIT_LINE='#'*(AUTOFS_CONFIG_LINE_MAX-1)
+_AF_SETTING=re.compile(r'master_map_name',re.IGNORECASE)
+_AF_OPTIONS=re.compile(r'\bOPTIONS\b')
+_AF_EMPTY_OPTIONS=re.compile(r'OPTIONS[ \t]*=[ \t]*(?:""|\'\')?[ \t]*')
+_AF_SECTION=re.compile(r'\[[ \t]*([A-Za-z0-9_./-]+)[ \t]*\][ \t]*')
+_AF_PLAIN=r'[^\s"\'#\\$`]+'
+_AF_ASSIGN=re.compile(r'(?P<key>[A-Za-z][A-Za-z0-9_]*)[ \t]*=[ \t]*(?:"(?P<quoted>'+_AF_PLAIN+r')"|(?P<plain>'
+                      +_AF_PLAIN+r')|(?P<empty>""|))[ \t]*')
+
+
+def autofs_config_reads(path):
+    return path==AUTOFS_CONF or path in AUTOFS_ENVIRONMENT_FILES
+
+
+def _autofs_config_line(raw,setting,environment):
+    if len(raw.encode('utf-8'))>=AUTOFS_CONFIG_LINE_MAX-1:return AUTOFS_OVER_LIMIT_LINE
+    if not raw or raw[0]=='#' or not raw.strip():return ''
+    if raw[0]=='[':return raw if _AF_SECTION.fullmatch(raw) else '['
+    if environment and _AF_OPTIONS.search(raw):return 'OPTIONS=' if _AF_EMPTY_OPTIONS.fullmatch(raw) else 'OPTIONS'
+    if not _AF_SETTING.search(raw):return ''
+    match=_AF_ASSIGN.fullmatch(raw) if raw[0].isalpha() and '\r' not in raw else None
+    if match is None or match.group('key').lower()!=setting.lower():return setting
+    value=match.group('quoted') or match.group('plain')
+    return match.group('key')+'='+value if value else setting+'='
+
+
+def reduce_autofs_config(data,environment):
+    """Reduce autofs.conf or the autofs environment file to the master-map selection inputs. Nothing is sourced."""
+    result={'text':None,'error':None}
+    if len(data)>AUTOFS_CONFIG_TEXT_LIMIT:result['error']='over_limit';return result
+    if b'\x00' in data:result['error']='binary';return result
+    try:text=data.decode('utf-8')
+    except UnicodeDecodeError:result['error']='not_utf8';return result
+    setting='MASTER_MAP_NAME' if environment else 'master_map_name'
+    result['text']='\n'.join(_autofs_config_line(raw,setting,environment) for raw in text.split('\n'))
+    return result
+
+
+# ifplugd defaults (#1377 increment 5): /etc/default/ifplugd is sourced as root shell code by the init script and
+# the udev hotplug agent. It is reduced, from the exact hashed bytes, with the simple-assignment rules of
+# app/ifplugd_init.parse_config, keeping line numbers. Assignments the two contracts read (INTERFACES,
+# HOTPLUG_INTERFACES, ARGS, ARGS_*, IFPLUGD, DAEMON) keep their parsed value, re-quoted canonically. Variables
+# whose presence alone matters (IFS, PATH, ENV, CDPATH, INTERFACE, ACTION) keep only "NAME=". A line the
+# contract would report as not a simple assignment becomes "!", which gives the same gap. Every other line
+# (comments and other variables, with any value they hold) becomes empty. Nothing is sourced or run.
+IFPLUGD_DEFAULTS='/etc/default/ifplugd'
+IFPLUGD_DEFAULTS_LIMIT=65536
+IFPLUGD_DEFAULTS_LINES=4096
+IFPLUGD_VALUE_NAMES=frozenset(('INTERFACES','HOTPLUG_INTERFACES','ARGS','IFPLUGD','DAEMON'))
+IFPLUGD_PRESENCE_NAMES=frozenset(('IFS','PATH','ENV','CDPATH','INTERFACE','ACTION'))
+_IFP_ASSIGN=re.compile(r'([A-Za-z_][A-Za-z0-9_]*)=')
+_IFP_PLAIN=re.compile(r'[A-Za-z0-9_./,:+=@%^-]+')
+_IFP_SINGLE=re.compile(r"'([^']*)'")
+_IFP_DOUBLE=re.compile(r'"([^"$`\\]*)"')
+_IFP_COMMENT=re.compile(r'[ \t]+(#.*)?')
+
+
+def _ifplugd_value(text):
+    out=[];position=0
+    while position<len(text):
+        for pattern,group in ((_IFP_PLAIN,0),(_IFP_SINGLE,1),(_IFP_DOUBLE,1)):
+            match=pattern.match(text,position)
+            if match:out.append(match.group(group));position=match.end();break
+        else:break
+    return ''.join(out),text[position:]
+
+
+def ifplugd_quote(value):
+    """Shell text that app/ifplugd_init parses back to exactly value: plain bare, else single-quoted, a ' as "'"."""
+    if _IFP_PLAIN.fullmatch(value):return value
+    if "'" not in value:return "'"+value+"'"
+    out=[];position=0
+    while position<len(value):
+        match=_IFP_PLAIN.match(value,position)
+        if match:out.append(match.group(0));position=match.end();continue
+        end=position
+        while end<len(value) and value[end]!="'" and not _IFP_PLAIN.match(value,end):end+=1
+        if end==position:out.append('"\'"');position+=1
+        else:out.append("'"+value[position:end]+"'");position=end
+    return ''.join(out)
+
+
+def _ifplugd_line(line):
+    body=line.lstrip(' \t')
+    if not body or body.startswith('#'):return ''
+    match=_IFP_ASSIGN.match(body)
+    if not match:return '!'
+    value,rest=_ifplugd_value(body[match.end():])
+    if rest and not _IFP_COMMENT.fullmatch(rest):return '!'
+    name=match.group(1)
+    if name in IFPLUGD_VALUE_NAMES or name.startswith('ARGS_'):return name+'='+ifplugd_quote(value)
+    if name in IFPLUGD_PRESENCE_NAMES:return name+'='
+    return ''
+
+
+def reduce_ifplugd_defaults(data):
+    """Reduce /etc/default/ifplugd to the assignments app/ifplugd_init and app/ifplugd_hotplug read. Nothing is sourced."""
+    result={'text':None,'error':None}
+    if len(data)>IFPLUGD_DEFAULTS_LIMIT:result['error']='over_limit';return result
+    if b'\x00' in data:result['error']='binary';return result
+    try:text=data.decode('utf-8')
+    except UnicodeDecodeError:result['error']='not_utf8';return result
+    lines=text.split('\n')
+    if len(lines)>IFPLUGD_DEFAULTS_LINES:result['error']='over_limit';return result
+    reduced='\n'.join(_ifplugd_line(line) for line in lines)
+    if len(reduced.encode('utf-8','surrogatepass'))>IFPLUGD_DEFAULTS_LIMIT:result['error']='over_limit';return result
+    result['text']=reduced
+    return result
+
+
+# ifplugd host observation (#1377 increment 6). Only on hosts whose /etc/default/ifplugd was reduced, the agent
+# lists /sys/class/net, read-only, as the init script's all_interfaces and the udev agent see it: each name,
+# whether "$IF/device" exists ([ -e ] follows the sysfs symlink) and the state and text of the "type" file. It also
+# reports whether /usr/sbin/ifplugd passes the udev agent's [ -x ] test. Nothing is run, written or followed
+# outside sysfs, and a name, count or type text outside the contracts' bounds withholds the whole listing.
+IFPLUGD_SYS_NET='/sys/class/net'
+IFPLUGD_DAEMON='/usr/sbin/ifplugd'
+IFPLUGD_INTERFACE_LIMIT=1024
+IFPLUGD_TYPE_LIMIT=64
+_IFP_IFNAME=re.compile(r'[^\x00-\x20/:\x7f]{1,15}')
+_IFP_TYPE=re.compile(r'[0-9]{1,6}\n?')
+
+
+def _ifplugd_type(directory):
+    path=os.path.join(directory,'type')
+    try:before=os.stat(path)
+    except FileNotFoundError:return {'type_state':'absent'}
+    except OSError:return {'type_state':'unknown'}
+    if not stat.S_ISREG(before.st_mode):return {'type_state':'other'}
+    try:
+        with open(path,'rb') as handle:data=handle.read(IFPLUGD_TYPE_LIMIT+1)
+        text=data.decode('ascii')
+    except (OSError,UnicodeDecodeError):return {'type_state':'unknown'}
+    if not _IFP_TYPE.fullmatch(text):return {'type_state':'unknown'}
+    return {'type_state':'regular','type_text':text}
+
+
+def _ifplugd_name_ok(name):
+    try:size=len(name.encode('utf-8'))
+    except UnicodeEncodeError:return False
+    return bool(_IFP_IFNAME.fullmatch(name)) and size<=15 and name not in ('.','..')
+
+
+def ifplugd_host_observation(deadline):
+    """The /sys/class/net listing and daemon [ -x ] result app/ifplugd_init and app/ifplugd_hotplug read."""
+    result={'interfaces':None,'interfaces_error':None,'daemon_executable':os.access(IFPLUGD_DAEMON,os.X_OK)}
+    try:
+        with os.scandir(IFPLUGD_SYS_NET) as listing:
+            names=[]
+            for item in listing:
+                if len(names)>=IFPLUGD_INTERFACE_LIMIT:result['interfaces_error']='over_limit';return result
+                names.append(item.name)
+    except FileNotFoundError:result['interfaces_error']='unavailable';return result
+    except OSError:result['interfaces_error']='unreadable';return result
+    if not all(_ifplugd_name_ok(name) for name in names):
+        result['interfaces_error']='unexpected_name';return result
+    interfaces=[]
+    for name in sorted(names,key=lambda item:item.encode('utf-8')):
+        if time.monotonic()>deadline:result['interfaces_error']='budget_exhausted';return result
+        directory=os.path.join(IFPLUGD_SYS_NET,name)
+        interfaces.append({'name':name,'device':os.path.exists(os.path.join(directory,'device')),**_ifplugd_type(directory)})
+    result['interfaces']=interfaces
+    return result
+
+
 # Dovecot (#1620): every regular file under /etc/dovecot is reduced, from the exact hashed bytes, to
 # the statement stream app/dovecot_services reads (Dovecot 2.3.21 lexing). Nothing is run. Section
 # headers, includes and the service/global keys the contract evaluates keep their values; every other
@@ -3046,6 +3580,14 @@ POSTGRESQL_RPM_ROOT = '/var/lib/pgsql'
 POSTGRESQL_RPM_DATA = 'data'
 POSTGRESQL_RPM_VERSION = r'[0-9]{1,3}(?:\.[0-9]{1,2})?'
 POSTGRESQL_RPM_FILES = ('postgresql.conf',POSTGRESQL_AUTO_CONF)
+
+
+# cloud-init script directories (#1271 increment 2): the scripts_per_boot, scripts_per_instance and
+# scripts_per_once final-stage modules run every executable regular file in per-boot, per-instance and
+# per-once as root, and scripts_vendor runs vendor; /var/lib/cloud/scripts only, as metadata and
+# SHA-256, never the rest of /var/lib/cloud (instance user-data and semaphores). Built-in only while no
+# saved custom path overlaps it, so a saved custom /var/lib or /var/lib/cloud keeps its own walk.
+CLOUD_INIT_SCRIPTS_ROOT = '/var/lib/cloud/scripts'
 
 
 def postgresql_rpm_file(path):
@@ -3834,6 +4376,7 @@ COLLECTD_DIRS = ('/etc/collectd','/etc/collectd.d')
 COLLECTD_ITEM_LIMIT = 2000
 COLLECTD_VALUE_LIMIT = 4096
 COLLECTD_VALUES = 64
+COLLECTD_ACCOUNTS = 128
 _CD_IP_BYTE = r'(?:2(?:5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9])'
 _CD_PORT = (r'(?:6(?:5(?:5(?:3[0-5]|[0-2][0-9])|[0-4][0-9][0-9])|[0-4][0-9][0-9][0-9])'
             r'|[1-5][0-9][0-9][0-9][0-9]|[1-9][0-9]?[0-9]?[0-9]?)')
@@ -3997,9 +4540,11 @@ def _cd_parse(text):
     return statements(False)
 
 
-def parse_collectd(data):
-    """Reduce one collectd configuration file to the items app/collectd_exec evaluates. Nothing is executed."""
-    result={'parsed':False,'error':None,'syntax_error':None,'items':[],'dropped':0,'truncated':False,'redacted':False}
+def parse_collectd(data,deadline=None):
+    """Reduce one collectd configuration file to the items app/collectd_exec evaluates. Nothing is executed.
+    ``deadline`` (time.monotonic()) bounds the account lookups; past it the accounts are reported incomplete."""
+    result={'parsed':False,'error':None,'syntax_error':None,'items':[],'dropped':0,'truncated':False,'redacted':False,
+            'accounts':{'passwd':{},'group':{},'complete':True}}
     if b'\x00' in data:result['error']='nul_byte';return result
     try:text=data.decode('utf-8')
     except UnicodeDecodeError:result['error']='invalid_utf8';return result
@@ -4047,7 +4592,45 @@ def parse_collectd(data):
         else:result['dropped']+=1;continue
         if kept is None:break
         result['items'].append(kept)
+    if not result['truncated']:collectd_accounts(result,deadline)
     return result
+
+
+def collectd_accounts(result,deadline=None):
+    """NSS lookups, bounded by the inventory deadline, of the user[:group] each kept Exec/NotificationExec line names, as the exec plugin resolves them
+    with getpwnam_r/getgrnam_r (#1551). Only those names are looked up; a name without an entry is left out."""
+    import grp,pwd
+    users=[];groups=[]
+    for item in result['items']:
+        if item['key'].lower()!='plugin':continue
+        for child in item['children']:
+            values=child['values'] or []
+            if child['key'].lower() not in ('exec','notificationexec') or not values or values[0][0]!='string':continue
+            user,sep,group=values[0][1].partition(':')
+            if user not in users:users.append(user)
+            if sep and group and group not in groups:groups.append(group)
+    if len(users)>COLLECTD_ACCOUNTS or len(groups)>COLLECTD_ACCOUNTS:result['truncated']=True;return
+    passwd={};table={};state={'done':False,'stop':False}
+    def expired():return deadline is not None and (state['stop'] or time.monotonic()>deadline)
+    def work():
+        for name in users:
+            if expired():return
+            try:entry=pwd.getpwnam(name);passwd[name]=[entry.pw_uid,entry.pw_gid]
+            except (KeyError,UnicodeError,ValueError,OverflowError):pass
+        for name in groups:
+            if expired():return
+            try:table[name]=grp.getgrnam(name).gr_gid
+            except (KeyError,UnicodeError,ValueError,OverflowError):pass
+        state['done']=not expired()
+    if deadline is None:work()
+    elif users or groups:
+        # A slow NSS backend (LDAP, SSSD) cannot be interrupted, so the lookups run on a daemon thread and the
+        # capture waits only until the inventory deadline. Past it nothing is reported as found or missing.
+        worker=threading.Thread(target=work,name='collectd-nss',daemon=True);worker.start()
+        worker.join(max(0.0,deadline-time.monotonic()));state['stop']=True
+    else:state['done']=True
+    if state['done']:result['accounts']={'passwd':dict(passwd),'group':dict(table),'complete':True}
+    else:result['accounts']={'passwd':{},'group':{},'complete':False}
 
 
 # ISC dhcpd (#1593): /etc/dhcp/dhcpd.conf is reduced, from the exact hashed bytes, to the token stream
@@ -4216,6 +4799,215 @@ def dhcpd_ltsp_state(path):
     return 'regular' if stat.S_ISREG(info.st_mode) else 'not_regular'
 
 
+# syslog-ng option files (#1570 increment 4): /etc/default/syslog-ng and /etc/sysconfig/syslog-ng are read, from
+# the exact hashed bytes, with systemd 255's environment-file grammar (a port of app/syslog_ng_service
+# parse_environment_file) and reduced to their SYSLOGNG_OPTS values in file order. Every other variable, and its
+# value, is dropped; only how many were dropped is kept. Nothing is sourced or run.
+SYSLOG_NG_OPTION_FILES=('/etc/default/syslog-ng','/etc/sysconfig/syslog-ng')
+SYSLOG_NG_OPTIONS_LIMIT=65536
+SYSLOG_NG_OPTIONS_VALUES=64
+
+
+def systemd_environment_assignments(text):
+    """(key,value) pairs in file order, with systemd 255's environment-file grammar (load_env_file)."""
+    out=[];state='pre_key';key=[];value=[];key_ws=-1;value_ws=-1;newline='\n\r';white=' \t\n\r'
+    for c in text:
+        if state=='pre_key':
+            if c in '#;':state='comment'
+            elif c not in white:state,key,key_ws='key',[c],-1
+        elif state=='key':
+            if c in newline:state='pre_key'
+            elif c=='=':
+                if key_ws>=0:del key[key_ws:]
+                state,value,value_ws='pre_value',[],-1
+            else:
+                if c in white:
+                    if key_ws<0:key_ws=len(key)
+                else:key_ws=-1
+                key.append(c)
+        elif state=='pre_value':
+            if c in newline:state='pre_key';out.append((''.join(key),''.join(value)))
+            elif c=="'":state='single'
+            elif c=='"':state='double'
+            elif c=='\\':state='value_escape'
+            elif c not in white:state,value_ws='value',-1;value.append(c)
+        elif state=='value':
+            if c in newline:
+                state='pre_key'
+                if value_ws>=0:del value[value_ws:]
+                out.append((''.join(key),''.join(value)))
+            elif c=='\\':state,value_ws='value_escape',-1
+            else:
+                if c in white:
+                    if value_ws<0:value_ws=len(value)
+                else:value_ws=-1
+                value.append(c)
+        elif state=='value_escape':
+            state='value'
+            if c not in newline:value.append(c)
+        elif state=='single':
+            if c=="'":state='pre_value'
+            else:value.append(c)
+        elif state=='double':
+            if c=='"':state='pre_value'
+            elif c=='\\':state='double_escape'
+            else:value.append(c)
+        elif state=='double_escape':
+            state='double'
+            if c in '"\\`$':value.append(c)
+            elif c!='\n':value.append('\\');value.append(c)
+        elif state=='comment':
+            if c=='\\':state='comment_escape'
+            elif c in newline:state='pre_key'
+        elif state=='comment_escape':
+            # Since systemd 254 an escaped newline ends the comment instead of continuing it.
+            state='pre_key' if c in newline else 'comment'
+    if state in ('pre_value','value','value_escape','single','double','double_escape'):
+        if state=='value' and value_ws>=0:del value[value_ws:]
+        out.append((''.join(key),''.join(value)))
+    return out
+
+
+def parse_syslog_ng_options(data):
+    """Reduce a syslog-ng option file to its SYSLOGNG_OPTS values (#1570). Other variables are dropped unread."""
+    result={'values':None,'dropped':0,'error':None}
+    if len(data)>SYSLOG_NG_OPTIONS_LIMIT:result['error']='over_limit';return result
+    if b'\x00' in data:result['error']='binary';return result
+    try:text=data.decode('utf-8')
+    except UnicodeDecodeError:result['error']='not_utf8';return result
+    pairs=systemd_environment_assignments(text)
+    values=[v for k,v in pairs if k=='SYSLOGNG_OPTS']
+    if len(values)>SYSLOG_NG_OPTIONS_VALUES:result['error']='over_limit';return result
+    result['values']=values;result['dropped']=len(pairs)-len(values)
+    return result
+
+
+
+# syslog-ng configuration (#1570 increment 5): every regular file below /etc/syslog-ng is reduced, from the exact
+# hashed bytes, with a port of app/syslog_ng_programs.reduce_text (syslog-ng 4.3.1 lexing). The result is a
+# line-preserving text that keeps only what the command contract reads: pragma lines (redacted, and a @define
+# whose name looks like a secret keeps only its name), statement keywords and names, option names,
+# source()/destination() references (parentheses are counted within one brace body, as the contract does), and the strings of a body-level program() and of hook-commands() hooks
+# (redacted). Every other string becomes "", every other value word inside parentheses becomes _, other
+# punctuation inside parentheses and comments are dropped. Nothing is run.
+SYSLOG_NG_DIR='/etc/syslog-ng/'
+SYSLOG_NG_TEXT_LIMIT=262144
+SYSLOG_NG_REDUCED_LIMIT=65536  # app/syslog_ng_programs.MAX_REDUCED; the inventory's entry byte budget is shared
+SYSLOG_NG_HOOKS=('setup','startup','teardown','shutdown')
+_SYSLOG_NG_WORD=re.compile(r'[A-Za-z0-9_.@:/*+\-]+')
+_SYSLOG_NG_DEFINE_NAME=re.compile(r'[A-Za-z0-9_-]+')
+_SYSLOG_NG_SECRET=re.compile(r'(?i)'+_CRON_SECRET_WORDS)
+_SYSLOG_NG_ESCAPES={'t':'\t','n':'\n','r':'\r','a':'\a','b':'\b','f':'\f','v':'\v'}
+
+
+def syslog_ng_reads(path):
+    return path.startswith(SYSLOG_NG_DIR)
+
+
+def _syslog_ng_decode(body):
+    out=[];i=0
+    while i<len(body):
+        c=body[i]
+        if c!='\\' or i+1>=len(body):out.append(c);i+=1;continue
+        nxt=body[i+1]
+        if nxt=='x' and re.fullmatch(r'[0-9A-Fa-f]{2}',body[i+2:i+4]):out.append(chr(int(body[i+2:i+4],16)));i+=4;continue
+        out.append(_SYSLOG_NG_ESCAPES.get(nxt,nxt));i+=2
+    return ''.join(out)
+
+
+def _syslog_ng_encode(value,newlines):
+    esc={'\\':'\\\\','"':'\\"','\n':'\\n','\t':'\\t','\r':'\\r'}
+    body=''.join(esc.get(c) or ('\\x%02x'%ord(c) if ord(c)<0x20 or c=='\x7f' else c) for c in value)
+    return '"'+body+'\n'*newlines+'"'
+
+
+def _syslog_ng_lex(text):
+    items=[];i=0;start=True;n=len(text)
+    while i<n:
+        c=text[i]
+        if c=='\n':items.append(('nl','\n',''));i+=1;start=True;continue
+        if c in ' \t\r':i+=1;continue
+        if c=='#':
+            end=text.find('\n',i);i=n if end<0 else end;continue
+        if c=='@' and start:
+            end=text.find('\n',i);end=n if end<0 else end
+            items.append(('pragma',text[i:end].rstrip('\r'),''));i=end;continue
+        start=False
+        if c in '"\'':
+            end=i+1
+            while True:
+                if end>=n:items.append(('open',c,''));return items
+                if c=='"' and text[end]=='\\':end+=2;continue
+                if text[end]==c:break
+                end+=1
+            body=text[i+1:end]
+            items.append(('string',text[i:end+1],_syslog_ng_decode(body) if c=='"' else body));i=end+1;continue
+        if c in '{}();':items.append((c,c,c));i+=1;continue
+        if c=='`':
+            end=text.find('`',i+1)
+            if end<0:items.append(('open','`',''));return items
+            items.append(('backtick',text[i:end+1],text[i+1:end]));i=end+1;continue
+        m=_SYSLOG_NG_WORD.match(text,i)
+        if not m:items.append(('other',c,c));i+=1;continue
+        items.append(('word',m.group(0),m.group(0)));i=m.end()
+    return items
+
+
+def syslog_ng_reduce(text):
+    # Backtick references are kept whole, so redaction can never hide an unresolved name.
+    redact=lambda value:''.join(p if k%2 else redact_cron_command(p)[0] for k,p in enumerate(re.split(r'(`[^`]*`)',value)))
+    items=_syslog_ng_lex(text)
+    sig=[k for k,item in enumerate(items) if item[0]!='nl']
+    following={sig[k]:items[sig[k+1]][0] for k in range(len(sig)-1)}
+    out=[];stack=[];outer=[];previous=None;last=None
+    for position,(kind,raw,value) in enumerate(items):
+        if kind=='nl':out.append('\n');last=None;continue
+        emitted=raw
+        if kind=='pragma':
+            parts=raw.split(None,2)
+            if parts[0].rstrip(':')=='@define' and len(parts)>=2 and _SYSLOG_NG_SECRET.search(parts[1]):
+                emitted=parts[0]+' '+parts[1]+' "[REDACTED]"'
+            else:emitted=redact(raw)
+        elif kind=='{':outer.append(stack);stack=[]
+        elif kind=='}':
+            stack=outer.pop() if outer else []
+            if not outer:stack=[]
+        elif kind==';' and not outer:stack=[]
+        elif kind=='(':
+            stack.append(previous[1].replace('_','-').lower() if previous and previous[0]=='word' else None)
+        elif kind==')':
+            if stack:stack.pop()
+        elif stack and kind in ('string','word','backtick','other'):
+            reference=stack[-1] in ('source','destination')
+            command=(len(stack)==1 and stack[0]=='program') or (len(stack)>=2 and stack[-2]=='hook-commands' and stack[-1] in SYSLOG_NG_HOOKS)
+            if kind=='string':
+                if command:
+                    redacted=redact(value)
+                    if redacted!=value:emitted=_syslog_ng_encode(redacted,raw.count('\n'))
+                elif not reference:emitted='"'+'\n'*raw.count('\n')+'"'
+            elif kind=='word':
+                if not reference and following.get(position)!='(':emitted='_'
+            elif kind=='other':emitted=''
+        if kind=='backtick' and not _SYSLOG_NG_DEFINE_NAME.fullmatch(value):emitted='`?`'
+        if emitted:
+            if last=='word' and kind=='word':out.append(' ')
+            out.append(emitted);last=kind
+        previous=(kind,value)
+    return ''.join(out)
+
+
+def parse_syslog_ng_config(data):
+    """Reduce a syslog-ng configuration file to app/syslog_ng_programs.reduce_text output (#1570). Nothing is run."""
+    result={'version':1,'text':None,'error':None}
+    if len(data)>SYSLOG_NG_TEXT_LIMIT:result['error']='over_limit';return result
+    if b'\x00' in data:result['error']='binary';return result
+    try:text=data.decode('utf-8')
+    except UnicodeDecodeError:result['error']='not_utf8';return result
+    reduced=syslog_ng_reduce(text)
+    if len(reduced.encode('utf-8','surrogatepass'))>SYSLOG_NG_REDUCED_LIMIT:result['error']='over_limit';return result
+    result['text']=reduced
+    return result
+
 def parse_dhcpd_defaults(data):
     """Reduce /etc/default/isc-dhcp-server to variable names and the interface values. Nothing is sourced."""
     result={'parsed':False,'names':[],'interfaces':{v:None for v in DHCPD_INTERFACE_VARIABLES},
@@ -4242,7 +5034,8 @@ def parse_dhcpd_defaults(data):
 # lighttpd (#1603): every regular *.conf file under /etc/lighttpd is reduced, from the exact hashed bytes,
 # to the token stream app/lighttpd_commands reads (lighttpd 1.4.74 configuration lexing). Nothing is run.
 # Keys, references, operators, conditionals and integers are kept. Strings are kept only where the contract
-# reads them: include/include_shell targets, conditional selector fields and patterns, var.* values,
+# reads them: include/include_shell targets, conditional selector fields and patterns, var.* values (a key
+# without a '.' is a var.* key, as lighttpd reads it),
 # server.username and server.groupname, the piped-logger and syslog keys, keys this file references, and
 # FastCGI/SCGI extension, host and option names with their bin-path and max-procs values. A bare string
 # anywhere else (including in a file lighttpd would reject) is dropped. Every other string, including socket paths,
@@ -4268,9 +5061,18 @@ LIGHTTPD_CONDITION_OPS = ('==','!=','=~','!~','=^','=$')
 LIGHTTPD_ASSIGN = ('=','+=',':=')
 # A word right after one of these is a reference inside an expression, never a statement's key.
 LIGHTTPD_EXPRESSION = ('=','+=',':=','+','(',',','=>','==','!=','=~','!~','=^','=$')
+# server.username/server.groupname literals looked up through NSS per file (#1603 increment 5).
+LIGHTTPD_ACCOUNT_KEYS = ('server.username','server.groupname')
+LIGHTTPD_ACCOUNTS = 16
+LIGHTTPD_ACCOUNT_NAME = 256
 _LIGHTTPD_KEY = re.compile(r'[A-Za-z_][A-Za-z0-9_.\-]*')
 _LIGHTTPD_COND = re.compile(r'\$[A-Z_]+')
 _LIGHTTPD_OPS = ('=>','+=',':=','==','!=','=~','!~','=^','=$')
+
+
+def _lighttpd_name(word):
+    """lighttpd prefixes var. to a key without a '.', as app/lighttpd_commands.key_name does."""
+    return word if '.' in word else 'var.'+word
 
 
 def lighttpd_reads(path):
@@ -4319,8 +5121,58 @@ def _lighttpd_tokens(text):
     return out
 
 
-def parse_lighttpd(data):
-    """Reduce one lighttpd configuration file to app/lighttpd_commands tokens. Nothing is executed."""
+def lighttpd_account_names(tokens):
+    """The literal user and group names a file assigns to server.username/server.groupname with = or :=, as
+    app/persistence.lighttpd_account_names reads them. A value continued by '+' is built at evaluation time and is
+    not a candidate. Names lighttpd's getpwnam/getgrnam could not take, or the contract's passwd text could not
+    hold, are left out."""
+    users=[];groups=[]
+    for index in range(len(tokens)-2):
+        (k0,v0,_),(k1,v1,_),(k2,v2,_)=tokens[index][:3],tokens[index+1][:3],tokens[index+2][:3]
+        if k0!='word' or v0 not in LIGHTTPD_ACCOUNT_KEYS or k1!='op' or v1 not in ('=',':=') or k2!='str':continue
+        if index and tokens[index-1][0]=='op' and tokens[index-1][1] in LIGHTTPD_EXPRESSION:continue
+        if index+3<len(tokens) and tokens[index+3][:2]==['op','+']:continue
+        if not 0<len(v2)<=LIGHTTPD_ACCOUNT_NAME or ':' in v2 or not v2.isprintable():continue
+        names=users if v0=='server.username' else groups
+        if v2 not in names:names.append(v2)
+    return users,groups
+
+
+def lighttpd_accounts(result,redacted_names,deadline=None):
+    """NSS lookups, bounded by the inventory deadline, of the literal server.username/server.groupname values this
+    file assigns, as lighttpd resolves them with getpwnam/getgrnam when it drops privileges (#1603). Only those
+    names are looked up and only uid/gid leave the host; a name without an entry is left out. A redacted candidate
+    cannot be looked up by its real name, so the lookups are then reported incomplete."""
+    import grp,pwd
+    users,groups=lighttpd_account_names(result['tokens'])
+    if len(users)>LIGHTTPD_ACCOUNTS or len(groups)>LIGHTTPD_ACCOUNTS or redacted_names:
+        result['accounts']={'passwd':{},'group':{},'complete':False};return
+    passwd={};table={};state={'done':False,'stop':False}
+    def expired():return deadline is not None and (state['stop'] or time.monotonic()>deadline)
+    def work():
+        for name in users:
+            if expired():return
+            try:entry=pwd.getpwnam(name);passwd[name]=[entry.pw_uid,entry.pw_gid]
+            except (KeyError,UnicodeError,ValueError,OverflowError):pass
+        for name in groups:
+            if expired():return
+            try:table[name]=grp.getgrnam(name).gr_gid
+            except (KeyError,UnicodeError,ValueError,OverflowError):pass
+        state['done']=not expired()
+    if deadline is None:work()
+    elif users or groups:
+        # A slow NSS backend (LDAP, SSSD) cannot be interrupted, so the lookups run on a daemon thread and the
+        # capture waits only until the inventory deadline. Past it nothing is reported as found or missing.
+        worker=threading.Thread(target=work,name='lighttpd-nss',daemon=True);worker.start()
+        worker.join(max(0.0,deadline-time.monotonic()));state['stop']=True
+    else:state['done']=True
+    if state['done']:result['accounts']={'passwd':dict(passwd),'group':dict(table),'complete':True}
+    else:result['accounts']={'passwd':{},'group':{},'complete':False}
+
+
+def parse_lighttpd(data,deadline=None):
+    """Reduce one lighttpd configuration file to app/lighttpd_commands tokens. Nothing is executed.
+    ``deadline`` (time.monotonic()) bounds the server.username/server.groupname lookups."""
     result={'parsed':False,'tokens':[],'truncated':False,'dropped':0,'redacted':False}
     if len(data)>LIGHTTPD_TEXT_LIMIT or b'\x00' in data:return result
     try:text=data.decode('utf-8')
@@ -4330,7 +5182,7 @@ def parse_lighttpd(data):
     if isinstance(tokens,tuple):
         result['tokens'].append(list(tokens));return result
     if len(tokens)>LIGHTTPD_TOKEN_LIMIT:result['truncated']=True;tokens=tokens[:LIGHTTPD_TOKEN_LIMIT]
-    referenced={value for index,(kind,value,_) in enumerate(tokens) if kind=='word' and index and
+    referenced={_lighttpd_name(value) for index,(kind,value,_) in enumerate(tokens) if kind=='word' and index and
                 (tokens[index-1][0]=='op' and tokens[index-1][1] in LIGHTTPD_EXPRESSION or
                  tokens[index-1][:2] in (['word','include'],['word','include_shell']))}
     # Names a credential-named key's value is built from (bind-pw = var.x, pass = "a" + server.tag) carry that
@@ -4340,21 +5192,22 @@ def parse_lighttpd(data):
         return tokens[at][0]=='word' and at+1<len(tokens) and tokens[at+1][0]=='op' and tokens[at+1][1] in LIGHTTPD_ASSIGN
     for index in range(len(tokens)):
         if not assigned(index):continue
-        names=sources.setdefault(tokens[index][1],set())
+        names=sources.setdefault(_lighttpd_name(tokens[index][1]),set())
         for at in range(index+2,len(tokens)):
             kind,value,_=tokens[at]
             if assigned(at) or kind=='op' and value not in LIGHTTPD_EXPRESSION and value!=')':break
-            if kind=='word':names.add(value)
+            if kind=='word':names.add(_lighttpd_name(value))
     tainted=set();pending=[name for name in sources if LIGHTTPD_CREDENTIAL_KEY.search(name)]
     while pending:
         for name in sources.get(pending.pop(),()):
             if name not in tainted:tainted.add(name);pending.append(name)
-    out=result['tokens']
+    out=result['tokens'];redacted_at=set()
     def keep(token):
         kept,redacted=redact_cron_command(token[1])
         # lighttpd strings cannot end in a backslash, so a redacted one that does is not representable.
         if len(kept)>LIGHTTPD_STRING_LIMIT or kept.endswith('\\'):result['truncated']=True;return False
         result['redacted']=result['redacted'] or redacted
+        if redacted:redacted_at.add(len(out))
         out.append(['str',kept,token[2]]);return True
     def drop(token):
         result['dropped']+=1;out.append(['drop',None,token[2]])
@@ -4401,8 +5254,9 @@ def parse_lighttpd(data):
                 rhs['depth']-=1;out.append(token);continue
             rhs=None
         if kind=='word' and nxt is not None and nxt[0]=='op' and nxt[1] in LIGHTTPD_ASSIGN:
-            mode=('drop' if value in tainted else
-                  'keep' if value in LIGHTTPD_KEPT_KEYS or ((value.startswith('var.') or value in referenced) and not LIGHTTPD_CREDENTIAL_KEY.search(value))
+            name=_lighttpd_name(value)
+            mode=('drop' if name in tainted else
+                  'keep' if name in LIGHTTPD_KEPT_KEYS or ((name.startswith('var.') or name in referenced) and not LIGHTTPD_CREDENTIAL_KEY.search(name))
                   else 'backend' if value in LIGHTTPD_BACKEND_KEYS else 'drop')
             rhs={'mode':mode,'depth':0,'expect':None,'bin':None};stmt=None;out.append(token);continue
         if kind=='str':
@@ -4420,6 +5274,10 @@ def parse_lighttpd(data):
         elif stmt=='value' and [kind,value]==['op','+']:stmt='expr'
         else:stmt=None
         out.append(token)
+    if not result['truncated']:
+        # A redacted literal assigned to server.username/server.groupname is not looked up under its kept text.
+        redacted_names=[at for at in redacted_at if at>=2 and out[at-2][0]=='word' and out[at-2][1] in LIGHTTPD_ACCOUNT_KEYS]
+        lighttpd_accounts(result,redacted_names,deadline)
     return result
 
 
@@ -4546,6 +5404,64 @@ def lvm_host_tag_files(report,deadline,gap,capture):
     except OSError:gap(root,'LVM configuration directory inaccessible or symlinked')
 
 
+# Hook program bits (#1524 increment 5): dkms runs a POST_ADD/PRE_BUILD/POST_BUILD/PRE_INSTALL/POST_INSTALL/
+# POST_REMOVE value only when [[ -x ${run%% *} ]] holds for $dkms_tree/<module>/<version>/{source|build}/<value>;
+# source links to $source_tree/<module>-<version> and build is a cp -a copy of it. For each captured module
+# dkms.conf, the first word of every literal hook assignment in its reported lines names a path inside that
+# source tree. Each is resolved from the already-open directory one component at a time with O_NOFOLLOW; only
+# its lstat kind and, for a regular file, whether any execute bit is set (root's -x) are reported. Contents are
+# never read, symlinks are never followed and nothing is run. Values with expansions, quotes inside, globs,
+# '.'/'..' components or other characters are skipped, so the controller leaves those hooks unknown.
+DKMS_HOOK_VARIABLES = ('POST_ADD','PRE_BUILD','POST_BUILD','PRE_INSTALL','POST_INSTALL','POST_REMOVE')
+DKMS_HOOK_ASSIGNMENT = re.compile(r'[ \t]*(?:'+'|'.join(DKMS_HOOK_VARIABLES)+r')(?:\[0\])?=(.*)')
+DKMS_HOOK_PATH = re.compile(r'[A-Za-z0-9_.+-]+(?:/[A-Za-z0-9_.+-]+){0,15}')
+DKMS_HOOK_LIMIT = 16
+
+
+def dkms_hook_paths(lines):
+    """The relative program paths literal hook assignments in reported dkms.conf lines name, sorted and bounded."""
+    found=set()
+    for item in lines:
+        match=DKMS_HOOK_ASSIGNMENT.fullmatch(item['text'])
+        if not match:continue
+        value=match.group(1).rstrip(' \t')
+        if len(value)>=2 and value[0]==value[-1] and value[0] in '"\'':value=value[1:-1]
+        words=value.split()
+        if not words:continue
+        first=words[0].lstrip('/')
+        if len(first)>1024 or not DKMS_HOOK_PATH.fullmatch(first):continue
+        if any(part in ('.','..') for part in first.split('/')):continue
+        found.add(first)
+    return sorted(found)[:DKMS_HOOK_LIMIT]
+
+
+def dkms_hook_bits(directory_fd,relative):
+    """lstat one hook path below an open source directory without following any symlink."""
+    parts=relative.split('/')
+    fds=[]
+    try:
+        current=directory_fd
+        for index,part in enumerate(parts):
+            try:info=os.stat(part,dir_fd=current,follow_symlinks=False)
+            except FileNotFoundError:return {'path':relative,'kind':'absent','executable':None}
+            except NotADirectoryError:return {'path':relative,'kind':'absent','executable':None}
+            if stat.S_ISLNK(info.st_mode):return {'path':relative,'kind':'symlink','executable':None}
+            if index==len(parts)-1:
+                if stat.S_ISREG(info.st_mode):
+                    return {'path':relative,'kind':'regular','executable':bool(info.st_mode&0o111)}
+                return {'path':relative,'kind':'directory' if stat.S_ISDIR(info.st_mode) else 'other','executable':None}
+            if not stat.S_ISDIR(info.st_mode):return {'path':relative,'kind':'absent','executable':None}
+            child=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=current)
+            fds.append(child)
+            now=os.fstat(child)
+            if (now.st_dev,now.st_ino)!=(info.st_dev,info.st_ino):return {'path':relative,'kind':'unreadable','executable':None}
+            current=child
+    except OSError:return {'path':relative,'kind':'unreadable','executable':None}
+    finally:
+        for fd in fds:os.close(fd)
+    return {'path':relative,'kind':'unreadable','executable':None}
+
+
 def dkms_module_confs(report,deadline,gap,capture):
     """Capture /usr/src/<module>-<version>/dkms.conf only (#1524): one listing of /usr/src, never a walk of
     the source trees. Read-only; each directory is opened with O_NOFOLLOW and verified against its lstat identity,
@@ -4576,6 +5492,10 @@ def dkms_module_confs(report,deadline,gap,capture):
                         if captured>=DKMS_SOURCE_LIMIT:gap(root,'DKMS module configuration limit reached');break
                         captured+=1
                         capture(child,path,DKMS_MODULE_CONF)
+                        row=report['entries'][-1] if report['entries'] else None
+                        conf=str(path/DKMS_MODULE_CONF)
+                        if row and row['path']==conf and row.get('kind')=='regular' and (row.get('dkms') or {}).get('parsed'):
+                            row['dkms']['hook_programs']=[dkms_hook_bits(child,rel) for rel in dkms_hook_paths(row['dkms']['lines'])]
                     finally:os.close(child)
                 except TimeoutError:raise
                 except (OSError,ValueError):gap(path,'DKMS source directory inaccessible or changed')
@@ -4656,14 +5576,70 @@ def inspect_systemctl_release(bounded, deadline):
     return {'state': 'observed', 'release': int(match[1])}
 
 
-def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
+SYSTEMD_BOOTED_MARKER = '/run/systemd/system'
+
+
+def inspect_systemd_manager(bounded, deadline):
+    """Read the running systemd manager's (PID 1) release with one bounded property query.
+
+    ``systemctl show`` without a unit reads manager properties from PID 1 and
+    starts, stops or reloads nothing. Only the normalized release is kept.
+    """
+    # sd_booted(3): the running init is systemd only when this directory exists.
+    try:
+        if not stat.S_ISDIR(os.lstat(SYSTEMD_BOOTED_MARKER).st_mode):
+            return {'state': 'not_booted'}
+    except FileNotFoundError:
+        return {'state': 'not_booted'}
+    except OSError:
+        return {'state': 'unavailable'}
+    remaining = min(2, deadline - time.monotonic())
+    if remaining <= 0:
+        return {'state': 'unavailable'}
+    try:
+        output, _ = bounded(
+            ['systemctl', 'show', '--property=Version', '--value'], timeout=remaining, limit=4096,
+            env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C', 'SYSTEMD_COLORS': '0', 'SYSTEMD_PAGER': ''},
+        )
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+        return {'state': 'unavailable'}
+    if len(output) > 4096 or '\x00' in output:
+        return {'state': 'unrecognized'}
+    lines = output.rstrip('\n').split('\n')
+    # The Version property is the build's version string, e.g. 255.4-1ubuntu8.12, 252-46.el9_5.2 or 219.
+    match = re.fullmatch(r'([1-9][0-9]{0,3})(?:[.~+-][\x21-\x7e]{1,127})?', lines[0].rstrip(' \t\r')) if len(lines) == 1 else None
+    if not match:
+        return {'state': 'unrecognized'}
+    return {'state': 'observed', 'release': int(match[1])}
+
+
+PERSISTENCE_ENTRY_LIMIT = 1024
+PERSISTENCE_ENTRY_BYTES = 1_000_000
+
+
+def persistence_entry_budget(value=None):
+    # Omission keeps the old controller/agent wire contract.
+    if value is None:
+        return 256
+    if type(value) is not int or not 1 <= value <= PERSISTENCE_ENTRY_LIMIT:
+        raise ValueError('Invalid persistence entry budget')
+    return value
+
+
+def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_limit=None):
+    limit = persistence_entry_budget(entry_limit)
     paths=[] if custom_paths is None else custom_paths
     scope=validate_custom_paths(paths)
     report={'scope':scope,'entries':[],'entries_examined':0,
             'skipped':0,'gaps':[],'missing_roots':[],'state':'incomplete'}
     # The order the walk met each request-key drop-in it captured (#1632). scan_entries keeps the
     # unsorted scandir() stream, which is the readdir() order /sbin/request-key reads them in.
+    if entry_limit is not None:report['entry_limit']=limit
+    visited_roots=set();current_root=None
+    entry_bytes=0
     if cron_jobs:report['request_key_order']=[]
+    request_key_md5={};lvm_md5={};autofs_md5={}
+    fail2ban_reports=[]
     # Each fully listed D-Bus service directory's captured *.service names, in readdir() order (#1874 increment 3).
     if cron_jobs:report['dbus_service_order']={}
     def gap(path,reason):
@@ -4682,9 +5658,14 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         runit_directories['entries'].append({'path': path_text, 'mode': stat.S_IMODE(os.fstat(fd).st_mode)})
 
     def capture(directory_fd,directory,name):
+        nonlocal entry_bytes
         path=directory/name;fd=None;form=cron_format(path) if cron_jobs else None;at_name=at_job_name(path) if cron_jobs else None;anacron=cron_jobs and str(path)==ANACRONTAB;tcpw=cron_jobs and str(path) in TCP_WRAPPERS_FILES;kdump=cron_jobs and str(path)==KDUMP_CONF;request_key=cron_jobs and request_key_reads(str(path));autofs=cron_jobs and str(path)==AUTOFS_MASTER;clamav=CLAMAV_FILES.get(str(path)) if cron_jobs else None;lvm=cron_jobs and lvm_reads(str(path));rsnapshot=cron_jobs and str(path)==RSNAPSHOT_CONF;content=bytearray() if form or at_name or anacron or tcpw or kdump or request_key or autofs or clamav or lvm or rsnapshot else None
         dovecot=cron_jobs and dovecot_reads(str(path))
         if dovecot and content is None:content=bytearray()
+        autofs_config=cron_jobs and autofs_config_reads(str(path))
+        if autofs_config and content is None:content=bytearray()
+        ifplugd_defaults=cron_jobs and str(path)==IFPLUGD_DEFAULTS
+        if ifplugd_defaults and content is None:content=bytearray()
         swanctl=cron_jobs and swanctl_reads(str(path))
         if swanctl and content is None:content=bytearray()
         ipsec_conf=cron_jobs and ipsec_conf_reads(str(path))
@@ -4715,7 +5696,13 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
         if dkms and content is None:content=bytearray()
         dbus=cron_jobs and dbus_service_file(str(path))
         if dbus and content is None:content=bytearray()
-        if len(report['entries'])>=256 or time.monotonic()>deadline:
+        fail2ban=cron_jobs and fail2ban_reads(str(path))
+        if fail2ban and content is None:content=bytearray()
+        syslog_ng_options=cron_jobs and str(path) in SYSLOG_NG_OPTION_FILES
+        if syslog_ng_options and content is None:content=bytearray()
+        syslog_ng=cron_jobs and syslog_ng_reads(str(path))
+        if syslog_ng and content is None:content=bytearray()
+        if len(report['entries'])>=limit or time.monotonic()>deadline:
             raise TimeoutError('Persistence inventory budget exhausted')
         try:
             before=os.stat(name,dir_fd=directory_fd,follow_symlinks=False)
@@ -4758,6 +5745,10 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 row['request_key']=parse_request_key(bytes(content))
             if autofs and row['kind']=='regular':
                 row['autofs']=parse_autofs_master(bytes(content))
+            if autofs_config and row['kind']=='regular':
+                row['autofs_config']=reduce_autofs_config(bytes(content),str(path)!=AUTOFS_CONF)
+            if ifplugd_defaults and row['kind']=='regular':
+                row['ifplugd_defaults']=reduce_ifplugd_defaults(bytes(content))
             if clamav and row['kind']=='regular':
                 row['clamav']=parse_clamav_conf(bytes(content),clamav)
             if lvm and row['kind']=='regular':
@@ -4773,11 +5764,11 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
             if ipsec_conf and row['kind']=='regular':
                 row['ipsec_conf']=parse_ipsec_conf(bytes(content))
             if lighttpd and row['kind']=='regular':
-                row['lighttpd']=parse_lighttpd(bytes(content))
+                row['lighttpd']=parse_lighttpd(bytes(content),deadline)
             if postgresql and row['kind']=='regular':
                 row['postgresql']=parse_postgresql(bytes(content),str(path))
             if collectd and row['kind']=='regular':
-                row['collectd']=parse_collectd(bytes(content))
+                row['collectd']=parse_collectd(bytes(content),deadline)
             if dhcpd and row['kind']=='regular':
                 row['dhcpd']=parse_dhcpd(bytes(content))
             if dhcpd_defaults and row['kind']=='regular':
@@ -4796,14 +5787,33 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 row['dkms']=parse_dkms_conf(bytes(content))
             if dbus and row['kind']=='regular':
                 row['dbus_service']=parse_dbus_service(bytes(content))
+            if fail2ban and row['kind']=='regular':
+                row['fail2ban']=parse_fail2ban_ini(bytes(content))
+            if syslog_ng_options and row['kind']=='regular':
+                row['syslog_ng_options']=parse_syslog_ng_options(bytes(content))
+            if syslog_ng and row['kind']=='regular':
+                row['syslog_ng']=parse_syslog_ng_config(bytes(content))
+            encoded_size=len(json.dumps(row).encode())
+            if entry_bytes+encoded_size>PERSISTENCE_ENTRY_BYTES:
+                raise TimeoutError('Persistence inventory byte budget exhausted')
+            entry_bytes+=encoded_size
             report['entries'].append(row)
+            if fail2ban and row['kind']=='regular':fail2ban_reports.append(row['fail2ban'])
             if request_key and row['kind']=='regular' and str(directory)==REQUEST_KEY_DIR:
                 report['request_key_order'].append(str(path))
+            if request_key and row['kind']=='regular':
+                request_key_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
+            if lvm and row['kind']=='regular':
+                lvm_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
+            if (autofs or autofs_config) and row['kind']=='regular' and str(path) in AUTOFS_DPKG_PATHS:
+                autofs_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
+        except TimeoutError:raise
         except (OSError,ValueError) as error:gap(path,type(error).__name__)
         finally:
             if fd is not None:os.close(fd)
     try:
         for value in PERSISTENCE_ROOTS:
+            current_root=value;visited_roots.add(value)
             path=Path(value)
             # A data root is built in only when no saved custom path equals it: an exact custom root stays in
             # scope as custom and is walked once by the custom-path loop below (#1835 review).
@@ -4815,10 +5825,14 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                 # Only RPM-family data-directory postgresql.conf and postgresql.auto.conf (#1597 increment 5).
                 if value in scope and value not in paths:postgresql_rpm_clusters(report,deadline,gap,capture)
                 continue
+            # A saved custom path at, inside or above it walks the cloud-init script directories instead.
+            if value==CLOUD_INIT_SCRIPTS_ROOT and (value not in scope or value in paths):continue
             if value in DBUS_SERVICE_DIRS:
                 # Only top-level *.service files, never a walk of /usr or /lib (#1874 increment 2).
                 if value in scope and value not in paths:dbus_service_files(report,deadline,gap,capture,value,cron_jobs)
                 continue
+            # A saved custom path at, inside or above it walks the generated Exim directory instead.
+            if value==EXIM_GENERATED_ROOT and (value not in scope or value in paths):continue
             # Saved custom paths this root now covers keep their own traversal depth.
             anchors=tuple(p for p in paths if promoted_custom_path(p) and p.startswith(value+'/'))
             if value in SYMLINK_RECORDED_ROOTS:
@@ -4827,6 +5841,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                         if stat.S_ISLNK(os.stat(path.name,dir_fd=parent,follow_symlinks=False).st_mode):
                             capture(parent,path.parent,path.name);continue
                 except FileNotFoundError:report['missing_roots'].append(value);continue
+                except TimeoutError:raise
                 except OSError:gap(path,'Persistence root inaccessible');continue
             try:
                 with scan_root(path) as fd:
@@ -4836,8 +5851,10 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                         for directory_fd,directory,name in iterator:capture(directory_fd,directory,name)
                     finally:iterator.close()
             except FileNotFoundError:report['missing_roots'].append(value)
+            except TimeoutError:raise
             except OSError:gap(path,'Persistence root inaccessible or symlinked')
         for value in PERSISTENCE_FILES:
+            current_root=value;visited_roots.add(value)
             path=Path(value)
             try:
                 with scan_root(path.parent) as fd:
@@ -4845,11 +5862,17 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
                     except FileNotFoundError:report['missing_roots'].append(value);continue
                     capture(fd,path.parent,path.name)
             except FileNotFoundError:report['missing_roots'].append(value)
+            except TimeoutError:raise
             except OSError:gap(path,'Persistence file parent inaccessible')
-        if lvm_tag_listing(paths):lvm_host_tag_files(report,deadline,gap,capture)
+        if lvm_tag_listing(paths):
+            current_root=LVM_TAG_ROOT;visited_roots.add(current_root)
+            lvm_host_tag_files(report,deadline,gap,capture)
         # Only the built-in listing: a saved custom /usr/src keeps its own walk, which already captures the files.
-        if dkms_source_listing(paths) and DKMS_SOURCE_ROOT in scope:dkms_module_confs(report,deadline,gap,capture)
+        if dkms_source_listing(paths) and DKMS_SOURCE_ROOT in scope:
+            current_root=DKMS_SOURCE_ROOT;visited_roots.add(current_root)
+            dkms_module_confs(report,deadline,gap,capture)
         for value in paths:
+            current_root=value;visited_roots.add(value)
             if promoted_custom_path(value):continue
             path=Path(value);selected=False
             try:
@@ -4875,8 +5898,25 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
             except FileNotFoundError:
                 if selected:gap(path,'Custom directory disappeared during traversal')
                 else:report['missing_roots'].append(value)
+            except TimeoutError:raise
             except (OSError,ValueError):gap(path,'Custom path inaccessible, symlinked ancestor or replaced directory')
-    except TimeoutError:gap('Inventory','Persistence inventory budget exhausted')
+    except TimeoutError:
+        report['unwalked_roots']=[root for root in scope if root==current_root or root not in visited_roots]
+        # Existing consumers use the Inventory: prefix to keep absent files in
+        # later roots unobserved. Retain that global marker even when gaps fill.
+        gap('Inventory','Persistence inventory budget exhausted')
+        marker='Inventory: Persistence inventory budget exhausted'
+        if marker not in report['gaps']:report['gaps'][-1]=marker
+        gap(current_root or 'Inventory','This root may be partial; later scope was not walked')
+    fail2ban_finalize(fail2ban_reports)
+    if request_key_md5 and not _bridge().rpm_backend():
+        report['request_key_dpkg']=request_key_dpkg(request_key_md5,deadline)
+    if lvm_md5 and not _bridge().rpm_backend():
+        report['lvm_dpkg']=dpkg_evidence(lvm_md5,deadline,LVM_DPKG_FILES)
+    if autofs_md5 and not _bridge().rpm_backend():
+        report['autofs_dpkg']=dpkg_evidence(autofs_md5,deadline,AUTOFS_DPKG_FILES)
+    if cron_jobs and any(row['path']==IFPLUGD_DEFAULTS and 'ifplugd_defaults' in row for row in report['entries']):
+        report['ifplugd_host']=ifplugd_host_observation(deadline)
     report['state']='incomplete' if report['gaps'] else 'collected'
     return report
 
@@ -4885,9 +5925,10 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False):
 SECURITY_INSPECTION_REPORT_LIMIT = 2_000_000
 
 
-def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False):
+def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False,*,entry_limit=None):
     """Local database comparison and metadata-only startup inventory; no remediation."""
     validate_inspection(packages,persistence,custom_paths)
+    persistence_entry_budget(entry_limit)
     bridge=_bridge();bounded,rpm_backend=bridge.bounded,bridge.rpm_backend
     report={'version':1,'started':time.time(),'state':'incomplete','trust_basis':'target_local_package_database',
             'packages':[],'gaps':[],'persistence':None,
@@ -4932,24 +5973,38 @@ def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False
             row['gaps'].append(type(error).__name__+': package verification unavailable or interrupted')
         if time.monotonic()>deadline:
             report['gaps'].append('Inspection time budget exhausted; remaining packages not examined');break
-    if persistence:report['persistence']=persistence_inventory(min(deadline,time.monotonic()+15),custom_paths,cron_jobs is True)
+    if persistence:
+        options={} if entry_limit is None else {'entry_limit':entry_limit}
+        report['persistence']=persistence_inventory(min(deadline,time.monotonic()+15),custom_paths,cron_jobs is True,**options)
     incomplete=report['gaps'] or any(row['state']=='incomplete' for row in report['packages']) or (persistence and report['persistence']['state']=='incomplete')
     report['state']='incomplete' if incomplete else 'collected'
     context = report['persistence']
     if context is not None and cron_jobs is True and '/etc/systemd/system' in context['scope']:
         context['systemctl_release'] = inspect_systemctl_release(bounded, deadline)
+        context['systemd_manager'] = inspect_systemd_manager(bounded, deadline)
         report['finished'] = time.time()
         # Keep the same inspection receipt bound as the controller (app/incidents.py).
-        if len(json.dumps(report)) <= 2_000_000:
+        if len(json.dumps(report).encode()) <= SECURITY_INSPECTION_REPORT_LIMIT:
             return report
-        del context['systemctl_release']
+        del context['systemctl_release'], context['systemd_manager']
     report['finished']=time.time()
     inventory = report['persistence']
-    if inventory is not None and 'runit_directories' in inventory and len(json.dumps(report)) > SECURITY_INSPECTION_REPORT_LIMIT:
+    if inventory is not None and 'runit_directories' in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
         # The optional directory report must not displace the existing file receipt.
         inventory['runit_directories'] = {'entries': [], 'truncated': True}
-        if len(json.dumps(report)) > SECURITY_INSPECTION_REPORT_LIMIT:
+        if len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory['runit_directories']
+    if inventory is not None and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
+        # Never send an oversized receipt that the controller must reject. Do
+        # not retain partial derived order/provenance links without their files.
+        report['persistence']={
+            'scope':inventory['scope'], 'entries':[], 'entries_examined':inventory['entries_examined'],
+            'skipped':max(1,inventory['skipped']), 'missing_roots':inventory['missing_roots'],
+            'state':'incomplete', 'unwalked_roots':inventory['scope'],
+            'gaps':['Inventory: Inspection receipt byte budget exhausted; file inventory unavailable for the named unwalked roots'],
+        }
+        if entry_limit is not None:report['persistence']['entry_limit']=entry_limit
+        report['state']='incomplete'
     return report
 
 

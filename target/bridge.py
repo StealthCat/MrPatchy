@@ -173,6 +173,107 @@ def ssh_posture():
     except (OSError,ValueError,RuntimeError):return dict(result,error='collection_failed')
 
 
+# Read-only SELinux/AppArmor status for the posture_mac rule family (#2429, part of #335).
+# Fixed kernel/config paths only; no command runs and nothing is written. Only modes and
+# profile counts leave the target: never profile names, paths or file content.
+MAC_PATHS={
+    'selinux_enforce':'/sys/fs/selinux/enforce',
+    'selinux_config':'/etc/selinux/config',
+    'apparmor_module':'/sys/module/apparmor',
+    'apparmor_enabled':'/sys/module/apparmor/parameters/enabled',
+    'lsm':'/sys/kernel/security/lsm',
+    'apparmor_profiles':'/sys/kernel/security/apparmor/profiles',
+}
+MAC_SMALL_LIMIT=4096
+MAC_CONFIG_LIMIT=65536
+MAC_PROFILES_LIMIT=16*1024*1024
+MAC_MAX_PROFILES=100000
+# AppArmor profile modes as the kernel prints them. kill enforces (and kills on denial);
+# unconfined profiles confine nothing. Any other mode is not interpreted.
+MAC_ENFORCE_MODES=('enforce','kill')
+MAC_COMPLAIN_MODES=('complain',)
+MAC_NEUTRAL_MODES=('unconfined',)
+MAC_PROFILE_LINE=re.compile(rb'(?:[^\n]*) \(([a-z_]{1,32})\)')
+
+
+def mac_read(path,limit,nofollow=False):
+    """Read at most ``limit`` bytes; raise ValueError when the file is larger. securityfs
+    and sysfs report size 0, so read until EOF instead of trusting stat."""
+    fd=os.open(path,os.O_RDONLY|os.O_CLOEXEC|os.O_NOCTTY|(os.O_NOFOLLOW if nofollow else 0))
+    try:
+        if nofollow and not stat.S_ISREG(os.fstat(fd).st_mode):raise ValueError('not a regular file')
+        chunks=[];size=0
+        while True:
+            chunk=os.read(fd,min(65536,limit+1-size))
+            if not chunk:break
+            chunks.append(chunk);size+=len(chunk)
+            if size>limit:raise ValueError('oversized')
+        return b''.join(chunks)
+    finally:os.close(fd)
+
+
+def mac_selinux_config_mode(data):
+    """SELINUX= as libselinux's selinux_getenforcemode reads it: the first line starting with
+    the exact tag whose value begins, case-insensitively, with a known mode."""
+    for line in data.split(b'\n'):
+        if not line.startswith(b'SELINUX='):continue
+        value=line[len(b'SELINUX='):].lower()
+        for mode in ('enforcing','permissive','disabled'):
+            if value.startswith(mode.encode()):return mode
+    return None
+
+
+def mac_selinux():
+    enforce,config=MAC_PATHS['selinux_enforce'],MAC_PATHS['selinux_config']
+    mounted,configured=os.path.lexists(enforce),os.path.lexists(config)
+    if not mounted and not configured:return {'present':False}
+    if mounted:
+        try:value=mac_read(enforce,MAC_SMALL_LIMIT).strip()
+        except (OSError,ValueError):return None
+        mode={b'1':'enforcing',b'0':'permissive'}.get(value)
+        if mode is None:return None
+    else:mode='disabled'  # SELinux mounts selinuxfs whenever it is enabled
+    config_mode=None
+    if configured:
+        try:config_mode=mac_selinux_config_mode(mac_read(config,MAC_CONFIG_LIMIT,nofollow=True))
+        except (OSError,ValueError):config_mode=None
+    return {'present':True,'mode':mode,'config_mode':config_mode}
+
+
+def mac_apparmor():
+    if not os.path.isdir(MAC_PATHS['apparmor_module']):return {'present':False}
+    try:flag=mac_read(MAC_PATHS['apparmor_enabled'],MAC_SMALL_LIMIT).strip()
+    except (OSError,ValueError):return None
+    if flag not in (b'Y',b'N'):return None
+    enabled=flag==b'Y'
+    if enabled:
+        try:active=mac_read(MAC_PATHS['lsm'],MAC_SMALL_LIMIT).strip().split(b',')
+        except (OSError,ValueError):active=None  # an unreadable LSM list leaves the parameter
+        if active is not None and b'apparmor' not in active:enabled=False
+    if not enabled:return {'present':True,'enabled':False,'enforce':None,'complain':None}
+    try:data=mac_read(MAC_PATHS['apparmor_profiles'],MAC_PROFILES_LIMIT)
+    except (OSError,ValueError):return None
+    enforce=complain=0
+    lines=[line for line in data.split(b'\n') if line]
+    if len(lines)>MAC_MAX_PROFILES:return None
+    for line in lines:
+        match=MAC_PROFILE_LINE.fullmatch(line)
+        if not match:return None
+        mode=match[1].decode()
+        if mode in MAC_ENFORCE_MODES:enforce+=1
+        elif mode in MAC_COMPLAIN_MODES:complain+=1
+        elif mode not in MAC_NEUTRAL_MODES:return None
+    return {'present':True,'enabled':True,'enforce':enforce,'complain':complain}
+
+
+def mac_posture():
+    """Bounded SELinux/AppArmor status in the posture_mac evidence shape. A framework whose
+    status cannot be read or is not understood is reported as None (not checked)."""
+    result={'version':1,'collected_at':time.time(),'source':'selinuxfs, /etc/selinux/config, AppArmor securityfs'}
+    try:return dict(result,selinux=mac_selinux(),apparmor=mac_apparmor())
+    except Exception:return dict(result,error='collection_failed')
+
+
 def run(args, timeout=1800):
     out,err=bounded(args,timeout=timeout,env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C','DEBIAN_FRONTEND':'noninteractive'})
     return (out+err)[-20000:]
@@ -411,10 +512,35 @@ def package_owners(paths):
     return {'version':1,'backend':'rpm' if rpm else 'dpkg','owners':owners,'incomplete':incomplete}
 
 
+ROLLBACK_ADAPTER=Path('/etc/mrpatchy/rollback')
+
+
+def rollback_adapter_error(info):
+    if stat.S_ISLNK(info.st_mode):
+        return 'symlink'
+    if not stat.S_ISREG(info.st_mode):
+        return 'not_regular'
+    if info.st_uid != 0:
+        return 'owner'
+    if info.st_mode & 0o022:
+        return 'writable'
+    if not info.st_mode & stat.S_IXUSR:
+        return 'not_executable'
+    return None
+
+
+def rollback_adapter_status():
+    try:
+        return rollback_adapter_error(ROLLBACK_ADAPTER.lstat())
+    except FileNotFoundError:
+        return 'missing'
+    except OSError:
+        return 'unavailable'
+
+
 def recovery_hook(operation,identifier):
-    hook=Path('/etc/mrpatchy/rollback')
-    info=hook.stat()
-    if not hook.is_file() or hook.is_symlink() or info.st_uid!=0 or info.st_mode & 0o022 or not info.st_mode & 0o100:
+    hook=ROLLBACK_ADAPTER
+    if rollback_adapter_error(hook.lstat()):
         raise ValueError('Rollback adapter must be a root-owned, non-writable executable')
     if operation not in ('snapshot','rollback','probe') or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,100}',identifier):raise ValueError('Invalid recovery operation')
     output,_diagnostics=bounded(
@@ -723,13 +849,20 @@ def agent_status():
             'active':active_code==0 and active=='active','enabled':enabled_code==0 and enabled=='enabled',
             'unit_path':values.get('FragmentPath'),'dropins':values.get('DropInPaths','').split()}
 
-def spool_configuration(path):
+def spool_settings(path):
+    """Return the stored spool.json bytes (None when absent) and effective settings."""
     agent=managed('agent')
     try:
         info = path.lstat()
     except FileNotFoundError:
-        return None, agent.DEFAULT_SPOOL_BATCH_BYTES
-    return agent.read_spool_config(path, info)
+        return None, {'batch_limit_bytes': agent.DEFAULT_SPOOL_BATCH_BYTES,
+                      'capacity_bytes': agent.SPOOL_CAPACITY_BYTES,
+                      'reserve_bytes': agent.DEFAULT_SPOOL_RESERVE_BYTES}
+    return agent.read_spool_settings(path, info)
+
+def spool_configuration(path):
+    data, settings = spool_settings(path)
+    return data, settings['batch_limit_bytes']
 
 def spool_service_active():
     state, diagnostics = bounded(
@@ -742,13 +875,21 @@ def spool_service_active():
     return state == 'active'
 
 def spool_config_status():
-    _, limit = spool_configuration(ROOT / 'spool.json')
-    return {'version': 1, 'batch_limit_bytes': limit, 'active': spool_service_active()}
+    _, settings = spool_settings(ROOT / 'spool.json')
+    return {'version': 1, **settings, 'active': spool_service_active()}
 
-def configure_spool(batch_limit_bytes):
+def configure_spool(batch_limit_bytes, capacity_bytes=None, reserve_bytes=None):
+    """Persist validated spool settings and restart the collector (#519, #1937).
+
+    Omitted capacity and reserve mean the defaults, as for requests from older controllers."""
     if type(batch_limit_bytes) is not int or not 16*1024<=batch_limit_bytes<=1024*1024:
         raise ValueError('Spool batch limit must be an integer from 16384 through 1048576 bytes')
-    config={'version':1,'batch_limit_bytes':batch_limit_bytes}
+    agent = managed('agent')
+    try:
+        config = agent.spool_config_document(batch_limit_bytes, capacity_bytes, reserve_bytes)
+    except ValueError:
+        raise ValueError('Spool capacity must be an integer from %d through %d bytes and the free-space reserve from 0 through %d bytes'
+                         % (agent.MIN_SPOOL_CAPACITY_BYTES, agent.MAX_SPOOL_CAPACITY_BYTES, agent.MAX_SPOOL_RESERVE_BYTES)) from None
     path = ROOT / 'spool.json'
     previous, _ = spool_configuration(path)
     was_active = spool_service_active()
@@ -777,7 +918,9 @@ def configure_spool(batch_limit_bytes):
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
             raise RuntimeError('Spool configuration failed and recovery could not be verified') from None
         raise RuntimeError('Spool configuration failed: previous configuration and service state restored') from None
-    return {'configured':True,**config}
+    return {'configured':True,'version':1,'batch_limit_bytes':batch_limit_bytes,
+            'capacity_bytes':config.get('capacity_bytes',agent.SPOOL_CAPACITY_BYTES),
+            'reserve_bytes':config.get('reserve_bytes',agent.DEFAULT_SPOOL_RESERVE_BYTES)}
 
 def handle(req):
     action = req.get('action')
@@ -828,10 +971,14 @@ def handle(req):
         return agent.evidence_preserve(req.get('id'),req.get('snapshot'),status_only=action=='evidence-status')
     if action == 'vendor-inspect':
         return managed('agent').vendor_inspect(req.get('manifest'))
-    if action == 'security-inspect-custom':
-        return managed('agent').security_inspect(req.get('packages'),req.get('persistence',True),req.get('custom_paths'),req.get('cron_jobs') is True)
-    if action == 'security-inspect':
-        return managed('agent').security_inspect(req.get('packages'),req.get('persistence',True),None,req.get('cron_jobs') is True)
+    if action in ('security-inspect-custom','security-inspect'):
+        collector=managed('agent')
+        options={}
+        if 'persistence_entry_limit' in req and hasattr(collector,'persistence_entry_budget'):
+            options['entry_limit']=req['persistence_entry_limit']
+        paths=req.get('custom_paths') if action=='security-inspect-custom' else None
+        return collector.security_inspect(req.get('packages'),req.get('persistence',True),paths,
+                                          req.get('cron_jobs') is True,**options)
     if action == 'yara-scan':
         return managed('agent').security_scan(req.get('paths'),req.get('rules'))
     if action == 'security-scan':
@@ -843,7 +990,7 @@ def handle(req):
             try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             except BlockingIOError:return {'busy':True}
             return {'busy':False}
-    if action == 'spool-config':return configure_spool(req.get('batch_limit_bytes'))
+    if action == 'spool-config':return configure_spool(req.get('batch_limit_bytes'),req.get('capacity_bytes'),req.get('reserve_bytes'))
     if action == 'spool-config-status':return spool_config_status()
     if action == 'observability':
         if type(req.get('ebpf')) is not bool:raise ValueError('Boolean eBPF setting required')
@@ -860,7 +1007,9 @@ def handle(req):
     if action == 'complete-recovery':return complete_recovery(req)
     if action == 'rollback-patch':return rollback_after_reboot(req)
     if action == 'recovery-status':
-        return {'boot_id':boot_id(),'rollback_adapter':Path('/etc/mrpatchy/rollback').is_file(),'systemd':Path('/run/systemd/system').exists()}
+        adapter_error=rollback_adapter_status()
+        return {'boot_id':boot_id(),'rollback_adapter':adapter_error is None,
+                'rollback_adapter_error':adapter_error,'systemd':Path('/run/systemd/system').exists()}
     if action == 'authorized-keys':
         keys=req.get('keys')
         if not isinstance(keys,list) or not 1<=len(keys)<=2:raise ValueError('One or two Ed25519 keys required')
@@ -930,6 +1079,9 @@ def handle(req):
     if action == 'ssh-posture':
         if set(req)!={'action'}:raise ValueError('SSH posture accepts no arguments')
         return ssh_posture()
+    if action == 'mac-posture':
+        if set(req)!={'action'}:raise ValueError('MAC posture accepts no arguments')
+        return mac_posture()
     if action == 'upgrade-offer':
         return upgrade_offer()
     if action == 'repository':

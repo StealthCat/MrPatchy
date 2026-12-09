@@ -1,3 +1,5 @@
+import pytest
+
 from app import posture
 
 NOW=1_800_000_000.0
@@ -38,6 +40,20 @@ def test_unusable_evidence_is_never_compliant():
                      ev(applicable=False),ev(applicable=False,settings={**GOOD,'passwordauthentication':'yes','permitrootlogin':'yes'}),ev(applicable=False,settings=['x'])):
         report=posture.evaluate_ssh(evidence,NOW)
         assert report['state']=='unknown' and report['counts']['pass']==0 and report['collected_at'] is None
+
+
+@pytest.mark.parametrize('at',[10**400,-10**400,2**1024,-1,0,253402300800,float('-inf')],
+                         ids=['huge','huge_negative','2^1024','negative','zero','year_10000','minus_inf'])
+def test_out_of_range_collection_time_is_unknown_not_an_exception(at):
+    # An oversized int overflows float conversion; it must fail closed like any other unusable timestamp.
+    for evidence in (ev(collected_at=at),{'applicable':False,'source':'sshd -T','collected_at':at}):
+        report=posture.evaluate_ssh(evidence,NOW)
+        assert report['state']=='unknown' and report['counts']['unknown']==len(posture.SSH_RULES) and report['collected_at'] is None
+
+
+def test_ingest_and_evaluator_share_one_collection_time_bound():
+    assert posture.valid_collected_at(posture.MAX_COLLECTED_AT-1) and not posture.valid_collected_at(posture.MAX_COLLECTED_AT)
+    assert not posture.valid_collected_at(True) and not posture.valid_collected_at(float('nan'))
 
 
 def test_not_applicable_when_daemon_absent():

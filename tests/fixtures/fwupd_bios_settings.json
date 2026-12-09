@@ -1,0 +1,71 @@
+{
+  "BiosSettings" : [
+    {
+      "Name" : "WakeOnLan",
+      "Description" : "Wake on LAN",
+      "Filename" : "/sys/class/firmware-attributes/thinklmi/attributes/WakeOnLan",
+      "BiosSettingId" : "com.thinklmi.WakeOnLan",
+      "BiosSettingCurrentValue" : "Enable",
+      "BiosSettingReadOnly" : false,
+      "BiosSettingType" : 1,
+      "BiosSettingPossibleValues" : [ "Disable", "Enable", "Primary" ]
+    },
+    {
+      "Name" : "SecureBoot",
+      "Description" : "Secure Boot",
+      "Filename" : "/sys/class/firmware-attributes/thinklmi/attributes/SecureBoot",
+      "BiosSettingId" : "com.thinklmi.SecureBoot",
+      "AppstreamId" : "org.fwupd.hsi.Uefi.SecureBoot",
+      "BiosSettingCurrentValue" : "Enable",
+      "BiosSettingReadOnly" : true,
+      "BiosSettingType" : 1,
+      "BiosSettingPossibleValues" : [ "Disable", "Enable" ]
+    },
+    {
+      "Name" : "BootDelay",
+      "Description" : "Boot delay in seconds",
+      "Filename" : "/sys/class/firmware-attributes/dell-wmi-sysman/attributes/BootDelay",
+      "BiosSettingId" : "com.dell-wmi-sysman.BootDelay",
+      "BiosSettingCurrentValue" : "0x5",
+      "BiosSettingReadOnly" : false,
+      "BiosSettingType" : 2,
+      "BiosSettingLowerBound" : 0,
+      "BiosSettingUpperBound" : 30,
+      "BiosSettingScalarIncrement" : 1
+    },
+    {
+      "Name" : "AssetTag",
+      "Description" : "Asset tag",
+      "Filename" : "/sys/class/firmware-attributes/dell-wmi-sysman/attributes/AssetTag",
+      "BiosSettingId" : "com.dell-wmi-sysman.AssetTag",
+      "BiosSettingCurrentValue" : "LAB-0042",
+      "BiosSettingReadOnly" : false,
+      "BiosSettingType" : 3,
+      "BiosSettingLowerBound" : 1,
+      "BiosSettingUpperBound" : 64
+    },
+    {
+      "Name" : "AdminPassword",
+      "Description" : "Administrator password",
+      "Filename" : "/sys/class/firmware-attributes/dell-wmi-sysman/attributes/AdminPassword",
+      "BiosSettingId" : "com.dell-wmi-sysman.AdminPassword",
+      "BiosSettingCurrentValue" : "hunter2-secret",
+      "BiosSettingReadOnly" : false,
+      "BiosSettingType" : 3,
+      "BiosSettingLowerBound" : 8,
+      "BiosSettingUpperBound" : 32
+    },
+    {
+      "Name" : "pending_reboot",
+      "Description" : "Settings will apply after system reboots",
+      "Filename" : "/sys/class/firmware-attributes/thinklmi/attributes/pending_reboot",
+      "BiosSettingId" : "com.thinklmi.pending_reboot",
+      "BiosSettingCurrentValue" : "1",
+      "BiosSettingReadOnly" : true,
+      "BiosSettingType" : 2,
+      "BiosSettingLowerBound" : 0,
+      "BiosSettingUpperBound" : 1,
+      "BiosSettingScalarIncrement" : 1
+    }
+  ]
+}

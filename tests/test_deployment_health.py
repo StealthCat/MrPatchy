@@ -140,6 +140,18 @@ def test_api_is_admin_redacted_and_read_only(admin):
     assert response.status_code == 200
     data = response.json()
     assert data['overall']['state'] == 'degraded' and data['overall']['reason'].startswith('Endpoint agents:')
+    readiness = data['durable_files']
+    assert readiness['backend'] == 'local_filesystem'
+    assert readiness['ready'] is False
+    assert readiness['declared'] == []
+    consumers = {item['id']: item for item in readiness['consumers']}
+    assert consumers['instance_key']['class'] == 'authoritative'
+    assert 'exclusive_create' in consumers['instance_key']['missing']
+    assert consumers['apt_workdirs']['class'] == 'cache'
+    assert consumers['apt_workdirs']['status'] == 'satisfied'
+    assert consumers['operation_locks']['class'] == 'coordination'
+    assert all(set(item) == {'id', 'class', 'status', 'missing'} for item in consumers.values())
+    assert all('path' not in item and 'note' not in item for item in consumers.values())
     text = json.dumps(data)
     for secret in ('sudoers', 'sha256', 'ffff', '192.0.2.9', 'secret-arg', 'aaaa', 'bbbb'):
         assert secret not in text, secret
@@ -154,3 +166,18 @@ def test_non_administrators_are_refused(admin, role):
         s.get(User, 'admin').role = role
         s.commit()
     assert admin.get('/api/operations/deployment-health').status_code == 403
+
+
+def test_explicit_backend_requires_literal_capability_evidence():
+    result = health.durable_file_readiness({
+        'atomic_publish': True, 'durable_fsync': 'true',
+        'advisory_locks': None, 'inventory_name': '/private/storage',
+    })
+    assert result['backend'] == 'declared'
+    assert result['ready'] is False
+    assert result['declared'] == ['atomic_publish']
+    assert '/private/storage' not in json.dumps(result)
+    consumers = {item['id']: item for item in result['consumers']}
+    assert 'durable_fsync' in consumers['instance_key']['missing']
+    assert 'atomic_publish' not in consumers['instance_key']['missing']
+    assert consumers['operation_locks']['missing'] == ['advisory_locks']

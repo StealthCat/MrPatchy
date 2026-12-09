@@ -29,6 +29,14 @@ GAPS=[
     'Drain is boot-specific and cooperative: assigned work finishes; it does not stop a process or certify safe maintenance. Remote shared state and cross-host maintenance acceptance remain planned.',
 ]
 
+def report_number(value):
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
+        return None
+    try:
+        return value if math.isfinite(value) else None
+    except OverflowError:
+        return None
+
 def capacities():
     result=dict(POOL_CAPACITY)
     for key,env,maximum in [('jobs','MRPATCHY_JOB_CONCURRENCY',8),('polls','MRPATCHY_POLL_CONCURRENCY',32),('ai','MRPATCHY_AI_CONCURRENCY',8)]:
@@ -58,9 +66,9 @@ def request_control(identity,boot,revision,action,reason,username):
     if not 10<=len(reason)<=1000:raise ValueError('Give a reason of 10–1,000 characters')
     with Lock('worker-control:'+identity),Session() as s:
         row=s.get(Setting,record_key(identity));data=row.value if row and isinstance(row.value,dict) else {}
-        heartbeat=data.get('heartbeat');now=time.time()
+        heartbeat=report_number(data.get('heartbeat'));now=time.time()
         if data.get('id')!=identity or data.get('boot_id')!=boot:raise HTTPException(409,'Worker boot changed or is unavailable; refresh before controlling it')
-        if data.get('version')!=source_version() or data.get('state') not in ('reporting','draining','drained') or not isinstance(heartbeat,(int,float)) or isinstance(heartbeat,bool) or not math.isfinite(heartbeat) or not -5<=now-heartbeat<=FRESH_SECONDS:raise HTTPException(409,'Worker is stale, stopped, unknown or a different version; refresh and inspect it')
+        if data.get('version')!=source_version() or data.get('state') not in ('reporting','draining','drained') or heartbeat is None or not -5<=now-heartbeat<=FRESH_SECONDS:raise HTTPException(409,'Worker is stale, stopped, unknown or a different version; refresh and inspect it')
         previous=control_value(s,identity,boot)
         if revision!=previous['revision']:raise HTTPException(409,'Worker control changed; refresh before trying again')
         if revision>=1_000_000_000:raise HTTPException(409,'Worker control revision exhausted; restart the worker')
@@ -144,6 +152,10 @@ class Registration:
         if reserve_scoring=='1' and self.capacity['ai']<2:
             raise ValueError('MRPATCHY_AI_RESERVE_SCORING_SLOT requires MRPATCHY_AI_CONCURRENCY of at least 2')
         self.reserve_scoring=reserve_scoring=='1'
+        scoring_concurrency = os.getenv('MRPATCHY_AI_SCORING_CONCURRENCY', '1')
+        if not re.fullmatch(r'[1-8]', scoring_concurrency) or int(scoring_concurrency) > self.capacity['ai']:
+            raise ValueError('MRPATCHY_AI_SCORING_CONCURRENCY must be between 1 and MRPATCHY_AI_CONCURRENCY')
+        self.scoring_concurrency = int(scoring_concurrency)
         self.version=source_version();self.ai_http_capacity=ai_transport.connection_limit();self.draining=False;self.control_revision=0;self.last_state=None;self.lock=Lock('worker-identity:'+self.id) if self.id else None
     def __enter__(self):
         if self.lock is None:self.id,self.lock=claim_generated_identity(self.role)
@@ -191,8 +203,8 @@ class Registration:
             except Exception:log.warning('Unable to release worker identity lock')
 
 def report_state(data,now):
-    heartbeat=data.get("heartbeat")
-    age=now-heartbeat if isinstance(heartbeat,(int,float)) and not isinstance(heartbeat,bool) and math.isfinite(heartbeat) and heartbeat>=0 else None
+    heartbeat=report_number(data.get('heartbeat'))
+    age=now-heartbeat if heartbeat is not None else None
     if age is None or age < -5:state,reason='unknown','Heartbeat is missing, invalid or in the future; check clocks and runtime logs.'
     elif data.get('state')=='stopped':state,reason='stopped','Worker reported a graceful stop; this is retained registration history.'
     elif age>FRESH_SECONDS:state,reason='stale','Heartbeat expired; worker liveness and in-flight outcomes are unknown. Review operations before recovery.'
@@ -216,8 +228,7 @@ def page(offset=0,now=None):
             fields=('id','boot_id','role','deployment_type','version','started','heartbeat','uptime_seconds','coordinator','active_jobs','active_polls','pending_polls','notification_active','ai_active','active_ai_tasks','job_capacity','poll_capacity','ai_capacity','ai_http_capacity','control_revision')
             item={k:data.get(k) for k in fields}
             for key in ('started','heartbeat','uptime_seconds','active_polls','pending_polls','active_ai_tasks','job_capacity','poll_capacity','ai_capacity','ai_http_capacity','control_revision'):
-                value=item[key]
-                if not isinstance(value,(int,float)) or isinstance(value,bool) or not math.isfinite(value) or value<0:item[key]=None
+                item[key]=report_number(item[key])
             item['id']=data.get('id') if isinstance(data.get('id'),str) and re.fullmatch(r'[A-Za-z0-9_.:-]{1,48}',data['id']) else row.key[len(PREFIX):]
             item['active_jobs']=[value for value in data.get('active_jobs',[])[:16] if isinstance(value,str) and len(value)<=64] if isinstance(data.get('active_jobs'),list) else []
             state,reason,age=report_state(data,now)

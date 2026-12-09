@@ -31,8 +31,22 @@ Native traces (veth pair in two network namespaces, ``strace -f -e execve``,
 dhcpd started as the packaged unit starts it) confirmed each rule; see
 ``tests/test_dhcpd_execute.py``.
 
-Not modelled in this increment (a result that meets them is incomplete, never
-silently wrong): ``include`` files, DHCPv6 ``dhcpd6.conf`` event timing,
+``include "path";`` (increment 7) is ported from ``parse_statement``,
+``read_conf_file`` and ``conf_file_subparse`` (``server/confpars.c``): in a
+declaration scope (the root group, shared-network, subnet, pool, group, host,
+class or subclass) dhcpd opens the named file with ``open(path, O_RDONLY)``
+(a relative path resolves against the process working directory) and parses it
+to its own end of file as statements of the including scope, so a brace in an
+included file cannot close or open a block of the including file. A target
+that cannot be opened is ``log_fatal`` (dhcpd does not start), and any warning
+inside the included file rejects the configuration through ``bad parse``.
+``parse_executable_statement`` (``common/parse.c``) has no ``include`` case,
+so an ``include`` inside ``on``, ``if``, ``else`` or ``switch`` rejects the
+configuration. Included targets are matched against the captured ``files``
+records; an unobserved, relative, unreadable or cyclic target is a blocking gap.
+
+Not modelled (a result that meets them is incomplete, never silently wrong):
+included files that were not captured, DHCPv6 ``dhcpd6.conf`` event timing,
 whether a ``class`` or ``host`` actually matches a client, expression
 evaluation (arguments are reported as source text) and failover peers.
 
@@ -43,13 +57,15 @@ from __future__ import annotations
 
 from typing import Any
 
-CONTRACT_VERSION = 1
+CONTRACT_VERSION = 2
 SOURCE_VERSIONS = ('4.4.3-P1',)
 DEFAULT_CONFIG = '/etc/dhcp/dhcpd.conf'
 FILE_STATES = ('regular', 'missing', 'unreadable', 'not_regular', 'unknown')
 MAX_TEXT = 262144
 MAX_GAPS = 64
 MAX_DEPTH = 32
+MAX_INCLUDE_FILES = 32
+MAX_INCLUDE_DEPTH = 8
 TOKBUF = 1500
 PACKAGED_ARGV = ('dhcpd', '-user', 'dhcpd', '-group', 'dhcpd', '-f', '-4')
 
@@ -64,10 +80,11 @@ BLOCKING = frozenset({
     'file_state_not_modelled', 'file_text_missing', 'include', 'unterminated_string',
     'token_over_buffer', 'unusual_escape', 'unbalanced_brace', 'unterminated_block',
     'nesting_too_deep', 'nested_on_statement', 'execute_in_data_block', 'gaps_truncated',
-    'case_label_hex_colon',
+    'case_label_hex_colon', 'include_relative_path', 'include_unreadable', 'include_not_regular',
+    'include_cycle', 'include_limit', 'include_in_data_block',
 })
 NOT_MODELLED = (
-    'include files', 'dhcpd6.conf event timing', 'class and host matching for a client',
+    'include files that were not captured', 'dhcpd6.conf event timing', 'class and host matching for a client',
     'argument expression evaluation', 'failover peer state', 'switch data or numeric context',
 )
 
@@ -242,13 +259,15 @@ def assess_config(files: list[dict[str, Any]] | None, *, config_path: str = DEFA
     }
     gaps: list[dict[str, Any]] = result['gaps']
 
+    current = {'file': config_path}
+
     def gap(code: str, line: int | None = None, detail: str = '') -> None:
         blocking = code in BLOCKING
         if blocking:
             result['complete'] = False
         if len(gaps) < MAX_GAPS:
-            gaps.append({'code': code, 'file': config_path, 'line': line, 'detail': detail[:240],
-                         'blocking': blocking})
+            gaps.append({'code': code, 'file': current['file'], 'line': line,
+                         'detail': detail[:240], 'blocking': blocking})
         elif gaps[-1]['code'] != 'gaps_truncated':
             result['complete'] = False
             gaps.append({'code': 'gaps_truncated', 'file': config_path, 'line': None,
@@ -256,18 +275,39 @@ def assess_config(files: list[dict[str, Any]] | None, *, config_path: str = DEFA
 
     def reject(line: int, reason: str, detail: str = '') -> None:
         result['rejected_by_parser'] = True
-        result['config_errors'].append({'file': config_path, 'line': line, 'reason': reason,
+        result['config_errors'].append({'file': current['file'], 'line': line, 'reason': reason,
                                         'detail': detail[:240]})
 
     if argv is None:
         gap('process_user_unobserved', None,
             'dhcpd command line not observed; the packaged unit runs -user dhcpd -group dhcpd.')
 
-    record = None
+    records: dict[str, dict[str, Any]] = {}
     for item in files or []:
-        if isinstance(item, dict) and item.get('path') == config_path:
-            record = item
-            break
+        if isinstance(item, dict) and isinstance(item.get('path'), str):
+            records.setdefault(item['path'], item)
+
+    def checked_text(record: dict[str, Any], path: str) -> str | None:
+        """Text of a ``regular`` record, or ``None`` after a gap."""
+        text = record.get('text')
+        if not isinstance(text, str):
+            gap('file_text_missing', None, path)
+            return None
+        raw = text.encode('utf-8', 'surrogateescape')
+        if len(raw) > MAX_TEXT:
+            gap('over_limit', None, '%d bytes' % len(raw))
+            return None
+        if '\x00' in text:
+            gap('binary', None, 'NUL byte in configuration')
+            return None
+        try:
+            raw.decode('utf-8')
+        except UnicodeDecodeError:
+            gap('invalid_utf8', None, 'configuration is not valid UTF-8')
+            return None
+        return text
+
+    record = records.get(config_path)
     if record is None:
         gap('file_not_observed', None, config_path)
         return result
@@ -282,26 +322,16 @@ def assess_config(files: list[dict[str, Any]] | None, *, config_path: str = DEFA
         # readconf() fails: dhcpd does not start, so nothing runs.
         reject(0, 'config_file_not_readable', str(state))
         return result
-    text = record.get('text')
-    if not isinstance(text, str):
-        gap('file_text_missing', None, config_path)
-        return result
-    raw = text.encode('utf-8', 'surrogateescape')
-    if len(raw) > MAX_TEXT:
-        gap('over_limit', None, '%d bytes' % len(raw))
-        return result
-    if '\x00' in text:
-        gap('binary', None, 'NUL byte in configuration')
-        return result
-    try:
-        raw.decode('utf-8')
-    except UnicodeDecodeError:
-        gap('invalid_utf8', None, 'configuration is not valid UTF-8')
+    text = checked_text(record, config_path)
+    if text is None:
         return result
 
     toks = tokenize(text, gap)
     programs: list[dict[str, Any]] = result['programs']
     on_records: list[dict[str, Any]] = []
+    on_seq = iter(range(1 << 30))
+    include_stack: list[str] = [config_path]
+    included: list[str] = []
     pos = 0
 
     def at(k: int) -> _Tok | None:
@@ -431,11 +461,76 @@ def assess_config(files: list[dict[str, Any]] | None, *, config_path: str = DEFA
             'events': when, 'scope': list(scope), 'conditions': list(conditions),
             'run_as': users, 'runs_as_root_at_startup': root_at_startup,
             'replaced_in_same_scope': False, 'replaced_events': [], 'may_be_replaced_by': [],
-            'line': line, 'file': config_path, 'origin': 'not_assessed',
+            'line': line, 'file': current['file'], 'origin': 'not_assessed',
         })
         if truncated:
             gap('program_truncated_at_nul', line, program)
         return k
+
+    def parse_include(k: int, scope: tuple[str, ...], events: tuple[str, ...] | None,
+                      conditions: tuple[str, ...], depth: int, block_kind: str) -> int:
+        """``case INCLUDE`` in ``parse_statement``; returns the index after the statement."""
+        nonlocal toks
+        line = toks[k].line
+        target = at(k + 1)
+        if events is not None or conditions:
+            # parse_executable_statement has no include case: "right brace expected".
+            reject(line, 'include_in_executable_block', target.value if target else '')
+            return skip_statement(k)[0]
+        if block_kind in DATA_BLOCK_KINDS:
+            gap('include_in_data_block', line, block_kind)
+            return skip_statement(k)[0]
+        if target is None or target.kind != 'string':
+            reject(line, 'filename_string_expected')
+            return skip_statement(k + 1)[0]
+        end = at(k + 2)
+        if end is None or end.kind != 'punct' or end.value != ';':
+            # parse_semi warns after the file is read; the configuration is rejected.
+            reject(line, 'semicolon_expected', 'include')
+            after = skip_statement(k + 2)[0]
+        else:
+            after = k + 3
+        path = target.value.split('\x00', 1)[0]
+        if not path.startswith('/'):
+            gap('include_relative_path', line, path)
+            return after
+        if path in include_stack or len(include_stack) > MAX_INCLUDE_DEPTH:
+            # read_conf_file recurses without a guard; dhcpd exhausts descriptors or stack.
+            gap('include_cycle', line, path)
+            return after
+        if len(included) >= MAX_INCLUDE_FILES:
+            gap('include_limit', line, path)
+            return after
+        record = records.get(path)
+        if record is None:
+            gap('include', line, path)
+            return after
+        state = record.get('state')
+        if state not in FILE_STATES:
+            gap('file_state_not_modelled', line, '%s: %s' % (path, state))
+            return after
+        if state == 'missing':
+            # open() fails: log_fatal("Can't open %s"), so dhcpd does not start.
+            reject(line, 'include_file_not_found', path)
+            return after
+        if state in ('unreadable', 'not_regular', 'unknown'):
+            gap({'unreadable': 'include_unreadable', 'not_regular': 'include_not_regular',
+                 'unknown': 'file_state_unknown'}[state], line, path)
+            return after
+        included.append(path)
+        parent_toks, parent_file = toks, current['file']
+        current['file'] = path
+        text = checked_text(record, path)
+        if text is not None:
+            toks = tokenize(text, gap)
+            include_stack.append(path)
+            pos = 0
+            # conf_file_subparse: statements of the including group until this file's EOF.
+            while pos < len(toks):
+                pos = parse_block(pos, scope, None, (), depth + 1, block_kind, True)
+            include_stack.pop()
+        toks, current['file'] = parent_toks, parent_file
+        return after
 
     def parse_block(k: int, scope: tuple[str, ...], events: tuple[str, ...] | None,
                     conditions: tuple[str, ...], depth: int, block_kind: str,
@@ -457,8 +552,7 @@ def assess_config(files: list[dict[str, Any]] | None, *, config_path: str = DEFA
                 continue
             word = tok.word()
             if word == 'include':
-                gap('include', tok.line, at(k + 1).value if at(k + 1) else '')
-                k = skip_statement(k)[0]
+                k = parse_include(k, scope, events, conditions, depth, block_kind)
                 continue
             if word == 'execute':
                 if block_kind in DATA_BLOCK_KINDS:
@@ -497,7 +591,8 @@ def assess_config(files: list[dict[str, Any]] | None, *, config_path: str = DEFA
                 if events is not None:
                     gap('nested_on_statement', line)
                 record_on = {'scope': scope, 'events': tuple(evs), 'conditional': bool(conditions),
-                             'line': line, 'first': len(programs), 'last': len(programs)}
+                             'line': line, 'file': current['file'], 'seq': next(on_seq),
+                             'first': len(programs), 'last': len(programs)}
                 if not body_empty:
                     k = parse_block(k + 1, scope, tuple(evs), conditions, depth + 1, 'on', False)
                 record_on['last'] = len(programs)
@@ -585,7 +680,7 @@ def assess_config(files: list[dict[str, Any]] | None, *, config_path: str = DEFA
             if not shared:
                 continue
             if other['scope'] == rec['scope']:
-                if other['line'] <= rec['line'] and other['first'] <= rec['first']:
+                if other['seq'] <= rec['seq'] and other['first'] <= rec['first']:
                     continue
                 if other['first'] < rec['last'] and other['last'] <= rec['last']:
                     continue  # nested inside rec (reported as a gap)
@@ -597,10 +692,11 @@ def assess_config(files: list[dict[str, Any]] | None, *, config_path: str = DEFA
                     prog['replaced_events'] = [e for e in prog['events'] if e in done]
                     prog['replaced_in_same_scope'] = len(done) == len(prog['events'])
                     continue
-                entry = {'scope': list(other['scope']), 'line': other['line'],
+                entry = {'scope': list(other['scope']), 'file': other['file'], 'line': other['line'],
                          'events': sorted(shared), 'conditional': other['conditional']}
                 if entry not in prog['may_be_replaced_by']:
                     prog['may_be_replaced_by'].append(entry)
+    result['included_files'] = included
     if result['rejected_by_parser']:
         for prog in programs:
             prog['runs_only_if_config_accepted'] = True

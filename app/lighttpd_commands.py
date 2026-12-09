@@ -39,6 +39,19 @@ The rules follow lighttpd 1.4.74, checked against native runs of Ubuntu 24.04
   with optional ``key => value`` entries and references to earlier keys,
   ``var.*`` variables or ``env.*`` environment values, joined with ``+``.
   ``var.CWD`` and ``var.PID`` are predefined.
+- A key without a ``.`` names the ``var.`` variable of that name, both when
+  it is assigned and when it is referenced: ``conf_dir`` is ``var.conf_dir``
+  (Fedora's stock ``include conf_dir + "/modules.conf"``), ``conf_dir = ...``
+  followed by ``var.conf_dir = ...`` is a duplicate, and an unknown
+  ``nosuch`` is the undefined ``var.nosuch``.
+- Each block (the global configuration and each conditional) holds its own
+  assignments, and a reference resolves through the enclosing blocks, the
+  nearest first. A variable assigned in a conditional is visible inside it and
+  in blocks nested in it, but not after it, in an ``else`` branch or in a
+  sibling block (``Undefined config variable``), and a global value of the
+  same name is unchanged after the block. ``+=`` in a block appends to the
+  nearest enclosing value. ``global { ... }`` assigns to and reads from the
+  global block itself, wherever it appears.
 - ``=`` on a key already set in the same block is a "Duplicate config
   variable" error that rejects the configuration; ``:=`` replaces and ``+=``
   appends. Loggers and backends are reported from the effective (final)
@@ -68,7 +81,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-CONTRACT_VERSION = 1
+CONTRACT_VERSION = 3
 SOURCE_VERSION = 'lighttpd 1.4.74 (Ubuntu 24.04 lighttpd 1.4.74-1ubuntu3)'
 
 DEFAULT_CONFIG = '/etc/lighttpd/lighttpd.conf'
@@ -89,6 +102,12 @@ _KEY = re.compile(r'[A-Za-z_][A-Za-z0-9_.\-]*')
 # native traces; a blank, tab or ';' made lighttpd use ``$SHELL -c``.
 _DIRECT = re.compile(r'[A-Za-z0-9_./+,:@-]+')
 _SHELL = re.compile(r'[ \t;]')
+
+
+def key_name(word: str) -> str:
+    """The configuration key a bare word names: lighttpd 1.4.74's parser prefixes ``var.`` to a key
+    without a ``.`` (``conf_dir`` is ``var.conf_dir``), confirmed natively with ``lighttpd -p``."""
+    return word if '.' in word else f'var.{word}'
 
 
 class ConfigError(ValueError):
@@ -180,6 +199,9 @@ class _Reader:
         self.values: dict[str, Any] = {'var.PID': 0}
         if cwd:
             self.values['var.CWD'] = cwd
+        # The global block. Each conditional block gets its own scope whose ``parent`` is the
+        # enclosing block, as lighttpd 1.4.74 keeps one value array per configuration context.
+        self.root: dict[str, Any] = {'condition': None, 'keys': set(), 'values': self.values, 'parent': None}
         self.gaps: list[dict[str, Any]] = []
         self.notes: list[dict[str, Any]] = []
         self.read: list[dict[str, Any]] = []
@@ -303,7 +325,11 @@ class _Parser:
     def block(self, condition: str | None) -> None:
         self.take('op', '{')
         outer = self.scope
-        self.scope = {'condition': condition, 'keys': set()}
+        if condition is None:
+            # ``global { ... }`` reopens the global block itself, even inside a conditional.
+            self.scope = self.r.root
+        else:
+            self.scope = {'condition': condition, 'keys': set(), 'values': {}, 'parent': outer}
         self.statements(top=False)
         self.take('op', '}')
         self.scope = outer
@@ -341,7 +367,7 @@ class _Parser:
         if operator not in ('=', '+=', ':='):
             raise ConfigError('parser failed near here', line)
         result = self.expression()
-        self.assign(value, operator, result, line)
+        self.assign(key_name(value), operator, result, line)
 
     def condition(self, name: str, line: int) -> str:
         self.take('op', '[')
@@ -357,36 +383,42 @@ class _Parser:
         outer = self.scope.get('condition')
         return f'{outer} / {text}' if outer else text
 
+    def lookup(self, key: str) -> tuple[dict[str, Any] | None, Any]:
+        """The nearest block, from this one outwards, that assigned ``key``, and its value."""
+        scope: dict[str, Any] | None = self.scope
+        while scope is not None:
+            if key in scope['values']:
+                return scope, scope['values'][key]
+            scope = scope['parent']
+        return None, None
+
     def assign(self, key: str, operator: str, result: Any, line: int) -> None:
         keys = self.scope['keys']
         if operator == '=' and key in keys:
             raise ConfigError(f'Duplicate config variable: {key}', line)
         keys.add(key)
-        values = self.r.values
-        condition = self.scope.get('condition')
-        slot = (condition, key)
-        if result is _UNRESOLVED:
-            values.pop(key, None)
-            self.r.effective.pop(slot, None)
-            self.r.gap('unresolved_value', key=key, source=self.name, line=line)
-            return
+        values = self.scope['values']
+        slot = (self.scope.get('condition'), key)
         here = (self.name, line)
         origins = [here] * len(result) if isinstance(result, list) else []
-        if operator == '+=':
-            # Append to this scope's own value when it has one, else to the inherited one.
-            if slot in self.r.effective:
-                prior = self.r.effective[slot]
-                base = prior['value']
-            else:
-                prior = self.r.effective.get((None, key))
-                base = values.get(key)
-            if base is not None:
+        if operator == '+=' and result is not _UNRESOLVED:
+            # Append to the nearest value: this block's own, else the enclosing blocks'.
+            owner, base = self.lookup(key)
+            if base is _UNRESOLVED:
+                result = _UNRESOLVED
+            elif owner is not None:
+                prior = self.r.effective.get((owner.get('condition'), key))
                 if isinstance(base, list) and isinstance(result, list):
                     known = prior is not None and len(prior['origins']) == len(base)
                     origins = (prior['origins'] if known else [here] * len(base)) + origins
                 result = _concat(base, result, line)
-        if condition is None or key.startswith('var.'):
-            values[key] = result
+        if result is _UNRESOLVED:
+            # Shadow any enclosing value, so a later reference here is not resolved to it.
+            values[key] = _UNRESOLVED
+            self.r.effective.pop(slot, None)
+            self.r.gap('unresolved_value', key=key, source=self.name, line=line)
+            return
+        values[key] = result
         self.record(key, result, line, origins)
 
     def record(self, key: str, result: Any, line: int, origins: list[tuple[str, int]]) -> None:
@@ -416,9 +448,11 @@ class _Parser:
                     self.r.gap('unresolved_reference', name=value, source=self.name, line=line)
                     return _UNRESOLVED
                 return found
-            if value in self.r.values:
-                return self.r.values[value]
-            self.r.gap('unresolved_reference', name=value, source=self.name, line=line)
+            name = key_name(value)
+            owner, found = self.lookup(name)
+            if owner is not None and found is not _UNRESOLVED:
+                return found
+            self.r.gap('unresolved_reference', name=name, source=self.name, line=line)
             return _UNRESOLVED
         if (kind, value) == ('op', '('):
             items: list[Any] = []
@@ -494,11 +528,11 @@ def evaluate(*, files: Mapping[str, str | bytes | None], globs: Mapping[str, Seq
         reader.reject('unobserved_file' if config_path not in files else 'include_not_found', path=config_path)
     else:
         reader.read.append({'path': config_path, 'included_from': None, 'line': None})
-        reader.source(config_path, text, posixpath.dirname(config_path), 0, {'condition': None, 'keys': set()})
+        reader.source(config_path, text, posixpath.dirname(config_path), 0, reader.root)
     passwd = _accounts(passwd_text, users=True)
     groups = _accounts(group_text, users=False)
-    username = reader.values.get('server.username')
-    groupname = reader.values.get('server.groupname')
+    username, groupname = (None if v is _UNRESOLVED else v
+                           for v in (reader.values.get('server.username'), reader.values.get('server.groupname')))
     uid = gid = None
     if username is None:
         account, uid, gid = 'invoking_user', None, None
@@ -561,6 +595,7 @@ def evaluate(*, files: Mapping[str, str | bytes | None], globs: Mapping[str, Seq
         'config_path': config_path,
         'config_accepted': not reader.rejected,
         'server_user': account,
+        'server_group': None if groupname is None else str(groupname),
         'server_uid': uid,
         'server_gid': gid,
         'files': reader.read,
