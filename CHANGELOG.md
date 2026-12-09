@@ -1,3 +1,39 @@
+## 1.194.0 — 2026-12-09
+
+1. [PR #2465](https://github.com/StealthCat/MrPatchy/pull/2465): Store the latest verified per-server Docker and Podman workload inventory and expose it through a viewer-readable API and System page, including explicit runtime coverage gaps and separate failed/older collection status. Compatibility: additive `host_workloads` table created through the existing startup `create_all` path; SSH repository refresh adds one bounded, read-only bridge call, and older helpers are reported without failing refresh. Limits: rootless per-user stores, image contents and agent-pushed inventory refreshes are not covered; #1943 and #336 remain open for broader scope.
+
+## 1.193.0 — 2026-12-09
+
+1. [PR #2459](https://github.com/StealthCat/MrPatchy/pull/2459): Add a revision-checked administrator API to create, extend, independently review, revoke and delete ended package deferrals with bounded review history and audit; full histories still permit terminal revocation. Compatibility: additive `Setting`-backed storage with no schema migration. Limit: scheduling does not consult these records yet; scheduler/UI integration remains in #340.
+
+## 1.192.0 — 2026-12-09
+
+1. [PR #2456](https://github.com/StealthCat/MrPatchy/pull/2456): Add an audited, revision-checked administrator API for layered firmware policies and an effective-policy preview with inherited fields and conflicts; invalid and unknown versions fail closed. This also resolves P3 #2458 by validating audit-record size before writes, returning a field error instead of a MySQL 500, and preserving complete before/after history for accepted updates. Compatibility: additive API and settings storage, no schema migration. Limits: no campaign scheduling, dispatch, UI, alerts or compliance integration; these remain in #400.
+
+## 1.191.0 — 2026-12-09
+
+1. [PR #2449](https://github.com/StealthCat/MrPatchy/pull/2449): Add a bounded, read-only `account-posture` SSH bridge action and transport capability for account/password classifications and authorized-key metadata; incomplete account enumeration or uncertain effective key-file settings remain incomplete, and only configured global SSH key files are read. This also fixes P3 #2452's false-complete coverage and extra-file findings. Compatibility: additive bridge capability only; no database schema, existing API/UI or response-authorization changes. Limits: connection-specific `Match` overrides, LDAP/SSSD accounts and real-target platform validation are not included; broader controller persistence/API/UI work remains in #335.
+
+## 1.190.33 — 2026-12-09
+
+1. [PR #2454](https://github.com/StealthCat/MrPatchy/pull/2454): Bound known-good lookup-counter pruning by the earlier of the worker observation day and the shared database's UTC day, preventing a fast worker clock from deleting still-retained counters while preserving the exclusive 400-day boundary, earlier observation dates and the update-only increment path. Compatibility: no schema, API or UI changes. Limit: the safeguard uses the database server's UTC clock and does not correct skew at the database server itself.
+
+## 1.190.32 — 2026-12-09
+
+1. [PR #2500](https://github.com/StealthCat/MrPatchy/pull/2500): Bind Caddy's unauthenticated admin API to its control-network address and allow only the app's configured admin Host; re-render wildcard Caddyfiles at startup while leaving port 2019 unpublished. Compatibility: Compose recreates Caddy to receive CADDY_CONTROL_IP; custom deployments must set that value to Caddy's control address and use CADDY_ADMIN in http(s)://host:port form (bracketed IPv6 is rejected and fails closed). Limits: a live edge-network denial check is tracked separately in #2504; broader edge routing is unchanged.
+
+## 1.190.31 — 2026-12-09
+
+1. [PR #2446](https://github.com/StealthCat/MrPatchy/pull/2446): Bound the administrator known-good cache lookup summary to the current UTC day and preceding 29 days, excluding future buckets from reported hit/miss totals and future-only first-date metadata while preserving older tracking dates and stored buckets. Compatibility: diagnostic reporting only; no schema, lookup, recording, retention, authorization, or response-shape changes. Limits: future buckets enter the rolling summary when their UTC date arrives; reporting does not rewrite stored rows.
+
+## 1.190.30 — 2026-12-09
+
+1. [PR #2441](https://github.com/StealthCat/MrPatchy/pull/2441): Distinguish a workspace AI pause from saved disablement in worker status, Fleet Investigations and the scoring queue; expose the additive `workspace_paused` investigation-status boolean and direct administrators to the resume setting. Compatibility: additive status data and scoring status; existing `enabled` and disablement meanings remain unchanged, with no schema, scheduling, queue execution, provider-call or response-authorization changes. Limits: per-server scoring counts (#2414) and per-server timing (#2422) remain separate work; broader Roadmap A scope remains open.
+
+## 1.190.29 — 2026-12-09
+
+1. [PR #2396](https://github.com/StealthCat/MrPatchy/pull/2396): Prevent oversized, non-finite or boolean scanner coverage values from raising during bounded scan-context construction; on SQLite, preserve the scan receipt and findings while omitting unrepresentable context values. Compatibility: no schema, API, settings, UI, plan-validation, receipt-integrity, evidence-digest or response-authorization changes. Limit: MySQL JSON handling for integers beyond double range remains unresolved and unverified, so #2395 remains open.
+
 ## 1.190.28 — 2026-12-09
 
 1. [PR #2432](https://github.com/StealthCat/MrPatchy/pull/2432): Add an argument-free, read-only `mac-posture` bridge action for SELinux/AppArmor mode and profile-count evidence, with an SSH-only transport-capability entry. Reject writerless FIFOs and non-regular config inputs without blocking; unreadable or unrecognised status remains unchecked, and profile names and file contents never leave the target. Compatibility: additive target action; no schema, authentication, scheduling or response-authorization change; older controllers do not call the new action, while older target bridges retain their existing unknown-action behavior. Limits: controller storage, API and UI wiring remain a later #335 slice; updated targets need the normal bridge deployment; no real SELinux/AppArmor host was available; kernel command-line overrides and the legacy `/selinux` mount are not read.

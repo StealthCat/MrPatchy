@@ -28,7 +28,7 @@ def test_viewer_cannot_mutate_or_read_installer(client):
 def test_nonadmin_investigation_status_hides_ai_telemetry(client,role):
     login_as(client,'reader',role)
     r=client.get('/api/investigation-status');assert r.status_code==200
-    assert set(r.json())=={'pending','oldest','enabled'}
+    assert set(r.json())=={'pending','oldest','enabled','workspace_paused'}
     for key in ('budget','admission','provider_backoff','last_error','reported_capacity','worker_seen'): assert key not in r.json()
 
 def test_operator_cannot_deploy_or_change_trust(client):
