@@ -1,3 +1,7 @@
+## 1.190.30 — 2026-12-09
+
+1. [PR #2441](https://github.com/StealthCat/MrPatchy/pull/2441): Distinguish a workspace AI pause from saved disablement in worker status, Fleet Investigations and the scoring queue; expose the additive `workspace_paused` investigation-status boolean and direct administrators to the resume setting. Compatibility: additive status data and scoring status; existing `enabled` and disablement meanings remain unchanged, with no schema, scheduling, queue execution, provider-call or response-authorization changes. Limits: per-server scoring counts (#2414) and per-server timing (#2422) remain separate work; broader Roadmap A scope remains open.
+
 ## 1.190.29 — 2026-12-09
 
 1. [PR #2396](https://github.com/StealthCat/MrPatchy/pull/2396): Prevent oversized, non-finite or boolean scanner coverage values from raising during bounded scan-context construction; on SQLite, preserve the scan receipt and findings while omitting unrepresentable context values. Compatibility: no schema, API, settings, UI, plan-validation, receipt-integrity, evidence-digest or response-authorization changes. Limit: MySQL JSON handling for integers beyond double range remains unresolved and unverified, so #2395 remains open.
