@@ -14,6 +14,15 @@ to ``true`` explicitly with a bounded, unexpired scope.
 Layers apply broadest first, and the narrower scope wins each field:
 fleet -> device class -> host -> host and device class. Exclusion is sticky,
 and an unattended opt-in counts only on the narrowest matching layer.
+
+Size limits (#2458): every accepted write keeps its complete before and after
+documents in one ``Audit.detail`` row, which is a MySQL ``TEXT`` column of at
+most 65,535 bytes. The saved layer document is therefore limited to
+``MAX_POLICY_BYTES`` (28,000 bytes of audit JSON), so a full replacement of
+one maximal document by another still fits. ``audit_detail()`` measures the
+exact record before anything is written and rejects a change whose record
+would exceed ``AUDIT_DETAIL_MAX_BYTES`` with a field error, never a truncated
+audit entry or a database error.
 """
 from __future__ import annotations
 
@@ -37,6 +46,8 @@ LAYER_FIELDS = ('scope', 'host_id', 'device_class', 'policy', 'note')
 _CLASS = re.compile(r'^[a-z0-9][a-z0-9._:-]{0,63}$')
 _HOST = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$')
 MALFORMED = 'Saved firmware policy is malformed'
+MAX_POLICY_BYTES = 28_000
+AUDIT_DETAIL_MAX_BYTES = 65_535
 
 
 class FieldErrors(ValueError):
@@ -247,7 +258,31 @@ def clean_layers(items: Any, owner: str, now: float, live_host_ids: set[str] | N
         rows.append(row)
     if errors:
         raise FieldErrors(errors)
-    return sorted(rows, key=lambda r: (ORDER[r['scope']], r.get('host_id', ''), r.get('device_class', '')))
+    rows.sort(key=lambda r: (ORDER[r['scope']], r.get('host_id', ''), r.get('device_class', '')))
+    size = _json_bytes(rows)
+    if size > MAX_POLICY_BYTES:
+        raise FieldErrors([{'field': 'layers', 'message': (
+            f'the saved policy would be {size} bytes; the limit is {MAX_POLICY_BYTES} bytes so each '
+            'change keeps its complete before and after audit record. Use fewer or shorter layers.')}])
+    return rows
+
+
+def _json_bytes(value: Any) -> int:
+    """Byte length of ``value`` as the audit record encodes it."""
+    return len(json.dumps(value, sort_keys=True).encode())
+
+
+def audit_detail(actor: str, before: list[dict[str, Any]], after: list[dict[str, Any]], previous_revision: str) -> str:
+    """The complete audit record for one write; raises FieldErrors when it cannot be stored whole."""
+    detail = json.dumps({'actor': actor, 'before': before, 'after': after,
+                         'changes': changes(before, after),
+                         'previous_revision': previous_revision}, sort_keys=True)
+    size = len(detail.encode())
+    if size > AUDIT_DETAIL_MAX_BYTES:
+        raise FieldErrors([{'field': 'layers', 'message': (
+            f'the audit record for this change would be {size} bytes; the limit is '
+            f'{AUDIT_DETAIL_MAX_BYTES} bytes. Save the change in smaller steps.')}])
+    return detail
 
 
 def named_host_ids(items: Any) -> set[str]:

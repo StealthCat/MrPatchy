@@ -198,6 +198,67 @@ def test_malformed_saved_policy_fails_closed_and_can_be_replaced(admin):
     assert repaired.status_code == 200 and repaired.json()['policy_valid'] is True
 
 
+
+def channel_layers(count, channels, tag='a'):
+    """Device-class layers whose approved channels are maximal 128-character names."""
+    return [{'scope': 'device_class', 'device_class': f'class-{index}',
+             'policy': {'approved_channels': [f'{tag}{index}-{n:03d}'.ljust(128, 'x') for n in range(channels)]}}
+            for index in range(count)]
+
+
+def audit_rows():
+    with Session() as s:
+        return [row.detail for row in s.scalars(select(Audit).where(Audit.action == 'firmware policy').order_by(Audit.id))]
+
+
+def test_oversized_policy_is_rejected_before_commit_with_the_documented_limit(admin):
+    """#2458: six maximal channel layers used to save, then fail on MySQL with errno 1406 on replacement."""
+    first = save(admin, channel_layers(2, 20))
+    assert first.status_code == 200
+    revision, audits = first.json()['revision'], audit_rows()
+    response = save(admin, channel_layers(6, 64, 'b'), revision)
+    message = fields(response)['layers']
+    assert f'limit is {store.MAX_POLICY_BYTES} bytes' in message and 'audit record' in message
+    assert admin.get(PATH).json()['revision'] == revision and audit_rows() == audits
+
+
+def test_replacing_a_policy_at_the_size_limit_keeps_a_complete_audit_record(admin):
+    """A maximal document replaced by another maximal document stores whole on SQLite and MySQL TEXT."""
+    def largest(tag):
+        for channels in range(64, 0, -1):
+            try:
+                store.clean_layers(channel_layers(4, channels, tag), 'admin', time.time())
+            except store.FieldErrors:
+                continue
+            return channel_layers(4, channels, tag)
+    first = save(admin, largest('a'))
+    assert first.status_code == 200
+    second = save(admin, largest('b'), first.json()['revision'])
+    assert second.status_code == 200
+    detail = audit_rows()[-1]
+    assert store.MAX_POLICY_BYTES * 2 < len(detail.encode()) <= store.AUDIT_DETAIL_MAX_BYTES
+    record = json.loads(detail)
+    with Session() as s:
+        stored = s.get(Setting, store.KEY).value['layers']
+    assert record['after'] == stored and record['before'] != stored and len(record['before']) == 4
+    assert record['changes'] == {'added': [], 'removed': [], 'changed': [f'class:class-{i}' for i in range(4)]}
+    assert record['previous_revision'] == first.json()['revision']
+
+
+def test_an_audit_record_over_the_text_limit_is_rejected_without_writing(admin, monkeypatch):
+    """The final guard measures the exact record; it never truncates audit evidence or raises a 500."""
+    monkeypatch.setattr(store, 'MAX_POLICY_BYTES', 10 ** 6)
+    first = save(admin, channel_layers(4, 64))
+    assert first.status_code == 200
+    revision, audits = first.json()['revision'], audit_rows()
+    response = save(admin, channel_layers(4, 64, 'b'), revision)
+    assert f'limit is {store.AUDIT_DETAIL_MAX_BYTES} bytes' in fields(response)['layers']
+    with Session() as s:
+        assert s.get(Setting, store.KEY).value['layers'][0]['policy']['approved_channels'][0].startswith('a0-')
+    assert admin.get(PATH).json()['revision'] == revision and audit_rows() == audits
+    removed = save(admin, [], revision)  # deleting layers stays possible: the record shrinks
+    assert removed.status_code == 200 and json.loads(audit_rows()[-1])['after'] == []
+
 def test_orphaned_host_layers_are_reported(admin):
     seed(HOST)
     assert save(admin, [{'scope': 'host', 'host_id': HOST, 'policy': {'min_version': '1.0'}}]).status_code == 200

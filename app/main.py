@@ -2471,9 +2471,11 @@ def save_firmware_policies(body:FirmwarePolicyInput,user=Depends(admin_user)):
         except firmware_policy_store.FieldErrors as error: raise firmware_policy_errors(error)
         old=s.get(Setting,firmware_policy_store.KEY)
         before=old.value.get('layers',[]) if old and isinstance(old.value,dict) and isinstance(old.value.get('layers'),list) else []
+        # Measure the complete audit record before any write (#2458): MySQL TEXT holds 65,535 bytes.
+        try: detail=firmware_policy_store.audit_detail(user['username'],before,rows,body.expected_revision)
+        except firmware_policy_store.FieldErrors as error: raise firmware_policy_errors(error)
         s.merge(Setting(key=firmware_policy_store.KEY,value={'layers':rows}))
-        audit(s,'firmware policy',json.dumps({'actor':user['username'],'before':before,'after':rows,
-            'changes':firmware_policy_store.changes(before,rows),'previous_revision':body.expected_revision},sort_keys=True))
+        audit(s,'firmware policy',detail)
         s.commit()
         return firmware_policy_view(s)
 @app.get('/api/firmware/policies/preview')
