@@ -20,7 +20,7 @@ VALUES={
 def normalize(raw):
     value={'source':'sshd -T (global defaults)','settings':{}}
     if not isinstance(raw,dict):return dict(value,error='No SSH configuration evidence collected')
-    if set(raw)-{'version','collected_at','source','settings','error'}:
+    if set(raw)-{'version','collected_at','source','settings','error','match'}:
         return dict(value,error='Unsupported SSH collection format')
     at=raw.get('collected_at')
     if not posture.valid_collected_at(at):
@@ -35,7 +35,32 @@ def normalize(raw):
             (item in VALUES[key] if key in VALUES else item.isascii() and item.isdecimal() and 0<int(item)<=1000))
         if not valid:return dict(value,error=ERRORS['malformed_output'])
     value['settings']={key:settings[key] for key in sorted(KEYS)}
+    if 'match' in raw:value['match']=normalize_match(raw['match'])
     return value
+
+
+MATCH_MAX_VALUES=16
+MATCH_MAX_BLOCKS=10000
+
+
+def normalize_match(raw):
+    """Checked keyword values set inside sshd Match blocks (#2480). Anything malformed is incomplete coverage.
+
+    Values are kept as reported, so an unexpected word still reaches the rule as a failing override."""
+    incomplete={'complete':False,'blocks':None,'overrides':{}}
+    if not isinstance(raw,dict) or set(raw)!={'complete','blocks','overrides'}:return incomplete
+    blocks,overrides=raw['blocks'],raw['overrides']
+    if type(raw['complete']) is not bool or type(blocks) is not int or not 0<=blocks<=MATCH_MAX_BLOCKS:return incomplete
+    if not isinstance(overrides,dict) or set(overrides)-KEYS or (overrides and not blocks):return incomplete
+    clean={}
+    for key in sorted(overrides):
+        items=overrides[key]
+        if (not isinstance(items,list) or not 0<len(items)<=MATCH_MAX_VALUES or len(set(items))!=len(items) or
+                not all(isinstance(item,str) and 0<len(item)<=64 and item.isascii() and
+                        all(ch.islower() or ch.isdigit() or ch=='-' for ch in item) for item in items)):
+            return dict(incomplete,blocks=blocks)
+        clean[key]=list(items)
+    return {'complete':raw['complete'],'blocks':blocks,'overrides':clean}
 
 
 def store(session,host_id,raw):
@@ -56,5 +81,12 @@ def report(session,host_id):
     result=posture.evaluate_ssh(evidence,time.time())
     result['evidence_collected_at']=row.evidence.get('collected_at') if row else None
     result['collection_rule_version']=row.rule_version if row else None
-    result['coverage']='Global sshd defaults only; connection-specific Match blocks are not evaluated. Read-only guidance, not benchmark certification.'
+    match=row.evidence.get('match') if row and isinstance(row.evidence,dict) else None
+    result['match_blocks']=match.get('blocks') if isinstance(match,dict) else None
+    if not isinstance(match,dict):
+        result['coverage']='Global sshd defaults only; connection-specific Match blocks are not evaluated. Read-only guidance, not benchmark certification.'
+    elif match.get('complete'):
+        result['coverage']=('Global sshd defaults and checked settings inside %d Match block(s). Which connections a Match block applies to is not evaluated. Read-only guidance, not benchmark certification.'%match['blocks'])
+    else:
+        result['coverage']='Global sshd defaults; Match-block settings could not be fully read, so passing rules are withheld. Read-only guidance, not benchmark certification.'
     return result
