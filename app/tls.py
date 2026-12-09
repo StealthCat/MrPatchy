@@ -227,7 +227,7 @@ def _admin_lines():
     origin = urlsplit(admin_endpoint()).netloc
     if not re.fullmatch(r'[A-Za-z0-9.-]{1,253}:[0-9]{1,5}', origin):
         raise ValueError('CADDY_ADMIN must be http://host:port')
-    return ['  admin 0.0.0.0:2019 {', '    origins ' + origin, '  }']
+    return ['  admin {$CADDY_CONTROL_IP:172.30.254.2}:2019 {', '    origins ' + origin, '  }']
 
 
 def _prepare(profiles, validate=True):
