@@ -1,3 +1,7 @@
+## 1.192.0 — 2026-12-09
+
+1. [PR #2456](https://github.com/StealthCat/MrPatchy/pull/2456): Add an audited, revision-checked administrator API for layered firmware policies and an effective-policy preview with inherited fields and conflicts; invalid and unknown versions fail closed. This also resolves P3 #2458 by validating audit-record size before writes, returning a field error instead of a MySQL 500, and preserving complete before/after history for accepted updates. Compatibility: additive API and settings storage, no schema migration. Limits: no campaign scheduling, dispatch, UI, alerts or compliance integration; these remain in #400.
+
 ## 1.191.0 — 2026-12-09
 
 1. [PR #2449](https://github.com/StealthCat/MrPatchy/pull/2449): Add a bounded, read-only `account-posture` SSH bridge action and transport capability for account/password classifications and authorized-key metadata; incomplete account enumeration or uncertain effective key-file settings remain incomplete, and only configured global SSH key files are read. This also fixes P3 #2452's false-complete coverage and extra-file findings. Compatibility: additive bridge capability only; no database schema, existing API/UI or response-authorization changes. Limits: connection-specific `Match` overrides, LDAP/SSSD accounts and real-target platform validation are not included; broader controller persistence/API/UI work remains in #335.
