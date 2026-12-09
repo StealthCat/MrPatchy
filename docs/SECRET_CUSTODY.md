@@ -1,6 +1,6 @@
 # Secret custody and key rotation: inventory and migration contract
 
-Status: **design only** (issue #346, first slice). Nothing in this document is implemented or changes runtime behavior. No provider is contacted, no key semantics change, and no response action is authorized by it.
+Status: **design, partly implemented** (issue #346). Step 2 of section 8 (#1952) and the read side of step 3 (#2507) are delivered. Everything else here is design only and changes no runtime behavior. No provider is contacted, no key semantics change, and no response action is authorized by it.
 
 ## 1. Current behavior (inventory on main)
 
@@ -84,7 +84,9 @@ New ciphertext is prefixed so the key is identifiable: `mp1:<key_id>:<fernet tok
 - `mp1:` envelope → look up `key_id`.
 - A bare Fernet token (every row written today) → treated as key id `local-1`, the legacy key.
 
-This makes the first release of the format **read-compatible with all existing data and all existing backups**. New writes use the envelope only after the migration in section 5 is enabled, so a rolled-back replica never meets ciphertext it cannot read until the operator has confirmed all replicas run the new version (see 5.1).
+This makes the first release of the format **read-compatible with all existing data and all existing backups**.
+
+**Delivered (read side, #2507):** `app/security.py` parses envelopes in `unseal`, `unseal_with_key` and `decrypt_token`, the last used by the worker preflight canary. Only `local-1` is known, and it resolves to `secret.key`. An envelope naming any other well-formed key id raises `SecretKeyUnavailable`, and it never tries another key. That error names the key id but no key material. A malformed envelope raises `MalformedEnvelope`. This covers an empty or invalid key id, a missing token, an extra `:` and any `mpN:` version other than `mp1`. Both errors subclass Fernet's `InvalidToken`, so every existing decrypt-failure path stays masked and fail-closed. `seal` still writes bare tokens. The per-replica version heartbeat in section 5.1 is not delivered yet. New writes use the envelope only after the migration in section 5 is enabled, so a rolled-back replica never meets ciphertext it cannot read until the operator has confirmed all replicas run the new version (see 5.1).
 
 ### 4.3 Consumers to convert
 
@@ -145,7 +147,7 @@ Local fixtures validate the interface and local-file mode only. They do not demo
 
 1. This document (inventory and contract).
 2. Refactor: route `database_config.py`, `worker_preflight.py` and `scripts/recovery.py` through `app/security.py`; add the static no-stray-Fernet test. No format change.
-3. Read-side envelope support plus version heartbeat (still writes legacy tokens).
+3. Read-side envelope support plus version heartbeat (still writes legacy tokens). Envelope reads are delivered (#2507); the version heartbeat remains.
 4. Write-side envelopes, rotation job, retirement scan, backup manifest key ids; local-file provider only.
 5. One external provider adapter, rehearsed rotation and restore.
 
