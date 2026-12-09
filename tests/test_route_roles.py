@@ -237,6 +237,8 @@ EXPECTED_ROLES = {
     ('PUT','/api/operations/{host_id}/recovery'):'admin',
     ('GET','/api/operations/freezes'):'admin',
     ('PUT','/api/operations/freezes'):'admin',
+    ('GET','/api/operations/freezes/holidays'):'admin',
+    ('PUT','/api/operations/freezes/holidays'):'admin',
     ('GET','/api/operations/{host_id}/probes'):'viewer',
     ('PUT','/api/operations/{host_id}/probes'):'admin',
     ('PUT','/api/operations/{host_id}/spool'):'admin',
