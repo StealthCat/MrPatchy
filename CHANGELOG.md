@@ -1,3 +1,67 @@
+## 1.190.28 — 2026-12-09
+
+1. [PR #2432](https://github.com/StealthCat/MrPatchy/pull/2432): Add an argument-free, read-only `mac-posture` bridge action for SELinux/AppArmor mode and profile-count evidence, with an SSH-only transport-capability entry. Reject writerless FIFOs and non-regular config inputs without blocking; unreadable or unrecognised status remains unchecked, and profile names and file contents never leave the target. Compatibility: additive target action; no schema, authentication, scheduling or response-authorization change; older controllers do not call the new action, while older target bridges retain their existing unknown-action behavior. Limits: controller storage, API and UI wiring remain a later #335 slice; updated targets need the normal bridge deployment; no real SELinux/AppArmor host was available; kernel command-line overrides and the legacy `/selinux` mount are not read.
+
+## 1.190.27 — 2026-12-08
+
+1. [PR #2383](https://github.com/StealthCat/MrPatchy/pull/2383): Add a pure, unwired audit and logging posture evaluator for auditd, kernel auditing, loaded rules and persistent log retention. Reuse the shared collection-time bound so oversized or otherwise invalid timestamps return unknown instead of raising, completing the audit/logging sibling guard in #2390. Compatibility: additive evaluator and tests only; no schema, API, authentication, scheduling, AI, UI or response-authorization changes. Limits: target collection, storage, API and UI remain unimplemented; #335 remains open.
+
+## 1.190.26 — 2026-12-08
+
+1. [PR #2374](https://github.com/StealthCat/MrPatchy/pull/2374): Add a pure, unwired SELinux/AppArmor posture evaluator for confinement state, SELinux runtime and boot modes, and AppArmor enforcement. It uses the shared collection-time bound so oversized or otherwise invalid timestamps return unknown instead of raising OverflowError. Compatibility: additive module, tests and checkpoint only; no schema, API, authentication, scheduling, AI, UI or response-authorization changes. Limits: target collection, storage, API and UI remain unimplemented; #2390 remains partial for the audit/logging sibling guard, and #335 remains open.
+
+## 1.190.25 — 2026-12-08
+
+1. [PR #2365](https://github.com/StealthCat/MrPatchy/pull/2365): Add a pure, unwired sudo posture evaluator for passwordless ALL grants, authentication defaults, pseudo-terminal use and sudo logging. It uses the shared collection-time bound so oversized or otherwise unusable timestamps return unknown rather than raising OverflowError. Compatibility: additive module, tests and checkpoint only; no schema, API, authentication, scheduling, AI or response-authorization changes. Limits: target collection, storage, API and UI remain unimplemented; #2390 remains partial for sibling evaluator guards, and #335 remains open.
+
+## 1.190.24 — 2026-12-08
+
+1. [PR #2384](https://github.com/StealthCat/MrPatchy/pull/2384): Add a pure local-account and authorized-keys posture evaluator for UID 0, password state, authorized_keys permissions/ownership and weak SSH keys; incomplete or unreadable evidence never reports compliance. The evaluator reuses the shared collection-time range guard. Compatibility: additive, unwired module only; no schema, API, authentication, scheduling, AI or response-authorization change. Limit: target collection, storage, API and UI remain unimplemented; #2390 remains partial for sibling evaluator guards.
+
+## 1.190.23 — 2026-12-08
+
+1. [PR #2427](https://github.com/StealthCat/MrPatchy/pull/2427): Shared AI start gates now distinguish an active workspace pause from saved AI-disabled settings and link administrators back to the resume control. Compatibility: the read-only status API adds a possible `paused` blocker code; consumers enumerating blocker codes should allow it. Saved enablement, provider enforcement, other gates and resume behavior remain unchanged. Limit: a workspace pause is indefinite until an administrator resumes it; this does not set a scheduled end or authorize provider work.
+
+## 1.190.22 — 2026-12-08
+
+1. [PR #2424](https://github.com/StealthCat/MrPatchy/pull/2424): Four pure contracts (revision freshness, CVE exposure windows, firmware policy and rollout-ring admission) now return their documented invalid/unknown outcomes for integer times beyond float range instead of raising `OverflowError`. Compatibility: finite in-range values and existing NaN/infinity handling remain unchanged; no schema, API, agent, scheduling, AI, role, audit or response-authorization change. Limit: these contracts have no runtime callers on main yet, so this hardens their pure interfaces only.
+
+## 1.190.21 — 2026-12-08
+
+1. [PR #2418](https://github.com/StealthCat/MrPatchy/pull/2418): Reject out-of-range collector event and telemetry timestamps with the existing clear errors, avoid overflow in eBPF diagnostic time comparisons, and retain validation before writes. Compatibility: in-range values, the telemetry zero default, NaN/infinity rejection and existing future-time behavior are unchanged; no schema, API, authentication, scheduling or response-authorization changes. Limit: malformed batches remain rejected without acknowledgment, as before.
+
+## 1.190.20 — 2026-12-08
+
+1. [PR #2411](https://github.com/StealthCat/MrPatchy/pull/2411): Reject inventory collection times with unrepresentable integer values before any inventory writes, and use overflow-safe range checks in package history with existing fallbacks. Compatibility: other malformed inventory values retain the tolerant path; no schema, API, scheduling, authentication or response-authorization changes. Limit: finite future times within the supported bound remain accepted, and MySQL JSON cannot store some raw malformed fixtures that are exercised only on SQLite.
+
+## 1.190.19 — 2026-12-08
+
+1. [PR #2407](https://github.com/StealthCat/MrPatchy/pull/2407): Keep Deployment health available when a controller has an out-of-range timestamp, classify that controller as invalid, reject invalid recovery receipt timestamps with existing HTTP 400 errors and no receipt/audit write, and keep readiness unknown for invalid retained backup times. Compatibility: finite values, API/schema and role behavior remain unchanged; no scheduling, recovery action or response authorization changes. Limit: the retained oversized JSON fixture is SQLite-only because MySQL JSON rejects that raw value; receipt validation runs on both engines.
+
+## 1.190.18 — 2026-12-08
+
+1. [PR #2401](https://github.com/StealthCat/MrPatchy/pull/2401): Reject integers too large for a float in malware-response policies and detections. Normalization reports invalid input, evaluation fails closed with no authorized or would-authorize actions, and the policy API returns 400 without writing. Compatibility: valid values, API shape and authorization behavior are unchanged. Limit: MySQL JSON cannot store the raw overflow value, so invalid stored-row recovery is exercised only on SQLite.
+
+## 1.190.17 — 2026-12-08
+
+1. [PR #2400](https://github.com/StealthCat/MrPatchy/pull/2400): Overflow-safe scan signature time checks keep Security coverage and scan-coverage notifications available; affected engines are marked incomplete. Compatibility: finite receipt values, API shape and authorization behavior are unchanged. Limits: MySQL JSON cannot persist raw out-of-range integers; lossless receipt storage remains tracked in #2395.
+
+## 1.190.16 — 2026-12-08
+
+1. [PR #2394](https://github.com/StealthCat/MrPatchy/pull/2394): Keep worker and controller registration lists available when retained reports contain unrepresentable numbers. Invalid metrics are unavailable and invalid heartbeats report unknown; worker control retains its existing HTTP 409 refusal without writing control state. Compatibility: valid numeric values, API/schema format, role checks and readiness semantics are unchanged. Limits: malformed oversized stored values are exercised in disposable SQLite route tests; no persistence or authorization behavior changes.
+
+## 1.190.15 — 2026-12-08
+
+1. [PR #2391](https://github.com/StealthCat/MrPatchy/pull/2391): Make SSH posture evidence evaluation and ingest share one bounded collection-time check; invalid or out-of-range timestamps now yield unknown instead of raising an overflow. Compatibility: valid evidence and stored-report behavior remain unchanged because ingest already enforced the same bound; no schema, route, agent, authentication, scheduling, AI or response change. Limits: the sibling posture evaluators tracked in #2390 remain for follow-up; no runtime authorization behavior is changed.
+
+## 1.190.14 — 2026-12-08
+
+1. [PR #2389](https://github.com/StealthCat/MrPatchy/pull/2389): Reject oversized incident-suppression timestamps with the existing typed refusals, invalid verification/evaluation results and visible detections, while retaining finite timestamp and expiry-boundary behavior. Compatibility: malformed or unrepresentable times now fail closed; valid integer and float behavior, record format, digests, scope and authorization results remain unchanged. Limits: contract-only change with no schema or API shape change; persistence integration is a separate PR, and notification/attention wiring remains in #343.
+
+## 1.190.13 — 2026-12-08
+
+1. [PR #2387](https://github.com/StealthCat/MrPatchy/pull/2387): Reject unusable emergency freeze-exception clocks and oversized timestamp conversions, keeping status invalid and verification/refusal paths fail-closed while preserving finite expiry boundaries, review history and explicit non-authorization of dispatch. Compatibility: invalid timestamps now report invalid/false or retain typed refusals instead of appearing approved or raising conversion errors; valid finite values are unchanged. Limits: this pure contract remains unwired; persistence, routes, UI, scheduler integration and broader #340 acceptance remain open, with no schema, runtime dispatch or response-authorization change.
+
 ## 1.190.12 — 2026-12-08
 
 1. [PR #2054](https://github.com/StealthCat/MrPatchy/pull/2054): Reconcile the capability and delivery matrix with merged releases through v1.190.11, including scoped freezes, incident controls, OS-upgrade probing/notices, spool capacity and telemetry, readiness receipts, firmware contracts, and controller/durable-file health. Add matrix maintenance to the coordinator checklist and retain explicit distinctions between delivered behavior, partial contracts and unwired work. Compatibility: documentation-only; no runtime, API, schema, authentication, scheduling or response-authorization changes. Limits: #347 remains open for indexing roadmap issues #512 onward; the matrix does not replace issue, PR or merge-group validation records.

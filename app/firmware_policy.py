@@ -67,8 +67,12 @@ def _checked_text_list(value: Any) -> tuple[list[str], str | None]:
 
 
 def _is_num(value: Any) -> bool:
-    return (isinstance(value, (int, float)) and not isinstance(value, bool)
-            and math.isfinite(value))
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:  # an int beyond float range is invalid, not an OverflowError (#2423)
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _exception(raw: Any, now: float) -> dict[str, Any] | None:
