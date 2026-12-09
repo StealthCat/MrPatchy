@@ -1,3 +1,7 @@
+## 1.193.0 — 2026-12-09
+
+1. [PR #2459](https://github.com/StealthCat/MrPatchy/pull/2459): Add a revision-checked administrator API to create, extend, independently review, revoke and delete ended package deferrals with bounded review history and audit; full histories still permit terminal revocation. Compatibility: additive `Setting`-backed storage with no schema migration. Limit: scheduling does not consult these records yet; scheduler/UI integration remains in #340.
+
 ## 1.192.0 — 2026-12-09
 
 1. [PR #2456](https://github.com/StealthCat/MrPatchy/pull/2456): Add an audited, revision-checked administrator API for layered firmware policies and an effective-policy preview with inherited fields and conflicts; invalid and unknown versions fail closed. This also resolves P3 #2458 by validating audit-record size before writes, returning a field error instead of a MySQL 500, and preserving complete before/after history for accepted updates. Compatibility: additive API and settings storage, no schema migration. Limits: no campaign scheduling, dispatch, UI, alerts or compliance integration; these remain in #400.
