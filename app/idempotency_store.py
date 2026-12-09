@@ -60,9 +60,14 @@ def lookup(session, request, now=None):
 def stage(session, request, result, now=None):
     """Add the record to the caller's open transaction, replacing an expired one."""
     now = time.time() if now is None else now
+    # Delete only rows this read found. Deleting an absent primary key takes a MySQL gap
+    # lock, and two first submissions of one key would then deadlock instead of one
+    # failing cleanly on the duplicate key and replaying the winner.
     expired = select(IdempotencyRecord.id).where(IdempotencyRecord.identity == request['identity'],
                                                  IdempotencyRecord.expires <= now).limit(PRUNE_BATCH)
-    stale = set(session.scalars(expired)) | {request['id']}
+    stale = set(session.scalars(expired))
+    stale.update(session.scalars(select(IdempotencyRecord.id).where(IdempotencyRecord.id == request['id'],
+                                                                    IdempotencyRecord.expires <= now)))
     if stale:
         session.execute(delete(IdempotencyRecord).where(IdempotencyRecord.id.in_(sorted(stale)),
                                                         IdempotencyRecord.expires <= now))

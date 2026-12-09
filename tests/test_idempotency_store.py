@@ -1,4 +1,5 @@
 """Durable Idempotency-Key replay on host queue actions (#2478, part of #337)."""
+import threading
 import time
 import uuid
 
@@ -146,3 +147,45 @@ def test_records_are_scoped_to_the_authenticated_identity():
         with Session() as s:
             idempotency_store.replayed(s, idempotency_store.prepare('user:alice', 'shared-key-1', 'host-action:deploy', targets))
     assert error.value.status_code == 422
+
+
+def test_own_expired_record_is_replaced_beyond_the_prune_batch(monkeypatch):
+    monkeypatch.setattr(idempotency_store, 'PRUNE_BATCH', 0)
+    request = idempotency_store.prepare('user:batch', 'batch-key-1', 'host-action:refresh', ['host'])
+    with Session() as s:
+        idempotency_store.stage(s, request, {'job_id': 'old'}, now=time.time() - idempotency_store.TTL - 5)
+        s.commit()
+    with Session() as s:
+        assert idempotency_store.replayed(s, request) is None
+        idempotency_store.stage(s, request, {'job_id': 'new'})
+        s.commit()
+    with Session() as s:
+        assert idempotency_store.replayed(s, request) == {'job_id': 'new'}
+
+
+def test_two_threads_racing_one_key_queue_exactly_one_job(admin):
+    """Both pass the pre-check before either commits; the duplicate key decides the winner."""
+    identifier = create(admin, 'Idempotent threads')
+    request = idempotency_store.prepare('user:threads', key(), 'host-action:refresh', [identifier])
+    barrier = threading.Barrier(2, timeout=30)
+    outcomes, errors = [], []
+
+    def queue(before_commit):
+        barrier.wait()
+        with Session() as s:
+            return {'job_id': worker.enqueue(s, identifier, 'refresh', before_commit=before_commit)}
+
+    def submit():
+        try:
+            outcomes.append(idempotency_store.run(request, queue))
+        except Exception as error:  # surfaced below with the thread's exception
+            errors.append(error)
+
+    threads = [threading.Thread(target=submit) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(60)
+    assert not errors, errors
+    assert sorted(replayed for _, replayed in outcomes) == [False, True]
+    assert outcomes[0][0] == outcomes[1][0] and jobs(identifier) == [outcomes[0][0]['job_id']]
