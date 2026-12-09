@@ -320,3 +320,25 @@ def test_scan_paths_share_target_rules_across_entry_points(admin,recorded):
         assert admin.post('/api/hosts/a/security',json={'paths':[path]}).status_code==400,path
         assert admin.post('/api/hosts/a/security/yara',json={'paths':[path],'bundle_id':'b1'}).status_code==400,path
     assert admin.put('/api/hosts/a/security/policy',json={'paths':['/usr/local/bin','/tmp'],'enabled':True,'interval_hours':1}).status_code==200
+
+
+@pytest.mark.parametrize('bad',[10**400,-10**400,float('nan'),float('inf'),float('-inf'),True],ids=['huge','huge_negative','nan','inf','negative_inf','bool'])
+def test_coverage_context_drops_unrepresentable_numbers(bad):
+    context=incidents.coverage_context({'state':'completed','started':bad,'finished':5,'signatures':{'state':'recent','built_at':bad,'checked_at':7}})
+    assert 'started' not in context and context['finished']==5
+    assert 'built_at' not in context['signatures'] and context['signatures']['checked_at']==7
+
+
+def test_oversized_coverage_number_keeps_scan_findings(admin):
+    # MySQL's JSON type cannot store an integer beyond double range, so the immutable
+    # receipt itself is rejected there; that storage gap is tracked separately (#2395).
+    if engine.dialect.name in ('mysql','mariadb'):pytest.skip('MySQL JSON cannot store the oversized receipt number')
+    with Session() as s:
+        s.add(Host(id='a',name='a',address='192.0.2.1',fingerprint='test'));s.commit()
+        report={'state':'completed_with_findings','started':10**400,'signatures':{'state':'recent','age_seconds':-10**400},
+                'findings':[{'path':'/tmp/fixture','sha256':'b'*64,'evidence':'fixture rule'}]}
+        incidents.record(s,'a','oversized-scan',report);s.commit()
+        assert s.get(incidents.Scan,'oversized-scan') is not None
+        row=s.scalar(select(incidents.Incident))
+        assert row.state=='open' and row.evidence['sha256']=='b'*64
+        assert 'started' not in row.evidence['scan_context'] and 'age_seconds' not in row.evidence['scan_context']['signatures']
