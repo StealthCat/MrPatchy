@@ -1,3 +1,7 @@
+## 1.196.0 — 2026-12-09
+
+1. [PR #2536](https://github.com/StealthCat/MrPatchy/pull/2536): Add a pure, unwired Python application-dependency inventory contract for host and container-workload environments, with PEP 503 names, stable per-environment identities and explicit malformed, conflicting or unreadable-data gaps (#2534). Compatibility: no runtime, API, schema, role, scheduler or response-authorization change. Limits: no target collection, storage, API/UI, npm/JAR, SBOM or advisory matching; broader #336 remains open.
+
 ## 1.195.0 — 2026-12-09
 
 1. [PR #2531](https://github.com/StealthCat/MrPatchy/pull/2531): Add a pure, unwired self-maintenance impact planner that evaluates verified placement, health, transaction effects and explicitly supported failover to advise whether a proposed host transaction may proceed, drain first, defer or block. Malformed component kinds/executor IDs fail closed, including P3 fix #2532. Compatibility: no runtime, API, schema, role, scheduler or response-authorization change. Limits: no discovery, operator preview, runtime admission, durable reservations/recovery, drain/failover wiring or end-to-end maintenance; #444 remains open.
