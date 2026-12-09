@@ -32,7 +32,7 @@ from .http_security import RequestSizeLimit
 from . import fleet_queries, operations, incidents, connections, host_lifecycle, notifications as notification_events, agent_spool_health, os_upgrade, os_lifecycle, recovery_readiness, freezes, reboot_status, resource_attention_notifications, integrity_sweep_notifications
 from .identity import User,consume_otp,new_secret
 from .security import unseal
-from . import rollout_ring_store
+from . import rollout_ring_store, idempotency_store
 
 @asynccontextmanager
 async def lifespan(app):
@@ -1121,17 +1121,25 @@ def enroll(token:str,request:Request):
         body=ssh.bootstrap(h)
         enrollment_downloads.prepared(s,row,source,host_id);s.commit()
         return PlainTextResponse(body)
-def enqueue_host_action(host_id,action):
-    with Session() as s:
-        h=host_or_404(s,host_id)
-        if not h.fingerprint: raise HTTPException(400,'Pin the host fingerprint first')
-        return {'job_id':worker.enqueue(s,host_id,action)}
+def enqueue_host_action(host_id,action,request=None,user=None,response=None):
+    key=request.headers.get(idempotency_store.HEADER) if request is not None else None
+    def queue(before_commit=None):
+        with Session() as s:
+            h=host_or_404(s,host_id)
+            if not h.fingerprint: raise HTTPException(400,'Pin the host fingerprint first')
+            return {'job_id':worker.enqueue(s,host_id,action,before_commit=before_commit)}
+    if key is None:return queue()
+    # Durable replay (#2478): the record commits with the job, so only accepted work is remembered.
+    keyed=idempotency_store.prepare('user:'+user['username'],key,'host-action:'+action,[host_id])
+    result,replayed=idempotency_store.run(keyed,queue)
+    if replayed:response.headers[idempotency_store.REPLAYED_HEADER]='true'
+    return result
 @app.post('/api/hosts/{host_id}/actions/refresh')
-def host_refresh(host_id:str,user=Depends(operator_user)): return enqueue_host_action(host_id,'refresh')
+def host_refresh(host_id:str,request:Request,response:Response,user=Depends(operator_user)): return enqueue_host_action(host_id,'refresh',request,user,response)
 @app.post('/api/hosts/{host_id}/actions/{action}')
-def host_action(host_id:str,action:str,user=Depends(admin_user)):
+def host_action(host_id:str,action:str,request:Request,response:Response,user=Depends(admin_user)):
     if action not in ['deploy','repair','rotate-key']: raise HTTPException(404,'Unknown action')
-    return enqueue_host_action(host_id,action)
+    return enqueue_host_action(host_id,action,request,user,response)
 @app.get('/api/hosts/{host_id}/packages')
 def packages(host_id:str,q:str='',updates:bool=False,user=Depends(viewer_user)):
     with Session() as s:

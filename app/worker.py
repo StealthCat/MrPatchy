@@ -59,11 +59,14 @@ def reconcile_interrupted_advisory_jobs():
         finally:lock.release()
     return reconciled
 
-def enqueue(s,host_id,action,payload=None):
+def enqueue(s,host_id,action,payload=None,before_commit=None):
+    """Queue one job. before_commit(s,result) joins the same transaction (#2478)."""
     with host_lifecycle.activity([host_id],'queue') as revisions:
         body=dict(payload or {})
         if host_id in revisions:body['_host_revision']=revisions[host_id]
-        return _enqueue_active(s,host_id,action,body)
+        if before_commit is None:return _enqueue_active(s,host_id,action,body)
+        job_id=stage_job(s,host_id,action,body)
+        before_commit(s,{'job_id':job_id});s.commit();return job_id
 
 def ensure_queue_capacity(s,host_id):
     if len(list(s.scalars(select(Job.id).where(Job.host_id==host_id,Job.state.in_(['queued','running']))).all()))>=50: raise host_lifecycle.QueueFull('Server queue is full (50 operations)')
