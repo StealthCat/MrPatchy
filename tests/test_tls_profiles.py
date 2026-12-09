@@ -250,3 +250,38 @@ def test_unconfirmed_bootstraps_keep_last_confirmed_uploaded_key(configured,monk
     assert len(calls)==1
     assert (confirmed/'internal-key.pem').read_text()==material['private_key']
     assert (confirmed/'profiles.json').exists()
+
+
+def test_caddy_admin_api_listens_only_on_the_control_network(configured, monkeypatch):
+    root, calls = configured
+    tls.bootstrap()
+    tls.apply({'domain':'patchy.internal.test','mode':'internal'})
+    for content in ((root/'Caddyfile').read_text(), calls[-1]):
+        assert '0.0.0.0' not in content
+        assert '  admin {$CADDY_CONTROL_IP:172.30.254.2}:2019 {\n    origins caddy:2019\n  }' in content
+    monkeypatch.setenv('CADDY_ADMIN', 'http://proxy-admin.internal:2020')
+    tls.apply({'domain':'patchy.internal.test','mode':'internal'})
+    assert '    origins proxy-admin.internal:2020\n' in calls[-1]
+    monkeypatch.setenv('CADDY_ADMIN', 'http://caddy:2019 }\nevil')
+    with pytest.raises(ValueError):
+        tls.apply({'domain':'patchy.internal.test','mode':'internal'})
+
+
+def test_bootstrap_rebinds_a_wildcard_admin_listener_from_an_older_generation(configured):
+    root, calls = configured
+    tls.bootstrap()
+    path = root/'Caddyfile'
+    legacy = path.read_text().replace('\n'.join(tls._admin_lines()), '  admin 0.0.0.0:2019')
+    assert '0.0.0.0:2019' in legacy
+    path.write_text(legacy)
+    tls.bootstrap()
+    content = path.read_text()
+    assert '0.0.0.0' not in content and '\n'.join(tls._admin_lines()) in content and not calls
+    tls.bootstrap(); assert path.read_text() == content
+
+
+def test_compose_gives_caddy_its_control_address_for_the_admin_listener():
+    import yaml
+    caddy = yaml.safe_load((Path(__file__).resolve().parents[1]/'compose.yaml').read_text())['services']['caddy']
+    assert caddy['environment']['CADDY_CONTROL_IP'] == caddy['networks']['control']['ipv4_address']
+    assert all(str(p.get('target')) != '2019' for p in caddy['ports'])
