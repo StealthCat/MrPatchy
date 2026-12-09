@@ -91,12 +91,13 @@ def test_scoring_status_keeps_ready_separate_from_future_eligibility(
 
 
 @pytest.mark.parametrize('role',['viewer','operator'])
-def test_investigation_status_read_roles_skip_admin_aggregates(admin,role,capsys):
+@pytest.mark.parametrize('paused',[False,True])
+def test_investigation_status_read_roles_skip_admin_aggregates(admin,role,paused,capsys):
     from app.identity import User
 
     now=time.time()
     with Session() as s:
-        s.merge(Setting(key='config',value={'ai_enabled':True}))
+        s.merge(Setting(key='config',value={'ai_enabled':True,'ai_integration_paused':paused}))
         s.add_all([
             Host(id='active',name='Active',address='192.0.2.1',fingerprint=''),
             Host(id='inactive',name='Inactive',address='192.0.2.2',fingerprint='',enabled=False),
@@ -129,8 +130,9 @@ def test_investigation_status_read_roles_skip_admin_aggregates(admin,role,capsys
         event.remove(engine,'before_cursor_execute',observe)
 
     assert response.status_code==200
-    assert response.json()=={k:full[k] for k in ('pending','oldest','enabled')}
-    assert response.json()=={'pending':2,'oldest':pytest.approx(now-20),'enabled':True}
+    assert response.json()=={k:full[k] for k in ('pending','oldest','enabled','workspace_paused')}
+    assert response.json()=={'pending':2,'oldest':pytest.approx(now-20),
+                            'enabled':not paused,'workspace_paused':paused}
     assert len(statements)<admin_query_count
     assert sum('from behaviors' in sql for sql in statements)==1
     assert not any(table in sql for sql in statements

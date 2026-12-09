@@ -368,6 +368,107 @@ def account_posture():
     return result
 
 
+# Read-only SELinux/AppArmor status for the posture_mac rule family (#2429, part of #335).
+# Fixed kernel/config paths only; no command runs and nothing is written. Only modes and
+# profile counts leave the target: never profile names, paths or file content.
+MAC_PATHS={
+    'selinux_enforce':'/sys/fs/selinux/enforce',
+    'selinux_config':'/etc/selinux/config',
+    'apparmor_module':'/sys/module/apparmor',
+    'apparmor_enabled':'/sys/module/apparmor/parameters/enabled',
+    'lsm':'/sys/kernel/security/lsm',
+    'apparmor_profiles':'/sys/kernel/security/apparmor/profiles',
+}
+MAC_SMALL_LIMIT=4096
+MAC_CONFIG_LIMIT=65536
+MAC_PROFILES_LIMIT=16*1024*1024
+MAC_MAX_PROFILES=100000
+# AppArmor profile modes as the kernel prints them. kill enforces (and kills on denial);
+# unconfined profiles confine nothing. Any other mode is not interpreted.
+MAC_ENFORCE_MODES=('enforce','kill')
+MAC_COMPLAIN_MODES=('complain',)
+MAC_NEUTRAL_MODES=('unconfined',)
+MAC_PROFILE_LINE=re.compile(rb'(?:[^\n]*) \(([a-z_]{1,32})\)')
+
+
+def mac_read(path,limit,nofollow=False):
+    """Read at most ``limit`` bytes; raise ValueError when the file is larger. securityfs
+    and sysfs report size 0, so read until EOF instead of trusting stat."""
+    fd=os.open(path,os.O_RDONLY|os.O_CLOEXEC|os.O_NOCTTY|(os.O_NOFOLLOW if nofollow else 0))
+    try:
+        if nofollow and not stat.S_ISREG(os.fstat(fd).st_mode):raise ValueError('not a regular file')
+        chunks=[];size=0
+        while True:
+            chunk=os.read(fd,min(65536,limit+1-size))
+            if not chunk:break
+            chunks.append(chunk);size+=len(chunk)
+            if size>limit:raise ValueError('oversized')
+        return b''.join(chunks)
+    finally:os.close(fd)
+
+
+def mac_selinux_config_mode(data):
+    """SELINUX= as libselinux's selinux_getenforcemode reads it: the first line starting with
+    the exact tag whose value begins, case-insensitively, with a known mode."""
+    for line in data.split(b'\n'):
+        if not line.startswith(b'SELINUX='):continue
+        value=line[len(b'SELINUX='):].lower()
+        for mode in ('enforcing','permissive','disabled'):
+            if value.startswith(mode.encode()):return mode
+    return None
+
+
+def mac_selinux():
+    enforce,config=MAC_PATHS['selinux_enforce'],MAC_PATHS['selinux_config']
+    mounted,configured=os.path.lexists(enforce),os.path.lexists(config)
+    if not mounted and not configured:return {'present':False}
+    if mounted:
+        try:value=mac_read(enforce,MAC_SMALL_LIMIT).strip()
+        except (OSError,ValueError):return None
+        mode={b'1':'enforcing',b'0':'permissive'}.get(value)
+        if mode is None:return None
+    else:mode='disabled'  # SELinux mounts selinuxfs whenever it is enabled
+    config_mode=None
+    if configured:
+        try:config_mode=mac_selinux_config_mode(mac_read(config,MAC_CONFIG_LIMIT,nofollow=True))
+        except (OSError,ValueError):config_mode=None
+    return {'present':True,'mode':mode,'config_mode':config_mode}
+
+
+def mac_apparmor():
+    if not os.path.isdir(MAC_PATHS['apparmor_module']):return {'present':False}
+    try:flag=mac_read(MAC_PATHS['apparmor_enabled'],MAC_SMALL_LIMIT).strip()
+    except (OSError,ValueError):return None
+    if flag not in (b'Y',b'N'):return None
+    enabled=flag==b'Y'
+    if enabled:
+        try:active=mac_read(MAC_PATHS['lsm'],MAC_SMALL_LIMIT).strip().split(b',')
+        except (OSError,ValueError):active=None  # an unreadable LSM list leaves the parameter
+        if active is not None and b'apparmor' not in active:enabled=False
+    if not enabled:return {'present':True,'enabled':False,'enforce':None,'complain':None}
+    try:data=mac_read(MAC_PATHS['apparmor_profiles'],MAC_PROFILES_LIMIT)
+    except (OSError,ValueError):return None
+    enforce=complain=0
+    lines=[line for line in data.split(b'\n') if line]
+    if len(lines)>MAC_MAX_PROFILES:return None
+    for line in lines:
+        match=MAC_PROFILE_LINE.fullmatch(line)
+        if not match:return None
+        mode=match[1].decode()
+        if mode in MAC_ENFORCE_MODES:enforce+=1
+        elif mode in MAC_COMPLAIN_MODES:complain+=1
+        elif mode not in MAC_NEUTRAL_MODES:return None
+    return {'present':True,'enabled':True,'enforce':enforce,'complain':complain}
+
+
+def mac_posture():
+    """Bounded SELinux/AppArmor status in the posture_mac evidence shape. A framework whose
+    status cannot be read or is not understood is reported as None (not checked)."""
+    result={'version':1,'collected_at':time.time(),'source':'selinuxfs, /etc/selinux/config, AppArmor securityfs'}
+    try:return dict(result,selinux=mac_selinux(),apparmor=mac_apparmor())
+    except Exception:return dict(result,error='collection_failed')
+
+
 def run(args, timeout=1800):
     out,err=bounded(args,timeout=timeout,env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C','DEBIAN_FRONTEND':'noninteractive'})
     return (out+err)[-20000:]
@@ -1176,6 +1277,9 @@ def handle(req):
     if action == 'account-posture':
         if set(req)!={'action'}:raise ValueError('Account posture accepts no arguments')
         return account_posture()
+    if action == 'mac-posture':
+        if set(req)!={'action'}:raise ValueError('MAC posture accepts no arguments')
+        return mac_posture()
     if action == 'upgrade-offer':
         return upgrade_offer()
     if action == 'repository':
