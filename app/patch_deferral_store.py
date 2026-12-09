@@ -21,6 +21,18 @@ MALFORMED = 'Saved package deferrals are malformed'
 ID_LENGTH = 32
 
 
+def _ms(value):
+    """Round a time to milliseconds so it survives a database JSON round trip exactly.
+
+    MySQL JSON can change the last bits of a double with 17 significant digits,
+    which would break the deferral digest after storage. Non-numbers pass
+    through for the contract to refuse.
+    """
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return round(value, 3)
+    return value
+
+
 def _row_ok(row):
     return (isinstance(row, dict) and isinstance(row.get('id'), str) and len(row['id']) == ID_LENGTH
             and isinstance(row.get('deferral'), dict) and isinstance(row.get('history'), list)
@@ -74,7 +86,7 @@ def create(rows, package, version, server_ids, owner, reason, now, expires_at):
     """New rows with one created deferral, or ``(None, reason)``."""
     if len(rows) >= MAX_DEFERRALS:
         return None, f'At most {MAX_DEFERRALS} deferrals can be stored; delete ended deferrals first'
-    result = patch_deferrals.create_deferral(package, version, server_ids, owner, reason, now, expires_at)
+    result = patch_deferrals.create_deferral(package, version, server_ids, owner, reason, _ms(now), _ms(expires_at))
     if not result['ok']:
         return None, result['reason']
     deferral = result['deferral']
@@ -94,7 +106,7 @@ def revise(rows, deferral_id, action, actor, now, expires_at=None):
     if len(row['history']) >= limit:
         return None, (f'A deferral can record at most {MAX_HISTORY-1} revisions before revocation; '
                       'revoke it and create a new deferral instead')
-    result = patch_deferrals.revise(row['deferral'], action, actor, now, expires_at)
+    result = patch_deferrals.revise(row['deferral'], action, actor, _ms(now), _ms(expires_at))
     if not result['ok']:
         return None, result['reason']
     updated = {'id': row['id'], 'deferral': result['deferral'], 'history': row['history']+[result['history']]}

@@ -46,9 +46,16 @@ def _text(value, limit):
     return isinstance(value, str) and bool(value.strip()) and len(value) <= limit
 
 
+def _number(value):
+    """A usable time as a float, so a stored ``5.0`` read back as ``5`` keeps its digest."""
+    return float(value) if _time(value) else value
+
+
 def _canonical(deferral: dict) -> str:
     body = {key: deferral.get(key) for key in FIELDS}
-    body['review'] = deferral.get('review')
+    body['created_at'], body['expires_at'] = _number(body['created_at']), _number(body['expires_at'])
+    review = deferral.get('review')
+    body['review'] = {**review, 'at': _number(review.get('at'))} if isinstance(review, dict) else review
     body['revoked'] = bool(deferral.get('revoked'))
     return json.dumps(body, sort_keys=True, separators=(',', ':'))
 

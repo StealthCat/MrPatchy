@@ -252,3 +252,19 @@ def test_full_review_history_still_allows_an_audited_revocation(admin):
     assert len(audits('package deferral reviewed')) == store.MAX_HISTORY-2
     assert audits('package deferral revoked')[0]['after']['deferral']['revoked'] is True
     assert admin.delete(f"{URL}/{item['id']}", params={'expected_revision': revision(admin)}).status_code == 200
+
+
+def test_stored_times_survive_a_database_json_round_trip():
+    """MySQL JSON can perturb 17-digit doubles; stored times are milliseconds so digests survive."""
+    now = 1796244021.8401465  # a 17-significant-digit epoch like the one MySQL altered in #1942
+    rows, row = store.create([], 'curl', None, [], 'alice', 'r', now, now+3600.1234567)
+    rows, row = store.revise(rows, row['id'], 'reviewed', 'bob', now+1.9876543)
+    deferral = row['deferral']
+    for value in (deferral['created_at'], deferral['expires_at'], deferral['review']['at']):
+        assert value == round(value, 3) and float(repr(value)) == value
+    assert deferral['created_at'] == 1796244021.84
+    # A whole-number time read back as an integer keeps the same digest.
+    whole = store.create([], 'curl', None, [], 'alice', 'r', 1796244021.0, 1796247621.0)[1]['deferral']
+    as_int = {**whole, 'created_at': 1796244021, 'expires_at': 1796247621}
+    assert patch_deferrals.valid(whole) and patch_deferrals.valid(as_int)
+    assert patch_deferrals.digest(as_int) == whole['digest']
