@@ -12,7 +12,7 @@ from __future__ import annotations
 import datetime
 import time
 
-from sqlalchemy import Integer, String, delete, func, select, update
+from sqlalchemy import Date, Integer, String, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -68,9 +68,14 @@ def record(s, outcome, now=None):
         if not _increment(s, day, outcome):
             raise
         return
-    # A new row starts at most a few times per day: bound retention then.
+    # Prune only on insert. A fast worker clock must not shorten retention for the shared database.
+    database_clock = (func.utc_date(type_=Date) if s.get_bind().dialect.name == 'mysql'
+                      else func.current_date())
+    database_day = s.scalar(select(database_clock))
+    database_cutoff = (database_day - datetime.timedelta(days=RETENTION_DAYS)).isoformat()
+    cutoff = min(_day(now, RETENTION_DAYS), database_cutoff)
     s.execute(delete(LookupCount).where(
-        LookupCount.day < _day(now, RETENTION_DAYS)).execution_options(synchronize_session=False))
+        LookupCount.day < cutoff).execution_options(synchronize_session=False))
 
 
 def summary(s, now=None):

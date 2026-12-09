@@ -1,3 +1,7 @@
+## 1.190.33 — 2026-12-09
+
+1. [PR #2454](https://github.com/StealthCat/MrPatchy/pull/2454): Bound known-good lookup-counter pruning by the earlier of the worker observation day and the shared database's UTC day, preventing a fast worker clock from deleting still-retained counters while preserving the exclusive 400-day boundary, earlier observation dates and the update-only increment path. Compatibility: no schema, API or UI changes. Limit: the safeguard uses the database server's UTC clock and does not correct skew at the database server itself.
+
 ## 1.190.32 — 2026-12-09
 
 1. [PR #2500](https://github.com/StealthCat/MrPatchy/pull/2500): Bind Caddy's unauthenticated admin API to its control-network address and allow only the app's configured admin Host; re-render wildcard Caddyfiles at startup while leaving port 2019 unpublished. Compatibility: Compose recreates Caddy to receive CADDY_CONTROL_IP; custom deployments must set that value to Caddy's control address and use CADDY_ADMIN in http(s)://host:port form (bracketed IPv6 is rejected and fails closed). Limits: a live edge-network denial check is tracked separately in #2504; broader edge routing is unchanged.
