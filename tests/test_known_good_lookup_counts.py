@@ -68,17 +68,36 @@ def test_summary_bounds_window_and_retention_prunes_old_days(client):
         known_good_lookups.record(s, 'candidate_revoked', NOW - 29 * DAY)
         known_good_lookups.record(s, 'hit', NOW)
         known_good_lookups.record(s, 'hit', NOW)
+        known_good_lookups.record(s, 'hit', NOW + DAY)
+        known_good_lookups.record(s, 'no_candidate', NOW + DAY)
         s.commit()
         result = known_good_lookups.summary(s, NOW)
     # Creating newer rows pruned the 500-day-old row; the 45-day row is retained
     # but outside the 30-day window.
-    assert ('2026-11-13', 'hit') in rows() and len(rows()) == 3
+    assert ('2026-11-13', 'hit') in rows() and len(rows()) == 5
     assert result['hits'] == 2 and result['total_misses'] == 1
     assert result['misses']['candidate_revoked'] == 1
     assert result['misses']['no_candidate'] == 0
     assert set(result['misses']) == set(known_good.MISS_TEXT) | {'miss_unclassified'}
     assert result['since_day'] == '2026-10-15' and result['window_days'] == 30
     assert result['counted_since_day'] == (datetime.date(2026, 11, 13) - datetime.timedelta(days=45)).isoformat()
+
+
+def test_summary_future_only_has_no_visible_counts_until_that_utc_day(client):
+    tomorrow = NOW + DAY
+    with Session() as s:
+        known_good_lookups.record(s, 'hit', tomorrow)
+        known_good_lookups.record(s, 'no_candidate', tomorrow)
+        s.commit()
+
+        before = known_good_lookups.summary(s, NOW)
+        assert (before['hits'], before['total_misses'], before['counted_since_day']) == (0, 0, None)
+
+        current = known_good_lookups.summary(s, tomorrow)
+        assert (current['hits'], current['total_misses'], current['counted_since_day']) == (1, 1, '2026-11-14')
+        assert current['misses']['no_candidate'] == 1
+
+    assert rows() == {('2026-11-14', 'hit'): 1, ('2026-11-14', 'no_candidate'): 1}
 
 
 def test_worker_counts_a_classified_miss_before_paid_investigation(client, monkeypatch):

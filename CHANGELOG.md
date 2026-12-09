@@ -1,3 +1,7 @@
+## 1.190.31 — 2026-12-09
+
+1. [PR #2446](https://github.com/StealthCat/MrPatchy/pull/2446): Bound the administrator known-good cache lookup summary to the current UTC day and preceding 29 days, excluding future buckets from reported hit/miss totals and future-only first-date metadata while preserving older tracking dates and stored buckets. Compatibility: diagnostic reporting only; no schema, lookup, recording, retention, authorization, or response-shape changes. Limits: future buckets enter the rolling summary when their UTC date arrives; reporting does not rewrite stored rows.
+
 ## 1.190.30 — 2026-12-09
 
 1. [PR #2441](https://github.com/StealthCat/MrPatchy/pull/2441): Distinguish a workspace AI pause from saved disablement in worker status, Fleet Investigations and the scoring queue; expose the additive `workspace_paused` investigation-status boolean and direct administrators to the resume setting. Compatibility: additive status data and scoring status; existing `enabled` and disablement meanings remain unchanged, with no schema, scheduling, queue execution, provider-call or response-authorization changes. Limits: per-server scoring counts (#2414) and per-server timing (#2422) remain separate work; broader Roadmap A scope remains open.
