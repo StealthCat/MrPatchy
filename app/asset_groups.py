@@ -100,14 +100,24 @@ def membership_diff(before,after):
         if old!=new:diff[gid]={'added':sorted(new-old),'removed':sorted(old-new)}
     return diff
 def effective_policy(host_id,groups,assets):
-    """Resolve a host's policy. A child group overrides its parent; across unrelated groups the higher
-    priority wins; equal priority with different values is a conflict and the key is left unset."""
+    """Resolve a host's policy. A child group overrides its parent, including when the host matches
+    both (the inherited chain is claimed at the most specific matched group's priority); across
+    unrelated groups the higher priority wins; equal priority with different values is a conflict
+    and the key is left unset."""
     host_id=str(host_id);valid=_validated(groups);members=membership(groups,assets)
     direct=[gid for gid in sorted(valid) if host_id in members[gid]]
-    claims={}
+    chains={}
     for gid in direct:
         chain=[];cur=valid[gid]
         while cur:chain.append(cur);cur=valid.get(cur['parent'])
+        chains[gid]=chain
+    # A matched ancestor's policy already arrives through its matched descendant's chain, where the
+    # child overrides it; claiming it again on its own would report the override as a conflict.
+    covered={g['id'] for chain in chains.values() for g in chain[1:]}
+    claims={}
+    for gid in direct:
+        if gid in covered:continue
+        chain=chains[gid]
         merged={}
         for g in reversed(chain):  # parent first so the child overrides
             for k,v in g['policy'].items():merged[k]=(v,g['id'])
