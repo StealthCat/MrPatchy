@@ -1,3 +1,11 @@
+## 1.195.0 — 2026-12-09
+
+1. [PR #2531](https://github.com/StealthCat/MrPatchy/pull/2531): Add a pure, unwired self-maintenance impact planner that evaluates verified placement, health, transaction effects and explicitly supported failover to advise whether a proposed host transaction may proceed, drain first, defer or block. Malformed component kinds/executor IDs fail closed, including P3 fix #2532. Compatibility: no runtime, API, schema, role, scheduler or response-authorization change. Limits: no discovery, operator preview, runtime admission, durable reservations/recovery, drain/failover wiring or end-to-end maintenance; #444 remains open.
+
+## 1.194.1 — 2026-12-09
+
+1. [PR #2538](https://github.com/StealthCat/MrPatchy/pull/2538): Preserve the latest container-workload collection attempt when helper diagnostics contain malformed JSON types. Failed probes retain the last verified report; partial reports keep readable rows and use fixed coverage or failure text without exposing raw diagnostic values. Compatibility: no schema, migration, API-shape or authorization change. Limits: #1943 and #336 retain their separate open scope.
+
 ## 1.194.0 — 2026-12-09
 
 1. [PR #2465](https://github.com/StealthCat/MrPatchy/pull/2465): Store the latest verified per-server Docker and Podman workload inventory and expose it through a viewer-readable API and System page, including explicit runtime coverage gaps and separate failed/older collection status. Compatibility: additive `host_workloads` table created through the existing startup `create_all` path; SSH repository refresh adds one bounded, read-only bridge call, and older helpers are reported without failing refresh. Limits: rootless per-user stores, image contents and agent-pushed inventory refreshes are not covered; #1943 and #336 remain open for broader scope.

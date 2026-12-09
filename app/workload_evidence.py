@@ -50,10 +50,13 @@ def _runtimes(raw):
         item=raw_runtimes.get(name)
         if isinstance(item,dict) and item.get('accessible') is True:
             row={'runtime':name,'status':'accessible'}
-            if item.get('incomplete') in INCOMPLETE_REASONS:row['incomplete']=item['incomplete']
-            elif 'incomplete' in item:row['incomplete']='malformed_output'
+            if 'incomplete' in item:
+                reason=item['incomplete']
+                row['incomplete']=reason if isinstance(reason,str) and reason in INCOMPLETE_REASONS else 'malformed_output'
         elif isinstance(item,dict):
-            row={'runtime':name,'status':'inaccessible','reason':item.get('reason') if item.get('reason') in RUNTIME_REASONS else 'failed'}
+            reason=item.get('reason')
+            row={'runtime':name,'status':'inaccessible',
+                 'reason':reason if isinstance(reason,str) and reason in RUNTIME_REASONS else 'failed'}
         elif name in missing:row={'runtime':name,'status':'not_installed'}
         else:row={'runtime':name,'status':'not_reported'}
         rows.append(row)
@@ -77,7 +80,8 @@ def classify(raw,now):
     """Return ``(evidence, None)`` for a verified report or ``(None, reason)`` for a failed collection."""
     if not isinstance(raw,dict):return None,'malformed_output'
     if 'probe_error' in raw:
-        return None,raw['probe_error'] if raw['probe_error'] in PROBE_FAILURES else 'probe_failed'
+        reason=raw['probe_error']
+        return None,reason if isinstance(reason,str) and reason in PROBE_FAILURES else 'probe_failed'
     at=raw.get('collected_at')
     if (type(raw.get('version')) is not int or raw['version']!=1 or type(at) not in (int,float)
             or not 0<at<=now+FUTURE_SKEW or not isinstance(raw.get('runtimes'),dict)):
