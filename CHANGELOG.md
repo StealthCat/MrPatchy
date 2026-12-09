@@ -1,3 +1,7 @@
+## 1.190.28 — 2026-12-09
+
+1. [PR #2432](https://github.com/StealthCat/MrPatchy/pull/2432): Add an argument-free, read-only `mac-posture` bridge action for SELinux/AppArmor mode and profile-count evidence, with an SSH-only transport-capability entry. Reject writerless FIFOs and non-regular config inputs without blocking; unreadable or unrecognised status remains unchecked, and profile names and file contents never leave the target. Compatibility: additive target action; no schema, authentication, scheduling or response-authorization change; older controllers do not call the new action, while older target bridges retain their existing unknown-action behavior. Limits: controller storage, API and UI wiring remain a later #335 slice; updated targets need the normal bridge deployment; no real SELinux/AppArmor host was available; kernel command-line overrides and the legacy `/selinux` mount are not read.
+
 ## 1.190.27 — 2026-12-08
 
 1. [PR #2383](https://github.com/StealthCat/MrPatchy/pull/2383): Add a pure, unwired audit and logging posture evaluator for auditd, kernel auditing, loaded rules and persistent log retention. Reuse the shared collection-time bound so oversized or otherwise invalid timestamps return unknown instead of raising, completing the audit/logging sibling guard in #2390. Compatibility: additive evaluator and tests only; no schema, API, authentication, scheduling, AI, UI or response-authorization changes. Limits: target collection, storage, API and UI remain unimplemented; #335 remains open.
