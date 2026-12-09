@@ -73,8 +73,12 @@ def test_store_create_revise_remove_keep_ids_history_and_bounds():
     assert store.remove(revoked, row['id'], now+2)[0] == []
     full = [{'id': str(i).zfill(32), 'deferral': {}, 'history': []} for i in range(store.MAX_DEFERRALS)]
     assert store.create(full, 'curl', None, [], 'alice', 'r', now, now+60) == (None, f'At most {store.MAX_DEFERRALS} deferrals can be stored; delete ended deferrals first')
-    long_history = [{**row, 'history': [row['history'][0]]*store.MAX_HISTORY}]
-    assert store.revise(long_history, row['id'], 'revoked', 'alice', now+1)[0] is None
+    # The last history slot is reserved for revocation (#2461).
+    regular_full = [{**row, 'history': [row['history'][0]]*(store.MAX_HISTORY-1)}]
+    assert store.revise(regular_full, row['id'], 'reviewed', 'bob', now+1)[0] is None
+    ended, last = store.revise(regular_full, row['id'], 'revoked', 'alice', now+1)
+    assert len(last['history']) == store.MAX_HISTORY and last['history'][-1]['action'] == 'revoked'
+    assert store.revise(ended, row['id'], 'revoked', 'alice', now+2)[0] is None
 
 
 def test_load_rejects_malformed_containers_but_keeps_tampered_rows_as_invalid(client):
@@ -225,3 +229,26 @@ def test_non_admins_cannot_read_or_change_deferrals(admin, role):
     assert other.post(URL, json={'package': 'curl', 'reason': 'r', 'expires_at': iso(time.time()+60)}).status_code == 403
     assert other.post(f"{URL}/{item['id']}/revise", json={'action': 'revoked'}).status_code == 403
     assert other.delete(f"{URL}/{item['id']}").status_code == 403
+
+
+def test_full_review_history_still_allows_an_audited_revocation(admin):
+    """Regression for #2461: filling the regular history must not trap an active deferral."""
+    item = create(admin).json()['deferrals'][0]
+    bob = login('bob')
+    url = f"{URL}/{item['id']}/revise"
+    for _ in range(store.MAX_HISTORY-2):
+        assert bob.post(url, json={'action': 'reviewed', 'expected_revision': revision(bob)}).status_code == 200
+    listed = admin.get(URL).json()['deferrals'][0]
+    assert len(listed['history']) == store.MAX_HISTORY-1 and listed['state'] == 'active'
+    full = bob.post(url, json={'action': 'reviewed', 'expected_revision': revision(bob)})
+    assert full.status_code == 400 and 'revoke' in full.json()['detail']
+    rev = revision(admin)
+    assert admin.delete(f"{URL}/{item['id']}", params={'expected_revision': rev}).status_code == 400
+    revoked = admin.post(url, json={'action': 'revoked', 'expected_revision': rev})
+    assert revoked.status_code == 200
+    ended = revoked.json()['deferrals'][0]
+    assert ended['state'] == 'revoked' and len(ended['history']) == store.MAX_HISTORY
+    assert ended['history'][-1]['action'] == 'revoked' and ended['history'][-1]['actor'] == 'admin'
+    assert len(audits('package deferral reviewed')) == store.MAX_HISTORY-2
+    assert audits('package deferral revoked')[0]['after']['deferral']['revoked'] is True
+    assert admin.delete(f"{URL}/{item['id']}", params={'expected_revision': revision(admin)}).status_code == 200

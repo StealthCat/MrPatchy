@@ -88,8 +88,12 @@ def revise(rows, deferral_id, action, actor, now, expires_at=None):
     if index is None:
         return None, None
     row = rows[index]
-    if len(row['history']) >= MAX_HISTORY:
-        return None, f'A deferral can record at most {MAX_HISTORY} revisions; create a new deferral instead'
+    # The last history entry is reserved for revocation, so a deferral whose
+    # regular history is full can still be ended before it expires (#2461).
+    limit = MAX_HISTORY if action == 'revoked' else MAX_HISTORY-1
+    if len(row['history']) >= limit:
+        return None, (f'A deferral can record at most {MAX_HISTORY-1} revisions before revocation; '
+                      'revoke it and create a new deferral instead')
     result = patch_deferrals.revise(row['deferral'], action, actor, now, expires_at)
     if not result['ok']:
         return None, result['reason']
