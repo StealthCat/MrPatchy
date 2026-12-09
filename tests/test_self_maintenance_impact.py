@@ -40,6 +40,18 @@ def test_already_drained_components_proceed():
     assert r['decision']==smi.PROCEED and r['drain']==[] and r['reasons']==[smi.R_SUBSTITUTE]
 
 
+def test_offline_affected_component_needs_no_drain():
+    # Coordinator review of 8f17fdb: an already offline component is not serving, so it is not drained.
+    two=rows(c('w1','h1'),c('w2','h2'))
+    r=smi.plan(two,tx(),{'w1':'offline','w2':'healthy'})
+    assert r['decision']==smi.PROCEED and r['drain']==[] and r['reasons']==[smi.R_SUBSTITUTE]
+    for state in ('healthy','degraded','unknown'):
+        r=smi.plan(two,tx(),{'w1':state,'w2':'healthy'})
+        assert r['decision']==smi.DRAIN_FIRST and r['drain']==['w1'],state
+    r=smi.plan(two,tx(),{'w2':'healthy'})
+    assert r['decision']==smi.DRAIN_FIRST and r['drain']==['w1']
+
+
 def test_unaffected_host_proceeds():
     r=smi.plan(rows(*SPLIT),tx('h9'),ALL_READY)
     assert r['decision']==smi.PROCEED and r['affected']==[] and r['reasons']==[smi.R_UNAFFECTED]

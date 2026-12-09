@@ -51,6 +51,9 @@ EFFECTS=NON_DISRUPTIVE+DISRUPTIVE
 HEALTH_STATES=('offline','degraded','unknown','maintenance','healthy')
 READY='healthy'
 DRAINED='maintenance'
+# States in which a component is not serving, so it needs no drain. Degraded and unknown components may
+# still be serving and are drained conservatively.
+NOT_SERVING=(DRAINED,'offline')
 
 MAX_COMPONENTS=1000
 MAX_EFFECTS=32
@@ -185,7 +188,7 @@ def plan(rows,transaction,health=None,executing=None,supported_failover=()):
         if not substitutes(kind):
             escalate(DEFER,R_NO_SUBSTITUTE);lost.add(FUNCTIONS[kind]);continue
         reasons.add(R_SUBSTITUTE)
-        ready=[r['id'] for r in affected if r['kind']==kind and state(r['id'])!=DRAINED]
+        ready=[r['id'] for r in affected if r['kind']==kind and state(r['id']) not in NOT_SERVING]
         if ready:escalate(DRAIN_FIRST,R_DRAIN);drain.update(ready)
 
     if executing is not None and executing in affected_ids:
