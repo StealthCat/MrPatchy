@@ -143,6 +143,34 @@ def test_malformed_options_fail_closed():
     assert smi.plan([{'id':'a','state':'unknown','required':True}]*1001,tx())['error']['field']=='rows'
 
 
+ROW={'id':'w','kind':'worker','required':True,'state':'verified','host_identity':'h1'}
+
+
+@pytest.mark.parametrize('kind',[[],{},['worker'],{'worker':1},1,1.5,True,b'worker',('worker',)])
+def test_non_string_kind_is_refused_without_raising(kind):
+    # #2532: unhashable kinds used to raise TypeError at the kind lookup.
+    r=smi.plan([dict(ROW,kind=kind)],tx())
+    assert r['decision']==smi.BLOCK and r['reasons']==[smi.R_INVALID]
+    assert r['error']=={'code':'row_kind_invalid','field':'rows[0]'} and r['plan_fingerprint'] is None
+
+
+@pytest.mark.parametrize('executing',[[],{},['w'],{'w':1},1,True,b'w',('w',)])
+def test_non_string_executor_is_refused_without_raising(executing):
+    # #2532: unhashable executor ids used to raise TypeError at the membership test.
+    r=smi.plan([ROW],tx(),executing=executing)
+    assert r['decision']==smi.BLOCK and r['reasons']==[smi.R_INVALID]
+    assert r['error']=={'code':'executing_invalid','field':'executing'} and r['plan_fingerprint'] is None
+
+
+def test_string_kind_and_executor_boundaries_are_preserved():
+    assert smi.plan([ROW],tx())['decision']==smi.DEFER
+    unknown=smi.plan([dict(ROW,kind='mystery')],tx())
+    assert unknown['decision']==smi.BLOCK and unknown['reasons']==[smi.R_UNKNOWN_KIND] and unknown['plan_fingerprint']
+    missing=smi.plan([dict(ROW,kind=None)],tx())
+    assert missing['decision']==smi.BLOCK and smi.R_UNKNOWN_KIND in missing['reasons']
+    assert smi.plan([ROW],tx(),executing='other')['error']=={'code':'executing_unknown','field':'executing'}
+
+
 def test_fingerprint_binds_every_input_and_ignores_order():
     base=smi.plan(rows(*SPLIT),tx(),ALL_READY)
     assert base==smi.plan(list(reversed(rows(*SPLIT))),tx(),dict(reversed(list(ALL_READY.items()))))

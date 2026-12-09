@@ -90,6 +90,8 @@ def _validate(rows,health,transaction,executing,supported_failover):
         seen.add(row['id'])
         if row.get('state') not in ('verified','unverified','stale','unknown'):return 'row_state_invalid','rows[%d]'%index
         if not isinstance(row.get('required'),bool):return 'row_required_invalid','rows[%d]'%index
+        # Unknown string kinds are refused later as an unknown kind; anything else is malformed.
+        if row.get('kind') is not None and not isinstance(row.get('kind'),str):return 'row_kind_invalid','rows[%d]'%index
         if row['state']=='verified' and not _text(row.get('host_identity')):return 'row_host_invalid','rows[%d]'%index
         storage=row.get('storage_id')
         if storage is not None and not _text(storage):return 'row_storage_invalid','rows[%d]'%index
@@ -102,6 +104,7 @@ def _validate(rows,health,transaction,executing,supported_failover):
     effects=transaction['effects']
     if not isinstance(effects,list) or not effects or len(effects)>MAX_EFFECTS or not all(_text(e) for e in effects):
         return 'transaction_effects_invalid','transaction.effects'
+    if executing is not None and not isinstance(executing,str):return 'executing_invalid','executing'
     if executing is not None and executing not in seen:return 'executing_unknown','executing'
     if not isinstance(supported_failover,(list,tuple)) or not all(k in KINDS for k in supported_failover):
         return 'supported_failover_invalid','supported_failover'
