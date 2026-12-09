@@ -93,7 +93,7 @@ def test_mutations_include_journals_staging_ack_and_recovery(action):
 
 
 @pytest.mark.parametrize('action', [
-    'ssh-posture', 'container-workloads', 'inventory', 'health',
+    'ssh-posture', 'account-posture', 'container-workloads', 'inventory', 'health',
     'recovery-status', 'patch-inspect', 'patch-restored', 'release-restored',
     'process-prepare', 'quarantine-prepare', 'evidence-prepare', 'app-probe',
     'security-scan', 'yara-scan',

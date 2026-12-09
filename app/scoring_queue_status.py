@@ -52,6 +52,8 @@ def _signature(session, cfg):
 
 
 def _scheduler_state(cfg, *, configured):
+    if cfg.get('ai_integration_paused'):
+        return 'ai_paused'
     if not cfg.get('ai_enabled'):
         return 'ai_disabled'
     if not cfg.get('ai_updates_enabled'):
