@@ -1,3 +1,27 @@
+## 1.190.27 — 2026-12-08
+
+1. [PR #2383](https://github.com/StealthCat/MrPatchy/pull/2383): Add a pure, unwired audit and logging posture evaluator for auditd, kernel auditing, loaded rules and persistent log retention. Reuse the shared collection-time bound so oversized or otherwise invalid timestamps return unknown instead of raising, completing the audit/logging sibling guard in #2390. Compatibility: additive evaluator and tests only; no schema, API, authentication, scheduling, AI, UI or response-authorization changes. Limits: target collection, storage, API and UI remain unimplemented; #335 remains open.
+
+## 1.190.26 — 2026-12-08
+
+1. [PR #2374](https://github.com/StealthCat/MrPatchy/pull/2374): Add a pure, unwired SELinux/AppArmor posture evaluator for confinement state, SELinux runtime and boot modes, and AppArmor enforcement. It uses the shared collection-time bound so oversized or otherwise invalid timestamps return unknown instead of raising OverflowError. Compatibility: additive module, tests and checkpoint only; no schema, API, authentication, scheduling, AI, UI or response-authorization changes. Limits: target collection, storage, API and UI remain unimplemented; #2390 remains partial for the audit/logging sibling guard, and #335 remains open.
+
+## 1.190.25 — 2026-12-08
+
+1. [PR #2365](https://github.com/StealthCat/MrPatchy/pull/2365): Add a pure, unwired sudo posture evaluator for passwordless ALL grants, authentication defaults, pseudo-terminal use and sudo logging. It uses the shared collection-time bound so oversized or otherwise unusable timestamps return unknown rather than raising OverflowError. Compatibility: additive module, tests and checkpoint only; no schema, API, authentication, scheduling, AI or response-authorization changes. Limits: target collection, storage, API and UI remain unimplemented; #2390 remains partial for sibling evaluator guards, and #335 remains open.
+
+## 1.190.24 — 2026-12-08
+
+1. [PR #2384](https://github.com/StealthCat/MrPatchy/pull/2384): Add a pure local-account and authorized-keys posture evaluator for UID 0, password state, authorized_keys permissions/ownership and weak SSH keys; incomplete or unreadable evidence never reports compliance. The evaluator reuses the shared collection-time range guard. Compatibility: additive, unwired module only; no schema, API, authentication, scheduling, AI or response-authorization change. Limit: target collection, storage, API and UI remain unimplemented; #2390 remains partial for sibling evaluator guards.
+
+## 1.190.23 — 2026-12-08
+
+1. [PR #2427](https://github.com/StealthCat/MrPatchy/pull/2427): Shared AI start gates now distinguish an active workspace pause from saved AI-disabled settings and link administrators back to the resume control. Compatibility: the read-only status API adds a possible `paused` blocker code; consumers enumerating blocker codes should allow it. Saved enablement, provider enforcement, other gates and resume behavior remain unchanged. Limit: a workspace pause is indefinite until an administrator resumes it; this does not set a scheduled end or authorize provider work.
+
+## 1.190.22 — 2026-12-08
+
+1. [PR #2424](https://github.com/StealthCat/MrPatchy/pull/2424): Four pure contracts (revision freshness, CVE exposure windows, firmware policy and rollout-ring admission) now return their documented invalid/unknown outcomes for integer times beyond float range instead of raising `OverflowError`. Compatibility: finite in-range values and existing NaN/infinity handling remain unchanged; no schema, API, agent, scheduling, AI, role, audit or response-authorization change. Limit: these contracts have no runtime callers on main yet, so this hardens their pure interfaces only.
+
 ## 1.190.21 — 2026-12-08
 
 1. [PR #2418](https://github.com/StealthCat/MrPatchy/pull/2418): Reject out-of-range collector event and telemetry timestamps with the existing clear errors, avoid overflow in eBPF diagnostic time comparisons, and retain validation before writes. Compatibility: in-range values, the telemetry zero default, NaN/infinity rejection and existing future-time behavior are unchanged; no schema, API, authentication, scheduling or response-authorization changes. Limit: malformed batches remain rejected without acknowledgment, as before.

@@ -4,7 +4,7 @@ from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import case, func, null, select, union_all
 
-from . import ai_admission, ai_budget, ai_credential_notifications, ai_pricing, ai_provider_backoff
+from . import ai_admission, ai_budget, ai_credential_notifications, ai_policy, ai_pricing, ai_provider_backoff
 from .db import Setting, config
 
 
@@ -130,7 +130,9 @@ def snapshot(session, now=None):
     def add(code, message, next_at=None, recheck_at=None):
         blockers.append({'code': code, 'message': message, 'next_at': next_at, 'recheck_at': recheck_at})
 
-    if not settings['ai_enabled']:
+    if settings['ai_integration_paused']:
+        add('paused', ai_policy.GLOBAL_PAUSE_MESSAGE)
+    elif not settings['ai_enabled']:
         add('disabled', 'Central AI provider calls are disabled by an administrator.')
     if not settings['ai_model'] or session.get(Setting, 'openai_key') is None:
         add('configuration', 'A saved model and API key are required before provider calls can start.')
