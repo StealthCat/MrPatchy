@@ -14,6 +14,7 @@ PASSWORD = os.environ['ADMIN_PASSWORD']
 # test_every_route_has_an_expected_role, so each new route forces a role decision.
 EXPECTED_ROLES = {
     ('GET','/api/hosts/{host_id}/posture'):'viewer',
+    ('GET','/api/posture/ssh'):'viewer',
     ('PUT','/api/hosts/{host_id}/asset'):'admin',
     ('GET','/'):'public',
     ('GET','/api/ai/known-good/summary'):'admin',
