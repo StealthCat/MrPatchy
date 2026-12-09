@@ -162,6 +162,21 @@ def test_non_string_executor_is_refused_without_raising(executing):
     assert r['error']=={'code':'executing_invalid','field':'executing'} and r['plan_fingerprint'] is None
 
 
+@pytest.mark.parametrize('flag',[None,0,1,'',"yes",[],{}])
+def test_non_boolean_conflict_flag_is_refused(flag):
+    # A present placement-conflict flag must be a real boolean; truthiness used to let null, 0, '' and [] proceed.
+    r=smi.plan([dict(ROW,conflict=flag)],tx('h9'))
+    assert r['decision']==smi.BLOCK and r['error']=={'code':'row_conflict_invalid','field':'rows[0]'}
+    assert r['plan_fingerprint'] is None
+
+
+def test_boolean_conflict_flag_is_honoured():
+    assert smi.plan([ROW],tx('h9'))['decision']==smi.PROCEED
+    assert smi.plan([dict(ROW,conflict=False)],tx('h9'))['decision']==smi.PROCEED
+    r=smi.plan([dict(ROW,conflict=True)],tx('h9'))
+    assert r['decision']==smi.BLOCK and r['reasons']==[smi.R_CONFLICT]
+
+
 def test_string_kind_and_executor_boundaries_are_preserved():
     assert smi.plan([ROW],tx())['decision']==smi.DEFER
     unknown=smi.plan([dict(ROW,kind='mystery')],tx())

@@ -90,6 +90,7 @@ def _validate(rows,health,transaction,executing,supported_failover):
         seen.add(row['id'])
         if row.get('state') not in ('verified','unverified','stale','unknown'):return 'row_state_invalid','rows[%d]'%index
         if not isinstance(row.get('required'),bool):return 'row_required_invalid','rows[%d]'%index
+        if 'conflict' in row and not isinstance(row['conflict'],bool):return 'row_conflict_invalid','rows[%d]'%index
         # Unknown string kinds are refused later as an unknown kind; anything else is malformed.
         if row.get('kind') is not None and not isinstance(row.get('kind'),str):return 'row_kind_invalid','rows[%d]'%index
         if row['state']=='verified' and not _text(row.get('host_identity')):return 'row_host_invalid','rows[%d]'%index
