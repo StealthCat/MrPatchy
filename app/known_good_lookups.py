@@ -81,11 +81,13 @@ def record(s, outcome, now=None):
 def summary(s, now=None):
     """Return bounded recent counts by fixed outcome; no evidence is read."""
     now = time.time() if now is None else now
+    today = _day(now)
     since = _day(now, SUMMARY_DAYS - 1)
+    # A worker ahead of this clock can already have written a later UTC bucket.
     rows = dict(s.execute(select(LookupCount.outcome, func.sum(LookupCount.count)).where(
-        LookupCount.day >= since).group_by(LookupCount.outcome)).all())
+        LookupCount.day.between(since, today)).group_by(LookupCount.outcome)).all())
     misses = {code: int(rows.get(code) or 0) for code in MISSES}
-    first = s.scalar(select(func.min(LookupCount.day)))
+    first = s.scalar(select(func.min(LookupCount.day)).where(LookupCount.day <= today))
     return {'window_days': SUMMARY_DAYS, 'since_day': since, 'timezone': 'UTC',
         'counted_since_day': first, 'hits': int(rows.get(HIT) or 0),
         'misses': misses, 'total_misses': sum(misses.values()),

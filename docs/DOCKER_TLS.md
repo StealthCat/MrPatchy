@@ -4,6 +4,8 @@
 
 Only Caddy publishes ports. The application port 8000 and Caddy administration port 2019 remain inside Docker networks; do not publish them as a shortcut around TLS.
 
+Caddy's administration API is unauthenticated, so the generated Caddyfile binds it only to Caddy's private control-network address (`CADDY_CONTROL_IP`) and accepts only the Host the app uses (`CADDY_ADMIN`, default `caddy:2019`). It does not listen on the published `edge` network. Startup rebinds a Caddyfile from an older release that still listened on every interface.
+
 | Variable | Default | Purpose |
 |---|---|---|
 | `BIND_IP` | `0.0.0.0` | Host address for HTTP and HTTPS; use a specific assigned address or `127.0.0.1` for local-only access |
