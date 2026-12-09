@@ -173,6 +173,302 @@ def ssh_posture():
     except (OSError,ValueError,RuntimeError):return dict(result,error='collection_failed')
 
 
+# Local-account and authorized-keys posture evidence (#2447) for app/posture_accounts.py.
+# Only account names, UIDs, a password-field classification, ownership/permission booleans,
+# key types and RSA modulus sizes leave the target. Hashes, key blobs, comments, options and
+# paths never do. Anything not positively understood makes the evidence incomplete.
+ACCOUNT_FILE_LIMIT=4_000_000
+ACCOUNT_KEY_FILE_LIMIT=1_000_000
+ACCOUNT_MAX=10000
+ACCOUNT_MAX_KEY_FILES=10000
+ACCOUNT_MAX_KEYS=1000
+ACCOUNT_DEADLINE=20
+ACCOUNT_MAX_UID=2**32-2
+ACCOUNT_KEY_FILES=('.ssh/authorized_keys','.ssh/authorized_keys2')
+# Key coverage is derived from global `sshd -T` output only; connection-specific Match overrides stay unverified.
+ACCOUNT_KEY_SCOPE='global_sshd_settings'
+ACCOUNT_PATHS={'login_defs':'/etc/login.defs','users':'/etc/passwd','shadow':'/etc/shadow'}
+ACCOUNT_KEY_PREFIXES=('ssh-','ecdsa-','sk-')
+_ACCOUNT_KEY_TYPE=re.compile(r'[a-z0-9][a-z0-9@._-]{0,63}')
+_ACCOUNT_CRYPT=re.compile(r'\$[A-Za-z0-9]{1,16}\$[^\s:]+|[./0-9A-Za-z]{13}')
+
+
+def account_read(path,limit,dir_fd=None):
+    """Bounded no-follow read of a regular file; O_NONBLOCK keeps a FIFO from blocking the open."""
+    fd=os.open(path,os.O_RDONLY|os.O_CLOEXEC|os.O_NOCTTY|os.O_NONBLOCK|os.O_NOFOLLOW,dir_fd=dir_fd)
+    try:
+        info=os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):raise ValueError('not a regular file')
+        chunks=[];size=0
+        while True:
+            chunk=os.read(fd,min(65536,limit+1-size))
+            if not chunk:break
+            chunks.append(chunk);size+=len(chunk)
+            if size>limit:raise ValueError('oversized')
+        return b''.join(chunks),info
+    finally:os.close(fd)
+
+
+def account_uid_min(data):
+    """UID_MIN as shadow-utils' getdef reads login.defs: the last definition wins. Only plain decimal is accepted."""
+    value=None
+    for line in data.decode('utf-8','replace').split('\n'):
+        parts=line.split()
+        if parts and parts[0]=='UID_MIN':value=parts[1].strip('"') if len(parts)>1 else ''
+    return int(value) if value is not None and re.fullmatch('[0-9]{1,6}',value) else None
+
+
+def account_field_state(field):
+    if field=='':return 'empty'
+    if field[0] in '!*':return 'locked'
+    return 'usable' if _ACCOUNT_CRYPT.fullmatch(field) else 'unreadable'
+
+
+def account_rsa_bits(key_type,blob):
+    """Modulus size from an ssh-rsa key or RSA certificate public blob, or None when it cannot be parsed."""
+    try:
+        data=base64.b64decode(blob,validate=True)
+        def field(offset):
+            if offset+4>len(data):raise ValueError
+            size=int.from_bytes(data[offset:offset+4],'big')
+            if offset+4+size>len(data):raise ValueError
+            return data[offset+4:offset+4+size],offset+4+size
+        name,offset=field(0)
+        if name!=key_type.encode():return None
+        if key_type!='ssh-rsa':_,offset=field(offset)  # certificate nonce
+        _,offset=field(offset)  # e
+        modulus,_=field(offset)
+        bits=int.from_bytes(modulus,'big').bit_length()
+        return bits if 0<bits<=65536 else None
+    except (ValueError,TypeError):return None
+
+
+def account_key(line):
+    """{'type','bits'} for one authorized_keys line, or None for blanks and comments. Options are skipped
+    as sshd does (up to the first unquoted blank). An unrecognized line reports an empty type."""
+    text=line.strip()
+    if not text or text.startswith('#'):return None
+    def typed(tokens):
+        if tokens and _ACCOUNT_KEY_TYPE.fullmatch(tokens[0]) and tokens[0].startswith(ACCOUNT_KEY_PREFIXES):
+            bits=account_rsa_bits(tokens[0],tokens[1]) if tokens[0] in ('ssh-rsa','ssh-rsa-cert-v01@openssh.com') and len(tokens)>1 else None
+            return {'type':tokens[0],'bits':bits}
+        return None
+    key=typed(text.split(None,2))
+    if key:return key
+    index=0;quoted=False
+    while index<len(text) and (quoted or text[index] not in ' \t'):
+        if text[index]=='\\' and text[index+1:index+2]=='"':index+=2;continue
+        if text[index]=='"':quoted=not quoted
+        index+=1
+    return typed(text[index:].split(None,2)) or {'type':'','bits':None}
+
+
+def account_sshd_key_files():
+    """The exact supported authorized_keys files the global effective sshd settings name, in order, or None
+    when that cannot be established, a file outside the defaults is named or AuthorizedKeysCommand is set.
+    Connection-specific Match-block overrides are not evaluated (see ACCOUNT_KEY_SCOPE)."""
+    binary=next((name for name in ('/usr/sbin/sshd','/usr/local/sbin/sshd') if Path(name).is_file()),None)
+    if binary is None:return None
+    try:
+        output,_,code=bounded([binary,'-T'],timeout=10,limit=32768,return_status=True,allowed_codes=tuple(range(256)),stdin=subprocess.DEVNULL,
+            env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'})
+    except (TimeoutError,subprocess.TimeoutExpired,OSError,ValueError,RuntimeError):return None
+    if code!=0:return None
+    settings={}
+    for line in output.splitlines():
+        parts=line.split()
+        if parts and parts[0] in ('authorizedkeysfile','authorizedkeyscommand'):
+            if parts[0] in settings:return None
+            settings[parts[0]]=parts[1:]
+    files=settings.get('authorizedkeysfile')
+    if not files or not set(files)<=set(ACCOUNT_KEY_FILES) or settings.get('authorizedkeyscommand')!=['none']:return None
+    return tuple(dict.fromkeys(files))
+
+
+def account_key_file(account,uid,home,relative):
+    """(entry, complete) for one authorized_keys path walked with no-follow directory descriptors.
+    A missing file is complete with no entry; a symlink or unreadable component is incomplete."""
+    fds=[]
+    try:
+        try:fds.append(os.open(home,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC))
+        except (FileNotFoundError,NotADirectoryError):return None,True
+        infos=[os.fstat(fds[-1])]
+        parts=relative.split('/')
+        for part in parts[:-1]:
+            try:fds.append(os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC,dir_fd=fds[-1]))
+            except FileNotFoundError:return None,True
+            except NotADirectoryError:
+                # O_DIRECTORY|O_NOFOLLOW reports a symlinked directory as ENOTDIR, not ELOOP.
+                return None,not stat.S_ISLNK(os.lstat(part,dir_fd=fds[-1]).st_mode)
+            infos.append(os.fstat(fds[-1]))
+        try:data,info=account_read(parts[-1],ACCOUNT_KEY_FILE_LIMIT,dir_fd=fds[-1])
+        except (FileNotFoundError,NotADirectoryError):return None,True
+        infos.append(info)
+        keys=[]
+        for line in data.decode('utf-8','replace').split('\n'):
+            key=account_key(line)
+            if key is None:continue
+            if len(keys)==ACCOUNT_MAX_KEYS:return None,False
+            keys.append(key)
+        return {'account':account,'writable_by_others':any(item.st_mode&0o022 for item in infos),
+                'owner_ok':all(item.st_uid in (uid,0) for item in infos),'keys':keys},True
+    except (OSError,ValueError):return None,False  # ELOOP (symlink), EACCES, non-regular or oversized
+    finally:
+        for fd in fds:os.close(fd)
+
+
+def account_posture():
+    """Fixed read-only collection of the posture_accounts evidence shape."""
+    deadline=time.monotonic()+ACCOUNT_DEADLINE
+    result={'version':1,'collected_at':time.time(),'source':'passwd, shadow, login.defs, authorized_keys','uid_min':None,
+            'accounts_complete':False,'keys_complete':False,'key_settings_scope':ACCOUNT_KEY_SCOPE,'key_files_checked':[],'accounts':[],'key_files':[]}
+    try:result['uid_min']=account_uid_min(account_read(ACCOUNT_PATHS['login_defs'],ACCOUNT_FILE_LIMIT)[0])
+    except (OSError,ValueError):pass
+    try:users=account_read(ACCOUNT_PATHS['users'],ACCOUNT_FILE_LIMIT)[0].decode('utf-8','replace')
+    except (OSError,ValueError):return dict(result,error='passwd_unreadable')
+    complete=True;enumerated=True;shadow=None
+    try:
+        shadow={}
+        for line in account_read(ACCOUNT_PATHS['shadow'],ACCOUNT_FILE_LIMIT)[0].decode('utf-8','replace').split('\n'):
+            if not line:continue
+            fields=line.split(':')
+            if line[0] in '+-' or len(fields)!=9 or not fields[0]:complete=False;continue
+            shadow.setdefault(fields[0],fields[1])
+    except (OSError,ValueError):complete=False;shadow=None
+    homes=[]
+    for line in users.split('\n'):
+        if not line:continue
+        fields=line.split(':')
+        if line[0] in '+-' or len(fields)!=7 or not fields[0] or not re.fullmatch('[0-9]{1,10}',fields[2]) or int(fields[2])>ACCOUNT_MAX_UID:
+            complete=enumerated=False;continue
+        if len(result['accounts'])==ACCOUNT_MAX:complete=enumerated=False;break
+        name,field,uid=fields[0],fields[1],int(fields[2])
+        if field=='x':state='unreadable' if shadow is None or name not in shadow else account_field_state(shadow[name])
+        else:state=account_field_state(field)
+        result['accounts'].append({'name':name,'uid':uid,'password':state})
+        homes.append((name,uid,fields[5]))
+    result['accounts_complete']=complete
+    key_files=account_sshd_key_files()
+    # A skipped or truncated passwd entry was never inspected, so key coverage cannot be complete.
+    # Shadow gaps affect only password evidence: names and homes still come from a fully parsed passwd.
+    keys_complete=key_files is not None and enumerated
+    result['key_files_checked']=list(key_files or ())
+    if key_files is not None:
+        for name,uid,home in homes:
+            if time.monotonic()>deadline:keys_complete=False;break
+            if not home.startswith('/'):continue  # sshd cannot resolve a relative home either
+            home=os.path.realpath(home)
+            for relative in key_files:
+                entry,ok=account_key_file(name,uid,home,relative)
+                keys_complete=keys_complete and ok
+                if entry is None:continue
+                if len(result['key_files'])==ACCOUNT_MAX_KEY_FILES:keys_complete=False;break
+                result['key_files'].append(entry)
+    result['keys_complete']=keys_complete
+    return result
+
+
+# Read-only SELinux/AppArmor status for the posture_mac rule family (#2429, part of #335).
+# Fixed kernel/config paths only; no command runs and nothing is written. Only modes and
+# profile counts leave the target: never profile names, paths or file content.
+MAC_PATHS={
+    'selinux_enforce':'/sys/fs/selinux/enforce',
+    'selinux_config':'/etc/selinux/config',
+    'apparmor_module':'/sys/module/apparmor',
+    'apparmor_enabled':'/sys/module/apparmor/parameters/enabled',
+    'lsm':'/sys/kernel/security/lsm',
+    'apparmor_profiles':'/sys/kernel/security/apparmor/profiles',
+}
+MAC_SMALL_LIMIT=4096
+MAC_CONFIG_LIMIT=65536
+MAC_PROFILES_LIMIT=16*1024*1024
+MAC_MAX_PROFILES=100000
+# AppArmor profile modes as the kernel prints them. kill enforces (and kills on denial);
+# unconfined profiles confine nothing. Any other mode is not interpreted.
+MAC_ENFORCE_MODES=('enforce','kill')
+MAC_COMPLAIN_MODES=('complain',)
+MAC_NEUTRAL_MODES=('unconfined',)
+MAC_PROFILE_LINE=re.compile(rb'(?:[^\n]*) \(([a-z_]{1,32})\)')
+
+
+def mac_read(path,limit,nofollow=False):
+    """Read at most ``limit`` bytes; raise ValueError when the file is larger. securityfs
+    and sysfs report size 0, so read until EOF instead of trusting stat."""
+    fd=os.open(path,os.O_RDONLY|os.O_CLOEXEC|os.O_NOCTTY|(os.O_NOFOLLOW if nofollow else 0))
+    try:
+        if nofollow and not stat.S_ISREG(os.fstat(fd).st_mode):raise ValueError('not a regular file')
+        chunks=[];size=0
+        while True:
+            chunk=os.read(fd,min(65536,limit+1-size))
+            if not chunk:break
+            chunks.append(chunk);size+=len(chunk)
+            if size>limit:raise ValueError('oversized')
+        return b''.join(chunks)
+    finally:os.close(fd)
+
+
+def mac_selinux_config_mode(data):
+    """SELINUX= as libselinux's selinux_getenforcemode reads it: the first line starting with
+    the exact tag whose value begins, case-insensitively, with a known mode."""
+    for line in data.split(b'\n'):
+        if not line.startswith(b'SELINUX='):continue
+        value=line[len(b'SELINUX='):].lower()
+        for mode in ('enforcing','permissive','disabled'):
+            if value.startswith(mode.encode()):return mode
+    return None
+
+
+def mac_selinux():
+    enforce,config=MAC_PATHS['selinux_enforce'],MAC_PATHS['selinux_config']
+    mounted,configured=os.path.lexists(enforce),os.path.lexists(config)
+    if not mounted and not configured:return {'present':False}
+    if mounted:
+        try:value=mac_read(enforce,MAC_SMALL_LIMIT).strip()
+        except (OSError,ValueError):return None
+        mode={b'1':'enforcing',b'0':'permissive'}.get(value)
+        if mode is None:return None
+    else:mode='disabled'  # SELinux mounts selinuxfs whenever it is enabled
+    config_mode=None
+    if configured:
+        try:config_mode=mac_selinux_config_mode(mac_read(config,MAC_CONFIG_LIMIT,nofollow=True))
+        except (OSError,ValueError):config_mode=None
+    return {'present':True,'mode':mode,'config_mode':config_mode}
+
+
+def mac_apparmor():
+    if not os.path.isdir(MAC_PATHS['apparmor_module']):return {'present':False}
+    try:flag=mac_read(MAC_PATHS['apparmor_enabled'],MAC_SMALL_LIMIT).strip()
+    except (OSError,ValueError):return None
+    if flag not in (b'Y',b'N'):return None
+    enabled=flag==b'Y'
+    if enabled:
+        try:active=mac_read(MAC_PATHS['lsm'],MAC_SMALL_LIMIT).strip().split(b',')
+        except (OSError,ValueError):active=None  # an unreadable LSM list leaves the parameter
+        if active is not None and b'apparmor' not in active:enabled=False
+    if not enabled:return {'present':True,'enabled':False,'enforce':None,'complain':None}
+    try:data=mac_read(MAC_PATHS['apparmor_profiles'],MAC_PROFILES_LIMIT)
+    except (OSError,ValueError):return None
+    enforce=complain=0
+    lines=[line for line in data.split(b'\n') if line]
+    if len(lines)>MAC_MAX_PROFILES:return None
+    for line in lines:
+        match=MAC_PROFILE_LINE.fullmatch(line)
+        if not match:return None
+        mode=match[1].decode()
+        if mode in MAC_ENFORCE_MODES:enforce+=1
+        elif mode in MAC_COMPLAIN_MODES:complain+=1
+        elif mode not in MAC_NEUTRAL_MODES:return None
+    return {'present':True,'enabled':True,'enforce':enforce,'complain':complain}
+
+
+def mac_posture():
+    """Bounded SELinux/AppArmor status in the posture_mac evidence shape. A framework whose
+    status cannot be read or is not understood is reported as None (not checked)."""
+    result={'version':1,'collected_at':time.time(),'source':'selinuxfs, /etc/selinux/config, AppArmor securityfs'}
+    try:return dict(result,selinux=mac_selinux(),apparmor=mac_apparmor())
+    except Exception:return dict(result,error='collection_failed')
+
+
 def run(args, timeout=1800):
     out,err=bounded(args,timeout=timeout,env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C','DEBIAN_FRONTEND':'noninteractive'})
     return (out+err)[-20000:]
@@ -978,6 +1274,12 @@ def handle(req):
     if action == 'ssh-posture':
         if set(req)!={'action'}:raise ValueError('SSH posture accepts no arguments')
         return ssh_posture()
+    if action == 'account-posture':
+        if set(req)!={'action'}:raise ValueError('Account posture accepts no arguments')
+        return account_posture()
+    if action == 'mac-posture':
+        if set(req)!={'action'}:raise ValueError('MAC posture accepts no arguments')
+        return mac_posture()
     if action == 'upgrade-offer':
         return upgrade_offer()
     if action == 'repository':

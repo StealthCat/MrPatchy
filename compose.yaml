@@ -108,6 +108,8 @@ services:
       HTTPS_PORT: ${HTTPS_PORT:-443}
       # Recreate Caddy after app bootstrap when the advertised NAT port changes.
       PUBLIC_URL: ${PUBLIC_URL:-https://localhost}
+      # The admin API listens only on this control-network address, never on the published edge network.
+      CADDY_CONTROL_IP: ${CADDY_CONTROL_IP:-172.30.254.2}
     ports:
       - target: 80
         published: "${HTTP_PORT:-80}"

@@ -212,11 +212,29 @@ def _port_marker(profiles):
     return '# mrpatchy-ports: '+json.dumps({name:profile_port(profiles[name]) for name in PROFILES if profiles[name]['enabled']},sort_keys=True)
 
 
+def admin_endpoint():
+    return os.getenv('CADDY_ADMIN', 'http://caddy:2019')
+
+
+def _admin_lines():
+    """Caddy's unauthenticated admin API listens only on its private control-network address.
+
+    ``0.0.0.0`` would also listen on the published ``edge`` network, where the Docker host and anything
+    attached to that network could replace the live configuration. Caddy resolves ``CADDY_CONTROL_IP`` from
+    its own environment (Compose sets it from the same value as its control ``ipv4_address``). A specific
+    listener makes Caddy check the Host header, so only the address the app uses (``CADDY_ADMIN``) is allowed.
+    """
+    origin = urlsplit(admin_endpoint()).netloc
+    if not re.fullmatch(r'[A-Za-z0-9.-]{1,253}:[0-9]{1,5}', origin):
+        raise ValueError('CADDY_ADMIN must be http://host:port')
+    return ['  admin {$CADDY_CONTROL_IP:172.30.254.2}:2019 {', '    origins ' + origin, '  }']
+
+
 def _prepare(profiles, validate=True):
     folder = directory() / str(uuid.uuid4())
     folder.mkdir(parents=True, mode=0o700)
     try:
-        lines = ['# mrpatchy-state: ' + folder.name, _port_marker(profiles), '{', '  admin 0.0.0.0:2019', '  auto_https disable_redirects', '}']
+        lines = ['# mrpatchy-state: ' + folder.name, _port_marker(profiles), '{', *_admin_lines(), '  auto_https disable_redirects', '}']
         assigned = set()
         for name in PROFILES:
             item = profiles[name]
@@ -348,7 +366,7 @@ def apply(payload, profile='internal'):
 def _activate(folder, content):
     path = directory() / 'Caddyfile'
     previous = path.read_text() if path.exists() else None
-    endpoint = os.getenv('CADDY_ADMIN', 'http://caddy:2019') + '/load'
+    endpoint = admin_endpoint() + '/load'
     try:
         response = httpx.post(endpoint, headers={'Content-Type': 'text/caddyfile'}, content=content, timeout=30)
         response.raise_for_status()
@@ -378,7 +396,9 @@ def bootstrap():
     profiles = read_profiles()
     if path.exists():
         content=path.read_text()
-        if '# mrpatchy-state: ' in content and _port_marker(profiles) in content.splitlines():
+        lines=content.splitlines()
+        # A generation from before #2498 kept the admin API on every interface; re-render it.
+        if '# mrpatchy-state: ' in content and _port_marker(profiles) in lines and '\n'.join(_admin_lines()) in content:
             return
     # Re-render environment-derived ports while preserving saved profiles/material.
     # Caddy reads this generation after the app's startup health check.

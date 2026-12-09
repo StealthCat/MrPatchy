@@ -33,6 +33,7 @@ from . import fleet_queries, operations, incidents, connections, host_lifecycle,
 from .identity import User,consume_otp,new_secret
 from .security import unseal
 from . import rollout_ring_store
+from . import firmware_policy_store
 from . import patch_deferral_store
 
 @asynccontextmanager
@@ -72,7 +73,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = '1.190.26'
+APP_VERSION = "1.192.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -2442,6 +2443,53 @@ def save_freezes(body:FreezeInput,user=Depends(admin_user)):
         audit(s,'change freezes',json.dumps({'actor':user['username'],'before':before,'after':rows,'previous_revision':body.expected_revision},sort_keys=True))
         s.commit()
         return freeze_view(s)
+class FirmwarePolicyInput(BaseModel):
+    model_config={'extra':'forbid'}
+    layers:list[dict]=Field(default_factory=list,max_length=firmware_policy_store.MAX_LAYERS)
+    expected_revision:str=Field(default='',pattern=r'^(?:[a-f0-9]{64})?$')
+def firmware_policy_view(s):
+    base={'revision':firmware_policy_store.revision(s),'precedence':list(firmware_policy_store.SCOPES),
+          'note':'Narrower layers win each field: fleet, then device class, then server, then server and device class. Exclusion is sticky; an unattended opt-in counts only on the narrowest matching layer. Package schedules and approvals never grant firmware actions.'}
+    try: layers=firmware_policy_store.load(s)
+    except ValueError:
+        return {**base,'layers':[],'servers':{},'orphaned':[],'policy_valid':False,
+                'error':'Saved firmware policy is malformed; previews report a blocking conflict until an administrator replaces it.'}
+    servers=freeze_live_servers(s,{layer['host_id'] for layer in layers if 'host_id' in layer})
+    orphaned=sorted(firmware_policy_store.layer_key(layer) for layer in layers if 'host_id' in layer and layer['host_id'] not in servers)
+    return {**base,'layers':[{**layer,'key':firmware_policy_store.layer_key(layer)} for layer in layers],'servers':servers,'orphaned':orphaned,'policy_valid':True}
+def firmware_policy_errors(error):
+    return HTTPException(422,{'message':'Firmware policy is invalid','errors':error.errors})
+@app.get('/api/firmware/policies')
+def get_firmware_policies(user=Depends(admin_user)):
+    with Session() as s: return firmware_policy_view(s)
+@app.put('/api/firmware/policies')
+def save_firmware_policies(body:FirmwarePolicyInput,user=Depends(admin_user)):
+    """Create, update and delete firmware policy layers by replacing the revisioned list."""
+    named=firmware_policy_store.named_host_ids(body.layers)
+    with worker.Lock('firmware-policy-config'),Session() as s:
+        if body.expected_revision!=firmware_policy_store.revision(s):raise HTTPException(409,'Firmware policy changed; reload it before editing')
+        try: rows=firmware_policy_store.clean_layers(body.layers,user['username'],time.time(),set(freeze_live_servers(s,named)))
+        except firmware_policy_store.FieldErrors as error: raise firmware_policy_errors(error)
+        old=s.get(Setting,firmware_policy_store.KEY)
+        before=old.value.get('layers',[]) if old and isinstance(old.value,dict) and isinstance(old.value.get('layers'),list) else []
+        # Measure the complete audit record before any write (#2458): MySQL TEXT holds 65,535 bytes.
+        try: detail=firmware_policy_store.audit_detail(user['username'],before,rows,body.expected_revision)
+        except firmware_policy_store.FieldErrors as error: raise firmware_policy_errors(error)
+        s.merge(Setting(key=firmware_policy_store.KEY,value={'layers':rows}))
+        audit(s,'firmware policy',detail)
+        s.commit()
+        return firmware_policy_view(s)
+@app.get('/api/firmware/policies/preview')
+def preview_firmware_policy(host_id:str=Query(max_length=36),device_class:str=Query(default='',max_length=64),
+                            installed_version:str|None=Query(default=None,max_length=128),user=Depends(admin_user)):
+    """Effective firmware policy for one server and device class; read-only and never authorizing."""
+    device_class=device_class.strip().lower() or None
+    with Session() as s:
+        if host_or_404(s,host_id).deleted_at:raise HTTPException(404,'Server not found')
+        try: layers=firmware_policy_store.load(s)
+        except ValueError: layers=None
+        return {'revision':firmware_policy_store.revision(s),
+                **firmware_policy_store.preview(layers,host_id,device_class,installed_version,time.time())}
 @app.get('/api/operations/{host_id}/freeze')
 def get_host_freeze(host_id:str,user=Depends(admin_user)):
     """Whether change freezes block dispatch to this server now, and until when."""

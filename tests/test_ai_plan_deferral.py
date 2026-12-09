@@ -186,7 +186,7 @@ def test_ready_plan_precedes_future_plan_backoff(admin):
         session.commit()
     viewer=admin.get('/api/investigation-status')
     assert viewer.status_code==200
-    assert set(viewer.json())=={'pending','oldest','enabled'}
+    assert set(viewer.json())=={'pending','oldest','enabled','workspace_paused'}
 
 
 @pytest.mark.parametrize('include_resumed_server', (False, True))
