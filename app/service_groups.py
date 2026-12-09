@@ -48,7 +48,8 @@ def normalize(groups,known_members):
     ``known_members`` maps each member type to the names the administrator has already
     reviewed for that host, so a group can only reference an existing check.
     """
-    if not isinstance(known_members,dict):raise ValueError('Known members must map type to names')
+    if not isinstance(known_members,dict) or not all(isinstance(v,(set,frozenset,list,tuple)) for v in known_members.values()):
+        raise ValueError('Known members must map type to names')
     if not isinstance(groups,list) or len(groups)>MAX_GROUPS:raise ValueError('Provide at most '+str(MAX_GROUPS)+' groups')
     result=[];names=set()
     for group in groups:

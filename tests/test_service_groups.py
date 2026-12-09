@@ -61,6 +61,7 @@ def test_normalize_rejects_cycles():
     cycle=[base(name='a',depends_on=['b']),base(name='b',depends_on=['c']),base(name='c',depends_on=['a']),base(name='d')]
     with pytest.raises(ValueError,match='cycle: a, b, c'):sg.normalize(cycle,KNOWN)
     with pytest.raises(ValueError,match='Known members'):sg.normalize([base()],None)
+    with pytest.raises(ValueError,match='Known members'):sg.normalize([base()],{'probe':5})
 
 
 def test_healthy_fleet_and_member_failure():
