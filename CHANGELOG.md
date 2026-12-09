@@ -1,3 +1,7 @@
+## 1.194.0 — 2026-12-09
+
+1. [PR #2465](https://github.com/StealthCat/MrPatchy/pull/2465): Store the latest verified per-server Docker and Podman workload inventory and expose it through a viewer-readable API and System page, including explicit runtime coverage gaps and separate failed/older collection status. Compatibility: additive `host_workloads` table created through the existing startup `create_all` path; SSH repository refresh adds one bounded, read-only bridge call, and older helpers are reported without failing refresh. Limits: rootless per-user stores, image contents and agent-pushed inventory refreshes are not covered; #1943 and #336 remain open for broader scope.
+
 ## 1.193.0 — 2026-12-09
 
 1. [PR #2459](https://github.com/StealthCat/MrPatchy/pull/2459): Add a revision-checked administrator API to create, extend, independently review, revoke and delete ended package deferrals with bounded review history and audit; full histories still permit terminal revocation. Compatibility: additive `Setting`-backed storage with no schema migration. Limit: scheduling does not consult these records yet; scheduler/UI integration remains in #340.

@@ -73,7 +73,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.193.0"
+APP_VERSION = "1.194.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -952,6 +952,14 @@ def host_posture(host_id:str,user=Depends(viewer_user)):
         host=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at)])
         require_host_read(s,host.id,user)
         return posture_evidence.report(s,host.id)
+
+@app.get('/api/hosts/{host_id}/workloads')
+def host_workloads(host_id:str,user=Depends(viewer_user)):
+    from . import workload_evidence
+    with Session() as s:
+        host=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at)])
+        require_host_read(s,host.id,user)
+        return workload_evidence.report(s,host.id)
 
 @app.get('/api/hosts/{host_id}/spool-health')
 def host_spool_health(host_id:str,user=Depends(viewer_user)):
