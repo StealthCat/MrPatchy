@@ -274,6 +274,180 @@ def mac_posture():
     except Exception:return dict(result,error='collection_failed')
 
 
+# Read-only audit and system-logging status for the posture_audit rule family (#2471, part of #335).
+# Fixed commands and config paths only; nothing is written. Only unit states, the kernel audit
+# flag, a rule count and the journald Storage= value leave the target: never rule text, unit
+# paths or file content.
+AUDIT_ENV={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'}
+AUDIT_TIMEOUT=10
+AUDIT_SYSTEMD_DIR='/run/systemd/system'  # present only when systemd is the running init
+AUDIT_BIN_DIRS=('/usr/sbin','/usr/bin','/sbin','/bin')
+# Queried in this order; syslog.service is the alias a syslog daemon may claim.
+AUDIT_UNITS=('auditd.service','systemd-journald.service','rsyslog.service','syslog-ng.service','sysklogd.service','syslog.service')
+AUDIT_SYSLOG_UNITS={'rsyslog':'rsyslog.service','syslog-ng':'syslog-ng.service','sysklogd':'sysklogd.service'}
+AUDIT_ACTIVE={'active':True,'inactive':False,'failed':False}
+AUDIT_ENABLED={'enabled':True,'enabled-runtime':True,'disabled':False,'masked':False,'masked-runtime':False}
+AUDIT_SHOW_LIMIT=65536
+AUDIT_STATUS_LIMIT=65536
+AUDIT_RULES_LIMIT=64*1024*1024
+AUDIT_MAX_RULES=1_000_000
+# journald.conf as systemd reads it: the first main file found, then every journald.conf.d/*.conf
+# drop-in sorted by file name, where a name in an earlier directory masks the same name later.
+AUDIT_JOURNALD_DIRS=('/etc/systemd','/run/systemd','/usr/local/lib/systemd','/usr/lib/systemd','/lib/systemd')
+AUDIT_JOURNAL_DIR='/var/log/journal'
+AUDIT_CONF_LIMIT=65536
+AUDIT_MAX_DROPINS=256
+AUDIT_STORAGE=('persistent','auto','volatile','none')
+
+
+def audit_binary(name):
+    return next((str(Path(folder,name)) for folder in AUDIT_BIN_DIRS if Path(folder,name).is_file()),None)
+
+
+def audit_command(args,limit):
+    """Run a fixed command; return (stdout text, exit code) or None when it cannot complete."""
+    try:
+        output,_,code=bounded(list(args),timeout=AUDIT_TIMEOUT,limit=limit,return_status=True,
+            allowed_codes=tuple(range(256)),stdin=subprocess.DEVNULL,env=dict(AUDIT_ENV))
+    except (TimeoutError,subprocess.TimeoutExpired,OSError,RuntimeError,ValueError):return None
+    # bounded() decodes with replacement characters, which never match a recognised value.
+    return output,code
+
+
+def audit_units():
+    """Id/LoadState/ActiveState/UnitFileState for AUDIT_UNITS in order, or None."""
+    systemctl=audit_binary('systemctl')
+    if systemctl is None:return None
+    reply=audit_command([systemctl,'show','--no-pager','--property=Id,LoadState,ActiveState,UnitFileState',*AUDIT_UNITS],AUDIT_SHOW_LIMIT)
+    if reply is None or reply[1]!=0:return None
+    blocks=[block for block in reply[0].strip('\n').split('\n\n')]
+    if len(blocks)!=len(AUDIT_UNITS):return None
+    units=[]
+    for block in blocks:
+        fields={}
+        for line in block.split('\n'):
+            key,sep,value=line.partition('=')
+            if not sep or key in fields:return None
+            fields[key]=value
+        if set(fields)!={'Id','LoadState','ActiveState','UnitFileState'}:return None
+        units.append(fields)
+    return units
+
+
+def audit_active(unit):
+    """True/False for a unit that is or is not running; a missing unit is not running."""
+    if unit['LoadState']=='not-found':return False
+    if unit['LoadState'] not in ('loaded','masked'):return None
+    return AUDIT_ACTIVE.get(unit['ActiveState'])
+
+
+def audit_enabled(unit):
+    if unit['LoadState']=='not-found':return False
+    if unit['LoadState'] not in ('loaded','masked'):return None
+    return AUDIT_ENABLED.get(unit['UnitFileState'])
+
+
+def audit_kernel():
+    """(kernel_enabled, rule_count) from auditctl; either is None when it cannot be read."""
+    auditctl=audit_binary('auditctl')
+    if auditctl is None:return None,None
+    enabled=None
+    reply=audit_command([auditctl,'-s'],AUDIT_STATUS_LIMIT)
+    if reply is not None and reply[1]==0:
+        values=[line.split() for line in reply[0].split('\n') if line.split()[:1]==['enabled']]
+        if len(values)==1 and len(values[0])==2 and values[0][1] in ('0','1','2'):enabled=int(values[0][1])
+    count=None
+    reply=audit_command([auditctl,'-l'],AUDIT_RULES_LIMIT)
+    if reply is not None and reply[1]==0:
+        lines=[line for line in reply[0].split('\n') if line.strip()]
+        if lines==['No rules']:count=0
+        elif lines and all(line.startswith('-') for line in lines) and len(lines)<=AUDIT_MAX_RULES:count=len(lines)
+    return enabled,count
+
+
+def audit_conf_storage(data,storage):
+    """Apply one journald.conf file to the current Storage= value; raise ValueError when unreadable."""
+    section=None
+    for raw in data.decode('utf-8').split('\n'):
+        line=raw.strip()
+        if not line or line[0] in '#;':continue
+        if line.endswith('\\'):raise ValueError('continuation lines are not interpreted')
+        if line.startswith('['):
+            if not line.endswith(']'):raise ValueError('malformed section')
+            section=line[1:-1];continue
+        key,sep,value=line.partition('=')
+        if not sep:raise ValueError('malformed assignment')
+        if section!='Journal' or key.strip()!='Storage':continue
+        value=value.strip()
+        if value=='':storage='auto'  # an empty assignment restores the default
+        elif value in AUDIT_STORAGE:storage=value
+        else:raise ValueError('unknown storage')
+    return storage
+
+
+def audit_journald_storage():
+    """The effective journald Storage= value (default auto), or None when any file cannot be read."""
+    storage='auto'
+    try:
+        main=next((Path(folder,'journald.conf') for folder in AUDIT_JOURNALD_DIRS if os.path.lexists(Path(folder,'journald.conf'))),None)
+        files=[main] if main is not None else []
+        dropins={}
+        for folder in AUDIT_JOURNALD_DIRS:
+            directory=Path(folder,'journald.conf.d')
+            if not directory.is_dir():continue
+            for entry in directory.iterdir():
+                if entry.name.endswith('.conf') and entry.name not in dropins:dropins[entry.name]=entry
+                if len(dropins)>AUDIT_MAX_DROPINS:return None
+        files+=[dropins[name] for name in sorted(dropins)]
+        for path in files:
+            # systemd treats a symlink to /dev/null as masking the file.
+            if os.path.islink(path) and os.path.realpath(path)=='/dev/null':continue
+            # Never open a FIFO or device: only regular files are read.
+            if not stat.S_ISREG(os.stat(path).st_mode):return None
+            storage=audit_conf_storage(mac_read(path,AUDIT_CONF_LIMIT),storage)
+    except (OSError,ValueError,UnicodeDecodeError):return None
+    return storage
+
+
+def audit_in_container():
+    """True or False from systemd-detect-virt --container, None when it cannot tell."""
+    detect=audit_binary('systemd-detect-virt')
+    if detect is None:return None
+    reply=audit_command([detect,'--container'],AUDIT_STATUS_LIMIT)
+    if reply is None:return None
+    return {0:True,1:False}.get(reply[1])
+
+
+def audit_posture():
+    """Bounded auditd, kernel audit and log-retention status in the posture_audit evidence shape.
+    A value that cannot be read or is not understood is reported as None (not checked)."""
+    result={'version':1,'collected_at':time.time(),'source':'systemctl show, auditctl -s/-l, journald.conf'}
+    try:
+        if not os.path.isdir(AUDIT_SYSTEMD_DIR):return dict(result,error='systemd_unavailable')
+        if audit_in_container() is True:return dict(result,applicable=False)
+        units=audit_units()
+        enabled,count=audit_kernel()
+        audit={'daemon_active':None,'enabled_at_boot':None,'kernel_enabled':enabled,'rule_count':count}
+        logging={'journald_active':None,'journald_storage':audit_journald_storage(),
+                 'journal_dir_exists':os.path.isdir(AUDIT_JOURNAL_DIR),'syslog_daemons':[]}
+        complete=units is not None and logging['journald_storage'] is not None
+        if units is not None:
+            by_name=dict(zip(AUDIT_UNITS,units))
+            audit['daemon_active']=audit_active(by_name['auditd.service'])
+            audit['enabled_at_boot']=audit_enabled(by_name['auditd.service'])
+            logging['journald_active']=audit_active(by_name['systemd-journald.service'])
+            if logging['journald_active'] is None:complete=False
+            for name,unit in AUDIT_SYSLOG_UNITS.items():
+                active=audit_active(by_name[unit])
+                if active is None:complete=False
+                else:logging['syslog_daemons'].append({'name':name,'active':active})
+            alias=by_name['syslog.service']
+            # Another daemon providing syslog.service could retain messages unseen.
+            if alias['LoadState']!='not-found' and alias['Id'] not in AUDIT_SYSLOG_UNITS.values():complete=False
+        return dict(result,applicable=True,complete=complete,audit=audit,logging=logging)
+    except Exception:return dict(result,error='collection_failed')
+
+
 def run(args, timeout=1800):
     out,err=bounded(args,timeout=timeout,env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C','DEBIAN_FRONTEND':'noninteractive'})
     return (out+err)[-20000:]
@@ -1082,6 +1256,9 @@ def handle(req):
     if action == 'mac-posture':
         if set(req)!={'action'}:raise ValueError('MAC posture accepts no arguments')
         return mac_posture()
+    if action == 'audit-posture':
+        if set(req)!={'action'}:raise ValueError('Audit posture accepts no arguments')
+        return audit_posture()
     if action == 'upgrade-offer':
         return upgrade_offer()
     if action == 'repository':
