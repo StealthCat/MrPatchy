@@ -285,6 +285,8 @@ EXPECTED_ROLES = {
     ('POST','/api/settings/service-tokens'):'admin',
     ('GET','/api/settings/service-tokens'):'admin',
     ('DELETE','/api/settings/service-tokens/{token_id}'):'admin',
+    ('GET','/api/settings/service-tokens/scope'):'admin',
+    ('POST','/api/settings/service-tokens/{token_id}/rotate'):'admin',
     ('GET','/api/sso'):'public',
     ('GET','/api/tls'):'admin',
     ('PUT','/api/tls'):'admin',

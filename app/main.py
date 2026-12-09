@@ -690,6 +690,21 @@ def issue_service_token(body:service_tokens.IssueToken,user=Depends(admin_user))
         return result
 
 
+@app.get('/api/settings/service-tokens/scope')
+def service_token_scope(user=Depends(admin_user)):
+    return service_tokens.scope()
+
+
+@app.post('/api/settings/service-tokens/{token_id}/rotate',status_code=201)
+def rotate_service_token(token_id:str,body:service_tokens.RotateToken,user=Depends(admin_user)):
+    with Session() as s:
+        status,result=service_tokens.rotate(s,token_id,body,user['username'])
+        if status==404:raise HTTPException(404,'Service token not found')
+        if status==409:raise HTTPException(409,'Service token is revoked, expired or already rotated')
+        s.commit()
+        return result
+
+
 @app.get('/api/settings/service-tokens')
 def list_service_tokens(limit:int=Query(default=50,ge=1,le=100),
                         offset:int=Query(default=0,ge=0,le=2**31-1),user=Depends(admin_user)):
