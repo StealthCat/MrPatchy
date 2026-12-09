@@ -70,7 +70,7 @@ def test_absent_sudoers_is_not_applicable(fs):
 
 
 def test_debian_default_policy_is_complete(fs):
-    fs('/etc/sudoers',DEBIAN);fs('/etc/sudoers.d/README','# comments only\n')
+    fs('/etc/sudoers',DEBIAN.replace('/etc/sudoers.d',str(fs.root/'etc/sudoers.d')));fs('/etc/sudoers.d/README','# comments only\n')
     result=collect()
     assert result['applicable'] is True and result['complete'] is True and result['sudo_version']=='1.9.15p5'
     assert result['defaults']==[{'name':'use_pty','negated':False,'value':None}]
