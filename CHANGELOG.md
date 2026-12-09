@@ -1,3 +1,7 @@
+## 1.190.32 — 2026-12-09
+
+1. [PR #2500](https://github.com/StealthCat/MrPatchy/pull/2500): Bind Caddy's unauthenticated admin API to its control-network address and allow only the app's configured admin Host; re-render wildcard Caddyfiles at startup while leaving port 2019 unpublished. Compatibility: Compose recreates Caddy to receive CADDY_CONTROL_IP; custom deployments must set that value to Caddy's control address and use CADDY_ADMIN in http(s)://host:port form (bracketed IPv6 is rejected and fails closed). Limits: a live edge-network denial check is tracked separately in #2504; broader edge routing is unchanged.
+
 ## 1.190.31 — 2026-12-09
 
 1. [PR #2446](https://github.com/StealthCat/MrPatchy/pull/2446): Bound the administrator known-good cache lookup summary to the current UTC day and preceding 29 days, excluding future buckets from reported hit/miss totals and future-only first-date metadata while preserving older tracking dates and stored buckets. Compatibility: diagnostic reporting only; no schema, lookup, recording, retention, authorization, or response-shape changes. Limits: future buckets enter the rolling summary when their UTC date arrives; reporting does not rewrite stored rows.
