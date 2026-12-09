@@ -29,6 +29,7 @@ MAX_DEPTH = 8
 MAX_ARTIFACTS = 256
 MAX_DEVICE_IDS = 256
 MAX_TEXT = 256
+MAX_JSON_DEPTH = 8
 
 HEX64 = re.compile(r'[0-9a-f]{64}')
 SOURCE_KINDS = ('lvfs', 'vendor', 'private', 'local_import')
@@ -111,6 +112,32 @@ def _file_entry(value, keys, reasons, code):
     return {'path': path, 'sha256': digest, 'size': size}
 
 
+def _json_depth_exceeded(text, limit=MAX_JSON_DEPTH):
+    """Whether array/object nesting exceeds ``limit``, ignoring string content.
+
+    Checked before parsing so the result never depends on the interpreter's
+    JSON parser recursion behavior.
+    """
+    depth, in_string, escaped = 0, False, False
+    for char in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == '\\':
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in '[{':
+            depth += 1
+            if depth > limit:
+                return True
+        elif char in ']}':
+            depth -= 1
+    return False
+
+
 def parse_manifest(raw) -> tuple[dict | None, list[str]]:
     """Parse strict manifest bytes. Returns ``(manifest, reasons)``."""
     if not isinstance(raw, (bytes, bytearray)):
@@ -119,6 +146,8 @@ def parse_manifest(raw) -> tuple[dict | None, list[str]]:
         return None, ['manifest_too_large']
     try:
         text = bytes(raw).decode('utf-8')
+        if _json_depth_exceeded(text):
+            return None, ['manifest_too_deep']
         data = json.loads(text, object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
     except _Reject as error:
         return None, [error.code]

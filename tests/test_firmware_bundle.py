@@ -165,7 +165,11 @@ def test_hostile_manifest_bytes_reject(raw, code):
 
 def test_deeply_nested_manifest_under_size_limit_rejects():
     raw = b'[' * 50000 + b']' * 50000
-    assert fb.parse_manifest(raw) == (None, ['manifest_invalid_json'])
+    assert fb.parse_manifest(raw) == (None, ['manifest_too_deep'])
+    assert fb.parse_manifest(b'{"a":' * 9 + b'1' + b'}' * 9) == (None, ['manifest_too_deep'])
+    # Brackets inside strings and escaped quotes do not count as nesting.
+    data = manifest(source={'id': '[[[[[[[[[[\\"{{{{{{{{{{', 'kind': 'vendor'})
+    assert fb.parse_manifest(json.dumps(data).encode())[1] == []
 
 
 @pytest.mark.parametrize('change,code', [
