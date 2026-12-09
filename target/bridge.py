@@ -524,7 +524,7 @@ def _workload_record(runtime,line):
     name=name[1:] if name.startswith('/') else name
     if re.fullmatch('[0-9a-f]{64}',image):image='sha256:'+image
     running=status in WORKLOAD_RUNNING
-    tag=reference if reference and not re.fullmatch('(sha256:)?[0-9a-f]{12,64}',reference) else None
+    tag=reference if reference and '@' not in reference and not re.fullmatch('(sha256:)?[0-9a-f]{12,64}',reference) else None
     pids=[pid] if running and type(pid) is int and 0<pid<2**22 else []
     return {'runtime':runtime,'id':cid,'name':name,'state':'running' if running else 'stopped',
             'image_digest':image,'image_tag':tag,'pids':pids}

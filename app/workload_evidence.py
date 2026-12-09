@@ -117,6 +117,21 @@ def store(session,host_id,raw,now=None):
     return attempt
 
 
+def _visible_evidence(evidence):
+    if evidence is None:return None
+    tag=workload_inventory.image_tag
+    # Older reports may have stored an immutable repository reference as a tag.
+    # Project it out without rewriting the verified evidence.
+    visible=dict(evidence,
+        workloads=[dict(row,image_tag=tag(row.get('image_tag'))) for row in evidence['workloads']],
+        images=[dict(image,tags=[value for value in image['tags'] if tag(value)]) for image in evidence['images']])
+    changes=evidence.get('changes')
+    if changes is not None:
+        visible['changes']=dict(changes,retagged={
+            value:digests for value,digests in changes['retagged'].items() if tag(value)})
+    return visible
+
+
 def report(session,host_id):
     row=session.get(HostWorkloads,host_id)
     result={'coverage':COVERAGE,'evidence':None,'last_attempt':None,'state':'not_collected','failure':None}
@@ -124,7 +139,7 @@ def report(session,host_id):
     attempt=dict(row.last_attempt or {})
     if attempt.get('outcome')=='failed':
         attempt['message']=PROBE_FAILURES.get(attempt.get('reason'),PROBE_FAILURES['probe_failed'])
-    result['last_attempt']=attempt;result['evidence']=row.evidence
+    result['last_attempt']=attempt;result['evidence']=_visible_evidence(row.evidence)
     if row.evidence is None:result['state']='unavailable'
     elif attempt.get('outcome')=='failed':result['state']='stale'
     else:result['state']='current'

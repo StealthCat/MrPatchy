@@ -232,3 +232,41 @@ def test_new_table_is_additive_and_idempotent(admin):
     HostWorkloads.__table__.drop(engine)
     init();init()
     assert 'host_workloads' in inspect(engine).get_table_names()
+
+
+def test_workload_tags_omit_pinned_references_from_old_helpers_and_stored_reports(admin):
+    from copy import deepcopy
+
+    add_host()
+    collected = now()
+    pinned = 'registry.example:5000/team/web@sha256:' + '3' * 64
+    tagged = 'registry.example:5000/team/workers:stable'
+    containers = [container(ID_A, 'web', 'running', IMG_1, pinned),
+                  container(ID_B, 'worker', 'running', IMG_1, tagged)]
+    store(report(collected, containers))
+    url = '/api/hosts/wl-host/workloads'
+    evidence = admin.get(url).json()['evidence']
+    assert {row['name']: row['image_tag'] for row in evidence['workloads']} == {'web': None, 'worker': tagged}
+    assert evidence['images'][0]['tags'] == [tagged]
+    assert evidence['images'][0]['digest'] == IMG_1
+
+    # Emulate evidence persisted by the older controller, including false tag movement.
+    legacy = deepcopy(evidence)
+    legacy['workloads'][0]['image_tag'] = pinned
+    legacy['images'][0]['tags'].append(pinned)
+    legacy['changes'] = {'retagged': {pinned: [IMG_2], tagged: [IMG_2]}}
+    with Session() as session:
+        session.get(HostWorkloads, 'wl-host').evidence = legacy
+        session.commit()
+    visible = admin.get(url).json()['evidence']
+    assert visible['workloads'][0]['image_tag'] is None
+    assert visible['images'][0]['tags'] == [tagged]
+    assert visible['changes']['retagged'] == {tagged: [IMG_2]}
+    with Session() as session:
+        assert session.get(HostWorkloads, 'wl-host').evidence == legacy
+
+    # A true tag can still move on the next refresh from an older helper.
+    store(report(collected + 1, [container(ID_A, 'web', 'running', IMG_2, pinned),
+                                 container(ID_B, 'worker', 'running', IMG_2, tagged)]))
+    latest = admin.get(url).json()['evidence']
+    assert latest['changes']['retagged'] == {tagged: [IMG_2]}
