@@ -274,6 +274,250 @@ def mac_posture():
     except Exception:return dict(result,error='collection_failed')
 
 
+# Read-only sudoers posture evidence for the posture_sudo rule family (#2466, part of #335).
+# Reads /etc/sudoers and its includes (no symlinks, root-owned, not group/world-writable) and
+# runs only a bounded `sudo -V`. Only the global authenticate/use_pty/logfile Defaults, rule
+# principals with NOPASSWD/ALL flags and the sudo version leave the target: never command
+# lines, other Defaults or file content. Anything not understood makes `complete` false so
+# the evaluator reports `unknown` instead of `pass`.
+SUDO_PATHS={'sudoers':'/etc/sudoers','sudo_conf':'/etc/sudo.conf','nsswitch':'/etc/nsswitch.conf'}
+SUDO_BINARIES=('/usr/bin/sudo','/usr/local/bin/sudo','/bin/sudo')
+SUDO_FILE_LIMIT=1024*1024
+SUDO_MAX_FILES=256
+SUDO_MAX_DEPTH=8
+SUDO_MAX_ENTRIES=5000  # posture_sudo.MAX_ENTRIES
+SUDO_DEFAULT_NAMES=('authenticate','use_pty','logfile')
+SUDO_TAGS=frozenset(('PASSWD','NOPASSWD','EXEC','NOEXEC','SETENV','NOSETENV','LOG_INPUT','NOLOG_INPUT','LOG_OUTPUT','NOLOG_OUTPUT',
+    'MAIL','NOMAIL','FOLLOW','NOFOLLOW','INTERCEPT','NOINTERCEPT'))
+SUDO_DIGESTS=frozenset(('sha224','sha256','sha384','sha512'))
+SUDO_OPTIONS=re.compile(r'(?:ROLE|TYPE|TIMEOUT|NOTBEFORE|NOTAFTER|CWD|CHROOT|APPARMOR_PROFILE|PRIVS|LIMITPRIVS)=\S+\s*')
+SUDO_ALIAS_NAME=re.compile(r'[A-Z][A-Z0-9_]*')
+SUDO_DEFAULT_ENTRY=re.compile(r'(!*)\s*([a-z_][a-z0-9_]*)\s*(?:(\+=|-=|=)\s*(.*))?',re.S)
+SUDO_VERSION=re.compile(r'Sudo version (\d{1,3}\.\d{1,3}\.\d{1,3}(?:p\d{1,3})?)\s*$')
+
+
+class SudoIncomplete(Exception):
+    """The sudoers policy cannot be fully established; evidence is reported incomplete."""
+
+
+def sudo_split(text,separator):
+    """Split at top-level separators, honoring backslash escapes, quotes and parentheses."""
+    parts=[];current=[];depth=0;quote=False;index=0
+    while index<len(text):
+        char=text[index]
+        if char=='\\' and index+1<len(text):
+            current.append(text[index:index+2]);index+=2;continue
+        if char=='"':quote=not quote
+        elif not quote and char=='(':depth+=1
+        elif not quote and char==')':
+            depth-=1
+            if depth<0:raise SudoIncomplete('unbalanced parenthesis')
+        elif not quote and depth==0 and char==separator:
+            parts.append(''.join(current));current=[];index+=1;continue
+        current.append(char);index+=1
+    if quote or depth:raise SudoIncomplete('unbalanced quote or parenthesis')
+    parts.append(''.join(current))
+    return parts
+
+
+def sudo_host_segments(text):
+    """Split a rule's right side at `:` host separators, not tag, digest or runas colons."""
+    segments=[];start=0;depth=0;index=0
+    while index<len(text):
+        char=text[index]
+        if char=='\\':index+=2;continue
+        if char=='(':depth+=1
+        elif char==')':depth-=1
+        elif char==':' and depth==0:
+            word=re.search(r'([A-Za-z0-9_]*)$',text[start:index])[1]
+            if word not in SUDO_TAGS and word not in SUDO_DIGESTS:
+                segments.append(text[start:index]);start=index+1
+        index+=1
+    segments.append(text[start:])
+    return segments
+
+
+def sudo_commands(text):
+    """Yield (nopasswd, command) per command spec; tags stick until overridden, as sudo applies them."""
+    nopasswd=False
+    for spec in sudo_split(text,','):
+        spec=spec.strip()
+        if spec.startswith('('):
+            close=spec.find(')')
+            if close<0:raise SudoIncomplete('unterminated runas')
+            spec=spec[close+1:].strip()
+        while True:
+            match=SUDO_OPTIONS.match(spec)
+            if not match:break
+            spec=spec[match.end():]
+        while True:
+            match=re.match(r'([A-Z_]+):\s*',spec)
+            if not match or match[1] not in SUDO_TAGS:break
+            if match[1] in ('PASSWD','NOPASSWD'):nopasswd=match[1]=='NOPASSWD'
+            spec=spec[match.end():]
+        if not spec:raise SudoIncomplete('empty command')
+        yield nopasswd,spec
+
+
+def sudo_principal(left):
+    match=re.fullmatch(r'\s*((?:[^\s,]+\s*,\s*)*[^\s,]+)\s+\S.*',left,re.S)
+    if not match:raise SudoIncomplete('malformed user specification')
+    return re.sub(r'\s+','',match[1])
+
+
+def sudo_defaults(body):
+    entries=[]
+    for item in sudo_split(body,','):
+        match=SUDO_DEFAULT_ENTRY.fullmatch(item.strip())
+        if not match:raise SudoIncomplete('malformed Defaults entry')
+        bangs,name,operator,value=match.groups()
+        if bangs and operator:raise SudoIncomplete('negated Defaults with a value')
+        if name not in SUDO_DEFAULT_NAMES:continue
+        if value is not None:
+            value=value.strip()
+            if len(value)>=2 and value[0]==value[-1]=='"':value=value[1:-1]
+        entries.append({'name':name,'negated':len(bangs)%2==1,'value':value if name=='logfile' else None})
+    return entries
+
+
+def sudo_trusted(info):
+    """sudo refuses sudoers files that are not root-owned regular files or are group/world-writable."""
+    return stat.S_ISREG(info.st_mode) and info.st_uid==0 and not info.st_mode&0o022
+
+
+def sudo_read(path):
+    """Read one sudoers file as sudo would accept it, or raise SudoIncomplete."""
+    try:fd=os.open(path,os.O_RDONLY|os.O_CLOEXEC|os.O_NOCTTY|os.O_NOFOLLOW)
+    except OSError as error:raise SudoIncomplete('unreadable file') from error
+    try:
+        if not sudo_trusted(os.fstat(fd)):raise SudoIncomplete('file sudo would not trust')
+        chunks=[];size=0
+        while True:
+            chunk=os.read(fd,min(65536,SUDO_FILE_LIMIT+1-size))
+            if not chunk:break
+            chunks.append(chunk);size+=len(chunk)
+            if size>SUDO_FILE_LIMIT:raise SudoIncomplete('oversized file')
+        return b''.join(chunks).decode('utf-8','replace')
+    finally:os.close(fd)
+
+
+def sudo_lines(text):
+    """Logical lines with continuations joined and comments removed; includes are kept."""
+    for raw in re.sub(r'\\\n','',text).split('\n'):
+        line=raw.strip()
+        if re.match(r'[#@]include(?:dir)?\s',line):yield line;continue
+        if line.startswith('#'):continue
+        line=re.sub(r'(?<![\\])\s#(?!\d).*$','',line).strip()  # `#123` is a uid, not a comment
+        if line:yield line
+
+
+class SudoParser:
+    def __init__(self):
+        self.files=0;self.defaults=[];self.rules=[];self.aliases={};self.complete=True;self.entries=0
+
+    def include(self,target,base):
+        if '%' in target:raise SudoIncomplete('escaped include path')
+        target=target.strip()
+        if len(target)>=2 and target[0]==target[-1]=='"':target=target[1:-1]
+        return target if target.startswith('/') else os.path.join(os.path.dirname(base),target)
+
+    def parse(self,path,depth=0):
+        if depth>SUDO_MAX_DEPTH or self.files>=SUDO_MAX_FILES:raise SudoIncomplete('include limit')
+        self.files+=1
+        for line in sudo_lines(sudo_read(path)):
+            directive=re.match(r'[#@](include(?:dir)?)\s+(.+)$',line)
+            if directive:
+                target=self.include(directive[2],path)
+                if directive[1]=='include':self.parse(target,depth+1)
+                else:
+                    try:names=sorted(name for name in os.listdir(target) if not name.endswith('~') and '.' not in name)
+                    except OSError as error:raise SudoIncomplete('unreadable include directory') from error
+                    for name in names:self.parse(os.path.join(target,name),depth+1)
+                continue
+            self.statement(line)
+
+    def statement(self,line):
+        self.entries+=1
+        if self.entries>SUDO_MAX_ENTRIES:raise SudoIncomplete('too many entries')
+        keyword=re.match(r'(Defaults|User_Alias|Runas_Alias|Host_Alias|Cmnd_Alias|Cmd_Alias)(?=[\s:@!>])',line)
+        if keyword and keyword[1]=='Defaults':
+            rest=line[len('Defaults'):]
+            if rest[0].isspace():self.defaults.extend(sudo_defaults(rest))
+            elif any(e['name']=='authenticate' and e['negated'] for e in sudo_defaults(re.sub(r'^\S+','',rest,count=1))):
+                raise SudoIncomplete('scoped Defaults disable authentication')
+            return
+        if keyword:
+            for definition in (sudo_host_segments(line[keyword.end():]) if keyword[1] in ('Cmnd_Alias','Cmd_Alias') else sudo_split(line[keyword.end():],':')):
+                name,equals,members=definition.partition('=')
+                name=name.strip()
+                if not equals or not SUDO_ALIAS_NAME.fullmatch(name):raise SudoIncomplete('malformed alias')
+                if keyword[1] in ('Cmnd_Alias','Cmd_Alias'):
+                    self.aliases[name]=[m.strip() for m in sudo_split(members,',')]
+            return
+        left,equals,right=line.partition('=')
+        if not equals or '\\' in left:raise SudoIncomplete('malformed user specification')
+        principal=sudo_principal(left)
+        for index,segment in enumerate(sudo_host_segments(right)):
+            if index:
+                hosts,equals,segment=segment.partition('=')
+                if not equals or not hosts.strip():raise SudoIncomplete('malformed host segment')
+            for nopasswd,command in sudo_commands(segment):
+                self.rules.append({'principal':principal,'nopasswd':nopasswd,'command':command})
+                if len(self.rules)>SUDO_MAX_ENTRIES:raise SudoIncomplete('too many rules')
+
+    def all_commands(self,command,seen=()):
+        """True when an un-negated command spec is ALL or a command alias that grants ALL."""
+        if command=='ALL':return True  # a negated `!ALL` or `!ALIAS` never matches below
+        if not SUDO_ALIAS_NAME.fullmatch(command):return False
+        if command in seen or command not in self.aliases:raise SudoIncomplete('undefined or recursive command alias')
+        return any(self.all_commands(member,seen+(command,)) for member in self.aliases[command])
+
+
+def sudo_version():
+    binary=next((name for name in SUDO_BINARIES if Path(name).is_file()),None)
+    if binary is None:return None
+    try:
+        output,_errors,code=bounded([binary,'-V'],timeout=10,limit=65536,return_status=True,allowed_codes=tuple(range(256)),stdin=subprocess.DEVNULL,
+            env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'})
+    except (OSError,ValueError,RuntimeError,TimeoutError,subprocess.TimeoutExpired):return None
+    match=SUDO_VERSION.match(output.split('\n',1)[0].strip()) if code==0 else None
+    return match[1] if match else None
+
+
+def sudo_external_sources():
+    """True when sudo may load rules from somewhere other than the sudoers files read here."""
+    try:conf=sudo_read(SUDO_PATHS['sudo_conf']) if os.path.lexists(SUDO_PATHS['sudo_conf']) else ''
+    except SudoIncomplete:return True
+    if any(re.match(r'\s*Plugin\s',line) for line in conf.split('\n')):return True
+    try:nsswitch=sudo_read(SUDO_PATHS['nsswitch']) if os.path.lexists(SUDO_PATHS['nsswitch']) else ''
+    except SudoIncomplete:return True
+    for line in nsswitch.split('\n'):
+        match=re.match(r'\s*sudoers\s*:(.*)$',line.split('#',1)[0])
+        if match and match[1].split()!=['files']:return True
+    return False
+
+
+def sudo_posture():
+    """Bounded sudoers evidence in the posture_sudo shape. Unknown policy is never complete."""
+    result={'version':1,'collected_at':time.time(),'source':'/etc/sudoers and includes'}
+    try:
+        if not os.path.lexists(SUDO_PATHS['sudoers']):return dict(result,applicable=False,complete=True,defaults=[],rules=[])
+        parser=SudoParser();complete=True
+        try:
+            parser.parse(SUDO_PATHS['sudoers'])
+            rules=[{'principal':r['principal'],'nopasswd':r['nopasswd'],'all_commands':parser.all_commands(r['command'])} for r in parser.rules]
+        except SudoIncomplete:
+            complete=False
+            # Keep grants found before the problem: a found NOPASSWD ALL still fails, never passes.
+            rules=[]
+            for r in parser.rules:
+                try:rules.append({'principal':r['principal'],'nopasswd':r['nopasswd'],'all_commands':parser.all_commands(r['command'])})
+                except SudoIncomplete:pass
+        if complete and sudo_external_sources():complete=False
+        return dict(result,applicable=True,complete=complete,sudo_version=sudo_version(),defaults=parser.defaults[:SUDO_MAX_ENTRIES],rules=rules[:SUDO_MAX_ENTRIES])
+    except Exception:return dict(result,error='collection_failed')
+
+
 def run(args, timeout=1800):
     out,err=bounded(args,timeout=timeout,env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C','DEBIAN_FRONTEND':'noninteractive'})
     return (out+err)[-20000:]
@@ -1082,6 +1326,9 @@ def handle(req):
     if action == 'mac-posture':
         if set(req)!={'action'}:raise ValueError('MAC posture accepts no arguments')
         return mac_posture()
+    if action == 'sudo-posture':
+        if set(req)!={'action'}:raise ValueError('sudo posture accepts no arguments')
+        return sudo_posture()
     if action == 'upgrade-offer':
         return upgrade_offer()
     if action == 'repository':
