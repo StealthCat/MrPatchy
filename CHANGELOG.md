@@ -1,3 +1,7 @@
+## 1.190.29 — 2026-12-09
+
+1. [PR #2396](https://github.com/StealthCat/MrPatchy/pull/2396): Prevent oversized, non-finite or boolean scanner coverage values from raising during bounded scan-context construction; on SQLite, preserve the scan receipt and findings while omitting unrepresentable context values. Compatibility: no schema, API, settings, UI, plan-validation, receipt-integrity, evidence-digest or response-authorization changes. Limit: MySQL JSON handling for integers beyond double range remains unresolved and unverified, so #2395 remains open.
+
 ## 1.190.28 — 2026-12-09
 
 1. [PR #2432](https://github.com/StealthCat/MrPatchy/pull/2432): Add an argument-free, read-only `mac-posture` bridge action for SELinux/AppArmor mode and profile-count evidence, with an SSH-only transport-capability entry. Reject writerless FIFOs and non-regular config inputs without blocking; unreadable or unrecognised status remains unchecked, and profile names and file contents never leave the target. Compatibility: additive target action; no schema, authentication, scheduling or response-authorization change; older controllers do not call the new action, while older target bridges retain their existing unknown-action behavior. Limits: controller storage, API and UI wiring remain a later #335 slice; updated targets need the normal bridge deployment; no real SELinux/AppArmor host was available; kernel command-line overrides and the legacy `/selinux` mount are not read.
