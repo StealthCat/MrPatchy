@@ -87,7 +87,8 @@ def save_inventory(s,h,inv):
     if type(collected) is int and not -posture.MAX_COLLECTED_AT<collected<posture.MAX_COLLECTED_AT:
         raise ValueError('Invalid inventory collection time')
     posture_evidence.store(s,h.id,inv.get('ssh_posture'))
-    inv={key:value for key,value in inv.items() if key!='ssh_posture'}
+    posture_evidence.store_mac(s,h.id,inv.get('mac_posture'))
+    inv={key:value for key,value in inv.items() if key not in ('ssh_posture','mac_posture')}
     items=package_backend.installed(inv)
     if h.inventory and any(h.inventory.get(key)!=inv.get(key) for key in ('status','files','keys','architecture','foreign_architectures','machine_id','package_manager','rpm_vars','module_platform_id')):
         h.last_repo=0
