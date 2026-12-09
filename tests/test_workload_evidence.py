@@ -90,6 +90,47 @@ def test_partial_access_preserves_allowlisted_reasons_and_source_truncation(admi
     assert any('podman: collection failed' in gap for gap in ev['gaps'])
 
 
+
+@pytest.mark.parametrize('field', ['probe_error', 'reason', 'incomplete'])
+def test_worker_records_malformed_diagnostics_without_leaking_values(admin, monkeypatch, field):
+    add_host()
+    collected = now()
+    store(report(collected, [container(ID_A, 'previous', 'running', IMG_1, 'web:1')]))
+    raw = report(collected + 1, [container(ID_B, 'latest', 'running', IMG_2, 'web:2')])
+    if field == 'probe_error':
+        raw = {'probe_error': ['private probe diagnostic']}
+    elif field == 'reason':
+        raw['runtimes']['podman'] = {'accessible': False, 'reason': {'private runtime diagnostic': True}}
+    else:
+        raw['runtimes']['docker']['incomplete'] = ['private partial diagnostic']
+    monkeypatch.setattr(ssh, 'call', lambda *args, **kwargs: raw)
+
+    with Session() as session:
+        worker.probe_container_workloads(session, session.get(Host, 'wl-host'))
+
+    response = admin.get('/api/hosts/wl-host/workloads')
+    assert response.status_code == 200
+    body = response.json()
+    assert 'private' not in response.text
+    evidence = body['evidence']
+    if field == 'probe_error':
+        assert body['state'] == 'stale'
+        assert body['last_attempt']['reason'] == 'probe_failed'
+        assert evidence['collected_at'] == collected
+        assert evidence['workloads'][0]['name'] == 'previous'
+    else:
+        assert body['state'] == 'current'
+        assert body['last_attempt']['outcome'] == 'stored'
+        assert evidence['collected_at'] == collected + 1
+        assert evidence['workloads'][0]['name'] == 'latest'
+        if field == 'reason':
+            assert evidence['runtimes'][1] == {'runtime': 'podman', 'status': 'inaccessible', 'reason': 'failed'}
+            assert any('podman: collection failed' in gap for gap in evidence['gaps'])
+        else:
+            assert evidence['runtimes'][0]['incomplete'] == 'malformed_output'
+            assert any('some container records were malformed' in gap for gap in evidence['gaps'])
+
+
 def test_replaced_containers_and_tag_movement_are_reported(admin):
     add_host();t=now()
     store(report(t,[container(ID_A,'web','running',IMG_1,'app:stable')]))
