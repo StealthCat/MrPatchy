@@ -168,8 +168,14 @@ def test_tampered_request_fields_are_refused(field, value):
         build(request)
 
 
+def test_request_without_binding_is_not_an_envelope():
+    request = make()
+    request.pop('binding')
+    with pytest.raises(ValueError, match='not a supported transport envelope'):
+        build(request)
+
+
 @pytest.mark.parametrize('mutate', [
-    lambda r: r.pop('binding'),
     lambda r: r.update(binding='A' * 64),
     lambda r: r.update(binding=['x']),
     lambda r: r.update(binding='0' * 63),
@@ -186,6 +192,43 @@ def test_malformed_binding_is_refused(mutate):
 def test_malformed_request_is_refused(request_value):
     with pytest.raises(ValueError, match='not a supported transport envelope'):
         rq.build(TARGET, request_value, PAYLOAD, location='eastus', now=NOW)
+
+
+def rebind(request):
+    request['binding'] = te.digest({field: request[field] for field in te.BINDING_FIELDS})
+    return request
+
+
+@pytest.mark.parametrize('extra', [{'extra': 'x'}, {'payload': PAYLOAD}, {'script': 'id'}])
+def test_extra_envelope_keys_are_refused_not_forwarded(extra):
+    # A key outside the binding would otherwise ride unbound into the bridge input.
+    request = dict(make(), **extra)
+    with pytest.raises(ValueError, match='not a supported transport envelope'):
+        build(request)
+
+
+@pytest.mark.parametrize('value', [123, None, ['x'], {'a': 1}, 'A' * 64, '0' * 63, '0' * 64 + '\n', True])
+def test_self_consistent_malformed_payload_digest_is_refused_without_type_error(value):
+    # The binding is a plain SHA-256, so a forger can make it consistent with any digest value.
+    request = make()
+    request['payload_digest'] = value
+    with pytest.raises(ValueError, match='payload digest is malformed'):
+        build(rebind(request))
+
+
+def test_lifetime_longer_than_any_envelope_is_refused():
+    request = make()
+    request['expires_at'] = NOW + te.MAX_LIFETIME + 1
+    with pytest.raises(ValueError, match='lifetime exceeds'):
+        build(rebind(request))
+    request['expires_at'] = 10 ** 12
+    with pytest.raises(ValueError, match='lifetime exceeds'):
+        build(rebind(request))
+
+
+def test_maximum_envelope_lifetime_is_accepted():
+    request = make(lifetime=te.MAX_LIFETIME)
+    assert build(request).body['properties']['timeoutInSeconds'] == te.MAX_LIFETIME
 
 
 def test_unhashable_or_non_json_field_is_refused_without_type_error():

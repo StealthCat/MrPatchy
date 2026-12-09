@@ -54,6 +54,7 @@ NAME_PREFIX = 'mrpatchy-'
 
 _REGION = re.compile(r'^[a-z][a-z0-9]{2,39}$')
 _HEX64 = re.compile(r'^[0-9a-f]{64}$')
+_ENVELOPE_FIELDS = frozenset(('version', 'binding') + transport_envelope.BINDING_FIELDS)
 
 
 @dataclass(frozen=True)
@@ -73,7 +74,8 @@ def _int(value):
 def _check_request(request, target):
     if not isinstance(request, dict) or request.get('version') != transport_envelope.VERSION:
         raise ValueError('request is not a supported transport envelope')
-    if any(field not in request for field in transport_envelope.BINDING_FIELDS):
+    # Exactly the envelope fields: extra keys would ride into the bridge input unbound.
+    if set(request) != _ENVELOPE_FIELDS:
         raise ValueError('request is not a supported transport envelope')
     binding = request.get('binding')
     if not isinstance(binding, str) or not _HEX64.fullmatch(binding):
@@ -88,6 +90,9 @@ def _check_request(request, target):
         raise ValueError('request is not bound to this Azure VM')
     if not _int(request['expires_at']):
         raise ValueError('request expiry is malformed')
+    digest = request['payload_digest']
+    if not isinstance(digest, str) or not _HEX64.fullmatch(digest):
+        raise ValueError('request payload digest is malformed')
 
 
 def run_command_name(request):
@@ -115,6 +120,9 @@ def build(target, request, payload, *, location, now, timeout_seconds=None):
     remaining = request['expires_at'] - now
     if remaining < MIN_TIMEOUT_SECONDS:
         raise ValueError('request expires too soon to dispatch')
+    if remaining > transport_envelope.MAX_LIFETIME:
+        # build_request never issues a longer lifetime; a longer one is not a real envelope.
+        raise ValueError('request lifetime exceeds the envelope maximum')
     if timeout_seconds is None:
         timeout_seconds = remaining
     if not _int(timeout_seconds) or not MIN_TIMEOUT_SECONDS <= timeout_seconds <= remaining:
