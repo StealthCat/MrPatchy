@@ -220,6 +220,7 @@ const assert=require('assert/strict');
       await page.locator('#toast').waitFor({state:'hidden'});
       await capture('overview');
       await require('./ui_rpm.cjs')(page,demoHosts,capture);
+      await require('./ui_repair_preflight.cjs')(page,demoHosts);
     }
     await page.setViewportSize({width:390,height:844});
     await page.locator('[data-nav=overview]').click();
