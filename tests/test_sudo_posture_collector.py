@@ -1,5 +1,6 @@
 """Read-only sudoers posture collection through the bridge (#2466, part of #335)."""
 import os
+import stat
 import time
 
 import pytest
@@ -18,17 +19,19 @@ def fs(tmp_path,monkeypatch):
     real_trusted=bridge.sudo_trusted
 
     class Owned:
-        def __init__(self,info):self.st_mode=info.st_mode;self.st_uid=owners.get((info.st_dev,info.st_ino),0)
+        """The real file type with the owner and write bits the test assigned (default: root, read-only)."""
+        def __init__(self,info):
+            uid,writable=owners.get((info.st_dev,info.st_ino),(0,0))
+            self.st_mode=stat.S_IFMT(info.st_mode)|stat.S_IRUSR|writable;self.st_uid=uid
 
-    # The fixture runs as any user; files count as root-owned unless the test assigns another owner.
+    # The fixture runs as any user and umask without chmod; trust uses the assigned owner and bits.
     monkeypatch.setattr(bridge,'sudo_trusted',lambda info:real_trusted(Owned(info)))
 
-    def write(rel,text,mode=0o440,uid=0):
+    def write(rel,text,writable=0,uid=0):
         path=rel if rel.startswith(str(tmp_path)) else str(tmp_path/rel.lstrip('/'))
         os.makedirs(os.path.dirname(path),exist_ok=True)
         with open(path,'w') as handle:handle.write(text)
-        os.chmod(path,mode)
-        info=os.stat(path);owners[(info.st_dev,info.st_ino)]=uid
+        info=os.stat(path);owners[(info.st_dev,info.st_ino)]=(uid,writable)
         return path
 
     write.root=tmp_path
@@ -200,7 +203,7 @@ def test_untrusted_or_unknown_policy_is_incomplete(fs,problem):
         if problem=='symlink':
             fs('/real','x ALL=ALL\n');os.symlink(str(fs.root/'real'),target)
         elif problem=='oversized':fs('/inc','#'*(bridge.SUDO_FILE_LIMIT+1))
-        else:fs('/inc','x ALL=ALL\n',mode={'world_writable':0o446,'group_writable':0o464}.get(problem,0o440),uid=1000 if problem=='not_root' else 0)
+        else:fs('/inc','x ALL=ALL\n',writable={'world_writable':stat.S_IWOTH,'group_writable':stat.S_IWGRP}.get(problem,0),uid=1000 if problem=='not_root' else 0)
     fs('/etc/sudoers','root ALL=(ALL) ALL\n'+main+'\n')
     result=collect()
     assert result['applicable'] is True and result['complete'] is False
@@ -225,7 +228,7 @@ def test_grant_found_before_a_problem_still_fails(fs):
 ])
 def test_external_rule_sources_make_evidence_incomplete(fs,name,text,complete):
     fs('/etc/sudoers','root ALL=(ALL) ALL\n')
-    fs(fs.paths[name],text,mode=0o644)
+    fs(fs.paths[name],text)
     assert collect()['complete'] is complete
 
 
