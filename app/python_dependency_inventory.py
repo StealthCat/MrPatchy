@@ -77,8 +77,9 @@ def component_key(environment,name):
 def normalize(report):
     """Return a normalised Python dependency inventory for one host report.
 
-    Malformed records are counted and skipped, never guessed. Exact duplicate
-    distributions collapse; two different versions (or formats) of one name in
+    Malformed records are counted and skipped, never guessed. Duplicate
+    distributions at one version collapse, including a dist-info and egg-info
+    pair (the dist-info record is kept); two different versions of one name in
     one environment are a conflict and both are rejected. Reports beyond the
     bounds set ``truncated``. An inaccessible environment never yields
     components, even if it lists some.
@@ -120,7 +121,13 @@ def normalize(report):
             if ckey in conflicts:rejected+=1;env['rejected']+=1;continue
             if ckey in components:
                 old=components[ckey]
-                if (old['version'],old['format'])==(version,fmt):continue
+                if old['version']==version:
+                    # One installation can carry both metadata formats at one
+                    # version (Debian ships e.g. cryptography-X.dist-info and
+                    # cryptography.egg-info). That is one component; keep the
+                    # dist-info record whichever order they were reported in.
+                    if fmt=='dist-info' and old['format']!='dist-info':components[ckey]=value
+                    continue
                 del components[ckey];conflicts.add(ckey);rejected+=2;env['rejected']+=2;continue
             components[ckey]=value
     for env in environments.values():
