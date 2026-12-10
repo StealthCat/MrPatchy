@@ -3,6 +3,8 @@ import ast
 import json
 import pathlib
 
+import pytest
+
 from app import workload_attribution as wa
 from app import workload_inventory as wi
 
@@ -181,3 +183,25 @@ def test_module_is_pure():
     assert imported<={'re','app.workload_inventory'}
     names={n.id for n in ast.walk(tree) if isinstance(n,ast.Name)}|{n.attr for n in ast.walk(tree) if isinstance(n,ast.Attribute)}
     assert not names&{'open','subprocess','system','popen','Session','listdir','readlink'}
+
+
+# #2626: one workload row with malformed PIDs is skipped and counted, never aborts peers.
+@pytest.mark.parametrize('bad',[[[1]],[{}],[{'pid':1}],[True],[1.0],['10'],[None],[0],[-1],[wa.MAX_PID],[10,[1]]])
+def test_malformed_workload_pids_are_skipped_and_counted(bad):
+    inv=inventory()
+    inv['workloads'].append({'key':B,'state':'running','pids':bad})
+    result=wa.attribute(inv,{A:[ident()]},[obs()])
+    good=wa.attribute(inventory(),{A:[ident()]},[obs()])
+    assert result['links']==good['links']
+    assert result['workloads']==good['workloads']
+    assert result['rejected']==good['rejected']+1
+    assert any('malformed' in gap for gap in result['gaps'])
+
+
+def test_identities_for_a_skipped_malformed_workload_are_rejected_not_linked():
+    inv=inventory()
+    inv['workloads'].append({'key':B,'state':'running','pids':[[20]]})
+    result=wa.attribute(inv,{A:[ident()],B:[ident(pid=20)]},[obs(),obs('o2',pid=20)])
+    assert result['links']==[{'workload':A,'observation':'o1','pid':10,'image_digest':D1}]
+    assert [w['key'] for w in result['workloads']]==[A]
+    assert result['rejected']==2

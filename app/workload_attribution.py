@@ -40,14 +40,24 @@ def identity(value):
     return (boot,namespace,pid,start)
 
 
+def _valid_pids(pids):
+    return isinstance(pids,list) and all(type(pid) is int and 0<pid<MAX_PID for pid in pids)
+
+
 def _workloads(inventory):
+    """Return ``(workloads by key, rejected count)``.
+
+    A row whose ``pids`` is not a list of bounded non-bool integers is skipped and
+    counted, so one malformed row cannot abort attribution of its valid peers.
+    """
     items=inventory.get('workloads') if isinstance(inventory,dict) else None
-    result={}
+    result={};rejected=0
     for item in items if isinstance(items,list) else []:
         if (isinstance(item,dict) and isinstance(item.get('key'),str) and item.get('state') in ('running','stopped')
                 and isinstance(item.get('pids'),list)):
+            if not _valid_pids(item['pids']):rejected+=1;continue
             result[item['key']]=item
-    return result
+    return result,rejected
 
 
 def attribute(inventory,workload_identities,observations):
@@ -64,7 +74,7 @@ def attribute(inventory,workload_identities,observations):
     rejected=0;truncated=False;conflicts=0
     gaps=list(GAPS)
     if not isinstance(inventory,dict):gaps.append('The workload inventory was missing or malformed; no process can be attributed.')
-    workloads=_workloads(inventory)
+    workloads,skipped=_workloads(inventory);rejected+=skipped
 
     # 1. Identities claimed for each running workload. Each identity's PID must be
     # one of that workload's reported PIDs.
