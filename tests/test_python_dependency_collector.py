@@ -302,3 +302,23 @@ def test_sibling_alias_is_the_same_environment_but_other_links_are_gaps(roots,tm
     assert envs[str(lib/'python3.12'/'site-packages')]['reason']=='symlink'
     assert envs[str(lib/'python3.11'/'site-packages')]['reason']=='symlink'
     assert envs[str(lib/'python3.10'/'site-packages')]['reason']=='not_directory'
+
+
+def test_more_than_the_bound_of_inaccessible_paths_is_capped_and_truncated(roots,monkeypatch):
+    # #2575 review: inaccessible entries alone must respect the combined bound.
+    lib,_=roots
+    for minor in range(80):(lib/f'python3.{minor}').mkdir()
+    real_lstat=os.lstat
+    def deny(path,*args,**kwargs):
+        if str(path).endswith(('/site-packages','/dist-packages')):raise PermissionError('denied')
+        return real_lstat(path,*args,**kwargs)
+    monkeypatch.setattr(bridge.os,'lstat',deny)
+    report=collect()
+    assert report['truncated'] is True
+    assert len(report['environments'])==pdi.MAX_ENVIRONMENTS+1
+    assert len(report['unreadable_roots'])==pdi.MAX_ENVIRONMENTS
+    assert [env['reason'] for env in report['environments']]==['unreadable']*pdi.MAX_ENVIRONMENTS+['environment_limit']
+    assert all(env['accessible'] is False for env in report['environments'])
+    normalized=pdi.normalize(report)
+    assert normalized['truncated'] is True and len(normalized['environments'])==pdi.MAX_ENVIRONMENTS
+    assert normalized['components']==[]

@@ -738,19 +738,21 @@ def python_dependencies():
     deadline=time.monotonic()+PYDEP_SECONDS
     report={'version':1,'collected_at':int(time.time()),'environments':[],'unreadable_roots':[],'truncated':False}
     candidates,unreadable=_pydep_candidates()
-    unreadable=sorted(dict(unreadable).items())
-    report['unreadable_roots']=[path for path,_ in unreadable]
-    for path,reason in unreadable:
-        report['environments'].append({'id':path.strip('/').replace('/','-'),'scope':'host','path':path,'accessible':False,'reason':reason})
-    room=max(PYDEP_MAX_ENVIRONMENTS-len(report['environments']),0)
+    # Inaccessible roots come first, then candidates; the combined list is capped,
+    # with one not-accessible placeholder for the first path past the bound.
+    entries=[(path,reason,None) for path,reason in sorted(dict(unreadable).items())]
+    entries+=[(path,None,mode) for path,mode in candidates]
     overflow=None
-    if len(candidates)>room:
+    if len(entries)>PYDEP_MAX_ENVIRONMENTS:
         report['truncated']=True
-        if len(report['environments'])+room==PYDEP_MAX_ENVIRONMENTS:
-            path=candidates[room][0]
-            overflow={'id':path.strip('/').replace('/','-'),'scope':'host','path':path,'accessible':False,'reason':'environment_limit'}
-        candidates=candidates[:room]
-    for path,mode in candidates:
+        path=entries[PYDEP_MAX_ENVIRONMENTS][0]
+        overflow={'id':path.strip('/').replace('/','-'),'scope':'host','path':path,'accessible':False,'reason':'environment_limit'}
+        entries=entries[:PYDEP_MAX_ENVIRONMENTS]
+    report['unreadable_roots']=[path for path,reason,_ in entries if reason is not None]
+    for path,reason,mode in entries:
+        if reason is not None:
+            report['environments'].append({'id':path.strip('/').replace('/','-'),'scope':'host','path':path,'accessible':False,'reason':reason})
+            continue
         env={'id':path.strip('/').replace('/','-'),'scope':'host','path':path,'accessible':False}
         if stat.S_ISLNK(mode):env['reason']='symlink'
         elif not stat.S_ISDIR(mode):env['reason']='not_directory'
