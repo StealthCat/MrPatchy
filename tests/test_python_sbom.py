@@ -186,9 +186,29 @@ def test_malformed_and_unattributable_records_are_skipped_and_counted():
                          dict(good,name=None),
                          'junk']
     out=ps.export(inv)
-    assert out['counts']['skipped']==10 and out['counts']['components']==1 and out['counts']['environments']==1
+    assert out['counts']['skipped']==12 and out['counts']['components']==0 and out['counts']['environments']==0
+    assert out['bom']['components']==[] and out['bom']['compositions']==[]
+    assert any('12 malformed' in g for g in out['gaps'])
+
+
+def test_malformed_records_beside_a_valid_environment_are_skipped_and_counted():
+    inv=pdi.normalize({'environments':[host_env()]})
+    good=inv['components'][0]
+    inv['environments'].append({'key':'host:z','path':'relative','status':'accessible','scope':'host'})
+    inv['components']+= [dict(good),dict(good,version=''),'junk']
+    out=ps.export(inv)
+    assert out['counts']['skipped']==4 and out['counts']['components']==1 and out['counts']['environments']==1
     assert assemblies(out,'incomplete')==['mrpatchy:pypi-env:host:system']
-    assert any('10 malformed' in g for g in out['gaps'])
+
+
+def test_duplicate_environment_keys_drop_both_copies():
+    inv=pdi.normalize({'environments':[host_env(),wl_env()]})
+    inv['environments'].append(dict(inv['environments'][0],path='/elsewhere'))
+    inv['environments'].append(dict(inv['environments'][0],path='/third'))
+    out=ps.export(inv)
+    assert [c['bom-ref'] for c in out['bom']['components'] if c['type']=='platform']==[f'mrpatchy:pypi-env:workload:docker:{CID}:site']
+    assert out['counts']['skipped']==4  # two dropped copies, a third copy and the orphaned host component
+    assert assemblies(out,'incomplete')==[f'mrpatchy:pypi-env:workload:docker:{CID}:site']
 
 
 def test_component_in_an_inaccessible_environment_is_never_exported():

@@ -74,10 +74,13 @@ def export(inventory):
     raw_envs=inventory.get('environments');raw_comps=inventory.get('components')
     raw_envs=raw_envs if isinstance(raw_envs,list) else []
     raw_comps=raw_comps if isinstance(raw_comps,list) else []
-    skipped=0;environments={}
+    skipped=0;environments={};duplicates=set()
     for item in raw_envs:
         env=_environment(item)
-        if env is None or env['key'] in environments:skipped+=1;continue
+        if env is None or env['key'] in duplicates:skipped+=1;continue
+        if env['key'] in environments:
+            # One environment key twice cannot be attributed safely: drop both.
+            del environments[env['key']];duplicates.add(env['key']);skipped+=2;continue
         environments[env['key']]=env
     components={}
     for item in raw_comps:
