@@ -231,22 +231,67 @@ def test_unreadable_roots_count_toward_the_environment_bound(roots,monkeypatch):
     assert normalized['truncated'] is True and any(gap.startswith(str(lib)+' ') for gap in normalized['gaps'])
 
 
-def test_time_budget_reports_remaining_environments_as_not_accessible(roots,monkeypatch):
-    lib,_=roots
+class Clock:
+    """Monotonic clock that jumps past the collection deadline once ``expire()`` is called."""
+
+    def __init__(self,monkeypatch):
+        self.start=time.monotonic();self.expired=False
+        monkeypatch.setattr(bridge.time,'monotonic',lambda:self.start+(1000 if self.expired else 0))
+        monkeypatch.setattr(bridge,'PYDEP_SECONDS',10)
+
+    def expire(self):self.expired=True
+
+
+def test_spent_budget_reports_every_root_as_a_time_budget_gap(roots,monkeypatch):
+    # #2573 review: discovery itself shares the deadline. Unvisited roots, including
+    # one that may be absent, are reported as unknown rather than dropped.
+    lib,local=roots
     for minor in (11,12):dist_info(lib/f'python3.{minor}'/'site-packages','x','1')
     monkeypatch.setattr(bridge,'PYDEP_SECONDS',-1)
     report=collect()
-    assert [env['reason'] for env in report['environments']]==['time_budget','time_budget']
+    assert {env['path']:env['reason'] for env in report['environments']}=={p:'time_budget' for p in bridge.PYDEP_ROOTS}
     assert all(env['accessible'] is False and 'distributions' not in env for env in report['environments'])
+    normalized=pdi.normalize(report)
+    assert normalized['components']==[] and sum('was not accessible' in gap for gap in normalized['gaps'])==3
+
+
+def test_deadline_while_listing_a_root_stops_discovery(roots,monkeypatch):
+    lib,local=roots
+    dist_info(lib/'python3.12'/'site-packages','x','1');dist_info(local/'python3.12'/'dist-packages','y','1')
+    clock=Clock(monkeypatch);real_scandir=os.scandir
+    def scandir(path='.'):
+        if path==str(lib):clock.expire()
+        return real_scandir(path)
+    monkeypatch.setattr(bridge.os,'scandir',scandir)
+    report=collect()
+    assert {env['path']:env['reason'] for env in report['environments']}=={
+        str(lib):'time_budget',bridge.PYDEP_ROOTS[1]:'time_budget',str(local):'time_budget'}
+    assert set(report['unreadable_roots'])=={str(lib),bridge.PYDEP_ROOTS[1],str(local)}
+
+
+def test_deadline_between_interpreter_directories_reports_the_rest(roots,monkeypatch):
+    lib,local=roots
+    for minor in (11,12):dist_info(lib/f'python3.{minor}'/'site-packages','x','1')
+    dist_info(local/'python3.12'/'dist-packages','y','1')
+    clock=Clock(monkeypatch);real_lstat=os.lstat
+    def lstat(path,*args,**kwargs):
+        if str(path)==str(lib/'python3.11'/'site-packages'):clock.expire()
+        return real_lstat(path,*args,**kwargs)
+    monkeypatch.setattr(bridge.os,'lstat',lstat)
+    envs={env['path']:env.get('reason') for env in collect()['environments']}
+    assert envs=={str(lib/'python3.11'/'site-packages'):'time_budget',str(lib/'python3.12'):'time_budget',
+                  bridge.PYDEP_ROOTS[1]:'time_budget',str(local):'time_budget'}
 
 
 def test_deadline_inside_a_listing_drops_the_partial_environment(roots,monkeypatch):
     lib,_=roots;site=lib/'python3.12'/'site-packages'
     for index in range(3):dist_info(site,f'p{index}','1')
-    start=time.monotonic();ticks=iter([start,start,start+1000]+[start+1000]*20)
-    monkeypatch.setattr(bridge.time,'monotonic',lambda:next(ticks))
-    monkeypatch.setattr(bridge,'PYDEP_SECONDS',10)
-    env=env_by_path(collect())[str(site)]
+    clock=Clock(monkeypatch);real_scandir=os.scandir
+    def scandir(path='.'):
+        if isinstance(path,int):clock.expire()
+        return real_scandir(path)
+    monkeypatch.setattr(bridge.os,'scandir',scandir)
+    report=collect();env=env_by_path(report)[str(site)]
     assert env['accessible'] is False and env['reason']=='time_budget' and 'distributions' not in env
 
 

@@ -687,20 +687,35 @@ def _pydep_environment(path,deadline):
     return env
 
 
-def _pydep_candidates():
-    """Fixed environment paths and their lstat modes; symlinks are never followed."""
+def _pydep_candidates(deadline):
+    """Fixed environment paths and their lstat modes; symlinks are never followed.
+
+    Discovery shares the collection deadline. A root or interpreter directory
+    left unvisited when it passes is returned as a ``time_budget`` gap, never
+    silently dropped; an absent root seen before then is left out.
+    """
     paths=[];unreadable=[]
-    for root in PYDEP_ROOTS:
+    for index,root in enumerate(PYDEP_ROOTS):
+        if time.monotonic()>deadline:
+            unreadable.extend((left,'time_budget') for left in PYDEP_ROOTS[index:]);break
         try:
             if not stat.S_ISDIR(os.lstat(root).st_mode):continue
             names=[]
             with os.scandir(root) as entries:
                 for count,entry in enumerate(entries):
                     if count>=PYDEP_MAX_ROOT_ENTRIES:unreadable.append((root,'entry_limit'));break
+                    if time.monotonic()>deadline:raise _PydepDeadline()
                     if PYDEP_INTERPRETER.fullmatch(entry.name) and entry.is_dir(follow_symlinks=False):names.append(entry.name)
         except FileNotFoundError:continue
+        except _PydepDeadline:
+            unreadable.extend((left,'time_budget') for left in PYDEP_ROOTS[index:]);break
         except OSError:unreadable.append((root,'unreadable'));continue
-        for name in sorted(names):
+        names=sorted(names)
+        for position,name in enumerate(names):
+            if time.monotonic()>deadline:
+                unreadable.extend((f'{root}/{left}','time_budget') for left in names[position:])
+                unreadable.extend((left,'time_budget') for left in PYDEP_ROOTS[index+1:])
+                return paths,unreadable
             found={}
             for site in PYDEP_SITE_DIRS:
                 path=f'{root}/{name}/{site}'
@@ -737,7 +752,7 @@ def python_dependencies():
     """
     deadline=time.monotonic()+PYDEP_SECONDS
     report={'version':1,'collected_at':int(time.time()),'environments':[],'unreadable_roots':[],'truncated':False}
-    candidates,unreadable=_pydep_candidates()
+    candidates,unreadable=_pydep_candidates(deadline)
     # Inaccessible roots come first, then candidates; the combined list is capped,
     # with one not-accessible placeholder for the first path past the bound.
     entries=[(path,reason,None) for path,reason in sorted(dict(unreadable).items())]
