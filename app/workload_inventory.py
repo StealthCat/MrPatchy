@@ -16,6 +16,7 @@ CONTAINER_ID=re.compile(r'^[0-9a-f]{12,64}$')
 IMAGE_DIGEST=re.compile(r'^sha256:[0-9a-f]{64}$')
 NAME=re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$')
 TAG=re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,%d}$'%(MAX_TEXT-1))
+SOURCE_TRUNCATED_GAP=f'The server listed more than {MAX_CONTAINERS} containers for a runtime; the inventory is incomplete.'
 GAPS=[
     'Host packages, image packages and application dependencies are separate inventories; none is implied by a container record.',
     'Image contents are not scanned: an image listed here is not assessed for advisories.',
@@ -49,13 +50,17 @@ def normalize(report):
     tags as non-identifying labels. Duplicate container reports collapse, and
     reports beyond the bound set ``truncated`` instead of being silently dropped.
     """
-    runtimes={};workloads={};images={};rejected=0;truncated=False;conflicts=set();tags_truncated=False
+    runtimes={};workloads={};images={};rejected=0;truncated=False;conflicts=set();tags_truncated=False;incomplete=[]
     raw_runtimes=report.get('runtimes') if isinstance(report,dict) else None
     if not isinstance(raw_runtimes,dict):raw_runtimes={}
     for name in RUNTIMES:
         item=raw_runtimes.get(name)
         if name in RUNTIMES and isinstance(item,dict):
             runtimes[name]='accessible' if item.get('accessible') is True else 'inaccessible'
+            # Any incomplete marker, even a malformed one, means the listing may lack containers.
+            if runtimes[name]=='accessible' and 'incomplete' in item:incomplete.append(name)
+    # The collector's own truncation means containers were cut before this report.
+    source_truncated=isinstance(report,dict) and report.get('truncated') is True
     containers=report.get('containers') if isinstance(report,dict) else None
     if not isinstance(containers,list):containers=[]
     if len(containers)>MAX_CONTAINERS:containers=containers[:MAX_CONTAINERS];truncated=True
@@ -89,11 +94,14 @@ def normalize(report):
         if runtimes.get(name)=='inaccessible':gaps.append(f'{name} runtime was present but not accessible; its workloads are unknown.')
         elif name not in runtimes:gaps.append(f'{name} runtime did not report; its workloads are unknown.')
     if rejected:gaps.append(f'{rejected} malformed or unattributable container record(s) were skipped.')
+    for name in incomplete:gaps.append(f'{name} runtime listing was incomplete; its workloads may be missing.')
     if truncated:gaps.append(f'More than {MAX_CONTAINERS} containers were reported; the inventory is incomplete.')
+    if source_truncated:gaps.append(SOURCE_TRUNCATED_GAP)
     if tags_truncated:gaps.append(f'More than {MAX_TAGS} tags were reported for an image; tag coverage is incomplete.')
     return {'runtimes':runtimes,'workloads':sorted(workloads.values(),key=lambda w:w['key']),
-            'images':sorted(images.values(),key=lambda i:i['digest']),'rejected':rejected,'truncated':truncated or tags_truncated,
-            'workloads_truncated':truncated,'gaps':gaps}
+            'images':sorted(images.values(),key=lambda i:i['digest']),'rejected':rejected,
+            'truncated':truncated or tags_truncated or source_truncated,'workloads_truncated':truncated or source_truncated,
+            'incomplete_runtimes':incomplete,'gaps':gaps}
 
 
 def covered_runtimes(inventory):
@@ -112,7 +120,9 @@ def covered_runtimes(inventory):
     if cut is not False or inventory.get('source_truncated',False) is not False or inventory.get('rejected')!=0:return set()
     raw=inventory.get('runtimes')
     if isinstance(raw,dict):
-        return {name for name in RUNTIMES if raw.get(name)=='accessible'}
+        incomplete=inventory.get('incomplete_runtimes')
+        if not isinstance(incomplete,list):return set()
+        return {name for name in RUNTIMES if raw.get(name)=='accessible' and name not in incomplete}
     if isinstance(raw,list):
         return {row['runtime'] for row in raw if isinstance(row,dict) and row.get('runtime') in RUNTIMES
                 and row.get('status')=='accessible' and not row.get('incomplete')}

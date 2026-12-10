@@ -163,3 +163,24 @@ def test_stored_runtime_rows_with_incomplete_listing_are_unknown():
     legacy=evidence(only_db,truncated=True)
     assert wi.compare(old,legacy)['removed']==[]
     assert wi.covered_runtimes(None)==set() and wi.covered_runtimes({'runtimes':'x','rejected':0,'truncated':False})==set()
+
+
+def test_normalized_collector_truncation_and_incomplete_runtime_are_unknown():
+    """HT review of #2590: coverage signals must survive normalize() for compare()."""
+    full=wi.normalize(report(c()))
+    cut=wi.normalize({**report(),'truncated':True})
+    assert cut['truncated'] and cut['workloads_truncated'] and wi.SOURCE_TRUNCATED_GAP in cut['gaps']
+    partial=report();partial['runtimes']['docker']['incomplete']='changed_during_collection'
+    incomplete=wi.normalize(partial)
+    assert incomplete['incomplete_runtimes']==['docker'] and any('listing was incomplete' in g for g in incomplete['gaps'])
+    for current in (cut,incomplete):
+        assert wi.compare(full,current)['removed']==[] and 'docker' in wi.compare(full,current)['unknown_runtimes']
+        assert wi.compare(current,full)['added']==[] and 'docker' in wi.compare(current,full)['unknown_runtimes']
+    # A malformed incomplete marker still counts as incomplete; a complete listing still compares.
+    odd=report();odd['runtimes']['docker']['incomplete']=['x']
+    assert wi.normalize(odd)['incomplete_runtimes']==['docker']
+    assert wi.compare(full,wi.normalize(report()))['removed']==[WEB]
+    assert not wi.normalize(report())['workloads_truncated'] and wi.normalize(report())['incomplete_runtimes']==[]
+    # A map-shaped inventory without the incomplete list (older shape) is not trusted.
+    legacy=dict(wi.normalize(report()));del legacy['incomplete_runtimes']
+    assert wi.compare(full,legacy)['removed']==[]
