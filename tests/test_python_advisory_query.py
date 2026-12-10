@@ -168,6 +168,25 @@ def test_malformed_components_are_counted_and_inventory_gaps_carry_over():
     assert paq.plan(None)['queries']==[] and paq.next_request(paq.plan({}) ) is None
 
 
+@pytest.mark.parametrize('bad',[5,None,'abc',{'x':1},['ok gap',7]])
+def test_malformed_inventory_gaps_do_not_raise_or_split_and_are_reported(bad):
+    good=inv(env())
+    good['gaps']=bad
+    state=paq.plan(good)
+    assert len(state['queries'])==2
+    assert paq.MALFORMED_GAPS in state['gaps']
+    assert not any(g in ('a','b','c','x') for g in state['gaps'])
+    if isinstance(bad,list):assert 'ok gap' in state['gaps']
+    assert paq.MALFORMED_GAPS in paq.summary(state,{})['gaps']
+
+
+def test_absent_or_well_formed_inventory_gaps_add_no_malformed_gap():
+    good=inv(env())
+    assert paq.MALFORMED_GAPS not in paq.plan(good)['gaps']
+    good.pop('gaps',None)
+    assert paq.MALFORMED_GAPS not in paq.plan(good)['gaps']
+
+
 def test_more_than_the_batch_limit_is_truncated_and_names_the_left_out_components():
     comps=[{'key':f'host:e|p{i:05d}','name':f'p{i:05d}','version':'1.0'} for i in range(paq.MAX_QUERIES+3)]
     state=paq.plan({'components':comps,'gaps':[]})

@@ -31,6 +31,9 @@ GAPS=[
     'Only the PyPI ecosystem is queried; an answered query with no advisory is not proof that the component is safe.',
 ]
 
+MALFORMED_GAPS=('The inventory coverage gaps were malformed and could not all be carried over; '
+                'coverage limits of this inventory are unknown.')
+
 
 def plan(inventory):
     """Return a fresh query state for one normalised Python inventory.
@@ -61,7 +64,11 @@ def plan(inventory):
         count=sum(len(grouped[k]) for k in left_out)
         gaps.append(f'More than {MAX_QUERIES} distinct package versions were listed; {len(left_out)} '
                     f'(covering {count} component(s)) were not queried and their advisories are unknown.')
-    gaps.extend(g for g in inventory.get('gaps',[]) if isinstance(g,str) and g not in gaps)
+    carried=inventory.get('gaps',[])
+    if not isinstance(carried,list) or not all(isinstance(g,str) for g in carried):
+        gaps.append(MALFORMED_GAPS)
+    carried=carried if isinstance(carried,list) else []
+    gaps.extend(g for g in carried if isinstance(g,str) and g not in gaps)
     return {'queries':queries,'skipped':skipped,'truncated':bool(left_out),
             'unqueried':sorted(k for pair in left_out for k in grouped[pair]),'gaps':gaps,'round':0}
 
