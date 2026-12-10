@@ -211,3 +211,37 @@ def test_module_is_pure():
     assert imported<={'app'}
     names={n.id for n in ast.walk(tree) if isinstance(n,ast.Name)}
     assert not names&{'open','exec','eval','__import__','httpx','sqlalchemy','subprocess'}
+
+
+def semver_record(adv_id,name='jinja2'):
+    rec=record(adv_id,name);rec['affected'][0]['ranges'][0]['type']='SEMVER'
+    return rec
+
+
+def test_matcher_unknown_result_makes_the_component_unknown_and_the_scan_incomplete():
+    # P3 #2640: an answered, retrieved, accepted advisory the matcher cannot decide.
+    t=Transport(batches=[{'results':[{'vulns':[{'id':'PYSEC-1'}]},{}]}],records={'PYSEC-1':semver_record('PYSEC-1')})
+    out=run(inv(),t)
+    assert out['match']['rejected']==0 and out['match']['counts']['unknown']==1
+    jinja=[c['component'] for c in out['query']['components'] if c['name']=='jinja2']
+    assert out['unknown_components']==jinja
+    assert out['complete'] is False
+
+
+def test_matcher_unknown_and_affected_on_one_component_is_listed_once():
+    t=Transport(batches=[{'results':[{'vulns':[{'id':'PYSEC-1'},{'id':'PYSEC-2'}]},{}]}],
+                records={'PYSEC-1':semver_record('PYSEC-1'),'PYSEC-2':record('PYSEC-2')})
+    out=run(inv(),t)
+    assert sorted(r['status'] for r in out['match']['results'])==['affected','unknown']
+    assert len(out['unknown_components'])==1 and out['complete'] is False
+
+
+def test_vendor_managed_is_listed_separately_and_does_not_make_the_scan_incomplete():
+    dists=[{'name':'Jinja2','version':'3.1.2','format':'dist-info','installer':'debian'}]
+    t=Transport(batches=[{'results':[{'vulns':[{'id':'PYSEC-1'}]}]}],records={'PYSEC-1':semver_record('PYSEC-1')})
+    out=run(inv(dists),t)
+    assert [r['status'] for r in out['match']['results']]==['vendor_managed']
+    assert out['unknown_components']==[]
+    assert out['vendor_managed_components']==[c['component'] for c in out['query']['components']]
+    assert out['complete'] is True
+    assert any('OS package advisory result' in g for g in out['gaps'])

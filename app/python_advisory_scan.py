@@ -34,7 +34,8 @@ def _well_formed(inventory):
 
 def _not_run():
     return {'ecosystem':python_advisory_query.OSV_ECOSYSTEM,'complete':False,'sent':0,'fetched':0,
-            'query':None,'match':None,'unknown_components':[],'gaps':[MALFORMED_INVENTORY]}
+            'query':None,'match':None,'unknown_components':[],'vendor_managed_components':[],
+            'gaps':[MALFORMED_INVENTORY]}
 
 
 def run(inventory,send_batch,fetch_records):
@@ -42,10 +43,15 @@ def run(inventory,send_batch,fetch_records):
 
     Returns the query ``summary``, the ``match`` result, the number of
     querybatch rounds ``sent`` and record requests ``fetched``, the sorted
-    ``unknown_components`` (unanswered, unqueried or with an unretrieved
-    advisory) and ``complete``. ``complete`` is true only when every
-    component was queried and answered, every listed record was retrieved and
-    the matcher skipped and truncated nothing.
+    ``unknown_components`` (unanswered, unqueried, with an unretrieved
+    advisory or with a matcher ``unknown`` result), the sorted
+    ``vendor_managed_components`` and ``complete``. ``complete`` is true only
+    when every component was queried and answered, every listed record was
+    retrieved, the matcher skipped and truncated nothing and decided every
+    PyPI-ranged pair. A ``vendor_managed`` component is withheld from PyPI
+    ranges rather than undecided: it does not make the scan incomplete, but
+    this scan says nothing about it, and its status must come from the OS
+    package advisory result.
     """
     if not _well_formed(inventory):return _not_run()
     state=python_advisory_query.plan(inventory)
@@ -72,8 +78,16 @@ def run(inventory,send_batch,fetch_records):
         records={i:raw.get(i) for i in ids}
     summary=python_advisory_query.summary(state,records)
     match=python_advisory_match.match(inventory,summary['records'])
+    # A component is unknown when its query was not answered, it was not queried,
+    # one of its advisories was not retrieved, or the matcher could not decide a
+    # retrieved advisory for it (P3 #2640).
     unknown=sorted({c['component'] for c in summary['components'] if c['outcome']=='unanswered' or c['unknown']}
-                   |set(summary['unqueried']))
+                   |set(summary['unqueried'])
+                   |{r['component'] for r in match['results'] if r['status']=='unknown'})
+    # vendor_managed is not a PyPI decision: the component is withheld from PyPI
+    # ranges and must be judged by the OS package advisory result. It is listed
+    # separately and does not make this PyPI scan incomplete.
+    vendor=sorted({r['component'] for r in match['results'] if r['status']=='vendor_managed'})
     complete=(not unknown and not summary['truncated'] and not state['skipped']
               and not match['rejected'] and not match['truncated'])
     gaps=list(summary['gaps'])
@@ -81,4 +95,5 @@ def run(inventory,send_batch,fetch_records):
     if not complete:
         gaps.append('This advisory scan is incomplete; components without a decided result are unknown, not unaffected.')
     return {'ecosystem':python_advisory_query.OSV_ECOSYSTEM,'complete':complete,'sent':sent,'fetched':fetched,
-            'query':summary,'match':match,'unknown_components':unknown,'gaps':gaps}
+            'query':summary,'match':match,'unknown_components':unknown,
+            'vendor_managed_components':vendor,'gaps':gaps}
