@@ -1,3 +1,7 @@
+## 1.201.0 — 2026-12-10
+
+1. [PR #2629](https://github.com/StealthCat/MrPatchy/pull/2629): SSH posture now checks the six evaluated settings against values found in standard sshd `Match` blocks; an unsafe override fails, and malformed or incomplete Match coverage withholds otherwise-passing rules. Adds Match-block count and coverage disclosure. Compatibility: older helper evidence without a Match report keeps its prior global-only verdict; collection remains read-only with no schema, authentication, scheduling or response-authorization change. Limits: Match criteria/per-connection applicability and alternate `sshd -f` config paths are not evaluated; validation uses fixtures, not real targets. (Fixes #2480; Refs #335)
+
 ## 1.200.0 — 2026-12-10
 
 1. [PR #2628](https://github.com/StealthCat/MrPatchy/pull/2628): Adds a pure OSV querybatch planning and pagination contract for PyPI dependencies; unanswered queries and unretrieved advisory records remain unknown, while malformed inventory gaps produce an explicit coverage gap. Compatibility: new unwired module and tests only; no runtime, API, schema or dependency changes. Limits: live OSV exchange, persistence and UI remain outside this change. (Fixes #2613; Fixes #2625; Refs #336)
