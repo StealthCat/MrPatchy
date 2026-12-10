@@ -1,3 +1,7 @@
+## 1.196.4 — 2026-12-10
+
+1. [PR #2568](https://github.com/StealthCat/MrPatchy/pull/2568): Keep daily-cap lease-acceptance tests, including the crash-worker subprocess, inside one midday-UTC window while preserving the hung-worker case's deliberate reset crossing (Fixes #2566; part of #2559). Compatibility: tests and checkpoint documentation only; no runtime, API, schema, role, scheduler or response-authorization change. Limits: parent #2559 remains open for lease-reset non-crossing cases and exposure review of sibling suites.
+
 ## 1.196.3 — 2026-12-10
 
 1. [PR #2564](https://github.com/StealthCat/MrPatchy/pull/2564): Pin the receipt-failure, connection-loss, verdict-outcome and advisory-plan-recovery daily-cap test suites at midday UTC so slow runs crossing midnight do not change the test day. Compatibility: tests and checkpoint documentation only; no runtime, API, schema, role, scheduler or response-authorization change. Limits: #2559 remains open for subprocess clock alignment, intentional reset-crossing cases and assessment of sibling suites.
