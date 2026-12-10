@@ -793,5 +793,9 @@ tbody tr:hover { background-color: #a2c8d309; }
 .workload-table{position:relative}
 .workload-table td:first-child,.workload-gaps li{overflow-wrap:anywhere}
 .workload-table td:first-child{min-width:8em}
+.python-dependency-table{position:relative}
+.python-dependency-table td,.python-dependency-gaps li{overflow-wrap:anywhere}
+.python-dependency-table td:first-child{min-width:8em}
+.python-dependency-packages{max-height:32rem;overflow:auto}
 /* Descriptive asset values use the shared fact typography, with responsive columns. */
 .asset-facts{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
