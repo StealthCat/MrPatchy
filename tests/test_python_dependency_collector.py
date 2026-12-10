@@ -144,15 +144,33 @@ def test_unreadable_environment_via_open_failure(roots,monkeypatch):
     assert env['accessible'] is False and env['reason']=='unreadable' and 'distributions' not in env
 
 
-def test_unreadable_root_is_reported(roots,monkeypatch):
-    lib,_=roots
+def test_unreadable_root_beside_a_readable_environment_survives_normalize(roots,monkeypatch):
+    # #2575: the unreadable-root gap must reach the normalized inventory, and an
+    # absent root (roots fixture includes one) must still be left out.
+    lib,local=roots;site=local/'python3.12'/'dist-packages';dist_info(site,'x','1')
     real_scandir=os.scandir
     def deny(path='.'):
         if path==str(lib):raise PermissionError('denied')
         return real_scandir(path)
     monkeypatch.setattr(bridge.os,'scandir',deny)
     report=collect()
-    assert report['unreadable_roots']==[str(lib)] and report['environments']==[]
+    assert report['unreadable_roots']==[str(lib)]
+    assert report['environments'][0]=={'id':str(lib).strip('/').replace('/','-'),'scope':'host','path':str(lib),
+                                       'accessible':False,'reason':'unreadable'}
+    normalized=pdi.normalize(report)
+    assert [c['name'] for c in normalized['components']]==['x'] and normalized['rejected']==0
+    assert any(gap.startswith(str(lib)+' ') and 'was not accessible' in gap for gap in normalized['gaps'])
+    assert not any('absent' in gap for gap in normalized['gaps'])
+    assert {env['path'] for env in normalized['environments']}=={str(lib),str(site)}
+
+
+def test_root_entry_bound_is_a_normalized_gap(roots,monkeypatch):
+    lib,_=roots
+    monkeypatch.setattr(bridge,'PYDEP_MAX_ROOT_ENTRIES',1)
+    for name in ('a','b'):(lib/name).mkdir()
+    report=collect()
+    assert report['environments'][0]['path']==str(lib) and report['environments'][0]['reason']=='entry_limit'
+    assert any(gap.startswith(str(lib)+' ') for gap in pdi.normalize(report)['gaps'])
 
 
 def test_distribution_bound_lets_normalize_report_truncation(roots,monkeypatch):
@@ -179,7 +197,38 @@ def test_environment_bound_sets_truncated(roots,monkeypatch):
     monkeypatch.setattr(bridge,'PYDEP_MAX_ENVIRONMENTS',2)
     for minor in (10,11,12):(lib/f'python3.{minor}'/'site-packages').mkdir(parents=True)
     report=collect()
-    assert report['truncated'] is True and len(report['environments'])==2
+    assert report['truncated'] is True and len(report['environments'])==3
+    assert report['environments'][2]['reason']=='environment_limit' and report['environments'][2]['accessible'] is False
+    assert [env['accessible'] for env in report['environments'][:2]]==[True,True]
+
+
+def test_more_than_the_contract_environment_bound_stays_truncated_after_normalize(roots):
+    # #2575: a collector that crops to exactly the bound would hide the limit from normalize.
+    lib,local=roots
+    for minor in range(40):
+        (lib/f'python3.{minor}'/'site-packages').mkdir(parents=True)
+        (local/f'python3.{minor}'/'dist-packages').mkdir(parents=True)
+    report=collect()
+    assert len(report['environments'])==pdi.MAX_ENVIRONMENTS+1 and report['truncated'] is True
+    normalized=pdi.normalize(report)
+    assert normalized['truncated'] is True and len(normalized['environments'])==pdi.MAX_ENVIRONMENTS
+    assert any(f'More than {pdi.MAX_ENVIRONMENTS} environments' in gap for gap in normalized['gaps'])
+
+
+def test_unreadable_roots_count_toward_the_environment_bound(roots,monkeypatch):
+    lib,local=roots
+    monkeypatch.setattr(bridge,'PYDEP_MAX_ENVIRONMENTS',2)
+    monkeypatch.setattr(pdi,'MAX_ENVIRONMENTS',2)
+    for minor in (11,12):(local/f'python3.{minor}'/'dist-packages').mkdir(parents=True)
+    real_scandir=os.scandir
+    def deny(path='.'):
+        if path==str(lib):raise PermissionError('denied')
+        return real_scandir(path)
+    monkeypatch.setattr(bridge.os,'scandir',deny)
+    report=collect()
+    assert [env.get('reason') for env in report['environments']]==['unreadable',None,'environment_limit']
+    normalized=pdi.normalize(report)
+    assert normalized['truncated'] is True and any(gap.startswith(str(lib)+' ') for gap in normalized['gaps'])
 
 
 def test_time_budget_reports_remaining_environments_as_not_accessible(roots,monkeypatch):

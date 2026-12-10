@@ -696,17 +696,17 @@ def _pydep_candidates():
             names=[]
             with os.scandir(root) as entries:
                 for count,entry in enumerate(entries):
-                    if count>=PYDEP_MAX_ROOT_ENTRIES:unreadable.append(root);break
+                    if count>=PYDEP_MAX_ROOT_ENTRIES:unreadable.append((root,'entry_limit'));break
                     if PYDEP_INTERPRETER.fullmatch(entry.name) and entry.is_dir(follow_symlinks=False):names.append(entry.name)
         except FileNotFoundError:continue
-        except OSError:unreadable.append(root);continue
+        except OSError:unreadable.append((root,'unreadable'));continue
         for name in sorted(names):
             found={}
             for site in PYDEP_SITE_DIRS:
                 path=f'{root}/{name}/{site}'
                 try:mode=os.lstat(path).st_mode
                 except FileNotFoundError:continue
-                except OSError:unreadable.append(f'{root}/{name}');continue
+                except OSError:unreadable.append((f'{root}/{name}','unreadable'));continue
                 found[site]=mode
             for site,mode in found.items():
                 path=f'{root}/{name}/{site}'
@@ -728,12 +728,28 @@ def python_dependencies():
     read, with bounded bytes and no symlinks followed. Nothing is imported, executed,
     resolved or installed. Environments beyond the time budget are reported as not
     accessible rather than left out.
+
+    Every gap is carried in ``environments`` so the contract reports it: an
+    unreadable (or over-long) root or interpreter directory is a not-accessible
+    host environment at that path, listed first, and an absent root is left out.
+    Past the environment bound one extra not-accessible placeholder is listed, so
+    ``normalize`` sees more than its bound and reports the inventory as truncated.
     """
     deadline=time.monotonic()+PYDEP_SECONDS
     report={'version':1,'collected_at':int(time.time()),'environments':[],'unreadable_roots':[],'truncated':False}
     candidates,unreadable=_pydep_candidates()
-    report['unreadable_roots']=sorted(set(unreadable))
-    if len(candidates)>PYDEP_MAX_ENVIRONMENTS:candidates=candidates[:PYDEP_MAX_ENVIRONMENTS];report['truncated']=True
+    unreadable=sorted(dict(unreadable).items())
+    report['unreadable_roots']=[path for path,_ in unreadable]
+    for path,reason in unreadable:
+        report['environments'].append({'id':path.strip('/').replace('/','-'),'scope':'host','path':path,'accessible':False,'reason':reason})
+    room=max(PYDEP_MAX_ENVIRONMENTS-len(report['environments']),0)
+    overflow=None
+    if len(candidates)>room:
+        report['truncated']=True
+        if len(report['environments'])+room==PYDEP_MAX_ENVIRONMENTS:
+            path=candidates[room][0]
+            overflow={'id':path.strip('/').replace('/','-'),'scope':'host','path':path,'accessible':False,'reason':'environment_limit'}
+        candidates=candidates[:room]
     for path,mode in candidates:
         env={'id':path.strip('/').replace('/','-'),'scope':'host','path':path,'accessible':False}
         if stat.S_ISLNK(mode):env['reason']='symlink'
@@ -743,6 +759,7 @@ def python_dependencies():
             try:env=_pydep_environment(path,deadline)
             except _PydepDeadline:env['reason']='time_budget'
         report['environments'].append(env)
+    if overflow is not None:report['environments'].append(overflow)
     return report
 def rpm_backend():
     return not Path('/var/lib/dpkg/status').exists()
