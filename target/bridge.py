@@ -576,6 +576,174 @@ def container_workloads():
         report['runtimes'][runtime]=status;report['containers'].extend(containers)
         report['truncated']=report['truncated'] or truncated
     return report
+
+
+# Host Python distribution metadata (#2572, part of #336). Only these fixed system
+# roots are searched; virtualenvs, user site-packages and container environments
+# are not covered. Bounds mirror app/python_dependency_inventory, which the
+# controller uses to validate this report; the collector never imports it.
+PYDEP_ROOTS=('/usr/lib','/usr/lib64','/usr/local/lib')
+PYDEP_INTERPRETER=re.compile(r'python3(?:\.[0-9]{1,3})?')
+PYDEP_SITE_DIRS=('site-packages','dist-packages')
+PYDEP_MAX_ENVIRONMENTS=64
+PYDEP_MAX_DISTRIBUTIONS=4096
+PYDEP_MAX_ROOT_ENTRIES=65536
+PYDEP_MAX_ENV_ENTRIES=65536
+PYDEP_METADATA_BYTES=65536
+PYDEP_INSTALLER_BYTES=64
+PYDEP_SECONDS=30
+PYDEP_DIR_FLAGS=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC
+PYDEP_FILE_FLAGS=os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC
+
+
+class _PydepDeadline(Exception):
+    pass
+
+
+def _pydep_read(dir_fd,name,limit):
+    """Bytes of one regular file below dir_fd, never following a symlink; None if unreadable."""
+    try:fd=os.open(name,PYDEP_FILE_FLAGS,dir_fd=dir_fd)
+    except OSError:return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):return None
+        chunks=[];size=0
+        while size<limit:
+            chunk=os.read(fd,min(65536,limit-size))
+            if not chunk:break
+            chunks.append(chunk);size+=len(chunk)
+        return b''.join(chunks)
+    except OSError:return None
+    finally:os.close(fd)
+
+
+def _pydep_header(data):
+    """First Name and Version header values of core metadata; never guessed."""
+    found={}
+    if data is None:return None,None
+    for line in data.decode('utf-8','replace').splitlines():
+        if not line.strip():break
+        if line[:1] in (' ','\t') or ':' not in line:continue
+        key,value=line.split(':',1);key=key.strip().lower()
+        if key in ('name','version') and key not in found:found[key]=value.strip()
+    return found.get('name'),found.get('version')
+
+
+def _pydep_distribution(env_fd,entry):
+    name=entry.name
+    if name.endswith('.dist-info') and entry.is_dir(follow_symlinks=False):
+        fmt='dist-info';metadata='METADATA'
+    elif name.endswith('.egg-info') and entry.is_dir(follow_symlinks=False):
+        fmt='egg-info';metadata='PKG-INFO'
+    elif name.endswith('.egg-info') and entry.is_file(follow_symlinks=False):
+        fmt='egg-info';metadata=None
+    else:return None
+    installer=None
+    if metadata is None:data=_pydep_read(env_fd,name,PYDEP_METADATA_BYTES)
+    else:
+        try:fd=os.open(name,PYDEP_DIR_FLAGS,dir_fd=env_fd)
+        except OSError:data=None
+        else:
+            try:
+                data=_pydep_read(fd,metadata,PYDEP_METADATA_BYTES)
+                if fmt=='dist-info':
+                    raw=_pydep_read(fd,'INSTALLER',PYDEP_INSTALLER_BYTES)
+                    installer=raw.decode('utf-8','replace').strip() or None if raw else None
+            finally:os.close(fd)
+    dist_name,version=_pydep_header(data)
+    # A missing or malformed header is passed on unchanged so the controller counts it.
+    record={'name':dist_name,'version':version,'format':fmt}
+    if installer is not None:record['installer']=installer
+    return record
+
+
+def _pydep_environment(path,deadline):
+    env={'id':path.strip('/').replace('/','-'),'scope':'host','path':path,'accessible':False}
+    fd=None
+    try:
+        for part in path.strip('/').split('/'):
+            nxt=os.open(part if fd is not None else '/'+part,PYDEP_DIR_FLAGS,dir_fd=fd)
+            if fd is not None:os.close(fd)
+            fd=nxt
+        distributions=[];examined=0
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                if time.monotonic()>deadline:raise _PydepDeadline()
+                examined+=1
+                # The controller contract has no partial state for an unfinished
+                # listing, so it is reported as not accessible rather than complete.
+                if examined>PYDEP_MAX_ENV_ENTRIES:
+                    env['reason']='entry_limit';return env
+                record=_pydep_distribution(fd,entry)
+                if record is None:continue
+                distributions.append(record)
+                # One more than the controller bound lets it report truncation itself.
+                if len(distributions)>PYDEP_MAX_DISTRIBUTIONS:break
+    except OSError:
+        env['reason']='unreadable';return env
+    finally:
+        if fd is not None:os.close(fd)
+    distributions.sort(key=lambda item:(str(item['name']),str(item['version']),item['format']))
+    env['accessible']=True;env['distributions']=distributions
+    return env
+
+
+def _pydep_candidates():
+    """Fixed environment paths and their lstat modes; symlinks are never followed."""
+    paths=[];unreadable=[]
+    for root in PYDEP_ROOTS:
+        try:
+            if not stat.S_ISDIR(os.lstat(root).st_mode):continue
+            names=[]
+            with os.scandir(root) as entries:
+                for count,entry in enumerate(entries):
+                    if count>=PYDEP_MAX_ROOT_ENTRIES:unreadable.append(root);break
+                    if PYDEP_INTERPRETER.fullmatch(entry.name) and entry.is_dir(follow_symlinks=False):names.append(entry.name)
+        except FileNotFoundError:continue
+        except OSError:unreadable.append(root);continue
+        for name in sorted(names):
+            found={}
+            for site in PYDEP_SITE_DIRS:
+                path=f'{root}/{name}/{site}'
+                try:mode=os.lstat(path).st_mode
+                except FileNotFoundError:continue
+                except OSError:unreadable.append(f'{root}/{name}');continue
+                found[site]=mode
+            for site,mode in found.items():
+                path=f'{root}/{name}/{site}'
+                if stat.S_ISLNK(mode):
+                    # A bare link to its real sibling (Debian's site-packages -> dist-packages)
+                    # is the same environment, already listed. Any other symlink is reported
+                    # as not accessible and never followed.
+                    try:target=os.readlink(path)
+                    except OSError:target=None
+                    if target in found and target!=site and stat.S_ISDIR(found[target]):continue
+                paths.append((path,mode))
+    return paths,unreadable
+
+
+def python_dependencies():
+    """Fixed read-only host Python distribution listing for ``python_dependency_inventory.normalize``.
+
+    Only ``Name``/``Version`` core-metadata headers and the ``INSTALLER`` marker are
+    read, with bounded bytes and no symlinks followed. Nothing is imported, executed,
+    resolved or installed. Environments beyond the time budget are reported as not
+    accessible rather than left out.
+    """
+    deadline=time.monotonic()+PYDEP_SECONDS
+    report={'version':1,'collected_at':int(time.time()),'environments':[],'unreadable_roots':[],'truncated':False}
+    candidates,unreadable=_pydep_candidates()
+    report['unreadable_roots']=sorted(set(unreadable))
+    if len(candidates)>PYDEP_MAX_ENVIRONMENTS:candidates=candidates[:PYDEP_MAX_ENVIRONMENTS];report['truncated']=True
+    for path,mode in candidates:
+        env={'id':path.strip('/').replace('/','-'),'scope':'host','path':path,'accessible':False}
+        if stat.S_ISLNK(mode):env['reason']='symlink'
+        elif not stat.S_ISDIR(mode):env['reason']='not_directory'
+        elif time.monotonic()>deadline:env['reason']='time_budget'
+        else:
+            try:env=_pydep_environment(path,deadline)
+            except _PydepDeadline:env['reason']='time_budget'
+        report['environments'].append(env)
+    return report
 def rpm_backend():
     return not Path('/var/lib/dpkg/status').exists()
 
@@ -1146,6 +1314,9 @@ def handle(req):
     if action=='container-workloads':
         if set(req)!={'action'}:raise ValueError('Container inventory accepts no arguments')
         return container_workloads()
+    if action=='python-dependencies':
+        if set(req)!={'action'}:raise ValueError('Python dependency inventory accepts no arguments')
+        return python_dependencies()
     if action=='app-probe':return app_probe(req.get('probes'))
     if action=='response-service-health':
         return managed('agent').response_service_health(req.get('id'),req.get('plan_digest'),req.get('units'))
