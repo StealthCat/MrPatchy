@@ -50,6 +50,19 @@ def _server_id(value):
     return value
 
 
+def _positive_finite(value):
+    """True for a positive int or float that is finite as a float.
+
+    An int too large for a float is rejected here rather than leaking
+    ``OverflowError`` from ``math.isfinite``.
+    """
+    if isinstance(value,bool) or not isinstance(value,(int,float)):return False
+    try:
+        return math.isfinite(value) and value>0
+    except OverflowError:
+        return False
+
+
 def _count(value):
     return value if type(value) is int and 0<=value<2**31 else None
 
@@ -77,7 +90,9 @@ def _evidence(evidence,now):
         parsed.append({'key':key,'status':status,'truncated':truncated,'rejected':env_rejected})
     names=set()
     for item in components:
-        if (not isinstance(item,dict) or item.get('environment') not in keys
+        # Check the link's type before set membership: a list or dict link is unhashable.
+        if (not isinstance(item,dict) or not isinstance(item.get('environment'),str)
+                or item['environment'] not in keys
                 or not isinstance(item.get('name'),str) or not item['name']
                 or not isinstance(item.get('version'),str) or not item['version']):
             return None,'malformed_report'
@@ -136,10 +151,8 @@ def summarize(reports,now,max_age):
     result. ``now`` is a Unix time and ``max_age`` a positive number of seconds
     after which stored evidence is stale. Both must be finite.
     """
-    if isinstance(now,bool) or not isinstance(now,(int,float)) or not math.isfinite(now) or now<=0:
-        raise ValueError('now must be a finite positive Unix time')
-    if isinstance(max_age,bool) or not isinstance(max_age,(int,float)) or not math.isfinite(max_age) or max_age<=0:
-        raise ValueError('max_age must be a finite positive number of seconds')
+    if not _positive_finite(now):raise ValueError('now must be a finite positive Unix time')
+    if not _positive_finite(max_age):raise ValueError('max_age must be a finite positive number of seconds')
     if not isinstance(reports,dict):raise ValueError('reports must map server IDs to reports')
     gaps=list(GAPS);servers={};malformed_ids=0;truncated=False;seen=0
     for raw_id in sorted(reports,key=lambda k:(type(k).__name__,str(k))):

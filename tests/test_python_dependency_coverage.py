@@ -109,6 +109,23 @@ def test_malformed_evidence_is_unavailable_never_complete(path,value):
     assert status(_mutate(path,value))==('unavailable',['malformed_report'])
 
 
+@pytest.mark.parametrize('link',[[],['host:x'],{},{'key':'host:x'},None,5])
+def test_non_string_environment_link_is_malformed_not_a_crash(link):
+    """#2619: an unhashable link raised TypeError and aborted the whole fleet rollup."""
+    out=summarize({'bad':_mutate(('components',0,'environment'),link),'good':current(FULL)})
+    rows={row['server']:row for row in out['servers']}
+    assert (rows['bad']['status'],rows['bad']['reasons'])==('unavailable',['malformed_report'])
+    assert rows['good']['status']=='complete' and out['complete_servers']==['good']
+    assert out['components']==3 and 'bad' not in out['servers_without_dependencies']
+
+
+def test_large_finite_arguments_remain_valid():
+    out=cov.summarize({'srv-1':current(FULL)},float(NOW),10**15)
+    assert out['servers'][0]['status']=='complete'
+    out=cov.summarize({'srv-1':current(FULL)},2**62,DAY)
+    assert out['servers'][0]['status']=='stale'
+
+
 def test_duplicate_environment_keys_are_malformed():
     ev=copy.deepcopy(FULL);ev['environments'][1]['key']=ev['environments'][0]['key']
     assert status(current(ev))==('unavailable',['malformed_report'])
@@ -215,12 +232,12 @@ def test_server_bound_truncates_and_never_reports_the_rest(monkeypatch):
     assert any('More than 2 servers' in g for g in out['gaps'])
 
 
-@pytest.mark.parametrize('now',[0,-1,math.nan,math.inf,True,'1',None])
+@pytest.mark.parametrize('now',[0,-1,math.nan,math.inf,True,'1',None,10**400,-10**400])
 def test_invalid_now_raises(now):
     with pytest.raises(ValueError):cov.summarize({},now,DAY)
 
 
-@pytest.mark.parametrize('max_age',[0,-1,math.nan,math.inf,True,'1',None])
+@pytest.mark.parametrize('max_age',[0,-1,math.nan,math.inf,True,'1',None,10**400,-10**400])
 def test_invalid_max_age_raises(max_age):
     with pytest.raises(ValueError):cov.summarize({},NOW,max_age)
 
