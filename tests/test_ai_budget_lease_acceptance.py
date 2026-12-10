@@ -34,6 +34,7 @@ from app import (
 )
 from app.db import Behavior, Host, Session, Setting
 from app.security import seal
+from tests.budget_clock import pin_midday_utc
 
 MODEL='gpt-6-astra'
 SUBJECT='subject-0'
@@ -42,6 +43,18 @@ USAGE={'input_tokens':1000,'output_tokens':200,'total_tokens':1200,
        'input_tokens_details':{'cached_tokens':0,'cache_write_tokens':0},
        'output_tokens_details':{'reasoning_tokens':100}}
 WAIT=15
+
+
+@pytest.fixture(autouse=True)
+def midday_clock():
+    """Reservations and status reads in each test here share one UTC daily-cap window (#2566).
+
+    Returns the shift so a subprocess worker can apply the same clock. A private MonkeyPatch
+    is torn down after the test's own `monkeypatch`, so a test that sets the clock itself
+    (the hung-worker reset test) still overrides this shift.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        yield pin_midday_utc(patch)
 
 
 def first_quote():
@@ -198,6 +211,7 @@ def test_hung_worker_charge_blocks_a_successor_at_the_cap_until_reset(admin,monk
 
 CRASH_WORKER = """
 import sys
+import time
 
 import pytest
 
@@ -205,13 +219,17 @@ from app import ai, worker
 from tests.pricing_catalog import pin_fresh_pricing_catalog
 
 ai.URL = sys.argv[1]
+# The parent's clock shift: a fresh interpreter does not inherit its time.time patch.
+shift = float(sys.argv[2])
+real_time = time.time
 with pytest.MonkeyPatch.context() as patch:
+    patch.setattr(time, 'time', lambda: real_time() + shift)
     pin_fresh_pricing_catalog(patch)
     worker.investigate_one()
 """
 
 
-def test_process_killed_after_provider_receives_request_preserves_the_cap(admin, monkeypatch, ssh):
+def test_process_killed_after_provider_receives_request_preserves_the_cap(admin, monkeypatch, ssh, midday_clock):
     cap = first_quote() * Decimal('1.5')
     seed(cap=cap)
     received = threading.Event()
@@ -233,7 +251,7 @@ def test_process_killed_after_provider_receives_request_preserves_the_cap(admin,
         listener = start(server.serve_forever)
         url = f'http://127.0.0.1:{server.server_port}/v1/responses'
         try:
-            with subprocess.Popen([sys.executable, '-c', CRASH_WORKER, url], env=environment,
+            with subprocess.Popen([sys.executable, '-c', CRASH_WORKER, url, repr(midday_clock)], env=environment,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True) as child:
                 arrived = received.wait(timeout=30)
                 running = child.poll() is None
