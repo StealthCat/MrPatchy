@@ -1,3 +1,7 @@
+## 1.196.3 — 2026-12-10
+
+1. [PR #2564](https://github.com/StealthCat/MrPatchy/pull/2564): Pin the receipt-failure, connection-loss, verdict-outcome and advisory-plan-recovery daily-cap test suites at midday UTC so slow runs crossing midnight do not change the test day. Compatibility: tests and checkpoint documentation only; no runtime, API, schema, role, scheduler or response-authorization change. Limits: #2559 remains open for subprocess clock alignment, intentional reset-crossing cases and assessment of sibling suites.
+
 ## 1.196.2 — 2026-12-10
 
 1. [PR #2560](https://github.com/StealthCat/MrPatchy/pull/2560): Stabilize follow-up daily-cap acceptance tests against UTC midnight by pinning each test window at midday; the tests retain deliberate reset-crossing behavior. Compatibility: test and documentation changes only; no runtime, API, schema, or response-authorization change. Limits: sibling daily-cap suites remain tracked separately in P3 #2559.
