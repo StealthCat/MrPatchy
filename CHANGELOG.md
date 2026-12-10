@@ -1,3 +1,7 @@
+## 1.197.2 — 2026-12-10
+
+1. [PR #2592](https://github.com/StealthCat/MrPatchy/pull/2592): Container workload comparisons no longer report workloads as added or removed when the corresponding runtime listing is unreadable, incomplete, truncated or contains skipped records; those runtimes are listed as unknown, while tag-only overflow does not suppress workload comparisons. Compatibility: adds coverage fields to the pure inventory and stored evidence contracts; older evidence remains readable and uses conservative truncation handling. No schema, collector, UI, scheduling or response-authorization change. Limits: broader workload storage presentation, SBOM and advisory scope remain in #336. (Fixes #2590; Refs #336)
+
 ## 1.197.1 — 2026-12-10
 
 1. [PR #2586](https://github.com/StealthCat/MrPatchy/pull/2586): Treat Python environments with skipped malformed or conflicting distribution records as unknown during dependency comparison, avoiding false package additions or removals while preserving comparisons for unaffected environments. Compatibility: adds a per-environment rejected-record count to the pure inventory contract; no runtime, API, schema, collector, or UI change. Limits: this contract remains unwired; broader collection, storage, API/UI, and advisory work remains in #336. (Fixes #2585; Refs #336)
