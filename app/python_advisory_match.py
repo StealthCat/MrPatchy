@@ -10,6 +10,13 @@ status: ``affected``, ``not_affected`` or ``unknown``. A version that is not
 valid PEP 440, an unparseable range event or an unsupported range type is
 ``unknown``; it is never reported as ``not_affected``. A component with no
 matching advisory gets no result: absence of a result is not proof of safety.
+
+Distribution package managers (Debian/Ubuntu, RPM families) backport security
+fixes without changing the upstream version recorded in the Python metadata,
+so a distribution-managed component is never decided from PyPI ranges. Such a
+component (installer ``debian`` or ``rpm``, or no installer marker in a site
+directory only the distribution package manager writes) is ``vendor_managed``
+and must be judged by the OS package advisory result instead (issue #2605).
 """
 import re
 
@@ -25,6 +32,14 @@ MAX_ALIASES=16
 MAX_VERSION=128
 ADVISORY_ID=re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$')
 EVENT_TYPES=('introduced','fixed','last_affected')
+STATUSES=('affected','not_affected','unknown','vendor_managed')
+# INSTALLER markers written by distribution package builds (Debian/Ubuntu write
+# "debian", Fedora/RHEL family write "rpm").
+DISTRO_INSTALLERS=frozenset({'debian','rpm'})
+# Site directories that only the distribution package manager writes: Debian's
+# dist-packages under /usr/lib and the RPM/distribution site-packages under
+# /usr/lib or /usr/lib64. pip writes /usr/local, virtualenvs and user sites.
+DISTRO_SITE=re.compile(r'^/usr/lib(?:64)?/python[23](?:\.[0-9]+)?/(?:dist|site)-packages$')
 GAPS=[
     'Only the supplied PyPI advisories are considered; a component without a result is not proven safe.',
     'Matching uses reported distribution versions, not verified file contents, and covers only the PyPI ecosystem.',
@@ -131,6 +146,24 @@ def _affected_status(component,installed,entry):
     return 'not_affected',f"version {component['version']} is outside every listed range and version"
 
 
+def provenance(component,environment_path):
+    """Classify who installed ``component``: (provenance, detail).
+
+    ``distribution`` when the installer marker names a distribution package
+    manager, or when there is no marker and the environment is a
+    distribution-only site directory. ``python_installer`` when another
+    installer (pip, uv, ...) is recorded. ``unrecorded`` when no marker exists
+    in a non-distribution path; such components remain PyPI-decided.
+    """
+    installer=component.get('installer')
+    if isinstance(installer,str) and installer:
+        if installer.lower() in DISTRO_INSTALLERS:return 'distribution',f'installer {installer.lower()}'
+        return 'python_installer',f'installer {installer.lower()}'
+    if isinstance(environment_path,str) and DISTRO_SITE.fullmatch(environment_path):
+        return 'distribution',f'no installer marker in distribution path {environment_path}'
+    return 'unrecorded','no installer marker'
+
+
 def _advisory(item):
     """Return a normalised advisory (only its PyPI entries) or None when malformed."""
     if not isinstance(item,dict):return None
@@ -185,28 +218,40 @@ def match(inventory,advisories):
         if adv['withdrawn']:withdrawn+=1;continue
         if not adv['entries']:other_ecosystem+=1;continue
         for entry in adv['entries']:by_name.setdefault(entry['name'],[]).append((adv,entry))
-    results=[]
+    env_paths={e.get('key'):e.get('path') for e in inventory.get('environments',[]) if isinstance(e,dict)}
+    results=[];withheld=set()
     for comp in sorted(components,key=lambda c:c.get('key','')):
         name=comp.get('name')
         if not isinstance(name,str) or not isinstance(comp.get('version'),str):continue
         installed=version_key(comp['version'])
+        origin,detail=provenance(comp,env_paths.get(comp.get('environment')))
         grouped={}
         for adv,entry in by_name.get(name,[]):
+            if origin=='distribution':
+                grouped[adv['id']]=('vendor_managed',f'distribution-managed ({detail}); vendor backports do not change the '
+                                    f"upstream version {comp['version']}, so PyPI ranges are not applied; use the OS "
+                                    'package advisory result',adv)
+                continue
             status,reason=_affected_status(comp,installed,entry)
+            if origin=='unrecorded':reason+='; installer provenance was not recorded'
             prior=grouped.get(adv['id'])
             # Several PyPI entries for one advisory: any affected wins, then unknown.
             rank={'affected':2,'unknown':1,'not_affected':0}
             if prior is None or rank[status]>rank[prior[0]]:grouped[adv['id']]=(status,reason,adv)
+        if origin=='distribution' and grouped:withheld.add(comp.get('key'))
         for adv_id in sorted(grouped):
             status,reason,adv=grouped[adv_id]
             results.append({'component':comp.get('key'),'environment':comp.get('environment'),
                             'workload':comp.get('workload'),'name':name,'version':comp['version'],
-                            'advisory':adv_id,'aliases':adv['aliases'],'status':status,'reason':reason})
-    counts={s:sum(1 for r in results if r['status']==s) for s in ('affected','not_affected','unknown')}
+                            'advisory':adv_id,'aliases':adv['aliases'],'provenance':origin,
+                            'status':status,'reason':reason})
+    counts={s:sum(1 for r in results if r['status']==s) for s in STATUSES}
     gaps=list(GAPS)
     if truncated:gaps.append(f'More than {MAX_ADVISORIES} advisories were supplied; matching is incomplete.')
     if rejected:gaps.append(f'{rejected} malformed or conflicting advisory record(s) were skipped.')
     if conflicts:gaps.append(f'{len(conflicts)} advisory id(s) had conflicting content and were not matched.')
+    if withheld:gaps.append(f'{len(withheld)} distribution-managed component(s) were withheld from PyPI decisions; '
+                            'their status comes from the OS package advisory result, not upstream version ranges.')
     if counts['unknown']:gaps.append(f"{counts['unknown']} component/advisory pair(s) could not be decided and are unknown, not unaffected.")
     gaps.extend(g for g in inventory.get('gaps',[]) if isinstance(g,str) and g not in gaps)
     return {'ecosystem':ECOSYSTEM,'advisories':len(accepted),'withdrawn':withdrawn,'other_ecosystem':other_ecosystem,
