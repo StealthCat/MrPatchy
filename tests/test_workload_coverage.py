@@ -196,6 +196,43 @@ def test_empty_fleet_is_not_complete():
     assert out['complete'] is False and out['servers']==[] and out['gaps']==[]
 
 
+class _BadStr:
+    """A hashable key whose str() raises."""
+    def __hash__(self):return 1
+    def __str__(self):raise RuntimeError('no str')
+    __repr__=__str__
+
+
+class _StrSubclass(str):
+    pass
+
+
+@pytest.mark.parametrize('bad',[10**5000,_BadStr(),7,None,True,('a',),'',' srv','srv/1','x'*37,'-srv',
+                                 _StrSubclass('srv-2')],
+                         ids=['huge-int','unprintable','int','none','bool','tuple','empty','leading-space','slash',
+                              'too-long','leading-dash','str-subclass'])
+def test_malformed_server_ids_are_skipped_and_never_emitted(bad):
+    """#2648: non-string IDs were emitted or str() raised and aborted the rollup."""
+    out=run({bad:current(evidence()),'ok':current(evidence())})
+    assert [row['server_id'] for row in out['servers']]==['ok']
+    assert out['servers_without_workloads']==['ok'] and out['unknown']==[]
+    assert out['skipped_server_ids']==1 and out['counts']['complete']==1
+    assert out['complete'] is False
+    assert '1 malformed server ID(s) were skipped; their container coverage is unknown.' in out['gaps']
+
+
+def test_int_and_string_ids_are_not_two_servers():
+    out=run({7:current(evidence()),'7':current(evidence())})
+    assert [row['server_id'] for row in out['servers']]==['7'] and out['skipped_server_ids']==1
+
+
+def test_valid_fleet_reports_no_skipped_ids():
+    sid='3f2b8c1e-8d6a-4c55-9a7e-1b2c3d4e5f60'
+    out=run({sid:current(evidence()),'host-1.example:a':current(evidence())})
+    assert out['skipped_server_ids']==0 and out['complete'] is True
+    assert [row['server_id'] for row in out['servers']]==[sid,'host-1.example:a']
+
+
 def test_module_is_pure():
     source=Path(wc.__file__).read_text()
     for forbidden in ('import httpx','import subprocess','import socket','open(','Session','import os'):
