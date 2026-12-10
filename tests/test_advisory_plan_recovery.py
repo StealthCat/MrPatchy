@@ -8,6 +8,17 @@ from app import ai, ai_budget, ai_runs, incidents, operations, worker
 from app.coordination import Lock
 from app.db import Audit, Host, Job, Session, Setting
 from app.security import seal
+from tests.budget_clock import pin_midday_utc
+
+
+@pytest.fixture(autouse=True)
+def midday_clock():
+    """Reservations in each test here must share one UTC daily-cap window (#2559)."""
+    # A private MonkeyPatch is torn down after the test's own `monkeypatch`, so a test
+    # that sets the clock itself still overrides this shift.
+    with pytest.MonkeyPatch.context() as patch:
+        pin_midday_utc(patch)
+        yield
 
 
 class WorkerKilled(BaseException):

@@ -1,3 +1,39 @@
+## 1.198.1 — 2026-12-10
+
+1. [PR #2604](https://github.com/StealthCat/MrPatchy/pull/2604): Collapse same-version `dist-info` and `egg-info` records for one Python distribution into one component, preferring `dist-info` regardless of report order; different versions remain conflicts, so Debian/Ubuntu system environments remain comparable without hiding installed packages. Compatibility: output shape unchanged; inventories that previously classified the pair as conflicting now expose one component. No schema, UI, role, scheduling or response-authorization change. Limits: OS-package linkage, comparison presentation and broader environment coverage remain under #336. (Fixes #2603; Refs #336)
+
+## 1.198.0 — 2026-12-10
+
+1. [PR #2596](https://github.com/StealthCat/MrPatchy/pull/2596): Store host Python dependency evidence from the bounded, read-only collector after each successful inventory refresh and expose it through viewer `GET /api/hosts/{host_id}/python-dependencies`; failed, malformed, older and all-inaccessible reports preserve the last verified evidence and record allow-listed attempt reasons, while a host with no reported environments is unknown, not absent. Compatibility: adds the idempotently created `host_python_dependencies` table to existing databases (no data migration) and one SSH bridge call per successful refresh (60-second transport limit, 30-second collector budget); older helpers report `helper_unavailable`. No UI, scheduling, authentication or response-authorization change. Limits: fixed host system Python roots only; virtualenvs, user-site and container image dependencies, comparison presentation and advisory matching remain outside this delivery under #336. (Fixes #2594, #2598; Refs #336)
+
+## 1.197.2 — 2026-12-10
+
+1. [PR #2592](https://github.com/StealthCat/MrPatchy/pull/2592): Container workload comparisons no longer report workloads as added or removed when the corresponding runtime listing is unreadable, incomplete, truncated or contains skipped records; those runtimes are listed as unknown, while tag-only overflow does not suppress workload comparisons. Compatibility: adds coverage fields to the pure inventory and stored evidence contracts; older evidence remains readable and uses conservative truncation handling. No schema, collector, UI, scheduling or response-authorization change. Limits: broader workload storage presentation, SBOM and advisory scope remain in #336. (Fixes #2590; Refs #336)
+
+## 1.197.1 — 2026-12-10
+
+1. [PR #2586](https://github.com/StealthCat/MrPatchy/pull/2586): Treat Python environments with skipped malformed or conflicting distribution records as unknown during dependency comparison, avoiding false package additions or removals while preserving comparisons for unaffected environments. Compatibility: adds a per-environment rejected-record count to the pure inventory contract; no runtime, API, schema, collector, or UI change. Limits: this contract remains unwired; broader collection, storage, API/UI, and advisory work remains in #336. (Fixes #2585; Refs #336)
+
+## 1.197.0 — 2026-12-10
+
+1. [PR #2573](https://github.com/StealthCat/MrPatchy/pull/2573): Add a read-only host Python distribution metadata action that scans fixed system site-packages and dist-packages roots, reads bounded metadata headers only, does not follow symlinks or import/execute packages, and reports unreadable or truncated coverage explicitly. Compatibility: new SSH-only inventory action; no existing caller, controller/API/schema/auth/scheduler or response-authorization change. Limits: virtualenvs, user and container environments are not covered; conflicting same-name dist-info/egg-info records remain withheld; controller storage, API/UI, SBOM and advisory matching remain in #336. (Fixes #2572, #2575; Refs #336)
+
+## 1.196.5 — 2026-12-10
+
+1. [PR #2571](https://github.com/StealthCat/MrPatchy/pull/2571): Keep the confirmed lease-reset, pause, drain, bounded-ledger admission and response-retention tests within a stable midday-UTC budget window while preserving deliberate reset-crossing coverage and leaving the already guarded cap-contention suite unchanged (Fixes #2559). Compatibility: test and checkpoint documentation only; no runtime, API, schema, role, scheduler or response-authorization change. Limits: no product behavior changes.
+
+## 1.196.4 — 2026-12-10
+
+1. [PR #2568](https://github.com/StealthCat/MrPatchy/pull/2568): Keep daily-cap lease-acceptance tests, including the crash-worker subprocess, inside one midday-UTC window while preserving the hung-worker case's deliberate reset crossing (Fixes #2566; part of #2559). Compatibility: tests and checkpoint documentation only; no runtime, API, schema, role, scheduler or response-authorization change. Limits: parent #2559 remains open for lease-reset non-crossing cases and exposure review of sibling suites.
+
+## 1.196.3 — 2026-12-10
+
+1. [PR #2564](https://github.com/StealthCat/MrPatchy/pull/2564): Pin the receipt-failure, connection-loss, verdict-outcome and advisory-plan-recovery daily-cap test suites at midday UTC so slow runs crossing midnight do not change the test day. Compatibility: tests and checkpoint documentation only; no runtime, API, schema, role, scheduler or response-authorization change. Limits: #2559 remains open for subprocess clock alignment, intentional reset-crossing cases and assessment of sibling suites.
+
+## 1.196.2 — 2026-12-10
+
+1. [PR #2560](https://github.com/StealthCat/MrPatchy/pull/2560): Stabilize follow-up daily-cap acceptance tests against UTC midnight by pinning each test window at midday; the tests retain deliberate reset-crossing behavior. Compatibility: test and documentation changes only; no runtime, API, schema, or response-authorization change. Limits: sibling daily-cap suites remain tracked separately in P3 #2559.
+
 ## 1.196.1 — 2026-12-09
 
 1. [PR #2545](https://github.com/StealthCat/MrPatchy/pull/2545): Keep digest-pinned container repository references out of movable-tag and tag-movement reporting, including legacy stored workload evidence, while preserving local image IDs, genuine tags and saved records (#2544). Compatibility: no schema change; API projections now omit immutable references previously misreported as mutable tags. Limits: existing stored evidence is projected without rewriting it; broader #1943 and #336 collection/integration scope remains open.

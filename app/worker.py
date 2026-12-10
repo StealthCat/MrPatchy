@@ -150,6 +150,20 @@ def probe_container_workloads(s,h):
     except Exception:
         s.rollback();audit(s,'container workload inventory not stored',h.id);s.commit()
 
+def probe_python_dependencies(s,h):
+    """Collect the read-only host Python dependency listing (#2594) after inventory is committed.
+
+    Like the container probe it runs outside any open write transaction. Every
+    outcome is recorded; a failure never replaces the last verified report.
+    """
+    from . import python_dependency_evidence
+    try:raw=ssh.call(h,{'action':'python-dependencies'},timeout=60)
+    except host_lifecycle.Inactive:return
+    except Exception as error:raw=python_dependency_evidence.probe_failure(error)
+    try:python_dependency_evidence.store(s,h.id,raw,time.time());s.commit()
+    except Exception:
+        s.rollback();audit(s,'Python dependency inventory not stored',h.id);s.commit()
+
 def update_repos(s,h):
     # Repository resolution does not depend on a live SSH connection.
     inv=h.inventory
@@ -164,6 +178,7 @@ def update_repos(s,h):
             save_inventory(s,h,inv);s.commit()
             probe_upgrade_offer(s,h,inv)
             probe_container_workloads(s,h)
+            probe_python_dependencies(s,h)
     packages,output=package_backend.refresh(h.id,inv,repository_access(s,h.id))
     known={p.name:p for p in s.scalars(select(Package).where(Package.host_id==h.id))}
     for item in packages:

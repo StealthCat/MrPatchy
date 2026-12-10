@@ -11,6 +11,17 @@ from app import ai, ai_admission, ai_budget, ai_pricing, ai_provider_backoff, ai
 from app.db import Session, Setting, engine
 from app.security import seal
 from tests.ai_settings_helpers import confirmed_put
+from tests.budget_clock import pin_midday_utc
+
+
+@pytest.fixture
+def midday_clock():
+    """A test's reservation and its status reads share one UTC daily-cap window (#2559)."""
+    # A private MonkeyPatch is torn down after the test's own `monkeypatch`, so a test
+    # that sets the clock itself still overrides this shift.
+    with pytest.MonkeyPatch.context() as patch:
+        pin_midday_utc(patch)
+        yield
 
 
 def configure(mode='daily_cap', cap=Decimal('0.01'), timezone='UTC', rate=20):
@@ -359,6 +370,7 @@ def test_unsent_failure_releases_reservation(admin, monkeypatch):
         assert session.get(ai_budget.BudgetEntry, identifier).status=='released'
 
 
+@pytest.mark.usefixtures('midday_clock')
 @pytest.mark.parametrize('status,retry_after,transient',[(200,None,False),(503,'90',True)])
 def test_oversized_response_retains_charge_and_preserves_status_backoff(admin,monkeypatch,status,retry_after,transient):
     configure(cap=Decimal('1'))
@@ -380,6 +392,7 @@ def test_oversized_response_retains_charge_and_preserves_status_backoff(admin,mo
         assert backoff['blocked'] is transient
 
 
+@pytest.mark.usefixtures('midday_clock')
 @pytest.mark.parametrize('status,retry_after,transient',[(200,None,False),(503,'75',True)])
 def test_invalid_response_encoding_retains_charge_and_preserves_status_backoff(admin,monkeypatch,status,retry_after,transient):
     configure(cap=Decimal('1'))

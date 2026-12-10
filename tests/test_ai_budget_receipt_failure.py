@@ -8,8 +8,19 @@ from sqlalchemy import event, select
 
 from app import ai, ai_budget, ai_pricing, ai_runs
 from app.db import Session, engine
+from tests.budget_clock import pin_midday_utc
 from tests.test_ai_budget import configure, payload
 from tests.test_ai_budget_unknown_usage_acceptance import body
+
+
+@pytest.fixture(autouse=True)
+def midday_clock():
+    """Reservations in each test here must share one UTC daily-cap window (#2559)."""
+    # A private MonkeyPatch is torn down after the test's own `monkeypatch`, so a test
+    # that sets the clock itself still overrides this shift.
+    with pytest.MonkeyPatch.context() as patch:
+        pin_midday_utc(patch)
+        yield
 
 
 class FixtureWriteFailure(RuntimeError):

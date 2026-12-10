@@ -270,3 +270,26 @@ def test_workload_tags_omit_pinned_references_from_old_helpers_and_stored_report
                                  container(ID_B, 'worker', 'running', IMG_2, tagged)]))
     latest = admin.get(url).json()['evidence']
     assert latest['changes']['retagged'] == {tagged: [IMG_2]}
+
+
+def test_changes_do_not_report_an_unreadable_runtime_as_removed():
+    """Issue #2590: classify() -> compare(), the path store() uses."""
+    from app import workload_inventory
+    digest='sha256:'+'a'*64
+    web={'runtime':'docker','id':'1'*12,'image_digest':digest,'state':'running','name':'web'}
+    db={'runtime':'podman','id':'2'*12,'image_digest':digest,'state':'running','name':'db'}
+    def raw(at,docker,containers,**extra):
+        return {'version':1,'collected_at':at,'runtimes':{'docker':docker,'podman':{'accessible':True}},'containers':containers,**extra}
+    previous,_=we.classify(raw(100,{'accessible':True},[web,db]),1000)
+    cases=[raw(200,{'accessible':False,'reason':'permission_denied'},[db]),
+           raw(200,{'accessible':True,'incomplete':'changed_during_collection'},[db]),
+           raw(200,{'accessible':True},[db,dict(web,image_digest='bad')]),
+           raw(200,{'accessible':True},[db],truncated=True)]
+    for current in cases:
+        evidence,reason=we.classify(current,1000)
+        assert reason is None
+        diff=workload_inventory.compare(previous,evidence)
+        assert diff['removed']==[] and 'docker' in diff['unknown_runtimes']
+    evidence,_=we.classify(raw(200,{'accessible':True},[db]),1000)
+    assert workload_inventory.compare(previous,evidence)['removed']==['docker:'+'1'*12]
+    assert evidence['workloads_truncated'] is False
