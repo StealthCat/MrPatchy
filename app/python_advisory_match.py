@@ -191,6 +191,18 @@ def _advisory(item):
     return {'id':adv_id,'aliases':sorted(set(aliases)),'withdrawn':withdrawn is not None,'entries':entries}
 
 
+def _component_ok(comp):
+    """True when a component has the string fields matching relies on.
+
+    The key orders results, name and version drive matching, and the optional
+    environment link is looked up in the environment records.
+    """
+    if not isinstance(comp,dict):return False
+    if not all(isinstance(comp.get(k),str) for k in ('key','name','version')):return False
+    env=comp.get('environment')
+    return env is None or isinstance(env,str)
+
+
 def match(inventory,advisories):
     """Match a normalised Python inventory against OSV-format PyPI advisories.
 
@@ -198,9 +210,20 @@ def match(inventory,advisories):
     with one id are a conflict and both are skipped; identical repeats
     collapse. Withdrawn advisories and advisories without a PyPI entry are
     counted but never matched. Coverage gaps from the inventory carry over.
+    Malformed inventory fields and component records never raise: they are
+    skipped and reported as gaps, never as ``not_affected`` (issue #2622).
     """
     if not isinstance(inventory,dict):inventory={}
-    components=[c for c in inventory.get('components',[]) if isinstance(c,dict)]
+    malformed_fields=[]
+    def field(name):
+        value=inventory.get(name,[])
+        if isinstance(value,list):return value
+        malformed_fields.append(name);return []
+    components=[];skipped=0
+    for comp in field('components'):
+        if _component_ok(comp):components.append(comp)
+        else:skipped+=1
+    inventory_gaps=field('gaps')
     raw=advisories if isinstance(advisories,list) else []
     truncated=len(raw)>MAX_ADVISORIES
     raw=raw[:MAX_ADVISORIES]
@@ -218,11 +241,12 @@ def match(inventory,advisories):
         if adv['withdrawn']:withdrawn+=1;continue
         if not adv['entries']:other_ecosystem+=1;continue
         for entry in adv['entries']:by_name.setdefault(entry['name'],[]).append((adv,entry))
-    env_paths={e.get('key'):e.get('path') for e in inventory.get('environments',[]) if isinstance(e,dict)}
+    # Only string-keyed environment records can be looked up; a malformed record never
+    # makes a component distribution-managed.
+    env_paths={e['key']:e.get('path') for e in field('environments') if isinstance(e,dict) and isinstance(e.get('key'),str)}
     results=[];withheld=set()
-    for comp in sorted(components,key=lambda c:c.get('key','')):
-        name=comp.get('name')
-        if not isinstance(name,str) or not isinstance(comp.get('version'),str):continue
+    for comp in sorted(components,key=lambda c:c['key']):
+        name=comp['name']
         installed=version_key(comp['version'])
         origin,detail=provenance(comp,env_paths.get(comp.get('environment')))
         grouped={}
@@ -253,7 +277,10 @@ def match(inventory,advisories):
     if withheld:gaps.append(f'{len(withheld)} distribution-managed component(s) were withheld from PyPI decisions; '
                             'their status comes from the OS package advisory result, not upstream version ranges.')
     if counts['unknown']:gaps.append(f"{counts['unknown']} component/advisory pair(s) could not be decided and are unknown, not unaffected.")
-    gaps.extend(g for g in inventory.get('gaps',[]) if isinstance(g,str) and g not in gaps)
+    if malformed_fields:gaps.append(f"Inventory field(s) {', '.join(malformed_fields)} were not lists; their contents "
+                                    'were not matched and are not proven safe.')
+    if skipped:gaps.append(f'{skipped} malformed component record(s) were skipped; they were not matched and are not proven safe.')
+    gaps.extend(g for g in inventory_gaps if isinstance(g,str) and g not in gaps)
     return {'ecosystem':ECOSYSTEM,'advisories':len(accepted),'withdrawn':withdrawn,'other_ecosystem':other_ecosystem,
             'rejected':rejected,'conflicts':sorted(conflicts),'truncated':truncated,
             'results':results,'counts':counts,'gaps':gaps}
