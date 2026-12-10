@@ -32,6 +32,7 @@ class Capability:
 
 
 CAPABILITIES = MappingProxyType({
+    'account-posture': Capability('inventory', False, 'medium', SSH_ONLY),
     'ack': Capability('agent maintenance', True, 'small', SSH_ONLY),
     'agent-status': Capability('agent maintenance', False, 'medium', SSH_ONLY),
     'app-probe': Capability('evidence', False, 'small', SSH_ONLY),
@@ -62,6 +63,7 @@ CAPABILITIES = MappingProxyType({
     'process-status': Capability('response', False, 'medium', SSH_ONLY),
     'process-suspend': Capability('response', True, 'medium', SSH_ONLY),
     'protected-patch': Capability('patch', True, 'large', SSH_ONLY),
+    'python-dependencies': Capability('inventory', False, 'large', SSH_ONLY),
     'quarantine-apply': Capability('response', True, 'medium', SSH_ONLY),
     'quarantine-audit': Capability('response', False, 'medium', SSH_ONLY),
     'quarantine-prepare': Capability('response', False, 'medium', SSH_ONLY),
