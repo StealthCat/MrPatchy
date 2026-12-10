@@ -110,6 +110,31 @@ def test_malformed_reports_are_failures(admin,raw):
     assert admin.get(URL).json()['state']=='unavailable'
 
 
+@pytest.mark.parametrize('environments',[[{}],[None],['host'],[{},None,7]])
+def test_listed_but_unattributable_environments_never_replace_verified_evidence(admin,monkeypatch,environments):
+    # #2598: a nonempty list with no valid environment is malformed, not an empty host.
+    add_host();t=now()
+    store(report(t-60,[env(SITE,[dist('Requests','2.31.0')])]))
+    monkeypatch.setattr(ssh,'call',lambda *a,**k:report(t,environments))
+    with Session() as s:worker.probe_python_dependencies(s,s.get(Host,'py-host'))
+    body=admin.get(URL).json()
+    assert body['state']=='stale' and body['last_attempt']['reason']=='malformed_output'
+    assert body['failure']==pe.PROBE_FAILURES['malformed_output']
+    assert body['evidence']['collected_at']==t-60 and [c['name'] for c in body['evidence']['components']]==['requests']
+
+
+def test_empty_and_partial_controls_still_store_after_prior_evidence(admin):
+    add_host();t=now()
+    store(report(t-60,[env(SITE,[dist('Requests','2.31.0')])]))
+    assert store(report(t-30,[env(SITE,[dist('ok','1.0')]),{}]))['outcome']=='stored'
+    ev=admin.get(URL).json()['evidence']
+    assert [c['name'] for c in ev['components']]==['ok'] and ev['rejected']==1
+    assert store(report(t))['outcome']=='stored'
+    body=admin.get(URL).json()
+    assert body['state']=='current' and body['evidence']['components']==[]
+    assert any('unknown, not absent' in gap for gap in body['evidence']['gaps'])
+
+
 def test_future_report_is_rejected(admin):
     add_host();t=now()
     assert store(report(t+3600),at=t)['reason']=='malformed_output'

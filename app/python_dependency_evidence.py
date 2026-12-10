@@ -45,6 +45,8 @@ def classify(raw,now):
             or not 0<at<=now+FUTURE_SKEW or not isinstance(raw.get('environments'),list)):
         return None,'malformed_output'
     normalized=inventory.normalize(raw)
+    # Environments were listed but none was attributable: a malformed reply, not an empty host (#2598).
+    if raw['environments'] and not normalized['environments']:return None,'malformed_output'
     statuses={env['status'] for env in normalized['environments']}
     # Environments were reported but none could be read: a failed collection, not an empty host.
     if statuses and 'accessible' not in statuses:return None,'environments_inaccessible'
