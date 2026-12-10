@@ -1,3 +1,7 @@
+## 1.196.1 — 2026-12-09
+
+1. [PR #2545](https://github.com/StealthCat/MrPatchy/pull/2545): Keep digest-pinned container repository references out of movable-tag and tag-movement reporting, including legacy stored workload evidence, while preserving local image IDs, genuine tags and saved records (#2544). Compatibility: no schema change; API projections now omit immutable references previously misreported as mutable tags. Limits: existing stored evidence is projected without rewriting it; broader #1943 and #336 collection/integration scope remains open.
+
 ## 1.196.0 — 2026-12-09
 
 1. [PR #2536](https://github.com/StealthCat/MrPatchy/pull/2536): Add a pure, unwired Python application-dependency inventory contract for host and container-workload environments, with PEP 503 names, stable per-environment identities and explicit malformed, conflicting or unreadable-data gaps (#2534). Compatibility: no runtime, API, schema, role, scheduler or response-authorization change. Limits: no target collection, storage, API/UI, npm/JAR, SBOM or advisory matching; broader #336 remains open.

@@ -163,3 +163,19 @@ def test_replaced_container_and_tag_movement_are_detected(monkeypatch):
     change=wi.compare(collect(ID_A,DIGEST_1),collect(ID_B,DIGEST_2))
     assert change['replaced']==[['docker:'+ID_A,'docker:'+ID_B]]
     assert change['retagged']=={'web:stable':['sha256:'+DIGEST_2]}
+
+
+@pytest.mark.parametrize('runtime', ['docker', 'podman'])
+def test_repository_digest_reference_is_not_a_tag(monkeypatch, runtime):
+    pinned = 'registry.example:5000/team/web:stable@sha256:' + DIGEST_1
+    tagged = 'registry.example:5000/team/api:stable'
+    inspect = '\n'.join([line(ID_A, '/web', 'running', 1, 'sha256:' + DIGEST_1, pinned),
+                         line(ID_B, '/api', 'running', 2, 'sha256:' + DIGEST_2, tagged)])
+    Runtime(monkeypatch, installed=(runtime,), responses={
+        (runtime, 'ps'): ('\n'.join([ID_A, ID_B]), '', 0),
+        (runtime, 'container'): (inspect, '', 0),
+    })
+    rows = bridge.container_workloads()['containers']
+    assert [(row['image_digest'], row['image_tag']) for row in rows] == [
+        ('sha256:' + DIGEST_1, None), ('sha256:' + DIGEST_2, tagged),
+    ]

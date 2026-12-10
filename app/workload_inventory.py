@@ -15,7 +15,7 @@ MAX_TEXT=256
 CONTAINER_ID=re.compile(r'^[0-9a-f]{12,64}$')
 IMAGE_DIGEST=re.compile(r'^sha256:[0-9a-f]{64}$')
 NAME=re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$')
-TAG=re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,%d}$'%(MAX_TEXT-1))
+TAG=re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,%d}$'%(MAX_TEXT-1))
 GAPS=[
     'Host packages, image packages and application dependencies are separate inventories; none is implied by a container record.',
     'Image contents are not scanned: an image listed here is not assessed for advisories.',
@@ -25,6 +25,10 @@ GAPS=[
 
 def _text(value,pattern):
     return value if isinstance(value,str) and len(value)<=MAX_TEXT and pattern.fullmatch(value) else None
+
+
+def image_tag(value):
+    return _text(value,TAG)
 
 
 def _pid_list(value):
@@ -61,7 +65,7 @@ def normalize(report):
         state=item.get('state');name=_text(item.get('name'),NAME)
         if runtime not in RUNTIMES or cid is None or digest is None or state not in STATES or name is None:rejected+=1;continue
         if runtimes.get(runtime)!='accessible':rejected+=1;continue
-        tag=_text(item.get('image_tag'),TAG) if item.get('image_tag') is not None else None
+        tag=image_tag(item.get('image_tag'))
         key=workload_key(runtime,cid)
         value={'key':key,'runtime':runtime,'container_id':cid,'name':name,'state':state,'image_digest':digest,
                'image_tag':tag,'pids':_pid_list(item.get('pids')) if state=='running' else []}
