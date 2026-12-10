@@ -101,7 +101,10 @@ def _valid_inventory(inventory):
     if not all(isinstance(e,dict) and isinstance(e.get('key'),str) for e in envs):return False
     keys={e['key'] for e in envs}
     if len(keys)!=len(envs):return False
-    return all(isinstance(c,dict) and c.get('environment') in keys and isinstance(c.get('name'),str)
+    # Check the link is a string before set membership: a list or dict link
+    # is unhashable and would abort the whole fleet search (#2624).
+    return all(isinstance(c,dict) and isinstance(c.get('environment'),str) and c['environment'] in keys
+               and isinstance(c.get('name'),str)
                and isinstance(c.get('version'),str) for c in comps)
 
 

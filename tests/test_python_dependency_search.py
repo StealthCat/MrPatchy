@@ -153,6 +153,19 @@ def test_malformed_inventories_are_unknown(bad):
     assert state(out,'1')['state']=='unknown' and reasons(out,'1')==[(None,'malformed_inventory')]
 
 
+@pytest.mark.parametrize('link',[[],{},{'a':1},['host:system'],None,1])
+def test_non_string_component_environment_link_marks_only_that_server_unknown(link):
+    # #2624: a list or dict link raised TypeError (unhashable) at the set
+    # membership check and aborted search() for every server.
+    good=inv(host_env())
+    bad={**good,'components':[{**good['components'][0],'environment':link}]}
+    out=pds.search({'good':good,'bad':bad},'requests')
+    assert state(out,'bad')['state']=='unknown' and reasons(out,'bad')==[(None,'malformed_inventory')]
+    assert state(out,'good')==state(pds.search({'good':good},'requests'),'good')
+    assert state(out,'good')['state']=='found'
+    assert out['counts']=={'found':1,'absent':0,'unknown':1}
+
+
 def test_malformed_and_duplicate_server_ids_are_skipped_with_a_gap():
     out=pds.search({1:inv(host_env()),'1':inv(host_env()),-5:inv(host_env()),'bad id':inv(host_env()),0:None},'requests')
     assert [s['server'] for s in out['servers']]==['1']
