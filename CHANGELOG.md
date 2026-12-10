@@ -1,3 +1,7 @@
+## 1.203.0 — 2026-12-10
+
+1. [PR #2639](https://github.com/StealthCat/MrPatchy/pull/2639): Adds a pure OSV PyPI scan driver composing the query plan and matcher through injected transport; malformed inventory and failed or incomplete exchanges remain unknown, and matcher uncertainty is reported as unknown rather than unaffected. Compatibility: additive, unwired module, tests and checkpoint; no runtime/API/schema/authorization change. Limits: opt-in/data-sharing-gated wiring, storage and fleet UI remain in #336. (Fixes #2638; Fixes #2640; Refs #336; final integration: [PR #2655](https://github.com/StealthCat/MrPatchy/pull/2655))
+
 ## 1.202.0 — 2026-12-10
 
 1. [PR #2634](https://github.com/StealthCat/MrPatchy/pull/2634): Adds a pure, unwired fleet lookup over stored normalized Python dependency inventories, distinguishing found, absent and unknown; only accessible, complete environments support an absent result, while partial or malformed coverage remains unknown and valid server peers survive. Compatibility: additive module, tests and checkpoint only; no runtime/API/schema/collector/authorization change. Limits: exact version strings only, with no range or advisory evaluation, storage, route or UI. (Fixes #2589; Fixes #2624; Refs #336; final integration: [PR #2651](https://github.com/StealthCat/MrPatchy/pull/2651))
