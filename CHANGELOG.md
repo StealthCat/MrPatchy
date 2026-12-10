@@ -1,3 +1,35 @@
+## 1.199.0 — 2026-12-10
+
+1. [PR #2623](https://github.com/StealthCat/MrPatchy/pull/2623): Add a pure fleet coverage rollup for stored Python dependency evidence, classifying servers as complete, partial, stale, unavailable or not collected; only complete evidence can establish an empty dependency set. Malformed component links and oversized time inputs no longer abort peer results. Compatibility: adds an unwired module without changing runtime behavior, APIs, schemas or dependencies. Limits: no API/UI; virtualenv and workload environments remain outside collector coverage. (Fixes #2616; Fixes #2619; Refs #336)
+
+## 1.198.3 — 2026-12-10
+
+1. [PR #2612](https://github.com/StealthCat/MrPatchy/pull/2612): Withhold PyPI range outcomes for distribution-managed Python packages (Debian/RPM installer markers or standard distribution-only site paths) as `vendor_managed`; retain PyPI evaluation for pip/uv and unrecorded non-distribution paths, disclose provenance, and count withheld components. Compatibility: adds provenance and a `vendor_managed` count to the still-unwired matcher. Limits: no runtime behavior changes; OS advisory retrieval and linkage remain future #336 work. (Fixes #2605; Refs #336)
+
+## 1.198.2 — 2026-12-10
+
+1. [PR #2558](https://github.com/StealthCat/MrPatchy/pull/2558): Add a bounded, pure PyPI advisory-matching contract for normalized Python dependency components, including PEP 440 ordering, OSV `ECOSYSTEM` ranges and explicit versions. Unsupported ranges and legacy or unparseable versions remain `unknown`, never unaffected, and inventory coverage gaps are preserved. Compatibility: adds an unwired module without changing runtime behavior, APIs, schemas or dependencies. Limits: does not retrieve/store advisories or connect collection, API or UI; distribution provenance is not handled and remains tracked by [#2605](https://github.com/StealthCat/MrPatchy/issues/2605). (Fixes #2557; Refs #336)
+
+## 1.198.1 — 2026-12-10
+
+1. [PR #2604](https://github.com/StealthCat/MrPatchy/pull/2604): Collapse same-version `dist-info` and `egg-info` records for one Python distribution into one component, preferring `dist-info` regardless of report order; different versions remain conflicts, so Debian/Ubuntu system environments remain comparable without hiding installed packages. Compatibility: output shape unchanged; inventories that previously classified the pair as conflicting now expose one component. No schema, UI, role, scheduling or response-authorization change. Limits: OS-package linkage, comparison presentation and broader environment coverage remain under #336. (Fixes #2603; Refs #336)
+
+## 1.198.0 — 2026-12-10
+
+1. [PR #2596](https://github.com/StealthCat/MrPatchy/pull/2596): Store host Python dependency evidence from the bounded, read-only collector after each successful inventory refresh and expose it through viewer `GET /api/hosts/{host_id}/python-dependencies`; failed, malformed, older and all-inaccessible reports preserve the last verified evidence and record allow-listed attempt reasons, while a host with no reported environments is unknown, not absent. Compatibility: adds the idempotently created `host_python_dependencies` table to existing databases (no data migration) and one SSH bridge call per successful refresh (60-second transport limit, 30-second collector budget); older helpers report `helper_unavailable`. No UI, scheduling, authentication or response-authorization change. Limits: fixed host system Python roots only; virtualenvs, user-site and container image dependencies, comparison presentation and advisory matching remain outside this delivery under #336. (Fixes #2594, #2598; Refs #336)
+
+## 1.197.2 — 2026-12-10
+
+1. [PR #2592](https://github.com/StealthCat/MrPatchy/pull/2592): Container workload comparisons no longer report workloads as added or removed when the corresponding runtime listing is unreadable, incomplete, truncated or contains skipped records; those runtimes are listed as unknown, while tag-only overflow does not suppress workload comparisons. Compatibility: adds coverage fields to the pure inventory and stored evidence contracts; older evidence remains readable and uses conservative truncation handling. No schema, collector, UI, scheduling or response-authorization change. Limits: broader workload storage presentation, SBOM and advisory scope remain in #336. (Fixes #2590; Refs #336)
+
+## 1.197.1 — 2026-12-10
+
+1. [PR #2586](https://github.com/StealthCat/MrPatchy/pull/2586): Treat Python environments with skipped malformed or conflicting distribution records as unknown during dependency comparison, avoiding false package additions or removals while preserving comparisons for unaffected environments. Compatibility: adds a per-environment rejected-record count to the pure inventory contract; no runtime, API, schema, collector, or UI change. Limits: this contract remains unwired; broader collection, storage, API/UI, and advisory work remains in #336. (Fixes #2585; Refs #336)
+
+## 1.197.0 — 2026-12-10
+
+1. [PR #2573](https://github.com/StealthCat/MrPatchy/pull/2573): Add a read-only host Python distribution metadata action that scans fixed system site-packages and dist-packages roots, reads bounded metadata headers only, does not follow symlinks or import/execute packages, and reports unreadable or truncated coverage explicitly. Compatibility: new SSH-only inventory action; no existing caller, controller/API/schema/auth/scheduler or response-authorization change. Limits: virtualenvs, user and container environments are not covered; conflicting same-name dist-info/egg-info records remain withheld; controller storage, API/UI, SBOM and advisory matching remain in #336. (Fixes #2572, #2575; Refs #336)
+
 ## 1.196.5 — 2026-12-10
 
 1. [PR #2571](https://github.com/StealthCat/MrPatchy/pull/2571): Keep the confirmed lease-reset, pause, drain, bounded-ledger admission and response-retention tests within a stable midday-UTC budget window while preserving deliberate reset-crossing coverage and leaving the already guarded cap-contention suite unchanged (Fixes #2559). Compatibility: test and checkpoint documentation only; no runtime, API, schema, role, scheduler or response-authorization change. Limits: no product behavior changes.

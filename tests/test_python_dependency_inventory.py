@@ -59,7 +59,7 @@ def test_normalised_names_collapse_exact_duplicates():
 
 @pytest.mark.parametrize('second',[
     {'name':'requests','version':'2.32.0','format':'dist-info'},
-    {'name':'Requests','version':'2.31.0','format':'egg-info'},
+    {'name':'Requests','version':'2.32.0','format':'egg-info'},
 ])
 def test_conflicting_versions_in_one_environment_are_rejected_not_resolved(second):
     dists=[{'name':'requests','version':'2.31.0','format':'dist-info'},second,
@@ -186,6 +186,84 @@ def test_compare_never_reports_an_unreadable_environment_as_removed():
     assert diff['unknown_environments']==['host:system']
     truncated=inv(host_env(distributions=[{'name':f'p{i}','version':'1','format':'dist-info'} for i in range(pdi.MAX_DISTRIBUTIONS+1)]))
     assert pdi.compare(before,truncated)['removed']==[] and pdi.compare(before,truncated)['unknown_environments']==['host:system',f'workload:docker:{CID}:site']
+
+
+REQ={'name':'requests','version':'2.31.0','format':'dist-info'}
+IDNA={'name':'idna','version':'3.6','format':'dist-info'}
+# Debian/Ubuntu python3-cryptography ships both cryptography-41.0.7.dist-info and
+# cryptography.egg-info (Version 41.0.7) in /usr/lib/python3/dist-packages (#2603).
+CRYPTO_DIST={'name':'cryptography','version':'41.0.7','format':'dist-info','installer':'debian'}
+CRYPTO_EGG={'name':'cryptography','version':'41.0.7','format':'egg-info'}
+
+
+@pytest.mark.parametrize('pair',[[CRYPTO_DIST,CRYPTO_EGG],[CRYPTO_EGG,CRYPTO_DIST],
+                                 [CRYPTO_EGG,CRYPTO_DIST,CRYPTO_EGG,CRYPTO_DIST]])
+def test_same_version_dist_info_and_egg_info_are_one_component(pair):
+    out=inv(host_env(distributions=[IDNA,*pair]))
+    assert [c['key'] for c in out['components']]==['host:system|cryptography','host:system|idna']
+    crypto=out['components'][0]
+    # The dist-info record is kept deterministically, whatever the report order.
+    assert crypto['format']=='dist-info' and crypto['installer']=='debian' and crypto['purl']=='pkg:pypi/cryptography@41.0.7'
+    assert out['conflicts']==[] and out['rejected']==0 and out['environments'][0]['rejected']==0
+    assert not any('conflicting' in g or 'skipped' in g for g in out['gaps'])
+
+
+def test_same_version_egg_info_pair_alone_is_one_component():
+    eggs=[CRYPTO_EGG,{'name':'Cryptography','version':'41.0.7','format':'egg-info','installer':'pip'}]
+    out=inv(host_env(distributions=eggs))
+    assert [(c['format'],c['installer']) for c in out['components']]==[('egg-info',None)]
+    assert out['rejected']==0 and out['conflicts']==[]
+
+
+@pytest.mark.parametrize('third',[
+    {'name':'cryptography','version':'42.0.5','format':'dist-info'},
+    {'name':'cryptography','version':'42.0.5','format':'egg-info'},
+])
+def test_a_different_version_after_a_same_version_pair_is_still_a_conflict(third):
+    for dists in ([CRYPTO_DIST,CRYPTO_EGG,third],[third,CRYPTO_EGG,CRYPTO_DIST]):
+        out=inv(host_env(distributions=[*dists,IDNA]))
+        assert [c['name'] for c in out['components']]==['idna']
+        assert out['conflicts']==['host:system|cryptography'] and out['rejected']>=2
+        assert any('conflicting versions' in g for g in out['gaps'])
+
+
+def test_compare_keeps_a_same_version_pair_environment_comparable():
+    before=inv(host_env(distributions=[CRYPTO_DIST,CRYPTO_EGG,REQ]))
+    after=inv(host_env(distributions=[CRYPTO_EGG,CRYPTO_DIST,{**REQ,'version':'2.32.3'},IDNA]))
+    assert pdi.compare(before,after)=={'added':['host:system|idna'],'removed':[],
+                                       'changed':['host:system|requests'],'unknown_environments':[]}
+    upgraded=inv(host_env(distributions=[{**CRYPTO_DIST,'version':'42.0.5'},{**CRYPTO_EGG,'version':'42.0.5'},REQ]))
+    assert pdi.compare(before,upgraded)['changed']==['host:system|cryptography']
+
+
+@pytest.mark.parametrize('skipped',[
+    [REQ,IDNA,{'name':'requests','version':'2.32.3','format':'dist-info'}],  # conflicting versions of one name
+    [{'name':'requests','version':'2.31.0 bad','format':'dist-info'},IDNA],   # malformed version
+    [{'name':'requests','version':'2.31.0','format':'wheel'},IDNA],           # unsupported format
+    ['requests',IDNA],                                                        # not a record
+])
+def test_compare_never_reports_a_skipped_package_as_removed_or_added(skipped):
+    clean=inv(host_env(distributions=[REQ,IDNA]),wl_env())
+    partial=inv(host_env(distributions=skipped),wl_env())
+    assert partial['environments'][0]['rejected']>0 and partial['environments'][1]['rejected']==0
+    for diff in (pdi.compare(clean,partial),pdi.compare(partial,clean)):
+        # The other environment is still compared; the incomplete one is unknown.
+        assert diff=={'added':[],'removed':[],'changed':[],'unknown_environments':['host:system']}
+
+
+def test_skipped_records_in_one_environment_do_not_hide_changes_in_another():
+    before=inv(host_env(distributions=[REQ,{'name':'bad name!','version':'1','format':'dist-info'}]),wl_env())
+    after=inv(host_env(distributions=[REQ]),wl_env(distributions=[IDNA]))
+    diff=pdi.compare(before,after)
+    assert diff['added']==[f'workload:docker:{CID}:site|idna'] and diff['removed']==[f'workload:docker:{CID}:site|requests']
+    assert diff['unknown_environments']==['host:system']
+
+
+def test_every_environment_records_its_skipped_record_count():
+    out=inv(host_env(distributions=[REQ,REQ,IDNA]),wl_env(accessible=False),
+            {**host_env(id='other'),'distributions':None})
+    assert {e['key']:e['rejected'] for e in out['environments']}=={'host:system':0,'host:other':0,f'workload:docker:{CID}:site':0}
+    assert out['rejected']==0
 
 
 def test_replaced_container_is_a_different_environment():
