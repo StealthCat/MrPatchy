@@ -12,7 +12,7 @@ CID='a'*64
 
 
 def inventory(*dists,workload=False,accessible=True):
-    envs=[{'id':'system','scope':'host','path':'/usr/lib/python3/dist-packages','accessible':accessible,
+    envs=[{'id':'system','scope':'host','path':'/usr/local/lib/python3.12/dist-packages','accessible':accessible,
            'distributions':[{'name':n,'version':v,'format':'dist-info'} for n,v in dists]}]
     if workload:
         envs.append({'id':'site','scope':'workload','runtime':'docker','container_id':CID,
@@ -132,7 +132,7 @@ def test_legacy_installed_version_is_unknown():
     out=pam.match(inventory(('requests','2004d')),[advisory()])
     (res,)=out['results']
     assert res['status']=='unknown' and 'not PEP 440' in res['reason']
-    assert out['counts']=={'affected':0,'not_affected':0,'unknown':1}
+    assert out['counts']=={'affected':0,'not_affected':0,'unknown':1,'vendor_managed':0}
     assert any('unknown, not unaffected' in g for g in out['gaps'])
 
 
@@ -243,3 +243,107 @@ def test_module_is_pure_stdlib_only():
         if isinstance(node,ast.Import):imported.update(a.name for a in node.names)
         elif isinstance(node,ast.ImportFrom):imported.add(node.module)
     assert imported<={'re','app.python_dependency_inventory'}
+
+
+# --- Distribution-managed provenance (issue #2605) -------------------------
+
+CRYPTO=advisory('cryptography',({'introduced':'0'},{'fixed':'42.0.4'}),adv_id='GHSA-3ww4-gg4f-jr7f')
+JINJA=advisory('jinja2',({'introduced':'0'},{'fixed':'3.1.3'}),adv_id='GHSA-h75v-3vvj-5mfj')
+
+
+def env(path,*dists,env_id='system'):
+    return {'id':env_id,'scope':'host','path':path,'accessible':True,
+            'distributions':[dict(zip(('name','version','format','installer'),d)) for d in dists]}
+
+
+def match_envs(*envs,advs=(CRYPTO,JINJA)):
+    return pam.match(pdi.normalize({'collected_at':1765300000,'environments':list(envs)}),list(advs))
+
+
+def by_name(out):
+    return {r['name']:r for r in out['results']}
+
+
+def test_issue_2605_reproduction_debian_components_are_not_decided_from_pypi_ranges():
+    # Before #2605 both were 'affected' although Ubuntu backports fixes into 41.0.7.
+    out=match_envs(env('/usr/lib/python3/dist-packages',('cryptography','41.0.7','dist-info','debian'),
+                       ('jinja2','3.1.2','egg-info')))
+    res=by_name(out)
+    for name,detail in (('cryptography','installer debian'),('jinja2','no installer marker in distribution path')):
+        assert res[name]['status']=='vendor_managed' and res[name]['provenance']=='distribution'
+        assert detail in res[name]['reason'] and 'OS package advisory' in res[name]['reason']
+    assert out['counts']=={'affected':0,'not_affected':0,'unknown':0,'vendor_managed':2}
+    assert any(g.startswith('2 distribution-managed component(s) were withheld') for g in out['gaps'])
+
+
+@pytest.mark.parametrize('path,installer,version',[
+    ('/usr/lib/python3/dist-packages','debian','41.0.7'),        # Debian/Ubuntu dist-info
+    ('/usr/lib/python3/dist-packages',None,'41.0.7'),            # Debian egg-info without INSTALLER
+    ('/usr/lib/python3.12/dist-packages',None,'41.0.7'),
+    ('/usr/lib64/python3.12/site-packages','rpm','41.0.7'),      # Fedora/RHEL arch-specific
+    ('/usr/lib/python3.9/site-packages','rpm','99.0'),           # never not_affected either
+    ('/usr/lib/python3.9/site-packages',None,'41.0.7'),          # RPM egg-info without INSTALLER
+    ('/opt/app/venv/lib/python3.12/site-packages','debian','41.0.7'),  # explicit marker wins anywhere
+    ('/usr/local/lib/python3.12/dist-packages','RPM','41.0.7'),
+])
+def test_distribution_managed_components_are_never_affected_or_not_affected(path,installer,version):
+    fmt='egg-info' if installer is None else 'dist-info'
+    res=match_envs(env(path,('cryptography',version,fmt,installer)))['results']
+    assert [r['status'] for r in res]==['vendor_managed']
+    assert res[0]['provenance']=='distribution'
+
+
+@pytest.mark.parametrize('path,installer,provenance,disclosed',[
+    ('/usr/local/lib/python3.12/dist-packages','pip','python_installer',False),
+    ('/usr/local/lib/python3.12/site-packages','uv','python_installer',False),
+    ('/usr/lib/python3/dist-packages','pip','python_installer',False),     # an explicit pip marker is trusted
+    ('/usr/local/lib/python3.12/dist-packages',None,'unrecorded',True),
+    ('/srv/app/.venv/lib/python3.12/site-packages',None,'unrecorded',True),
+    ('/usr/lib/python3/dist-packages/vendor',None,'unrecorded',True),      # not the distribution site root
+])
+def test_pip_and_unrecorded_components_keep_the_pypi_decision(path,installer,provenance,disclosed):
+    out=match_envs(env(path,('cryptography','41.0.7','dist-info',installer),('jinja2','3.1.3','dist-info',installer)))
+    res=by_name(out)
+    assert res['cryptography']['status']=='affected' and res['jinja2']['status']=='not_affected'
+    for r in res.values():
+        assert r['provenance']==provenance
+        assert ('installer provenance was not recorded' in r['reason'])==disclosed
+    assert not any('distribution-managed' in g for g in out['gaps'])
+
+
+def test_withheld_gap_counts_components_not_pairs_and_skips_unmatched_ones():
+    second=advisory('cryptography',({'introduced':'0'},{'fixed':'43.0.1'}),adv_id='GHSA-h4gh-qq45-vh27')
+    out=match_envs(env('/usr/lib/python3/dist-packages',('cryptography','41.0.7','dist-info','debian'),
+                       ('six','1.16.0','dist-info','debian')),
+                   env('/usr/local/lib/python3.12/dist-packages',('cryptography','41.0.7','dist-info','pip'),env_id='local'),
+                   advs=(CRYPTO,second))
+    statuses=sorted((r['environment'],r['advisory'],r['status']) for r in out['results'])
+    assert statuses==[('host:local','GHSA-3ww4-gg4f-jr7f','affected'),('host:local','GHSA-h4gh-qq45-vh27','affected'),
+                      ('host:system','GHSA-3ww4-gg4f-jr7f','vendor_managed'),('host:system','GHSA-h4gh-qq45-vh27','vendor_managed')]
+    assert out['counts']['vendor_managed']==2
+    assert any(g.startswith('1 distribution-managed component(s) were withheld') for g in out['gaps'])
+
+
+def test_distribution_managed_component_inside_a_debian_based_container_is_withheld():
+    inv=pdi.normalize({'collected_at':1765300000,'environments':[
+        {'id':'apt','scope':'workload','runtime':'docker','container_id':CID,'path':'/usr/lib/python3/dist-packages',
+         'accessible':True,'distributions':[{'name':'cryptography','version':'41.0.7','format':'egg-info'}]},
+        {'id':'site','scope':'workload','runtime':'docker','container_id':CID,'path':'/usr/local/lib/python3.12/site-packages',
+         'accessible':True,'distributions':[{'name':'cryptography','version':'41.0.7','format':'dist-info','installer':'pip'}]}]})
+    res={r['environment'].split(':')[-1]:r['status'] for r in pam.match(inv,[CRYPTO])['results']}
+    assert res=={'apt':'vendor_managed','site':'affected'}
+
+
+@pytest.mark.parametrize('component,path,expected',[
+    ({'installer':'debian'},None,'distribution'),
+    ({'installer':'Debian'},'/usr/local/lib/python3.12/dist-packages','distribution'),
+    ({'installer':''},'/usr/lib/python3/dist-packages','distribution'),
+    ({'installer':None},'/usr/lib/python3/dist-packages/../../local','unrecorded'),
+    ({},'/usr/lib/python3.x/dist-packages','unrecorded'),
+    ({},'/usr/lib/python4/site-packages','unrecorded'),
+    ({},None,'unrecorded'),
+    ({},['/usr/lib/python3/dist-packages'],'unrecorded'),
+    ({'installer':'conda'},'/usr/lib/python3/dist-packages','python_installer'),
+])
+def test_provenance_classification_is_strict(component,path,expected):
+    assert pam.provenance(component,path)[0]==expected

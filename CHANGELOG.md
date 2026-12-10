@@ -1,3 +1,11 @@
+## 1.199.0 — 2026-12-10
+
+1. [PR #2623](https://github.com/StealthCat/MrPatchy/pull/2623): Add a pure fleet coverage rollup for stored Python dependency evidence, classifying servers as complete, partial, stale, unavailable or not collected; only complete evidence can establish an empty dependency set. Malformed component links and oversized time inputs no longer abort peer results. Compatibility: adds an unwired module without changing runtime behavior, APIs, schemas or dependencies. Limits: no API/UI; virtualenv and workload environments remain outside collector coverage. (Fixes #2616; Fixes #2619; Refs #336)
+
+## 1.198.3 — 2026-12-10
+
+1. [PR #2612](https://github.com/StealthCat/MrPatchy/pull/2612): Withhold PyPI range outcomes for distribution-managed Python packages (Debian/RPM installer markers or standard distribution-only site paths) as `vendor_managed`; retain PyPI evaluation for pip/uv and unrecorded non-distribution paths, disclose provenance, and count withheld components. Compatibility: adds provenance and a `vendor_managed` count to the still-unwired matcher. Limits: no runtime behavior changes; OS advisory retrieval and linkage remain future #336 work. (Fixes #2605; Refs #336)
+
 ## 1.198.2 — 2026-12-10
 
 1. [PR #2558](https://github.com/StealthCat/MrPatchy/pull/2558): Add a bounded, pure PyPI advisory-matching contract for normalized Python dependency components, including PEP 440 ordering, OSV `ECOSYSTEM` ranges and explicit versions. Unsupported ranges and legacy or unparseable versions remain `unknown`, never unaffected, and inventory coverage gaps are preserved. Compatibility: adds an unwired module without changing runtime behavior, APIs, schemas or dependencies. Limits: does not retrieve/store advisories or connect collection, API or UI; distribution provenance is not handled and remains tracked by [#2605](https://github.com/StealthCat/MrPatchy/issues/2605). (Fixes #2557; Refs #336)
