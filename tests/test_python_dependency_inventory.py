@@ -188,6 +188,40 @@ def test_compare_never_reports_an_unreadable_environment_as_removed():
     assert pdi.compare(before,truncated)['removed']==[] and pdi.compare(before,truncated)['unknown_environments']==['host:system',f'workload:docker:{CID}:site']
 
 
+REQ={'name':'requests','version':'2.31.0','format':'dist-info'}
+IDNA={'name':'idna','version':'3.6','format':'dist-info'}
+
+
+@pytest.mark.parametrize('skipped',[
+    [REQ,IDNA,{'name':'requests','version':'2.32.3','format':'dist-info'}],  # conflicting versions of one name
+    [{'name':'requests','version':'2.31.0 bad','format':'dist-info'},IDNA],   # malformed version
+    [{'name':'requests','version':'2.31.0','format':'wheel'},IDNA],           # unsupported format
+    ['requests',IDNA],                                                        # not a record
+])
+def test_compare_never_reports_a_skipped_package_as_removed_or_added(skipped):
+    clean=inv(host_env(distributions=[REQ,IDNA]),wl_env())
+    partial=inv(host_env(distributions=skipped),wl_env())
+    assert partial['environments'][0]['rejected']>0 and partial['environments'][1]['rejected']==0
+    for diff in (pdi.compare(clean,partial),pdi.compare(partial,clean)):
+        # The other environment is still compared; the incomplete one is unknown.
+        assert diff=={'added':[],'removed':[],'changed':[],'unknown_environments':['host:system']}
+
+
+def test_skipped_records_in_one_environment_do_not_hide_changes_in_another():
+    before=inv(host_env(distributions=[REQ,{'name':'bad name!','version':'1','format':'dist-info'}]),wl_env())
+    after=inv(host_env(distributions=[REQ]),wl_env(distributions=[IDNA]))
+    diff=pdi.compare(before,after)
+    assert diff['added']==[f'workload:docker:{CID}:site|idna'] and diff['removed']==[f'workload:docker:{CID}:site|requests']
+    assert diff['unknown_environments']==['host:system']
+
+
+def test_every_environment_records_its_skipped_record_count():
+    out=inv(host_env(distributions=[REQ,REQ,IDNA]),wl_env(accessible=False),
+            {**host_env(id='other'),'distributions':None})
+    assert {e['key']:e['rejected'] for e in out['environments']}=={'host:system':0,'host:other':0,f'workload:docker:{CID}:site':0}
+    assert out['rejected']==0
+
+
 def test_replaced_container_is_a_different_environment():
     diff=pdi.compare(inv(wl_env()),inv(wl_env(cid=CID2)))
     assert diff['added']==[] and diff['removed']==[] and diff['unknown_environments']==sorted([f'workload:docker:{CID}:site',f'workload:docker:{CID2}:site'])

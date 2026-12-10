@@ -102,13 +102,14 @@ def normalize(report):
             continue
         environments[key]=env
         dists=item.get('distributions')
+        env['rejected']=0
         if env['status']!='accessible':continue
         if not isinstance(dists,list):env['status']='unreadable';continue
         if len(dists)>MAX_DISTRIBUTIONS:dists=dists[:MAX_DISTRIBUTIONS];truncated=True;env['truncated']=True
         for dist in dists:
-            if not isinstance(dist,dict):rejected+=1;continue
+            if not isinstance(dist,dict):rejected+=1;env['rejected']+=1;continue
             name=normalize_name(dist.get('name'));version=dist.get('version');fmt=dist.get('format')
-            if name is None or not isinstance(version,str) or not VERSION.fullmatch(version) or fmt not in FORMATS:rejected+=1;continue
+            if name is None or not isinstance(version,str) or not VERSION.fullmatch(version) or fmt not in FORMATS:rejected+=1;env['rejected']+=1;continue
             installer=dist.get('installer')
             if installer is not None and (not isinstance(installer,str) or not INSTALLER.fullmatch(installer)):installer=None
             ckey=component_key(key,name)
@@ -116,11 +117,11 @@ def normalize(report):
                    'name':name,'reported_name':dist['name'],'version':version,'format':fmt,
                    'installer':installer.lower() if installer else None,
                    'purl':f'pkg:pypi/{name}@{version}'}
-            if ckey in conflicts:rejected+=1;continue
+            if ckey in conflicts:rejected+=1;env['rejected']+=1;continue
             if ckey in components:
                 old=components[ckey]
                 if (old['version'],old['format'])==(version,fmt):continue
-                del components[ckey];conflicts.add(ckey);rejected+=2;continue
+                del components[ckey];conflicts.add(ckey);rejected+=2;env['rejected']+=2;continue
             components[ckey]=value
     for env in environments.values():
         env['components']=sum(1 for c in components.values() if c['environment']==env['key'])
@@ -145,11 +146,15 @@ def normalize(report):
 def compare(previous,current):
     """Classify changes between two normalised inventories by component key.
 
-    Only environments that were accessible in both reports are compared, so an
-    environment that became unreadable is reported as ``unknown`` rather than
-    as every package being removed.
+    Only environments that were accessible and complete in both reports are
+    compared, so an environment that became unreadable is reported as
+    ``unknown`` rather than as every package being removed. An environment
+    with any skipped distribution record (malformed, or a name listed with
+    conflicting versions) is incomplete too: the skipped package may still be
+    installed, so its absence is unknown, not a removal or an addition.
     """
-    def readable(inv):return {e['key'] for e in inv['environments'] if e['status']=='accessible' and not e['truncated']}
+    def readable(inv):return {e['key'] for e in inv['environments']
+                              if e['status']=='accessible' and not e['truncated'] and not e.get('rejected')}
     both=readable(previous)&readable(current)
     old={c['key']:c for c in previous['components'] if c['environment'] in both}
     new={c['key']:c for c in current['components'] if c['environment'] in both}
