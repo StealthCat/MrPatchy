@@ -1,3 +1,14 @@
+## 1.201.2 — 2026-12-10
+
+1. [PR #2637](https://github.com/StealthCat/MrPatchy/pull/2637): Hardens the pure PyPI advisory matcher against malformed inventory fields and records. Non-list components, gaps or environments produce explicit gaps; malformed components are counted and skipped, and only string-keyed environment records can affect provenance. Valid peer results remain available. Compatibility: normalized inventory behavior is unchanged; malformed data that previously crashed or was silently skipped now yields fixed uncertainty gaps. Limits: the matcher remains unwired and does not read stored evidence or contact targets. No API, schema, dependency, authentication, scheduling or response-authorization change. (Fixes #2622; Refs #336)
+## 1.201.1 — 2026-12-10
+
+1. [PR #2631](https://github.com/StealthCat/MrPatchy/pull/2631): Adds a pure fleet container-workload coverage rollup for stored server evidence, with complete, partial, stale, unavailable and not-collected statuses; only fresh complete evidence can establish that a server has no workloads. Malformed workload or image rows make that server unavailable and cannot abort valid peers or count as empty. Images are deduplicated by immutable digest and explicitly marked not scanned, with coverage gaps retained. Compatibility: adds an unwired module, tests and checkpoint only; no runtime, API, schema, dependency, authentication, scheduling or response-authorization changes. Limits: no collection/API/UI integration or image-content scanning; Python/npm/JAR dependency rollups remain outside this slice. (Fixes #2615; Fixes #2620; Refs #336)
+
+## 1.201.0 — 2026-12-10
+
+1. [PR #2629](https://github.com/StealthCat/MrPatchy/pull/2629): SSH posture now checks the six evaluated settings against values found in standard sshd `Match` blocks; an unsafe override fails, and malformed or incomplete Match coverage withholds otherwise-passing rules. Adds Match-block count and coverage disclosure. Compatibility: older helper evidence without a Match report keeps its prior global-only verdict; collection remains read-only with no schema, authentication, scheduling or response-authorization change. Limits: Match criteria/per-connection applicability and alternate `sshd -f` config paths are not evaluated; validation uses fixtures, not real targets. (Fixes #2480; Refs #335)
+
 ## 1.200.0 — 2026-12-10
 
 1. [PR #2628](https://github.com/StealthCat/MrPatchy/pull/2628): Adds a pure OSV querybatch planning and pagination contract for PyPI dependencies; unanswered queries and unretrieved advisory records remain unknown, while malformed inventory gaps produce an explicit coverage gap. Compatibility: new unwired module and tests only; no runtime, API, schema or dependency changes. Limits: live OSV exchange, persistence and UI remain outside this change. (Fixes #2613; Fixes #2625; Refs #336)
