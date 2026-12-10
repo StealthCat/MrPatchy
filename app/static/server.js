@@ -186,7 +186,32 @@ function workloadsCard(data){
  const rows=(ev.workloads||[]).map(w=>`<tr><td>${esc(w.name)}</td><td>${esc(w.runtime)}</td><td>${w.state==='running'?'Running':'Stopped'}</td><td><code title="${esc(w.image_digest)}">${esc(w.image_digest.slice(0,19))}…</code></td><td>${w.image_tag?esc(w.image_tag):'<span class="help">No tag</span>'}</td></tr>`).join('');
  const table=rows?`<div class="table-wrap workload-table"><table><caption>Containers</caption><thead><tr><th scope="col">Name</th><th scope="col">Runtime</th><th scope="col">State</th><th scope="col">Image ID</th><th scope="col">Tag</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p>No containers were reported by the readable runtimes.</p>';
  const runtimes=(ev.runtimes||[]).map(r=>`<div><dt>${esc(r.runtime)}</dt><dd>${esc(runtimeText[r.status]||'Unknown')}</dd></div>`).join('');
- return `<section class="card" data-workloads><h3>Container workloads</h3><p><strong>${esc(states[data.state]||'Unknown')}</strong></p>${failure}<p class="help">Collected: ${when(ev.collected_at)} · Refreshes with each inventory refresh. Read-only; nothing is started, stopped or pulled.</p><dl class="server-facts">${runtimes}</dl>${table}<h4>Coverage gaps</h4><ul class="workload-gaps">${(ev.gaps||[]).map(g=>`<li>${esc(g)}</li>`).join('')}</ul><p class="help">${esc(data.coverage)}</p></section>`;
+ return `<section class="card" data-workloads><h3>Container workloads</h3><p><strong>${esc(states[data.state]||'Unknown')}</strong></p>${failure}<p class="help">Collected: ${when(ev.collected_at)} · Refreshes with each inventory refresh. Read-only; nothing is started, stopped or pulled.</p><dl class="server-facts">${runtimes}</dl>${table}${workloadChanges(ev)}<h4>Coverage gaps</h4><ul class="workload-gaps">${(ev.gaps||[]).map(g=>`<li>${esc(g)}</li>`).join('')}</ul><p class="help">${esc(data.coverage)}</p></section>`;
+}
+
+// Renders the stored comparison with the previous collection. Only the current
+// report's containers can be named; earlier names and images are not retained.
+function workloadChanges(ev){
+ const heading='<h4>Changes since the previous collection</h4>',c=ev.changes;
+ if(!c||typeof c!=='object')return `${heading}<p class="help" data-workload-changes="none">No previous collection is stored for comparison, so changes are not shown.</p>`;
+ const list=v=>Array.isArray(v)?v.filter(k=>typeof k==='string'):[];
+ const byKey=new Map((ev.workloads||[]).map(w=>[w.key,w]));
+ const image=d=>`<code title="${esc(d)}">${esc(String(d).slice(0,19))}…</code>`;
+ const earlier=key=>{const at=key.indexOf(':');return `${esc(key.slice(0,at))} container <code title="${esc(key.slice(at+1))}">${esc(key.slice(at+1,at+13))}</code>`;};
+ const current=key=>{const w=byKey.get(key);return w?`<strong>${esc(w.name)}</strong> <span class="help">(${esc(w.runtime)}, ${w.state==='running'?'running':'stopped'}, image ${image(w.image_digest)})</span>`:earlier(key);};
+ const pairs=(Array.isArray(c.replaced)?c.replaced:[]).filter(p=>Array.isArray(p)&&p.length===2&&p.every(k=>typeof k==='string'));
+ const replacedOld=new Set(pairs.map(p=>p[0])),replacedNew=new Set(pairs.map(p=>p[1]));
+ const items=[
+  ...pairs.map(([was,now])=>`<li><span class="workload-change">Replaced</span> ${current(now)} is a new container with the same name. Previous container: ${earlier(was)}.</li>`),
+  ...list(c.added).filter(k=>!replacedNew.has(k)).map(k=>`<li><span class="workload-change">Added</span> ${current(k)}</li>`),
+  ...list(c.changed).map(k=>`<li><span class="workload-change">State or image changed</span> ${current(k)}. The earlier state and image are not retained.</li>`),
+  ...list(c.removed).filter(k=>!replacedOld.has(k)).map(k=>`<li><span class="workload-change">No longer reported</span> ${earlier(k)}. Its earlier name and image are not retained.</li>`),
+  ...Object.entries(c.retagged&&typeof c.retagged==='object'?c.retagged:{}).map(([tag,digests])=>`<li><span class="workload-change">Tag moved</span> <code>${esc(tag)}</code> now labels a newly seen image ID ${list(digests).map(image).join(', ')} on this server. This is not the registry's current resolution.</li>`),
+ ];
+ const partial=ev.truncated||(ev.runtimes||[]).some(r=>r.status!=='accessible'||r.incomplete);
+ const scope=partial?'<p class="notice" role="note" data-workload-changes="partial">This comparison covers only the containers that readable runtimes reported. A container shown as no longer reported may still exist on a runtime that is not readable now, or past the listing limit.</p>':'';
+ const body=items.length?`<ul class="workload-changes" data-workload-changes="list">${items.join('')}</ul>`:'<p data-workload-changes="empty">No container changes were found between this collection and the previous one. Changes that happened and reverted between collections are not observed.</p>';
+ return `${heading}${scope}${body}`;
 }
 
 function serverOverviewDetails(data,hostId,section){
