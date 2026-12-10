@@ -18,6 +18,7 @@ from sqlalchemy import select
 from app import ai, ai_assessments, ai_budget, ai_claims, ai_pricing, ai_retry, ai_runs, worker
 from app.db import Behavior, Host, Session, Setting
 from app.security import seal
+from tests.budget_clock import DAY, MIDDAY, pin_midday_utc
 
 MODEL='gpt-6-astra'
 EVIDENCE={'executable':'/srv/fixture','sha256':'a'*64,'uid':'1000','identity_verified':True}
@@ -41,6 +42,16 @@ def seed(count=1,*,cap):
             s.add(Host(id='host-'+str(n),name='Fixture',address='192.0.2.1',fingerprint=''))
             s.add(Behavior(id='subject-'+str(n),host_id='host-'+str(n),evidence=dict(EVIDENCE,executable='/srv/fixture')))
         s.commit()
+
+
+@pytest.fixture(autouse=True)
+def midday_clock():
+    """Every test here expects its reservations to share one UTC window (#2556)."""
+    # A private MonkeyPatch is torn down after the test's own `monkeypatch`, which may
+    # shift this clock further to cross the reset deliberately.
+    with pytest.MonkeyPatch.context() as patch:
+        pin_midday_utc(patch)
+        yield
 
 
 class Provider:
@@ -149,6 +160,15 @@ def test_cap_deferred_followup_says_the_earlier_call_was_sent(admin,monkeypatch,
     for text in (analysis,listed['retry']['reason'],failed[0]):
         assert 'no provider request was sent' not in text.lower()
         assert 'first-stage provider call was sent' in text
+
+
+def test_reservations_start_far_from_the_utc_reset(admin):
+    # #2556: a run that straddled midnight UTC admitted the second reservation into a fresh day.
+    seed(cap=1)
+    offset=time.time()%DAY
+    assert MIDDAY<=offset<MIDDAY+3600
+    with Session() as s:
+        assert ai_budget.status(s)['next_reset']-time.time()>11*3600
 
 
 def test_cap_refusal_before_any_transmission_keeps_its_wording(admin,monkeypatch,ssh):
