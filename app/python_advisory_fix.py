@@ -67,7 +67,7 @@ def _accepted(advisories,ids):
 
 
 def _parsed_events(rng):
-    """Sorted (kind, key, text) events of a supported range, or None."""
+    """Sorted (kind, key, text) events of a range the matcher already evaluated."""
     events=[]
     for raw in rng.get('events',[]):
         kind,text=pam._event(raw)
