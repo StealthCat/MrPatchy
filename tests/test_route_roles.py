@@ -50,6 +50,7 @@ EXPECTED_ROLES = {
     ('POST','/api/hosts/{host_id}/actions/refresh'):'operator',
     ('POST','/api/hosts/{host_id}/actions/{action}'):'admin',
     ('GET','/api/hosts/{host_id}/backups'):'admin',
+    ('GET','/api/hosts/{host_id}/firmware/inventory'):'admin',
     ('GET','/api/hosts/{host_id}/connection'):'admin',
     ('PUT','/api/hosts/{host_id}/connection'):'admin',
     ('POST','/api/hosts/{host_id}/connection/test'):'admin',
