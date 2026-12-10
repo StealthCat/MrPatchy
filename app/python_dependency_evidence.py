@@ -5,8 +5,9 @@ here. Reads make no remote call. Only allow-listed reason codes are kept, never
 helper or transport error text. A failed, older or malformed collection never
 replaces the last verified report; it is shown separately as the latest attempt.
 
-Change comparison between reports is not stored yet: it waits for the
-``python_dependency_inventory.compare`` coverage fix (#2585).
+When a newer verified report replaces a stored one, ``changes`` records the
+``python_dependency_inventory.compare`` result against it (#2608). The first
+verified report has no baseline, so its ``changes`` is ``None``.
 """
 import time
 
@@ -69,7 +70,11 @@ def store(session,host_id,raw,now=None):
     if evidence is None:attempt={'at':now,'outcome':'failed','reason':reason}
     elif previous and evidence['collected_at']<=(row.collected_at or 0):
         attempt={'at':now,'outcome':'ignored_older','reason':None}
-    else:attempt={'at':now,'outcome':'stored','reason':None}
+    else:
+        # Environments that are unreadable or incomplete on either side are
+        # listed as unknown by compare(), never as removed or added packages.
+        evidence['changes']=inventory.compare(previous,evidence) if previous else None
+        attempt={'at':now,'outcome':'stored','reason':None}
     if row is None:
         row=HostPythonDependencies(host_id=host_id,evidence=None,collected_at=0,last_attempt=attempt);session.add(row)
     if attempt['outcome']=='stored':row.evidence=evidence;row.collected_at=evidence['collected_at']
