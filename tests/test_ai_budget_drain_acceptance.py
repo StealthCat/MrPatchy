@@ -18,9 +18,20 @@ from sqlalchemy import select
 from app import ai, ai_assessments, ai_budget, ai_claims, ai_pricing, ai_retry, ai_runs, worker, worker_registry
 from app.db import Behavior, Host, Session, Setting
 from app.security import seal
+from tests.budget_clock import pin_midday_utc
 
 MODEL='gpt-6-astra'
 EVIDENCE={'executable':'/srv/fixture','sha256':'a'*64,'uid':'1000','identity_verified':True}
+
+
+@pytest.fixture(autouse=True)
+def midday_clock():
+    """Reservations and status reads in each test here share one UTC daily-cap window (#2559)."""
+    # A private MonkeyPatch is torn down after the test's own `monkeypatch`, so a test
+    # that sets the clock itself still overrides this shift.
+    with pytest.MonkeyPatch.context() as patch:
+        pin_midday_utc(patch)
+        yield
 USAGE={'input_tokens':1000,'output_tokens':200,'total_tokens':1200,
        'input_tokens_details':{'cached_tokens':0,'cache_write_tokens':0},
        'output_tokens_details':{'reasoning_tokens':100}}
