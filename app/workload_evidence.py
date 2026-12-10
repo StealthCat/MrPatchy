@@ -72,7 +72,8 @@ def _gaps(normalized,runtimes,source_truncated):
         elif row['status']=='not_reported':gaps.append(f'{name} did not report; its workloads are unknown.')
         elif row['status']=='not_installed':gaps.append(f'{name} was not found at its standard paths.')
         if row.get('incomplete'):gaps.append(f'{name}: {INCOMPLETE_REASONS[row["incomplete"]]}; the list may be incomplete.')
-    if source_truncated:gaps.append(f'The server listed more than {workload_inventory.MAX_CONTAINERS} containers for a runtime; the inventory is incomplete.')
+    # normalize() already states the collector's truncation; keep a single copy.
+    if source_truncated and workload_inventory.SOURCE_TRUNCATED_GAP not in gaps:gaps.append(workload_inventory.SOURCE_TRUNCATED_GAP)
     return gaps
 
 
@@ -95,6 +96,7 @@ def classify(raw,now):
     return {'version':1,'collected_at':at,'runtimes':runtimes,'workloads':normalized['workloads'],
             'images':normalized['images'],'rejected':normalized['rejected'],
             'truncated':normalized['truncated'] or source_truncated,'source_truncated':source_truncated,
+            'workloads_truncated':normalized['workloads_truncated'],
             'gaps':_gaps(normalized,runtimes,source_truncated)},None
 
 

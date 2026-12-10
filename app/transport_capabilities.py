@@ -63,6 +63,7 @@ CAPABILITIES = MappingProxyType({
     'process-status': Capability('response', False, 'medium', SSH_ONLY),
     'process-suspend': Capability('response', True, 'medium', SSH_ONLY),
     'protected-patch': Capability('patch', True, 'large', SSH_ONLY),
+    'python-dependencies': Capability('inventory', False, 'large', SSH_ONLY),
     'quarantine-apply': Capability('response', True, 'medium', SSH_ONLY),
     'quarantine-audit': Capability('response', False, 'medium', SSH_ONLY),
     'quarantine-prepare': Capability('response', False, 'medium', SSH_ONLY),
