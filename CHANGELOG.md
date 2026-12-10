@@ -1,3 +1,7 @@
+## 1.196.2 — 2026-12-10
+
+1. [PR #2560](https://github.com/StealthCat/MrPatchy/pull/2560): Stabilize follow-up daily-cap acceptance tests against UTC midnight by pinning each test window at midday; the tests retain deliberate reset-crossing behavior. Compatibility: test and documentation changes only; no runtime, API, schema, or response-authorization change. Limits: sibling daily-cap suites remain tracked separately in P3 #2559.
+
 ## 1.196.1 — 2026-12-09
 
 1. [PR #2545](https://github.com/StealthCat/MrPatchy/pull/2545): Keep digest-pinned container repository references out of movable-tag and tag-movement reporting, including legacy stored workload evidence, while preserving local image IDs, genuine tags and saved records (#2544). Compatibility: no schema change; API projections now omit immutable references previously misreported as mutable tags. Limits: existing stored evidence is projected without rewriting it; broader #1943 and #336 collection/integration scope remains open.
