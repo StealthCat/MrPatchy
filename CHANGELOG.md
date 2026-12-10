@@ -1,3 +1,7 @@
+## 1.197.1 — 2026-12-10
+
+1. [PR #2586](https://github.com/StealthCat/MrPatchy/pull/2586): Treat Python environments with skipped malformed or conflicting distribution records as unknown during dependency comparison, avoiding false package additions or removals while preserving comparisons for unaffected environments. Compatibility: adds a per-environment rejected-record count to the pure inventory contract; no runtime, API, schema, collector, or UI change. Limits: this contract remains unwired; broader collection, storage, API/UI, and advisory work remains in #336. (Fixes #2585; Refs #336)
+
 ## 1.197.0 — 2026-12-10
 
 1. [PR #2573](https://github.com/StealthCat/MrPatchy/pull/2573): Add a read-only host Python distribution metadata action that scans fixed system site-packages and dist-packages roots, reads bounded metadata headers only, does not follow symlinks or import/execute packages, and reports unreadable or truncated coverage explicitly. Compatibility: new SSH-only inventory action; no existing caller, controller/API/schema/auth/scheduler or response-authorization change. Limits: virtualenvs, user and container environments are not covered; conflicting same-name dist-info/egg-info records remain withheld; controller storage, API/UI, SBOM and advisory matching remain in #336. (Fixes #2572, #2575; Refs #336)
