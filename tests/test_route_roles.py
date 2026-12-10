@@ -15,6 +15,7 @@ PASSWORD = os.environ['ADMIN_PASSWORD']
 EXPECTED_ROLES = {
     ('GET','/api/hosts/{host_id}/posture'):'viewer',
     ('GET','/api/hosts/{host_id}/workloads'):'viewer',
+    ('GET','/api/workload-images'):'viewer',
     ('PUT','/api/hosts/{host_id}/asset'):'admin',
     ('GET','/'):'public',
     ('GET','/api/ai/known-good/summary'):'admin',
