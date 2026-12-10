@@ -75,7 +75,8 @@ def test_compare_replacement_tag_movement_and_state_change():
     assert diff['added']==['docker:'+'3'*12] and diff['removed']==['docker:'+'1'*12]
     assert diff['changed']==['docker:'+'2'*12]
     assert diff['retagged']=={'app:1':[D2]}
-    assert wi.compare(old,old)=={'added':[],'removed':[],'replaced':[],'changed':[],'retagged':{}}
+    # podman reported inaccessible in report(): it is listed as not compared.
+    assert wi.compare(old,old)=={'added':[],'removed':[],'replaced':[],'changed':[],'retagged':{},'unknown_runtimes':['podman']}
 
 
 def test_conflicting_duplicate_identity_is_unknown_and_leaves_no_stale_image_link():
@@ -104,3 +105,61 @@ def test_tag_comparison_retains_every_new_observed_digest():
     old=wi.normalize(report(c(tag='app:latest')))
     new=wi.normalize(report(c(cid='2'*12,digest=D2,tag='app:latest'),c(cid='3'*12,digest=d3,tag='app:latest')))
     assert wi.compare(old,new)['retagged']=={'app:latest':[D2,d3]}
+
+
+# Issue #2590: a runtime that was not fully read is not compared.
+WEB='docker:'+'1'*12
+DB='podman:'+'2'*12
+
+
+def both(*extra,docker=True,podman=True):
+    return wi.normalize(report(c(),c('2'*12,'db',runtime='podman'),*extra,docker=docker,podman=podman))
+
+
+def test_inaccessible_runtime_is_unknown_not_removed_or_added():
+    full=both();partial=wi.normalize(report(c('2'*12,'db',runtime='podman'),docker=False,podman=True))
+    for diff in (wi.compare(full,partial),wi.compare(partial,full)):
+        assert diff['removed']==[] and diff['added']==[] and diff['unknown_runtimes']==['docker']
+    gone=wi.normalize(report(c('2'*12,'db',runtime='podman'),docker=True,podman=True))
+    assert wi.compare(full,gone)['removed']==[WEB] and wi.compare(gone,full)['added']==[WEB]
+    assert wi.compare(full,gone)['unknown_runtimes']==[]
+
+
+def test_skipped_records_and_truncation_make_every_runtime_unknown():
+    full=both()
+    skipped=wi.normalize(report(c('2'*12,'db',runtime='podman'),c(digest='bad'),docker=True,podman=True))
+    assert skipped['rejected']==1
+    conflict=wi.normalize(report(c('2'*12,'db',runtime='podman'),c('3'*12,'x'),c('3'*12,'x',digest=D2),docker=True,podman=True))
+    assert conflict['rejected']==2
+    for current in (skipped,conflict):
+        diff=wi.compare(full,current)
+        assert diff['removed']==[] and diff['added']==[] and diff['unknown_runtimes']==['docker','podman']
+    many=[c('%012x'%(i+16),'w%d'%i) for i in range(wi.MAX_CONTAINERS)]
+    cut=wi.normalize(report(c('2'*12,'db',runtime='podman'),*many,docker=True,podman=True))
+    assert cut['workloads_truncated'] and WEB not in {w['key'] for w in cut['workloads']}
+    assert wi.compare(full,cut)['removed']==[] and wi.compare(full,cut)['unknown_runtimes']==['docker','podman']
+
+
+def test_tag_overflow_alone_keeps_the_comparison():
+    tagged=[c(f'{i:012x}',name='w'+str(i),tag='app:'+str(i)) for i in range(16,16+wi.MAX_TAGS+1)]
+    old=wi.normalize(report(c(),*tagged));new=wi.normalize(report(*tagged))
+    assert new['truncated'] and not new['workloads_truncated']
+    assert wi.compare(old,new)['removed']==[WEB]
+
+
+def test_stored_runtime_rows_with_incomplete_listing_are_unknown():
+    def evidence(workloads,incomplete=None,**extra):
+        docker={'runtime':'docker','status':'accessible'}
+        if incomplete:docker['incomplete']=incomplete
+        return {'runtimes':[docker,{'runtime':'podman','status':'accessible'}],'workloads':workloads,'images':[],
+                'rejected':0,'truncated':False,'source_truncated':False,**extra}
+    full=both();old=evidence(full['workloads'])
+    only_db=[w for w in full['workloads'] if w['runtime']=='podman']
+    assert wi.compare(old,evidence(only_db))['removed']==[WEB]
+    diff=wi.compare(old,evidence(only_db,'changed_during_collection'))
+    assert diff['removed']==[] and diff['unknown_runtimes']==['docker']
+    assert wi.compare(old,evidence(only_db,source_truncated=True))['unknown_runtimes']==['docker','podman']
+    # Evidence stored before #2590 has no workloads_truncated flag; its combined flag still counts.
+    legacy=evidence(only_db,truncated=True)
+    assert wi.compare(old,legacy)['removed']==[]
+    assert wi.covered_runtimes(None)==set() and wi.covered_runtimes({'runtimes':'x','rejected':0,'truncated':False})==set()

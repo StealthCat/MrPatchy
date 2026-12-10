@@ -92,19 +92,48 @@ def normalize(report):
     if truncated:gaps.append(f'More than {MAX_CONTAINERS} containers were reported; the inventory is incomplete.')
     if tags_truncated:gaps.append(f'More than {MAX_TAGS} tags were reported for an image; tag coverage is incomplete.')
     return {'runtimes':runtimes,'workloads':sorted(workloads.values(),key=lambda w:w['key']),
-            'images':sorted(images.values(),key=lambda i:i['digest']),'rejected':rejected,'truncated':truncated or tags_truncated,'gaps':gaps}
+            'images':sorted(images.values(),key=lambda i:i['digest']),'rejected':rejected,'truncated':truncated or tags_truncated,
+            'workloads_truncated':truncated,'gaps':gaps}
+
+
+def covered_runtimes(inventory):
+    """Runtimes whose workload list in this inventory is complete.
+
+    A runtime is covered only when it was accessible and not marked incomplete,
+    and the report was neither truncated nor had skipped (malformed, unattributable
+    or conflicting) container records. A skipped record cannot be attributed to a
+    runtime safely, so it makes every runtime in that report uncovered. Accepts
+    ``normalize()`` output (a runtime map) and stored evidence (runtime rows).
+    """
+    if not isinstance(inventory,dict):return set()
+    # Tag overflow drops no workload; only a cut container list does. Older stored
+    # evidence has no separate flag, so its combined ``truncated`` is used.
+    cut=inventory.get('workloads_truncated',inventory.get('truncated'))
+    if cut is not False or inventory.get('source_truncated',False) is not False or inventory.get('rejected')!=0:return set()
+    raw=inventory.get('runtimes')
+    if isinstance(raw,dict):
+        return {name for name in RUNTIMES if raw.get(name)=='accessible'}
+    if isinstance(raw,list):
+        return {row['runtime'] for row in raw if isinstance(row,dict) and row.get('runtime') in RUNTIMES
+                and row.get('status')=='accessible' and not row.get('incomplete')}
+    return set()
 
 
 def compare(previous,current):
     """Classify changes between two normalised inventories by workload identity.
 
-    ``replaced`` is a container whose name persists under a new id; ``retagged``
-    lists every newly observed digest for an image tag. It does not assert the
-    current registry resolution of that movable label. Neither is conflated
-    with an unchanged workload.
+    ``removed`` needs the runtime to be fully covered in the current report and
+    ``added`` needs it fully covered in the previous one, so an unreadable,
+    incomplete or truncated listing is reported in ``unknown_runtimes`` rather
+    than as containers disappearing or appearing. ``replaced`` is a container
+    whose name persists under a new id; ``retagged`` lists every newly observed
+    digest for an image tag. It does not assert the current registry resolution
+    of that movable label. Neither is conflated with an unchanged workload.
     """
     old={w['key']:w for w in previous['workloads']};new={w['key']:w for w in current['workloads']}
-    added=sorted(set(new)-set(old));removed=sorted(set(old)-set(new))
+    before=covered_runtimes(previous);after=covered_runtimes(current)
+    added=sorted(k for k in set(new)-set(old) if new[k]['runtime'] in before)
+    removed=sorted(k for k in set(old)-set(new) if old[k]['runtime'] in after)
     by_name={}
     for k in removed:by_name.setdefault((old[k]['runtime'],old[k]['name']),[]).append(k)
     replacements={}
@@ -120,4 +149,5 @@ def compare(previous,current):
         for tag in image['tags']:
             if tag in tags and image['digest'] not in tags[tag]:moved.setdefault(tag,set()).add(image['digest'])
     return {'added':added,'removed':removed,'replaced':[list(p) for p in replaced],'changed':changed,
-            'retagged':{tag:sorted(digests) for tag,digests in sorted(moved.items())}}
+            'retagged':{tag:sorted(digests) for tag,digests in sorted(moved.items())},
+            'unknown_runtimes':[name for name in RUNTIMES if name not in before&after]}

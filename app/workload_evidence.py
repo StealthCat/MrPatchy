@@ -95,6 +95,7 @@ def classify(raw,now):
     return {'version':1,'collected_at':at,'runtimes':runtimes,'workloads':normalized['workloads'],
             'images':normalized['images'],'rejected':normalized['rejected'],
             'truncated':normalized['truncated'] or source_truncated,'source_truncated':source_truncated,
+            'workloads_truncated':normalized['workloads_truncated'],
             'gaps':_gaps(normalized,runtimes,source_truncated)},None
 
 
