@@ -1,3 +1,7 @@
+## 1.197.0 — 2026-12-10
+
+1. [PR #2573](https://github.com/StealthCat/MrPatchy/pull/2573): Add a read-only host Python distribution metadata action that scans fixed system site-packages and dist-packages roots, reads bounded metadata headers only, does not follow symlinks or import/execute packages, and reports unreadable or truncated coverage explicitly. Compatibility: new SSH-only inventory action; no existing caller, controller/API/schema/auth/scheduler or response-authorization change. Limits: virtualenvs, user and container environments are not covered; conflicting same-name dist-info/egg-info records remain withheld; controller storage, API/UI, SBOM and advisory matching remain in #336. (Fixes #2572, #2575; Refs #336)
+
 ## 1.196.5 — 2026-12-10
 
 1. [PR #2571](https://github.com/StealthCat/MrPatchy/pull/2571): Keep the confirmed lease-reset, pause, drain, bounded-ledger admission and response-retention tests within a stable midday-UTC budget window while preserving deliberate reset-crossing coverage and leaving the already guarded cap-contention suite unchanged (Fixes #2559). Compatibility: test and checkpoint documentation only; no runtime, API, schema, role, scheduler or response-authorization change. Limits: no product behavior changes.
