@@ -134,12 +134,28 @@ def test_complete_matching_overrides_and_legacy_evidence_pass():
     {"complete":True,"blocks":1,"overrides":{"x11forwarding":"no"}},{"complete":True,"blocks":1,"overrides":{"x11forwarding":["no","no"]}},
     {"complete":True,"blocks":1,"overrides":{"x11forwarding":["No"]}},{"complete":True,"blocks":1,"overrides":{"x11forwarding":["n o"]}},
     {"complete":True,"blocks":0,"overrides":{"x11forwarding":["no"]}},{"complete":True,"blocks":1,"overrides":{},"extra":1},
+    {"complete":True,"blocks":1,"overrides":{"passwordauthentication":[[]]}},
+    {"complete":True,"blocks":1,"overrides":{"passwordauthentication":[{}]}},
+    {"complete":True,"blocks":1,"overrides":{"passwordauthentication":["no",["no"]]}},
+    {"complete":True,"blocks":1,"overrides":{"passwordauthentication":[{"no":1},"no"]}},
 ])
 def test_malformed_match_reports_are_incomplete_without_touching_global_settings(raw):
     value=posture_evidence.normalize({"version":1,"collected_at":NOW-60,"settings":GOOD,"match":raw})
     assert value["settings"]==GOOD and "error" not in value
     assert value["match"]["complete"] is False and value["match"]["overrides"]=={}
     assert posture.evaluate_ssh(value,NOW)["state"]=="unknown"
+
+
+@pytest.mark.parametrize("items",[[[]],[{}],[["no"]],["no",{}]])
+def test_unhashable_match_values_keep_global_evidence_and_failures(items):
+    # #2480 review: a nested list/dict raised TypeError in the duplicate check before item validation.
+    raw={"complete":True,"blocks":1,"overrides":{"passwordauthentication":items}}
+    assert posture_evidence.normalize_match(raw)=={"complete":False,"blocks":1,"overrides":{}}
+    value=posture_evidence.normalize({"version":1,"collected_at":NOW-60,"settings":GOOD,"match":raw})
+    assert value["settings"]==GOOD and value["match"]["complete"] is False
+    assert states(posture.evaluate_ssh(value,NOW))["passwordauthentication"]=="unknown"
+    failing=posture_evidence.normalize({"version":1,"collected_at":NOW-60,"settings":dict(GOOD,passwordauthentication="yes"),"match":raw})
+    assert states(posture.evaluate_ssh(failing,NOW))["passwordauthentication"]=="fail"
 
 
 def test_unexpected_override_words_are_kept_and_fail():

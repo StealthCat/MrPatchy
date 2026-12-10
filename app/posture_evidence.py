@@ -55,9 +55,11 @@ def normalize_match(raw):
     clean={}
     for key in sorted(overrides):
         items=overrides[key]
-        if (not isinstance(items,list) or not 0<len(items)<=MATCH_MAX_VALUES or len(set(items))!=len(items) or
+        # Validate every item before the duplicate check: set() raises TypeError on a nested list or dict.
+        if (not isinstance(items,list) or not 0<len(items)<=MATCH_MAX_VALUES or
                 not all(isinstance(item,str) and 0<len(item)<=64 and item.isascii() and
-                        all(ch.islower() or ch.isdigit() or ch=='-' for ch in item) for item in items)):
+                        all(ch.islower() or ch.isdigit() or ch=='-' for ch in item) for item in items) or
+                len(set(items))!=len(items)):
             return dict(incomplete,blocks=blocks)
         clean[key]=list(items)
     return {'complete':raw['complete'],'blocks':blocks,'overrides':clean}
