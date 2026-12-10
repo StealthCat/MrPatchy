@@ -1,3 +1,7 @@
+## 1.198.2 — 2026-12-10
+
+1. [PR #2558](https://github.com/StealthCat/MrPatchy/pull/2558): Add a bounded, pure PyPI advisory-matching contract for normalized Python dependency components, including PEP 440 ordering, OSV `ECOSYSTEM` ranges and explicit versions. Unsupported ranges and legacy or unparseable versions remain `unknown`, never unaffected, and inventory coverage gaps are preserved. Compatibility: adds an unwired module without changing runtime behavior, APIs, schemas or dependencies. Limits: does not retrieve/store advisories or connect collection, API or UI; distribution provenance is not handled and remains tracked by [#2605](https://github.com/StealthCat/MrPatchy/issues/2605). (Fixes #2557; Refs #336)
+
 ## 1.198.1 — 2026-12-10
 
 1. [PR #2604](https://github.com/StealthCat/MrPatchy/pull/2604): Collapse same-version `dist-info` and `egg-info` records for one Python distribution into one component, preferring `dist-info` regardless of report order; different versions remain conflicts, so Debian/Ubuntu system environments remain comparable without hiding installed packages. Compatibility: output shape unchanged; inventories that previously classified the pair as conflicting now expose one component. No schema, UI, role, scheduling or response-authorization change. Limits: OS-package linkage, comparison presentation and broader environment coverage remain under #336. (Fixes #2603; Refs #336)
