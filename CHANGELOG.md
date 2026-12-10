@@ -1,3 +1,7 @@
+## 1.196.5 — 2026-12-10
+
+1. [PR #2571](https://github.com/StealthCat/MrPatchy/pull/2571): Keep the confirmed lease-reset, pause, drain, bounded-ledger admission and response-retention tests within a stable midday-UTC budget window while preserving deliberate reset-crossing coverage and leaving the already guarded cap-contention suite unchanged (Fixes #2559). Compatibility: test and checkpoint documentation only; no runtime, API, schema, role, scheduler or response-authorization change. Limits: no product behavior changes.
+
 ## 1.196.4 — 2026-12-10
 
 1. [PR #2568](https://github.com/StealthCat/MrPatchy/pull/2568): Keep daily-cap lease-acceptance tests, including the crash-worker subprocess, inside one midday-UTC window while preserving the hung-worker case's deliberate reset crossing (Fixes #2566; part of #2559). Compatibility: tests and checkpoint documentation only; no runtime, API, schema, role, scheduler or response-authorization change. Limits: parent #2559 remains open for lease-reset non-crossing cases and exposure review of sibling suites.
