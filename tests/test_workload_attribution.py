@@ -205,3 +205,37 @@ def test_identities_for_a_skipped_malformed_workload_are_rejected_not_linked():
     assert result['links']==[{'workload':A,'observation':'o1','pid':10,'image_digest':D1}]
     assert [w['key'] for w in result['workloads']]==[A]
     assert result['rejected']==2
+
+
+@pytest.mark.parametrize('row',[
+    {'key':B,'state':'running'},
+    {'key':B,'state':'running','pids':None},
+    {'key':B,'state':'running','pids':10},
+    {'key':B,'state':'running','pids':'10'},
+    {'key':B,'state':'running','pids':{'10':1}},
+    {'key':B,'state':'running','pids':(10,)},
+    {'key':7,'state':'running','pids':[10]},
+    {'state':'running','pids':[10]},
+    {'key':B,'state':'paused','pids':[10]},
+    {'key':B,'pids':[10]},
+    'docker:222222222222',
+    None,
+    [B],
+])
+def test_malformed_workload_rows_are_skipped_and_counted(row):
+    inv=inventory()
+    inv['workloads'].append(row)
+    result=wa.attribute(inv,{A:[ident()]},[obs()])
+    good=wa.attribute(inventory(),{A:[ident()]},[obs()])
+    assert result['links']==good['links']
+    assert result['workloads']==good['workloads']
+    assert result['rejected']==good['rejected']+1
+
+
+def test_duplicate_workload_keys_are_withheld_and_counted():
+    inv=inventory()
+    inv['workloads'].append(dict(inv['workloads'][0],pids=[20]))
+    result=wa.attribute(inv,{A:[ident()]},[obs()])
+    assert result['links']==[] and result['workloads']==[]
+    # both duplicate rows, plus the identity claimed for the withheld key
+    assert result['rejected']==3

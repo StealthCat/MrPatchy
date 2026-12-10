@@ -47,16 +47,21 @@ def _valid_pids(pids):
 def _workloads(inventory):
     """Return ``(workloads by key, rejected count)``.
 
-    A row whose ``pids`` is not a list of bounded non-bool integers is skipped and
-    counted, so one malformed row cannot abort attribution of its valid peers.
+    Every row that is not a dict with a string ``key``, a known ``state`` and a
+    ``pids`` list of bounded non-bool integers is skipped and counted, so one
+    malformed row cannot abort or silently shrink attribution of its valid peers.
+    Rows that repeat a key are all withheld and counted, never guessed between.
     """
     items=inventory.get('workloads') if isinstance(inventory,dict) else None
-    result={};rejected=0
+    result={};rejected=0;duplicates=set()
     for item in items if isinstance(items,list) else []:
-        if (isinstance(item,dict) and isinstance(item.get('key'),str) and item.get('state') in ('running','stopped')
-                and isinstance(item.get('pids'),list)):
-            if not _valid_pids(item['pids']):rejected+=1;continue
-            result[item['key']]=item
+        if not (isinstance(item,dict) and isinstance(item.get('key'),str) and item.get('state') in ('running','stopped')
+                and _valid_pids(item.get('pids'))):
+            rejected+=1;continue
+        key=item['key']
+        if key in duplicates:rejected+=1;continue
+        if key in result:del result[key];duplicates.add(key);rejected+=2;continue
+        result[key]=item
     return result,rejected
 
 
