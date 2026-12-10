@@ -1,3 +1,7 @@
+## 1.200.0 — 2026-12-10
+
+1. [PR #2628](https://github.com/StealthCat/MrPatchy/pull/2628): Adds a pure OSV querybatch planning and pagination contract for PyPI dependencies; unanswered queries and unretrieved advisory records remain unknown, while malformed inventory gaps produce an explicit coverage gap. Compatibility: new unwired module and tests only; no runtime, API, schema or dependency changes. Limits: live OSV exchange, persistence and UI remain outside this change. (Fixes #2613; Fixes #2625; Refs #336)
+
 ## 1.199.0 — 2026-12-10
 
 1. [PR #2623](https://github.com/StealthCat/MrPatchy/pull/2623): Add a pure fleet coverage rollup for stored Python dependency evidence, classifying servers as complete, partial, stale, unavailable or not collected; only complete evidence can establish an empty dependency set. Malformed component links and oversized time inputs no longer abort peer results. Compatibility: adds an unwired module without changing runtime behavior, APIs, schemas or dependencies. Limits: no API/UI; virtualenv and workload environments remain outside collector coverage. (Fixes #2616; Fixes #2619; Refs #336)
