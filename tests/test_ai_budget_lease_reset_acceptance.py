@@ -17,6 +17,7 @@ from sqlalchemy import select
 
 from app import ai, ai_assessments, ai_budget, ai_runs, worker
 from app.db import Behavior, Session, Setting
+from tests.budget_clock import pin_midday_utc
 from tests.test_ai_budget_lease_acceptance import (
     EVIDENCE,
     MODEL,
@@ -30,6 +31,16 @@ from tests.test_ai_budget_lease_acceptance import (
     ssh,  # noqa: F401 - pytest fixture
     start,
 )
+
+
+@pytest.fixture(autouse=True)
+def midday_clock():
+    """Everything before `cross_reset` in each test here shares one UTC daily-cap window (#2559)."""
+    # A private MonkeyPatch is torn down after the test's own `monkeypatch`, so a test
+    # that sets the clock itself (as `cross_reset` does) still overrides this shift.
+    with pytest.MonkeyPatch.context() as patch:
+        pin_midday_utc(patch)
+        yield
 
 
 def cross_reset(monkeypatch):
