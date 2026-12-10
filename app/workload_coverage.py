@@ -51,6 +51,25 @@ def _uncovered_runtimes(evidence):
                   if name not in covered and seen.get(name,{}).get('status')!='not_installed')
 
 
+def _match(value,pattern):
+    return isinstance(value,str) and pattern.fullmatch(value) is not None
+
+
+def _rows_valid(workloads,images):
+    """Every field the rollup reads must have its stored type and identity (#2620).
+
+    A row missing its runtime, container ID, state or image digest cannot be
+    attributed, so the whole report is malformed rather than counted or empty."""
+    if not isinstance(workloads,list) or not isinstance(images,list):return False
+    for item in workloads:
+        if (not isinstance(item,dict) or not isinstance(item.get('runtime'),str) or item['runtime'] not in workload_inventory.RUNTIMES
+                or not isinstance(item.get('state'),str) or item['state'] not in workload_inventory.STATES
+                or not _match(item.get('container_id'),workload_inventory.CONTAINER_ID)
+                or not _match(item.get('image_digest'),workload_inventory.IMAGE_DIGEST)):
+            return False
+    return all(isinstance(image,dict) and _match(image.get('digest'),workload_inventory.IMAGE_DIGEST) for image in images)
+
+
 def _classify(report,now,max_age):
     """Return ``(status, reasons, evidence or None, uncovered runtimes)`` for one server."""
     if not isinstance(report,dict) or report.get('state') not in ('not_collected','unavailable','stale','current'):
@@ -63,8 +82,7 @@ def _classify(report,now,max_age):
     at=_finite(evidence.get('collected_at'))
     workloads=evidence.get('workloads');images=evidence.get('images')
     uncovered=_uncovered_runtimes(evidence)
-    if (at is None or at<=0 or uncovered is None or not isinstance(workloads,list) or not isinstance(images,list)
-            or not all(isinstance(w,dict) for w in workloads) or not all(isinstance(i,dict) for i in images)):
+    if at is None or at<=0 or uncovered is None or not _rows_valid(workloads,images):
         return 'unavailable',['malformed'],None,[]
     if at>now+workload_evidence.FUTURE_SKEW:return 'unavailable',['future'],None,[]
     reasons=[]
@@ -106,12 +124,8 @@ def summarize(reports,now,max_age):
                 if item.get('incomplete'):runtime_counts[item['runtime']]['incomplete']+=1
             for name in workload_inventory.RUNTIMES:
                 if name not in {item['runtime'] for item in evidence['runtimes']}:runtime_counts[name]['not_reported']+=1
-            for item in evidence['workloads']:
-                if item.get('state') in workload_counts:workload_counts[item['state']]+=1
-            for image in evidence['images']:
-                digest=image.get('digest')
-                if isinstance(digest,str) and workload_inventory.IMAGE_DIGEST.fullmatch(digest):
-                    images.setdefault(digest,set()).add(server_id)
+            for item in evidence['workloads']:workload_counts[item['state']]+=1
+            for image in evidence['images']:images.setdefault(image['digest'],set()).add(server_id)
         servers.append(row)
         if status=='complete':
             if row['workloads']==0:empty.append(server_id)

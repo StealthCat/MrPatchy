@@ -143,7 +143,37 @@ def test_duplicate_digest_across_servers_counts_servers_once():
 
 def test_invalid_digest_in_stored_image_is_not_counted():
     ev=evidence([container('a',IMG_1)]);ev['images']=[dict(ev['images'][0],digest='latest')]
-    assert run({'s':current(ev)})['images']==[]
+    out=run({'s':current(ev)})
+    assert out['images']==[] and out['servers'][0]['reasons']==['malformed']
+
+
+def _workload(ev,**change):
+    return dict(ev,workloads=[dict(ev['workloads'][0],**change)])
+
+
+@pytest.mark.parametrize('mutate',[
+    # #2620: the three reported cases.
+    lambda ev:dict(ev,workloads=[{'state':[]}],images=[]),
+    lambda ev:dict(ev,workloads=[],images=[{}]),
+    lambda ev:dict(ev,workloads=[{}]),
+    # Wrong-type or missing fields the rollup reads.
+    lambda ev:_workload(ev,state=[]),lambda ev:_workload(ev,state={}),lambda ev:_workload(ev,state='paused'),
+    lambda ev:_workload(ev,runtime=['docker']),lambda ev:_workload(ev,runtime='lxc'),
+    lambda ev:_workload(ev,container_id=None),lambda ev:_workload(ev,container_id=['a'*12]),
+    lambda ev:_workload(ev,image_digest={}),lambda ev:_workload(ev,image_digest='latest'),
+    lambda ev:dict(ev,images=[dict(ev['images'][0],digest=[IMG_1])]),
+    lambda ev:dict(ev,images=[dict(ev['images'][0],digest=None)]),
+    lambda ev:dict(ev,images=ev['images']+['x']),
+])
+def test_malformed_rows_are_unavailable_and_keep_a_valid_peer(mutate):
+    good=evidence([container('a',IMG_1),container('b',IMG_1,state='stopped'),container('c',IMG_2)])
+    out=run({'bad':current(mutate(evidence([container('d',IMG_1)]))),'good':current(good)})
+    bad=next(row for row in out['servers'] if row['server_id']=='bad')
+    assert bad['status']=='unavailable' and bad['reasons']==['malformed'] and bad['workloads'] is None
+    assert out['servers_without_workloads']==[] and out['complete'] is False
+    assert [row['server_id'] for row in out['unknown']]==['bad']
+    assert out['counts']['complete']==1 and out['workloads']=={'running':2,'stopped':1}
+    assert out['images']==[{'digest':IMG_1,'servers':1,'scanned':False},{'digest':IMG_2,'servers':1,'scanned':False}]
 
 
 def test_unknown_rows_carry_reasons_without_runtime_text():
