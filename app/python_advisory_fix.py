@@ -16,7 +16,8 @@ Per component with at least one ``affected`` result:
   event, or the version is affected only through an explicit ``versions`` list,
   so no fixed release can be derived.
 * ``undecided``: some supplied advisory cannot be decided for the installed
-  version or a candidate. Never reported as a fix.
+  version or a candidate. Never reported as a fix, and it takes precedence
+  over ``no_fix_listed`` whatever the advisory id order.
 * ``vendor_managed``: the component is distribution-managed; its remediation
   comes from the OS package advisory result, not PyPI ranges.
 
@@ -47,11 +48,16 @@ def _clean_inventory(inventory):
         if (not isinstance(comp,dict) or not isinstance(comp.get('key'),str) or not comp['key']
                 or not isinstance(comp.get('name'),str) or not isinstance(comp.get('version'),str)
                 or (comp.get('installer') is not None and not isinstance(comp.get('installer'),str))
+                or (comp.get('environment') is not None and not isinstance(comp.get('environment'),str))
                 or comp['key'] in seen):
             skipped+=1;continue
         seen.add(comp['key']);comps.append(comp)
-    envs=[e for e in envs if isinstance(e,dict) and isinstance(e.get('key'),str)
-          and (e.get('path') is None or isinstance(e.get('path'),str))]
+    # A malformed environment row could hide a distribution path, so it is dropped
+    # and makes coverage incomplete rather than being filtered silently.
+    valid=[e for e in envs if isinstance(e,dict) and isinstance(e.get('key'),str)
+           and (e.get('path') is None or isinstance(e.get('path'),str))]
+    if len(valid)!=len(envs):malformed=True
+    envs=valid
     if any(not isinstance(g,str) for g in gaps):malformed=True
     return {'components':comps,'environments':envs,'gaps':[g for g in gaps if isinstance(g,str)]},skipped,malformed
 
@@ -112,12 +118,16 @@ def _target(component,entries):
     text=component['version'];candidate=pam.version_key(text)
     if candidate is None:return 'undecided',None,f'installed version {text!r} is not PEP 440'
     for _ in range(MAX_STEPS):
-        best=None
+        # Evaluate every entry before deciding, so the outcome never depends on
+        # advisory id order: any unknown entry wins, then any entry without a fix.
+        best=None;unknown=None;nofix=None
         for adv_id,entry in entries:
             outcome,detail=_entry_step(candidate,text,entry)
-            if outcome=='unknown':return 'undecided',None,f'{adv_id} cannot be decided at {text}: {detail}'
-            if outcome=='nofix':return 'no_fix_listed',None,f'{adv_id} affects {text} and {detail}'
+            if outcome=='unknown' and unknown is None:unknown=f'{adv_id} cannot be decided at {text}: {detail}'
+            if outcome=='nofix' and nofix is None:nofix=f'{adv_id} affects {text} and {detail}'
             if outcome=='fix' and (best is None or detail[0]>best[0]):best=detail
+        if unknown is not None:return 'undecided',None,unknown
+        if nofix is not None:return 'no_fix_listed',None,nofix
         if best is None:
             if text==component['version']:return 'undecided',None,'no supplied advisory affects the installed version'
             return 'fix_available',text,f'{text} is outside every supplied advisory range and listed version'

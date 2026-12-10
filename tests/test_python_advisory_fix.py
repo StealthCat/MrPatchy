@@ -183,3 +183,47 @@ def test_unknown_pair_elsewhere_keeps_the_result_incomplete():
     semver=advisory('GHSA-aaaa-bbbb-0009',name='flask',ranges=(({'introduced':'0'},{'fixed':'9'}),),range_type='SEMVER')
     out=fix.targets(inventory(('requests','2.31.0'),('flask','3.0.0')),[advisory(),semver])
     assert [r['target'] for r in out['results']]==['2.32.0'] and out['complete'] is False
+
+
+# Review findings on exact head 2b625c7 (issue #2642 acceptance).
+
+@pytest.mark.parametrize('link',[[],{},7,('e',)])
+def test_malformed_environment_link_is_skipped_not_raised(link):
+    inv=inventory(('requests','2.31.0'),('flask','2.0.0'))
+    next(c for c in inv['components'] if c['name']=='requests')['environment']=link
+    out=fix.targets(inv,[advisory(),advisory('GHSA-aaaa-bbbb-0002',name='flask',
+                                            ranges=(({'introduced':'0'},{'fixed':'2.2.5'}),))])
+    assert out['complete'] is False
+    assert any('malformed or duplicate component' in g for g in out['gaps'])
+    # The valid sibling is still decided; the malformed one is never reported as fixed.
+    assert [r['name'] for r in out['results']]==['flask']
+
+
+@pytest.mark.parametrize('bad_env',[{'key':[],'path':'/usr/lib/python3/dist-packages'},
+                                    {'key':'other','path':7},'not-a-row',None])
+def test_malformed_environment_row_makes_coverage_incomplete(bad_env):
+    inv=inventory(('requests','2.31.0'))
+    inv['environments'].append(bad_env)
+    out=fix.targets(inv,[advisory()])
+    assert out['complete'] is False
+    assert any('inventory structure' in g for g in out['gaps'])
+    assert out['results'][0]['status']=='fix_available'
+
+
+@pytest.mark.parametrize('open_id,unknown_id',[('GHSA-aaaa-bbbb-0001','GHSA-aaaa-bbbb-0002'),
+                                               ('GHSA-aaaa-bbbb-0002','GHSA-aaaa-bbbb-0001')])
+def test_unknown_advisory_wins_over_no_fix_in_either_id_order(open_id,unknown_id):
+    opened=advisory(open_id,ranges=(({'introduced':'0'},),))
+    unknown=advisory(unknown_id,ranges=(({'introduced':'0'},{'fixed':'3.0'}),),range_type='SEMVER')
+    out,res=one('2.31.0',[opened,unknown])
+    assert res['status']=='undecided' and res['target'] is None
+    assert unknown_id in res['reason'] and out['complete'] is False
+
+
+@pytest.mark.parametrize('first',[0,1])
+def test_no_fix_wins_over_fix_in_either_id_order(first):
+    ids=['GHSA-aaaa-bbbb-0001','GHSA-aaaa-bbbb-0002']
+    opened=advisory(ids[first],ranges=(({'introduced':'0'},),))
+    fixed=advisory(ids[1-first])
+    _,res=one('2.31.0',[opened,fixed])
+    assert (res['status'],res['target'])==('no_fix_listed',None)
