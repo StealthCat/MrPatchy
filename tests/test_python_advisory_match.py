@@ -347,3 +347,62 @@ def test_distribution_managed_component_inside_a_debian_based_container_is_withh
 ])
 def test_provenance_classification_is_strict(component,path,expected):
     assert pam.provenance(component,path)[0]==expected
+
+
+# --- Malformed inventory records (issue #2622) -------------------------------
+
+def _good():
+    return inventory(('requests','2.0'))
+
+
+def _baseline():
+    return pam.match(_good(),[advisory()])['results']
+
+
+@pytest.mark.parametrize('name',['components','gaps','environments'])
+@pytest.mark.parametrize('value',[5,None,'x',{'a':1}])
+def test_non_list_inventory_field_is_a_gap_not_an_error(name,value):
+    inv=_good();inv[name]=value
+    out=pam.match(inv,[advisory()])
+    assert any(g.startswith(f'Inventory field(s) {name} were not lists') for g in out['gaps'])
+    if name=='components':assert out['results']==[]
+
+
+def test_non_list_gaps_keep_valid_component_results():
+    inv=_good();inv['gaps']=5
+    assert pam.match(inv,[advisory()])['results']==_baseline()
+
+
+@pytest.mark.parametrize('bad',[
+    {'key':5},{'key':None},{'key':['k']},{'key':{'k':1}},
+    {'environment':['host:system']},{'environment':{'k':1}},{'environment':5},
+    {'name':5},{'version':None},
+])
+def test_malformed_component_is_skipped_and_counted_without_aborting_peers(bad):
+    inv=_good();good=inv['components'][0]
+    inv['components']=[good,dict(good,**bad),7]
+    out=pam.match(inv,[advisory()])
+    assert out['results']==_baseline()
+    assert out['results'][0]['status']=='affected'
+    assert '2 malformed component record(s) were skipped; they were not matched and are not proven safe.' in out['gaps']
+
+
+def test_component_without_environment_link_is_still_matched():
+    inv=_good();comp=inv['components'][0];comp.pop('environment')
+    out=pam.match(inv,[advisory()])
+    assert [r['status'] for r in out['results']]==['affected']
+    assert not any('malformed component' in g for g in out['gaps'])
+
+
+@pytest.mark.parametrize('key',[['host:system'],{'k':1},5,None])
+def test_malformed_environment_record_never_makes_a_component_distribution_managed(key):
+    inv=_good();comp=inv['components'][0]
+    inv['environments']=[{'key':key,'path':'/usr/lib/python3/dist-packages'},
+                         {'key':comp['environment'],'path':'/srv/app/venv/lib/python3.12/site-packages'}]
+    out=pam.match(inv,[advisory()])
+    assert [(r['status'],r['provenance']) for r in out['results']]==[('affected','unrecorded')]
+
+
+def test_valid_inventory_reports_no_malformed_gap():
+    out=pam.match(_good(),[advisory()])
+    assert not any('malformed component' in g or 'were not lists' in g for g in out['gaps'])
