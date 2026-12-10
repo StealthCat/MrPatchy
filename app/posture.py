@@ -57,10 +57,30 @@ def _evidence_problem(evidence,now,max_age):
     return None
 
 
+def _match_result(rule,value,match):
+    """A passing global value checked against values set inside sshd Match blocks (#2480).
+
+    Evidence without a 'match' key comes from older helpers and keeps the global verdict. A malformed
+    or incomplete Match report never yields a pass."""
+    if not isinstance(match,dict):return _result(rule,'unknown',value,'Match-block settings were not readable')
+    overrides=match.get('overrides') if isinstance(match.get('overrides'),dict) else {}
+    values=overrides.get(rule[1]) or []
+    values=[item.strip().lower()[:200] for item in values if isinstance(item,str)] if isinstance(values,list) else []
+    failing=[item for item in values if not rule[3](item)]
+    if failing:
+        return _result(rule,'fail',value+' (global); '+', '.join(failing[:4])+' in a Match block',
+            'A connection-specific Match block sets a value that does not match')
+    if match.get('complete') is not True:
+        return _result(rule,'unknown',value+' (global)','Global value matches, but Match-block settings could not be fully read')
+    if values:return _result(rule,'pass',value+' (global); '+', '.join(values[:4])+' in a Match block','Global and Match-block values match')
+    return _result(rule,'pass',value,'Matches expected value; no Match block sets it')
+
+
 def evaluate_ssh(evidence,now,max_age=DEFAULT_MAX_AGE):
     """Evaluate bounded `sshd -T` style evidence: {'collected_at','source','settings':{keyword:value}}."""
     problem=_evidence_problem(evidence,now,max_age)
     settings=evidence['settings'] if problem is None else {}
+    match=evidence.get('match') if problem is None else None
     results=[]
     for rule in SSH_RULES:
         if problem:results.append(_result(rule,problem[0],None,problem[1]));continue
@@ -69,6 +89,7 @@ def evaluate_ssh(evidence,now,max_age=DEFAULT_MAX_AGE):
         if raw is None or not raw.strip():results.append(_result(rule,'unknown',None,'Setting not reported'));continue
         value=raw.strip().lower()[:200]
         ok=rule[3](value)
+        if ok and match is not None:results.append(_match_result(rule,value,match));continue
         results.append(_result(rule,'pass' if ok else 'fail',value,'Matches expected value' if ok else 'Does not match expected value'))
     counts={s:sum(r['state']==s for r in results) for s in STATES}
     overall='fail' if counts['fail'] else 'unknown' if counts['unknown'] else 'not_applicable' if counts['not_applicable']==len(results) else 'pass'

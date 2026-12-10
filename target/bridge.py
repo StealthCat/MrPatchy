@@ -168,9 +168,74 @@ def ssh_posture():
                 return dict(result,error='malformed_output')
             settings[parts[0]]=parts[1]
         if set(settings)!=set(SSH_POSTURE_KEYS):return dict(result,error='malformed_output')
-        return dict(result,settings=settings)
+        return dict(result,settings=settings,match=ssh_match_overrides(binary))
     except (TimeoutError,subprocess.TimeoutExpired):return dict(result,error='collection_timeout')
     except (OSError,ValueError,RuntimeError):return dict(result,error='collection_failed')
+
+
+# Checked keywords set inside sshd Match blocks (#2480, part of #335). `sshd -T` reports only global
+# defaults, so a Match block can override a passing value for some connections. This reads the
+# configuration and its Include files the way sshd does and returns only checked keyword names,
+# validated values and a block count: never paths, other keywords or file content.
+SSHD_CONFIG='/etc/ssh/sshd_config'
+SSHD_CONFIG_DIR='/etc/ssh'
+SSHD_MATCH_MAX_FILES=64
+SSHD_MATCH_MAX_DEPTH=16
+SSHD_MATCH_FILE_LIMIT=262144
+SSHD_MATCH_MAX_VALUES=16
+SSHD_MATCH_MAX_BLOCKS=10000
+SSHD_CONFIG_LINE=re.compile(r'\s*([A-Za-z][A-Za-z0-9]*)(?:\s*=\s*|\s+|$)(.*)')
+
+
+def ssh_match_overrides(binary='/usr/sbin/sshd'):
+    """Return {'complete','blocks','overrides':{keyword:[value,...]}} for checked keywords in Match blocks.
+
+    A Match context lasts to the end of its file and is inherited by files it includes, as in sshd.
+    Any unreadable, oversized or unparsable input, or a non-default sshd location, leaves complete False."""
+    import glob
+    import shlex
+    state={'complete':binary=='/usr/sbin/sshd','blocks':0,'files':0,'overrides':{}}
+
+    def incomplete():state['complete']=False
+
+    def parse(path,in_match,depth):
+        if depth>SSHD_MATCH_MAX_DEPTH or state['files']>=SSHD_MATCH_MAX_FILES:return incomplete()
+        state['files']+=1
+        try:
+            with open(path,'rb') as handle:data=handle.read(SSHD_MATCH_FILE_LIMIT+1)
+        except OSError:return incomplete()
+        if len(data)>SSHD_MATCH_FILE_LIMIT:return incomplete()
+        try:text=data.decode('utf-8')
+        except UnicodeDecodeError:return incomplete()
+        for line in text.splitlines():
+            if not line.strip() or line.lstrip().startswith('#'):continue
+            found=SSHD_CONFIG_LINE.fullmatch(line)
+            if not found:incomplete();continue
+            keyword=found.group(1).lower()
+            if keyword not in ('match','include') and not (in_match and keyword in SSH_POSTURE_KEYS):continue
+            try:args=shlex.split(found.group(2),comments=True)
+            except ValueError:incomplete();continue
+            if keyword=='match':
+                in_match=True;state['blocks']+=1
+                if state['blocks']>SSHD_MATCH_MAX_BLOCKS:return incomplete()
+            elif keyword=='include':
+                if not args:incomplete()
+                for pattern in args:
+                    pattern=pattern if pattern.startswith('/') else SSHD_CONFIG_DIR+'/'+pattern
+                    for name in sorted(glob.glob(pattern)):parse(name,in_match,depth+1)
+            else:
+                value=args[0].lower() if args else ''
+                values=state['overrides'].setdefault(keyword,[])
+                if not re.fullmatch('[a-z0-9-]{1,64}',value):incomplete()
+                elif value not in values:
+                    if len(values)>=SSHD_MATCH_MAX_VALUES:incomplete()
+                    else:values.append(value)
+        return None
+
+    try:parse(SSHD_CONFIG,False,0)
+    except (OSError,ValueError,RecursionError):incomplete()
+    overrides={key:values for key,values in sorted(state['overrides'].items()) if values}
+    return {'complete':state['complete'],'blocks':min(state['blocks'],SSHD_MATCH_MAX_BLOCKS),'overrides':overrides}
 
 
 # Local-account and authorized-keys posture evidence (#2447) for app/posture_accounts.py.
