@@ -132,6 +132,25 @@ def test_malformed_server_ids_are_counted_and_skipped(key):
     assert by_id(result)=={}
 
 
+@pytest.mark.parametrize('key',[10**5000,-10**5000,True,2.5,b'ok',frozenset({'a'})],
+                         ids=['huge-int','huge-negative-int','bool','float','bytes','frozenset'])
+def test_non_string_server_ids_never_abort_the_rollup(key):
+    # str() of an oversized int raises ValueError; such a key is one malformed ID (#2652).
+    entry=server([env(LOCAL,[('requests','2.31.0')])])
+    result=fleet.summarize({key:entry,'ok':entry})
+    assert result['malformed_ids']==1 and result['servers_checked']==1 and result['complete_servers']==['ok']
+    assert result['servers_supplied']==2 and not result['truncated']
+    assert [s['server'] for s in by_id(result)['GHSA-aaaa-bbbb-cccc']['affected']]==['ok']
+    assert any('1 malformed or duplicate server ID' in g for g in result['gaps'])
+
+
+def test_malformed_keys_do_not_use_server_bound(monkeypatch):
+    monkeypatch.setattr(fleet,'MAX_SERVERS',2)
+    entry=server([env(LOCAL,[('requests','2.31.0')])])
+    result=fleet.summarize({10**5000:entry,7:entry,'a':entry,'b':entry})
+    assert result['malformed_ids']==2 and result['servers_checked']==2 and not result['truncated']
+
+
 @pytest.mark.parametrize('value',[None,[],'x',1])
 def test_non_mapping_input_raises_type_error(value):
     with pytest.raises(TypeError):fleet.summarize(value)

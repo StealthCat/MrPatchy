@@ -108,9 +108,13 @@ def summarize(servers):
     listed as unknown so the per-advisory lists are never read as complete.
     """
     if not isinstance(servers,dict):raise TypeError('servers must map server IDs to entries')
-    gaps=list(GAPS);malformed_ids=0;truncated=False;seen=0;checked=set()
+    gaps=list(GAPS);truncated=False;seen=0;checked=set()
     advisories={};unknown=[];complete=[]
-    for raw_id in sorted(servers,key=lambda k:(type(k).__name__,str(k))):
+    # Only plain strings can be server IDs. Every other key is counted as malformed
+    # without calling str() on it: str() of an oversized int raises (#2652).
+    ids=[key for key in servers if type(key) is str]
+    malformed_ids=len(servers)-len(ids)
+    for raw_id in sorted(ids):
         seen+=1
         if seen>MAX_SERVERS:truncated=True;break
         server=_server_id(raw_id)
