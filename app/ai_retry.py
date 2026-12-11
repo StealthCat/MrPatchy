@@ -88,8 +88,17 @@ def queue_waits(signature):
     return blocked, wake
 
 
-def begin(s,row,signature,now):
-    retry=s.get(TriageRetry,row.id)
+# Admission passes the retry row it loaded with the subject (or None when the
+# subject has none), so these helpers skip their own read (#2162).
+UNLOADED=object()
+
+
+def _loaded(s,row,retry):
+    return s.get(TriageRetry,row.id) if retry is UNLOADED else retry
+
+
+def begin(s,row,signature,now,retry=UNLOADED):
+    retry=_loaded(s,row,retry)
     if not retry:
         retry=TriageRetry(subject=row.id,configuration=signature,attempts=0);s.add(retry)
     if retry.configuration!=signature:retry.attempts=0
@@ -100,9 +109,9 @@ def begin(s,row,signature,now):
     return retry
 
 
-def failed(s,row,error,now):
+def failed(s,row,error,now,retry=UNLOADED):
     from .ai import AIError, BUDGET_CONNECTION_LOST, defer_until
-    retry=s.get(TriageRetry,row.id)
+    retry=_loaded(s,row,retry)
     retry.state='blocked';retry.next_at=0
     retry.reason=PROVIDER_BLOCKED_REASON
     cause=getattr(error,'cause',None) if isinstance(error,AIError) else None
@@ -150,14 +159,14 @@ def failed(s,row,error,now):
     return retry
 
 
-def over_cap(s,row,signature,quote,cap):
+def over_cap(s,row,signature,quote,cap,retry=UNLOADED):
     """Block a subject whose conservative reservation alone exceeds the daily cap.
 
     No attempt is counted because nothing was reserved or sent. The row keeps the
     current model/key signature, so the existing blocked count, notification and
     administrator retry apply, and a model or key change makes it eligible again.
     """
-    retry=s.get(TriageRetry,row.id)
+    retry=_loaded(s,row,retry)
     if not retry:
         retry=TriageRetry(subject=row.id,configuration=signature,attempts=0);s.add(retry)
     if retry.configuration!=signature:retry.attempts=0
