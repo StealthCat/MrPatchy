@@ -1,3 +1,7 @@
+## 1.209.0 — 2026-12-11
+
+1. [PR #2670](https://github.com/StealthCat/MrPatchy/pull/2670): Adds the viewer-only, read-only `GET /api/workload-coverage` endpoint over stored container-workload evidence, with batched reads and repository-check freshness; missing or incomplete evidence remains unknown. Compatibility: additive API; no schema or remote-call change. Limits: no fleet UI, evidence remains collection-dependent, and reads are batched at 500 servers. (Fixes #2669; Refs #336)
+
 ## 1.208.1 — 2026-12-11
 
 1. [PR #2668](https://github.com/StealthCat/MrPatchy/pull/2668): Counts malformed, out-of-root and duplicate JAR archive records per root and treats an affected root as unknown in comparisons, avoiding false package additions, removals or changes while keeping other roots comparable. Compatibility: additive root-level rejected-record count; no runtime, API, schema or authorization change. Limits: an entire affected root is unknown, and this remains a pure, unwired contract without a JAR collector. (Fixes #2666; Refs #336)
