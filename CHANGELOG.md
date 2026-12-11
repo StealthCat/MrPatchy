@@ -1,3 +1,7 @@
+## 1.214.3 — 2026-12-11
+
+1. [PR #2699](https://github.com/StealthCat/MrPatchy/pull/2699): Adds Overview › Monitoring display of stored container-workload and Python dependency coverage per readable server, including bounded unknown/incomplete-server reasons; malformed or missing values remain unknown, and unknown servers are never counted as empty. Compatibility: additive UI using two existing read-only GET APIs on Monitoring only; no API, schema, authentication, scheduling or response-authorization change. Limits: npm/JAR coverage awaits #2689/#2693; no fleet package lookup or advisory view; broader #336 remains open. (Fixes #2697; Refs #336)
+
 ## 1.214.2 — 2026-12-11
 
 1. [PR #2706](https://github.com/StealthCat/MrPatchy/pull/2706): Adds an administrator UI to view and manage stored package patch deferrals, including revision-checked changes, expiry, review and history. Compatibility: additive UI over existing endpoints; no schema or scheduler behavior change. Limits: deferrals do not block or authorize dispatch; broader #340 work remains. (Fixes #2703; Refs #340)
