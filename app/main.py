@@ -73,7 +73,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.208.1"
+APP_VERSION = "1.209.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -944,6 +944,25 @@ def fleet_spool_health(user=Depends(viewer_user)):
         query=select(Host).options(load_only(Host.id,Host.name,Host.enabled,Host.deleted_at,Host.telemetry)).where(Host.deleted_at==0,Host.enabled==True)  # noqa: E712
         rows=s.scalars(readable_host_records(query,Host.id,user)).all()
         return agent_spool_health.fleet(rows,limits=agent_spool_health.thresholds(config(s)))
+
+def workload_coverage_max_age(cfg):
+    """Container evidence freshness: collection runs with the repository check, so reuse its rule (#2669)."""
+    from . import workload_coverage
+    from .db import DEFAULTS
+    try:minutes=float(cfg.get('repo_minutes'))
+    except (TypeError,ValueError,OverflowError):minutes=float(DEFAULTS['repo_minutes'])
+    if not math.isfinite(minutes) or minutes<=0:minutes=float(DEFAULTS['repo_minutes'])
+    return min(minutes*120,workload_coverage.MAX_AGE_LIMIT)
+
+@app.get('/api/workload-coverage')
+def fleet_workload_coverage(user=Depends(viewer_user)):
+    """Read-only fleet container coverage over stored evidence; no probe or write (#2669)."""
+    from . import workload_coverage,workload_evidence
+    with Session() as s:
+        query=select(Host.id).where(Host.deleted_at==0,Host.enabled==True)  # noqa: E712
+        ids=s.scalars(readable_host_records(query,Host.id,user)).all()
+        reports=workload_evidence.reports(s,ids)
+        return workload_coverage.summarize(reports,time.time(),workload_coverage_max_age(config(s)))
 
 @app.get('/api/hosts/{host_id}/posture')
 def host_posture(host_id:str,user=Depends(viewer_user)):
