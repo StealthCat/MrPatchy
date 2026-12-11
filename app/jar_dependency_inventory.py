@@ -94,7 +94,7 @@ def _root(item):
         return None
     key=f'workload:{owner}:{root_id}' if owner else f'host:{root_id}'
     return key,{'key':key,'scope':scope,'workload':owner,'path':path,
-                'status':'accessible' if item['accessible'] else 'inaccessible','truncated':False}
+                'status':'accessible' if item['accessible'] else 'inaccessible','truncated':False,'rejected':0}
 
 
 def _coordinates(pom):
@@ -154,10 +154,12 @@ def normalize(report):
 
     Malformed records are counted and skipped, never guessed. A scan root or
     archive reported twice cannot be attributed safely, so every copy is
-    rejected with its components. Two versions of one ``groupId:artifactId``
-    in one archive are a conflict and both are rejected. Reports beyond the
-    bounds set ``truncated``. An inaccessible root or unreadable archive never
-    yields components, even if it lists some.
+    rejected with its components. Each skipped archive record (malformed,
+    out-of-root or duplicate) is also counted on its root's ``rejected`` field.
+    Two versions of one ``groupId:artifactId`` in one archive are a conflict
+    and both are rejected. Reports beyond the bounds set ``truncated``. An
+    inaccessible root or unreadable archive never yields components, even if
+    it lists some.
     """
     roots={};archives={};components={};conflicts=set()
     rejected_roots=0;rejected_archives=0;rejected=0;truncated=False;roots_truncated=False
@@ -188,12 +190,12 @@ def normalize(report):
         duplicate_archives=set()
         for entry in listed:
             parsed_archive=_archive(root,entry)
-            if parsed_archive is None:rejected_archives+=1;continue
+            if parsed_archive is None:rejected_archives+=1;root['rejected']+=1;continue
             archive,found,clashes,bad,cut=parsed_archive
             akey=archive['key']
-            if akey in duplicate_archives:rejected_archives+=1;continue
+            if akey in duplicate_archives:rejected_archives+=1;root['rejected']+=1;continue
             if akey in archives:
-                del archives[akey];duplicate_archives.add(akey);rejected_archives+=2;drop(akey+'|');continue
+                del archives[akey];duplicate_archives.add(akey);rejected_archives+=2;root['rejected']+=2;drop(akey+'|');continue
             archives[akey]=archive;components.update(found);conflicts|=clashes;rejected+=bad
             if cut:truncated=True
     for root in roots.values():
@@ -206,6 +208,7 @@ def normalize(report):
         if root['status']=='inaccessible':gaps.append(f"{root['path']} ({root['key']}) was not accessible; its archives are unknown.")
         elif root['status']=='unreadable':gaps.append(f"{root['path']} ({root['key']}) returned no readable archive list; its archives are unknown.")
         elif root['truncated']:gaps.append(f"{root['path']} ({root['key']}) listed more than {MAX_ARCHIVES} archives; it is incomplete.")
+        if root['rejected']:gaps.append(f"{root['path']} ({root['key']}) skipped {root['rejected']} malformed, out-of-root or duplicate archive record(s); it is incomplete.")
     by_status=lambda status:sum(1 for a in archives.values() if a['status']==status)
     if by_status('unreadable'):gaps.append(f"{by_status('unreadable')} archive(s) could not be read; their dependencies are unknown.")
     if by_status('unidentified'):gaps.append(f"{by_status('unidentified')} archive(s) embed no pom.properties; their coordinates are unknown.")
@@ -228,13 +231,17 @@ def compare(previous,current):
     """Classify changes between two normalised inventories by component key.
 
     Only roots fully readable in both reports are compared; others are
-    ``unknown_roots``. Inside them, an archive that is unreadable or truncated
+    ``unknown_roots``. A root with any skipped (malformed, out-of-root or
+    duplicate) archive record is not fully readable: the skipped archive may
+    still hold its packages, and a skipped record has no trustworthy path to
+    attribute, so the whole root is unknown rather than its packages being
+    reported as removed or added (#2666). Inside them, an archive that is unreadable or truncated
     in either report is ``unknown_archives`` rather than every component in it
     being reported as added or removed. So is an archive with any skipped
     (malformed or conflicting) pom.properties record: the skipped component
     may still be embedded, so it is unknown, not removed or added (#2659).
     """
-    def readable_roots(inv):return {r['key'] for r in inv['roots'] if r['status']=='accessible' and not r['truncated']}
+    def readable_roots(inv):return {r['key'] for r in inv['roots'] if r['status']=='accessible' and not r['truncated'] and not r.get('rejected')}
     roots=readable_roots(previous)&readable_roots(current)
     def archive_state(inv):return {a['key']:a for a in inv['archives'] if a['root'] in roots}
     old_archives=archive_state(previous);new_archives=archive_state(current)
