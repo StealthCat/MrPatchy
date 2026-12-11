@@ -10,8 +10,13 @@ Change comparison between reports is not stored yet: it waits for the
 """
 import time
 
+from sqlalchemy import select
+
 from . import python_dependency_inventory as inventory
 from .db import HostPythonDependencies
+
+# Bound each IN (...) list for the fleet read; MySQL and SQLite both accept this comfortably.
+BATCH=500
 
 FUTURE_SKEW=300
 PROBE_FAILURES={
@@ -78,7 +83,24 @@ def store(session,host_id,raw,now=None):
 
 
 def report(session,host_id):
-    row=session.get(HostPythonDependencies,host_id)
+    return _report(session.get(HostPythonDependencies,host_id))
+
+
+def reports(session,host_ids):
+    """``{host_id: report()}`` for ``host_ids`` from batched reads (#2672).
+
+    IDs are de-duplicated in order and read in ``IN (...)`` chunks of at most
+    ``BATCH``. A server with no stored row is ``not_collected``. Reads only,
+    so no probe or write happens."""
+    ids=list(dict.fromkeys(host_ids));rows={}
+    for start in range(0,len(ids),BATCH):
+        chunk=ids[start:start+BATCH]
+        rows.update({row.host_id:row for row in session.scalars(
+            select(HostPythonDependencies).where(HostPythonDependencies.host_id.in_(chunk)))})
+    return {host_id:_report(rows.get(host_id)) for host_id in ids}
+
+
+def _report(row):
     result={'coverage':COVERAGE,'evidence':None,'last_attempt':None,'state':'not_collected','failure':None}
     if row is None:return result
     attempt=dict(row.last_attempt or {})

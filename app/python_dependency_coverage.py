@@ -18,6 +18,8 @@ ENV_STATUSES=('accessible','inaccessible','unreadable')
 MAX_SERVERS=10000
 MAX_ENVIRONMENTS=64
 FUTURE_SKEW=300
+# Upper bound a caller may pass as max_age (366 days), matching workload_coverage.
+MAX_AGE_LIMIT=366*86400
 # hosts.id is String(36); IDs are UUIDs or administrator-chosen slugs.
 SERVER_ID=re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:-]{0,35}$')
 REASONS={
