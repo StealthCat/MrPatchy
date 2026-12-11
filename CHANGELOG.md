@@ -1,3 +1,7 @@
+## 1.214.1 — 2026-12-11
+
+1. [PR #2704](https://github.com/StealthCat/MrPatchy/pull/2704): Adds a Security coverage lookup for stored Python package inventories by package name and optional exact version, with matched package details and evidence freshness. Compatibility: additive UI only; no API, schema, role, authorization, scheduling or response-authorization change. Limits: no advisory results or npm, JAR or container-image lookup. (Fixes #2702; Refs #336)
+
 ## 1.214.0 — 2026-12-11
 
 1. [PR #2708](https://github.com/StealthCat/MrPatchy/pull/2708): Adds an administrator Settings page to list, issue (with a one-time secret display) and revoke existing viewer-level read-only API service tokens. The secret is not persisted and clears when the notice is dismissed or the section is left. Also isolates the database-probe test fake from the application's MySQL pool, fixing the native-test failure. Compatibility: additive UI and test-only isolation; no API, schema, authorization, role, scheduling or response-authorization change. Limits: no token rotation or effective-permission preview; the existing route allowlist and expiry behavior remain. (Fixes #2707; Fixes #2711; Refs #337)
