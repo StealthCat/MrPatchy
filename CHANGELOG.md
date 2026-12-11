@@ -1,3 +1,31 @@
+## 1.214.3 — 2026-12-11
+
+1. [PR #2699](https://github.com/StealthCat/MrPatchy/pull/2699): Adds Overview › Monitoring display of stored container-workload and Python dependency coverage per readable server, including bounded unknown/incomplete-server reasons; malformed or missing values remain unknown, and unknown servers are never counted as empty. Compatibility: additive UI using two existing read-only GET APIs on Monitoring only; no API, schema, authentication, scheduling or response-authorization change. Limits: npm/JAR coverage awaits #2689/#2693; no fleet package lookup or advisory view; broader #336 remains open. (Fixes #2697; Refs #336)
+
+## 1.214.2 — 2026-12-11
+
+1. [PR #2706](https://github.com/StealthCat/MrPatchy/pull/2706): Adds an administrator UI to view and manage stored package patch deferrals, including revision-checked changes, expiry, review and history. Compatibility: additive UI over existing endpoints; no schema or scheduler behavior change. Limits: deferrals do not block or authorize dispatch; broader #340 work remains. (Fixes #2703; Refs #340)
+
+## 1.214.1 — 2026-12-11
+
+1. [PR #2704](https://github.com/StealthCat/MrPatchy/pull/2704): Adds a Security coverage lookup for stored Python package inventories by package name and optional exact version, with matched package details and evidence freshness. Compatibility: additive UI only; no API, schema, role, authorization, scheduling or response-authorization change. Limits: no advisory results or npm, JAR or container-image lookup. (Fixes #2702; Refs #336)
+
+## 1.214.0 — 2026-12-11
+
+1. [PR #2708](https://github.com/StealthCat/MrPatchy/pull/2708): Adds an administrator Settings page to list, issue (with a one-time secret display) and revoke existing viewer-level read-only API service tokens. The secret is not persisted and clears when the notice is dismissed or the section is left. Also isolates the database-probe test fake from the application's MySQL pool, fixing the native-test failure. Compatibility: additive UI and test-only isolation; no API, schema, authorization, role, scheduling or response-authorization change. Limits: no token rotation or effective-permission preview; the existing route allowlist and expiry behavior remain. (Fixes #2707; Fixes #2711; Refs #337)
+
+## 1.213.0 — 2026-12-11
+
+1. [PR #2686](https://github.com/StealthCat/MrPatchy/pull/2686): Adds a pure, unwired CycloneDX 1.5 export contract for normalized npm inventory, with install-path identity, recomputed purls, length-checked SRI hashes, workspace/link relationships and explicit coverage gaps. Compatibility: no runtime/API/schema/collection behavior changes. Limits: hashes describe lockfile metadata, package-to-package relationships remain unknown, and the exporter is not wired to the SBOM endpoint. (Fixes #2685; Refs #336)
+
+## 1.212.0 — 2026-12-11
+
+1. [PR #2680](https://github.com/StealthCat/MrPatchy/pull/2680): Adds SSH-only read-only `jar-dependencies` collection of Maven metadata from host JAR/WAR/EAR archives under fixed roots; no extraction, installation or execution. Compatibility: additive bridge inventory action; no controller, storage, API, UI, authorization or schema changes. Limits: metadata only from bounded `pom.properties` reads; fixed roots, depth, archive, time and byte bounds can leave reports incomplete, and nested archives are memory-only. (Fixes #2677; Refs #336)
+
+## 1.211.0 — 2026-12-11
+
+1. [PR #2675](https://github.com/StealthCat/MrPatchy/pull/2675): Adds viewer-only `GET /api/python-packages?name=<name>[&version=<version>]` over stored host dependency reports; missing or unverified evidence remains unknown, stale evidence is labelled, and invalid queries are rejected before reads without echoing input. Compatibility: additive read API with no schema, collection, role, scheduling or response-authorization change. Limits: API-only, based on stored reports and reported collection time, with no UI or max-age freshness rule. (Fixes #2673; Refs #336)
+
 ## 1.210.0 — 2026-12-11
 
 1. [PR #2674](https://github.com/StealthCat/MrPatchy/pull/2674): Adds viewer-only, read-only `GET /api/python-dependency-coverage` over stored reports for readable enabled servers, with bounded batched reads and repository-check freshness. Uncollected or incomplete evidence remains unknown, never an assertion that dependencies are absent. Compatibility: additive API; no schema, authentication, collection, scheduling or response-authorization change. Limits: no fleet UI; evidence remains collection-dependent. (Fixes #2672; Refs #336)

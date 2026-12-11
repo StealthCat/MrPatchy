@@ -208,6 +208,66 @@ const AdminTools=(()=>{
   };
  }
 
+ /* ---------- Package deferrals (Patch schedules page) ---------- */
+ // Stored by the administrator API (#2457). Scheduling does not consult them yet,
+ // so this panel never says a deferral blocks or authorizes dispatch (#2703).
+ const deferralActions={created:'Created',extended:'Extended',reviewed:'Reviewed',revoked:'Revoked'};
+ async function packageDeferrals(root){
+  const title='<h2>Package deferrals</h2>';
+  root.innerHTML=title+'<p class="help">Loading package deferrals…</p>';
+  let view,hostList;
+  try{[view,hostList]=await Promise.all([api('/operations/deferrals'),api('/hosts')]);}catch(error){if(root.isConnected)root.innerHTML=title+PatchyUI.error('Unable to load package deferrals',esc(error.message));return;}
+  if(!root.isConnected)return;
+  const names={...(view.servers||{})};
+  const choices=(hostList||[]).filter(h=>!h.deleted_at).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+  const note=`<div class="notice" role="note"><strong>Does not change dispatch.</strong> ${esc(view.note||'Scheduling does not consult deferrals, so they do not change what is dispatched.')}</div>`;
+  if(!view.policy_valid){root.innerHTML=title+note+`<div class="notice" role="alert">${esc(view.error||'Saved package deferrals are malformed.')}</div>`;return;}
+  const rows=view.deferrals||[];
+  const scopeText=row=>{const ids=row.deferral.server_ids||[];if(!ids.length)return 'All servers';const live=ids.filter(id=>names[id]).map(id=>esc(names[id]));const gone=(row.missing_servers||[]).length;return (live.length?live.join(', '):'No live servers')+(gone?` <small>${gone} deleted server${gone===1?'':'s'}</small>`:'');};
+  const open=row=>row.state==='active'||row.state==='pending';
+  const historyText=row=>`<details><summary>${row.history.length} history entr${row.history.length===1?'y':'ies'}</summary><ul class="deferral-history">${row.history.map(h=>`<li>${esc(deferralActions[h.action]||h.action)} by ${esc(h.actor)} · ${esc(when(h.at))}</li>`).join('')}</ul></details>`;
+  // The API refuses a review by the deferral's own owner, so only another administrator sees Mark reviewed.
+  const me=String(currentUser?.username||'').toLowerCase();
+  const ownDeferral=row=>String(row.deferral.owner||'').toLowerCase()===me;
+  const reviewable=row=>open(row)&&!row.deferral.review&&!ownDeferral(row);
+  const actions=row=>open(row)?`<button type="button" data-deferral-extend="${esc(row.id)}">Extend</button>${reviewable(row)?`<button type="button" data-deferral-review="${esc(row.id)}">Mark reviewed</button>`:''}<button type="button" data-deferral-revoke="${esc(row.id)}">Revoke</button>`:`<button type="button" data-deferral-delete="${esc(row.id)}">Delete</button>`;
+  const table=rows.length?rows.map(row=>{const d=row.deferral;return `<tr data-deferral="${esc(row.id)}"><td>${badge(row.state)}${row.state==='pending'?'<small>Not started</small>':''}</td><td><strong>${esc(d.package)}</strong>${d.version?`<small>version ${esc(d.version)}</small>`:'<small>any version</small>'}</td><td>${scopeText(row)}</td><td>${esc(d.reason)}<small>Owner ${esc(d.owner)}</small></td><td>${esc(when(d.expires_at))}${d.review?`<small>Reviewed by ${esc(d.review.actor)} · ${esc(when(d.review.at))}</small>`:(open(row)?(ownDeferral(row)?'<small>Needs review by another administrator</small>':'<small>Not reviewed</small>'):'<small>Not reviewed</small>')}</td><td>${historyText(row)}</td><td><div class="actions">${actions(row)}</div></td></tr>`;}).join(''):'<tr><td colspan="7" class="help">No package deferrals are saved.</td></tr>';
+  root.innerHTML=`${title}<p class="help">Record why an update to a package is being held back on purpose, who owns that decision and when it ends. A deferral lasts at most 90 days, must be reviewed by an administrator other than its owner, and keeps a review history.</p>${note}
+   <div class="table-wrap deferral-wrap"><table class="deferral-table"><thead><tr><th>State</th><th>Package</th><th>Applies to</th><th>Reason</th><th>Expires</th><th>History</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="deferral-rows">${table}</tbody></table></div>
+   <p class="help" role="status" id="deferral-status"></p>
+   <form id="deferral-form"><fieldset class="deferral-add"><legend>Add a deferral</legend><div class="form-grid"><label>Package<input name="package" required maxlength="240" placeholder="openssl"></label><label>Version (optional)<input name="version" maxlength="240" placeholder="Any version"></label><label>Expires (local time)<input type="datetime-local" name="expires" required></label></div><label>Reason<input name="reason" required maxlength="200" placeholder="Vendor certification pending"></label><label>Servers<select name="servers" multiple size="${Math.min(6,Math.max(2,choices.length))}">${choices.map(h=>`<option value="${esc(h.id)}">${esc(h.name)}</option>`).join('')}</select></label><p class="help">Select no servers to record the deferral for the whole fleet. Times are shown in ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)} and stored in UTC. You are recorded as the owner.</p><button class="primary" id="deferral-save">Save deferral</button></fieldset></form>`;
+  const statusNode=root.querySelector('#deferral-status'),form=root.querySelector('#deferral-form');
+  const byId=id=>rows.find(row=>row.id===id);
+  const reload=async message=>{if(!root.isConnected)return;await packageDeferrals(root);const node=root.querySelector('#deferral-status');if(node)node.textContent=message;};
+  const revise=async(button,id,body,message)=>{const saved=await run(button,statusNode,()=>reviseCall(id,body));if(saved)await reload(message);};
+  form.onsubmit=async event=>{
+   event.preventDefault();
+   let expires;try{expires=toIsoInstant(form.elements.expires.value);}catch(error){statusNode.textContent=error.message;return;}
+   const version=form.elements.version.value.trim();
+   const body={package:form.elements.package.value.trim(),reason:form.elements.reason.value.trim(),expires_at:expires,server_ids:[...form.elements.servers.selectedOptions].map(o=>o.value),expected_revision:view.revision};
+   if(version)body.version=version;
+   const saved=await run(root.querySelector('#deferral-save'),statusNode,()=>api('/operations/deferrals','POST',body));
+   if(saved)await reload('Deferral saved. It is recorded for review and does not change dispatch.');
+  };
+  root.querySelectorAll('[data-deferral-review]').forEach(b=>b.onclick=()=>revise(b,b.dataset.deferralReview,{action:'reviewed'},'Review recorded.'));
+  // Revoke, delete and extend confirm in the shared dialog; a refusal is shown there and the page stays.
+  const confirmAction=(heading,html,label,work,message)=>{
+   modal(heading,html+`<p class="help" role="status" id="deferral-dialog-status"></p><button class="primary" id="deferral-confirm">${esc(label)}</button>`);
+   const request=modalRequest();
+   $('#deferral-confirm').onclick=async event=>{const button=event.currentTarget;if(button.disabled)return;button.disabled=true;
+    try{await work();if(request.close(message)&&root.isConnected)await reload(message);}
+    catch(error){const node=$('#deferral-dialog-status');if(request.active()&&node)node.textContent=error.message;else request.error(error);if(request.active())button.disabled=false;}};
+  };
+  const reviseCall=(id,body)=>api('/operations/deferrals/'+encodeURIComponent(id)+'/revise','POST',{...body,expected_revision:view.revision});
+  root.querySelectorAll('[data-deferral-revoke]').forEach(b=>b.onclick=()=>{const row=byId(b.dataset.deferralRevoke);
+   confirmAction('Revoke deferral',`<p>Revoke the deferral for <strong>${esc(row.deferral.package)}</strong>? It ends now and stays in its review history.</p>`,'Revoke deferral',()=>reviseCall(row.id,{action:'revoked'}),'Deferral revoked.');});
+  root.querySelectorAll('[data-deferral-delete]').forEach(b=>b.onclick=()=>{const row=byId(b.dataset.deferralDelete);
+   confirmAction('Delete deferral',`<p>Delete the ended deferral for <strong>${esc(row.deferral.package)}</strong>? Its audit records are kept.</p>`,'Delete deferral',()=>api('/operations/deferrals/'+encodeURIComponent(row.id)+'?expected_revision='+encodeURIComponent(view.revision),'DELETE'),'Deferral deleted.');});
+  root.querySelectorAll('[data-deferral-extend]').forEach(b=>b.onclick=()=>{const row=byId(b.dataset.deferralExtend);
+   confirmAction('Extend deferral',`<p>Choose a new expiry for <strong>${esc(row.deferral.package)}</strong>. The new expiry can be at most 90 days from now. Extending clears the current review.</p><label>New expiry (local time)<input type="datetime-local" id="deferral-extend-expires" value="${esc(toLocalInput(row.deferral.expires_at))}"></label>`,'Extend deferral',
+    ()=>reviseCall(row.id,{action:'extended',expires_at:toIsoInstant($('#deferral-extend-expires').value)}),'Deferral extended.');});
+ }
+
  /* ---------- Change freeze state (server Maintenance tab) ---------- */
  async function serverFreeze(root,hostId){
   root.innerHTML='<h3>Change freeze</h3><p class="help">Checking change freezes…</p>';
@@ -431,6 +491,78 @@ const AdminTools=(()=>{
  }
 
  /* ---------- Settings → Alerts & sign-in (links to existing dialogs) ---------- */
+ /* ---------- Read-only API service tokens (Settings → API service tokens, #2707) ---------- */
+ // Uses the existing administrator endpoints from #1944. The one-time secret lives only in
+ // this section's DOM until dismissed or the section is left; it is never persisted.
+ const TOKEN_PAGE=50,tokenDays=[1,7,30,90];
+ const tokenState=(t,now)=>t.revoked?'revoked':t.expires<=now?'expired':'active';
+ async function serviceTokens(container,revision){
+  const alive=()=>currentView(revision,'settings')&&container.isConnected;
+  container.innerHTML=`<section class="card" aria-labelledby="service-token-issue-title"><h2 id="service-token-issue-title">Issue a service token</h2>
+   <p class="help" id="service-token-scope">Each token has viewer-level, read-only access: GET requests to an explicit allowlist (servers, their installed packages and agent spool health). Every change, approval and other route is refused. Clients send it as <code>Authorization: Bearer &lt;token&gt;</code>.</p>
+   <form id="service-token-form"><fieldset><div class="form-grid"><label>Name<input name="name" required maxlength="80" autocomplete="off" placeholder="SIEM inventory reader"></label>
+   <label>Expires after<select name="days">${tokenDays.map(d=>`<option value="${d}" ${d===30?'selected':''}>${d} day${d===1?'':'s'}</option>`).join('')}</select></label></div>
+   <button class="primary" type="submit">Issue token</button></fieldset><p class="help" role="status" id="service-token-issue-status"></p></form>
+   <div id="service-token-secret" hidden></div></section>
+   <section class="card" aria-labelledby="service-token-list-title"><h2 id="service-token-list-title">Service tokens</h2><p class="help" role="status" id="service-token-list-status">Loading service tokens…</p>
+   <div class="table-wrap" tabindex="0" role="region" aria-labelledby="service-token-list-title" hidden><table><thead><tr><th scope="col">Name</th><th scope="col">State</th><th scope="col">Created</th><th scope="col">Expires</th><th scope="col">Last used</th><th scope="col">Action</th></tr></thead><tbody id="service-token-rows"></tbody></table></div>
+   <button type="button" id="service-token-more" hidden>Show more</button></section>`;
+  const form=container.querySelector('#service-token-form'),issueStatus=container.querySelector('#service-token-issue-status');
+  const secretBox=container.querySelector('#service-token-secret'),listStatus=container.querySelector('#service-token-list-status');
+  const tableWrap=container.querySelector('.table-wrap'),rows=container.querySelector('#service-token-rows'),more=container.querySelector('#service-token-more');
+  let tokens=[],generation=0;
+  const clearSecret=()=>{secretBox.replaceChildren();secretBox.hidden=true;};
+  const draw=()=>{
+   const now=Date.now()/1000;
+   tableWrap.hidden=!tokens.length;
+   listStatus.textContent=tokens.length?`${tokens.length} token${tokens.length===1?'':'s'} shown, newest first. Revoked and expired tokens are kept for the audit trail.`:'No service tokens have been issued.';
+   rows.innerHTML=tokens.map(t=>{const state=tokenState(t,now);return `<tr data-token="${esc(t.id)}"><td>${esc(t.name)}</td><td>${badge(state)}${t.revoked?`<br><small>${esc(when(t.revoked))}</small>`:''}</td><td>${esc(when(t.created))}</td><td>${esc(when(t.expires))}</td><td>${t.last_used?esc(when(t.last_used)):'Never used'}</td><td>${state==='active'?`<button type="button" data-revoke-token="${esc(t.id)}">Revoke</button>`:''}</td></tr>`;}).join('');
+  };
+  const load=async(append=false)=>{
+   const ticket=++generation;more.disabled=true;
+   try{
+    const page=await api('/settings/service-tokens?limit='+TOKEN_PAGE+'&offset='+(append?tokens.length:0));
+    if(!alive()||ticket!==generation)return;
+    tokens=append?tokens.concat(page):page;more.hidden=page.length<TOKEN_PAGE;draw();
+   }catch(error){if(alive()&&ticket===generation)listStatus.textContent='Unable to load service tokens: '+error.message;}
+   finally{if(alive()&&ticket===generation)more.disabled=false;}
+  };
+  more.onclick=()=>load(true);
+  form.onsubmit=async event=>{
+   event.preventDefault();clearSecret();
+   const d=new FormData(form),body={name:String(d.get('name')).trim(),expires_in_seconds:Number(d.get('days'))*86400};
+   const result=await run(form.querySelector('button'),issueStatus,()=>api('/settings/service-tokens','POST',body));
+   if(!result||!alive())return;
+   issueStatus.textContent=`Token “${result.name}” issued. It expires ${when(result.expires)}.`;
+   form.reset();
+   secretBox.hidden=false;
+   secretBox.innerHTML=`<div class="notice service-token-secret" role="alert"><strong>Copy this token now. It cannot be shown again.</strong><p class="help">Mr Patchy stores only a hash. If you lose it, revoke the token and issue a new one.</p><label>Token for ${esc(result.name)}<input id="service-token-value" readonly autocomplete="off" spellcheck="false"></label><div class="actions"><button type="button" id="service-token-copy">Copy token</button><button type="button" id="service-token-done">I have stored it</button></div><p class="help" role="status" id="service-token-copy-status"></p></div>`;
+   const field=secretBox.querySelector('#service-token-value');field.value=result.token;field.focus();field.select();
+   secretBox.querySelector('#service-token-copy').onclick=async()=>{
+    const copied=secretBox.querySelector('#service-token-copy-status');
+    try{if(!navigator.clipboard||!window.isSecureContext)throw Error('Clipboard unavailable');await navigator.clipboard.writeText(field.value);copied.textContent='Copied to the clipboard.';}
+    catch{field.focus();field.select();copied.textContent='Copy is unavailable here. The token is selected; press Ctrl+C or ⌘C.';}
+   };
+   secretBox.querySelector('#service-token-done').onclick=()=>{clearSecret();issueStatus.textContent='Token secret cleared from this page.';form.querySelector('[name=name]').focus();};
+   await load();
+  };
+  rows.onclick=event=>{
+   const button=event.target.closest('[data-revoke-token],[data-confirm-revoke],[data-cancel-revoke]');if(!button)return;
+   const row=button.closest('tr'),cell=button.closest('td'),id=row.dataset.token,token=tokens.find(t=>t.id===id);
+   if(button.dataset.revokeToken!==undefined){
+    cell.innerHTML=`<span class="service-token-confirm">Revoke “${esc(token?token.name:id)}”? Clients using it stop working immediately. <button type="button" class="danger" data-confirm-revoke>Revoke token</button> <button type="button" data-cancel-revoke>Cancel</button></span><span class="help" role="status"></span>`;
+    cell.querySelector('[data-cancel-revoke]').focus();return;
+   }
+   if(button.dataset.cancelRevoke!==undefined){draw();return;}
+   const status=cell.querySelector('[role=status]');
+   run(button,status,()=>api('/settings/service-tokens/'+encodeURIComponent(id),'DELETE')).then(result=>{
+    if(!result||!alive())return;
+    tokens=tokens.map(t=>t.id===result.id?result:t);draw();listStatus.textContent=`Token “${result.name}” is revoked.`;
+   });
+  };
+  await load();
+ }
+
  function integrations(container){
   container.innerHTML=`<section class="card"><h2>Alert delivery</h2><p class="help">Webhook delivery, alert acknowledgement and fleet maintenance windows.</p><button type="button" id="open-operations">Open alert delivery</button></section>
    <section class="card"><h2>SMTP, sign-in and key rotation</h2><p class="help">SMTP alert mail, SSO identity binding, SSH key rotation, collector observability and per-server recovery policy.</p><div class="actions"><button type="button" id="open-advanced">Open enterprise controls</button><a class="button" href="#users">SSO identities on Users →</a></div></section>
@@ -440,5 +572,5 @@ const AdminTools=(()=>{
   container.querySelector('#open-expert').onclick=expertWorkflows;
  }
 
- return {savedFleetQueries,patchCompliance,changeFreezes,serverFreeze,applicationProbes,spoolBatchLimit,ssoBindings,recoveryReadiness,aiConnections,incidentCase,integrations,toLocalInput,toIsoInstant};
+ return {savedFleetQueries,patchCompliance,changeFreezes,packageDeferrals,serverFreeze,applicationProbes,spoolBatchLimit,ssoBindings,recoveryReadiness,aiConnections,incidentCase,integrations,serviceTokens,toLocalInput,toIsoInstant};
 })();
