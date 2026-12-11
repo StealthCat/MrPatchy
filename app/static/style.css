@@ -793,5 +793,7 @@ tbody tr:hover { background-color: #a2c8d309; }
 .workload-table{position:relative}
 .workload-table td:first-child,.workload-gaps li{overflow-wrap:anywhere}
 .workload-table td:first-child{min-width:8em}
+.workload-changes li{overflow-wrap:anywhere;margin-bottom:.35rem}
+.workload-change{display:inline-block;margin-right:.4em;padding:0 .45em;border-radius:999px;border:1px solid var(--line-bright);background:var(--glass);font-size:.85em;font-weight:600}
 /* Descriptive asset values use the shared fact typography, with responsive columns. */
 .asset-facts{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
