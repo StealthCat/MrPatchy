@@ -1,3 +1,7 @@
+## 1.212.0 — 2026-12-11
+
+1. [PR #2680](https://github.com/StealthCat/MrPatchy/pull/2680): Adds SSH-only read-only `jar-dependencies` collection of Maven metadata from host JAR/WAR/EAR archives under fixed roots; no extraction, installation or execution. Compatibility: additive bridge inventory action; no controller, storage, API, UI, authorization or schema changes. Limits: metadata only from bounded `pom.properties` reads; fixed roots, depth, archive, time and byte bounds can leave reports incomplete, and nested archives are memory-only. (Fixes #2677; Refs #336)
+
 ## 1.211.0 — 2026-12-11
 
 1. [PR #2675](https://github.com/StealthCat/MrPatchy/pull/2675): Adds viewer-only `GET /api/python-packages?name=<name>[&version=<version>]` over stored host dependency reports; missing or unverified evidence remains unknown, stale evidence is labelled, and invalid queries are rejected before reads without echoing input. Compatibility: additive read API with no schema, collection, role, scheduling or response-authorization change. Limits: API-only, based on stored reports and reported collection time, with no UI or max-age freshness rule. (Fixes #2673; Refs #336)
