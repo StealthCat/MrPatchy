@@ -434,10 +434,12 @@ const AdminTools=(()=>{
  function integrations(container){
   container.innerHTML=`<section class="card"><h2>Alert delivery</h2><p class="help">Webhook delivery, alert acknowledgement and fleet maintenance windows.</p><button type="button" id="open-operations">Open alert delivery</button></section>
    <section class="card"><h2>SMTP, sign-in and key rotation</h2><p class="help">SMTP alert mail, SSO identity binding, SSH key rotation, collector observability and per-server recovery policy.</p><div class="actions"><button type="button" id="open-advanced">Open enterprise controls</button><a class="button" href="#users">SSO identities on Users →</a></div></section>
-   <section class="card"><h2>Staged rollout and advisory matching</h2><p class="help">Queue a reviewed canary rollout across servers, or check packages against advisories.</p><button type="button" id="open-expert">Open fleet workflows</button></section>`;
+   <section class="card"><h2>Staged rollout and advisory matching</h2><p class="help">Queue a reviewed canary rollout across servers, or check packages against advisories.</p><button type="button" id="open-expert">Open fleet workflows</button></section>
+   <section class="card" id="rollout-rings" aria-labelledby="rollout-rings-title"></section>`;
   container.querySelector('#open-operations').onclick=operationsPanel;
   container.querySelector('#open-advanced').onclick=advancedControls;
   container.querySelector('#open-expert').onclick=expertWorkflows;
+  RolloutRings.render(container.querySelector('#rollout-rings'));
  }
 
  return {savedFleetQueries,patchCompliance,changeFreezes,serverFreeze,applicationProbes,spoolBatchLimit,ssoBindings,recoveryReadiness,aiConnections,incidentCase,integrations,toLocalInput,toIsoInstant};
