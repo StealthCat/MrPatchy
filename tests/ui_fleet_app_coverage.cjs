@@ -9,6 +9,8 @@ module.exports=async(page,capture)=>{
  const many=Array.from({length:12},(_,i)=>({server_id:'m'+i,status:'not_collected',messages:['Container collection has not run on this server.']}));
  const workloads=()=>mode==='quiet'
   ?{counts:counts({complete:2}),servers_without_workloads:['c1','c3'],unknown:[],workloads:{running:0,stopped:0},images:[],gaps:[],complete:true}
+  :mode==='unknown-malformed'
+  ?{counts:counts({complete:2}),servers_without_workloads:['c1','c3'],unknown:{},workloads:{running:0,stopped:0},images:[],gaps:[]}
   :mode==='malformed'
   ?{counts:counts({complete:'7'}),servers_without_workloads:'c1',unknown:null,workloads:{running:-1},images:'x',gaps:[{}]}
   :{counts:counts({complete:1,partial:1,stale:1,not_collected:12}),servers_without_workloads:['c1'],workloads:{running:4,stopped:2},images:[{digest:'sha256:'+'a'.repeat(64),servers:1,scanned:false}],
@@ -58,6 +60,10 @@ module.exports=async(page,capture)=>{
   text=await containers.innerText();
   for(const re of [/Complete\s*Unknown/,/Confirmed no containers\s*Unknown/,/Running containers\s*Unknown/,/Stopped containers\s*Unknown/,/Image IDs \(not scanned\)\s*Unknown/,/summary was incomplete/])assert.match(text,re);
   // One failing half does not hide the other or the rest of Monitoring.
+  // A malformed unknown list alone also withholds the confirmed-none count.
+  mode='unknown-malformed';await open();
+  assert.equal(await containers.getAttribute('data-state'),'review');
+  assert.match(await containers.innerText(),/Confirmed no containers\s*Unknown/);assert.match(await containers.innerText(),/Complete\s*2/);
   mode='fail';await open();
   assert.equal(await containers.getAttribute('data-state'),'unavailable');await containers.getByText('Absence of data is not evidence',{exact:false}).waitFor();
   assert.equal(await py.getAttribute('data-state'),'review');

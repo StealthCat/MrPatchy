@@ -137,10 +137,11 @@ function appCoverageSection(kind,title,data,names,spec){
  const c=data.counts,list=value=>Array.isArray(value)?value:null;
  const unknown=list(data.unknown),none=list(data.servers_without),gaps=(list(data.gaps)||[]).filter(g=>typeof g==='string');
  const statuses=[['complete','Complete'],['partial','Partial'],['stale','Stale'],['unavailable','Unavailable'],['not_collected','Not collected']];
- const facts=[...statuses.map(([key,label])=>[label,c[key]]),[spec.noneLabel,none?none.length:null],...spec.facts(data)];
  const total=statuses.reduce((sum,[key])=>Number.isSafeInteger(c[key])&&c[key]>=0&&sum!==null?sum+c[key]:null,0);
  const known=unknown!==null&&none!==null&&total!==null&&none.every(id=>typeof id==='string');
- const state=!known?'review':total===0?'empty':unknown.length?'review':'ok';
+ // Any doubt about the summary withholds the "confirmed none" count as well as the list.
+ const facts=[...statuses.map(([key,label])=>[label,c[key]]),[spec.noneLabel,known?none.length:null],...spec.facts(data)];
+ const state=!known||unknown.length?'review':total===0?'empty':'ok';
  const server=id=>typeof id==='string'&&id?`<a href="${serverLink(id)}">${esc(names.get(id)||id)}</a>`:'<span class="help">Unidentified server</span>';
  const rows=(unknown||[]).slice(0,APP_COVERAGE_LIST_LIMIT).map(row=>{
   const item=row&&typeof row==='object'?row:{},messages=(list(item.messages)||[]).filter(m=>typeof m==='string');
