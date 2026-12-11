@@ -217,3 +217,23 @@ def test_producer_never_reserves_or_changes_queue_state(admin, big_between):
         assert session.query(ai_claims.Claim).count() == 0
         from app import ai_retry
         assert session.get(ai_retry.TriageRetry, 'subject-host-big') is None
+
+
+def test_collect_alerts_reads_both_headroom_notices_in_one_query(admin, client):
+    from sqlalchemy import event as sa_event
+    from app.db import engine
+    configure(mode='rate')
+    seen = []
+    def observe(conn, cursor, statement, *args):seen.append(statement)
+    sa_event.listen(engine, 'before_cursor_execute', observe)
+    try:
+        with Session() as session:
+            assert deferral.lookup(session) == (None, None)
+            settings = config(session);seen.clear()
+            headroom_notice, deferral_notice = deferral.lookup(session)
+            assert headroom.publish(session, settings, DAY, headroom_notice) is False
+            assert deferral.publish(session, settings, DAY, deferral_notice) is False
+    finally:
+        sa_event.remove(engine, 'before_cursor_execute', observe)
+    # Uncapped and with no notices: the shared lookup is the only read.
+    assert len(seen) == 1, seen

@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 import hashlib
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 
 from . import ai_budget, ai_policy, ai_pricing, ai_retry, budget_headroom_notifications, host_lifecycle, notifications
 from .db import Behavior
@@ -38,10 +38,29 @@ RESOLVED = ('No queued process investigation in the checked window is waiting on
             'cap or mode changed, AI was disabled, or another budget notice now applies.')
 
 
+_UNREAD = object()
+
+
+def lookup(session):
+    """Read this notice and the #819 headroom notice in one query.
+
+    Returns ``(headroom, deferred)`` current revisions, each None when absent, so
+    ``collect_alerts`` adds no lookup for this producer.
+    """
+    kinds = (budget_headroom_notifications.NOTIFICATION['kind'], NOTIFICATION['kind'])
+    rows = session.execute(select(NotificationEvent.kind, NotificationRevision).outerjoin(
+        NotificationRevision, and_(NotificationRevision.event_id == NotificationEvent.id,
+                                   NotificationRevision.revision == NotificationEvent.revision)).where(
+        NotificationEvent.source == NOTIFICATION['source'],
+        NotificationEvent.subject_type == NOTIFICATION['subject_type'],
+        NotificationEvent.subject_id == NOTIFICATION['subject_id'],
+        NotificationEvent.kind.in_(kinds))).all()
+    found = {kind: revision for kind, revision in rows}
+    return found.get(kinds[0]), found.get(kinds[1])
+
+
 def _current(session):
-    event = session.scalar(select(NotificationEvent).where(
-        *(getattr(NotificationEvent, key) == value for key, value in NOTIFICATION.items())))
-    return session.get(NotificationRevision, (event.id, event.revision)) if event is not None else None
+    return lookup(session)[1]
 
 
 def _queued(session, now):
@@ -77,8 +96,13 @@ def deferred_quote(session, cfg, now, headroom, cap):
     return largest
 
 
-def publish(session, cfg, now):
-    """Publish or resolve the deferral notice. Returns True while it is active."""
+def publish(session, cfg, now, current=_UNREAD):
+    """Publish or resolve the deferral notice. Returns True while it is active.
+
+    ``current`` is this notice's current revision (or None) when already read with ``lookup``.
+    """
+    if current is _UNREAD:
+        current = _current(session)
     model = cfg.get('ai_model') or ''
     if cfg.get('ai_enabled') and model and cfg['ai_control_mode'] in ai_pricing.CAP_MODES:
         floor = budget_headroom_notifications.minimum_call_reservation(model, now)
@@ -92,7 +116,6 @@ def publish(session, cfg, now):
                 binding = '\n'.join((name, repr(float(reset)), ai_budget._money(cap), floor['pricing_version'],
                                      hashlib.sha256(model.encode('utf-8')).hexdigest()))
                 subject_revision = 'deferred:' + hashlib.sha256(binding.encode('utf-8')).hexdigest()
-                current = _current(session)
                 # Amounts are recorded when the notice is raised; an active notice for the
                 # same window, cap, catalog and model is left unchanged rather than republished.
                 if current is None or current.lifecycle != 'active' or current.subject_revision != subject_revision:
@@ -109,7 +132,6 @@ def publish(session, cfg, now):
                                           severity='low', reason=message, deep_link='#settings/ai/limits',
                                           minimum_role='admin', now=now)
                 return True
-    current = _current(session)
     if current is not None and current.lifecycle != 'resolved':
         notifications.publish(session, **NOTIFICATION, subject_revision='resolved', severity='info',
                               reason=RESOLVED, deep_link='#settings/ai/limits', minimum_role='admin',

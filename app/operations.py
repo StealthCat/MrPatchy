@@ -312,9 +312,11 @@ def collect_alerts(now=None,observing_since=None):
         ai_budget.publish_unpriced_model_notification(s,cfg,now)
         _pricing_catalog_alert(s,cfg,record,now)
         ai_budget.publish_cap_notification(s,cfg,now)
-        budget_headroom_notifications.publish(s,cfg,now)
+        # One read serves both headroom notices (#819, #2721).
+        headroom_notice,deferral_notice=budget_deferral_notifications.lookup(s)
+        budget_headroom_notifications.publish(s,cfg,now,headroom_notice)
         # In-app only: a queued investigation whose own quote exceeds the headroom (#2721).
-        budget_deferral_notifications.publish(s,cfg,now)
+        budget_deferral_notifications.publish(s,cfg,now,deferral_notice)
         # In-app only: blocked triage already shows on the Investigations status card.
         triage_block_notifications.publish(s,cfg,now)
         scoring_block_notifications.publish(s,cfg,now)
