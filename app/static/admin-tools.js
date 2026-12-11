@@ -431,6 +431,78 @@ const AdminTools=(()=>{
  }
 
  /* ---------- Settings → Alerts & sign-in (links to existing dialogs) ---------- */
+ /* ---------- Read-only API service tokens (Settings → API service tokens, #2707) ---------- */
+ // Uses the existing administrator endpoints from #1944. The one-time secret lives only in
+ // this section's DOM until dismissed or the section is left; it is never persisted.
+ const TOKEN_PAGE=50,tokenDays=[1,7,30,90];
+ const tokenState=(t,now)=>t.revoked?'revoked':t.expires<=now?'expired':'active';
+ async function serviceTokens(container,revision){
+  const alive=()=>currentView(revision,'settings')&&container.isConnected;
+  container.innerHTML=`<section class="card" aria-labelledby="service-token-issue-title"><h2 id="service-token-issue-title">Issue a service token</h2>
+   <p class="help" id="service-token-scope">Each token has viewer-level, read-only access: GET requests to an explicit allowlist (servers, their installed packages and agent spool health). Every change, approval and other route is refused. Clients send it as <code>Authorization: Bearer &lt;token&gt;</code>.</p>
+   <form id="service-token-form"><fieldset><div class="form-grid"><label>Name<input name="name" required maxlength="80" autocomplete="off" placeholder="SIEM inventory reader"></label>
+   <label>Expires after<select name="days">${tokenDays.map(d=>`<option value="${d}" ${d===30?'selected':''}>${d} day${d===1?'':'s'}</option>`).join('')}</select></label></div>
+   <button class="primary" type="submit">Issue token</button></fieldset><p class="help" role="status" id="service-token-issue-status"></p></form>
+   <div id="service-token-secret" hidden></div></section>
+   <section class="card" aria-labelledby="service-token-list-title"><h2 id="service-token-list-title">Service tokens</h2><p class="help" role="status" id="service-token-list-status">Loading service tokens…</p>
+   <div class="table-wrap" tabindex="0" role="region" aria-labelledby="service-token-list-title" hidden><table><thead><tr><th scope="col">Name</th><th scope="col">State</th><th scope="col">Created</th><th scope="col">Expires</th><th scope="col">Last used</th><th scope="col">Action</th></tr></thead><tbody id="service-token-rows"></tbody></table></div>
+   <button type="button" id="service-token-more" hidden>Show more</button></section>`;
+  const form=container.querySelector('#service-token-form'),issueStatus=container.querySelector('#service-token-issue-status');
+  const secretBox=container.querySelector('#service-token-secret'),listStatus=container.querySelector('#service-token-list-status');
+  const tableWrap=container.querySelector('.table-wrap'),rows=container.querySelector('#service-token-rows'),more=container.querySelector('#service-token-more');
+  let tokens=[],generation=0;
+  const clearSecret=()=>{secretBox.replaceChildren();secretBox.hidden=true;};
+  const draw=()=>{
+   const now=Date.now()/1000;
+   tableWrap.hidden=!tokens.length;
+   listStatus.textContent=tokens.length?`${tokens.length} token${tokens.length===1?'':'s'} shown, newest first. Revoked and expired tokens are kept for the audit trail.`:'No service tokens have been issued.';
+   rows.innerHTML=tokens.map(t=>{const state=tokenState(t,now);return `<tr data-token="${esc(t.id)}"><td>${esc(t.name)}</td><td>${badge(state)}${t.revoked?`<br><small>${esc(when(t.revoked))}</small>`:''}</td><td>${esc(when(t.created))}</td><td>${esc(when(t.expires))}</td><td>${t.last_used?esc(when(t.last_used)):'Never used'}</td><td>${state==='active'?`<button type="button" data-revoke-token="${esc(t.id)}">Revoke</button>`:''}</td></tr>`;}).join('');
+  };
+  const load=async(append=false)=>{
+   const ticket=++generation;more.disabled=true;
+   try{
+    const page=await api('/settings/service-tokens?limit='+TOKEN_PAGE+'&offset='+(append?tokens.length:0));
+    if(!alive()||ticket!==generation)return;
+    tokens=append?tokens.concat(page):page;more.hidden=page.length<TOKEN_PAGE;draw();
+   }catch(error){if(alive()&&ticket===generation)listStatus.textContent='Unable to load service tokens: '+error.message;}
+   finally{if(alive()&&ticket===generation)more.disabled=false;}
+  };
+  more.onclick=()=>load(true);
+  form.onsubmit=async event=>{
+   event.preventDefault();clearSecret();
+   const d=new FormData(form),body={name:String(d.get('name')).trim(),expires_in_seconds:Number(d.get('days'))*86400};
+   const result=await run(form.querySelector('button'),issueStatus,()=>api('/settings/service-tokens','POST',body));
+   if(!result||!alive())return;
+   issueStatus.textContent=`Token “${result.name}” issued. It expires ${when(result.expires)}.`;
+   form.reset();
+   secretBox.hidden=false;
+   secretBox.innerHTML=`<div class="notice service-token-secret" role="alert"><strong>Copy this token now. It cannot be shown again.</strong><p class="help">Mr Patchy stores only a hash. If you lose it, revoke the token and issue a new one.</p><label>Token for ${esc(result.name)}<input id="service-token-value" readonly autocomplete="off" spellcheck="false"></label><div class="actions"><button type="button" id="service-token-copy">Copy token</button><button type="button" id="service-token-done">I have stored it</button></div><p class="help" role="status" id="service-token-copy-status"></p></div>`;
+   const field=secretBox.querySelector('#service-token-value');field.value=result.token;field.focus();field.select();
+   secretBox.querySelector('#service-token-copy').onclick=async()=>{
+    const copied=secretBox.querySelector('#service-token-copy-status');
+    try{if(!navigator.clipboard||!window.isSecureContext)throw Error('Clipboard unavailable');await navigator.clipboard.writeText(field.value);copied.textContent='Copied to the clipboard.';}
+    catch{field.focus();field.select();copied.textContent='Copy is unavailable here. The token is selected; press Ctrl+C or ⌘C.';}
+   };
+   secretBox.querySelector('#service-token-done').onclick=()=>{clearSecret();issueStatus.textContent='Token secret cleared from this page.';form.querySelector('[name=name]').focus();};
+   await load();
+  };
+  rows.onclick=event=>{
+   const button=event.target.closest('[data-revoke-token],[data-confirm-revoke],[data-cancel-revoke]');if(!button)return;
+   const row=button.closest('tr'),cell=button.closest('td'),id=row.dataset.token,token=tokens.find(t=>t.id===id);
+   if(button.dataset.revokeToken!==undefined){
+    cell.innerHTML=`<span class="service-token-confirm">Revoke “${esc(token?token.name:id)}”? Clients using it stop working immediately. <button type="button" class="danger" data-confirm-revoke>Revoke token</button> <button type="button" data-cancel-revoke>Cancel</button></span><span class="help" role="status"></span>`;
+    cell.querySelector('[data-cancel-revoke]').focus();return;
+   }
+   if(button.dataset.cancelRevoke!==undefined){draw();return;}
+   const status=cell.querySelector('[role=status]');
+   run(button,status,()=>api('/settings/service-tokens/'+encodeURIComponent(id),'DELETE')).then(result=>{
+    if(!result||!alive())return;
+    tokens=tokens.map(t=>t.id===result.id?result:t);draw();listStatus.textContent=`Token “${result.name}” is revoked.`;
+   });
+  };
+  await load();
+ }
+
  function integrations(container){
   container.innerHTML=`<section class="card"><h2>Alert delivery</h2><p class="help">Webhook delivery, alert acknowledgement and fleet maintenance windows.</p><button type="button" id="open-operations">Open alert delivery</button></section>
    <section class="card"><h2>SMTP, sign-in and key rotation</h2><p class="help">SMTP alert mail, SSO identity binding, SSH key rotation, collector observability and per-server recovery policy.</p><div class="actions"><button type="button" id="open-advanced">Open enterprise controls</button><a class="button" href="#users">SSO identities on Users →</a></div></section>
@@ -440,5 +512,5 @@ const AdminTools=(()=>{
   container.querySelector('#open-expert').onclick=expertWorkflows;
  }
 
- return {savedFleetQueries,patchCompliance,changeFreezes,serverFreeze,applicationProbes,spoolBatchLimit,ssoBindings,recoveryReadiness,aiConnections,incidentCase,integrations,toLocalInput,toIsoInstant};
+ return {savedFleetQueries,patchCompliance,changeFreezes,serverFreeze,applicationProbes,spoolBatchLimit,ssoBindings,recoveryReadiness,aiConnections,incidentCase,integrations,serviceTokens,toLocalInput,toIsoInstant};
 })();

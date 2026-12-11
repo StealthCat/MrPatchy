@@ -8,6 +8,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from threading import Event
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import Boolean, Double, Integer, JSON, Numeric, create_engine, select
@@ -246,7 +247,11 @@ def patch_connect(monkeypatch, outcome):
         calls.append(kwargs)
         if isinstance(outcome, Exception): raise outcome
         c = FakeConnection(log); connections.append(c); return c
-    monkeypatch.setattr(pymysql, 'connect', connect)
+    # Replace only the probe's driver reference. Patching pymysql.connect itself also
+    # hands the fake to the application's own MySQL pool whenever it opens a new
+    # connection during the request, which fails the native MySQL suite.
+    monkeypatch.setattr(database_probe, 'pymysql', SimpleNamespace(connect=connect))
+    assert pymysql.connect is not connect
     monkeypatch.setattr(settings, '_run_mysql_probe', database_probe.probe)
     return calls, log, connections
 
