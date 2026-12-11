@@ -8,12 +8,15 @@ a reason, never as empty. Images are only listed by immutable digest; their
 contents are never scanned here, so every image is reported as not scanned.
 """
 import math
+import re
 
 from . import workload_evidence, workload_inventory
 
 STATUSES=('complete','partial','stale','unavailable','not_collected')
 RUNTIME_STATUSES=('accessible','inaccessible','not_installed','not_reported')
 MAX_AGE_LIMIT=366*86400
+# hosts.id is String(36); IDs are UUIDs or administrator-chosen slugs.
+SERVER_ID=re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:-]{0,35}$')
 IMAGES_NOT_SCANNED_GAP='Image contents are not scanned: images listed here are not assessed for advisories.'
 REASONS={
     'not_collected':'Container collection has not run on this server.',
@@ -112,7 +115,12 @@ def summarize(reports,now,max_age):
     counts={status:0 for status in STATUSES}
     runtime_counts={name:{status:0 for status in RUNTIME_STATUSES+('incomplete',)} for name in workload_inventory.RUNTIMES}
     servers=[];unknown=[];empty=[];images={};workload_counts={'running':0,'stopped':0}
-    for server_id in sorted(reports,key=str):
+    # Only a plain string shaped like hosts.id is a server ID. Any other key is
+    # skipped and counted, never emitted or str()-ed: str() of an oversized int
+    # raises, and 7 and '7' would otherwise be two servers (#2648).
+    ids=sorted(key for key in reports if type(key) is str and SERVER_ID.fullmatch(key))
+    skipped=len(reports)-len(ids)
+    for server_id in ids:
         status,reasons,evidence,uncovered=_classify(reports[server_id],now,max_age)
         counts[status]+=1
         row={'server_id':server_id,'status':status,'reasons':reasons,
@@ -133,9 +141,12 @@ def summarize(reports,now,max_age):
     image_rows=[{'digest':digest,'servers':len(hosts),'scanned':False} for digest,hosts in sorted(images.items())]
     gaps=[]
     if image_rows:gaps.append(IMAGES_NOT_SCANNED_GAP)
+    if skipped:
+        gaps.append(f'{skipped} malformed server ID(s) were skipped; their container coverage is unknown.')
     if unknown:
         gaps.append(f'{len(unknown)} server(s) have unknown or incomplete container coverage; '
                     'they are not counted as having no containers.')
     return {'servers':servers,'counts':counts,'unknown':unknown,'servers_without_workloads':empty,
             'workloads':workload_counts,'runtimes':runtime_counts,'images':image_rows,'gaps':gaps,
-            'max_age':max_age,'complete':counts['complete']==len(servers) and bool(servers)}
+            'skipped_server_ids':skipped,
+            'max_age':max_age,'complete':counts['complete']==len(servers) and bool(servers) and not skipped}

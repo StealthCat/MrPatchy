@@ -219,6 +219,28 @@ def test_malformed_server_ids_are_gaps(bad):
     assert any('malformed' in g for g in out['gaps'])
 
 
+class _BadStr:
+    """A hashable key whose str() raises."""
+    def __hash__(self):return 1
+    def __str__(self):raise RuntimeError('no str')
+    __repr__=__str__
+
+
+class _StrSubclass(str):
+    pass
+
+
+@pytest.mark.parametrize('bad',[10**5000,-10**5000,_BadStr(),_StrSubclass('srv-2')],
+                         ids=['huge-int','huge-negative-int','unprintable','str-subclass'])
+def test_unprintable_server_ids_are_skipped_not_raised(bad):
+    """#2648: str() of an oversized int raised and aborted the fleet rollup."""
+    out=summarize({bad:current(FULL),'ok':current(EMPTY)})
+    assert [r['server'] for r in out['servers']]==['ok']
+    assert out['skipped_server_ids']==1
+    assert out['complete_servers']==['ok']
+    assert any('1 malformed' in g for g in out['gaps'])
+
+
 def test_uuid_server_ids_are_accepted():
     sid='3f2b8c1e-8d6a-4c55-9a7e-1b2c3d4e5f60'
     assert summarize({sid:current(FULL)})['complete_servers']==[sid]
