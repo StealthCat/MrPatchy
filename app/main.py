@@ -2936,6 +2936,16 @@ def get_python_advisories(host_id:str,user=Depends(admin_user)):
     with Session() as s:
         host_or_404(s,host_id,options=[load_only(Host.id)])
         return results.report(s,host_id)
+@app.get('/api/python-advisories/fleet')
+def fleet_python_advisories(user=Depends(admin_user)):
+    """Read-only fleet PyPI advisory exposure over stored scans; nothing is sent or written (#2678)."""
+    from . import python_advisory_fleet,python_advisory_results as results
+    with Session() as s:
+        query=select(Host.id).where(Host.deleted_at==0,Host.enabled==True)  # noqa: E712
+        ids=s.scalars(readable_host_records(query,Host.id,user)).all()
+        max_age=python_dependency_coverage_max_age(config(s))
+        entries=results.fleet_entries(s,ids,time.time(),max_age)
+        return {**python_advisory_fleet.summarize(entries),'max_age':max_age,'coverage':results.COVERAGE}
 
 @app.get('/api/cve-exposure/fleet')
 def fleet_cve_exposure(user=Depends(admin_user)):
