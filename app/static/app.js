@@ -165,7 +165,19 @@ async function overview(revision=renderRevision){
   const validLimits=Number.isInteger(warning)&&Number.isInteger(critical)&&1<=warning&&warning<critical&&critical<=100;
   const criticalLabel=validLimits?`Critical (≥${critical}%)`:'Critical';
   const warningLabel=validLimits?`Warning (≥${warning}%)`:'Warning';
-  return `<section class="card fleet-reading" data-fleet-spool="${quiet?'ok':'review'}"><h2>Agent event spool</h2><dl class="fleet-review-facts"><div><dt>${criticalLabel}</dt><dd>${num(c.critical)}</dd></div><div><dt>${warningLabel}</dt><dd>${num(c.warning)}</dd></div><div><dt>Stale telemetry</dt><dd>${num(c.stale)}</dd></div><div><dt>No counters reported</dt><dd>${num(c.unavailable)}</dd></div><div><dt>Cumulative lost observations</dt><dd>${num(l.lost_observations)}</dd></div></dl>${rows?`<ul class="fleet-spool-list">${rows}</ul>${spool.more?`<p class="help">${num(spool.more)} more server(s) not listed.</p>`:''}`:`<p class="help">${quiet?'No enabled server reports spool pressure or recorded loss.':'No listed pressure or loss.'}</p>`}<p class="help">From the latest stored telemetry of ${num(c.total)} enabled server(s); not a live probe. Servers without counters are not treated as healthy, and cumulative loss stays visible after recovery. Open a server for queue details.</p></section>`;
+  const coverage=spool.delivery_coverage;
+  const deliveryCounts=[
+   [coverage?.available,'fresh reports'],
+   [coverage?.no_receipt,'with no acknowledgment'],
+   [coverage?.stale,'stale'],
+   [coverage?.unavailable,'unavailable'],
+  ];
+  const validCoverage=deliveryCounts.every(([value])=>Number.isSafeInteger(value)&&value>=0)
+   &&deliveryCounts.reduce((total,[value])=>total+value,0)===c.total;
+  const deliverySummary=validCoverage
+   ? '<strong>Delivery acknowledgments</strong> · '+deliveryCounts.map(([value,label])=>num(value)+' '+label).join(' · ')
+   : 'Delivery acknowledgment coverage is unavailable.';
+  return `<section class="card fleet-reading" data-fleet-spool="${quiet?'ok':'review'}"><h2>Agent event spool</h2><dl class="fleet-review-facts"><div><dt>${criticalLabel}</dt><dd>${num(c.critical)}</dd></div><div><dt>${warningLabel}</dt><dd>${num(c.warning)}</dd></div><div><dt>Stale telemetry</dt><dd>${num(c.stale)}</dd></div><div><dt>No counters reported</dt><dd>${num(c.unavailable)}</dd></div><div><dt>Cumulative lost observations</dt><dd>${num(l.lost_observations)}</dd></div></dl><p class="help">${deliverySummary}</p>${rows?`<ul class="fleet-spool-list">${rows}</ul>${spool.more?`<p class="help">${num(spool.more)} more server(s) not listed.</p>`:''}`:`<p class="help">${quiet?'No enabled server reports spool pressure or recorded loss.':'No listed pressure or loss.'}</p>`}<p class="help">From the latest stored telemetry of ${num(c.total)} enabled server(s); not a live probe. Servers without counters are not treated as healthy, and cumulative loss stays visible after recovery. Open a server for queue details.</p></section>`;
  };
  const integrityRows=()=>snapshot.filter(host=>host.enabled!==false&&!host.deleted_at)
   .flatMap(host=>(host.integrity||[]).map(item=>({host,item})));
