@@ -1,3 +1,7 @@
+## 1.204.1 — 2026-12-11
+
+1. [PR #2649](https://github.com/StealthCat/MrPatchy/pull/2649): Both pure fleet coverage rollups skip malformed server IDs without stringifying arbitrary keys; workload coverage reports skipped IDs and remains incomplete when rows are omitted. Compatibility: additive result metadata; malformed rows are excluded. No API/schema/authentication/scheduling/response-authorization changes. Limits: broader fleet inventory/UI remains in #336. (Fixes #2648; Refs #336)
+
 ## 1.204.0 — 2026-12-11
 
 1. [PR #2653](https://github.com/StealthCat/MrPatchy/pull/2653): Adds a pure fleet OSV PyPI advisory exposure rollup for affected, unknown and distribution-managed servers; incomplete evidence is never implied safe, and malformed non-string server IDs are counted rather than aborting. Compatibility: additive, unwired module, tests and checkpoint; no API/schema/runtime/authentication/scheduling/response-authorization change. Limits: route wiring, storage and fleet UI remain in #336. (Fixes #2652; Fixes #2630; Refs #336)
