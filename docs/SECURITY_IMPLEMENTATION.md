@@ -37,6 +37,10 @@ From 2026-11-25, new roadmap and delivery checkpoints are recorded one file per 
 in [docs/checkpoints/](checkpoints/README.md) rather than appended here (issue #1523).
 The sections below remain the history up to that date.
 
+Startup migration design reviews use the [startup effects inventory](STARTUP_EFFECTS.md)
+and its [checked-in manifest](startup_effects.json). This records current bootstrap
+writes and replica races; it does not supply migration fencing or recovery authority.
+
 ### Retry eligibility after a saved AI configuration change — Roadmap A checkpoint #1124
 
 Fleet AI Activity and the per-server triage queue now show a timed provider
