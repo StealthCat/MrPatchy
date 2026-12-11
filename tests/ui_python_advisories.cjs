@@ -51,7 +51,8 @@ module.exports=async(page,capture)=>{
  const jobs=route=>route.fulfill({json:[]});
  await page.route('**/api/**',handler);await page.route('**/api/jobs?*',jobs);
  const card=page.locator('#server-python-advisories');
- const refresh=async next=>{mode=next;await page.reload();await card.getByRole('heading',{name:'Python package advisories (PyPI)'}).waitFor();};
+ // The heading renders with the loading status; wait for the stored result to replace it before asserting.
+ const refresh=async next=>{mode=next;await page.reload();await card.getByRole('heading',{name:'Python package advisories (PyPI)'}).waitFor();await card.getByText('Loading PyPI advisory scan…',{exact:true}).waitFor({state:'detached'});};
  const open=async id=>{await page.goto(new URL('/#servers/'+id+'/patching',page.url()).href);await page.getByRole('heading',{name:'Scheduled start windows'}).waitFor();};
  try{
   // A load failure stays inside the card; nothing is sent on load.
