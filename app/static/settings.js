@@ -8,6 +8,7 @@ const SETTINGS_SECTIONS={
  agents:['Agent maintenance','Fleet defaults for automatic agent upgrade and repair.','agent health maintenance automatic upgrade repair helper collector drift default override inherit'],
  recovery:['Backup & recovery','Recovery readiness from recorded backup and restore drills.','backup restore recovery drill readiness receipt archive disaster key custody'],
  integrations:['Alerts & sign-in','Webhook and SMTP alerts, SSO, key rotation and staged rollouts.','alert webhook smtp email notification sso oidc single sign-on key rotation rollout canary advisory observability ebpf'],
+ tokens:['API service tokens','Read-only tokens that let other tools read hosts, packages and spool health.','api token service token bearer integration read-only automation script revoke expiry credential siem'],
  malware:['Malware response','Fleet automatic-response policy for detected malware. Recorded only; not enforced yet.','malware quarantine terminate containment automatic response exclusions signature unknown policy']
 };
 function settingsMatches(query,sections=SETTINGS_SECTIONS){
@@ -20,7 +21,7 @@ const SETTINGS_GROUPS=[
  {title:'Patching & fleet',detail:'When updates are due and how agents and history are kept.',ids:['patching','agents','history']},
  {title:'AI & security',detail:'AI investigations, spend limits and malware response policy.',ids:['ai','malware']},
  {title:'Platform',detail:'Database, HTTPS and recovery readiness for this deployment.',ids:['database','https','recovery']},
- {title:'Alerts & access',detail:'Alert delivery, SMTP, single sign-on and staged rollouts.',ids:['integrations']}
+ {title:'Alerts & access',detail:'Alert delivery, SMTP, single sign-on, staged rollouts and API service tokens.',ids:['integrations','tokens']}
 ];
 // Related configuration that lives outside Settings, cross-linked so it can be found from here.
 const SETTINGS_RELATED=[
@@ -221,6 +222,7 @@ async function settings(revision=renderRevision){
  if(section==='ai'){renderAISettings(data,revision,container,aiPage);return;}
  if(section==='recovery'){await AdminTools.recoveryReadiness(container,revision);return;}
  if(section==='integrations'){AdminTools.integrations(container);return;}
+ if(section==='tokens'){await AdminTools.serviceTokens(container,revision);return;}
  if(section==='agents'){container.innerHTML='<div class="card" id="agent-defaults"><p class="help">Loading agent maintenance defaults…</p></div>';await agentMaintenanceDefaults(revision);return;}
  if(section==='malware'){container.innerHTML='<div class="card" id="malware-policy"><p class="help">Loading malware response policy…</p></div>';await malwarePolicySettings(revision);return;}
  if(section==='database'){container.innerHTML='<div class="card" id="database-settings"><p class="help">Loading database settings…</p></div>';await databaseSettings(revision);return;}
