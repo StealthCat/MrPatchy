@@ -74,8 +74,9 @@ def test_failed_first_collection_is_unavailable_and_unknown(admin):
 @pytest.mark.parametrize('params',[{},{'name':''},{'name':'not a name'},{'name':'x'*300},
                                    {'name':'six','version':'1 0'},{'name':'six','version':'v'*300}])
 def test_invalid_query_is_rejected_without_echo_or_read(admin,monkeypatch,params):
+    add_host('py-q');store(report(now(),[env(SITE,[dist('six','1.16.0')])]),host_id='py-q')
     def no_read(*a,**kw):pytest.fail('an invalid query must not read stored evidence')
-    monkeypatch.setattr(lookup.python_dependency_search,'_valid_inventory',no_read)
+    monkeypatch.setattr(lookup,'select',no_read)
     response=admin.get(URL,params=params)
     assert response.status_code==400
     detail=response.json()['detail']
