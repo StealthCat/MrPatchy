@@ -564,6 +564,13 @@ button.danger { border-color: var(--red); color: var(--red); }
 .known-good-candidates td small { display:block; }
 .known-good-candidates td { overflow-wrap:anywhere; }
 .upgrade-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 6px; font-size: 12px; line-height: 18px; background: #274a40; color: #a8efd3; border: 1px solid #b5cdd91f; vertical-align: middle; }
+.app-coverage-grid { margin:16px 0 0; }
+.app-coverage { min-width:0; }
+.app-coverage h3 { margin:0 0 12px; }
+.app-coverage-facts dd { font-size:24px; }
+@media(min-width:601px) { .app-coverage-facts>div { display:flex;flex-direction:column;justify-content:flex-end; } }
+.app-coverage-list, .app-coverage-gaps { margin:8px 0;padding-left:20px;overflow-wrap:anywhere; }
+.app-coverage-list ul { margin:4px 0 8px;padding-left:18px;color:var(--muted);font-size:13px; }
 .fleet-spool-list { margin:12px 0;padding-left:20px;overflow-wrap:anywhere; }
 .os-migration-group { margin-top:20px; }
 .os-migration-group h3 { margin:0 0 4px; }
