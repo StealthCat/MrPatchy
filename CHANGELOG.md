@@ -1,3 +1,7 @@
+## 1.204.0 — 2026-12-11
+
+1. [PR #2653](https://github.com/StealthCat/MrPatchy/pull/2653): Adds a pure fleet OSV PyPI advisory exposure rollup for affected, unknown and distribution-managed servers; incomplete evidence is never implied safe, and malformed non-string server IDs are counted rather than aborting. Compatibility: additive, unwired module, tests and checkpoint; no API/schema/runtime/authentication/scheduling/response-authorization change. Limits: route wiring, storage and fleet UI remain in #336. (Fixes #2652; Fixes #2630; Refs #336)
+
 ## 1.203.0 — 2026-12-10
 
 1. [PR #2639](https://github.com/StealthCat/MrPatchy/pull/2639): Adds a pure OSV PyPI scan driver composing the query plan and matcher through injected transport; malformed inventory and failed or incomplete exchanges remain unknown, and matcher uncertainty is reported as unknown rather than unaffected. Compatibility: additive, unwired module, tests and checkpoint; no runtime/API/schema/authorization change. Limits: opt-in/data-sharing-gated wiring, storage and fleet UI remain in #336. (Fixes #2638; Fixes #2640; Refs #336; final integration: [PR #2655](https://github.com/StealthCat/MrPatchy/pull/2655))
