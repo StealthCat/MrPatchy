@@ -1,3 +1,7 @@
+## 1.205.0 — 2026-12-11
+
+1. [PR #2643](https://github.com/StealthCat/MrPatchy/pull/2643): Adds a pure PyPI upgrade-target contract that selects a supplied fixed version outside all known affected ranges, preserves unknown/undecided outcomes and flags vendor-managed or prerelease targets. Compatibility: additive information-only helper; it never installs or authorizes an upgrade. Limits: runtime/UI wiring and broader fleet presentation remain in #336. (Fixes #2642; Refs #336)
+
 ## 1.204.1 — 2026-12-11
 
 1. [PR #2649](https://github.com/StealthCat/MrPatchy/pull/2649): Both pure fleet coverage rollups skip malformed server IDs without stringifying arbitrary keys; workload coverage reports skipped IDs and remains incomplete when rows are omitted. Compatibility: additive result metadata; malformed rows are excluded. No API/schema/authentication/scheduling/response-authorization changes. Limits: broader fleet inventory/UI remains in #336. (Fixes #2648; Refs #336)
