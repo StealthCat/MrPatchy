@@ -1,3 +1,19 @@
+## 1.206.0 — 2026-12-11
+
+1. [PR #2662](https://github.com/StealthCat/MrPatchy/pull/2662): Adds a pure JAR (Maven) application-dependency inventory contract and treats archives with skipped or conflicting pom.properties records as unknown, avoiding false package additions or removals. Compatibility: additive per-archive rejected-record metadata; the contract is unwired and makes no runtime, API, schema, role or authorization changes. Limits: collection, persistence, API/UI wiring and broader dependency/advisory coverage remain in #336. (Fixes #2553; Fixes #2659; Refs #336)
+
+## 1.205.1 — 2026-12-11
+
+1. [PR #2582](https://github.com/StealthCat/MrPatchy/pull/2582): The server Overview → System Container workloads card shows added, removed, replaced, state/image-changed and moved-tag comparisons from the previous collection. Missing baselines, empty comparisons and partial runtime coverage are labelled, and dynamic text is escaped. Compatibility: UI-only; no API, schema, role or authorization changes. Limits: only the immediately previous collection is compared; earlier names, states and images are not retained, and changes made and reverted between collections are not observed. (Fixes #2581; Refs #336)
+
+## 1.205.0 — 2026-12-11
+
+1. [PR #2643](https://github.com/StealthCat/MrPatchy/pull/2643): Adds a pure PyPI upgrade-target contract that selects a supplied fixed version outside all known affected ranges, preserves unknown/undecided outcomes and flags vendor-managed or prerelease targets. Compatibility: additive information-only helper; it never installs or authorizes an upgrade. Limits: runtime/UI wiring and broader fleet presentation remain in #336. (Fixes #2642; Refs #336)
+
+## 1.204.1 — 2026-12-11
+
+1. [PR #2649](https://github.com/StealthCat/MrPatchy/pull/2649): Both pure fleet coverage rollups skip malformed server IDs without stringifying arbitrary keys; workload coverage reports skipped IDs and remains incomplete when rows are omitted. Compatibility: additive result metadata; malformed rows are excluded. No API/schema/authentication/scheduling/response-authorization changes. Limits: broader fleet inventory/UI remains in #336. (Fixes #2648; Refs #336)
+
 ## 1.204.0 — 2026-12-11
 
 1. [PR #2653](https://github.com/StealthCat/MrPatchy/pull/2653): Adds a pure fleet OSV PyPI advisory exposure rollup for affected, unknown and distribution-managed servers; incomplete evidence is never implied safe, and malformed non-string server IDs are counted rather than aborting. Compatibility: additive, unwired module, tests and checkpoint; no API/schema/runtime/authentication/scheduling/response-authorization change. Limits: route wiring, storage and fleet UI remain in #336. (Fixes #2652; Fixes #2630; Refs #336)

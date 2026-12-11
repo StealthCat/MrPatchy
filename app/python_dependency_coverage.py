@@ -154,8 +154,12 @@ def summarize(reports,now,max_age):
     if not _positive_finite(now):raise ValueError('now must be a finite positive Unix time')
     if not _positive_finite(max_age):raise ValueError('max_age must be a finite positive number of seconds')
     if not isinstance(reports,dict):raise ValueError('reports must map server IDs to reports')
-    gaps=list(GAPS);servers={};malformed_ids=0;truncated=False;seen=0
-    for raw_id in sorted(reports,key=lambda k:(type(k).__name__,str(k))):
+    gaps=list(GAPS);servers={};truncated=False;seen=0
+    # Only plain strings can be server IDs. Every other key is counted as malformed
+    # without calling str() on it: str() of an oversized int raises (#2648).
+    ids=[key for key in reports if type(key) is str]
+    malformed_ids=len(reports)-len(ids)
+    for raw_id in sorted(ids):
         seen+=1
         if seen>MAX_SERVERS:truncated=True;break
         server=_server_id(raw_id)
