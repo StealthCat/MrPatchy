@@ -201,3 +201,29 @@ def test_delivery_receipt_tracks_only_removed_batches(tmp_path, monkeypatch):
     report = agent.pending_events()["spool"]
     assert (report["acknowledged_batches"], report["last_acknowledged_at"]) == (2, 200)
     assert report["pending"] == 0
+
+
+def test_spool_reports_oldest_batch_delay_for_the_last_real_ack(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent, "ROOT", tmp_path)
+    monkeypatch.setattr(agent, "SPOOL_READY", set())
+    clock = [100.0]
+    monkeypatch.setattr(agent.time, "time", lambda: clock[0])
+    proc = {"executable": "/bin/x", "sha256": "a" * 64, "uid": "0", "connections": []}
+    assert agent.pending_events()["spool"]["last_acknowledged_oldest_delay_ms"] is None
+    for observed in (95.75, 96.5, 300.0):
+        agent.spool([proc], observed)
+    ids = [item["id"] for item in agent.pending_events()["events"]]
+
+    agent.acknowledge([ids[1], ids[0]])
+    assert agent.pending_events()["spool"]["last_acknowledged_oldest_delay_ms"] == 4250
+
+    clock[0] = 200.0
+    monkeypatch.setattr(agent, "SPOOL_READY", set())
+    agent.acknowledge([ids[0]])
+    assert agent.pending_events()["spool"]["last_acknowledged_oldest_delay_ms"] == 4250
+
+    agent.acknowledge([ids[2]])
+    report = agent.pending_events()["spool"]
+    assert report["last_acknowledged_oldest_delay_ms"] is None
+    assert report["last_acknowledged_at"] == 200
+    assert report["acknowledged_batches"] == 3

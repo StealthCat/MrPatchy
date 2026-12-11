@@ -696,6 +696,7 @@ def pending_events():
                      'oldest_observed':oldest,'reported_at':time.time(),
                      'acknowledged_batches':counters.get('acknowledged_batches',0),
                      'last_acknowledged_at':counters.get('last_acknowledged_at'),
+                     'last_acknowledged_oldest_delay_ms':counters.get('last_acknowledged_oldest_delay_ms'),
                      'pending':count,'queued_bytes':queued_bytes,'capacity_bytes':settings['capacity_bytes'],
                      'batch_limit_bytes':batch_limit_bytes,'dropped':dropped,
                      'counter_epoch':counter_epoch,
@@ -728,20 +729,27 @@ def acknowledge(ids):
     if not isinstance(ids,list) or len(ids)>8 or any(not isinstance(x,str) or len(x)!=36 for x in ids):
         raise ValueError('Invalid event acknowledgement')
     with spool_db() as db:
-        removed = 0
+        observed = []
         for x in ids:
-            row=db.execute('SELECT length(CAST(payload AS BLOB)) FROM events WHERE id=?',(x,)).fetchone()
+            row=db.execute('SELECT length(CAST(payload AS BLOB)), observed FROM events WHERE id=?',(x,)).fetchone()
             if row:
                 # A concurrent duplicate acknowledgement may already have deleted the row:
                 # only the call whose DELETE removed it may decrement the counters.
                 if db.execute('DELETE FROM events WHERE id=?',(x,)).rowcount==1:
                     db.execute("UPDATE counters SET value=MAX(0,value-?) WHERE name='queued_bytes'",(row[0],))
                     db.execute("UPDATE counters SET value=MAX(0,value-1) WHERE name='queued_count'")
-                    removed += 1
-        if removed:
-            spool_counter(db, 'acknowledged_batches', removed)
-            db.execute('INSERT INTO counters VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',
-                       ('last_acknowledged_at', int(time.time())))
+                    observed.append(row[1])
+        if observed:
+            acknowledged_at = time.time()
+            oldest_delay_ms = None
+            if all(type(stamp) in (int, float) and 0 <= stamp <= acknowledged_at for stamp in observed):
+                delay_ms = (acknowledged_at - min(observed)) * 1000
+                if delay_ms <= 2**53:
+                    oldest_delay_ms = round(delay_ms)
+            spool_counter(db, 'acknowledged_batches', len(observed))
+            db.executemany('INSERT INTO counters VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',
+                           [('last_acknowledged_at', int(acknowledged_at)),
+                            ('last_acknowledged_oldest_delay_ms', oldest_delay_ms)])
     return {'acknowledged':len(ids)}
 
 def hash_artifact(path,cache,expected=None,deadline=None,metadata=None):
