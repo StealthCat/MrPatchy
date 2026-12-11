@@ -313,6 +313,7 @@ const assert=require('assert/strict');
     await require('./ui_ai_policy.cjs')(page,capture);
     await require('./ui_security_coverage.cjs')(page,capture);
     await require('./ui_fleet_exposure.cjs')(page,capture);
+    await require('./ui_python_package_lookup.cjs')(page,capture);
     await require('./ui_fleet_auto_plans.cjs')(page,capture);
     await require('./ui_fleet_auto_plan_retry.cjs')(page,capture);
     await require('./ui_security_correlation.cjs')(page,capture);
