@@ -28,11 +28,11 @@ module.exports=async(page,capture)=>{
  assert.match(await form.locator('legend').first().textContent(),/canary/);
  await form.locator('[name=name]').fill('Prod-Web');
  await form.locator('.rollout-ring-row').nth(0).locator('[name=ring-hosts]').selectOption([hosts[0].id]);
- await form.locator('.rollout-ring-row').nth(0).locator('[name=ring-soak]').fill('90');
+ await form.locator('.rollout-ring-row').nth(0).locator('[name=ring-soak]').fill('5400');
  await form.getByRole('button',{name:'+ Add ring'}).click();
  const second=form.locator('.rollout-ring-row').nth(1);
  // Typed values in the first ring survive redrawing the rows.
- assert.equal(await form.locator('.rollout-ring-row').nth(0).locator('[name=ring-soak]').inputValue(),'90');
+ assert.equal(await form.locator('.rollout-ring-row').nth(0).locator('[name=ring-soak]').inputValue(),'5400');
  await second.locator('[name=ring-name]').fill('wave-1');
  // The same server in two rings is refused by the API and shown in place; nothing is stored.
  await second.locator('[name=ring-hosts]').selectOption([hosts[0].id]);
@@ -103,6 +103,27 @@ module.exports=async(page,capture)=>{
  stored=await detail(legacy.id);
  assert.equal(stored.definition.rings[0].name,'first');assert.deepEqual(stored.definition.rings[0].hosts,[ghost,hosts[0].id]);
  assert.equal(stored.definition.rings[0].max_parallel,2);
+
+ // Soak precision: a definition seeded with non-minute soak values keeps them exactly when only
+ // its name is edited, and the list shows the exact values rather than rounded minutes.
+ const precise=await page.request.post(url(base),{headers:{'X-CSRF-Token':await csrf()},data:{name:'precise',definition:{version:1,rings:[{name:'canary',canary:true,hosts:['precise-a'],soak_seconds:29},{name:'wave-1',hosts:['precise-b'],soak_seconds:90}],limits:[]}}});
+ assert.equal(precise.status(),201);
+ const preciseRow=await precise.json();
+ await page.goto(url('/#settings'));await page.goto(url('/#settings/integrations'));
+ const preciseTr=card.locator(`tr[data-ring="${preciseRow.id}"]`);
+ await preciseTr.waitFor();
+ text=await preciseTr.textContent();
+ assert.match(text,/29 seconds soak/);assert.match(text,/90 seconds soak/);
+ await card.locator(`[data-ring-edit="${preciseRow.id}"]`).click();
+ await form.waitFor();
+ assert.equal(await form.locator('.rollout-ring-row').nth(0).locator('[name=ring-soak]').inputValue(),'29');
+ await form.locator('[name=name]').fill('precise-renamed');
+ await form.getByRole('button',{name:'Save changes'}).click();
+ await card.locator(`tr[data-ring="${preciseRow.id}"]`).filter({hasText:'precise-renamed'}).waitFor();
+ const renamed=await detail(preciseRow.id);
+ assert.equal(renamed.name,'precise-renamed');assert.equal(renamed.revision,2);
+ assert.deepEqual(renamed.definition.rings.map(r=>r.soak_seconds),[29,90]);
+ assert.equal((await page.request.delete(url(`${base}/${preciseRow.id}?expected_revision=2`),{headers:{'X-CSRF-Token':await csrf()}})).status(),204);
 
  // Delete with a stale revision is refused in place; the current revision deletes.
  await card.locator(`[data-ring-delete="${rows[0].id}"]`).click();

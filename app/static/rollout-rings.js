@@ -6,10 +6,11 @@
 
 const RolloutRings=(()=>{
  const BASE='/operations/rollout-ring-definitions',PAGE=50;
- const MAX_RINGS=20,MAX_LIMITS=200,MAX_SOAK_MINUTES=7*24*60;
+ const MAX_RINGS=20,MAX_LIMITS=200,MAX_SOAK_SECONDS=7*24*3600;
  const NOTE='Saved ring definitions are plans only. Saving, editing or deleting one does not start, schedule or approve a rollout or change any server.';
  const plural=(n,word)=>`${n} ${word}${n===1?'':'s'}`;
- const soakText=seconds=>!seconds?'no soak':seconds%3600===0?plural(seconds/3600,'hour')+' soak':plural(Math.round(seconds/60),'minute')+' soak';
+ // Exact, never rounded: the API stores whole seconds and a lossy label would misstate the plan.
+ const soakText=seconds=>!seconds?'no soak':seconds%3600===0?plural(seconds/3600,'hour')+' soak':seconds%60===0?plural(seconds/60,'minute')+' soak':plural(seconds,'second')+' soak';
 
  // Fleet names for server IDs. IDs that are no longer in the fleet stay visible as unknown.
  async function fleet(){
@@ -69,7 +70,7 @@ const RolloutRings=(()=>{
   <div class="form-grid"><label>Ring name<input name="ring-name" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{0,63}" value="${esc(ring.name||'')}" placeholder="${index?'wave-'+index:'canary'}"></label>
   <label>Servers<select name="ring-hosts" multiple required size="${Math.min(6,Math.max(3,hosts.length))}" data-stored="${esc(JSON.stringify(ring.hosts||[]))}">${serverOptions(hosts,ring.hosts||[])}</select><small class="help">Hold Ctrl or ⌘ to choose several. Saved order is kept.</small></label>
   <label>Servers at a time<input name="ring-parallel" type="number" min="1" max="100" required value="${esc(ring.max_parallel??1)}"></label>
-  <label>Soak time after the ring (minutes)<input name="ring-soak" type="number" min="0" max="${MAX_SOAK_MINUTES}" step="1" required value="${esc(Math.round((ring.soak_seconds??0)/60))}"></label>
+  <label>Soak time after the ring (seconds)<input name="ring-soak" type="number" min="0" max="${MAX_SOAK_SECONDS}" step="1" required value="${esc(ring.soak_seconds??0)}"><small class="help">3600 is one hour; 86400 is one day.</small></label>
   <label>Allowed failures<input name="ring-failures" type="number" min="0" max="1000" required value="${esc(ring.max_failures??0)}"></label></div>
   ${index?`<button type="button" class="danger" data-remove-ring="${index}">Remove ring ${index+1}</button>`:'<p class="help">The first ring is always the canary.</p>'}</fieldset>`;
  const limitRow=(limit,index)=>`<fieldset class="rollout-limit-row" data-limit-index="${index}"><legend>Limit ${index+1}</legend><div class="form-grid">
@@ -98,7 +99,7 @@ const RolloutRings=(()=>{
   const collect=()=>{
    draft.rings=[...ringRows.querySelectorAll('.rollout-ring-row')].map((fs,index)=>({name:fs.querySelector('[name=ring-name]').value.trim(),canary:index===0,
     hosts:ordered(fs.querySelector('[name=ring-hosts]')),max_parallel:num(fs.querySelector('[name=ring-parallel]')),
-    soak_seconds:num(fs.querySelector('[name=ring-soak]'))*60,max_failures:num(fs.querySelector('[name=ring-failures]'))}));
+    soak_seconds:num(fs.querySelector('[name=ring-soak]')),max_failures:num(fs.querySelector('[name=ring-failures]'))}));
    draft.limits=[...limitRows.querySelectorAll('.rollout-limit-row')].map(fs=>({scope:fs.querySelector('[name=limit-scope]').value,
     name:fs.querySelector('[name=limit-name]').value.trim(),max_unavailable:num(fs.querySelector('[name=limit-max]'))}));
   };
