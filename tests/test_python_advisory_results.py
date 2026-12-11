@@ -54,6 +54,7 @@ def test_scan_finds_an_affected_package_stores_it_and_audits(admin,monkeypatch):
     assert body['state']=='checked' and body['stale'] is False
     result=body['result']
     assert result['complete'] is True and result['evidence_collected_at']==at and result['source']=='https://osv.dev'
+    assert result['evidence_reasons']==[]
     [row]=result['results']
     assert (row['name'],row['version'],row['advisory'],row['status'])==('jinja2','3.1.2',ADV,'affected')
     assert result['counts']['affected']==1 and result['unknown_components']==[]
@@ -126,6 +127,7 @@ def test_truncated_evidence_makes_the_scan_incomplete(admin,monkeypatch):
     seed(truncated=True);Transport(monkeypatch)
     result=admin.post(URL).json()['result']
     assert result['complete'] is False and par.TRUNCATED_EVIDENCE in result['gaps']
+    assert result['evidence_reasons']==['report_truncated']
     assert [r['status'] for r in result['results']]==['affected']
 
 
@@ -159,3 +161,49 @@ def test_querybatch_transport_posts_without_redirects(monkeypatch):
         return httpx.Response(503,request=httpx.Request('POST',url))
     monkeypatch.setattr(advisories.httpx,'post',failing)
     with pytest.raises(httpx.HTTPStatusError):advisories.osv_querybatch({'queries':[]})
+
+
+# P3 #2665: partial verified evidence never yields a complete scan.
+
+def test_skipped_records_make_the_scan_incomplete_but_keep_valid_results(admin,monkeypatch):
+    seed(dists=[dist('Jinja2','3.1.2','pip'),{'name':'bad name','version':'1','format':'dist-info'}])
+    Transport(monkeypatch)
+    result=admin.post(URL).json()['result']
+    assert result['complete'] is False and result['evidence_reasons']==['records_skipped']
+    assert par.PARTIAL_EVIDENCE in result['gaps']
+    assert [(r['name'],r['status']) for r in result['results']]==[('jinja2','affected')]
+
+
+def test_only_skipped_records_with_nothing_to_query_is_not_complete(admin,monkeypatch):
+    seed(dists=[{'name':'bad name','version':'1','format':'dist-info'}]);t=Transport(monkeypatch)
+    result=admin.post(URL).json()['result']
+    assert result['complete'] is False and 'records_skipped' in result['evidence_reasons']
+    assert t.bodies==[] and result['results']==[]
+
+
+def test_conflicting_versions_make_the_scan_incomplete(admin,monkeypatch):
+    seed(dists=[dist('six','1.16.0','pip'),dist('six','1.15.0','pip')]);Transport(monkeypatch)
+    result=admin.post(URL).json()['result']
+    assert result['complete'] is False and 'conflicting_versions' in result['evidence_reasons']
+
+
+def test_inaccessible_environment_makes_the_scan_incomplete(admin,monkeypatch):
+    add_host();at=int(time.time())-60
+    assert store(report(at,[env(LOCAL,[dist('requests','2.31.0','pip')]),
+                            env(SITE,accessible=False,reason='permission_denied')]))['outcome']=='stored'
+    Transport(monkeypatch)
+    result=admin.post(URL).json()['result']
+    assert result['complete'] is False and result['evidence_reasons']==['environment_inaccessible']
+
+
+def test_no_reported_environment_is_not_a_complete_scan(admin,monkeypatch):
+    add_host();assert store(report(int(time.time())-60))['outcome']=='stored'
+    t=Transport(monkeypatch)
+    result=admin.post(URL).json()['result']
+    assert result['complete'] is False and result['evidence_reasons']==['no_environments'] and t.bodies==[]
+
+
+def test_clean_empty_environment_is_the_complete_control(admin,monkeypatch):
+    seed(dists=[]);t=Transport(monkeypatch)
+    result=admin.post(URL).json()['result']
+    assert result['complete'] is True and result['evidence_reasons']==[] and t.bodies==[]

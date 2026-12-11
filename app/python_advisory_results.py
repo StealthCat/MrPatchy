@@ -14,7 +14,7 @@ and makes the result incomplete, never "not affected". A result is marked
 import json
 import time
 
-from . import python_advisory_scan
+from . import python_advisory_scan, python_dependency_coverage as coverage
 from .db import HostPythonDependencies, Setting
 
 PREFIX='python-advisories:'
@@ -31,6 +31,21 @@ TOO_LARGE=('The advisory scan result was too large to store; only its counts and
            'results are unknown.')
 STALE=('Newer Python dependency evidence has been stored since this scan; rerun the scan to check the current '
        'packages.')
+
+
+PARTIAL_EVIDENCE=('The stored Python dependency report does not cover every reported environment in full; '
+                  'packages it does not list were not checked and are unknown, not unaffected.')
+
+
+def evidence_reasons(stored,now):
+    """Fixed coverage reason codes for verified stored evidence; [] only when it is complete.
+
+    Reuses ``python_dependency_coverage`` so a scan and the fleet coverage rollup
+    agree on what partial evidence is. Malformed evidence is never complete.
+    """
+    parsed,reason=coverage._evidence(stored,now)
+    if parsed is None:return [reason]
+    return coverage._coverage_reasons(parsed)
 
 
 class NoEvidence(LookupError):
@@ -51,13 +66,20 @@ def run(stored,send_batch,fetch_records,now=None):
     session is needed, so the caller can release it before calling.
     """
     out=python_advisory_scan.run(stored,send_batch,fetch_records)
-    gaps=list(out['gaps']);complete=out['complete']
-    if stored.get('truncated') is True:
-        complete=False
+    gaps=list(out['gaps'])
+    reasons=evidence_reasons(stored,time.time() if now is None else now)
+    if 'report_truncated' in reasons or 'environment_truncated' in reasons:
         if TRUNCATED_EVIDENCE not in gaps:gaps.append(TRUNCATED_EVIDENCE)
+    if reasons:
+        gaps.append(PARTIAL_EVIDENCE)
+        gaps.extend(coverage.REASONS[r] for r in reasons if coverage.REASONS[r] not in gaps)
+    # The driver only judges the components it was given; partial evidence means
+    # unlisted packages were never assessed, so the scan cannot be complete (#2665).
+    complete=out['complete'] and not reasons
     query=out['query'];matched=out['match']
     result={'checked':time.time() if now is None else now,'source':SOURCE,'ecosystem':out['ecosystem'],
             'evidence_collected_at':stored.get('collected_at'),'complete':complete,
+            'evidence_reasons':reasons,
             'sent':out['sent'],'fetched':out['fetched'],
             'unknown_components':out['unknown_components'],
             'vendor_managed_components':out['vendor_managed_components'],
