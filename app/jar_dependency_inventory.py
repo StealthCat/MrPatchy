@@ -124,7 +124,7 @@ def _archive(root,item):
     if digest is not None and (not isinstance(digest,str) or not SHA256.fullmatch(digest)):return None
     akey=f"{root['key']}|{path}"
     archive={'key':akey,'root':root['key'],'path':path,'nested':'!/' in path,'sha256':digest,
-             'status':'unreadable','components':0,'truncated':False}
+             'status':'unreadable','components':0,'truncated':False,'rejected':0}
     if not readable:return archive,{},set(),0,False
     poms=item.get('poms')
     if not isinstance(poms,list):return archive,{},set(),0,False
@@ -144,7 +144,7 @@ def _archive(root,item):
                           'workload':root['workload'],'archive':akey,'archive_path':path,
                           'group_id':group,'artifact_id':artifact,'version':version,
                           'purl':purl(group,artifact,version)}
-    archive['components']=len(components)
+    archive['components']=len(components);archive['rejected']=rejected
     archive['status']='unidentified' if not components and not conflicts else 'shaded' if len(components)+len(conflicts)>1 else 'identified'
     return archive,components,conflicts,rejected,truncated
 
@@ -230,14 +230,16 @@ def compare(previous,current):
     Only roots fully readable in both reports are compared; others are
     ``unknown_roots``. Inside them, an archive that is unreadable or truncated
     in either report is ``unknown_archives`` rather than every component in it
-    being reported as added or removed.
+    being reported as added or removed. So is an archive with any skipped
+    (malformed or conflicting) pom.properties record: the skipped component
+    may still be embedded, so it is unknown, not removed or added (#2659).
     """
     def readable_roots(inv):return {r['key'] for r in inv['roots'] if r['status']=='accessible' and not r['truncated']}
     roots=readable_roots(previous)&readable_roots(current)
     def archive_state(inv):return {a['key']:a for a in inv['archives'] if a['root'] in roots}
     old_archives=archive_state(previous);new_archives=archive_state(current)
     unknown_archives={k for k,a in {**old_archives,**new_archives}.items()
-                      if any(x.get(k) is not None and (x[k]['status']=='unreadable' or x[k]['truncated'])
+                      if any(x.get(k) is not None and (x[k]['status']=='unreadable' or x[k]['truncated'] or x[k].get('rejected'))
                              for x in (old_archives,new_archives))}
     def comparable(inv):return {c['key']:c for c in inv['components'] if c['root'] in roots and c['archive'] not in unknown_archives}
     old=comparable(previous);new=comparable(current)

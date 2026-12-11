@@ -298,3 +298,29 @@ def test_module_is_pure_stdlib_only():
     assert imported<={'re','urllib.parse','app.workload_inventory'}
     names={n.id for n in ast.walk(tree) if isinstance(n,ast.Name)}|{n.attr for n in ast.walk(tree) if isinstance(n,ast.Attribute)}
     assert not names&{'open','exec','eval','subprocess','system','ZipFile','__import__'}
+
+
+FAT='/opt/app/lib/fat.jar'
+HOST_FAT='host:app|'+FAT
+
+
+@pytest.mark.parametrize('skipped',[
+    [LOG4J,{**GUAVA,'version':5}],                          # malformed record
+    [LOG4J,{'group_id':'com.google.guava'}],                # missing coordinates
+    [LOG4J,GUAVA,{**GUAVA,'version':'33.0.0-jre'}],         # conflicting versions: guava is still embedded
+])
+def test_compare_treats_an_archive_with_skipped_pom_records_as_unknown(skipped):
+    """A skipped pom.properties record may still be embedded: unknown, never removed or added (#2659)."""
+    clean=inv(host_root(jar(FAT,poms=(LOG4J,GUAVA))))
+    partial=inv(host_root(jar(FAT,poms=skipped)))
+    assert clean['archives'][0]['rejected']==0 and partial['archives'][0]['rejected']>0
+    for old,new in ((clean,partial),(partial,clean)):
+        diff=jdi.compare(old,new)
+        assert diff=={'added':[],'removed':[],'changed':[],'unknown_roots':[],'unknown_archives':[HOST_FAT]}
+
+
+def test_skipped_pom_records_in_one_archive_leave_other_archives_comparable():
+    old=inv(host_root(jar(FAT,poms=(LOG4J,GUAVA)),jar()))
+    new=inv(host_root(jar(FAT,poms=(LOG4J,{**GUAVA,'version':5})),jar(poms=({**LOG4J,'version':'2.17.2'},))))
+    diff=jdi.compare(old,new)
+    assert diff=={'added':[],'removed':[],'changed':[HOST_LOG4J],'unknown_roots':[],'unknown_archives':[HOST_FAT]}
