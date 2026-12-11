@@ -482,7 +482,7 @@ function aiLimitsPage(data,revision,container){
 function aiSpendPage(revision,container){
  container.innerHTML='';
  container.insertAdjacentHTML('beforeend',`<section class="card" id="ai-spend-history" aria-labelledby="ai-spend-history-title"><h2 id="ai-spend-history-title">Retained spend history</h2><form id="ai-spend-history-filter" class="form-grid"><label>Period<select id="ai-spend-history-days" aria-describedby="ai-spend-history-help"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select></label><label>Budget timezone<input id="ai-spend-history-timezone" maxlength="64" placeholder="America/New_York" aria-describedby="ai-spend-history-timezone-help"></label><div class="actions full"><button type="submit">Apply timezone filter</button><button type="button" id="ai-spend-history-download">Download CSV</button></div></form><p class="help" id="ai-spend-history-download-status" role="status"></p><p class="help" id="ai-spend-history-timezone-help">Use the recorded IANA timezone. Clear the field and apply to show all timezones.</p><p class="help" id="ai-spend-history-help">Settled amounts are local public-price estimates based on retained usage—not provider invoices. Transmitted, uncertain and unrecognized unreleased calls retain their conservative ceiling. The CSV download uses the selected period and applied timezone filter and contains only these window totals, for comparison with your provider’s billing records.</p><div id="ai-spend-history-results"><p class="help" role="status">Loading retained AI spend history…</p></div></section>`);
- container.insertAdjacentHTML('beforeend',`<section class="card" id="ai-spend-purpose" aria-labelledby="ai-spend-purpose-title"><h2 id="ai-spend-purpose-title">Current window spend by activity</h2><p class="help" id="ai-spend-purpose-help">Shows which AI activity the daily spend cap is currently counting. This is read-only: it does not change admission, reservations or the cap.</p><div id="ai-spend-purpose-results"><p class="help" role="status">Loading current-window AI spend by activity…</p></div><div class="actions"><button type="button" id="ai-spend-purpose-refresh" aria-describedby="ai-spend-purpose-help">Refresh</button></div></section>`);
+ container.insertAdjacentHTML('beforeend',`<section class="card" id="ai-spend-purpose" aria-labelledby="ai-spend-purpose-title"><h2 id="ai-spend-purpose-title">Current window spend by activity</h2><p class="help" id="ai-spend-purpose-help">Shows which AI activity the daily spend cap is currently counting. This is read-only: it does not change admission, reservations or the cap.</p><div id="ai-spend-purpose-results"><p class="help" role="status">Loading current-window AI spend by activity…</p></div><div class="actions"><button type="button" id="ai-spend-purpose-refresh" aria-describedby="ai-spend-purpose-help">Refresh</button><button type="button" id="ai-spend-purpose-download" aria-describedby="ai-spend-purpose-help">Download activity CSV</button></div><p class="help" id="ai-spend-purpose-download-status" role="status" aria-live="polite"></p></section>`);
  const alive=()=>currentView(revision,'settings')&&container.isConnected;
  const historyDays=$('#ai-spend-history-days'),historyResults=$('#ai-spend-history-results');
  const historyTimezone=$('#ai-spend-history-timezone');let historyGeneration=0,appliedTimezone='';
@@ -550,6 +550,28 @@ function aiSpendPage(revision,container){
   finally{if(ticket===purposeGeneration&&purposeRefresh.isConnected)purposeRefresh.disabled=false;}
  };
  purposeRefresh.onclick=loadSpendByPurpose;
+ const purposeDownload=$('#ai-spend-purpose-download'),purposeDownloadStatus=$('#ai-spend-purpose-download-status');
+ purposeDownload.onclick=async()=>{
+  const session=sessionRevision;
+  purposeDownload.disabled=true;purposeDownloadStatus.textContent='Preparing current-window spend by activity CSV…';
+  try{
+   const response=await fetch('/api/settings/ai-spend-by-purpose.csv',{headers:{'X-CSRF-Token':csrf}});
+   if(session!==sessionRevision||!alive())return;
+   if(!response.ok){
+    let detail;try{detail=(await response.json()).detail;}catch{}
+    if(response.status===401)showLogin(csrf?'Session expired. Sign in again.':'');
+    throw Error(apiErrorMessage(detail)||`Spend by activity download failed (HTTP ${response.status})`);
+   }
+   const capped=response.headers.get('X-MrPatchy-Spend-Cap-Enabled')==='true';
+   const blob=await response.blob();
+   if(session!==sessionRevision||!alive())return;
+   const url=URL.createObjectURL(new Blob([blob],{type:'text/csv'})),link=document.createElement('a');
+   link.href=url;link.download='mrpatchy-ai-spend-by-activity.csv';
+   document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+   purposeDownloadStatus.textContent=capped?'Current-window spend by activity CSV downloaded. Amounts are local public-price estimates and reservations, not provider invoices.':'No daily spend cap applies in the current control mode, so the downloaded CSV has column headings only.';
+  }catch(error){if(session===sessionRevision&&alive())purposeDownloadStatus.textContent='Download failed: '+error.message;}
+  finally{if(purposeDownload.isConnected)purposeDownload.disabled=false;}
+ };
  $('#ai-spend-history-filter').onsubmit=event=>{
   event.preventDefault();
   appliedTimezone=historyTimezone.value.trim();

@@ -28,6 +28,7 @@ EVIDENCE = {'executable': '/srv/fixture', 'sha256': 'a' * 64, 'uid': '1000', 'id
 CAPPED = {'ai_enabled': True, 'ai_model': MODEL, 'ai_control_mode': 'daily_cap',
           'ai_daily_cap_usd': 2.0, 'ai_budget_timezone': 'UTC'}
 READS = ('/api/settings/ai-spend-history', '/api/settings/ai-spend-history.csv',
+         '/api/settings/ai-spend-by-purpose.csv',
          '/api/settings/ai-control-status', '/api/settings')
 
 

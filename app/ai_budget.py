@@ -594,3 +594,29 @@ def history_csv(result):
             row['timezone'],row['call_count'],row['settled_usd'],row['reserved_usd'],row['sent_usd'],
             row['uncertain_usd'],row['other_usd'],row['counted_usd'])])
     return buffer.getvalue()
+
+
+PURPOSE_CSV_COLUMNS=('purpose','calls','settled_usd','reserved_usd','sent_usd','uncertain_usd','counted_usd',
+    'window_start_utc','reset_at_utc','timezone','reset_authoritative')
+
+
+def by_purpose_csv(result):
+    """Serialize a by_purpose() result without reading the ledger again.
+
+    One row per activity group in the API order, then an ``all`` total row.
+    A mode without a daily cap counts nothing, so only the header is written.
+    """
+    import csv
+    import io
+    buffer=io.StringIO()
+    writer=csv.writer(buffer,lineterminator='\r\n')
+    writer.writerow(PURPOSE_CSV_COLUMNS)
+    if result['enabled']:
+        window=(_csv_time(result['window_start']),_csv_time(result['next_reset']),result['timezone'],
+            'true' if result['next_reset_authoritative'] else 'false')
+        for row in result['groups']:
+            writer.writerow([_csv_cell(value) for value in (row['purpose'],row['call_count'],row['settled_usd'],
+                row['reserved_usd'],row['sent_usd'],row['uncertain_outcome_usd'],row['counted_usd'])+window])
+        writer.writerow([_csv_cell(value) for value in ('all',result['call_count'],'','','','',
+            result['counted_usd'])+window])
+    return buffer.getvalue()
