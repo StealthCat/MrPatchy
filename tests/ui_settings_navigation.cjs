@@ -11,7 +11,7 @@ module.exports=async(page,capture)=>{
  // The index replaces the former pill row and card grid; it is the only navigation on this page.
  assert.equal(await page.locator('.settings-nav').count(),0,'the index page has a single navigation');
  assert.deepEqual(await hub.locator('.settings-group > h2').allTextContents(),['Patching & fleet','AI & security','Platform','Alerts & access','Elsewhere in Mr Patchy']);
- assert.equal(await hub.locator('a[href^="#settings/"]').count(),9,'every Settings section is listed once');
+ assert.equal(await hub.locator('a[href^="#settings/"]').count(),10,'every Settings section is listed once');
  assert.equal(await page.locator('#breadcrumb').textContent(),'Workspace / Settings');
  if(capture)await capture('settings-index');
  const search=page.locator('#settings-search');
