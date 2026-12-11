@@ -1009,6 +1009,17 @@ def fleet_python_dependency_coverage(user=Depends(viewer_user)):
         max_age=python_dependency_coverage_max_age(config(s))
         return {**python_dependency_coverage.summarize(reports,time.time(),max_age),'max_age':max_age}
 
+@app.get('/api/python-packages')
+def python_package_servers(name:str='',version:str='',user=Depends(viewer_user)):
+    """Which readable servers have a Python package, from stored evidence only (#2673)."""
+    from . import python_dependency_lookup
+    with Session() as s:
+        try:
+            # An empty version matches any version; the rejected value is never echoed back.
+            return python_dependency_lookup.lookup(s,name,version or None,lambda query:readable_host_records(query,Host.id,user))
+        except python_dependency_lookup.QueryError as error:
+            raise HTTPException(400,str(error)) from None
+
 @app.get('/api/hosts/{host_id}/spool-health')
 def host_spool_health(host_id:str,user=Depends(viewer_user)):
     with Session() as s:
