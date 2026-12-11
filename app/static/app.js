@@ -126,6 +126,50 @@ async function refreshInBackground(){
  if(!root.querySelector('[data-overview-panel]')&&root.innerHTML===html){root.replaceChildren(...nodes);if(key&&active&&root.contains(active))active.focus({preventScroll:true});window.scrollTo(0,y);return;}
  window.scrollTo(0,y);restoreFocus(key);
 }
+// Fleet application inventory coverage (#2697): renders the stored-evidence rollups of
+// /api/workload-coverage and /api/python-dependency-coverage. A server is shown as having
+// none only when the API lists it as complete and empty; anything malformed reads as unknown.
+const APP_COVERAGE_LIST_LIMIT=6;
+function appCoverageCount(value){return Number.isSafeInteger(value)&&value>=0?value.toLocaleString():'Unknown';}
+function appCoverageSection(kind,title,data,names,spec){
+ const failed=`<section class="app-coverage" data-app-coverage="${kind}" data-state="unavailable"><h3>${title}</h3><p class="notice" role="status">${spec.failed}</p></section>`;
+ if(!data||typeof data!=='object'||Array.isArray(data)||!data.counts||typeof data.counts!=='object')return failed;
+ const c=data.counts,list=value=>Array.isArray(value)?value:null;
+ const unknown=list(data.unknown),none=list(data.servers_without),gaps=(list(data.gaps)||[]).filter(g=>typeof g==='string');
+ const statuses=[['complete','Complete'],['partial','Partial'],['stale','Stale'],['unavailable','Unavailable'],['not_collected','Not collected']];
+ const total=statuses.reduce((sum,[key])=>Number.isSafeInteger(c[key])&&c[key]>=0&&sum!==null?sum+c[key]:null,0);
+ const known=unknown!==null&&none!==null&&total!==null&&none.every(id=>typeof id==='string');
+ // Any doubt about the summary withholds the "confirmed none" count as well as the list.
+ const facts=[...statuses.map(([key,label])=>[label,c[key]]),[spec.noneLabel,known?none.length:null],...spec.facts(data)];
+ const state=!known||unknown.length?'review':total===0?'empty':'ok';
+ const server=id=>typeof id==='string'&&id?`<a href="${serverLink(id)}">${esc(names.get(id)||id)}</a>`:'<span class="help">Unidentified server</span>';
+ const rows=(unknown||[]).slice(0,APP_COVERAGE_LIST_LIMIT).map(row=>{
+  const item=row&&typeof row==='object'?row:{},messages=(list(item.messages)||[]).filter(m=>typeof m==='string');
+  const status=statuses.find(([key])=>key===item.status);
+  return `<li>${server(item[spec.idKey])} · ${esc(status?status[1]:'Unknown')}${messages.length?`<ul>${messages.map(m=>`<li>${esc(m)}</li>`).join('')}</ul>`:''}</li>`;
+ }).join('');
+ const more=unknown&&unknown.length>APP_COVERAGE_LIST_LIMIT?`<p class="help">${(unknown.length-APP_COVERAGE_LIST_LIMIT).toLocaleString()} more server(s) with unknown or incomplete coverage are not listed.</p>`:'';
+ const summary=!known?`<p class="notice" role="status">The coverage summary was incomplete, so no server is shown as having ${spec.noun}.</p>`
+  :total===0?'<p class="help">No enabled server you can read has stored coverage yet.</p>'
+  :unknown.length?`<h4>Unknown or incomplete coverage</h4><ul class="app-coverage-list">${rows}</ul>${more}`
+  :`<p class="help">Every listed server has complete, fresh coverage.</p>`;
+ return `<section class="app-coverage" data-app-coverage="${kind}" data-state="${state}"><h3>${title}</h3><dl class="fleet-review-facts app-coverage-facts">${facts.map(([label,value])=>`<div><dt>${esc(label)}</dt><dd>${appCoverageCount(value)}</dd></div>`).join('')}</dl>${summary}${gaps.length?`<details><summary>Coverage gaps (${gaps.length})</summary><ul class="app-coverage-gaps">${gaps.map(g=>`<li>${esc(g)}</li>`).join('')}</ul></details>`:''}</section>`;
+}
+function appCoverageSummary(workloads,python,hostRows){
+ const names=new Map((Array.isArray(hostRows)?hostRows:[]).filter(h=>h&&typeof h.id==='string').map(h=>[h.id,String(h.name||h.id)]));
+ const pick=(obj,key)=>obj&&typeof obj==='object'?obj[key]:undefined;
+ const w=workloads&&typeof workloads==='object'?{...workloads,servers_without:workloads.servers_without_workloads}:workloads;
+ const p=python&&typeof python==='object'?{...python,servers_without:python.servers_without_dependencies}:python;
+ return `<section class="card fleet-reading" data-fleet-app-coverage><h2>Application inventory coverage</h2><p class="help">From stored collection results for the enabled servers you can read; not a live probe. A server counts as having none only when its latest report is complete and fresh. Every other server is unknown, not empty.</p><div class="fleet-summary-grid app-coverage-grid">${
+  appCoverageSection('containers','Container workloads',w,names,{idKey:'server_id',noun:'no containers',noneLabel:'Confirmed no containers',
+   failed:'Container coverage could not be loaded. Absence of data is not evidence that a server runs no containers.',
+   facts:d=>[['Running containers',pick(d.workloads,'running')],['Stopped containers',pick(d.workloads,'stopped')],['Image IDs (not scanned)',Array.isArray(d.images)?d.images.length:null]]})
+ }${
+  appCoverageSection('python','Python dependencies',p,names,{idKey:'server',noun:'no Python dependencies',noneLabel:'Confirmed no Python packages',
+   failed:'Python dependency coverage could not be loaded. Absence of data is not evidence that a server has no Python packages.',
+   facts:d=>[['Readable environments',pick(d.environments,'accessible')],['Unreadable environments',Number.isSafeInteger(pick(d.environments,'inaccessible'))&&Number.isSafeInteger(pick(d.environments,'unreadable'))?d.environments.inaccessible+d.environments.unreadable:null],['Package records',d.components]]})
+ }</div><p class="help">Container images are listed by immutable ID only; their contents are not scanned. Open a server's System section for its collected details.</p></section>`;
+}
 // Fleet contact is an observation, never a component readiness or protection claim.
 function fleetObservation(host,now){
  if(host.enabled===false)return {kind:'disabled',label:'Management disabled',reason:'Automatic management is paused; retained observations may be old.'};
@@ -144,7 +188,8 @@ async function overview(revision=renderRevision){
   await fleetFileStatus(revision,$('#content'),'overview');return;
  }
  const snapshot=[...hosts];
- const [d,spool]=['overview/findings','overview/lifecycle'].includes(requested)?[]:await Promise.all([api('/dashboard'),api('/spool-health').catch(()=>null)]);
+ const monitoring=requested==='overview/monitoring';
+ const [d,spool,workloadCoverage,pythonCoverage]=['overview/findings','overview/lifecycle'].includes(requested)?[]:await Promise.all([api('/dashboard'),api('/spool-health').catch(()=>null),monitoring?api('/workload-coverage').catch(()=>null):null,monitoring?api('/python-dependency-coverage').catch(()=>null):null]);
  if(!currentView(revision,'overview'))return;
  // A navigation that landed while the dashboard loaded owns the address; never rewrite it to #overview.
  const addressUnchanged=(location.hash.slice(1)||'overview')===requested;
@@ -196,6 +241,7 @@ async function overview(revision=renderRevision){
   content='<section class="card fleet-reading" id="fleet-os-migration" aria-live="polite"><p class="help">Loading the migration queue…</p></section>';
  }else{
   content=`<div class="fleet-summary-grid"><section class="card fleet-reading"><h2>Collection & timing</h2><dl class="fleet-coverage-list"><div><dt>Repository checks</dt><dd>Configured every ${esc(d.repo_minutes)} minutes; package candidates come from central signed metadata.</dd></div><div><dt>Process observations</dt><dd>Normally sampled every 30 seconds. Short-lived activity can be missed.</dd></div><div><dt>Integrity observations</dt><dd>Managed files are normally checked every five minutes. This is bounded coverage, not a full filesystem scan.</dd></div><div><dt>Contact freshness</dt><dd>This view uses a two-minute window. Missing, expired or future timestamps cannot certify availability. Check each server's System & collector page for independent collection times.</dd></div></dl></section><section class="hero fleet-guide"><div><h2>AI and collection coverage</h2><p>AI triage is optional. Per-server pause and global policy govern provider calls; deterministic collection continues. Historical findings remain available.</p><a class="button" href="#servers">Choose a server →</a></div>${PatchyUI.mascot('inspect')}</section></div>
+   ${appCoverageSummary(workloadCoverage,pythonCoverage,snapshot)}
    <section class="card fleet-reading"><h2>Coverage has boundaries</h2><p>Recent contact is not proof that patching succeeded, a reboot took effect, an endpoint is clean, or every collector is current. Package totals describe retained inventory for enabled servers; held packages may still have candidates.</p><p>Review target errors, individual collection timestamps and operation outcomes. The deployment-health dashboard, remote readiness and expanded automatic protection remain unfinished.</p><div class="quick-links"><a href="#activity">${PatchyUI.icon('activity')} Review operation outcomes</a><a href="#servers">${PatchyUI.icon('servers')} Open server details</a>${isAdmin()?'<a href="#security">'+PatchyUI.icon('shield')+' Review security coverage</a><a href="#activity/workers">'+PatchyUI.icon('activity')+' Inspect worker reports</a>':''}</div></section>`;
  }
  root.innerHTML=intro+navigation+(section==='findings'?'':notice)+`<div data-fleet-section="${section}">${content}</div>`;

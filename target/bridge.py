@@ -3,6 +3,7 @@
 import base64
 import fcntl
 import hashlib
+import io
 import json
 import os
 from contextlib import ExitStack,contextmanager
@@ -13,6 +14,7 @@ import sys
 import stat
 import time
 import tempfile
+import zipfile
 
 ROOT = Path('/opt/drpatch')
 LIB='/usr/local/lib/mrpatchy'
@@ -843,6 +845,225 @@ def python_dependencies():
         report['environments'].append(env)
     if overflow is not None:report['environments'].append(overflow)
     return report
+# Host JAR (Maven) archive metadata (#2677, part of #336). Only these fixed roots
+# are walked; container filesystems and other paths are not covered. An archive
+# is only opened as a ZIP to read its central directory and the embedded
+# META-INF/maven/<groupId>/<artifactId>/pom.properties members. Nothing is
+# extracted to disk, loaded, executed or resolved. Bounds mirror
+# app/jar_dependency_inventory, which the controller uses to validate this
+# report; the collector never imports it.
+JARDEP_ROOTS=('/usr/share/java','/usr/local/share/java','/opt')
+JARDEP_EXTENSIONS=('.jar','.war','.ear')
+JARDEP_MAX_ROOTS=64
+JARDEP_MAX_ARCHIVES=4096
+JARDEP_MAX_POMS=512
+JARDEP_MAX_NESTING=2
+JARDEP_MAX_DEPTH=12
+JARDEP_MAX_ROOT_ENTRIES=262144
+JARDEP_MAX_ZIP_ENTRIES=65536
+JARDEP_MAX_CENTRAL_BYTES=16*1024*1024
+JARDEP_POM_BYTES=16384
+JARDEP_NESTED_BYTES=32*1024*1024
+JARDEP_INFLATE_BUDGET=256*1024*1024
+JARDEP_SECONDS=30
+JARDEP_POM_MEMBER=re.compile(r'META-INF/maven/[^/]+/[^/]+/pom\.properties')
+JARDEP_PROPERTY=re.compile(r'([^=:\s]+)\s*[=:\s]\s*(.*)')
+JARDEP_KEYS={'groupId':'group_id','artifactId':'artifact_id','version':'version'}
+
+
+class _JardepDeadline(Exception):
+    pass
+
+
+class _JardepLimit(Exception):
+    def __init__(self,reason):
+        super().__init__(reason);self.reason=reason
+
+
+def _jardep_properties(data):
+    """``groupId``/``artifactId``/``version`` of one pom.properties; the last value wins, as in Java.
+
+    Values are passed on unchanged, so a malformed one reaches the controller,
+    which rejects and counts it. Nothing is inferred from the member path.
+    """
+    found={field:None for field in JARDEP_KEYS.values()}
+    for line in data.decode('utf-8','replace').splitlines():
+        line=line.strip()
+        if not line or line[0] in '#!':continue
+        match=JARDEP_PROPERTY.fullmatch(line)
+        if match and match.group(1) in JARDEP_KEYS:found[JARDEP_KEYS[match.group(1)]]=match.group(2).strip()
+    return found
+
+
+def _jardep_entry_count(handle):
+    """Central-directory entry count from the end record, or None for a non-ZIP or ZIP64 archive.
+
+    It is read before ``zipfile`` builds its member list, so a huge central
+    directory is refused without parsing it.
+    """
+    size=handle.seek(0,2)
+    if size<22:return None
+    tail_size=min(size,22+65535)
+    handle.seek(size-tail_size);tail=handle.read(tail_size)
+    at=len(tail)-22 if tail[-22:-18]==b'PK\x05\x06' else tail.rfind(b'PK\x05\x06')
+    if at<0 or len(tail)-at<22:return None
+    entries=int.from_bytes(tail[at+10:at+12],'little');central=int.from_bytes(tail[at+12:at+16],'little')
+    if entries==0xFFFF or central==0xFFFFFFFF:return None
+    if entries>JARDEP_MAX_ZIP_ENTRIES or central>JARDEP_MAX_CENTRAL_BYTES:return -1
+    return entries
+
+
+def _jardep_archive(path,handle,depth,state,out):
+    """Append the record for one archive (and its nested archives) to ``out``.
+
+    A corrupt, over-large or unsupported archive is ``readable: false``. Nested
+    archives use the ``outer!/inner`` address and share one decompression budget.
+    """
+    record={'path':path,'readable':False}
+    out.append(record)
+    if len(out)>JARDEP_MAX_ARCHIVES:raise _JardepLimit('archive_limit')
+    try:
+        count=_jardep_entry_count(handle)
+        if count is None or count<0:return
+        handle.seek(0)
+        archive=zipfile.ZipFile(handle)
+        members=archive.infolist()
+    except (OSError,EOFError,ValueError,RuntimeError,NotImplementedError,zipfile.BadZipFile):
+        return
+    poms=[];nested=[]
+    for info in members:
+        if time.monotonic()>state['deadline']:raise _JardepDeadline()
+        name=info.filename
+        if info.is_dir():continue
+        if JARDEP_POM_MEMBER.fullmatch(name):
+            # One more than the controller bound lets it report truncation itself.
+            if len(poms)<=JARDEP_MAX_POMS:poms.append(info)
+        elif depth<JARDEP_MAX_NESTING and name.lower().endswith(JARDEP_EXTENSIONS):
+            nested.append(info)
+    found=[]
+    for info in poms:
+        # An unreadable or over-large member still counts, as a record the controller rejects.
+        unreadable={field:None for field in JARDEP_KEYS.values()}
+        if info.file_size>JARDEP_POM_BYTES or state['budget']<JARDEP_POM_BYTES:
+            found.append(unreadable);continue
+        try:
+            with archive.open(info) as member:data=member.read(JARDEP_POM_BYTES+1)
+        except Exception:  # zlib, CRC, encryption and format errors in untrusted data
+            found.append(unreadable);continue
+        state['budget']-=len(data)
+        found.append(unreadable if len(data)>JARDEP_POM_BYTES else _jardep_properties(data))
+    record['readable']=True;record['poms']=found
+    for info in sorted(nested,key=lambda item:item.filename):
+        if time.monotonic()>state['deadline']:raise _JardepDeadline()
+        inner=f'{path}!/{info.filename}'
+        if info.file_size>JARDEP_NESTED_BYTES or info.file_size>state['budget']:
+            out.append({'path':inner,'readable':False})
+            if len(out)>JARDEP_MAX_ARCHIVES:raise _JardepLimit('archive_limit')
+            continue
+        try:
+            with archive.open(info) as member:data=member.read(JARDEP_NESTED_BYTES+1)
+        except Exception:  # zlib, CRC, encryption and format errors in untrusted data
+            data=None
+        if data is None or len(data)>JARDEP_NESTED_BYTES:
+            out.append({'path':inner,'readable':False})
+            if len(out)>JARDEP_MAX_ARCHIVES:raise _JardepLimit('archive_limit')
+            continue
+        state['budget']-=len(data)
+        _jardep_archive(inner,io.BytesIO(data),depth+1,state,out)
+
+
+def _jardep_open_dir(path):
+    """A directory fd for an absolute path, refusing a symlink at every component."""
+    fd=None
+    try:
+        for part in path.strip('/').split('/'):
+            nxt=os.open(part if fd is not None else '/'+part,PYDEP_DIR_FLAGS,dir_fd=fd)
+            if fd is not None:os.close(fd)
+            fd=nxt
+        return fd
+    except BaseException:
+        if fd is not None:os.close(fd)
+        raise
+
+
+def _jardep_walk(dir_fd,path,depth,state,out):
+    with os.scandir(dir_fd) as listing:
+        entries=[]
+        for entry in listing:
+            if time.monotonic()>state['deadline']:raise _JardepDeadline()
+            state['entries']+=1
+            if state['entries']>JARDEP_MAX_ROOT_ENTRIES:raise _JardepLimit('entry_limit')
+            entries.append(entry)
+    for entry in sorted(entries,key=lambda item:item.name):
+        if time.monotonic()>state['deadline']:raise _JardepDeadline()
+        name=entry.name;child=f'{path}/{name}'
+        if entry.is_dir(follow_symlinks=False):
+            if depth>=JARDEP_MAX_DEPTH:raise _JardepLimit('depth_limit')
+            try:fd=os.open(name,PYDEP_DIR_FLAGS,dir_fd=dir_fd)
+            except OSError:raise _JardepLimit('unreadable')
+            try:_jardep_walk(fd,child,depth+1,state,out)
+            finally:os.close(fd)
+        elif entry.is_file(follow_symlinks=False) and name.lower().endswith(JARDEP_EXTENSIONS):
+            try:fd=os.open(name,PYDEP_FILE_FLAGS,dir_fd=dir_fd)
+            except OSError:
+                out.append({'path':child,'readable':False})
+                if len(out)>JARDEP_MAX_ARCHIVES:raise _JardepLimit('archive_limit')
+                continue
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    os.close(fd);fd=None
+                    out.append({'path':child,'readable':False})
+                    if len(out)>JARDEP_MAX_ARCHIVES:raise _JardepLimit('archive_limit')
+                    continue
+                handle=os.fdopen(fd,'rb');fd=None
+                with handle:_jardep_archive(child,handle,0,state,out)
+            finally:
+                if fd is not None:os.close(fd)
+
+
+def _jardep_root(path,state):
+    root={'id':path.strip('/').replace('/','-'),'scope':'host','path':path,'accessible':False}
+    try:mode=os.lstat(path).st_mode
+    except FileNotFoundError:return None
+    except OSError:root['reason']='unreadable';return root
+    if stat.S_ISLNK(mode):root['reason']='symlink';return root
+    if not stat.S_ISDIR(mode):root['reason']='not_directory';return root
+    if time.monotonic()>state['deadline']:root['reason']='time_budget';return root
+    archives=[];state['entries']=0
+    try:
+        fd=_jardep_open_dir(path)
+        try:_jardep_walk(fd,path,0,state,archives)
+        finally:os.close(fd)
+    except _JardepDeadline:
+        root['reason']='time_budget';return root
+    except _JardepLimit as limit:
+        if limit.reason!='archive_limit':
+            # The controller contract has no partial state for an unfinished walk,
+            # so the root is reported as not accessible rather than complete.
+            root['reason']=limit.reason;return root
+    except OSError:
+        root['reason']='unreadable';return root
+    root['accessible']=True;root['archives']=archives
+    return root
+
+
+def jar_dependencies():
+    """Fixed read-only host JAR listing for ``jar_dependency_inventory.normalize``.
+
+    Present fixed roots are walked without following symlinks. Each ``.jar``,
+    ``.war`` or ``.ear`` is read only as a ZIP, for its central directory and
+    embedded ``pom.properties`` members, with bounded bytes. A root whose walk
+    passes the time, depth or entry bound, or meets an unreadable directory, is
+    reported as not accessible with a reason rather than as complete. Past the
+    archive bound one extra record is listed, so ``normalize`` reports the root
+    as truncated.
+    """
+    state={'deadline':time.monotonic()+JARDEP_SECONDS,'budget':JARDEP_INFLATE_BUDGET,'entries':0}
+    report={'version':1,'collected_at':int(time.time()),'roots':[]}
+    for path in JARDEP_ROOTS[:JARDEP_MAX_ROOTS]:
+        root=_jardep_root(path,state)
+        if root is not None:report['roots'].append(root)
+    return report
 def rpm_backend():
     return not Path('/var/lib/dpkg/status').exists()
 
@@ -1416,6 +1637,9 @@ def handle(req):
     if action=='python-dependencies':
         if set(req)!={'action'}:raise ValueError('Python dependency inventory accepts no arguments')
         return python_dependencies()
+    if action=='jar-dependencies':
+        if set(req)!={'action'}:raise ValueError('JAR dependency inventory accepts no arguments')
+        return jar_dependencies()
     if action=='app-probe':return app_probe(req.get('probes'))
     if action=='response-service-health':
         return managed('agent').response_service_health(req.get('id'),req.get('plan_digest'),req.get('units'))
