@@ -302,7 +302,7 @@ Update-score eligibility is read in bounded ordered chunks, and candidate discov
 
 ## Scheduled and out-of-cycle patching
 
-Open **Patch schedules** in the main menu to configure daily, weekly or monthly patching for all configured servers (including future enrollments) or a selected group. Set an IANA timezone, start time, allowed start-window length and regular priorities. The month calendar and hourly day view show upcoming windows and recorded urgent runs; times in the calendar use your browser’s timezone.
+Open **Patch schedules** in the main menu to configure daily, weekly or monthly patching for all configured servers (including future enrollments) or a selected group. Set an IANA timezone, start time, allowed start-window length and regular priorities. The month calendar and hourly day view show upcoming windows and recorded urgent runs; times in the calendar use your browser’s timezone. Administrators can also manage stored package patch deferrals in **Patch schedules → Package deferrals**, with expiry and review history; these records do not change dispatch.
 
 The calendar initially opens in hourly day view on screens 700px wide or narrower; wider screens start in month view. You can select either view, and resizing preserves that session's selection. Month columns read Sat, Mon–Fri, Sun: each row is still one Monday–Sunday week, so Saturday sits at the left of its own week, and day links announce their weekday. Month weekday headers stay visible while scrolling; the month grid can still scroll horizontally on narrow screens.
 
