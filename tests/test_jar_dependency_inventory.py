@@ -324,3 +324,47 @@ def test_skipped_pom_records_in_one_archive_leave_other_archives_comparable():
     new=inv(host_root(jar(FAT,poms=(LOG4J,{**GUAVA,'version':5})),jar(poms=({**LOG4J,'version':'2.17.2'},))))
     diff=jdi.compare(old,new)
     assert diff=={'added':[],'removed':[],'changed':[HOST_LOG4J],'unknown_roots':[],'unknown_archives':[HOST_FAT]}
+
+
+GOOD=jar('/opt/app/lib.jar',poms=(LOG4J,),sha256=SHA)
+HOST_LIB='host:app|/opt/app/lib.jar|org.apache.logging.log4j:log4j-core'
+
+
+@pytest.mark.parametrize('archives',[
+    [jar('/opt/app/lib.jar',poms=(LOG4J,),sha256='not-a-digest')],   # malformed digest
+    [jar('/opt/app/lib.jar',poms=(LOG4J,),readable='yes')],           # malformed readable flag
+    [jar('/opt/app/elsewhere/../lib.jar',poms=(LOG4J,))],             # hostile path
+    [GOOD,GOOD],                                                      # duplicate record
+    [GOOD,jar('/opt/srv/lib.jar',poms=(LOG4J,))],                     # out-of-root record beside the real one
+])
+def test_compare_treats_a_root_with_skipped_archive_records_as_unknown(archives):
+    """A skipped archive record may hold packages still installed: unknown, never removed or added (#2666)."""
+    clean=inv(host_root(GOOD));partial=inv(host_root(*archives))
+    assert clean['roots'][0]['rejected']==0 and partial['roots'][0]['rejected']>0
+    for old,new in ((clean,partial),(partial,clean)):
+        diff=jdi.compare(old,new)
+        assert diff=={'added':[],'removed':[],'changed':[],'unknown_roots':['host:app'],'unknown_archives':[]}
+
+
+def test_skipped_archive_records_in_one_root_leave_other_roots_comparable():
+    other=lambda version:wl_root(jar(poms=({**LOG4J,'version':version},)))
+    old=inv(host_root(GOOD),other('2.17.1'))
+    new=inv(host_root(GOOD,GOOD),other('2.17.2'))
+    diff=jdi.compare(old,new)
+    assert diff=={'added':[],'removed':[],'changed':[f'workload:docker:{CID}:app|/opt/app/lib/log4j-core.jar|org.apache.logging.log4j:log4j-core'],
+                  'unknown_roots':['host:app'],'unknown_archives':[]}
+
+
+def test_clean_roots_still_report_real_archive_removal_and_addition():
+    old=inv(host_root(GOOD,jar('/opt/app/b.jar',poms=(GUAVA,))));new=inv(host_root(GOOD))
+    assert new['roots'][0]['rejected']==0
+    assert jdi.compare(old,new)['removed']==['host:app|/opt/app/b.jar|com.google.guava:guava']
+    assert jdi.compare(new,old)['added']==['host:app|/opt/app/b.jar|com.google.guava:guava']
+    assert jdi.compare(old,old)=={'added':[],'removed':[],'changed':[],'unknown_roots':[],'unknown_archives':[]}
+
+
+def test_skipped_archive_records_are_counted_per_root():
+    out=inv(host_root(GOOD,GOOD,GOOD,jar('/opt/app/c.jar',sha256=7)),wl_root())
+    assert {r['key']:r['rejected'] for r in out['roots']}=={'host:app':4,f'workload:docker:{CID}:app':0}
+    assert out['rejected']==4
+    assert any('/opt/app (host:app) skipped 4 malformed, out-of-root or duplicate archive record(s)' in g for g in out['gaps'])

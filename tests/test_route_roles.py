@@ -175,6 +175,7 @@ EXPECTED_ROLES = {
     ('GET','/api/hosts/{host_id}/snapshot'):'admin',
     ('GET','/api/hosts/{host_id}/file-status'):'admin',
     ('GET','/api/spool-health'):'viewer',
+    ('GET','/api/workload-coverage'):'viewer',
     ('GET','/api/hosts/{host_id}/spool-health'):'viewer',
     ('GET','/api/hosts/{host_id}/summary'):'viewer',
     ('GET','/api/hosts/{host_id}/integrity-findings'):'viewer',

@@ -7,10 +7,14 @@ last verified report; it is shown separately as the latest attempt.
 """
 import time
 
+from sqlalchemy import select
+
 from . import workload_inventory
 from .db import HostWorkloads
 
 FUTURE_SKEW=300
+# Bound each IN (...) list; MySQL and SQLite both accept this comfortably.
+BATCH=500
 RUNTIME_REASONS={
     'permission_denied':'permission was denied',
     'daemon_unavailable':'the runtime service was unavailable',
@@ -135,7 +139,22 @@ def _visible_evidence(evidence):
 
 
 def report(session,host_id):
-    row=session.get(HostWorkloads,host_id)
+    return _report(session.get(HostWorkloads,host_id))
+
+
+def reports(session,host_ids):
+    """``{host_id: report()}`` for ``host_ids`` from one batched read (#2669).
+
+    A server with no stored row is ``not_collected``. Reads only, so no probe or
+    write happens."""
+    ids=list(dict.fromkeys(host_ids));rows={}
+    for start in range(0,len(ids),BATCH):
+        chunk=ids[start:start+BATCH]
+        rows.update({row.host_id:row for row in session.scalars(select(HostWorkloads).where(HostWorkloads.host_id.in_(chunk)))})
+    return {host_id:_report(rows.get(host_id)) for host_id in ids}
+
+
+def _report(row):
     result={'coverage':COVERAGE,'evidence':None,'last_attempt':None,'state':'not_collected','failure':None}
     if row is None:return result
     attempt=dict(row.last_attempt or {})
