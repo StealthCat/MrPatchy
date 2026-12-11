@@ -164,6 +164,20 @@ def probe_python_dependencies(s,h):
     except Exception:
         s.rollback();audit(s,'Python dependency inventory not stored',h.id);s.commit()
 
+def probe_npm_dependencies(s,h):
+    """Collect the read-only host npm lockfile listing (#2693) after inventory is committed.
+
+    Like the Python probe it runs outside any open write transaction. Every
+    outcome is recorded; a failure never replaces the last verified report.
+    """
+    from . import npm_dependency_evidence
+    try:raw=ssh.call(h,{'action':'npm-dependencies'},timeout=60)
+    except host_lifecycle.Inactive:return
+    except Exception as error:raw=npm_dependency_evidence.probe_failure(error)
+    try:npm_dependency_evidence.store(s,h.id,raw,time.time());s.commit()
+    except Exception:
+        s.rollback();audit(s,'npm dependency inventory not stored',h.id);s.commit()
+
 def update_repos(s,h):
     # Repository resolution does not depend on a live SSH connection.
     inv=h.inventory
@@ -179,6 +193,7 @@ def update_repos(s,h):
             probe_upgrade_offer(s,h,inv)
             probe_container_workloads(s,h)
             probe_python_dependencies(s,h)
+            probe_npm_dependencies(s,h)
     packages,output=package_backend.refresh(h.id,inv,repository_access(s,h.id))
     known={p.name:p for p in s.scalars(select(Package).where(Package.host_id==h.id))}
     for item in packages:
