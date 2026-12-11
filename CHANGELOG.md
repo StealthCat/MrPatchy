@@ -1,3 +1,7 @@
+## 1.214.2 — 2026-12-11
+
+1. [PR #2706](https://github.com/StealthCat/MrPatchy/pull/2706): Adds an administrator UI to view and manage stored package patch deferrals, including revision-checked changes, expiry, review and history. Compatibility: additive UI over existing endpoints; no schema or scheduler behavior change. Limits: deferrals do not block or authorize dispatch; broader #340 work remains. (Fixes #2703; Refs #340)
+
 ## 1.214.1 — 2026-12-11
 
 1. [PR #2704](https://github.com/StealthCat/MrPatchy/pull/2704): Adds a Security coverage lookup for stored Python package inventories by package name and optional exact version, with matched package details and evidence freshness. Compatibility: additive UI only; no API, schema, role, authorization, scheduling or response-authorization change. Limits: no advisory results or npm, JAR or container-image lookup. (Fixes #2702; Refs #336)

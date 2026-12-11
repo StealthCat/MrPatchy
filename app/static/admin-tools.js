@@ -208,6 +208,66 @@ const AdminTools=(()=>{
   };
  }
 
+ /* ---------- Package deferrals (Patch schedules page) ---------- */
+ // Stored by the administrator API (#2457). Scheduling does not consult them yet,
+ // so this panel never says a deferral blocks or authorizes dispatch (#2703).
+ const deferralActions={created:'Created',extended:'Extended',reviewed:'Reviewed',revoked:'Revoked'};
+ async function packageDeferrals(root){
+  const title='<h2>Package deferrals</h2>';
+  root.innerHTML=title+'<p class="help">Loading package deferrals…</p>';
+  let view,hostList;
+  try{[view,hostList]=await Promise.all([api('/operations/deferrals'),api('/hosts')]);}catch(error){if(root.isConnected)root.innerHTML=title+PatchyUI.error('Unable to load package deferrals',esc(error.message));return;}
+  if(!root.isConnected)return;
+  const names={...(view.servers||{})};
+  const choices=(hostList||[]).filter(h=>!h.deleted_at).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+  const note=`<div class="notice" role="note"><strong>Does not change dispatch.</strong> ${esc(view.note||'Scheduling does not consult deferrals, so they do not change what is dispatched.')}</div>`;
+  if(!view.policy_valid){root.innerHTML=title+note+`<div class="notice" role="alert">${esc(view.error||'Saved package deferrals are malformed.')}</div>`;return;}
+  const rows=view.deferrals||[];
+  const scopeText=row=>{const ids=row.deferral.server_ids||[];if(!ids.length)return 'All servers';const live=ids.filter(id=>names[id]).map(id=>esc(names[id]));const gone=(row.missing_servers||[]).length;return (live.length?live.join(', '):'No live servers')+(gone?` <small>${gone} deleted server${gone===1?'':'s'}</small>`:'');};
+  const open=row=>row.state==='active'||row.state==='pending';
+  const historyText=row=>`<details><summary>${row.history.length} history entr${row.history.length===1?'y':'ies'}</summary><ul class="deferral-history">${row.history.map(h=>`<li>${esc(deferralActions[h.action]||h.action)} by ${esc(h.actor)} · ${esc(when(h.at))}</li>`).join('')}</ul></details>`;
+  // The API refuses a review by the deferral's own owner, so only another administrator sees Mark reviewed.
+  const me=String(currentUser?.username||'').toLowerCase();
+  const ownDeferral=row=>String(row.deferral.owner||'').toLowerCase()===me;
+  const reviewable=row=>open(row)&&!row.deferral.review&&!ownDeferral(row);
+  const actions=row=>open(row)?`<button type="button" data-deferral-extend="${esc(row.id)}">Extend</button>${reviewable(row)?`<button type="button" data-deferral-review="${esc(row.id)}">Mark reviewed</button>`:''}<button type="button" data-deferral-revoke="${esc(row.id)}">Revoke</button>`:`<button type="button" data-deferral-delete="${esc(row.id)}">Delete</button>`;
+  const table=rows.length?rows.map(row=>{const d=row.deferral;return `<tr data-deferral="${esc(row.id)}"><td>${badge(row.state)}${row.state==='pending'?'<small>Not started</small>':''}</td><td><strong>${esc(d.package)}</strong>${d.version?`<small>version ${esc(d.version)}</small>`:'<small>any version</small>'}</td><td>${scopeText(row)}</td><td>${esc(d.reason)}<small>Owner ${esc(d.owner)}</small></td><td>${esc(when(d.expires_at))}${d.review?`<small>Reviewed by ${esc(d.review.actor)} · ${esc(when(d.review.at))}</small>`:(open(row)?(ownDeferral(row)?'<small>Needs review by another administrator</small>':'<small>Not reviewed</small>'):'<small>Not reviewed</small>')}</td><td>${historyText(row)}</td><td><div class="actions">${actions(row)}</div></td></tr>`;}).join(''):'<tr><td colspan="7" class="help">No package deferrals are saved.</td></tr>';
+  root.innerHTML=`${title}<p class="help">Record why an update to a package is being held back on purpose, who owns that decision and when it ends. A deferral lasts at most 90 days, must be reviewed by an administrator other than its owner, and keeps a review history.</p>${note}
+   <div class="table-wrap deferral-wrap"><table class="deferral-table"><thead><tr><th>State</th><th>Package</th><th>Applies to</th><th>Reason</th><th>Expires</th><th>History</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="deferral-rows">${table}</tbody></table></div>
+   <p class="help" role="status" id="deferral-status"></p>
+   <form id="deferral-form"><fieldset class="deferral-add"><legend>Add a deferral</legend><div class="form-grid"><label>Package<input name="package" required maxlength="240" placeholder="openssl"></label><label>Version (optional)<input name="version" maxlength="240" placeholder="Any version"></label><label>Expires (local time)<input type="datetime-local" name="expires" required></label></div><label>Reason<input name="reason" required maxlength="200" placeholder="Vendor certification pending"></label><label>Servers<select name="servers" multiple size="${Math.min(6,Math.max(2,choices.length))}">${choices.map(h=>`<option value="${esc(h.id)}">${esc(h.name)}</option>`).join('')}</select></label><p class="help">Select no servers to record the deferral for the whole fleet. Times are shown in ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)} and stored in UTC. You are recorded as the owner.</p><button class="primary" id="deferral-save">Save deferral</button></fieldset></form>`;
+  const statusNode=root.querySelector('#deferral-status'),form=root.querySelector('#deferral-form');
+  const byId=id=>rows.find(row=>row.id===id);
+  const reload=async message=>{if(!root.isConnected)return;await packageDeferrals(root);const node=root.querySelector('#deferral-status');if(node)node.textContent=message;};
+  const revise=async(button,id,body,message)=>{const saved=await run(button,statusNode,()=>reviseCall(id,body));if(saved)await reload(message);};
+  form.onsubmit=async event=>{
+   event.preventDefault();
+   let expires;try{expires=toIsoInstant(form.elements.expires.value);}catch(error){statusNode.textContent=error.message;return;}
+   const version=form.elements.version.value.trim();
+   const body={package:form.elements.package.value.trim(),reason:form.elements.reason.value.trim(),expires_at:expires,server_ids:[...form.elements.servers.selectedOptions].map(o=>o.value),expected_revision:view.revision};
+   if(version)body.version=version;
+   const saved=await run(root.querySelector('#deferral-save'),statusNode,()=>api('/operations/deferrals','POST',body));
+   if(saved)await reload('Deferral saved. It is recorded for review and does not change dispatch.');
+  };
+  root.querySelectorAll('[data-deferral-review]').forEach(b=>b.onclick=()=>revise(b,b.dataset.deferralReview,{action:'reviewed'},'Review recorded.'));
+  // Revoke, delete and extend confirm in the shared dialog; a refusal is shown there and the page stays.
+  const confirmAction=(heading,html,label,work,message)=>{
+   modal(heading,html+`<p class="help" role="status" id="deferral-dialog-status"></p><button class="primary" id="deferral-confirm">${esc(label)}</button>`);
+   const request=modalRequest();
+   $('#deferral-confirm').onclick=async event=>{const button=event.currentTarget;if(button.disabled)return;button.disabled=true;
+    try{await work();if(request.close(message)&&root.isConnected)await reload(message);}
+    catch(error){const node=$('#deferral-dialog-status');if(request.active()&&node)node.textContent=error.message;else request.error(error);if(request.active())button.disabled=false;}};
+  };
+  const reviseCall=(id,body)=>api('/operations/deferrals/'+encodeURIComponent(id)+'/revise','POST',{...body,expected_revision:view.revision});
+  root.querySelectorAll('[data-deferral-revoke]').forEach(b=>b.onclick=()=>{const row=byId(b.dataset.deferralRevoke);
+   confirmAction('Revoke deferral',`<p>Revoke the deferral for <strong>${esc(row.deferral.package)}</strong>? It ends now and stays in its review history.</p>`,'Revoke deferral',()=>reviseCall(row.id,{action:'revoked'}),'Deferral revoked.');});
+  root.querySelectorAll('[data-deferral-delete]').forEach(b=>b.onclick=()=>{const row=byId(b.dataset.deferralDelete);
+   confirmAction('Delete deferral',`<p>Delete the ended deferral for <strong>${esc(row.deferral.package)}</strong>? Its audit records are kept.</p>`,'Delete deferral',()=>api('/operations/deferrals/'+encodeURIComponent(row.id)+'?expected_revision='+encodeURIComponent(view.revision),'DELETE'),'Deferral deleted.');});
+  root.querySelectorAll('[data-deferral-extend]').forEach(b=>b.onclick=()=>{const row=byId(b.dataset.deferralExtend);
+   confirmAction('Extend deferral',`<p>Choose a new expiry for <strong>${esc(row.deferral.package)}</strong>. The new expiry can be at most 90 days from now. Extending clears the current review.</p><label>New expiry (local time)<input type="datetime-local" id="deferral-extend-expires" value="${esc(toLocalInput(row.deferral.expires_at))}"></label>`,'Extend deferral',
+    ()=>reviseCall(row.id,{action:'extended',expires_at:toIsoInstant($('#deferral-extend-expires').value)}),'Deferral extended.');});
+ }
+
  /* ---------- Change freeze state (server Maintenance tab) ---------- */
  async function serverFreeze(root,hostId){
   root.innerHTML='<h3>Change freeze</h3><p class="help">Checking change freezes…</p>';
@@ -512,5 +572,5 @@ const AdminTools=(()=>{
   container.querySelector('#open-expert').onclick=expertWorkflows;
  }
 
- return {savedFleetQueries,patchCompliance,changeFreezes,serverFreeze,applicationProbes,spoolBatchLimit,ssoBindings,recoveryReadiness,aiConnections,incidentCase,integrations,serviceTokens,toLocalInput,toIsoInstant};
+ return {savedFleetQueries,patchCompliance,changeFreezes,packageDeferrals,serverFreeze,applicationProbes,spoolBatchLimit,ssoBindings,recoveryReadiness,aiConnections,incidentCase,integrations,serviceTokens,toLocalInput,toIsoInstant};
 })();
