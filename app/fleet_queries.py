@@ -5,17 +5,27 @@ with the caller's authorization, carry the evaluation time and filter version, a
 to the exact hosts and packages that matched. Hosts without a fresh observation are flagged so
 a missing observation is never presented as compliant.
 """
+import re
 import time
 import uuid
 from urllib.parse import urlencode
 from typing import Literal
-from pydantic import BaseModel, Field, ConfigDict
-from sqlalchemy import String, JSON, Double, Integer, select, func, or_, and_, case, not_, exists, false
+from pydantic import BaseModel, Field, ConfigDict, field_validator
+from sqlalchemy import String, JSON, Double, Integer, select, func, or_, and_, case, not_, exists, false, literal
 from sqlalchemy.orm import Mapped, mapped_column
 from .db import Base, Host, Package, config
+from .advisories import ExposureHistory
 
 PAGE_MAX=100
 PACKAGES_PER_HOST=20
+EXPOSURES_PER_HOST=20
+CVE_ID=re.compile(r'CVE-[0-9]{4}-[0-9]{4,19}')
+CVE_COVERAGE=('A CVE filter matches servers with an open exposure in the CVE exposure history: a manual advisory scan '
+    'previously classified that CVE as affecting the installed version and no later scan of the package has resolved it '
+    '(found it fixed, unaffected or no longer listed). A later scan whose result was uncertain leaves the exposure open, '
+    'so check each exposure\'s latest scan status and time. Servers never scanned, or whose scans did not include the '
+    'package, do not match, so an empty result is not proof that no server is exposed. An open exposure is version '
+    'applicability, not proof of the current state, of a missing restart, or of exploitation.')
 COMPLIANCE_DEFINITION_VERSION=1
 DAY=86400
 # Overdue age is the time since a package's priority deadline passed: (low, high] days.
@@ -45,10 +55,30 @@ class FleetFilter(BaseModel):
     overdue_only:bool=False
     compliance:Literal['','compliant','overdue','unknown']=''
     overdue_age:Literal['','0-7','8-30','31+']=''
+    cve:str=Field(default='',max_length=40)
+
+    @field_validator('cve')
+    @classmethod
+    def _cve(cls,value):
+        value=value.strip().upper()
+        if value and not CVE_ID.fullmatch(value):raise ValueError('CVE must look like CVE-2024-12345')
+        return value
 
 # Filter fields added after saved queries first shipped. They are stored only when set, so a
 # definition saved without them stays readable by a release that predates them.
-OPTIONAL_FIELDS=('compliance','overdue_age')
+OPTIONAL_FIELDS=('compliance','overdue_age','cve')
+
+# Filter fields whose results reveal administrator-only data. Evaluating a definition that uses one
+# requires the administrator role; the definition itself names no server or exposure.
+ADMIN_ONLY_FIELDS=('cve',)
+
+def requires_admin(definition):
+    return any((definition or {}).get(key) for key in ADMIN_ONLY_FIELDS)
+
+def cve_condition(cve):
+    """Open exposure-history rows whose comma-separated CVE list contains exactly ``cve``."""
+    listed=literal(',',String)+func.coalesce(ExposureHistory.cve_ids,'')+literal(',',String)
+    return and_(ExposureHistory.resolved_at==0,listed.contains(','+cve+',',autoescape=True))
 
 def definition(f):
     data=f.model_dump()
@@ -123,6 +153,7 @@ def evaluate(s,f,offset=0,limit=50,now=None):
         host_filter.append(compliance_condition(f.compliance,is_fresh,overdue_host))
     pkg=package_conditions(f,cfg,now)
     if pkg:host_filter.append(Host.id.in_(select(Package.host_id).where(*pkg)))
+    if f.cve:host_filter.append(Host.id.in_(select(ExposureHistory.host_id).where(cve_condition(f.cve))))
     matched=s.scalar(select(func.count()).select_from(Host).where(*host_filter)) or 0
     fresh=case((is_fresh,True),else_=False)
     stale=s.scalar(select(func.count()).select_from(Host).where(*host_filter,fresh==False)) or 0
@@ -139,9 +170,32 @@ def evaluate(s,f,offset=0,limit=50,now=None):
             due=p.available_since+hours*3600 if p.candidate and hours is not None else None
             evidence[p.host_id].append({'name':p.name,'installed':p.installed,'candidate':p.candidate,'priority':p.priority,
                 'available_since':p.available_since,'due':due,'overdue':False if not p.candidate else bool(now>due) if due is not None else None})
-    return {'as_of':now,'offset':offset,'limit':limit,'matched_hosts':matched,'stale_hosts':stale,'fresh_after':fresh_after,
+    exposure_counts,exposures=cve_evidence(s,f.cve,ids)
+    result={'as_of':now,'offset':offset,'limit':limit,'matched_hosts':matched,'stale_hosts':stale,'fresh_after':fresh_after,
             'hosts':[{'id':r.id,'name':r.name,'state':r.state,'enabled':r.enabled,'last_seen':r.last_seen,'fresh':bool(r.fresh),
-                      'matching_package_count':counts[r.id],'matching_packages':evidence[r.id]} for r in rows]}
+                      'matching_package_count':counts[r.id],'matching_packages':evidence[r.id],
+                      **({'matching_exposure_count':exposure_counts[r.id],'matching_exposures':exposures[r.id]} if f.cve else {})} for r in rows]}
+    if f.cve:result['cve_coverage']=CVE_COVERAGE
+    return result
+
+def cve_evidence(s,cve,ids):
+    """Open exposures of ``cve`` on the listed servers: a count and at most EXPOSURES_PER_HOST rows each, bounded in SQL."""
+    counts={i:0 for i in ids};evidence={i:[] for i in ids}
+    if not cve or not ids:return counts,evidence
+    condition=(ExposureHistory.host_id.in_(ids),cve_condition(cve))
+    for host_id,total in s.execute(select(ExposureHistory.host_id,func.count()).where(*condition).group_by(ExposureHistory.host_id)):counts[host_id]=total
+    ranked=(select(ExposureHistory.host_id,ExposureHistory.advisory_id,ExposureHistory.package,ExposureHistory.ecosystem,
+        ExposureHistory.first_affected_at,ExposureHistory.first_affected_version,ExposureHistory.last_affected_at,
+        ExposureHistory.last_affected_version,ExposureHistory.last_observed_at,ExposureHistory.last_status,ExposureHistory.fixed_version,ExposureHistory.reopened,
+        func.row_number().over(partition_by=ExposureHistory.host_id,
+            order_by=(ExposureHistory.package,ExposureHistory.advisory_id,ExposureHistory.id)).label('position'))
+        .where(*condition).subquery())
+    for e in s.execute(select(ranked).where(ranked.c.position<=EXPOSURES_PER_HOST).order_by(ranked.c.host_id,ranked.c.position)):
+        evidence[e.host_id].append({'advisory_id':e.advisory_id,'package':e.package,'ecosystem':e.ecosystem or '',
+            'first_affected_at':e.first_affected_at,'first_affected_version':e.first_affected_version,
+            'last_affected_at':e.last_affected_at,'last_affected_version':e.last_affected_version,
+            'last_observed_at':e.last_observed_at,'last_status':e.last_status or '','fixed_version':e.fixed_version or None,'reopened':e.reopened or 0})
+    return counts,evidence
 
 def drilldown_filter(group,age=''):
     # Overdue drill-downs also select the overdue packages, so each server shows its evidence.
