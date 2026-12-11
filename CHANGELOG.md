@@ -1,3 +1,7 @@
+## 1.211.0 — 2026-12-11
+
+1. [PR #2675](https://github.com/StealthCat/MrPatchy/pull/2675): Adds viewer-only `GET /api/python-packages?name=<name>[&version=<version>]` over stored host dependency reports; missing or unverified evidence remains unknown, stale evidence is labelled, and invalid queries are rejected before reads without echoing input. Compatibility: additive read API with no schema, collection, role, scheduling or response-authorization change. Limits: API-only, based on stored reports and reported collection time, with no UI or max-age freshness rule. (Fixes #2673; Refs #336)
+
 ## 1.210.0 — 2026-12-11
 
 1. [PR #2674](https://github.com/StealthCat/MrPatchy/pull/2674): Adds viewer-only, read-only `GET /api/python-dependency-coverage` over stored reports for readable enabled servers, with bounded batched reads and repository-check freshness. Uncollected or incomplete evidence remains unknown, never an assertion that dependencies are absent. Compatibility: additive API; no schema, authentication, collection, scheduling or response-authorization change. Limits: no fleet UI; evidence remains collection-dependent. (Fixes #2672; Refs #336)
