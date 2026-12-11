@@ -1,3 +1,7 @@
+## 1.206.0 — 2026-12-11
+
+1. [PR #2662](https://github.com/StealthCat/MrPatchy/pull/2662): Adds a pure JAR (Maven) application-dependency inventory contract and treats archives with skipped or conflicting pom.properties records as unknown, avoiding false package additions or removals. Compatibility: additive per-archive rejected-record metadata; the contract is unwired and makes no runtime, API, schema, role or authorization changes. Limits: collection, persistence, API/UI wiring and broader dependency/advisory coverage remain in #336. (Fixes #2553; Fixes #2659; Refs #336)
+
 ## 1.205.1 — 2026-12-11
 
 1. [PR #2582](https://github.com/StealthCat/MrPatchy/pull/2582): The server Overview → System Container workloads card shows added, removed, replaced, state/image-changed and moved-tag comparisons from the previous collection. Missing baselines, empty comparisons and partial runtime coverage are labelled, and dynamic text is escaped. Compatibility: UI-only; no API, schema, role or authorization changes. Limits: only the immediately previous collection is compared; earlier names, states and images are not retained, and changes made and reverted between collections are not observed. (Fixes #2581; Refs #336)
