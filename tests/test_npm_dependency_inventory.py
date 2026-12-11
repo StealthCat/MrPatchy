@@ -265,3 +265,25 @@ def test_contract_constants_stay_conservative():
     assert npm.LOCKFILE_VERSIONS == (2, 3)
     assert 'yarn.lock' not in npm.SOURCES
     assert npm.MAX_PACKAGES <= 8192 and npm.MAX_PROJECTS <= 64
+
+
+@pytest.mark.parametrize('bad', [{'version': 5}, {'version': ''}, 'not-a-record'])
+def test_compare_treats_a_project_with_skipped_package_records_as_unknown(bad):
+    """A skipped package record may still be installed: unknown, never removed or added (#2658)."""
+    clean = npm.normalize(report(project('a', {'node_modules/x': {'version': '1.0.0'},
+                                               'node_modules/y': {'version': '1.0.0'}})))
+    skipped = npm.normalize(report(project('a', {'node_modules/x': {'version': '1.0.0'},
+                                                 'node_modules/y': bad})))
+    assert skipped['projects'][0]['rejected'] == 1 and clean['projects'][0]['rejected'] == 0
+    for old, new in ((clean, skipped), (skipped, clean)):
+        diff = npm.compare(old, new)
+        assert diff == {'added': [], 'removed': [], 'changed': [], 'unknown_projects': ['host:a']}
+
+
+def test_skipped_records_in_one_project_leave_other_projects_comparable():
+    old = npm.normalize(report(project('a', {'node_modules/x': {'version': '1.0.0'}}),
+                               project('b', {'node_modules/z': {'version': '1.0.0'}}, path='/b')))
+    new = npm.normalize(report(project('a', {'node_modules/x': {'version': 5}}),
+                               project('b', {'node_modules/z': {'version': '2.0.0'}}, path='/b')))
+    diff = npm.compare(old, new)
+    assert diff == {'added': [], 'removed': [], 'changed': ['host:b|node_modules/z'], 'unknown_projects': ['host:a']}

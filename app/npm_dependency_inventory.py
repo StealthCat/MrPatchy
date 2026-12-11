@@ -244,6 +244,7 @@ def normalize(report):
                 del components[ckey]
             continue
         project['truncated'] = False
+        project['rejected'] = 0
         projects[key] = project
         if project['status'] != 'accessible':
             continue
@@ -262,6 +263,7 @@ def normalize(report):
             value = _component(project, install_path, packages[install_path])
             if value is None:
                 rejected += 1
+                project['rejected'] += 1
                 continue
             components[value['key']] = value
     for project in projects.values():
@@ -298,10 +300,13 @@ def compare(previous, current):
 
     Only projects that were fully readable in both reports are compared, so a
     project that became unreadable, or a replaced container, is reported as
-    unknown rather than as every package being removed.
+    unknown rather than as every package being removed. A project with any
+    skipped package record is incomplete too: the skipped package may still be
+    installed, so it is unknown, not removed or added (#2658).
     """
     def readable(inventory):
-        return {p['key'] for p in inventory['projects'] if p['status'] == 'accessible' and not p['truncated']}
+        return {p['key'] for p in inventory['projects']
+                if p['status'] == 'accessible' and not p['truncated'] and not p.get('rejected')}
 
     both = readable(previous) & readable(current)
     old = {c['key']: c for c in previous['components'] if c['project'] in both}
