@@ -797,3 +797,5 @@ tbody tr:hover { background-color: #a2c8d309; }
 .workload-change{display:inline-block;margin-right:.4em;padding:0 .45em;border-radius:999px;border:1px solid var(--line-bright);background:var(--glass);font-size:.85em;font-weight:600}
 /* Descriptive asset values use the shared fact typography, with responsive columns. */
 .asset-facts{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
+.python-package-form { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr) auto; gap:12px; align-items:end; } .python-package-servers { list-style:none; padding:0; margin:8px 0 0; display:grid; gap:10px; } .python-package-server { border-top:1px solid var(--line); padding-top:10px; } .python-package-server a, .python-package-server code, .python-package-query { overflow-wrap:anywhere; } .python-package-server .help { margin:2px 0 0; } .python-package-matches { margin:6px 0 0; padding-left:18px; }
+@media(max-width:760px) { .python-package-form { grid-template-columns:1fr; } }
