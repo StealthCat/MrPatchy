@@ -1,7 +1,8 @@
 """Shared fail-closed reducers for Debian package-database provenance evidence (roadmap F).
 
 Several startup-scope contracts classify where a configuration file came from using text the target's
-own dpkg database printed (``app/request_key_provenance`` for #1632, ``app/lvm_provenance`` for #1599).
+own dpkg database printed (``app/request_key_provenance`` for #1632, ``app/lvm_provenance`` for #1599,
+``app/exim_provenance`` for #1887).
 This module holds the reducers they share so every contract applies one parser and one set of
 fail-closed rules:
 
@@ -200,14 +201,19 @@ def parse_packages(stdout: Any, returncode: Any = 0) -> dict[str, Any]:
 
 def evaluate(files: Any, search: Any, packages: Any, *, schema: str, contract_version: int, max_files: int,
              accepts_path: Callable[[Any], bool], label: str, role_key: str,
-             describe: Callable[[str], str]) -> dict[str, Any]:
+             describe: Callable[[str], str],
+             generated: Callable[[str], bool] | None = None) -> dict[str, Any]:
     """Classify each observed file of one contract.
 
     ``files``: ``[{'path', 'sha256', 'md5'}]`` for the files the contract's program reads (the
     inventory's own digests of the same bytes); ``accepts_path`` refuses any other path. ``search``: ``{'stdout', 'stderr', 'returncode'}`` from
     ``dpkg-query -S -- <paths>``. ``packages``: ``{'stdout', 'returncode'}`` from ``dpkg-query -W``
     for every owner that search reported, or ``None`` when no path had an owner. ``label`` names the
-    files in gap text, and ``describe(path)`` gives each record's role, stored under ``role_key``."""
+    files in gap text, and ``describe(path)`` gives each record's role, stored under ``role_key``.
+    ``generated(path)``, when given, names paths a maintainer script or generator writes rather than
+    a package ships. Such a path is classified as generator output (``unverifiable``) only when the
+    complete ownership query found no owner and no diversion; otherwise it is classified like any
+    other path, so an unexpected owner or an incomplete query is never hidden."""
     gaps: list[dict[str, Any]] = []
     result: dict[str, Any] = {'schema': schema, 'contract_version': contract_version,
                               'provenance_contract_version': startup_provenance.CONTRACT_VERSION,
@@ -268,6 +274,8 @@ def evaluate(files: Any, search: Any, packages: Any, *, schema: str, contract_ve
                     _gap(extra, 'conffile_digest_pending', 'dpkg has not recorded a digest for this conffile (newconffile).')
                 else:
                     _gap(extra, 'not_a_conffile', 'The owner does not list this path as a conffile; package md5sums were not compared.')
+            elif not names and not record['diverted'] and generated is not None and generated(item['path']):
+                evidence['source'] = 'generator'
         classified = startup_provenance.classify(evidence)
         classified[role_key] = describe(item['path'])
         classified['gaps'] = extra + classified['gaps']
