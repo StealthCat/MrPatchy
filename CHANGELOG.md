@@ -1,3 +1,7 @@
+## 1.207.0 — 2026-12-11
+
+1. [PR #2661](https://github.com/StealthCat/MrPatchy/pull/2661): Adds a pure npm application-dependency inventory contract keyed by install path and treats projects with skipped package records as unknown, avoiding false package removals or additions. Compatibility: additive per-project rejected-record metadata; the contract is unwired and makes no runtime, API, schema, role or authorization changes. Limits: collection, persistence, API/UI wiring and broader dependency/advisory coverage remain in #336. (Fixes #2547; Fixes #2658; Refs #336)
+
 ## 1.206.0 — 2026-12-11
 
 1. [PR #2662](https://github.com/StealthCat/MrPatchy/pull/2662): Adds a pure JAR (Maven) application-dependency inventory contract and treats archives with skipped or conflicting pom.properties records as unknown, avoiding false package additions or removals. Compatibility: additive per-archive rejected-record metadata; the contract is unwired and makes no runtime, API, schema, role or authorization changes. Limits: collection, persistence, API/UI wiring and broader dependency/advisory coverage remain in #336. (Fixes #2553; Fixes #2659; Refs #336)
