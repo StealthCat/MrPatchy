@@ -1,3 +1,7 @@
+## 1.214.4 — 2026-12-11
+
+1. [PR #2700](https://github.com/StealthCat/MrPatchy/pull/2700): Adds an administrator-only Python package advisory card to the server Patching page, showing stored OSV PyPI scan results and allowing a new scan only after explicit confirmation that package names and versions are sent to OSV.dev; the managed server is not contacted. Compatibility: additive UI over existing admin routes; no schema, authentication, scheduling or response-authorization change. Limits: scans use stored Python dependency evidence and do not cover virtualenv, user-site or container packages; stale/incomplete results remain unknown and a clean match is not proof of safety; fleet PyPI, npm/JAR and scheduled scans remain under #336. (Fixes #2698; Refs #336)
+
 ## 1.214.3 — 2026-12-11
 
 1. [PR #2699](https://github.com/StealthCat/MrPatchy/pull/2699): Adds Overview › Monitoring display of stored container-workload and Python dependency coverage per readable server, including bounded unknown/incomplete-server reasons; malformed or missing values remain unknown, and unknown servers are never counted as empty. Compatibility: additive UI using two existing read-only GET APIs on Monitoring only; no API, schema, authentication, scheduling or response-authorization change. Limits: npm/JAR coverage awaits #2689/#2693; no fleet package lookup or advisory view; broader #336 remains open. (Fixes #2697; Refs #336)
