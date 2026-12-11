@@ -8,7 +8,7 @@ import httpx
 from sqlalchemy import String,Text,Double,select,func,or_
 from sqlalchemy.orm import Mapped,mapped_column
 from . import ai_policy_repair_notifications
-from . import ai_budget,ai_control_migration,ai_credential_notifications,ai_pricing,budget_headroom_notifications,host_lifecycle,notifications,os_upgrade,scoring_block_notifications,triage_block_notifications
+from . import ai_budget,ai_control_migration,ai_credential_notifications,ai_pricing,budget_deferral_notifications,budget_headroom_notifications,host_lifecycle,notifications,os_upgrade,scoring_block_notifications,triage_block_notifications
 from .db import Base,Session,Setting,Host,Package,Job,config
 from .security import unseal
 
@@ -313,6 +313,8 @@ def collect_alerts(now=None,observing_since=None):
         _pricing_catalog_alert(s,cfg,record,now)
         ai_budget.publish_cap_notification(s,cfg,now)
         budget_headroom_notifications.publish(s,cfg,now)
+        # In-app only: a queued investigation whose own quote exceeds the headroom (#2721).
+        budget_deferral_notifications.publish(s,cfg,now)
         # In-app only: blocked triage already shows on the Investigations status card.
         triage_block_notifications.publish(s,cfg,now)
         scoring_block_notifications.publish(s,cfg,now)
