@@ -371,3 +371,23 @@ def test_default_roots_are_fixed():
     assert bridge.NPMDEP_APP_ROOTS == ('/opt', '/srv', '/var/www')
     assert bridge.NPMDEP_GLOBAL_PREFIXES == ('/usr/lib', '/usr/local/lib')
     assert time.monotonic() > 0
+
+
+@pytest.mark.parametrize('target', [
+    '/etc/private-package.tgz', '../outside', 'packages/../../etc', './packages/x', 'packages//x',
+    'packages/x/', 'file:packages/x', 'git+ssh://git@host/repo.git', 'https://user:token@registry.example/x.tgz',
+    'packages/x?y', '', 7, None])
+def test_link_targets_outside_the_project_never_cross_the_bridge(roots, target):
+    opt, _, _ = roots
+    lock(opt / 'app', {'node_modules/linked': {'link': True, 'resolved': target}})
+    report = collect()
+    assert by_path(report)[str(opt / 'app')]['packages']['node_modules/linked'] == {'link': True, 'resolved': None}
+    normalized = ndi.normalize(report)
+    assert normalized['components'] == [] and normalized['rejected'] == 1
+
+
+@pytest.mark.parametrize('target', ['packages/linked', 'packages/@scope/linked', 'libs/a.b_c~d+e'])
+def test_project_relative_link_targets_are_kept(roots, target):
+    opt, _, _ = roots
+    lock(opt / 'app', {'node_modules/linked': {'link': True, 'resolved': target}})
+    assert by_path(collect())[str(opt / 'app')]['packages']['node_modules/linked']['resolved'] == target

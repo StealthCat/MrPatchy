@@ -666,6 +666,8 @@ NPMDEP_MAX_VALUE=2048
 NPMDEP_LOCK_BYTES=16*1024*1024
 NPMDEP_READ_BUDGET=128*1024*1024
 NPMDEP_SECONDS=30
+# Mirrors app/npm_dependency_inventory.PATH_SEGMENT; it excludes ':', so no URL can pass.
+NPMDEP_PATH_SEGMENT=re.compile(r'[A-Za-z0-9_.+@~-]+')
 NPMDEP_PROJECT_ID=re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}')
 # Stands in for a value that is not a short JSON scalar. The controller rejects
 # it in every field (it is not a bool, version, name or integrity), so the
@@ -688,6 +690,12 @@ def _npmdep_value(value):
     return NPMDEP_INVALID
 
 
+def _npmdep_relative(value):
+    """True only for a project-relative path the contract can accept: no absolute path, no empty, ``.`` or ``..`` segment, no URL."""
+    if not isinstance(value,str) or not value or len(value)>NPMDEP_MAX_VALUE or value.startswith('/'):return False
+    return all(part not in ('','.','..') and NPMDEP_PATH_SEGMENT.fullmatch(part) for part in value.split('/'))
+
+
 def _npmdep_entry(entry):
     """Only the fields the contract reads. Registry ``resolved`` URLs never leave the host."""
     if not isinstance(entry,dict):return NPMDEP_INVALID
@@ -696,8 +704,7 @@ def _npmdep_entry(entry):
         # A link target is a local relative path. Anything URL-like is withheld,
         # so the controller rejects the record instead of receiving the URL.
         resolved=entry.get('resolved')
-        safe=isinstance(resolved,str) and len(resolved)<=NPMDEP_MAX_VALUE and not set(':@?#')&set(resolved)
-        out['resolved']=resolved if safe else None
+        out['resolved']=resolved if _npmdep_relative(resolved) else None
     return out
 
 
