@@ -73,7 +73,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.206.0"
+APP_VERSION = "1.208.1"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -2889,6 +2889,33 @@ def get_advisories(host_id:str,user=Depends(admin_user)):
         from .advisories import retained,history
         result=retained(row.value) if row else {'results':[],'coverage':'Not checked'}
         return {**result,'exposure_history':history(s,host_id,latest=result)}
+
+@app.post('/api/operations/{host_id}/python-advisories')
+def scan_python_advisories(host_id:str,user=Depends(admin_user)):
+    # Explicit administrator action like the OS package scan: PyPI names and versions go to
+    # OSV.dev; the server is not contacted. No session or host lock is held across the network calls.
+    from . import python_advisory_results as results
+    from .advisories import osv_querybatch,_fetch_records
+    with Session() as s:
+        h=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at)])
+        if not host_lifecycle.active(h):raise HTTPException(409,'Server management is disabled or deleted')
+        try:stored=results.evidence(s,h.id)
+        except results.NoEvidence:
+            raise HTTPException(409,'No verified Python dependency evidence is stored for this server yet') from None
+    result=results.run(stored,osv_querybatch,_fetch_records)
+    with Session() as s:
+        host_or_404(s,host_id,options=[load_only(Host.id)])
+        results.store(s,host_id,result)
+        audit(s,'scan python advisories',f"{user['username']} {host_id} complete={result['complete']} "
+              f"affected={(result['counts'] or {}).get('affected',0)}")
+        s.commit()
+        return results.report(s,host_id)
+@app.get('/api/operations/{host_id}/python-advisories')
+def get_python_advisories(host_id:str,user=Depends(admin_user)):
+    from . import python_advisory_results as results
+    with Session() as s:
+        host_or_404(s,host_id,options=[load_only(Host.id)])
+        return results.report(s,host_id)
 
 @app.get('/api/cve-exposure/fleet')
 def fleet_cve_exposure(user=Depends(admin_user)):

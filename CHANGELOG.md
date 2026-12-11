@@ -1,3 +1,15 @@
+## 1.208.1 — 2026-12-11
+
+1. [PR #2668](https://github.com/StealthCat/MrPatchy/pull/2668): Counts malformed, out-of-root and duplicate JAR archive records per root and treats an affected root as unknown in comparisons, avoiding false package additions, removals or changes while keeping other roots comparable. Compatibility: additive root-level rejected-record count; no runtime, API, schema or authorization change. Limits: an entire affected root is unknown, and this remains a pure, unwired contract without a JAR collector. (Fixes #2666; Refs #336)
+
+## 1.208.0 — 2026-12-11
+
+1. [PR #2663](https://github.com/StealthCat/MrPatchy/pull/2663): Adds administrator-initiated OSV PyPI advisory scans over verified stored host Python dependency evidence, with per-server compact results, stale status and incomplete evidence or failed lookups retained as unknown. Compatibility: additive administrator-only API using existing Setting storage (no migration); only package names and versions go to OSV.dev, and the managed server is not contacted. Limits: API-only, host environments only, no scheduled scans or virtualenv/user-site/container coverage; record fetch is bounded to 200 advisories or 60 seconds. (Fixes #2660; Fixes #2665; Refs #336)
+
+## 1.207.0 — 2026-12-11
+
+1. [PR #2661](https://github.com/StealthCat/MrPatchy/pull/2661): Adds a pure npm application-dependency inventory contract keyed by install path and treats projects with skipped package records as unknown, avoiding false package removals or additions. Compatibility: additive per-project rejected-record metadata; the contract is unwired and makes no runtime, API, schema, role or authorization changes. Limits: collection, persistence, API/UI wiring and broader dependency/advisory coverage remain in #336. (Fixes #2547; Fixes #2658; Refs #336)
+
 ## 1.206.0 — 2026-12-11
 
 1. [PR #2662](https://github.com/StealthCat/MrPatchy/pull/2662): Adds a pure JAR (Maven) application-dependency inventory contract and treats archives with skipped or conflicting pom.properties records as unknown, avoiding false package additions or removals. Compatibility: additive per-archive rejected-record metadata; the contract is unwired and makes no runtime, API, schema, role or authorization changes. Limits: collection, persistence, API/UI wiring and broader dependency/advisory coverage remain in #336. (Fixes #2553; Fixes #2659; Refs #336)
