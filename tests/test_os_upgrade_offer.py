@@ -291,9 +291,9 @@ def test_update_repos_probes_after_committing_inventory(admin, monkeypatch):
     with Session() as s:
         h = make_host(s, 'jammy4')
         worker.update_repos(s, h)
-    assert seen == ['inventory', 'upgrade-offer', 'container-workloads', 'python-dependencies']
+    assert seen == ['inventory', 'upgrade-offer', 'container-workloads', 'python-dependencies', 'jar-dependencies']
     # The new inventory was already committed and visible to other sessions during every probe.
-    assert visible == [fresh, fresh, fresh]
+    assert visible == [fresh, fresh, fresh, fresh]
     assert stored('jammy4')['offer']['state'] == 'not_offered'
 
 
