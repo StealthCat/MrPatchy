@@ -1,3 +1,7 @@
+## 1.210.0 — 2026-12-11
+
+1. [PR #2674](https://github.com/StealthCat/MrPatchy/pull/2674): Adds viewer-only, read-only `GET /api/python-dependency-coverage` over stored reports for readable enabled servers, with bounded batched reads and repository-check freshness. Uncollected or incomplete evidence remains unknown, never an assertion that dependencies are absent. Compatibility: additive API; no schema, authentication, collection, scheduling or response-authorization change. Limits: no fleet UI; evidence remains collection-dependent. (Fixes #2672; Refs #336)
+
 ## 1.209.0 — 2026-12-11
 
 1. [PR #2670](https://github.com/StealthCat/MrPatchy/pull/2670): Adds the viewer-only, read-only `GET /api/workload-coverage` endpoint over stored container-workload evidence, with batched reads and repository-check freshness; missing or incomplete evidence remains unknown. Compatibility: additive API; no schema or remote-call change. Limits: no fleet UI, evidence remains collection-dependent, and reads are batched at 500 servers. (Fixes #2669; Refs #336)
