@@ -79,6 +79,18 @@ def scan(inventory,names):
         items.append({**item,'vulnerabilities':vulns,'applicability':applicability})
     return {'checked':time.time(),'ecosystem':eco,'source':'https://osv.dev','results':items,'summary':summary,'coverage':COVERAGE}
 
+OSV_QUERYBATCH_URL='https://api.osv.dev/v1/querybatch'
+
+def osv_querybatch(body):
+    """Send one prepared OSV querybatch body and return the parsed JSON.
+
+    Used by the PyPI scan driver, which treats any exception or malformed
+    payload as an unanswered query; redirects are never followed.
+    """
+    response=httpx.post(OSV_QUERYBATCH_URL,json=body,timeout=30,follow_redirects=False)
+    response.raise_for_status()
+    return response.json()
+
 def _detail_client():
     """One pooled client per scan; connection limits match the worker pool."""
     limits=httpx.Limits(max_connections=DETAIL_FETCH_WORKERS,max_keepalive_connections=DETAIL_FETCH_WORKERS)
