@@ -135,5 +135,49 @@ def test_host_tag_file_value_is_the_one_lvmlockctl_reads():
 def test_execution_form_is_no_longer_listed_as_not_modelled():
     result = _assess({'lvm.conf': 'global { }\n'})
     assert 'lvmlockctl_kill_command_shell_or_argv_execution' not in result['not_modelled']
-    assert 'lvmlockctl_kill_invoker_and_lvm_path' in result['not_modelled']
+    assert 'lvmlockctl_kill_invoker_and_lvm_path' not in result['not_modelled']
+    assert 'sanlock_killpath_helper_account' in result['not_modelled']
     assert result['origin'] == 'not_assessed'
+
+
+# #1599 increment 9: who runs lvmlockctl --kill, and how it reads the setting.
+# Native evidence: Ubuntu 24.04 lvm2-lockd 2.03.16-3ubuntu3.2 (lvmlockd builds
+# "%slockctl" from "/usr/sbin/lvm" and registers "--kill %s" with
+# sanlock_killpath(); lvmlockctl runs "%s config --typeconfig full
+# global/lvmlockctl_kill_command" with "/usr/sbin/lvm") and sanlock 3.8.5-2build3.
+
+
+def test_kill_command_reports_the_sanlock_killpath_invoker_and_lvm_path():
+    for kill in (_kill('"/usr/sbin/blkdeactivate -r wait"'), _setting(_assess({'lvm.conf': 'global { }\n'}), KILL)):
+        assert kill['invoked_by'] == {
+            'program': '/usr/sbin/lvmlockctl',
+            'argv': ['/usr/sbin/lvmlockctl', '--kill', '<vg>'],
+            'registered_by': 'lvmlockd_sanlock_killpath',
+            'started_by': 'sanlock_daemon_when_the_vg_lease_cannot_be_renewed',
+            'lock_types': ['sanlock'],
+            'not_registered_for': ['dlm'],
+            'manual': 'an_administrator_may_run_it',
+            'account': 'not_verified',
+        }
+        assert kill['read_by_argv'] == ['/usr/sbin/lvm', 'config', '--typeconfig', 'full',
+                                        'global/lvmlockctl_kill_command']
+        assert kill['run_as_verified'] is False and kill['run_as'] == 'root'
+    assert lc.LVMLOCKCTL == lc.LVM_PATH + 'lockctl' == '/usr/sbin/lvmlockctl'
+
+
+def test_kill_invoker_is_a_copy_and_other_settings_carry_no_invoker():
+    result = _assess({'lvm.conf': 'global { lvmlockctl_kill_command = "/sbin/x" }\n'})
+    kill = _setting(result, KILL)
+    kill['invoked_by']['argv'].append('mutated')
+    kill['read_by_argv'].append('mutated')
+    again = _setting(_assess({'lvm.conf': 'global { }\n'}), KILL)
+    assert again['invoked_by']['argv'] == ['/usr/sbin/lvmlockctl', '--kill', '<vg>']
+    assert again['read_by_argv'][-1] == 'global/lvmlockctl_kill_command'
+    others = [s for s in result['settings'] if s['setting'] != KILL]
+    assert others and all('invoked_by' not in s and 'run_as_verified' not in s for s in others)
+
+
+def test_not_modelled_names_the_unverified_helper_account_not_the_invoker():
+    nm = _assess({'lvm.conf': 'global { }\n'})['not_modelled']
+    assert 'sanlock_killpath_helper_account' in nm and 'lvm_path_on_other_builds' in nm
+    assert 'lvmlockctl_kill_invoker_and_lvm_path' not in nm

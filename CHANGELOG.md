@@ -1,3 +1,9 @@
+## 1.228.12 — 2026-12-12
+
+1. [PR #2283](https://github.com/StealthCat/MrPatchy/pull/2283) — Report who runs lvmlockctl --kill and how it reads the kill command.
+
+Integrated in [PR #2921](https://github.com/StealthCat/MrPatchy/pull/2921). Describe how lvmlockctl reads the configured LVM kill command.
+
 ## 1.228.11 — 2026-12-12
 
 1. [PR #2146](https://github.com/StealthCat/MrPatchy/pull/2146) — Capture Mercurial prefix configuration directories as built-in startup scope.
