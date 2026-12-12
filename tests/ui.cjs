@@ -163,6 +163,7 @@ const assert=require('assert/strict');
     await page.getByRole('heading',{name:'Debian 12 → 13'}).waitFor();
     assert.deepEqual(releaseDecisions,[{decision:'go',digest:releaseDigest}]);
     await page.locator('#close-modal').click();
+    await require('./ui_release_preflight.cjs')(page,ids.a);
     // A delayed progress response must never rebind a newer plan's GO button.
     const oldId='b'.repeat(36),newId='c'.repeat(36),newDigest='c'.repeat(64);
     let resolveJob,jobStarted;const delayedJob=new Promise(resolve=>resolveJob=resolve),jobStart=new Promise(resolve=>jobStarted=resolve);
