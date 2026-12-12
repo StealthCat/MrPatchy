@@ -5,7 +5,8 @@ from concurrent.futures import ThreadPoolExecutor
 from sqlalchemy import event, select
 import httpx
 import pytest
-from app import ai,ai_runs,worker
+from test_operations import login_as
+from app import ai,ai_runs,update_scores,worker
 from app.db import Session,Host,Behavior,Setting,engine
 from app.security import seal
 
@@ -155,6 +156,51 @@ def test_triage_timing_summary_bounds_runs_and_events(admin, monkeypatch):
     }
     for limit in (0, 101):
         assert admin.get('/api/ai/triage/timings', params={'limit': limit}).status_code == 400
+
+
+def test_server_timing_scope_matches_history_before_sample_limit(admin, monkeypatch):
+    monkeypatch.setattr(ai_runs, 'TIMING_SUMMARY_EVENT_LIMIT', 3)
+    with Session() as s:
+        for host in ('selected', 'other'):
+            s.add(Host(id=host, name=host, address='192.0.2.1', fingerprint=''))
+        for identifier, host, started, elapsed in (
+            ('direct', 'selected', 1, 10), ('shared', '', 2, 20),
+            ('legacy', '', 3, 30), ('unlinked', '', 4, 800),
+            ('unrelated', 'other', 5, 900),
+        ):
+            s.add(ai_runs.AIRun(id=identifier, purpose='update_scoring', host_id=host,
+                                started=started, finished=started + 1, state='complete'))
+            s.add(ai_runs.AIEvent(run_id=identifier, stage='timing_provider',
+                                  message=f'provider: {elapsed}.000 ms; outcome=complete'))
+        s.add_all([ai_runs.AIRunHost(run_id='shared', host_id=host) for host in ('selected', 'other')])
+        for run in ('legacy', 'shared'):
+            s.add(update_scores.UpdateScore(id=run, host_id='selected', name=run, installed='1',
+                                             candidate='2', run_id=run))
+        s.commit()
+
+    path = '/api/ai/triage/timings'
+    query = {'purpose': 'update_scoring', 'host_id': 'selected', 'limit': 3}
+    response = admin.get(path, params=query)
+    assert response.status_code == 200
+    data = response.json()
+    assert data['sampled_runs'] == 3
+    assert not data['events_truncated']
+    assert data['stages']['provider'] == {'samples': 3, 'errors': 0, 'p50_ms': 20, 'p95_ms': 30}
+    history = admin.get('/api/ai/runs', params={'host_id': 'selected'}).json()
+    assert {item['id'] for item in history['items']} == {'direct', 'legacy', 'shared'}
+    assert 'selected' not in response.text and '"shared"' not in response.text
+
+    one = admin.get(path, params={**query, 'limit': 1}).json()
+    assert one['stages']['provider']['p95_ms'] == 30
+    unscoped = admin.get(path, params={'purpose': 'update_scoring', 'limit': 1}).json()
+    assert unscoped['stages']['provider']['p95_ms'] == 900
+    assert admin.get(path, params={**query, 'host_id': 'missing'}).status_code == 404
+
+
+@pytest.mark.parametrize('role', ['viewer', 'operator'])
+def test_server_timing_scope_requires_administrator(client, role):
+    login_as(client, role, role)
+    assert client.get('/api/ai/triage/timings', params={'host_id': 'other'}).status_code == 403
 
 
 def test_timing_summary_samples_only_the_selected_activity(admin):

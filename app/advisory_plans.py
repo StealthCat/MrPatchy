@@ -1,6 +1,6 @@
 """Shared tracked advisory generation; callers retain policy and evidence gates."""
 import json
-from . import ai, ai_runs
+from . import ai, ai_budget, ai_runs
 
 
 _PROVIDER_FAILURES = {
@@ -39,7 +39,8 @@ def generate(*, model, host_id, subject, schema_name, instructions, evidence,
             with ai_runs.measure('result_persistence'):
                 return persist(content, run_id)
     except ai.AIError as error:
-        eligible = ai.defer_until(error)
+        # A plan larger than the whole cap is not queued work (#2734).
+        eligible = None if ai_budget.plan_cap_exceeded(error) else ai.defer_until(error)
         if eligible is not None:
             ai_runs.defer(run_id, eligible)
         raise

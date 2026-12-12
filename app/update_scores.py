@@ -6,6 +6,7 @@ import threading
 import time
 import uuid
 from contextlib import ExitStack
+from datetime import datetime, timezone
 from operator import itemgetter
 from time import perf_counter
 from typing import NamedTuple
@@ -15,7 +16,7 @@ from sqlalchemy import Boolean, column, func, literal, true
 from sqlalchemy import inspect, text
 from . import host_lifecycle
 from .db import Base, Session, Host, Package, Setting, config_from_setting
-from . import ai, ai_runs, ai_policy, ai_retry
+from . import ai, ai_budget, ai_runs, ai_policy, ai_retry
 from .coordination import Lock
 from .security import unseal
 from .package_history import versions, version_index
@@ -53,6 +54,52 @@ MODEL_REFUSAL_EXPLANATION=('The AI model declined to score these package updates
 TOKEN_BUDGET_EXPLANATION=('The AI model used its whole response token budget before finishing these update scores. '
     'The request was sent and may be billed. Select a model that completes within Mr Patchy\'s scoring budget. '
     'Changing the API key does not help.')
+
+
+def over_cap(error):
+    """Return (quote, cap) when a batch's own reservation exceeds the whole daily cap (#2730).
+
+    Capped admission refuses such a batch as a wait until the reset, but no window can
+    ever admit it, so scoring blocks it like process triage does (#1003) instead of
+    deferring it every day.
+    """
+    exceeded=getattr(error,'cap_exceeded',None) if isinstance(error,ai.AIError) else None
+    return exceeded if isinstance(exceeded,tuple) and len(exceeded)==2 else None
+
+
+def over_cap_explanation(quote,cap):
+    return (f'The daily spend cap (${cap:.4f}) is smaller than this scoring batch\'s conservative reservation '
+        f'(${quote:.4f}), so it can never be admitted. Nothing was reserved or sent. Raise the cap or change the '
+        'model, then use Retry blocked scores. The exact package evidence remains queued; other updates continue.')
+
+
+DEFERRED_EXPLANATION='Queued until shared AI eligibility; no evidence was discarded.'
+
+
+def headroom_wait(error):
+    """Return the daily-cap headroom refusal details for a deferred batch, or None (#2733)."""
+    wait=getattr(error,'headroom_wait',None) if isinstance(error,ai.AIError) else None
+    return wait if isinstance(wait,dict) else None
+
+
+def deferred_explanation(error):
+    """Explanation stored on every package of a deferred batch.
+
+    A refusal for daily-cap headroom names the amounts observed at admission; every
+    other shared wait (rate throttle, provider backoff, pause) keeps the generic text.
+    """
+    wait=headroom_wait(error)
+    if wait is None:return DEFERRED_EXPLANATION
+    try:
+        reset=datetime.fromtimestamp(wait['reset'],timezone.utc).isoformat().replace('+00:00','Z')
+        money=ai_budget._money
+        return (f'This scoring batch needs a conservative reservation of ${money(wait["quote"])}, more than the '
+            f'${money(wait["remaining"])} that remained of the shared daily AI spend cap of ${money(wait["cap"])} '
+            f'({wait["timezone"]} day) when it was admitted. Nothing was reserved or sent. It stays queued, deferred '
+            f'and not discarded, until the reset at {reset}, until enough headroom is released, or until an '
+            'administrator raises the cap or changes the mode. Amounts are local estimates, not a provider invoice.')
+    except (KeyError,TypeError,ValueError,OverflowError,OSError,ArithmeticError):
+        return DEFERRED_EXPLANATION
 
 
 def blocked_explanation(error):
@@ -528,16 +575,18 @@ def run_one(*, group=None):
             )
         except Exception as error:
             delay=getattr(error,'retry_after',0) if isinstance(error,ai.AIError) else 0
-            deferred=(isinstance(delay,(int,float)) and math.isfinite(delay) and delay>0 and
+            exceeded=over_cap(error)
+            deferred=(exceeded is None and isinstance(delay,(int,float)) and math.isfinite(delay) and delay>0 and
                 (error.policy_wait or error.transient))
             next_at = ai.defer_until(error) if deferred else 0
-            blocked=not deferred and blocked_by(error)
+            blocked=exceeded is not None or (not deferred and blocked_by(error))
             with Session() as s:
                 # Only rows still owned by this exact attempt take its outcome.
                 _write_owned(s, ids, now, linked_run,
                     state='deferred' if deferred else 'blocked' if blocked else 'error', next_at=next_at,
                     configuration=signature if blocked else '',
-                    explanation=('Queued until shared AI eligibility; no evidence was discarded.' if deferred else
+                    explanation=(deferred_explanation(error) if deferred else
+                        over_cap_explanation(*exceeded) if exceeded is not None else
                         blocked_explanation(error) if blocked else ai_runs.safe_error(error)))
                 s.commit()
             if deferred:ai_runs.defer(linked_run,next_at)

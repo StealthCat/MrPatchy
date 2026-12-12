@@ -110,7 +110,14 @@ def failed(s,row,error,now):
     elif cause=='follow_up_evidence_size':retry.reason=FOLLOW_UP_EVIDENCE_SIZE_BLOCKED_REASON
     elif cause=='model_refusal':retry.reason=MODEL_REFUSAL_BLOCKED_REASON
     elif cause=='token_budget':retry.reason=TOKEN_BUDGET_BLOCKED_REASON
-    if isinstance(error,AIError) and error.policy_wait:
+    exceeded=getattr(error,'cap_exceeded',None) if isinstance(error,AIError) and error.policy_wait else None
+    if isinstance(exceeded,tuple) and len(exceeded)==2:
+        # The call's own reservation exceeds the whole cap, so no reset can admit
+        # it (#2738). Block it now, like the admission refusal (#1003), instead of
+        # promising a reset. No attempt is counted; other investigations continue.
+        retry.attempts=max(0,retry.attempts-1)
+        retry.reason=over_cap_reason(*exceeded,follow_up=cause=='follow_up_budget')
+    elif isinstance(error,AIError) and error.policy_wait:
         retry.attempts=max(0,retry.attempts-1)
         retry.state='deferred';retry.next_at=now+(error.retry_after or 0)
         provider_wait=getattr(error,'provider_wait_until',0)
@@ -150,6 +157,18 @@ def failed(s,row,error,now):
     return retry
 
 
+def over_cap_reason(quote,cap,*,follow_up=False):
+    """Explain a triage call whose own conservative reservation exceeds the whole cap."""
+    if follow_up:
+        return (f'The daily spend cap (${cap:.4f}) is smaller than this investigation\'s required follow-up '
+            f'reservation (${quote:.4f}), so the follow-up can never be admitted and was not sent. The earlier '
+            'first-stage provider call was sent and can still count toward the cap. Raise the cap or change the '
+            'model, then explicitly retry. Other investigations continue.')
+    return (f'The daily spend cap (${cap:.4f}) is smaller than this investigation\'s conservative '
+        f'reservation (${quote:.4f}), so it can never be admitted. Nothing was reserved or sent. Raise the '
+        'cap or change the model, then explicitly retry. Other investigations continue.')
+
+
 def over_cap(s,row,signature,quote,cap):
     """Block a subject whose conservative reservation alone exceeds the daily cap.
 
@@ -162,9 +181,7 @@ def over_cap(s,row,signature,quote,cap):
         retry=TriageRetry(subject=row.id,configuration=signature,attempts=0);s.add(retry)
     if retry.configuration!=signature:retry.attempts=0
     retry.configuration=signature;retry.state='blocked';retry.next_at=0
-    retry.reason=(f'The daily spend cap (${cap:.4f}) is smaller than this investigation\'s conservative '
-        f'reservation (${quote:.4f}), so it can never be admitted. Nothing was reserved or sent. Raise the '
-        'cap or change the model, then explicitly retry. Other investigations continue.')
+    retry.reason=over_cap_reason(quote,cap)
     return retry
 
 

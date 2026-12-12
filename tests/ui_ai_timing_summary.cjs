@@ -3,7 +3,7 @@ const assert=require('assert/strict');
 module.exports=async(page,capture)=>{
   const pattern=url=>url.pathname==='/api/ai/triage/timings';
   const originalViewport=page.viewportSize();
-  let calls=0,release,requestStarted;const purposes=[];
+  let calls=0,release,requestStarted,scopedHost;const purposes=[];
   const held=new Promise(resolve=>release=resolve),started=new Promise(resolve=>requestStarted=resolve);
   const populated={purpose:'triage',sampled_runs:3,runs_without_samples:1,discarded_events:2,events_truncated:true,event_limit:2048,first_sample_at:1780300800,last_sample_at:1780387200,stages:{
     claim_lock:{samples:2,errors:0,p50_ms:1,p95_ms:2},
@@ -17,7 +17,8 @@ module.exports=async(page,capture)=>{
     oldest_update_age:{samples:1,errors:0,p50_ms:42,p95_ms:42}
   }};
   const routeHandler=async route=>{
-    const purpose=new URL(route.request().url()).searchParams.get('purpose');purposes.push(purpose);
+    const query=new URL(route.request().url()).searchParams,purpose=query.get('purpose');purposes.push(purpose);
+    if(query.has('host_id'))scopedHost=query.get('host_id');
     if(purpose==='update_scoring')return route.fulfill({json:scoring});
     switch(++calls){
       case 1:return route.fulfill({status:503,json:{detail:'Internal fixture details'}});
@@ -86,6 +87,25 @@ module.exports=async(page,capture)=>{
     release();await response;
     assert.equal(await panel.count(),0);
     assert.ok(purposes.every(p=>p==='triage'||p==='update_scoring'));
+    const hosts=await (await page.request.get(new URL('/api/hosts',page.url()).href)).json();
+    const host=hosts[0];
+    assert.ok(host?.id,'A managed test server is required');
+    const callsBefore=purposes.length;
+    await page.goto(new URL('/#servers/'+encodeURIComponent(host.id)+'/ai',page.url()).href);
+    const scopedPanel=page.locator('#server-tab-body').getByRole('region',{name:'AI stage timings',exact:true});
+    await scopedPanel.getByText('Older unlinked runs are available in fleet AI logs.',{exact:false}).waitFor();
+    assert.equal(purposes.length,callsBefore);
+    await scopedPanel.getByRole('combobox',{name:'Activity'}).selectOption('update_scoring');
+    await scopedPanel.getByRole('button',{name:'Load timing summary'}).click();
+    await scopedPanel.getByText('Timings cover entire scoring batches.',{exact:false}).waitFor();
+    assert.equal(scopedHost,host.id);
+    assert.equal(await scopedPanel.getByRole('row',{name:/result persistence/}).count(),1);
+    for(const width of [320,768,1440]){
+      await page.setViewportSize({width,height:900});
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+      await capture('server-ai-timings-'+width);
+    }
+
   }finally{
     release();await page.unroute(pattern,routeHandler);await page.setViewportSize(originalViewport);
   }
