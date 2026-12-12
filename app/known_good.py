@@ -429,7 +429,13 @@ def lookup(s, snapshot, model, policy_hashes, bypass=False):
 
 
 
-def exact_hit_available(s, behavior, model):
+def route_hit_available(s, behavior, model, followup):
+    if followup and model != followup:
+        return exact_hit_available(s, behavior, model, followup)
+    return exact_hit_available(s, behavior, model)
+
+
+def exact_hit_available(s, behavior, model, followup=None):
     """Read-only admission probe: would the worker's exact lookup reuse a candidate now?
 
     It derives evidence as the worker does, without persisting trust state, and
@@ -440,15 +446,14 @@ def exact_hit_available(s, behavior, model):
     failure answers ``False``, which keeps today's deferral.
     """
     try:
-        from . import ai, ai_assessments
+        from . import ai_assessments
         from .file_status import before_ai
         if s.get(ai_assessments.Refresh, behavior.id) is not None:
             return False
         evidence = before_ai(s, behavior, persist=False)
         if evidence.get('file_assessment', {}).get('status') == 'changed':
             return False
-        policy = ai.investigation_policy()
-        policy_hashes = [ai_assessments.digest([policy]), ai_assessments.digest([policy, policy])]
+        _, policy_hashes = ai_assessments.triage_policy(model, followup)
         return lookup(s, evidence, model, policy_hashes) is not None
     except Exception:
         return False

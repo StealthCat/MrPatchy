@@ -5,7 +5,7 @@ import io
 import json
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import stat
 import tarfile
@@ -196,7 +196,8 @@ def validate_authenticated(manifest,proof,result):
     seen=set()
     for entry in entries:
         if (not isinstance(entry,dict) or set(entry)!= {'path','sha256','size'} or not isinstance(entry.get('path'),str)
-            or not entry['path'].startswith('/') or entry['path'].startswith('//') or str(Path(entry['path']))!=entry['path']
+            or not entry['path'].startswith('/') or entry['path'].startswith('//')
+            or str(PurePosixPath(entry['path']))!=entry['path'] or '..' in PurePosixPath(entry['path']).parts
             or entry['path'] in seen or len(entry['path'])>4096 or any(ord(c)<32 for c in entry['path'])
             or not re.fullmatch('[a-f0-9]{64}',entry.get('sha256','')) or type(entry.get('size')) is not int
             or not 0<=entry['size']<=32*1024*1024):raise ValueError('Invalid authenticated vendor file identity')

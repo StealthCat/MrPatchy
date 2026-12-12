@@ -23,10 +23,8 @@ HOST_FEATURES = (
 STAGED_ROUTES_KEY = 'ai_staged_feature_models'
 ACTIVE_ROUTES_KEY = 'ai_active_feature_models'
 # Features whose call site resolves its model through app.ai_routing (#1939).
-RUNTIME_ROUTED_FEATURES = ('startup_plan', 'incident_plan', 'release_configuration', 'update_scoring', 'triage_first')
-# The follow-up stage of an investigation uses the investigation's model until it
-# gets its own route; assessments, cache entries and retry signatures bind one model.
-FOLLOWS_INVESTIGATION = 'triage_followup'
+RUNTIME_ROUTED_FEATURES = ('startup_plan', 'incident_plan', 'release_configuration', 'update_scoring',
+                           'triage_first', 'triage_followup')
 CONNECTION_ID = 'legacy-openai'
 MODEL_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}')
 
@@ -105,17 +103,21 @@ def check_transmission(config, active, feature, frozen=None):
     return route
 
 
-def triage_model(config, active):
-    """The model one process investigation sends, for both of its stages.
+def triage_models(config, active):
+    """Freeze both possible calls before admission, including override price checks."""
+    active = active or {}
+    overrides = active.get('overrides') or {}
 
-    With no active ``triage_first`` override this is exactly ``ai_model`` as
-    before. With one, the route is checked (including its verified price) and
-    a ValueError means nothing may be admitted or sent. Callers bind the result
-    into the claim's configuration signature, so any later route change fails
-    the lease at the next provider boundary instead of sending another model."""
-    if not ((active or {}).get('overrides') or {}).get('triage_first'):
-        return config.get('ai_model')
-    return check_transmission(config, active, 'triage_first')['model']
+    def selected(feature):
+        # Keep the previous retry identity even before a default has been set.
+        if feature not in overrides and not config.get('ai_model'):
+            return config.get('ai_model')
+        route = check_transmission(config, active, feature)
+        if feature in overrides and route['source'] != 'feature':
+            raise ValueError('Invalid active triage model override')
+        return route['model']
+
+    return selected('triage_first'), selected('triage_followup')
 
 
 def validated_overrides(overrides):
@@ -150,8 +152,7 @@ def inventory(config, credential_saved, active=None):
         enabled = not config.get('ai_integration_paused') and (not host_feature or bool(config['ai_enabled']))
         if feature == 'update_scoring':
             enabled = enabled and bool(config['ai_updates_enabled'])
-        routed = 'triage_first' if feature == FOLLOWS_INVESTIGATION else feature
-        override = active_overrides.get(routed) if routed in RUNTIME_ROUTED_FEATURES else None
+        override = active_overrides.get(feature) if feature in RUNTIME_ROUTED_FEATURES else None
         effective = (override or model) if requires_model else None
         features.append({
             'id': feature,
@@ -160,7 +161,6 @@ def inventory(config, credential_saved, active=None):
             'model': effective,
             'model_source': None if not requires_model else ('feature' if override else 'default'),
             'live_routing': feature in RUNTIME_ROUTED_FEATURES,
-            **({'follows': 'triage_first'} if feature == FOLLOWS_INVESTIGATION else {}),
             'billable': requires_model,
             'enabled_by_settings': enabled,
             'configuration_complete': credential_saved and (not requires_model or effective is not None),

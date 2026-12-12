@@ -56,19 +56,18 @@ def test_no_active_override_sends_the_default_model_unchanged(admin, monkeypatch
 
 
 @pytest.mark.parametrize('checks', [None, ['executable']])
-def test_activated_override_is_the_one_investigation_model(admin, monkeypatch, checks):
+def test_first_override_leaves_followup_on_default(admin, monkeypatch, checks):
     pending()
     activate_override(admin)
     sent = capture(monkeypatch, checks)
     worker.investigate_one()
-    # Both stages, the AI run and the retained assessment use the routed model.
-    assert sent == [OVERRIDE] * (2 if checks else 1)
+    assert sent == ([OVERRIDE, 'fixture-model'] if checks else [OVERRIDE])
     assert outcome() == ('low', [OVERRIDE], [OVERRIDE])
     listed = features(admin)
     assert (listed['triage_first']['model'], listed['triage_first']['model_source']) == (OVERRIDE, 'feature')
     followup = listed['triage_followup']
-    assert followup['live_routing'] is False and followup['follows'] == 'triage_first'
-    assert (followup['model'], followup['model_source']) == (OVERRIDE, 'feature')
+    assert followup['live_routing'] is True and 'follows' not in followup
+    assert (followup['model'], followup['model_source']) == ('fixture-model', 'default')
 
 
 def test_retry_signature_binds_the_routed_model(admin, monkeypatch):
@@ -80,7 +79,7 @@ def test_retry_signature_binds_the_routed_model(admin, monkeypatch):
         routed = ai_retry.configuration(s)
         key = s.get(Setting, 'openai_key').value
     assert routed != default
-    assert routed == ai_retry.configuration_signature(OVERRIDE, key)
+    assert routed == ai_retry.configuration_signature(OVERRIDE, key, 'fixture-model')
     capture(monkeypatch)
     worker.investigate_one()
     with Session() as s:
@@ -137,9 +136,11 @@ def test_route_change_after_claim_sends_nothing_stale(admin, monkeypatch, change
     assert verdict == 'pending' and models == []
 
 
-def test_default_model_change_does_not_move_an_overridden_investigation(admin, monkeypatch):
+def test_default_model_change_does_not_move_two_overridden_stages(admin, monkeypatch):
     pending()
-    activate_override(admin)
+    routes = {'triage_first': OVERRIDE, 'triage_followup': 'gpt-4o-mini'}
+    staged = stage(admin, routes)
+    assert activate(admin, list(routes), staged).status_code == 200
     with Session() as s:
         before = ai_retry.configuration(s)
         cfg = s.get(Setting, 'config')
@@ -165,8 +166,56 @@ def test_activation_of_another_feature_keeps_the_triage_route(admin, monkeypatch
     assert sent == [OVERRIDE]
 
 
-def test_triage_followup_cannot_be_activated_separately(admin):
+def test_followup_override_binds_dispatch_budget_and_assessment(admin, monkeypatch):
+    from app import ai_budget
+    pending()
     staged = stage(admin, {'triage_followup': OVERRIDE})
-    refused = activate(admin, ['triage_followup'], staged)
-    assert refused.status_code in (400, 409, 422)
-    assert 'does not support live model routing yet' in refused.text
+    assert activate(admin, ['triage_followup'], staged).status_code == 200
+    sent = capture(monkeypatch, ['executable'])
+    quotes = []
+    reserve = ai_budget.reserve
+
+    def quote(payload):
+        quotes.append(payload['model'])
+        return reserve(payload)
+
+    monkeypatch.setattr(ai_budget, 'reserve', quote)
+    worker.investigate_one()
+    assert quotes == sent == ['fixture-model', OVERRIDE]
+    assert outcome() == ('low', ['fixture-model'], ['fixture-model'])
+    with Session() as s:
+        record = s.scalar(select(ai_assessments.Assessment))
+        assert [item['model'] for item in record.inputs] == sent
+        assert record.policy_hash == ai_assessments.digest([item['policy'] for item in record.inputs])
+        assert record.policy_hash not in ai_assessments.triage_policy('fixture-model', 'fixture-model')[1]
+        assert record.policy_hash in ai_assessments.triage_policy('fixture-model', OVERRIDE)[1]
+    follow = features(admin)['triage_followup']
+    assert (follow['model'], follow['model_source']) == (OVERRIDE, 'feature')
+
+
+def test_route_drift_after_first_request_blocks_followup(admin, monkeypatch):
+    pending()
+    sent = []
+
+    def post(*args, **kwargs):
+        sent.append(kwargs['json']['model'])
+        with Session.begin() as session:
+            session.merge(Setting(key=ai_connection_inventory.ACTIVE_ROUTES_KEY,
+                                  value={'revision': 1, 'overrides': {'triage_followup': OVERRIDE}}))
+        return provider('low', ['executable'])
+
+    monkeypatch.setattr(ai.transport, 'post', post)
+    monkeypatch.setattr(worker.ssh, 'call', lambda *a, **k: {'identity_verified': True})
+    worker.investigate_one()
+    assert sent == ['fixture-model']
+    assert outcome() == ('pending', ['fixture-model'], [])
+
+
+def test_unpriced_followup_prevents_even_first_request(admin, monkeypatch):
+    pending()
+    with Session.begin() as session:
+        session.merge(Setting(key=ai_connection_inventory.ACTIVE_ROUTES_KEY,
+                              value={'revision': 1, 'overrides': {'triage_followup': 'unpriced-fixture-model'}}))
+    sent = capture(monkeypatch)
+    worker.investigate_one()
+    assert sent == [] and outcome() == ('pending', [], [])
