@@ -42,8 +42,13 @@ def admit(model):
     work=current.get()
     if work is not None and work['admitted']:
         return {'mode':'continuation','admitted':True,'next_at':None}
+    # One unlocked read decides the common outcomes. ``next_at`` is only written
+    # under the lock as ``now + interval`` with ``now >= old next_at``, so it never
+    # decreases: a closed gate seen here is closed for the locked read as well.
     with Session() as session:
-        mode=config(session)['ai_control_mode']
+        settings,row=_read_state(session)
+        mode=settings['ai_control_mode']
+        if mode in _PACED_MODES:_raise_if_closed(row,time.time())
     next_at=None
     if mode in _PACED_MODES:
         mode,next_at=_reserve_start(model)
@@ -51,27 +56,38 @@ def admit(model):
     return {'mode':mode,'admitted':True,'next_at':next_at}
 
 
-def _reserve_start(model):
+def _read_state(session):
+    """Read settings and the rate deadline together in one statement.
+
+    A singleton outer source retains the default case when both rows are absent.
+    """
+    keys = select(literal('config').label('settings_key'), literal('global').label('admission_id')).subquery()
+    saved, row = session.execute(
+        select(Setting, Admission).select_from(keys)
+        .outerjoin(Setting, Setting.key == keys.c.settings_key)
+        .outerjoin(Admission, Admission.id == keys.c.admission_id)
+    ).one()
+    return config_from_setting(saved), row
+
+
+def _raise_if_closed(row,now):
     from .ai import AIError
+    if row and row.next_at>now:
+        error = AIError('Shared AI rate throttle is waiting for the next start. No provider request was sent.',
+                        policy_wait=True, retry_after=row.next_at - now)
+        error.rate_wait_until = row.next_at
+        raise error
+
+
+def _reserve_start(model):
     with Lock('ai-shared-admission'):
         with Session() as session:
-            # Read fresh settings and the rate deadline together after waiting for the lock.
-            # A singleton outer source retains the default case when both rows are absent.
-            keys = select(literal('config').label('settings_key'), literal('global').label('admission_id')).subquery()
-            saved, row = session.execute(
-                select(Setting, Admission).select_from(keys)
-                .outerjoin(Setting, Setting.key == keys.c.settings_key)
-                .outerjoin(Admission, Admission.id == keys.c.admission_id)
-            ).one()
-            settings = config_from_setting(saved)
+            # Re-read fresh settings and the rate deadline after waiting for the lock.
+            settings, row = _read_state(session)
             mode = settings['ai_control_mode']
             if mode not in _PACED_MODES:return mode,None
             now=time.time()
-            if row and row.next_at>now:
-                error = AIError('Shared AI rate throttle is waiting for the next start. No provider request was sent.',
-                                policy_wait=True, retry_after=row.next_at - now)
-                error.rate_wait_until = row.next_at
-                raise error
+            _raise_if_closed(row,now)
             interval=3600.0/settings['ai_rate_per_hour']
             if not row:
                 row=Admission(id='global');session.add(row)
