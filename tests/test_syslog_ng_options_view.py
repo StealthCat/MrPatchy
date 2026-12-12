@@ -92,6 +92,9 @@ def test_agent_reduces_the_hashed_option_files_and_validates(tmp_path, monkeypat
     real['entries'][0]['path'] = DEFAULTS
     real['missing_roots'] = [SYSCONFIG]
     real['scope'] = [DEFAULTS, SYSCONFIG]
+    # On a dpkg host the agent also reports package evidence naming the temporary paths; that evidence is
+    # covered by tests/test_syslog_ng_dpkg.py.
+    real.pop('syslog_ng_dpkg', None)
     persistence.validate(real)
     assert 'syslog_ng_options' not in persistence.metadata(real['entries'][0])
 
