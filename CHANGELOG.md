@@ -1,3 +1,16 @@
+## 1.219.5 — 2026-12-12
+
+1. [PR #2143](https://github.com/StealthCat/MrPatchy/pull/2143) — Add a pure HAProxy unit command-line contract for the environment files.
+2. [PR #2541](https://github.com/StealthCat/MrPatchy/pull/2541) — Add a pure TuneD profile recommender contract for automatic mode.
+3. [PR #2288](https://github.com/StealthCat/MrPatchy/pull/2288) — Classify collectd configuration package provenance for exec programs.
+4. [PR #2251](https://github.com/StealthCat/MrPatchy/pull/2251) — Classify TCP wrappers table provenance and the libwrap0 postinst templates.
+5. [PR #2244](https://github.com/StealthCat/MrPatchy/pull/2244) — Reduce RPM package-database evidence for request-key provenance.
+6. [PR #2225](https://github.com/StealthCat/MrPatchy/pull/2225) — Evaluate the RPM PostgreSQL unit's effective PGDATA data directory.
+7. [PR #2269](https://github.com/StealthCat/MrPatchy/pull/2269) — Classify fail2ban configuration package provenance per starting jail.
+8. [PR #2103](https://github.com/StealthCat/MrPatchy/pull/2103) — Run the TuneD profile contract against TuneD's own loader.
+
+Integrated in [PR #2804](https://github.com/StealthCat/MrPatchy/pull/2804). These contracts interpret supplied configuration and package records. The optional TuneD comparison needs an extracted package. Agent collection and runtime behavior remain unchanged.
+
 ## 1.219.4 — 2026-12-12
 
 1. [PR #2530](https://github.com/StealthCat/MrPatchy/pull/2530) — Add a pure Azure Blob transfer-object binding contract for Managed Run Command transport.
