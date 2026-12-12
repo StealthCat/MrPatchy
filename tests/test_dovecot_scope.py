@@ -120,7 +120,7 @@ def test_earlier_custom_dovecot_path_is_still_compared_after_promotion(stored, o
     assert [(c['path'], c['kind']) for c in result['changes']] == [(customs[0]['path'], 'changed')]
 
 
-@pytest.mark.parametrize('extra', ['/etc/dovecot.bak', '/etc/dovecot-old', '/usr/share/dovecot/protocols.d',
+@pytest.mark.parametrize('extra', ['/etc/dovecot.bak', '/etc/dovecot-old', '/usr/share/dovecot',
                                    '/usr/lib/dovecot', '/var/lib/dovecot', '/etc/pki/dovecot'])
 def test_unreviewed_neighbouring_paths_remain_non_additive(extra):
     before = inventory()
@@ -170,7 +170,7 @@ def test_catalogs_label_paths_and_state_the_gap():
     assert rows['dovecot']['observed_files'] == 2
     mechanism = next(m for m in startup_catalog._MECHANISMS if m['id'] == 'dovecot')
     assert mechanism['parse'] == 'metadata' and mechanism['trigger'] == 'event' and mechanism['scope'] == 'system'
-    assert [(loc['path'], loc['families']) for loc in mechanism['locations']] == [(DOVECOT, ('debian', 'rpm'))]
+    assert [(loc['path'], loc['families']) for loc in mechanism['locations']] == [(DOVECOT, ('debian', 'rpm')), ('/usr/share/dovecot/protocols.d', ('debian',))]
     assert DOVECOT in startup_catalog._all_locations('debian') and DOVECOT in startup_catalog._all_locations('rpm')
     assert any(DOVECOT in gap and 'drop_priv_before_exec' in gap and 'parsed statements' in gap
                and '/usr/share/dovecot/protocols.d' in gap for gap in startup_inventory.GAPS)

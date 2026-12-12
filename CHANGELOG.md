@@ -1,3 +1,9 @@
+## 1.228.10 — 2026-12-12
+
+1. [PR #2295](https://github.com/StealthCat/MrPatchy/pull/2295) — Capture Dovecot packaged protocol includes as built-in startup scope.
+
+Integrated in [PR #2917](https://github.com/StealthCat/MrPatchy/pull/2917). Include Dovecot packaged protocol fragments in built-in startup scope.
+
 ## 1.228.9 — 2026-12-12
 
 1. [PR #2229](https://github.com/StealthCat/MrPatchy/pull/2229) — Evaluate kdump hook directories into the Startup Files run sequence.
