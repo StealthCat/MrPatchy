@@ -1,3 +1,9 @@
+## 1.224.5 — 2026-12-12
+
+1. [PR #2100](https://github.com/StealthCat/MrPatchy/pull/2100) — Show critical AI state on the AI settings landing page.
+
+Integrated in [PR #2834](https://github.com/StealthCat/MrPatchy/pull/2834). The AI settings landing page links active provider backoff, blocked update scores and exhausted daily budgets to Usage limits.
+
 ## 1.224.4 — 2026-12-12
 
 1. [PR #2271](https://github.com/StealthCat/MrPatchy/pull/2271) — Resolve fail2ban command-action templates as fail2ban-client sends them.
