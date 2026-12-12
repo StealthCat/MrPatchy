@@ -1,3 +1,9 @@
+## 1.224.6 — 2026-12-12
+
+1. [PR #2535](https://github.com/StealthCat/MrPatchy/pull/2535) — Add a pure Azure Managed Run Command request-body contract with a fixed reviewed wrapper.
+
+Integrated in [PR #2836](https://github.com/StealthCat/MrPatchy/pull/2836). Pure transport contract only. No runtime wiring or change to permissions.
+
 ## 1.224.5 — 2026-12-12
 
 1. [PR #2100](https://github.com/StealthCat/MrPatchy/pull/2100) — Show critical AI state on the AI settings landing page.
