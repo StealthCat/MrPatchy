@@ -1,3 +1,9 @@
+## 1.224.8 — 2026-12-12
+
+1. [PR #2548](https://github.com/StealthCat/MrPatchy/pull/2548) — Add a pure Azure VM discovery and explicit-import contract.
+
+Integrated in [PR #2840](https://github.com/StealthCat/MrPatchy/pull/2840). Pure transport contract only. No runtime wiring or change to permissions.
+
 ## 1.224.7 — 2026-12-12
 
 1. [PR #2540](https://github.com/StealthCat/MrPatchy/pull/2540) — Add a pure Azure VM Agent readiness contract separate from Mr Patchy agent verification.
