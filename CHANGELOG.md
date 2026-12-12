@@ -1,3 +1,9 @@
+## 1.229.12 — 2026-12-12
+
+1. [PR #2234](https://github.com/StealthCat/MrPatchy/pull/2234) — Bump uvicorn from 0.54.0 to 0.55.0.
+
+Integrated in [PR #2957](https://github.com/StealthCat/MrPatchy/pull/2957). Refresh Uvicorn and the hashed runtime lock.
+
 ## 1.229.11 — 2026-12-12
 
 1. [PR #2233](https://github.com/StealthCat/MrPatchy/pull/2233) — Bump cryptography from 50.0.2 to 51.0.0.
