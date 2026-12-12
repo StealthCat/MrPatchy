@@ -261,8 +261,12 @@ def test_module_is_pure():
 
 
 def test_nothing_imports_the_module_yet():
-    # Only other pure transport contracts (#2528 blob transfer) may build on it; no runtime wiring yet.
-    pure = {'transport_azure_run_command.py', 'transport_azure_blob_transfer.py'}
+    # Only pure transport contracts may import this module before runtime wiring.
+    pure = {
+        'transport_azure_blob_transfer.py',
+        'transport_azure_run_command.py',
+        'transport_azure_run_command_request.py',
+    }
     root = pathlib.Path(az.__file__).resolve().parents[1]
     users = [path for path in (root / 'app').rglob('*.py')
              if path.name not in pure and 'transport_azure_run_command' in path.read_text()]
