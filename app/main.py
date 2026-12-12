@@ -80,7 +80,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.228.2"
+APP_VERSION = "1.228.3"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -2451,6 +2451,18 @@ def repository_backups(host_id:str,user=Depends(admin_user)):
         try: return ssh.call(h,{'action':'backups'},lifecycle_blocking=False)
         except host_lifecycle.Busy:raise
         except Exception as e: raise HTTPException(502,str(e)[:1000])
+
+@app.get('/api/hosts/{host_id}/firmware/inventory')
+def firmware_inventory_collect(host_id:str,user=Depends(admin_user)):
+    """Live read-only fwupd device and update listing; nothing is stored, refreshed or installed."""
+    from . import firmware_collection
+    with Session() as s:
+        h=host_or_404(s,host_id)
+        if not host_lifecycle.active(h):raise HTTPException(409,'Server management is disabled or deleted')
+        try:report=ssh.call(h,dict(firmware_collection.REQUEST),timeout=firmware_collection.TIMEOUT,lifecycle_blocking=False)
+        except (host_lifecycle.Busy,host_lifecycle.Inactive):raise
+        except Exception as e:raise HTTPException(502,('Firmware inventory collection failed: '+str(e))[:1000])
+    return firmware_collection.summarize(report)
 
 class RepositoryAccess(BaseModel):
     credentials:list[dict[str,str]]=Field(default_factory=list,max_length=50)

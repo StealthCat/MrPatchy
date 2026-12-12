@@ -1,3 +1,9 @@
+## 1.228.3 — 2026-12-12
+
+1. [PR #2085](https://github.com/StealthCat/MrPatchy/pull/2085) — Collect fwupd firmware inventory through a read-only bridge action.
+
+Integrated in [PR #2903](https://github.com/StealthCat/MrPatchy/pull/2903). Refresh managed bridges for read-only fwupd inventory. Older bridges return an unsupported-action error.
+
 ## 1.228.2 — 2026-12-12
 
 1. [PR #2263](https://github.com/StealthCat/MrPatchy/pull/2263) — Verify live notifications through Caddy HTTPS.

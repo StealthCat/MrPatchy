@@ -1,0 +1,40 @@
+{
+  "Devices" : [
+    {
+      "Name" : "System Firmware",
+      "DeviceId" : "a45df35ac0e948ee180fe216a5f703f32dda163f",
+      "Guid" : [
+        "230c8b18-8d9b-53ec-838b-6cfc0383493a"
+      ],
+      "Serial" : "PF2XYZ01",
+      "Plugin" : "uefi_capsule",
+      "Flags" : [
+        "internal",
+        "updatable",
+        "needs-reboot"
+      ],
+      "Vendor" : "LENOVO",
+      "Version" : "0.1.42",
+      "VersionFormat" : "triplet",
+      "Releases" : [
+        {
+          "AppstreamId" : "com.lenovo.ThinkPadN2HET.firmware",
+          "RemoteId" : "lvfs",
+          "Summary" : "Lenovo ThinkPad System Firmware",
+          "Version" : "0.1.44",
+          "Checksum" : [
+            "2b8c1e0b2f0b6b7f3d2a4e5c6d7e8f9a0b1c2d3e"
+          ],
+          "Uri" : "https://fwupd.org/downloads/example-system-firmware.cab",
+          "Urgency" : "high",
+          "Flags" : [
+            "trusted-payload",
+            "trusted-metadata",
+            "is-upgrade"
+          ],
+          "InstallDuration" : 120
+        }
+      ]
+    }
+  ]
+}
