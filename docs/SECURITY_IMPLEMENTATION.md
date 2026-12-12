@@ -3133,7 +3133,9 @@ every paid call until the reset, while neither the exhausted notice nor (below
   acknowledgement and response authorization. The producer only reads.
 - **Limitation:** headroom that fits the smallest call but not a particular
   larger request (for example a release plan) still defers that request
-  without a notice, because no queued payload is quoted here.
+  without a notice, because no queued payload is quoted here. For queued
+  process investigations, #2721 adds the `ai-budget`/`daily-cap-deferred`
+  notice (see `docs/checkpoints/2721.md`); other paid paths remain open.
 
 Worker checkpoint #810 makes the #739 advance-warning threshold configurable.
 `ai_daily_cap_warning_percent` (integer 0-99, default 80) is saved through

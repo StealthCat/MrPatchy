@@ -50,14 +50,23 @@ def cap_below_minimum(model, cap, now=None):
     return None
 
 
+_UNREAD = object()
+
+
 def _current(session):
     event = session.scalar(select(NotificationEvent).where(
         *(getattr(NotificationEvent, key) == value for key, value in NOTIFICATION.items())))
     return session.get(NotificationRevision, (event.id, event.revision)) if event is not None else None
 
 
-def publish(session, cfg, now):
-    """Publish or resolve the headroom notice. Returns True while it is active."""
+def publish(session, cfg, now, current=_UNREAD):
+    """Publish or resolve the headroom notice. Returns True while it is active.
+
+    ``current`` is this notice's current revision (or None) when the caller has
+    already read it, for example with ``budget_deferral_notifications.lookup``.
+    """
+    if current is _UNREAD:
+        current = _current(session)
     model = cfg.get('ai_model') or ''
     if cfg.get('ai_enabled') and model and cfg['ai_control_mode'] in ai_pricing.CAP_MODES:
         floor = minimum_call_reservation(model, now)
@@ -71,7 +80,6 @@ def publish(session, cfg, now):
             binding = '\n'.join((name, window, ai_budget._money(cap), floor['pricing_version'],
                                  hashlib.sha256(model.encode('utf-8')).hexdigest()))
             subject_revision = 'headroom:' + hashlib.sha256(binding.encode('utf-8')).hexdigest()
-            current = _current(session)
             # Amounts are recorded when the notice is raised; an active notice for the same
             # window, cap, catalog and model is left unchanged rather than republished.
             if current is None or current.lifecycle != 'active' or current.subject_revision != subject_revision:
@@ -99,7 +107,6 @@ def publish(session, cfg, now):
                                       severity='medium', reason=message, deep_link='#settings/ai/limits',
                                       minimum_role='admin', now=now)
             return True
-    current = _current(session)
     if current is not None and current.lifecycle != 'resolved':
         notifications.publish(session, **NOTIFICATION, subject_revision='resolved', severity='info',
                               reason=RESOLVED, deep_link='#settings/ai/limits', minimum_role='admin',
