@@ -156,3 +156,30 @@ def test_startup_files_api_uses_an_action_d_row_without_the_action_script(admin)
     store(inv, inv)
     body = admin.get('/api/hosts/one/security/startup-inventory').json()
     assert next(r for r in body['items'] if r['path'] == D + '/ifupdown')['ifplugd_actions']['run_state'] == 'exec_fails'
+
+
+INJECTED = '<img src=x onerror=window.__ifpActInjected=true>'
+
+
+def browser_fixture_views():
+    """The views tests/ui_startup_ifplugd_actions.cjs renders (#1377 increment 10)."""
+    return {
+        'stock': si.ifplugd_actions_view(inventory([
+            *STOCK, row(D + '/50-notify', sha256='b' * 64), row(D + '/10-vpn', sha256='c' * 64),
+            row(D + '/off', mode=0o644), row(D + '/' + INJECTED), row(D + '/sub/inner')])),
+        'custom': si.ifplugd_actions_view(inventory([row(RUN, sha256='d' * 64), STOCK[1]])),
+        'fails': si.ifplugd_actions_view(inventory([row(RUN, mode=0o644, sha256=ia.SHIPPED_SHA256[RUN]), STOCK[1]])),
+        'link': si.ifplugd_actions_view(inventory([STOCK[0], row(D + '/ifupdown', kind='symlink')])),
+        'unknown': si.ifplugd_actions_view(inventory([STOCK[1]], state='incomplete',
+                                                     gaps=['/etc/ifplugd: read refused'])),
+    }
+
+
+def test_browser_fixtures_match_the_view():
+    # The browser test renders these exact API views, so a view change must update the fixtures with it.
+    import json
+    import pathlib
+    import re
+    source = (pathlib.Path(__file__).parent / 'ui_startup_ifplugd_actions.cjs').read_text(encoding='utf-8')
+    fixtures = json.loads(re.search(r'^const VIEWS=(\{.*\});$', source, re.M).group(1))
+    assert fixtures == browser_fixture_views()
