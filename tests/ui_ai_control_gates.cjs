@@ -10,7 +10,8 @@ module.exports=async(page,capture)=>{
    {code:'rate_throttle',message:'The shared smooth-rate throttle is waiting for its next start.',next_at:now+1800,recheck_at:null}],limitations},
   indefinite:{generated_at:now,mode:'daily_cap',can_start_now:false,next_start_at:null,blockers:[
    {code:'disabled',message:'Central AI provider calls are disabled by an administrator.',next_at:null,recheck_at:null},
-   {code:'daily_cap',message:'The daily spend cap has no remaining recorded headroom; retained prior windows make the configured reset a recheck boundary only.',next_at:null,recheck_at:now+7200}],limitations},
+   {code:'daily_cap',message:'The daily spend cap has no remaining recorded headroom; retained prior windows make the configured reset a recheck boundary only.',next_at:null,recheck_at:now+7200},
+   {code:'daily_cap_below_minimum',message:'The daily spend cap of $0.01 is smaller than the smallest conservative reservation of $0.08015 that any paid AI call with the saved model needs, so no paid call can be admitted and the daily reset does not help. Raise the cap, change the model or change the mode.',next_at:null,recheck_at:null}],limitations},
   paused:{generated_at:now,mode:'rate',can_start_now:false,next_start_at:null,blockers:[
    {code:'paused',message:'AI integration is paused for this workspace. Resume it in Settings → AI & models to send new provider requests.',next_at:null,recheck_at:null}],limitations},
   legacy:{generated_at:now,mode:'legacy',can_start_now:true,next_start_at:null,blockers:[],limitations,purpose_limits:[
@@ -84,6 +85,8 @@ module.exports=async(page,capture)=>{
   await card.getByText('No automatic next start.',{exact:false}).waitFor();
   const indefinite=await card.innerText();
   assert.match(indefinite,/Central AI disabled/);assert.match(indefinite,/No scheduled end/);
+  // #2737: a cap below the smallest paid call is labelled and never given a reset time.
+  assert.match(indefinite,/Daily cap below smallest call · The daily spend cap of \$0\.01 [^\n]*daily reset does not help[^\n]*\n\s*No scheduled end/);
   assert.match(indefinite,/Recheck at .*not a promised start/);
   assert.doesNotMatch(indefinite,/Next eligible start:/);
 

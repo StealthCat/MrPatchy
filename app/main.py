@@ -11,6 +11,8 @@ import secrets
 import shlex
 import threading
 import math
+import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import time
 import uuid
 from fastapi import FastAPI, HTTPException, Request, Response, Depends, Query
@@ -73,7 +75,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.216.1"
+APP_VERSION = "1.217.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -2134,9 +2136,33 @@ AI_TEST_TOKEN_BUDGET=('The model used its whole response token budget before fin
 _AI_TEST_FAILURES={ai.MODEL_REFUSAL:AI_TEST_MODEL_REFUSAL,ai.TOKEN_BUDGET:AI_TEST_TOKEN_BUDGET}
 
 
-def _ai_test_investigate(evidence,model,key):
+def _ai_test_budget_refusal(error,timezone):
+    """Explain a daily-cap refusal of the connection test (#2749).
+
+    ``ai_budget.reserve`` refuses a quote above the whole cap and one above the
+    remaining headroom with the same wait. A connection test is not deferred, so
+    say whether testing again after the reset can help. Returns None otherwise.
+    """
+    if not error.policy_wait:return None
+    exceeded=getattr(error,'cap_exceeded',None)
+    if isinstance(exceeded,tuple) and len(exceeded)==2:
+        quote,cap=exceeded
+        return (f'The daily AI spend cap (${cap:.4f}) is smaller than this connection test\'s conservative reservation '
+            f'(${quote:.4f}), so no budget window can admit it. Nothing was reserved. No provider request was sent. '
+            'Raise the cap or change the model, then test again.')
+    reset=getattr(error,'budget_wait_until',None)
+    if not isinstance(reset,(int,float)) or not math.isfinite(reset) or reset<=0:return None
+    try:zone=ZoneInfo(timezone or 'UTC')
+    except (ZoneInfoNotFoundError,ValueError):zone=ZoneInfo('UTC')
+    when=datetime.datetime.fromtimestamp(reset,zone).strftime('%Y-%m-%d %H:%M %Z')
+    return error.diagnostic+f' The budget window resets at {when}; test again after the reset or raise the cap.'
+
+
+def _ai_test_investigate(evidence,model,key,timezone='UTC'):
     try:return ai.investigate(evidence,model,key)
     except ai.AIError as error:
+        explained=_ai_test_budget_refusal(error,timezone)
+        if explained is not None:raise ai.AIError(explained,cause=error.cause) from None
         message=_AI_TEST_FAILURES.get(error.cause)
         if message is None or error.transient or error.policy_wait:raise
         raise ai.AIError(message,retry_after=error.retry_after,cause=error.cause) from None
@@ -2167,7 +2193,7 @@ def ai_test(body:AITestInput|None=None,user=Depends(admin_user)):
         try:
             with ai_runs.track('connection_test',cfg['ai_model'],subject=user['username']) as run_id:
                 key=unseal(encrypted)
-                _ai_test_investigate({'diagnostic':'Connection and JSON-schema compatibility test only. No process or server evidence was supplied. Return unknown risk and request no checks.'},cfg['ai_model'],key)
+                _ai_test_investigate({'diagnostic':'Connection and JSON-schema compatibility test only. No process or server evidence was supplied. Return unknown risk and request no checks.'},cfg['ai_model'],key,cfg.get('ai_budget_timezone') or 'UTC')
         except Exception as error:
             return JSONResponse({'detail':'Test failed for model '+cfg['ai_model']+'. '+ai_runs.safe_error(error)+' Your saved model was not changed.', 'model':cfg['ai_model'],'run_id':run_id},status_code=502)
         return {'ok':True,'model':cfg['ai_model'],'run_id':run_id,'detail':'OpenAI connection and structured-output test passed for model '+cfg['ai_model']+'. No server evidence was sent.'}
@@ -3316,13 +3342,15 @@ def delete_patch_schedule(schedule_id:str,body:ScheduleRevision,user=Depends(adm
 
 @app.get('/api/ai/triage/timings')
 def ai_triage_timings(limit: int = ai_runs.TIMING_SUMMARY_RUN_LIMIT, purpose: str = 'triage',
-                      user=Depends(admin_user)):
+                      host_id: str | None = None, user=Depends(admin_user)):
     if not 1 <= limit <= ai_runs.TIMING_SUMMARY_RUN_LIMIT:
         raise HTTPException(400, 'Invalid timing sample limit')
     if purpose not in ai_runs.TIMING_SUMMARY_PURPOSES:
         raise HTTPException(400, 'Invalid timing summary activity')
     with Session() as s:
-        return ai_runs.triage_timing_summary(s, limit, purpose)
+        if host_id is not None:
+            host_id = host_or_404(s, host_id, options=[load_only(Host.id)]).id
+        return ai_runs.triage_timing_summary(s, limit, purpose, host_id=host_id)
 
 
 @app.get('/api/ai/runs')
@@ -3337,9 +3365,7 @@ def ai_run_list(purpose:str='',host_id:str='',offset:int=0,limit:int=50,state:st
         if state:query=query.where(ai_runs.AIRun.state==state)
         if host_id:
             host_or_404(s,host_id)
-            query=query.where((ai_runs.AIRun.host_id==host_id)|ai_runs.AIRun.id.in_(
-                select(ai_runs.AIRunHost.run_id).where(ai_runs.AIRunHost.host_id==host_id))|ai_runs.AIRun.id.in_(
-                select(update_scores.UpdateScore.run_id).where(update_scores.UpdateScore.host_id==host_id)))
+            query=query.where(ai_runs.runs_for_host(host_id))
         rows=list(s.scalars(query.order_by(ai_runs.AIRun.started.desc(),ai_runs.AIRun.id).offset(offset).limit(limit+1)))
         receipts=ai_runs.call_receipts(s,[r.id for r in rows[:limit]])
         shared=ai_runs.shared_run_ids(s,[r.id for r in rows[:limit]])

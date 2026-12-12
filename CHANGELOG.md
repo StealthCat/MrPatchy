@@ -1,3 +1,23 @@
+## 1.217.0 — 2026-12-12
+
+1. [PR #2422](https://github.com/StealthCat/MrPatchy/pull/2422): Server AI Activity can summarize retained stage timings for process investigations and update-scoring runs linked to the selected server, applying the server filter before bounded sampling. Compatibility: adds an optional host_id filter to the admin-only timing summary; unscoped fleet results remain unchanged, with no schema, provider-call or scheduling change. Limits: scoring timings represent whole batches; results remain bounded by retained history and sample limits; representative deployment throughput remains open.
+
+## 1.216.5 — 2026-12-12
+
+1. [PR #2735](https://github.com/StealthCat/MrPatchy/pull/2735): Update-scoring batches deferred by remaining daily-cap headroom now explain their conservative reservation, remaining headroom, cap/timezone, reset and queued-not-discarded status; other waits keep the generic explanation. Compatibility: stored explanation text changes on a subsequent deferral; no schema/API/role/admission/scheduling/notification/response-authorization change. Limits: release, incident and startup plan deferrals still use generic text; amounts are local estimates, not an invoice.
+
+## 1.216.4 — 2026-12-12
+
+1. [PR #2751](https://github.com/StealthCat/MrPatchy/pull/2751): AI connection-test refusals now distinguish a quote above the entire daily cap (no window can admit it; reports cap and quote, with no reservation/provider request) from exhausted remaining headroom (retains its existing message and includes the reset time in the configured budget timezone). Compatibility: user-facing 502 detail text changes for these refusal cases; response shape/status, admission and saved settings are unchanged. Limits: no schema, role, scheduling or response-authorization change. (Fixes #2749.)
+
+## 1.216.3 — 2026-12-12
+
+1. [PR #2741](https://github.com/StealthCat/MrPatchy/pull/2741): Triage investigations whose follow-up or actual first-stage reservation exceeds the whole daily cap now block immediately under the current signature instead of waiting for reset; the reason names cap and reservation, and distinguishes an already-sent first-stage call from a call not sent. Remaining-headroom refusals retain their reset wait. Compatibility: an already-deferred subject becomes blocked on its next retry, as the existing admission preflight does. Limits: no schema, role, scheduling, notification-producer or response-authorization change. (Fixes #2738.)
+
+## 1.216.2 — 2026-12-12
+
+1. [PR #2740](https://github.com/StealthCat/MrPatchy/pull/2740): AI control status now reports a daily cap below the smallest paid-call reservation as an indefinite `daily_cap_below_minimum` blocker, prevents starts, and explains that reset will not help; the headroom notice no longer repeats each day. Caps that only lack remaining headroom retain their reset wait. Compatibility: API clients may see the additive blocker code, and an existing below-minimum notice may be republished once with updated wording. Limits: no schema, admission, reservation, role, scheduling or response-authorization change. (Fixes #2737.)
+
 ## 1.216.1 — 2026-12-12
 
 1. [PR #2736](https://github.com/StealthCat/MrPatchy/pull/2736): AI security and startup plans whose own conservative reservation exceeds the whole daily spend cap now fail once, and release plans become blocked, with an explanation naming the cap and quote; they no longer re-queue at every reset. Plans that exceed only remaining headroom still wait for reset. Compatibility: an already queued plan with an impossible whole-cap reservation fails or blocks on its next run after reset and must be explicitly queued again after settings are corrected. Limits: no schema, API, role, scheduling or response-authorization change; batch splitting remains out of scope. (Fixes #2734.)

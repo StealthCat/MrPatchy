@@ -202,7 +202,7 @@ function aiAdmissionControl(status){
 // Shared AI start gates (#727): renders the administrator-only control snapshot
 // from /api/settings/ai-control-status (#546). Display-only; never a promise that
 // a specific call will start.
-const AI_GATE_LABELS={paused:'Workspace AI paused',disabled:'Central AI disabled',configuration:'Configuration incomplete',credential:'Saved API key unreadable',pricing:'Verified pricing unavailable',provider_backoff:'Shared provider backoff',rate_throttle:'Smooth-rate throttle',daily_cap:'Daily spend cap'};
+const AI_GATE_LABELS={paused:'Workspace AI paused',disabled:'Central AI disabled',configuration:'Configuration incomplete',credential:'Saved API key unreadable',pricing:'Verified pricing unavailable',provider_backoff:'Shared provider backoff',rate_throttle:'Smooth-rate throttle',daily_cap:'Daily spend cap',daily_cap_below_minimum:'Daily cap below smallest call'};
 const aiGateTime=value=>Number.isFinite(value)&&value>0?date(value):null;
 function aiGateItems(blockers){
  return blockers.map(blocker=>{
@@ -365,16 +365,18 @@ async function aiDiagnostics(revision=renderRevision,context=null){
  $('#ai-log-prev').disabled=offset===0;$('#ai-log-next').disabled=!data.more;
 
  }catch(e){if(turn===ticket&&table.isConnected)toast(e.message);}};
+ if(context&&isAdmin())bindTriageTimingSummary(root,revision,context);
  purposeFilter.onchange=stateFilter.onchange=()=>{offset=0;load();};$('#ai-log-prev').onclick=()=>{offset=Math.max(0,offset-50);load();};$('#ai-log-next').onclick=()=>{offset+=50;load();};await load();
 }
-function bindTriageTimingSummary(root,revision){
+function bindTriageTimingSummary(root,revision,context=null){
  const panel=document.createElement('section');
  panel.className='card';
  panel.setAttribute('aria-labelledby','ai-triage-timing-title');
  panel.innerHTML='<h2 id="ai-triage-timing-title">AI stage timings</h2><p class="help">Compare elapsed times across recent completed and failed runs of one AI activity. Stages can overlap. Retained diagnostics may have gaps.</p><div class="ai-timing-controls"><label>Activity<select id="ai-timing-purpose"><option value="triage">Process triage</option><option value="update_scoring">Update importance</option></select></label><button type="button">Load timing summary</button></div><p class="help" role="status"></p><div class="table-wrap" tabindex="0" role="region" aria-label="Timing percentiles by stage" hidden></div>';
+ if(context)panel.querySelector('.help').textContent='Compare elapsed times across recent finished AI runs linked to this server. Stages can overlap. Older unlinked runs are available in fleet AI logs.';
  root.querySelector('.toolbar').before(panel);
  const button=panel.querySelector('button'),select=panel.querySelector('select'),status=panel.querySelector('[role=status]'),table=panel.querySelector('.table-wrap');
- const active=()=>panel.isConnected&&currentView(revision,'ai-logs')&&isAdmin();
+ const active=()=>panel.isConnected&&currentView(revision,context?'servers':'ai-logs')&&isAdmin();
  const count=value=>Number.isSafeInteger(value)&&value>=0?value.toLocaleString():'Unavailable';
  const duration=value=>Number.isFinite(value)&&value>=0?value.toLocaleString(undefined,{maximumFractionDigits:3}):'—';
  const label=()=>select.selectedOptions[0]?.textContent||'AI';
@@ -387,7 +389,9 @@ function bindTriageTimingSummary(root,revision){
   button.disabled=true;status.textContent=`Loading ${name.toLowerCase()} timing summary…`;
   const current=()=>active()&&turn===ticket;
   try{
-   const data=await api('/ai/triage/timings?purpose='+encodeURIComponent(purpose));
+   const params=new URLSearchParams({purpose});
+   if(context)params.set('host_id',context.hostId);
+   const data=await api('/ai/triage/timings?'+params);
    if(!current())return;
    if(data.purpose!==purpose)throw new Error('Unexpected timing summary activity');
    const rows=Object.entries(data.stages).map(([stage,row])=>`<tr><th scope="row">${esc(stage.replaceAll('_',' '))}</th><td>${count(row.samples)}</td><td>${count(row.errors)}</td><td>${duration(row.p50_ms)}</td><td>${duration(row.p95_ms)}</td></tr>`);
@@ -403,6 +407,9 @@ function bindTriageTimingSummary(root,revision){
    }
    if(purpose==='update_scoring'&&Object.hasOwn(data.stages,'oldest_update_age')){
     status.textContent+=' Oldest update age measures time from first observed pending availability to batch selection.';
+   }
+   if(context&&purpose==='update_scoring'&&hasSamples){
+    status.textContent+=' Timings cover entire scoring batches. A batch can include several servers.';
    }
    button.textContent='Refresh timing summary';
   }catch{

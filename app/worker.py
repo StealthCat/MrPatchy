@@ -877,7 +877,9 @@ def investigate_one(owner=None):
             else:
                 # Controlled waits are queued work, not failed runs.
                 eligible=ai.defer_until(e)
-                if getattr(e,'policy_wait',False) and eligible is not None:ai_runs.defer(lease.run_id,eligible)
+                # A call over the whole cap is blocked, not queued, so its run stays failed (#2738).
+                if getattr(e,'policy_wait',False) and eligible is not None and retry.state!='blocked':
+                    ai_runs.defer(lease.run_id,eligible)
 
 def _assess_behavior(s,row,cfg,secret):
     from . import ai_policy,ai_claims
