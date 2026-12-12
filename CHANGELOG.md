@@ -1,3 +1,9 @@
+## 1.226.1 — 2026-12-12
+
+1. [PR #2587](https://github.com/StealthCat/MrPatchy/pull/2587) — Find which servers run a container image by immutable digest.
+
+Integrated in [PR #2854](https://github.com/StealthCat/MrPatchy/pull/2854). Adds read-only fleet image lookup by immutable digest, limited to servers visible to the caller.
+
 ## 1.226.0 — 2026-12-12
 
 1. [PR #2107](https://github.com/StealthCat/MrPatchy/pull/2107) — Add a read-only rollout ring plan preview.
