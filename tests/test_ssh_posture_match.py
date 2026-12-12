@@ -43,7 +43,9 @@ def test_includes_follow_sshd_order_and_match_scope(config):
     config("sshd_config.d/10-early.conf","Match Group admins\n  MaxAuthTries 10\n")
     inner=config("inner/inner.conf","PermitRootLogin yes\n")
     main=Path(bridge.SSHD_CONFIG)
-    main.write_text(main.read_text().replace("/MATCHDIR/inner.conf",str(inner)))
+    # Use SSH path syntax even when the fixture lives on a Windows drive.
+    pattern = inner.relative_to(main.parent) if inner.drive else inner
+    main.write_text(main.read_text().replace("/MATCHDIR/inner.conf", f'"{pattern.as_posix()}"'))
     result=bridge.ssh_match_overrides()
     assert result["complete"] is True and result["blocks"]==2
     assert result["overrides"]=={"maxauthtries":["10"],"permitrootlogin":["yes"]}
