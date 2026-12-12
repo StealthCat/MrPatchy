@@ -169,7 +169,11 @@ def cancel_pending(s, schedule_id, reason):
             if job_id:
                 s.execute(update(Job).where(Job.id == job_id, Job.state == 'queued').values(state='cancelled', output=reason))
         job = s.get(Job, run.job_id, populate_existing=True) if run.job_id else None
-        if not job or job.state != 'running': run.state = 'cancelled'; run.detail = reason
+        if job and job.state not in ('queued','running','cancelled'):
+            run.state = job.state
+            run.detail = (job.output or 'Patch job '+job.state)[-1000:]
+        elif not job or job.state == 'cancelled':
+            run.state = 'cancelled'; run.detail = reason
 
 
 def candidates(s, host_id, policy, trigger, now, preloaded=None):
@@ -212,9 +216,18 @@ def run_identity(schedule, host_id, trigger, key, attempt=0):
     return hashlib.sha256((base+f':attempt{attempt}' if attempt else base).encode()).hexdigest()
 
 
+def patch_blocker(s, now):
+    # Match the worker dispatch gate only for queued advisory work.
+    from . import ai_policy
+    from .db import config
+    ready = (Job.next_at <= now) & Job.host_id.not_in(ai_policy.paused_ids()) if config(s)['ai_enabled'] else False
+    return (Job.state.in_(('running','recovery_required')) |
+            ((Job.state == 'queued') & (Job.action.not_in(('release-plan','security-plan','startup-plan')) | ready)))
+
+
 class TickCache:
     """Per-tick lookups for the hosts of one schedule, so advance() issues no per-host existence queries."""
-    def __init__(self, s, host_ids, runs, shared=None):
+    def __init__(self, s, host_ids, runs, shared=None, now=None):
         host_ids = list(host_ids)
         self.windows = window_settings(s, host_ids)
         self.recovery = operations.recovery_policies(s, host_ids)
@@ -222,17 +235,20 @@ class TickCache:
         if shared is not None:
             # Tick-global sets: work queued for a host by one schedule is visible to every other schedule's runs.
             self.busy, self.refreshing = shared.busy, shared.refreshing
-        else: self._load_active_jobs(s, host_ids)
+        else: self._load_active_jobs(s, host_ids, time.time() if now is None else now)
         # Load the runs' refresh jobs together; s.get() then finds them in the identity map.
         ids = [r.refresh_id for r in runs if r.refresh_id and not r.job_id]
-        for start in range(0, len(ids), 500): list(s.scalars(select(Job).where(Job.id.in_(ids[start:start+500]))))
+        self.refresh_jobs = []
+        for start in range(0, len(ids), 500):
+            self.refresh_jobs.extend(s.scalars(select(Job).where(Job.id.in_(ids[start:start+500]))))
 
-    def _load_active_jobs(self, s, host_ids):
+    def _load_active_jobs(self, s, host_ids, now):
+        blocker = patch_blocker(s, now)
         self.busy = set(); self.refreshing = set()
         for start in range(0, len(host_ids), 500):
             chunk = host_ids[start:start+500]
             self.busy.update(s.scalars(select(Job.host_id).where(Job.host_id.in_(chunk),
-                             Job.state.in_(('queued', 'running', 'recovery_required')), Job.action != 'refresh').distinct()))
+                             blocker, Job.action != 'refresh').distinct()))
             self.refreshing.update(s.scalars(select(Job.host_id).where(Job.host_id.in_(chunk), Job.action == 'refresh',
                                    Job.state.in_(('queued', 'running'))).distinct()))
 
@@ -240,7 +256,7 @@ class TickCache:
 def add_run(s, schedule, host, trigger, due, key, reissue=False, known=None):
     attempt = 0
     identity = run_identity(schedule, host.id, trigger, key)
-    existing = known[identity] if known is not None and identity in known else s.get(PatchRun, identity)
+    existing = known.get(identity) if known is not None else s.get(PatchRun, identity)
     # An urgent run that expired without ever queuing a patch job never executed; once gates allow, issue a fresh attempt.
     while reissue and existing and existing.state == 'skipped' and not existing.job_id:
         attempt += 1
@@ -306,7 +322,7 @@ def advance(s, run, now, cache=None):
     if not allow_window(s, host.id, policy, run.trigger, now, cache.windows if cache else None):
         run.detail = 'Waiting for the server maintenance window'; return
     busy = (host.id in cache.busy) if cache else s.scalar(select(Job.id).where(Job.host_id == host.id,
-                    Job.state.in_(('queued', 'running', 'recovery_required')),
+                    patch_blocker(s, now),
                     Job.action != 'refresh').limit(1))
     if busy: run.detail = 'Waiting for existing work or recovery reconciliation'; return
     if not run.refresh_id:
@@ -375,7 +391,7 @@ def tick(now=None):
                 waiting = [r for r in runs if r.schedule_id == schedule.id and not r.job_id]
                 if schedule.policy['enabled'] and waiting:
                     if shared is None:
-                        shared = TickCache(s, {r.host_id for r in runs if not r.job_id}, [])
+                        shared = TickCache(s, {r.host_id for r in runs if not r.job_id}, [], now=now)
                     caches[schedule.id] = TickCache(s, {r.host_id for r in waiting}, waiting, shared)
             for run in sorted(runs, key=lambda r: ({'critical':0,'high':1,'regular':2}[r.trigger],r.due,r.id)):
                 advance(s, run, now, caches.get(run.schedule_id))
