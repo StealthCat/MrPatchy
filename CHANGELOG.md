@@ -1,3 +1,9 @@
+## 1.222.1 — 2026-12-12
+
+1. [PR #2744](https://github.com/StealthCat/MrPatchy/pull/2744) — Explain daily-cap headroom deferrals on AI plans.
+
+Integrated in [PR #2820](https://github.com/StealthCat/MrPatchy/pull/2820). The job and release-plan views share the same precise estimate and reset time. Rate limits, pauses, reservation behavior and approval rules are unchanged.
+
 ## 1.222.0 — 2026-12-12
 
 1. [PR #2679](https://github.com/StealthCat/MrPatchy/pull/2679) — Show fleet PyPI advisory exposure from stored scans through a read-only API.
