@@ -129,6 +129,29 @@ def test_fleet_rollup_caps_list_and_never_calls_missing_data_healthy(admin):
     assert len(body['servers'])==10 and body['more']==4
 
 
+def test_fleet_delivery_coverage_counts_only_enabled_hosts(admin):
+    assert admin.get("/api/spool-health").json()["delivery_coverage"] == {
+        "available": 0, "no_receipt": 0, "stale": 0, "unavailable": 0,
+    }
+    now = time.time()
+    receipt = spool(acknowledged_batches=3, last_acknowledged_at=int(now)-10, reported_at=now)
+    no_receipt = spool(acknowledged_batches=0, last_acknowledged_at=None, reported_at=now)
+    add_host("reporting", {"collected": now, "spool": receipt})
+    add_host("stale", {"collected": now-3600, "spool": receipt})
+    add_host("new", {"collected": now, "spool": no_receipt})
+    add_host("legacy", {"collected": now, "spool": spool(reported_at=now)})
+    add_host("never", {})
+    add_host("disabled", {"collected": now, "spool": receipt}, enabled=False)
+    add_host("deleted", {"collected": now, "spool": no_receipt}, deleted_at=now)
+    set_role("viewer")
+
+    response = admin.get("/api/spool-health")
+    assert response.status_code == 200
+    coverage = response.json()["delivery_coverage"]
+    assert coverage == {"available": 1, "no_receipt": 1, "stale": 1, "unavailable": 2}
+    assert sum(coverage.values()) == response.json()["counts"]["total"]
+
+
 def test_fleet_rollup_is_readable_by_viewers(admin):
     add_host('v',{'collected':time.time(),'spool':spool()})
     set_role('viewer')
