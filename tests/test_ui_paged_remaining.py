@@ -99,7 +99,7 @@ function isAdmin(){return false;}
 function badge(v){return esc(v);} function date(v){return esc(v);} function empty(t){return t;}
 function scheduleDescription(){return '';} function serverWindowText(){return '';} function serverLink(){return '#';}
 function installationCell(){return '';}
-async function activity(){} async function exposureHistory(){}
+async function activity(){} async function exposureHistory(){} async function pythonAdvisories(){}
 const root={isConnected:true,innerHTML:''};
 """
 
