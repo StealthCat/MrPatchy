@@ -40,7 +40,7 @@ def _money(value):
 def _display(amount):
     # Preserve sub-cent headroom without rounding a positive balance to zero.
     rounded = f'{amount:.4f}'
-    return rounded if Decimal(rounded) == amount else str(amount)
+    return rounded if Decimal(rounded) == amount else format(amount, 'f').rstrip('0')
 
 
 def _amounts(error):
