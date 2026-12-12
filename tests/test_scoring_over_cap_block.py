@@ -101,5 +101,6 @@ def test_batch_above_only_the_remaining_headroom_still_defers_to_reset(admin, cl
     update_scores.run_one()
     row = score()
     assert row.state == 'deferred' and row.next_at == pytest.approx(RESET, abs=1)
-    assert row.explanation == 'Queued until shared AI eligibility; no evidence was discarded.'
+    # #2733 names the headroom cause instead of the generic shared-eligibility text.
+    assert 'remained of the shared daily AI spend cap' in row.explanation
     assert blocked_count() == 0 and ledger_rows() == []
