@@ -1,3 +1,9 @@
+## 1.227.2 — 2026-12-12
+
+1. [PR #2239](https://github.com/StealthCat/MrPatchy/pull/2239) — Classify Exim configure-file package provenance.
+
+Integrated in [PR #2872](https://github.com/StealthCat/MrPatchy/pull/2872). Offline classification only. No configuration files are modified.
+
 ## 1.227.1 — 2026-12-12
 
 1. [PR #2414](https://github.com/StealthCat/MrPatchy/pull/2414) — Show the update-scoring queue on each server.
