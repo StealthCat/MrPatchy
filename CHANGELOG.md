@@ -1,3 +1,9 @@
+## 1.226.7 — 2026-12-12
+
+1. [PR #2479](https://github.com/StealthCat/MrPatchy/pull/2479) — Honor an Idempotency-Key on host queue actions with a durable replay record.
+
+Integrated in [PR #2866](https://github.com/StealthCat/MrPatchy/pull/2866). Adds persistent idempotency records for host queue actions. Existing clients can omit the key.
+
 ## 1.226.6 — 2026-12-12
 
 1. [PR #2330](https://github.com/StealthCat/MrPatchy/pull/2330) — Add annually recurring holiday change freezes in an explicit timezone.

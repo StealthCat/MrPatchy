@@ -41,6 +41,7 @@ from . import firmware_policy_store
 from . import patch_deferral_store
 from . import rollout_ring_preview
 from . import incident_suppression, incident_suppression_store
+from . import idempotency_store
 
 @asynccontextmanager
 async def lifespan(app):
@@ -79,7 +80,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.226.6"
+APP_VERSION = "1.226.7"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -1238,17 +1239,31 @@ def enroll(token:str,request:Request):
         body=ssh.bootstrap(h)
         enrollment_downloads.prepared(s,row,source,host_id);s.commit()
         return PlainTextResponse(body)
-def enqueue_host_action(host_id,action):
-    with Session() as s:
-        h=host_or_404(s,host_id)
-        if not h.fingerprint: raise HTTPException(400,'Pin the host fingerprint first')
-        return {'job_id':worker.enqueue(s,host_id,action)}
+def enqueue_host_action(host_id,action,request=None,user=None,response=None):
+    key=request.headers.get(idempotency_store.HEADER) if request is not None else None
+    def queue(before_commit=None):
+        with Session() as s:
+            h=host_or_404(s,host_id)
+            if not h.fingerprint: raise HTTPException(400,'Pin the host fingerprint first')
+            return {'job_id':worker.enqueue(s,host_id,action,before_commit=before_commit)}
+    if key is None:return queue()
+    # Durable replay (#2478): the record commits with the job, so only accepted work is remembered.
+    keyed=idempotency_store.prepare('user:'+user['username'],key,'host-action:'+action,[host_id])
+    result,replayed=idempotency_store.run(keyed,queue)
+    if replayed:
+        # A receipt is not permission to bypass a later change in server state (#2478).
+        with host_lifecycle.activity([host_id],'queue'), Session() as s:
+            h=host_or_404(s,host_id)
+            if not h.fingerprint:raise HTTPException(400,'Pin the host fingerprint first')
+            worker.ensure_queue_capacity(s,host_id)
+        response.headers[idempotency_store.REPLAYED_HEADER]='true'
+    return result
 @app.post('/api/hosts/{host_id}/actions/refresh')
-def host_refresh(host_id:str,user=Depends(operator_user)): return enqueue_host_action(host_id,'refresh')
+def host_refresh(host_id:str,request:Request,response:Response,user=Depends(operator_user)): return enqueue_host_action(host_id,'refresh',request,user,response)
 @app.post('/api/hosts/{host_id}/actions/{action}')
-def host_action(host_id:str,action:str,user=Depends(admin_user)):
+def host_action(host_id:str,action:str,request:Request,response:Response,user=Depends(admin_user)):
     if action not in ['deploy','repair','rotate-key']: raise HTTPException(404,'Unknown action')
-    return enqueue_host_action(host_id,action)
+    return enqueue_host_action(host_id,action,request,user,response)
 @app.get('/api/hosts/{host_id}/packages')
 def packages(host_id:str,q:str='',updates:bool=False,user=Depends(viewer_user)):
     with Session() as s:
