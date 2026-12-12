@@ -1,3 +1,7 @@
+## 1.216.5 — 2026-12-12
+
+1. [PR #2735](https://github.com/StealthCat/MrPatchy/pull/2735): Update-scoring batches deferred by remaining daily-cap headroom now explain their conservative reservation, remaining headroom, cap/timezone, reset and queued-not-discarded status; other waits keep the generic explanation. Compatibility: stored explanation text changes on a subsequent deferral; no schema/API/role/admission/scheduling/notification/response-authorization change. Limits: release, incident and startup plan deferrals still use generic text; amounts are local estimates, not an invoice.
+
 ## 1.216.4 — 2026-12-12
 
 1. [PR #2751](https://github.com/StealthCat/MrPatchy/pull/2751): AI connection-test refusals now distinguish a quote above the entire daily cap (no window can admit it; reports cap and quote, with no reservation/provider request) from exhausted remaining headroom (retains its existing message and includes the reset time in the configured budget timezone). Compatibility: user-facing 502 detail text changes for these refusal cases; response shape/status, admission and saved settings are unchanged. Limits: no schema, role, scheduling or response-authorization change. (Fixes #2749.)
