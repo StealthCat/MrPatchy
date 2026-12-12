@@ -40,6 +40,7 @@ from . import rollout_ring_store
 from . import firmware_policy_store
 from . import patch_deferral_store
 from . import rollout_ring_preview
+from . import incident_suppression, incident_suppression_store
 
 @asynccontextmanager
 async def lifespan(app):
@@ -78,7 +79,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.226.4"
+APP_VERSION = "1.226.5"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -4584,6 +4585,37 @@ def security_incident_owner(host_id:str,incident_id:str,body:IncidentOwner,user=
             try:incidents.assign(s,row,body.owner,body.reason,user['username'],body.expected_revision)
             except ValueError as e:raise HTTPException(409 if 'changed' in str(e) else 422,str(e))
             s.commit();return incidents.case_state(s,row)
+
+def _incident_or_404(s,host_id,incident_id):
+    row=s.get(incidents.Incident,incident_id)
+    if not row or row.host_id!=host_id:raise HTTPException(404,'Incident not found')
+    return row
+
+@app.get('/api/hosts/{host_id}/security/incidents/{incident_id}/suppressions')
+def security_incident_suppressions(host_id:str,incident_id:str,user=Depends(admin_user)):
+    with Session() as s:
+        return {'items':incident_suppression_store.listing(s,_incident_or_404(s,host_id,incident_id))}
+
+@app.post('/api/hosts/{host_id}/security/incidents/{incident_id}/suppressions')
+def security_incident_suppression_create(host_id:str,incident_id:str,body:incident_suppression_store.SuppressionInput,user=Depends(admin_user)):
+    with host_change(host_id,allow_quarantined=True):
+        with Session() as s:
+            row=_incident_or_404(s,host_id,incident_id)
+            try:result=incident_suppression_store.create(s,row,body,user['username'],(user['role'],))
+            except incident_suppression_store.Conflict as e:raise HTTPException(409,str(e))
+            except incident_suppression.SuppressionRefused as e:raise HTTPException(422,str(e))
+            s.commit();return result
+
+@app.post('/api/hosts/{host_id}/security/incidents/{incident_id}/suppressions/{suppression_id}/revoke')
+def security_incident_suppression_revoke(host_id:str,incident_id:str,suppression_id:str,body:incident_suppression_store.RevokeInput,user=Depends(admin_user)):
+    with host_change(host_id,allow_quarantined=True):
+        with Session() as s:
+            row=_incident_or_404(s,host_id,incident_id)
+            try:result=incident_suppression_store.revoke(s,row,suppression_id,body,user['username'],(user['role'],))
+            except incident_suppression_store.Conflict as e:raise HTTPException(409,str(e))
+            except incident_suppression.SuppressionRefused as e:raise HTTPException(422,str(e))
+            if result is None:raise HTTPException(404,'Suppression not found')
+            s.commit();return result
 
 @app.post('/api/hosts/{host_id}/security/incidents/{incident_id}/notes')
 def security_incident_note(host_id:str,incident_id:str,body:IncidentNote,user=Depends(admin_user)):

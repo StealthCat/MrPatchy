@@ -1,3 +1,9 @@
+## 1.226.5 — 2026-12-12
+
+1. [PR #2380](https://github.com/StealthCat/MrPatchy/pull/2380) — Persist scoped incident suppressions with an administrator API.
+
+Integrated in [PR #2862](https://github.com/StealthCat/MrPatchy/pull/2862). Adds a table for scoped incident suppression rules with revision checks.
+
 ## 1.226.4 — 2026-12-12
 
 1. [PR #2503](https://github.com/StealthCat/MrPatchy/pull/2503) — Retain versioned OS lifecycle catalog revisions with a drift guard.
