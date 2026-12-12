@@ -1,3 +1,9 @@
+## 1.229.4 — 2026-12-12
+
+1. [PR #2145](https://github.com/StealthCat/MrPatchy/pull/2145) — Evaluate the agent's cloud-init script listing in Startup Files.
+
+Integrated in [PR #2941](https://github.com/StealthCat/MrPatchy/pull/2941). Evaluate reported cloud-init script directories in Startup Files.
+
 ## 1.229.3 — 2026-12-12
 
 1. [PR #2147](https://github.com/StealthCat/MrPatchy/pull/2147) — Parse RPM-family ClamAV configuration in Startup Files.
