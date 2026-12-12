@@ -187,8 +187,8 @@ def test_catalogs_label_paths_and_state_the_gap():
     assert [(loc['path'], loc['families']) for loc in mechanism['locations']] == [('/etc/kdump.conf', ('rpm',)), (ROOT, ('rpm',))]
     assert ROOT in startup_catalog._all_locations('rpm')
     gap = next(g for g in startup_inventory.GAPS if g.startswith('kdump:'))
-    assert 'under /etc/kdump ' in gap and 'not yet evaluated' in gap and 'empty hook directories' in gap
-    assert 'are not yet listed' not in gap
+    assert 'under /etc/kdump ' in gap and 'This view evaluates that listing' in gap and 'Empty directories are not recorded' in gap
+    assert 'are not yet listed' not in gap and 'not yet evaluated' not in gap  # increment 5 evaluates the listing
     # The increment 1 contract reads exactly these three directories.
     assert all(path.startswith(ROOT + '/') for path in kdump_hooks.HOOK_DIRS.values())
 

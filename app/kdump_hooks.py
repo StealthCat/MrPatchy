@@ -73,11 +73,11 @@ ACCEPTED = frozenset({
     'fence_kdump_nodes', 'auto_reset_crashkernel', 'sshkey', 'default', 'dracut_args',
 }) | DUMP_TARGETS
 DEPRECATED = frozenset({'net', 'options', 'link_delay', 'disk_timeout', 'debug_mem_level', 'blacklist'})
-ENTRY_TYPES = ('file', 'directory', 'other', 'dangling')
+ENTRY_TYPES = ('file', 'directory', 'other', 'dangling', 'symlink')
 DIRECTORY_STATES = ('listed', 'absent', 'not_directory', 'unreadable')
 BLOCKING = frozenset({
     'input_malformed', 'config_not_observed', 'config_too_large', 'directory_not_observed', 'directory_unreadable',
-    'too_many_entries', 'duplicate_name', 'metadata_missing', 'gaps_truncated',
+    'too_many_entries', 'duplicate_name', 'metadata_missing', 'symlink_not_followed', 'gaps_truncated',
 })
 UNOBSERVED = (
     'Hook contents, interpreters and anything a hook runs are not read.',
@@ -207,6 +207,15 @@ def _directory(stage: str, listing: Any, gaps: list[dict[str, Any]]) -> list[dic
             continue
         if kind == 'dangling':
             out.append({'name': name, 'path': full, 'runs': False, 'reason': 'unresolvable'})
+            continue
+        if kind == 'symlink':
+            # ``[[ -x ]]`` follows the link, but only the link itself was observed.
+            _gap(gaps, 'symlink_not_followed', 'The entry is a symlink whose target was not observed.', full)
+            out.append({'name': name, 'path': full, 'runs': None, 'reason': 'symlink_not_followed'})
+            continue
+        if kind == 'directory' and mode is None:
+            # A directory never runs: without an execute bit it is skipped, with one executing it fails.
+            out.append({'name': name, 'path': full, 'runs': False, 'reason': 'not_regular'})
             continue
         if not isinstance(mode, int) or isinstance(mode, bool) or not 0 <= mode <= 0o7777:
             _gap(gaps, 'metadata_missing', 'The entry mode was not supplied.', full)
