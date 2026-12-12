@@ -1,3 +1,14 @@
+## 1.223.0 — 2026-12-12
+
+1. [PR #2493](https://github.com/StealthCat/MrPatchy/pull/2493) — Advance a rollout ring only after fresh post-soak application health.
+2. [PR #2285](https://github.com/StealthCat/MrPatchy/pull/2285) — Read dhcpd.conf include targets on agents and evaluate them in Startup Files.
+3. [PR #2159](https://github.com/StealthCat/MrPatchy/pull/2159) — Show dkms tree registration for captured DKMS modules in Startup Files.
+4. [PR #2152](https://github.com/StealthCat/MrPatchy/pull/2152) — Hash /etc/pam.d PAM service stacks as built-in startup scope.
+5. [PR #2175](https://github.com/StealthCat/MrPatchy/pull/2175) — Measure agent spool acknowledgment delay.
+6. [PR #2473](https://github.com/StealthCat/MrPatchy/pull/2473) — Collect audit and logging posture evidence read-only through the bridge.
+
+Integrated in [PR #2822](https://github.com/StealthCat/MrPatchy/pull/2822). Adds read-only inventory and agent observations. Ring admission requires fresh application health after soak. No database migration.
+
 ## 1.222.1 — 2026-12-12
 
 1. [PR #2744](https://github.com/StealthCat/MrPatchy/pull/2744) — Explain daily-cap headroom deferrals on AI plans.
