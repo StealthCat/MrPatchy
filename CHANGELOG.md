@@ -1,3 +1,9 @@
+## 1.225.0 — 2026-12-12
+
+1. [PR #2690](https://github.com/StealthCat/MrPatchy/pull/2690) — Store host JAR dependency evidence and serve it through a read API.
+
+Integrated in [PR #2848](https://github.com/StealthCat/MrPatchy/pull/2848). Adds a JAR dependency evidence table and one bounded read-only probe per refresh. Older helpers report unavailable.
+
 ## 1.224.11 — 2026-12-12
 
 1. [PR #2725](https://github.com/StealthCat/MrPatchy/pull/2725) — Download current-window AI spend by activity as CSV.
