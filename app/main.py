@@ -1043,6 +1043,15 @@ def host_npm_dependencies(host_id:str,user=Depends(viewer_user)):
         require_host_read(s,host.id,user)
         return npm_dependency_evidence.report(s,host.id)
 
+@app.get('/api/workload-images')
+def workload_image_servers(digest:str='',user=Depends(viewer_user)):
+    from . import workload_image_search
+    # The rejected value is never echoed back.
+    if not workload_image_search.valid_digest(digest):
+        raise HTTPException(400,'Enter an image digest as sha256: followed by 64 lowercase hexadecimal characters.')
+    with Session() as s:
+        return workload_image_search.search(s,digest,lambda query:readable_host_records(query,Host.id,user))
+
 @app.get('/api/hosts/{host_id}/spool-health')
 def host_spool_health(host_id:str,user=Depends(viewer_user)):
     with Session() as s:
