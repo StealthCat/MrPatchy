@@ -1,3 +1,9 @@
+## 1.224.2 — 2026-12-12
+
+1. [PR #2300](https://github.com/StealthCat/MrPatchy/pull/2300) — Evaluate automount's command line from the effective autofs.service.
+
+Integrated in [PR #2828](https://github.com/StealthCat/MrPatchy/pull/2828). Adds offline service command evaluation without changing agent behavior.
+
 ## 1.224.1 — 2026-12-12
 
 1. [PR #2170](https://github.com/StealthCat/MrPatchy/pull/2170) — Show agent spool delivery in server Overview.
