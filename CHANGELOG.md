@@ -1,3 +1,9 @@
+## 1.224.4 — 2026-12-12
+
+1. [PR #2271](https://github.com/StealthCat/MrPatchy/pull/2271) — Resolve fail2ban command-action templates as fail2ban-client sends them.
+
+Integrated in [PR #2832](https://github.com/StealthCat/MrPatchy/pull/2832). Resolves configuration templates offline without executing actions.
+
 ## 1.224.3 — 2026-12-12
 
 1. [PR #2299](https://github.com/StealthCat/MrPatchy/pull/2299) — Define the syslog-ng.service unit evidence agents must observe and keep.
