@@ -27,7 +27,7 @@ module.exports=async(page,capture)=>{
   await capture('settings-ai-cap-blocked');
   // Without blocked work the panel shows no note.
   await cap.fill('2');
-  await panel.getByText('$2',{exact:false}).waitFor();
+  await note.waitFor({state:'detached'});
   assert.equal(await panel.locator('.ai-cap-blocked').count(),0);
  }finally{await page.unroute('**/api/settings/ai/preview',route);}
 };
