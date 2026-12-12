@@ -56,7 +56,7 @@ def test_retry_requeues_blocked_investigations_without_a_provider_call(blocked, 
     assert states() == {'one': ('pending', None), 'two': ('pending', None)}
     with Session() as s:
         rows = list(s.scalars(select(Behavior)))
-        assert all(r.attempted == 0 and r.analysis == triage_block_notifications.RETRY_ANALYSIS for r in rows)
+        assert all(r.attempted == 0 and r.analysis == triage_block_notifications.retry_analysis('legacy') for r in rows)
         entries = list(s.scalars(select(Audit).where(Audit.action == ACTION)))
         assert len(entries) == 1 and 're-queued 2 blocked investigation' in entries[0].detail
     assert blocked.get('/api/investigation-status').json()['blocked'] == 0

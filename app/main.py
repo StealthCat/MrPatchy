@@ -2125,12 +2125,13 @@ def retry_blocked_update_scores(user=Depends(admin_user)):
     Sends no provider request: the scheduler still applies enablement, pause,
     lifecycle and shared rate/daily-cap admission to the re-queued scores.
     """
-    from . import scoring_block_notifications
+    from . import ai_retry_wording,scoring_block_notifications
     with Session() as s:
-        retried=scoring_block_notifications.retry(s,config(s))
+        cfg=config(s)
+        retried=scoring_block_notifications.retry(s,cfg)
         if retried:audit(s,'retry blocked AI update scores',user['username']+' re-queued '+str(retried)+' blocked update score(s)')
         s.commit()
-    return {'retried':retried,'detail':(str(retried)+' blocked update score'+('' if retried==1 else 's')+' queued for the next scoring pass. AI pause, shared rate and daily-cap admission still apply.') if retried else 'No update scores are blocked under the current AI configuration.'}
+    return {'retried':retried,'detail':(str(retried)+' blocked update score'+('' if retried==1 else 's')+' queued for the next scoring pass. '+ai_retry_wording.still_applies(cfg['ai_control_mode'],data_sharing=False)) if retried else 'No update scores are blocked under the current AI configuration.'}
 
 # The model test supplies no server evidence, so the triage wording for a refusal or
 # token-budget exhaustion ("review this observation") does not fit (#1219). Both
@@ -3455,7 +3456,7 @@ def retry_host_blocked_investigations(host_id:str,user=Depends(admin_user)):
     return _retry_blocked_investigations(user,host_id)
 
 def _retry_blocked_investigations(user,host_id=None):
-    from . import triage_block_notifications as blocked
+    from . import ai_retry_wording,triage_block_notifications as blocked
     lock=worker.Lock('ai-triage')
     if not lock.acquire(False):raise HTTPException(409,'An investigation is running. Retry when it finishes.')
     try:
@@ -3469,13 +3470,15 @@ def _retry_blocked_investigations(user,host_id=None):
                         # Drop the pre-lock read transaction so MySQL repeatable-read
                         # cannot hide a concurrent approval or retry.
                         s.rollback()
-                        retried=blocked.retry(s,[row_id for row_id,_ in candidates],time.time())
+                        mode=config(s)['ai_control_mode']
+                        retried=blocked.retry(s,[row_id for row_id,_ in candidates],time.time(),mode)
                         if retried:audit(s,'retry blocked AI investigations',user['username']+' re-queued '+str(retried)+' blocked investigation(s)'+(' on '+host_id if host_id else ''))
                         s.commit()
                 except (host_lifecycle.Busy,host_lifecycle.Inactive) as error:raise HTTPException(409,str(error)) from None
-            remaining=blocked.blocked_count(s,time.time(),host_id)[0] if config(s).get('ai_enabled') else 0
+            cfg=config(s)
+            remaining=blocked.blocked_count(s,time.time(),host_id)[0] if cfg.get('ai_enabled') else 0
         plural='' if retried==1 else 's'
-        detail=(f'{retried} blocked investigation{plural} queued. AI pause, data sharing, shared rate and daily-cap admission still apply.' if retried
+        detail=(f'{retried} blocked investigation{plural} queued. '+ai_retry_wording.still_applies(cfg['ai_control_mode']) if retried
             else 'No investigation can be retried now under the current AI configuration.')
         if remaining:detail+=f' {remaining} still blocked (running, waiting for provider Retry-After, or beyond this batch).'
         return {'retried':retried,'remaining':remaining,'detail':detail}
@@ -3496,9 +3499,12 @@ def retry_investigation(behavior_id:str,user=Depends(admin_user)):
                 from . import ai_retry
                 try:ai_retry.manual(s,row)
                 except ValueError as error:raise HTTPException(409,str(error)) from None
-                row.attempted=0;row.verdict='pending';row.analysis='Retry requested by an administrator; hourly limits still apply.'
+                from .ai_retry_wording import still_applies
+                from .triage_block_notifications import retry_analysis
+                mode=config(s)['ai_control_mode']
+                row.attempted=0;row.verdict='pending';row.analysis=retry_analysis(mode)
                 audit(s,'retry AI investigation',user['username']+' '+row.id);s.commit()
-        return {'ok':True,'detail':'Investigation queued. AI must be enabled and a worker available; hourly limits still apply.'}
+        return {'ok':True,'detail':'Investigation queued. AI must be enabled and a worker available. '+still_applies(mode)}
     finally:lock.release()
 
 @app.get('/api/package-history')
