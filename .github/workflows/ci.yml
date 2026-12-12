@@ -239,6 +239,9 @@ jobs:
           docker compose --env-file .env.ci exec -T app python -c "from pathlib import Path; uid=next(x.split()[1:] for x in Path('/proc/1/status').read_text().splitlines() if x.startswith('Uid:')); assert uid == ['10001']*4, uid"
       - name: Verify real Caddy client identity and spoof rejection
         run: python tests/integration_proxy.py
+      - name: Verify live notifications through Caddy HTTPS
+        timeout-minutes: 2
+        run: python tests/integration_notification_proxy.py
       - name: Verify custom bindings and dual TLS profiles
         run: python tests/integration_tls.py
       - name: Compose diagnostics and cleanup

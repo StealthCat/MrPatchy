@@ -1,3 +1,9 @@
+## 1.228.2 — 2026-12-12
+
+1. [PR #2263](https://github.com/StealthCat/MrPatchy/pull/2263) — Verify live notifications through Caddy HTTPS.
+
+Integrated in [PR #2901](https://github.com/StealthCat/MrPatchy/pull/2901). Exercises authenticated notification delivery and catch-up through Caddy HTTPS.
+
 ## 1.228.1 — 2026-12-12
 
 1. [PR #2124](https://github.com/StealthCat/MrPatchy/pull/2124) — Route process triage through an explicitly activated triage_first model.
