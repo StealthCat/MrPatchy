@@ -1,3 +1,10 @@
+## 1.224.0 — 2026-12-12
+
+1. [PR #2116](https://github.com/StealthCat/MrPatchy/pull/2116) — Route release configuration reviews through explicitly activated feature models.
+2. [PR #2119](https://github.com/StealthCat/MrPatchy/pull/2119) — Activate staged feature models and show effective model sources in Settings.
+
+Integrated in [PR #2824](https://github.com/StealthCat/MrPatchy/pull/2824). Existing defaults remain until explicit activation. A release plan blocks if its selected review model changes before execution.
+
 ## 1.223.0 — 2026-12-12
 
 1. [PR #2493](https://github.com/StealthCat/MrPatchy/pull/2493) — Advance a rollout ring only after fresh post-soak application health.
