@@ -177,6 +177,7 @@ async function serverOverview(revision,{root,hostId,previous}){
  if(section==='system')reads.push(loadPanel('posture','SSH configuration','posture',sshPostureCard));
  if(section==='system')reads.push(loadPanel('workloads','container workloads','workloads',workloadsCard));
  if(section==='system')reads.push(loadPanel('python-dependencies','Python dependencies','python-dependencies',pythonDependenciesCard));
+ if(section==='system')reads.push(loadPanel('mac-posture','SELinux and AppArmor','posture/mac',macPostureCard));
  if(isAdmin()&&section==='summary'){const panel=document.createElement('section');panel.className='card file-status-panel';root.append(panel);fileStatusPanel(panel,hostId,current).catch(()=>{});}
  if(sessionStorage.getItem('mrpatchy-enrollment-success:'+currentUser.username)===hostId){
   const notice=document.createElement('div');notice.className='notice';notice.setAttribute('role','status');
@@ -247,6 +248,11 @@ function pythonDependenciesCard(data){
  const more=components.length>shown.length?`<p class="help" data-python-dependencies-hidden>Showing ${shown.length} of ${components.length} packages. ${components.length-shown.length} more are in the stored report and are not shown here.</p>`:'';
  const table=rows?`<div class="table-wrap python-dependency-table python-dependency-packages" tabindex="0" role="region" aria-label="Python packages"><table><caption>Packages</caption><thead><tr><th scope="col">Name</th><th scope="col">Version</th><th scope="col">Environment</th><th scope="col">Metadata</th><th scope="col">Installer</th></tr></thead><tbody>${rows}</tbody></table></div>${more}`:'<p>No Python packages were listed by the readable environments.</p>';
  return `<section class="card" data-python-dependencies>${head}${failure}<p class="help">Collected: ${when(ev.collected_at)} · Refreshes with each inventory refresh. Read-only; nothing is installed or run.</p>${envTable}${table}<h4>Coverage gaps</h4><ul class="python-dependency-gaps">${(ev.gaps||[]).map(g=>`<li>${esc(g)}</li>`).join('')}</ul><p class="help">${esc(data.coverage)}</p></section>`;
+}
+function macPostureCard(data){
+ const states={pass:'Pass',fail:'Needs attention',unknown:'Unknown',not_applicable:'Not applicable'};
+ const labels={confinement:'Mandatory access control',selinux_mode:'SELinux runtime mode',selinux_config_mode:'SELinux boot mode',apparmor_enabled:'AppArmor',apparmor_profiles:'AppArmor profiles'};
+ return `<section class="card" data-mac-posture><h3>SELinux and AppArmor</h3><p>${esc(data.coverage||'Runtime and configured confinement status only.')}</p><p class="help">Collected: ${data.evidence_collected_at?esc(new Date(data.evidence_collected_at*1000).toLocaleString()):'Not available'} · Rule pack ${esc(data.version)}. Refreshes with scheduled inventory or an operator inventory refresh.</p><ul class="posture-rules">${(data.results||[]).map(row=>`<li class="card"><h4>${esc(labels[row.setting]||row.setting)}</h4><p><strong>${esc(states[row.state]||'Unknown')}</strong></p><dl class="server-facts"><div><dt>Measured</dt><dd>${esc(row.measured??'Not available')}</dd></div><div><dt>Expected</dt><dd>${esc(row.expected)}</dd></div></dl><p class="help">${esc(row.reason)}</p>${row.remediation?`<p>${esc(row.remediation)}</p>`:''}</li>`).join('')}</ul><p class="help">These checks do not change server configuration.</p></section>`;
 }
 
 function serverOverviewDetails(data,hostId,section){

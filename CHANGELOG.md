@@ -1,3 +1,9 @@
+## 1.229.0 — 2026-12-12
+
+1. [PR #2477](https://github.com/StealthCat/MrPatchy/pull/2477) — Store and show SELinux/AppArmor posture results for each server.
+
+Integrated in [PR #2933](https://github.com/StealthCat/MrPatchy/pull/2933). Show stored SELinux and AppArmor evidence. Prepare the added table on the controller before starting strict workers.
+
 ## 1.228.17 — 2026-12-12
 
 1. [PR #2417](https://github.com/StealthCat/MrPatchy/pull/2417) — Show a fleet SSH posture rollup that never counts unverified servers as compliant.

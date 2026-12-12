@@ -231,11 +231,19 @@ def inventory_posture(bridge):
     except Exception:return {'version':1,'collected_at':time.time(),'source':'sshd -T','settings':{},'error':'helper_unavailable'}
 
 
+def inventory_mac_posture(bridge):
+    # An older bridge has no mac_posture(); report that, never an empty (compliant-looking) status.
+    collect=getattr(bridge,'mac_posture',None)
+    if collect is None:return {'version':1,'collected_at':time.time(),'error':'helper_unavailable'}
+    try:return collect()
+    except Exception:return {'version':1,'collected_at':time.time(),'error':'collection_failed'}
+
+
 def inventory():
     # The bridge holds the one rpm/dpkg detection and rpm_support loader (#190).
     bridge=_bridge()
     if bridge.rpm_backend():
-        return {**bridge.rpm_module().local_inventory(),'reboot':reboot_state(),'ssh_posture':inventory_posture(bridge)}
+        return {**bridge.rpm_module().local_inventory(),'reboot':reboot_state(),'ssh_posture':inventory_posture(bridge),'mac_posture':inventory_mac_posture(bridge)}
     files = {}
     for pattern in ['/etc/apt/sources.list', '/etc/apt/sources.list.d/*', '/etc/apt/preferences', '/etc/apt/preferences.d/*']:
         for name in glob.glob(pattern):
@@ -255,7 +263,7 @@ def inventory():
                 keys[name]=base64.b64encode(p.read_bytes()).decode()
     arch = subprocess.check_output(['dpkg', '--print-architecture'], text=True).strip()
     foreign = subprocess.check_output(['dpkg', '--print-foreign-architectures'], text=True).split()
-    return {'os': read('/etc/os-release'), 'architecture': arch, 'foreign_architectures': foreign, 'status': read('/var/lib/dpkg/status'), 'files': files, 'keys': keys, 'machine_id': read('/etc/machine-id').strip(), 'reboot': reboot_state(), 'collected': time.time(), 'ssh_posture':inventory_posture(bridge)}
+    return {'os': read('/etc/os-release'), 'architecture': arch, 'foreign_architectures': foreign, 'status': read('/var/lib/dpkg/status'), 'files': files, 'keys': keys, 'machine_id': read('/etc/machine-id').strip(), 'reboot': reboot_state(), 'collected': time.time(), 'ssh_posture':inventory_posture(bridge), 'mac_posture':inventory_mac_posture(bridge)}
 def address(value, ipv6):
     ip, port = value.split(':')
     raw = bytes.fromhex(ip)

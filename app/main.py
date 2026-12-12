@@ -80,7 +80,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.228.17"
+APP_VERSION = "1.229.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -1094,6 +1094,15 @@ def fleet_ssh_posture(user=Depends(viewer_user)):
     with Session() as s:
         query=select(Host).options(load_only(Host.id,Host.name,Host.enabled,Host.deleted_at)).where(Host.deleted_at==0,Host.enabled==True)  # noqa: E712
         return posture_evidence.fleet(s,s.scalars(readable_host_records(query,Host.id,user)).all())
+
+
+@app.get('/api/hosts/{host_id}/posture/mac')
+def host_mac_posture(host_id:str,user=Depends(viewer_user)):
+    from . import posture_evidence
+    with Session() as s:
+        host=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at)])
+        require_host_read(s,host.id,user)
+        return posture_evidence.report_mac(s,host.id)
 
 @app.get('/api/hosts/{host_id}/spool-health')
 def host_spool_health(host_id:str,user=Depends(viewer_user)):
