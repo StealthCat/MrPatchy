@@ -300,10 +300,15 @@ def defer(run_id,next_at):
     message=('Work remains queued until shared AI eligibility; no provider request will bypass the saved floor.' if next_at else
         'Work remains queued until server and global AI resume; no provider request will bypass the administrator pause.')
     with Session() as s:
-        row=s.get(AIRun,run_id)
-        if not row or row.state!='error':return
-        row.state='deferred';row.stage='deferred';row.message=message;row.finished=time.time()
-        s.add(AIEvent(run_id=run_id,stage='deferred',message=message));s.commit()
+        changed = s.execute(
+            update(AIRun).where(AIRun.id == run_id, AIRun.state == 'error')
+            .values(state='deferred', stage='deferred', message=message, finished=time.time())
+            .execution_options(synchronize_session=False)
+        )
+        if not changed.rowcount:
+            return
+        s.add(AIEvent(run_id=run_id, stage='deferred', message=message))
+        s.commit()
 
 
 def stage_run(session, purpose, model, host_id='', subject='', host_ids=None, *, run_id=None):
