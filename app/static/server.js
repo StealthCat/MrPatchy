@@ -560,7 +560,7 @@ async function serverSecurity(revision,context){
   if(q.active_plan)parts.push(`A plan has been ${q.active_plan.state==='running'?'running':'queued'} for this server since ${esc(date(q.active_plan.created))}; the next one waits for it`);
   if(q.latest_automatic)parts.push(`Latest automatic attempt: ${esc(q.latest_automatic.state)} at ${esc(date(q.latest_automatic.created))}`);
   const pacing=p.mode==='legacy'?`Legacy fleet allowance: ${esc(p.used)} of ${esc(p.limit)} plan requests used this hour${p.next_at?' · next free '+esc(date(p.next_at)):''}.`
-   :'No plan-specific hourly limit; the shared AI start gates (rate throttle, daily cap, provider backoff) pace each plan.';
+   :esc(automaticPlanPacing(p.mode));
   target.innerHTML=`<strong>Automatic AI plans</strong> · ${esc(autoPlanStates[q.state])}<br>${parts.join(' · ')}.<br><span class="help">${pacing} Plans are proposals for review and never execute automatically.</span>${automaticPlanGateSlot(p.mode)}`;
   loadAutomaticPlanGates(target,p.mode,()=>policyCurrent()&&request===policyPager.ticket);
  };

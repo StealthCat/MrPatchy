@@ -728,6 +728,13 @@ async function fleetAutoPlans(revision,root){
  await load();
 }
 const AUTO_PLAN_SHARED_MODES=['rate','daily_cap','rate_and_daily','unthrottled'];
+// Non-legacy pacing line for automatic AI plans (#2790). Names only the saved
+// mode's own controls, like aiAdmissionControl; legacy text stays with each caller.
+const AUTO_PLAN_MODE_CONTROLS={rate:'the shared rate throttle and provider backoff',daily_cap:'the daily spend cap and provider backoff',rate_and_daily:'the shared rate throttle, daily spend cap and provider backoff'};
+function automaticPlanPacing(mode){
+ if(mode==='unthrottled')return 'No plan-specific hourly limit; Mr Patchy rate and spend limits are off (Unthrottled), so only provider limits and backoff pace each plan.';
+ return 'No plan-specific hourly limit; '+(Object.hasOwn(AUTO_PLAN_MODE_CONTROLS,mode)?AUTO_PLAN_MODE_CONTROLS[mode]:'the configured AI usage limits and provider backoff')+' pace each plan.';
+}
 function automaticPlanGateSlot(mode,announce=false){
  if(!AUTO_PLAN_SHARED_MODES.includes(mode))return '';
  return `<div class="help" data-auto-plan-gates${announce?' role="status"':''}>Loading shared AI start gates…</div>`;
@@ -759,7 +766,7 @@ function fleetAutoPlansContent(data){
  const limits='<p class="help">Each server opts in on its Security tab. Plans are proposals for review and never execute automatically. Ready means a plan can be requested, not that one will start: AI pause, response holds and the shared AI start gates still decide.</p>';
  if(!data||typeof data!=='object'||!Array.isArray(data.items)||!data.totals||!data.pacing)return '<div class="notice" role="status"><p>Automatic AI plan status is unavailable in this response. This never means a plan will start.</p></div>'+limits+refresh;
  const t=data.totals,p=data.pacing;
- const pacing=p.mode==='legacy'?'Legacy fleet allowance: '+count(p.used)+' of '+count(p.limit)+' plan requests used this hour'+(typeof p.next_at==='number'?' · next free '+esc(time(p.next_at)):'')+'.':'No plan-specific hourly limit; the shared AI start gates (rate throttle, daily cap, provider backoff) pace each plan.';
+ const pacing=p.mode==='legacy'?'Legacy fleet allowance: '+count(p.used)+' of '+count(p.limit)+' plan requests used this hour'+(typeof p.next_at==='number'?' · next free '+esc(time(p.next_at)):'')+'.':esc(automaticPlanPacing(p.mode));
  const summary='<div class="status-facts" role="status"><span><strong>'+count(t.servers)+'</strong>Servers opted in</span><span><strong>'+count(t.ready)+'</strong>Ready</span><span><strong>'+count(t.awaiting)+(t.awaiting_truncated?'+':'')+'</strong>Incidents awaiting an attempt</span><span><strong>'+count(t.active_plans)+'</strong>Plan jobs queued or running</span></div><p class="help">'+pacing+'</p>'+automaticPlanGateSlot(p.mode,true);
  const truncated=data.truncated===true?'<div class="notice">Only the first '+count(data.items.length)+' opted-in servers are shown, ordered by name. The totals count the listed servers only.</div>':'';
  if(!data.items.length)return summary+'<p>No server has automatic AI plans enabled. Turn them on from a server\'s Security tab.</p>'+limits+refresh;

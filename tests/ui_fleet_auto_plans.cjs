@@ -2,7 +2,7 @@ const assert=require('assert/strict');
 // Fleet Security page: automatic AI plan status across opted-in servers (#936). Read-only, admin-only, contained failures.
 module.exports=async(page,capture)=>{
  const now=Math.floor(Date.now()/1000),originalViewport=page.viewportSize();
- let mode='fail',reads=0,gateReads=0;
+ let mode='fail',reads=0,gateReads=0,pacingMode='rate_and_daily';
  const gatesRoute=route=>{
   assert.equal(route.request().method(),'GET');
   gateReads++;
@@ -23,7 +23,7 @@ module.exports=async(page,capture)=>{
   if(mode==='malformed')return route.fulfill({json:{items:'broken'}});
   const legacy=mode==='legacy';
   return route.fulfill({json:{generated_at:now,items,truncated:legacy,totals:{servers:3,ready:1,awaiting:503,awaiting_truncated:true,active_plans:1},
-   pacing:legacy?{mode:'legacy',limit:10,used:10,remaining:0,next_at:now+600}:{mode:'rate_and_daily',limit:null,used:null,remaining:null,next_at:null}}});
+   pacing:legacy?{mode:'legacy',limit:10,used:10,remaining:0,next_at:now+600}:{mode:pacingMode,limit:null,used:null,remaining:null,next_at:null}}});
  };
  await page.route('**/api/security/auto-plan-status',handler);
  await page.route('**/api/settings/ai-control-status',gatesRoute);
@@ -40,7 +40,7 @@ module.exports=async(page,capture)=>{
   assert.match(await card.innerText(),/No scheduled end\. An administrator must change this/);
   assert.match(await card.innerText(),/The catalog price is missing\. <b>fixture tag<\/b>/);
   assert.deepEqual(await card.locator('.status-facts span').allTextContents(),['3Servers opted in','1Ready','503+Incidents awaiting an attempt','1Plan jobs queued or running']);
-  assert.match(await card.textContent(),/No plan-specific hourly limit; the shared AI start gates/);
+  assert.match(await card.textContent(),/No plan-specific hourly limit; the shared rate throttle, daily spend cap and provider backoff pace each plan\./);
   const rows=card.locator('.fleet-auto-plans-list > li');assert.equal(await rows.count(),3);
   const link=rows.nth(0).getByRole('link',{name:'Alpha <b>bold</b>'});
   assert.equal(await link.getAttribute('href'),'#servers/auto%20host%2F1/security');
@@ -66,6 +66,19 @@ module.exports=async(page,capture)=>{
   mode='malformed';await card.getByRole('button',{name:'Refresh automatic plan status'}).click();
   await card.getByText('Automatic AI plan status is unavailable in this response.',{exact:false}).waitFor();
   assert.equal(reads,5,'each load and refresh reads the endpoint once');
+  // The pacing line names only the saved mode's own controls (#2790).
+  for(const [saved,expected,absent] of [
+   ['rate',/No plan-specific hourly limit; the shared rate throttle and provider backoff pace each plan\./,/daily spend cap|daily cap/],
+   ['daily_cap',/No plan-specific hourly limit; the daily spend cap and provider backoff pace each plan\./,/rate throttle/],
+   ['unthrottled',/No plan-specific hourly limit; Mr Patchy rate and spend limits are off \(Unthrottled\), so only provider limits and backoff pace each plan\./,/rate throttle|daily spend cap|daily cap/],
+   ['<b>future</b>',/No plan-specific hourly limit; the configured AI usage limits and provider backoff pace each plan\./,/rate throttle|daily spend cap|<b>/]]){
+   pacingMode=saved;mode='populated';await card.getByRole('button',{name:'Refresh automatic plan status'}).click();
+   await card.getByText(expected).waitFor();
+   const pacingLine=await card.locator('p.help').filter({hasText:'No plan-specific hourly limit'}).textContent();
+   assert.doesNotMatch(pacingLine,absent,saved+' pacing names only its own controls');
+   assert.doesNotMatch(pacingLine,/hourly limits? (?:still )?appl/);
+  }
+  assert.equal(await card.locator('b').count(),0,'an unknown mode is never rendered as markup');
  }finally{
   await page.unroute('**/api/security/auto-plan-status',handler);
   await page.unroute('**/api/settings/ai-control-status',gatesRoute);
