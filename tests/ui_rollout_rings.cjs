@@ -58,6 +58,20 @@ module.exports=async(page,capture)=>{
  assert.match(text,/prod-web/);assert.match(text,/Revision 1/);assert.match(text,/canary/);assert.match(text,/90 minutes soak/);
  assert.match(text,/site dc1: at most 1 unavailable/);assert.ok(text.includes(hosts[0].name));
  if(capture)await capture('rollout-rings');
+ await row.getByRole('button',{name:'Preview'}).click();
+ const preview=page.locator('#modal .ring-preview');
+ await preview.getByText('Availability limits',{exact:true}).waitFor();
+ assert.ok((await preview.textContent()).includes(hosts[0].id));
+ assert.match(await preview.textContent(),/site dc1/);
+ await preview.locator('summary').click();
+ assert.match(await preview.locator('code').textContent(),/^[a-f0-9]{64}$/);
+ const viewport=page.viewportSize();
+ await page.setViewportSize({width:320,height:800});
+ assert.equal(await page.locator('#modal').evaluate(el=>el.scrollWidth>el.clientWidth+1),false);
+ await page.setViewportSize(viewport);
+ await page.keyboard.press('Escape');
+ await preview.waitFor({state:'hidden'});
+ assert.equal((await jobs()).length,jobsBefore);
 
  // A definition that names a server no longer in the fleet keeps it, labelled unknown.
  const ghost='retired-server-01';

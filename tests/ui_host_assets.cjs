@@ -24,6 +24,7 @@ module.exports=async(page,capture)=>{
   const edit=card.getByRole('button',{name:'Edit asset details'});await edit.focus();await page.keyboard.press('Enter');
   const dialog=page.getByRole('dialog'),form=dialog.locator('#server-asset-form');
   await form.getByLabel('Tags',{exact:true}).fill('Web, backup, Web');
+  await form.locator('[name=service]').fill('checkout-api');
   await form.getByLabel('Site',{exact:true}).fill('London');
   await form.getByLabel('Owner',{exact:true}).fill('<img src=x onerror=alert(1)>');
   await form.getByLabel('Environment',{exact:true}).selectOption('production');
@@ -34,6 +35,7 @@ module.exports=async(page,capture)=>{
   await dialog.waitFor({state:'hidden'});
   assert.equal(await page.evaluate(()=>document.activeElement.matches('[data-asset-edit]')),true,'Saving must return keyboard focus to Edit asset details');
   await card.getByText('London',{exact:true}).waitFor();
+  await card.getByText('checkout-api',{exact:true}).waitFor();
   assert.equal(writes[0].expected_revision,'');assert.equal(writes[0].asset.criticality,'high');
   assert.equal(await card.locator('img').count(),0);await card.getByText('<img src=x onerror=alert(1)>',{exact:true}).waitFor();
   await page.reload();await card.getByText('London',{exact:true}).waitFor();

@@ -1,3 +1,9 @@
+## 1.226.0 — 2026-12-12
+
+1. [PR #2107](https://github.com/StealthCat/MrPatchy/pull/2107) — Add a read-only rollout ring plan preview.
+
+Integrated in [PR #2852](https://github.com/StealthCat/MrPatchy/pull/2852). Use Preview in Saved rollout rings to inspect target IDs, exclusions, availability limits and the plan digest. Asset details now support an optional rollout service. Older clients preserve it on save. Upgrade all controllers before editing the new field.
+
 ## 1.225.1 — 2026-12-12
 
 1. [PR #2695](https://github.com/StealthCat/MrPatchy/pull/2695) — Store host npm dependency evidence and serve it through a read API.

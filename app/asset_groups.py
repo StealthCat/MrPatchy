@@ -18,7 +18,7 @@ def _text(value,name):
 def normalize_asset(raw):
     """Validate host metadata; unknown keys are rejected, tags are lowercased, de-duplicated and sorted."""
     if not isinstance(raw,dict):raise ValueError('asset metadata must be an object')
-    extra=sorted(set(raw)-{'tags','site','owner','environment','criticality'})
+    extra=sorted(set(raw)-{'service','tags','site','owner','environment','criticality'})
     if extra:raise ValueError('unknown asset field: '+extra[0])
     tags=raw.get('tags') or []
     if not isinstance(tags,(list,tuple)):raise ValueError('tags must be a list')
@@ -29,7 +29,10 @@ def normalize_asset(raw):
     env=env.strip().lower() if isinstance(env,str) else env;crit=crit.strip().lower() if isinstance(crit,str) else crit
     if env and env not in ENVIRONMENTS:raise ValueError('environment must be one of '+', '.join(ENVIRONMENTS))
     if crit and crit not in CRITICALITIES:raise ValueError('criticality must be one of '+', '.join(CRITICALITIES))
-    return {'tags':clean,'site':_text(raw.get('site'),'site'),'owner':_text(raw.get('owner'),'owner'),'environment':env,'criticality':crit}
+    service = _text(raw.get('service'), 'service')
+    if service and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', service):
+        raise ValueError('service must begin with a letter or digit and use letters, digits, dots, underscores or hyphens')
+    return {**({'service':service} if service else {}),'tags':clean,'site':_text(raw.get('site'),'site'),'owner':_text(raw.get('owner'),'owner'),'environment':env,'criticality':crit}
 def _condition(asset,cond):
     field,op,value=cond['field'],cond['op'],cond['value']
     if field=='tag':return value in asset['tags'] if op in ('eq','has') else any(v in asset['tags'] for v in value)

@@ -11,6 +11,7 @@ from .db import Host, audit
 class AssetInput(BaseModel):
     model_config = {'extra': 'forbid'}
     tags: list[StrictStr] = Field(default_factory=list, max_length=asset_groups.MAX_TAGS)
+    service: StrictStr | None = Field(default=None, max_length=64)
     site: StrictStr = Field(default='', max_length=64)
     owner: StrictStr = Field(default='', max_length=64)
     environment: StrictStr = Field(default='', max_length=64)
@@ -53,6 +54,9 @@ def replace(session, host_id, expected_revision, value, actor):
     if row.asset_revision != expected_revision:
         raise HTTPException(409, 'Asset details changed. Reload the server before editing again.')
     old = asset_groups.normalize_asset(row.asset or {})
+    # Older clients do not send service. Only an explicit blank clears it.
+    if value.get('service') is None and 'service' in old:
+        value = dict(value, service=old['service'])
     value = asset_groups.normalize_asset(value)
     changed = old != value
     revision = str(uuid.uuid4()) if changed else expected_revision
