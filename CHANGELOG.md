@@ -1,3 +1,9 @@
+## 1.224.11 — 2026-12-12
+
+1. [PR #2725](https://github.com/StealthCat/MrPatchy/pull/2725) — Download current-window AI spend by activity as CSV.
+
+Integrated in [PR #2846](https://github.com/StealthCat/MrPatchy/pull/2846). Adds a separate CSV for the current AI spend window. Historical exports and cap explanations are unchanged.
+
 ## 1.224.10 — 2026-12-12
 
 1. [PR #2750](https://github.com/StealthCat/MrPatchy/pull/2750) — Show AI stage timing percentiles for security plans and release configuration reviews.
