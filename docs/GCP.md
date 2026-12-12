@@ -58,6 +58,8 @@ The SSH transport sends keepalives every 20 seconds to reduce idle-path drops du
 
 The controller currently has no automatic Compute inventory synchronization, lifecycle scheduling, or OS Login key provisioning. A read-only Compute API inventory integration could add explicit stopped/preempted states and discovery later; it is not required for the IAP route. OS Config patch orchestration is not used because it would introduce a second patch executor alongside Mr Patchy's existing approval/recovery workflow.
 
+An SSH-free Google Cloud transport to the endpoint agent is not implemented. Its feasibility design is in [TRANSPORT_GCP.md](TRANSPORT_GCP.md).
+
 ## Validation and limits
 
 Automated tests exercise direct and subprocess-tunneled SSH, large responses, early exit-status delivery, EOF/timeouts, child cleanup, missing CLI, route validation, stale edits, permissions and browser forms. They do not authenticate against a live Google project. Validate one non-production VM with your actual IAM, guest image and runtime credentials before enabling fleet-wide IAP.
