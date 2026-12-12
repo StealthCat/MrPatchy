@@ -56,6 +56,11 @@ follow [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Server workspaces
 
+Under **Servers**, saved queries can filter on owner, site, environment and criticality.
+In **Overview → OS support**, group the migration queue by release, owner, site or criticality.
+A supported Fedora upgrade path alone does not confirm an upgrade offer.
+Open a server’s **System** section to see stored Python dependency evidence and coverage gaps.
+
 Overview summary cards reflow to the available content width. Decorative imagery stays clear of text and actions, and multi-line link buttons retain a complete border on narrow screens.
 
 The 30-second Fleet Overview and Servers background refresh keeps the current view visible while it fetches, preserves scroll position and keyboard focus, and reuses the existing DOM when the rendered result is unchanged. An open details panel defers that background refresh; manual refresh, navigation and Retry still show their normal loading state.
@@ -487,6 +492,8 @@ refused as a whole. See [response-record scope and limits](docs/SECURITY_IMPLEME
 ## Accounts, SSO, notifications and keys
 
 **Users** gives administrators a dedicated place to create, disable and edit named accounts, assign roles and reset passwords. An administrator can also reset another user's lost authenticator after confirming the administrator's own password and, when enrolled, one-time code; the reset clears that user's MFA enrollment and revokes their sessions. Each user chooses their own password through **Account → Change password**, entering the current password and confirming the new one. **Account** also manages the signed-in user's authenticator MFA and session revocation. Administrators manage infrastructure and trust; operators can preview/queue patches and refresh repositories; viewers inspect monitoring. The fleet Investigations queue summary remains visible to non-admins, while AI budget, spend, provider errors, admission and capacity diagnostics (including the full `/api/investigation-status` response) are administrator-only.
+
+See the [service API contract](docs/SERVICE_API.md) for the routes and fields available to service tokens.
 
 Administrators can list, issue and revoke named **read-only API service tokens** from **Settings → API service tokens** or through `POST` and `GET /api/settings/service-tokens` and `DELETE /api/settings/service-tokens/{id}`. The page clears the one-time secret from its DOM when dismissed or when leaving the section. Issuance requires a name and an expiry from one second through 90 days, and returns the Bearer token once. The controller stores only a hash of its secret. Use `Authorization: Bearer <token>` only for `GET /api/hosts`, `GET /api/hosts/{host_id}/packages`, and `GET /api/hosts/{host_id}/spool-health`. Tokens have viewer visibility, including the existing restriction on deleted servers; every other route is denied, and a Bearer token never gains authority from a browser cookie. Uses and administrative changes are audited. These credentials do not provide write scopes, approvals, or host/group-specific scope.
 

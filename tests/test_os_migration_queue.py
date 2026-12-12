@@ -233,3 +233,79 @@ def test_fleet_page_has_report_only_queue_section():
     app_js = (Path(__file__).resolve().parent.parent / 'app/static/app.js').read_text()
     assert "/os-lifecycle/migration-queue" in app_js and "['lifecycle','OS support']" in app_js
     assert 'renderOsMigrationQueue' in app_js
+
+
+# Grouping by asset owner, site or criticality (#2341) -----------------------------------------------------
+
+
+def asset(owner='', site='', criticality='', environment='', tags=()):
+    return {'tags': list(tags), 'owner': owner, 'site': site, 'criticality': criticality, 'environment': environment}
+
+
+def seed_assets():
+    add('u20-ops', UBUNTU_2004, name='alpha', asset=asset('ops', 'lon', 'critical', 'production'))
+    add('d12-ops', DEBIAN_12, name='bravo', asset=asset('ops', 'nyc', 'low'))
+    add('u20-dev', UBUNTU_2004, name='charlie', asset=asset('Dev', 'lon', 'high'))
+    add('d12-none', DEBIAN_12, name='delta', asset=asset())
+    add('u20-bad', UBUNTU_2004, name='echo', asset={'owner': 'ops', 'criticality': 'extreme'})
+    add('fresh', UBUNTU_2404, name='current', asset=asset('ops'))
+
+
+def test_default_release_grouping_is_unchanged_and_rows_carry_asset(admin):
+    seed_assets()
+    result = admin.get(URL).json()
+    assert result['group_by'] == 'release' and result['total'] == 5
+    assert [(g['vendor'], g['release']) for g in result['groups']] == [('Debian', '12'), ('Ubuntu', '20.04')]
+    assert all('group_by' not in g and 'releases' not in g for g in result['groups'])
+    rows = by_id(result)
+    assert {k: rows['u20-ops'][k] for k in ('owner', 'site', 'criticality', 'environment', 'asset_valid')} == {
+        'owner': 'ops', 'site': 'lon', 'criticality': 'critical', 'environment': 'production', 'asset_valid': True}
+    # Invalid stored metadata is reported, never partially trusted.
+    assert rows['u20-bad']['asset_valid'] is False and rows['u20-bad']['owner'] == '' and rows['u20-bad']['criticality'] == ''
+
+
+def test_group_by_owner_site_and_criticality(admin):
+    seed_assets()
+    owner = admin.get(URL, params={'group_by': 'owner'}).json()
+    assert owner['group_by'] == 'owner' and owner['total'] == 5
+    assert [(g['label'], g['value'], g['assigned'], [r['host_id'] for r in g['servers']]) for g in owner['groups']] == [
+        ('Dev', 'Dev', True, ['u20-dev']),
+        ('ops', 'ops', True, ['d12-ops', 'u20-ops']),
+        ('No owner assigned', None, False, ['d12-none', 'u20-bad'])]
+    ops = owner['groups'][1]
+    assert ops['deadline'] == '2028-06-30' and ops['releases'] == ['Debian 12 (bookworm)', 'Ubuntu 20.04 LTS']
+    assert ops['servers'][0]['candidate']['version'] == '13' and ops['servers'][1]['candidate'] is None
+    site = admin.get(URL, params={'group_by': 'site'}).json()
+    assert [(g['label'], len(g['servers'])) for g in site['groups']] == [
+        ('lon', 2), ('nyc', 1), ('No site assigned', 2)]
+    crit = admin.get(URL, params={'group_by': 'criticality'}).json()
+    assert [g['label'] for g in crit['groups']] == ['critical', 'high', 'low', 'No criticality assigned']
+    assert sum(len(g['servers']) for g in crit['groups']) == crit['total'] == 5
+    for bad in ('host', 'environment', 'RELEASE', ''):
+        assert admin.get(URL, params={'group_by': bad}).status_code == 422
+
+
+def test_grouped_pages_keep_groups_contiguous(admin):
+    seed_assets()
+    full = [r['host_id'] for r in queue_rows(admin.get(URL, params={'group_by': 'owner'}).json())]
+    pages = []
+    for offset in range(0, 5, 2):
+        page = admin.get(URL, params={'group_by': 'owner', 'limit': 2, 'offset': offset}).json()
+        assert page['total'] == 5
+        pages += [r['host_id'] for r in queue_rows(page)]
+    assert pages == full
+    second = admin.get(URL, params={'group_by': 'owner', 'limit': 2, 'offset': 2}).json()
+    assert [(g['label'], len(g['servers'])) for g in second['groups']] == [('ops', 1), ('No owner assigned', 1)]
+
+
+def test_pure_builder_rejects_unknown_grouping():
+    with Session() as s, pytest.raises(ValueError):
+        mq.build(s, NOW, 7200, 90, group_by='environment')
+
+
+def test_queue_ui_offers_group_by_and_stays_report_only():
+    from pathlib import Path
+    app_js = (Path(__file__).resolve().parent.parent / 'app/static/app.js').read_text()
+    assert 'os-migration-group-by' in app_js and 'group_by:state.group' in app_js
+    assert "OS_MIGRATION_GROUPS={release:'Release',owner:'Owner',site:'Site',criticality:'Criticality'}" in app_js
+    assert 'It never starts, schedules or approves an upgrade' in app_js

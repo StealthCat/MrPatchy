@@ -1,3 +1,16 @@
+## 1.221.0 — 2026-12-12
+
+1. [PR #2442](https://github.com/StealthCat/MrPatchy/pull/2442) — Report the Fedora dnf system-upgrade path in OS upgrade status without asserting an offer.
+2. [PR #2435](https://github.com/StealthCat/MrPatchy/pull/2435) — Filter saved fleet queries by server owner, site, environment and criticality.
+3. [PR #2609](https://github.com/StealthCat/MrPatchy/pull/2609) — Show stored Python dependency evidence on the server System section.
+4. [PR #2275](https://github.com/StealthCat/MrPatchy/pull/2275) — Show LVM cascade file provenance in Startup Files.
+5. [PR #2718](https://github.com/StealthCat/MrPatchy/pull/2718) — Index open Startup Files contract roadmap issues in the capability matrix.
+6. [PR #2483](https://github.com/StealthCat/MrPatchy/pull/2483) — Document a versioned service-token read API contract with a response-shape guard.
+7. [PR #2343](https://github.com/StealthCat/MrPatchy/pull/2343) — Group the OS migration queue by server owner, site or criticality.
+8. [PR #2510](https://github.com/StealthCat/MrPatchy/pull/2510) — Prove in CI smoke that Caddy's admin API is unreachable from the edge network.
+
+Integrated in [PR #2814](https://github.com/StealthCat/MrPatchy/pull/2814). Fedora paths are report-only. Python and LVM details depend on retained evidence. New saved filters require an updated controller. Service-token permissions are unchanged.
+
 ## 1.220.2 — 2026-12-12
 
 1. [PR #2788](https://github.com/StealthCat/MrPatchy/pull/2788) — Name only the saved mode's usage controls in AI retry confirmations.
