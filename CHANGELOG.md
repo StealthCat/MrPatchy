@@ -1,3 +1,16 @@
+## 1.219.3 — 2026-12-12
+
+1. [PR #2489](https://github.com/StealthCat/MrPatchy/pull/2489) — Add a pure offline firmware bundle inspection contract.
+2. [PR #2338](https://github.com/StealthCat/MrPatchy/pull/2338) — Add a pure fwupd security-fix/undo preview and re-check contract.
+3. [PR #2333](https://github.com/StealthCat/MrPatchy/pull/2333) — Add a pure scoped, expiring BIOS setting drift exception contract.
+4. [PR #2329](https://github.com/StealthCat/MrPatchy/pull/2329) — Add a pure approved firmware integrity-baseline contract.
+5. [PR #2312](https://github.com/StealthCat/MrPatchy/pull/2312) — Add a pure approved-baseline drift contract for fwupd host security attributes.
+6. [PR #2084](https://github.com/StealthCat/MrPatchy/pull/2084) — Compose firmware contracts into a pure install-plan builder.
+7. [PR #2344](https://github.com/StealthCat/MrPatchy/pull/2344) — Add a pure scheduled-dispatch precedence and next-eligible preview.
+8. [PR #2516](https://github.com/StealthCat/MrPatchy/pull/2516) — Add a pure key-rotation replica preflight for mp1 envelopes.
+
+Integrated in [PR #2800](https://github.com/StealthCat/MrPatchy/pull/2800). The new evaluators use supplied evidence only. They do not install firmware, dispatch jobs, rotate keys or change runtime authorization.
+
 ## 1.219.2 — 2026-12-12
 
 1. [PR #2518](https://github.com/StealthCat/MrPatchy/pull/2518) — Add a pure bounded resource-history contract for device-health signals.
