@@ -113,3 +113,45 @@ def report(session,host_id):
     stale=collected is not None and collected!=result.get('evidence_collected_at')
     if stale:result['gaps']=list(result.get('gaps') or [])+[STALE]
     return {'state':'stale' if stale else 'checked','result':result,'stale':stale,'coverage':COVERAGE}
+
+
+FLEET_BATCH=500
+
+
+def fleet_entries(session,host_ids,now,max_age):
+    """``python_advisory_fleet.summarize`` input for ``host_ids`` from stored rows only (#2678).
+
+    Coverage is ``python_dependency_coverage.classify`` over each server's stored
+    evidence. The stored scan supplies the match results plus its own
+    ``complete`` and ``stale`` state; the matcher's rejection and truncation are
+    already part of a scan's ``complete`` flag, so the match is passed as
+    untruncated with nothing rejected and the scan state decides. A server with
+    no stored scan has no match, and a malformed stored value has a malformed
+    match, so neither can be complete. Reads only; nothing is sent or written.
+    """
+    from . import python_dependency_evidence
+    ids=list(dict.fromkeys(host_ids))
+    reports=python_dependency_evidence.reports(session,ids)
+    stored={}
+    for start in range(0,len(ids),FLEET_BATCH):
+        keys=[PREFIX+host_id for host_id in ids[start:start+FLEET_BATCH]]
+        stored.update({row.key[len(PREFIX):]:row.value
+                       for row in session.query(Setting).filter(Setting.key.in_(keys))})
+    entries={}
+    for host_id in ids:
+        report=reports[host_id]
+        entry={'coverage':coverage.classify(report,now,max_age)}
+        if host_id not in stored:entry['match']=None
+        else:
+            value=stored[host_id]
+            results=value.get('results') if isinstance(value,dict) else None
+            if not isinstance(value,dict) or not isinstance(results,list):entry['match']='malformed'
+            else:
+                entry['match']={'results':results,'truncated':False,'rejected':0,'conflicts':[]}
+                evidence=report.get('evidence') if isinstance(report,dict) else None
+                collected=evidence.get('collected_at') if isinstance(evidence,dict) else None
+                complete=value.get('complete')
+                entry['scan']={'complete':complete if isinstance(complete,bool) else False,
+                               'stale':collected is not None and collected!=value.get('evidence_collected_at')}
+        entries[host_id]=entry
+    return entries

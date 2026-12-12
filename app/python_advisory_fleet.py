@@ -33,6 +33,9 @@ REASONS={
     'match_truncated':'More advisories were supplied than were matched; matching is incomplete.',
     'advisories_rejected':'Malformed or conflicting advisories were skipped; matching is incomplete.',
     'results_malformed':'At least one match result was malformed and was skipped.',
+    'scan_malformed':'The stored advisory scan state is malformed.',
+    'scan_incomplete':'The stored advisory scan is incomplete; packages without a decided result are unknown.',
+    'scan_stale':'Newer Python dependency evidence was stored after the advisory scan; rerun the scan.',
 }
 GAPS=[
     'Only PyPI advisories that were matched are listed; a server or advisory without a result is not proven safe.',
@@ -65,6 +68,25 @@ def _match_reasons(match):
     return reasons
 
 
+def _scan_reasons(entry):
+    """Reasons from an optional stored-scan state ``{'complete': bool, 'stale': bool}`` (#2678).
+
+    A stored scan's ``complete`` already folds in unanswered queries, unretrieved
+    records, partial evidence and matcher rejection or truncation, so an
+    incomplete or stale scan can never make a server complete. Without a
+    ``scan`` key the entry is judged on coverage and match alone, as before.
+    """
+    if 'scan' not in entry:return []
+    scan=entry['scan']
+    if (not isinstance(scan,dict) or not isinstance(scan.get('complete'),bool)
+            or not isinstance(scan.get('stale'),bool)):
+        return ['scan_malformed']
+    reasons=[]
+    if not scan['complete']:reasons.append('scan_incomplete')
+    if scan['stale']:reasons.append('scan_stale')
+    return reasons
+
+
 def _result(item):
     """Return (advisory, status, component) for one match result, or None when malformed."""
     if not isinstance(item,dict):return None
@@ -87,6 +109,7 @@ def _server(entry):
     match_reasons=_match_reasons(match)
     if 'match_malformed' in match_reasons:return [],reasons+match_reasons
     reasons+=match_reasons
+    reasons+=_scan_reasons(entry)
     raw=match['results']
     parsed=[]
     bad=len(raw)>MAX_RESULTS
@@ -102,7 +125,9 @@ def summarize(servers):
     """Roll up per-server PyPI advisory match results into fleet exposure.
 
     ``servers`` maps a server ID to ``{'coverage': <python_dependency_coverage
-    classify result>, 'match': <python_advisory_match.match result or None>}``.
+    classify result>, 'match': <python_advisory_match.match result or None>}``,
+    optionally with ``'scan': {'complete': bool, 'stale': bool}`` for a stored
+    advisory scan (#2678).
     Results from a server whose coverage or match is incomplete are still
     shown (an ``affected`` result is real evidence), but that server is also
     listed as unknown so the per-advisory lists are never read as complete.
