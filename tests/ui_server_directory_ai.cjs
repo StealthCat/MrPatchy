@@ -9,7 +9,7 @@ module.exports=async(page,capture)=>{
  await page.route('**/api/hosts',handler);
  const names=async()=>(await page.locator('.server-directory-card .server-name strong').allTextContents()).sort();
  try{
-  await page.goto(new URL('/#servers',page.url()).href);await page.locator('.server-directory-card').first().waitFor();
+  await page.goto(new URL('/?directory-ai=1#servers',page.url()).href);await page.locator('.server-directory-card').first().waitFor();
   assert.equal(await page.locator('#server-list-ai').count(),1,'administrators get the AI filter');
   assert.deepEqual(await page.locator('[data-server-ai=paused]').evaluateAll(nodes=>nodes.map(n=>n.closest('.server-directory-card').querySelector('.server-name strong').textContent).sort()),
    ['Atlas · Production','Cygnus · Database']);
