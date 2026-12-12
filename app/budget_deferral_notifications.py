@@ -14,6 +14,10 @@ that admission uses. It publishes while one of them needs more than the
 remaining headroom, no more than the cap, and is not an exact known-good hit,
 which spends nothing.
 
+It stays silent while the saved provider key is missing or unreadable.
+Admission stops before quoting without a usable key, so a reset or more headroom
+would not release the work; the credential notice explains that blocker instead.
+
 Read-only: this never reserves, releases or authorizes spend. It never changes
 admission, election or retry state, and it adds no SMTP/webhook alert. It runs
 in the caller's transaction.
@@ -24,7 +28,7 @@ import hashlib
 
 from sqlalchemy import and_, select
 
-from . import ai_budget, ai_policy, ai_pricing, ai_retry, budget_headroom_notifications, host_lifecycle, notifications
+from . import ai_budget, ai_credential_notifications, ai_policy, ai_pricing, ai_retry, budget_headroom_notifications, host_lifecycle, notifications
 from .db import Behavior
 from .notifications import NotificationEvent, NotificationRevision
 
@@ -35,7 +39,8 @@ NOTIFICATION = dict(source='ai-budget', kind='daily-cap-deferred', subject_type=
 WINDOW = 50
 RESOLVED = ('No queued process investigation in the checked window is waiting only because its own reservation '
             'exceeds the remaining shared daily AI spend headroom: it fits, it was handled, the window reset, the '
-            'cap or mode changed, AI was disabled, or another budget notice now applies.')
+            'cap or mode changed, AI was disabled, the saved API key is unusable, or another budget notice now '
+            'applies.')
 
 
 _UNREAD = object()
@@ -96,15 +101,22 @@ def deferred_quote(session, cfg, now, headroom, cap):
     return largest
 
 
-def publish(session, cfg, now, current=_UNREAD):
+def publish(session, cfg, now, current=_UNREAD, key_usable=None):
     """Publish or resolve the deferral notice. Returns True while it is active.
 
     ``current`` is this notice's current revision (or None) when already read with ``lookup``.
+    ``key_usable`` is the saved-key state already computed by the caller (the
+    credential notice's producer); None reads it here.
     """
     if current is _UNREAD:
         current = _current(session)
     model = cfg.get('ai_model') or ''
-    if cfg.get('ai_enabled') and model and cfg['ai_control_mode'] in ai_pricing.CAP_MODES:
+    active = cfg.get('ai_enabled') and model and cfg['ai_control_mode'] in ai_pricing.CAP_MODES
+    if active and key_usable is None:
+        key_usable = ai_credential_notifications.state(session)[0] == 'ok'
+    # Without a usable key, admission stops before quoting, so neither a reset nor
+    # more headroom would release the work; the credential notice explains it.
+    if active and key_usable:
         floor = budget_headroom_notifications.minimum_call_reservation(model, now)
         enabled, name, _start, reset, _groups, counted, cap, _rec = ai_budget._state(session, cfg, now)
         # A reached cap (#694), headroom below every call (#819) and an unpriced

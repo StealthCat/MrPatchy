@@ -237,3 +237,54 @@ def test_collect_alerts_reads_both_headroom_notices_in_one_query(admin, client):
         sa_event.remove(engine, 'before_cursor_execute', observe)
     # Uncapped and with no notices: the shared lookup is the only read.
     assert len(seen) == 1, seen
+
+
+def break_key(state):
+    with Session() as session:
+        if state == 'missing':
+            row = session.get(Setting, 'openai_key')
+            if row is not None:session.delete(row)
+        elif state == 'malformed':session.merge(Setting(key='openai_key', value={'encrypted': ''}))
+        else:session.merge(Setting(key='openai_key', value={'encrypted': 'not-a-sealed-token'}))
+        session.commit()
+
+
+@pytest.mark.parametrize('state', ['missing', 'malformed', 'undecryptable'])
+def test_unusable_key_is_not_reported_as_a_budget_wait(admin, big_between, state):
+    """Admission stops before quoting without a usable key, so a reset would not release the work."""
+    break_key(state)
+    operations.collect_alerts(DAY + 120)
+    with Session() as session:
+        assert event(session) is None
+        credential = session.query(notifications.NotificationEvent).filter_by(source='ai-credential').one()
+        assert revision(session, credential).lifecycle == 'active'
+        # Direct callers that pass no key state get the same answer.
+        assert deferral.publish(session, config(session), DAY + 120) is False
+        assert event(session) is None
+
+
+@pytest.mark.parametrize('state', ['missing', 'malformed', 'undecryptable'])
+def test_deferral_notice_resolves_when_the_key_becomes_unusable(admin, big_between, state):
+    operations.collect_alerts(DAY + 120)
+    with Session() as session:
+        assert revision(session, event(session)).lifecycle == 'active'
+    break_key(state)
+    operations.collect_alerts(DAY + 180)
+    with Session() as session:
+        item = event(session);current = revision(session, item)
+        assert item.revision == 2 and current.lifecycle == 'resolved'
+        assert 'the saved API key is unusable' in current.reason
+    # Saving a usable key again re-raises the budget explanation.
+    configure()
+    operations.collect_alerts(DAY + 240)
+    with Session() as session:
+        item = event(session)
+        assert item.revision == 3 and revision(session, item).lifecycle == 'active'
+
+
+def test_explicit_key_state_skips_the_key_read(admin, big_between):
+    with Session() as session:
+        settings = config(session)
+        assert deferral.publish(session, settings, DAY + 120, key_usable=False) is False
+        assert event(session) is None
+        assert deferral.publish(session, settings, DAY + 120, key_usable=True) is True

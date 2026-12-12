@@ -307,7 +307,7 @@ def collect_alerts(now=None,observing_since=None):
                 try:_operational_notification(s,host_id,kind,message,now)
                 except ValueError:logging.getLogger(__name__).warning('Skipped in-app notification for %s alert on %s',kind,host_id)
         # In-app only: an unusable saved key stops every paid AI path before sending.
-        ai_credential_notifications.publish(s,cfg,now)
+        key_unusable=ai_credential_notifications.publish(s,cfg,now)
         ai_policy_repair_notifications.publish(s,cfg,now)
         ai_budget.publish_unpriced_model_notification(s,cfg,now)
         _pricing_catalog_alert(s,cfg,record,now)
@@ -316,7 +316,8 @@ def collect_alerts(now=None,observing_since=None):
         headroom_notice,deferral_notice=budget_deferral_notifications.lookup(s)
         budget_headroom_notifications.publish(s,cfg,now,headroom_notice)
         # In-app only: a queued investigation whose own quote exceeds the headroom (#2721).
-        budget_deferral_notifications.publish(s,cfg,now,deferral_notice)
+        # Reuses the saved-key state above, so a missing key is never reported as a budget wait.
+        budget_deferral_notifications.publish(s,cfg,now,deferral_notice,key_usable=not key_unusable)
         # In-app only: blocked triage already shows on the Investigations status card.
         triage_block_notifications.publish(s,cfg,now)
         scoring_block_notifications.publish(s,cfg,now)
