@@ -2006,7 +2006,7 @@ def ai_settings_save(body:AISettingsInput,user=Depends(admin_user)):
 @app.post('/api/settings/ai/preview')
 def ai_settings_preview(body:AISettingsInput,user=Depends(admin_user)):
     # Read-only: compares the posted controls with stored values; no settings, audit or provider call.
-    from . import ai_budget,ai_control_preview
+    from . import ai_budget,ai_cap_blocks,ai_control_preview
     if not ai_budget.valid_timezone(body.ai_budget_timezone):raise HTTPException(400,'Enter a valid IANA timezone for the daily AI budget reset')
     proposed=body.model_dump(include=set(body.model_fields_set)&set(ai_control_preview.PREVIEW_FIELDS))
     with Session() as s:
@@ -2014,7 +2014,9 @@ def ai_settings_preview(body:AISettingsInput,user=Depends(admin_user)):
         result=ai_control_preview.compare(previous,proposed);revision=ai_controls_revision(previous)
         # Concrete window boundaries (#1267) stay outside the expansion texts, so the confirmation never depends on the clock.
         return result|{'ai_controls_revision':revision,'expansion_confirmation':ai_control_preview.expansion_confirmation(revision,result['expansions']),
-            'budget_reset':ai_control_preview.budget_reset(previous,proposed,time.time())}
+            'budget_reset':ai_control_preview.budget_reset(previous,proposed,time.time()),
+            # Read-only: work the current cap blocks and how much the proposed controls would fit (#2753).
+            'cap_blocked':ai_cap_blocks.summary(s,previous,proposed)}
 
 @app.put('/api/settings/patching')
 def patch_settings_save(body:PatchSettingsInput,user=Depends(admin_user)):
