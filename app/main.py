@@ -2153,7 +2153,31 @@ def _ai_test_budget_refusal(error,timezone):
     try:zone=ZoneInfo(timezone or 'UTC')
     except (ZoneInfoNotFoundError,ValueError):zone=ZoneInfo('UTC')
     when=datetime.datetime.fromtimestamp(reset,zone).strftime('%Y-%m-%d %H:%M %Z')
-    return error.diagnostic+f' The budget window resets at {when}; test again after the reset or raise the cap.'
+    return (error.diagnostic+_ai_test_headroom_amounts(getattr(error,'headroom_wait',None))
+        +f' The budget window resets at {when}; test again after the reset or raise the cap.')
+
+
+def _ai_test_headroom_amounts(wait):
+    """Name the amounts behind a connection-test headroom refusal (#2766).
+
+    ``ai_budget.reserve`` attaches them when the quote fits the whole cap but not the
+    headroom left (#2733). Missing or malformed details add nothing.
+    """
+    from decimal import Decimal
+    from . import ai_budget
+    if not isinstance(wait,dict):return ''
+    try:
+        values=[wait[name] for name in ('quote','remaining','cap')]
+        zone=wait['timezone']
+        if not all(isinstance(value,(Decimal,int)) and not isinstance(value,bool) and Decimal(value).is_finite()
+                and value>=0 for value in values):return ''
+        if not isinstance(zone,str) or not zone or len(zone)>64 or not zone.isprintable():return ''
+        quote,remaining,cap=(ai_budget._money(value) for value in values)
+    except (KeyError,TypeError,ValueError,ArithmeticError):
+        return ''
+    return (f' This connection test needs a conservative reservation of ${quote}, more than the ${remaining} that '
+        f'remained of the shared daily AI spend cap of ${cap} ({zone} day) when it was admitted. Nothing was reserved. '
+        'Amounts are local estimates, not a provider invoice.')
 
 
 def _ai_test_investigate(evidence,model,key,timezone='UTC'):
