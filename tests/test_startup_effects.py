@@ -10,7 +10,7 @@ import re
 
 ROOT=Path(__file__).resolve().parents[1]
 MANIFEST=ROOT/'docs/startup_effects.json'
-REQUIRED_ROOTS={'app/main.py:lifespan','app/main.py:<module>','app/worker.py:<module>',
+REQUIRED_ROOTS={'app/main.py:lifespan','app/main.py:<module>','app/worker.py:<module>','app/worker.py:main',
                 'app/db.py:init','app/db.py:<module>','app/database_config.py:runtime_guard',
                 'app/worker_preflight.py:admission','app/tls.py:bootstrap'}
 MUTATORS={'create_all','drop_all','create','execute','exec_driver_sql','add','merge','commit','delete',
@@ -243,3 +243,12 @@ def test_eager_import_fingerprints_match_python_314_and_315_but_lazy_is_distinct
                 node.is_lazy=lazy
     assert fingerprint(eager314)==fingerprint(eager315)
     assert fingerprint(eager315)!=fingerprint(lazy315)
+
+
+def test_worker_main_is_a_required_startup_root():
+    path='app/worker.py'
+    source=(ROOT/path).read_text().replace('def main():','def main():\n    bootstrap_new_state()')
+    assert 'changed scope app/worker.py:main' in errors(manifest(),overrides={path:source})
+    spec=manifest()
+    spec['scopes']=[e for e in spec['scopes'] if e['location']!='app/worker.py:main']
+    assert 'missing startup roots' in errors(spec)

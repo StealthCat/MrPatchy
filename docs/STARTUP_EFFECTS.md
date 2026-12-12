@@ -90,6 +90,24 @@ identify these. Dynamic import targets, computed SQL outside recorded scopes and
 new indirection require human call-path review. Tests cannot prove shared-volume
 semantics, native multi-node startup, safe recovery or absence of all possible effects.
 
+## Changes since the initial inventory
+
+The worker module now delegates standalone startup to `app/worker.py:main`.
+Both scopes are guarded. The standalone path still checks admission before
+initializing the database, migrating legacy controls and starting registration.
+A worker can read either a legacy key receipt or a supported local envelope.
+Readiness checks the receipt without issuing a new one.
+
+Schema registration now includes workload, Python, JAR and npm inventories,
+mandatory access control posture, original scan records, incident suppression,
+request idempotency and firmware operation records. These tables share the
+existing startup DDL race. Prepare the controller schema before starting strict
+workers. A successful admission check does not serialize concurrent DDL.
+
+The inventory includes placement and eligibility helpers used by controller
+registration. Two new HTTP DELETE decorators register routes at import time.
+Database mutations in their request handlers remain outside startup.
+
 ## Excluded runtime and external operations
 
 Periodic scheduler jobs, AI requests, endpoint actions, explicit database-profile

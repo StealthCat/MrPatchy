@@ -8,7 +8,7 @@
   "scopes": [
     {
       "location": "app/db.py:<module>",
-      "sha256": "9a816907a4f3aa33e269454b7dbb52e9f10f398bdd31d2b235b87699e2aef01d",
+      "sha256": "e015536525707e55890076b2f22f2afbcce5fd42757cb5cf18ee31707480b246",
       "roles": [
         "controller",
         "worker"
@@ -29,7 +29,7 @@
     },
     {
       "location": "app/db.py:register_models",
-      "sha256": "85e82b65aba79ee6f610935d7ca5d340e89714f083d8acfbdf19540ab18fc269",
+      "sha256": "a1ec447af16d67f29c0e77ce1ecb36a0d5b5646c31db9d144fe883efded6cc2a",
       "roles": [
         "controller",
         "worker"
@@ -57,72 +57,72 @@
       "race": "Both roles call init. Catalog checks and checkfirst are not an atomic replica claim; parallel CREATE/ALTER/index replacement or backfill can fail or duplicate. MySQL DDL commits implicitly.",
       "effects": [
         {
-          "line": 163,
+          "line": 205,
           "call": "connection.execute(text('SELECT name FROM sqlite_master LIMIT 1'))",
           "kind": "read_only"
         },
         {
-          "line": 164,
+          "line": 206,
           "call": "Base.metadata.create_all(connection)",
           "kind": "additive_ddl"
         },
         {
-          "line": 168,
+          "line": 210,
           "call": "connection.execute(text('ALTER TABLE hosts ADD COLUMN ' + name + ' ' + definition))",
           "kind": "additive_ddl"
         },
         {
-          "line": 173,
+          "line": 215,
           "call": "connection.execute(text(\"ALTER TABLE packages ADD COLUMN dpkg_state VARCHAR(80) NOT NULL DEFAULT 'install ok installed'\"))",
           "kind": "additive_ddl"
         },
         {
-          "line": 175,
+          "line": 217,
           "call": "connection.execute(text(\"ALTER TABLE packages ADD COLUMN repository_priority VARCHAR(20) NOT NULL DEFAULT ''\"))",
           "kind": "additive_ddl"
         },
         {
-          "line": 178,
+          "line": 220,
           "call": "connection.execute(text('ALTER TABLE update_scores ADD COLUMN next_at DOUBLE NOT NULL DEFAULT 0'))",
           "kind": "additive_ddl"
         },
         {
-          "line": 180,
+          "line": 222,
           "call": "connection.execute(text(\"ALTER TABLE update_scores ADD COLUMN configuration VARCHAR(64) NOT NULL DEFAULT ''\"))",
           "kind": "additive_ddl"
         },
         {
-          "line": 183,
+          "line": 225,
           "call": "connection.execute(text('ALTER TABLE jobs ADD COLUMN next_at DOUBLE NOT NULL DEFAULT 0'))",
           "kind": "additive_ddl"
         },
         {
-          "line": 187,
+          "line": 229,
           "call": "index.create(connection, checkfirst=True)",
           "kind": "additive_ddl"
         },
         {
-          "line": 188,
+          "line": 230,
           "call": "ACTIVE_RUN_INDEX.create(connection, checkfirst=True)",
           "kind": "additive_ddl"
         },
         {
-          "line": 189,
+          "line": 231,
           "call": "RECENT_RUN_INDEX.create(connection, checkfirst=True)",
           "kind": "additive_ddl"
         },
         {
-          "line": 191,
+          "line": 233,
           "call": "SCORE_HISTORY_INDEX.create(connection, checkfirst=True)",
           "kind": "additive_ddl"
         },
         {
-          "line": 192,
+          "line": 234,
           "call": "SCORE_RUN_HOST_INDEX.create(connection, checkfirst=True)",
           "kind": "additive_ddl"
         },
         {
-          "line": 205,
+          "line": 247,
           "call": "connection.execute(text(f'ALTER TABLE `{table_name}` MODIFY COLUMN `{column_name}` DOUBLE NOT NULL'))",
           "kind": "destructive_ddl",
           "backends": [
@@ -172,7 +172,7 @@
       "race": "Audit rows are append-only per call; repeated successful registration/migration events can append separate records; caller locks determine serialization.",
       "effects": [
         {
-          "line": 145,
+          "line": 186,
           "call": "s.add(Audit(action=action, detail=detail))",
           "kind": "data_write"
         }
@@ -263,22 +263,22 @@
       "race": "Exclusive xb creation prevents overwriting a winner but a concurrent missing-file observer can raise FileExistsError; no retry/election here. Workers admission only reads an existing key.",
       "effects": [
         {
-          "line": 18,
+          "line": 19,
           "call": "Fernet.generate_key()",
           "kind": "secret_generation"
         },
         {
-          "line": 18,
+          "line": 19,
           "call": "f.write(Fernet.generate_key())",
           "kind": "secret_generation"
         },
         {
-          "line": 18,
+          "line": 19,
           "call": "open(path, 'xb')",
           "kind": "secret_generation"
         },
         {
-          "line": 18,
+          "line": 19,
           "call": "os.chmod(path, 384)",
           "kind": "filesystem_preparation"
         }
@@ -326,7 +326,7 @@
       "race": "Controller admin existence checks are not atomic; two first controllers can compute separate salts and race the admin/settings primary key.",
       "effects": [
         {
-          "line": 43,
+          "line": 81,
           "call": "secrets.token_hex(16)",
           "kind": "secret_generation"
         }
@@ -334,7 +334,7 @@
     },
     {
       "location": "app/main.py:<module>",
-      "sha256": "787d939ff488c1f76f8f42e73c7034f87264901a2dfd2b81d1e5f6b7c392703e",
+      "sha256": "f5595ce81b6f266953feb721a22f4e724384f5650c2c756b125239d9025690fb",
       "roles": [
         "controller"
       ],
@@ -346,46 +346,58 @@
       "race": "Repeated first controllers can race DDL, receipt and admin inserts before presence identity checks. Shared runtime guard does not serialize these writes. Scheduler disable does not skip controller bootstrap.",
       "effects": [
         {
-          "line": 672,
+          "line": 739,
           "call": "app.delete('/api/settings/service-tokens/{token_id}')",
           "kind": "config_publication",
           "note": "In-memory HTTP route registration, not database deletion or target action."
         },
         {
-          "line": 736,
+          "line": 803,
           "call": "app.delete('/api/fleet/queries/{query_id}')",
           "kind": "config_publication",
           "note": "In-memory HTTP route registration, not database deletion or target action."
         },
         {
-          "line": 784,
+          "line": 866,
           "call": "app.delete('/api/hosts/{host_id}')",
           "kind": "config_publication",
           "note": "In-memory HTTP route registration, not database deletion or target action."
         },
         {
-          "line": 2247,
+          "line": 2633,
           "call": "app.delete('/api/identity/sessions')",
           "kind": "config_publication",
           "note": "In-memory HTTP route registration, not database deletion or target action."
         },
         {
-          "line": 2573,
+          "kind": "config_publication",
+          "note": "In-memory HTTP route registration, not database deletion or target action.",
+          "line": 2869,
+          "call": "app.delete('/api/operations/deferrals/{deferral_id}')"
+        },
+        {
+          "line": 3137,
           "call": "app.delete('/api/operations/rollout-ring-definitions/{ring_id}', status_code=204)",
           "kind": "config_publication",
           "note": "In-memory HTTP route registration, not database deletion or target action."
         },
         {
-          "line": 2678,
+          "line": 3279,
           "call": "app.delete('/api/operations/sso-bindings/{digest}')",
           "kind": "config_publication",
           "note": "In-memory HTTP route registration, not database deletion or target action."
         },
         {
-          "line": 2936,
+          "line": 3588,
           "call": "app.delete('/api/schedules/{schedule_id}')",
           "kind": "config_publication",
           "note": "In-memory HTTP route registration, not database deletion or target action."
+        },
+        {
+          "kind": "config_publication",
+          "note": "In-memory HTTP route registration, not database deletion or target action.",
+          "line": 4684,
+          "call": "app.delete('/api/hosts/{host_id}/security/incidents/{incident_id}/case/links/{link_id}')"
         }
       ]
     },
@@ -403,22 +415,22 @@
       "race": "Repeated first controllers can race DDL, receipt and admin inserts before presence identity checks. Shared runtime guard does not serialize these writes. Scheduler disable does not skip controller bootstrap.",
       "effects": [
         {
-          "line": 54,
+          "line": 63,
           "call": "s.add(Setting(key='admin', value={'hash': password_hash(password)}))",
           "kind": "config_publication"
         },
         {
-          "line": 54,
+          "line": 63,
           "call": "s.commit()",
           "kind": "config_publication"
         },
         {
-          "line": 57,
+          "line": 66,
           "call": "s.add(User(username='admin', password=s.get(Setting, 'admin').value['hash'], role='admin'))",
           "kind": "config_publication"
         },
         {
-          "line": 57,
+          "line": 66,
           "call": "s.commit()",
           "kind": "config_publication"
         }
@@ -439,17 +451,17 @@
       "race": "Both startup roles share db.init; simultaneous missing-column observations can race ALTER and repeated normalization updates.",
       "effects": [
         {
-          "line": 39,
+          "line": 40,
           "call": "connection.execute(text('ALTER TABLE hosts ADD COLUMN asset JSON'))",
           "kind": "additive_ddl"
         },
         {
-          "line": 41,
+          "line": 42,
           "call": "connection.execute(text(\"ALTER TABLE hosts ADD COLUMN asset_revision VARCHAR(36) NOT NULL DEFAULT ''\"))",
           "kind": "additive_ddl"
         },
         {
-          "line": 42,
+          "line": 43,
           "call": "connection.execute(text('UPDATE hosts SET asset=:empty WHERE asset IS NULL'), {'empty': json.dumps(asset_groups.normalize_asset({}))})",
           "kind": "data_write"
         }
@@ -470,12 +482,12 @@
       "race": "Check-then-drop/create is unfenced across replicas and can expose a temporary missing-index interval or duplicate-create failure. MySQL uses a nonpartial index.",
       "effects": [
         {
-          "line": 97,
+          "line": 150,
           "call": "connection.execute(text(\"SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'packages' AND sql IS NOT NULL ORDER BY rowid\"))",
           "kind": "read_only"
         },
         {
-          "line": 103,
+          "line": 156,
           "call": "connection.execute(text(f'DROP INDEX {SCORING_CANDIDATE_INDEX}'))",
           "kind": "destructive_ddl",
           "backends": [
@@ -483,12 +495,12 @@
           ]
         },
         {
-          "line": 104,
+          "line": 157,
           "call": "connection.execute(text(f\"CREATE INDEX {SCORING_CANDIDATE_INDEX} ON packages (host_id) WHERE candidate != ''\"))",
           "kind": "additive_ddl"
         },
         {
-          "line": 108,
+          "line": 161,
           "call": "connection.execute(text(f'CREATE INDEX {SCORING_CANDIDATE_INDEX} ON packages (candidate)'))",
           "kind": "additive_ddl"
         }
@@ -509,12 +521,12 @@
       "race": "Concurrent initializers can both observe a missing settings key and race its primary-key insert. Existing rows are retained; preceding MySQL DDL may already be committed.",
       "effects": [
         {
-          "line": 164,
+          "line": 195,
           "call": "connection.execute(select(Host.id, Host.inventory).outerjoin(Setting, Setting.key == PREFIX + Host.id).where(Setting.key.is_(None)).order_by(Host.id).limit(100))",
           "kind": "read_only"
         },
         {
-          "line": 167,
+          "line": 198,
           "call": "connection.execute(Setting.__table__.insert(), [{'key': PREFIX + hid, 'value': snapshot(inv)} for hid, inv in rows])",
           "kind": "data_write"
         }
@@ -599,7 +611,7 @@
     },
     {
       "location": "app/worker.py:<module>",
-      "sha256": "3687e0b5c8cab466621a528a92a3fae0f7cf900c7cde3da5523f5b5ece2c814d",
+      "sha256": "9717b7c55c200ca14a04639472e84eec3355245c08ea34105396de276cce8af8",
       "roles": [
         "controller",
         "worker"
@@ -608,7 +620,7 @@
         "sqlite",
         "mysql"
       ],
-      "purpose": "Standalone module runs read-only optional admission, then init and legacy migration; embedded start launches the same registry/scheduler loop.",
+      "purpose": "Import defines the standalone entry point. Direct module execution invokes main. Embedded use enters registration through the worker loop.",
       "race": "Standalone workers still perform DDL after admission. Registration claims identity before scheduler work; election and recurring work are separate from this bootstrap inventory.",
       "effects": []
     },
@@ -659,7 +671,7 @@
     },
     {
       "location": "app/worker_preflight.py:verify",
-      "sha256": "ac2e799e14e7377237af7cfe6f93b5451cdf054bcbab7c652c661872716c0fdf",
+      "sha256": "84f27928986f17b4d2fe2593a6dc1118e33bc017d92117c0ea02195f3ef45a20",
       "roles": [
         "controller",
         "worker"
@@ -725,7 +737,7 @@
     },
     {
       "location": "app/worker_preflight.py:publish",
-      "sha256": "bcee58c81546d4d71f8a399f022d7a74949a6b17bb83b759209d49de60428c58",
+      "sha256": "c7b9d83da28f4b04c72e4fc616cfd97afc9c4e080b9dfd2c535a96551ea305eb",
       "roles": [
         "controller"
       ],
@@ -750,7 +762,7 @@
     },
     {
       "location": "app/controller_registry.py:Presence.__init__",
-      "sha256": "4a9b6e65017c34e7eaf22b4ba9b7c7c368500b468c5089e8ae90b2b26f42bbd5",
+      "sha256": "245ef6bb184b3e4115a7f2e5c7e3ac38a7673ee72d284aac37b18c1568c293e4",
       "roles": [
         "controller"
       ],
@@ -776,7 +788,7 @@
       "race": "Per-identity lock rejects concurrent reuse of the same configured ID. Different IDs still start concurrently; prune can overlap and is housekeeping, not serving/failover authority.",
       "effects": [
         {
-          "line": 82,
+          "line": 86,
           "call": "self.write('reporting', 'registered')",
           "kind": "data_write"
         }
@@ -784,7 +796,7 @@
     },
     {
       "location": "app/controller_registry.py:Presence.write",
-      "sha256": "3e90cc83bf393c6438818da7790a31d82b80d1d37ba861f720999db519b6c4f2",
+      "sha256": "61d4567a48b86b64c32d6da040d233545f197f8ec3162d323cd446934dcf226c",
       "roles": [
         "controller"
       ],
@@ -796,12 +808,12 @@
       "race": "Per-identity lock rejects concurrent reuse of the same configured ID. Different IDs still start concurrently; prune can overlap and is housekeeping, not serving/failover authority.",
       "effects": [
         {
-          "line": 65,
+          "line": 69,
           "call": "s.merge(Setting(key=record_key(self.id), value=value))",
           "kind": "data_write"
         },
         {
-          "line": 68,
+          "line": 72,
           "call": "s.commit()",
           "kind": "data_write"
         }
@@ -821,12 +833,12 @@
       "race": "Per-identity lock rejects concurrent reuse of the same configured ID. Different IDs still start concurrently; prune can overlap and is housekeeping, not serving/failover authority.",
       "effects": [
         {
-          "line": 141,
+          "line": 145,
           "call": "s.delete(row)",
           "kind": "data_write"
         },
         {
-          "line": 145,
+          "line": 149,
           "call": "s.commit()",
           "kind": "data_write"
         }
@@ -834,7 +846,7 @@
     },
     {
       "location": "app/worker_registry.py:Registration.__init__",
-      "sha256": "bc87123c8beddbbe718b5f2ccbb52e6edc455eb736ec62a2ea4f21c6b591d8e9",
+      "sha256": "bd114c014ab0c7d0a3e2ebc5c9169213528b61817865cdb4843b6b43f16be5f8",
       "roles": [
         "controller",
         "worker"
@@ -862,7 +874,7 @@
       "race": "Atomic hard-link creation retains the winning slot ID and per-identity lock prevents reuse. Shared lock/filesystem assumptions matter; unavailable slots fall back to boot-only UUIDs. Registration is not readiness.",
       "effects": [
         {
-          "line": 151,
+          "line": 164,
           "call": "self.write('reporting', False, [], 0, False, True)",
           "kind": "config_publication"
         }
@@ -870,7 +882,7 @@
     },
     {
       "location": "app/worker_registry.py:Registration.write",
-      "sha256": "99ee0555f256adb6e57d9998e37f5a9ae16d0a7701d0722341a1e5ea64061d94",
+      "sha256": "b39a3b79cc8ebf82b03bc16fd5ab2f977943b1b7e9cc9b3a208b3c39aa6298ea",
       "roles": [
         "controller",
         "worker"
@@ -883,12 +895,12 @@
       "race": "Atomic hard-link creation retains the winning slot ID and per-identity lock prevents reuse. Shared lock/filesystem assumptions matter; unavailable slots fall back to boot-only UUIDs. Registration is not readiness.",
       "effects": [
         {
-          "line": 168,
+          "line": 182,
           "call": "s.merge(Setting(key=record_key(self.id), value=value))",
           "kind": "config_publication"
         },
         {
-          "line": 173,
+          "line": 187,
           "call": "s.commit()",
           "kind": "config_publication"
         }
@@ -909,7 +921,7 @@
       "race": "Atomic hard-link creation retains the winning slot ID and per-identity lock prevents reuse. Shared lock/filesystem assumptions matter; unavailable slots fall back to boot-only UUIDs. Registration is not readiness.",
       "effects": [
         {
-          "line": 116,
+          "line": 124,
           "call": "directory.mkdir(parents=True, exist_ok=True)",
           "kind": "filesystem_preparation"
         }
@@ -930,17 +942,17 @@
       "race": "Atomic hard-link creation retains the winning slot ID and per-identity lock prevents reuse. Shared lock/filesystem assumptions matter; unavailable slots fall back to boot-only UUIDs. Registration is not readiness.",
       "effects": [
         {
-          "line": 94,
+          "line": 102,
           "call": "temporary.write_text(uuid.uuid4().hex + '\\n')",
           "kind": "config_publication"
         },
         {
-          "line": 95,
+          "line": 103,
           "call": "os.link(temporary, path)",
           "kind": "config_publication"
         },
         {
-          "line": 97,
+          "line": 105,
           "call": "temporary.unlink()",
           "kind": "filesystem_delete"
         }
@@ -1010,7 +1022,7 @@
     },
     {
       "location": "app/tls.py:<module>",
-      "sha256": "db0996a8f37ef045840a1cf19401f38068df9516bc51c28172d1c3bfa446c614",
+      "sha256": "a87e5771f1c2eb69fed5a9960fdfd79d4f0fb7aaefd7c7acbf77c0df4fad06df",
       "roles": [
         "controller"
       ],
@@ -1024,7 +1036,7 @@
     },
     {
       "location": "app/tls.py:bootstrap",
-      "sha256": "2a132fd672d866e199eab52b383bad8ee757b4f0873f8ed2dd1a9e89a693179c",
+      "sha256": "0ca0641d43e7920f7e202ddc68472ec269cffb6122c1a07ecd5de8453295a33d",
       "roles": [
         "controller"
       ],
@@ -1036,7 +1048,7 @@
       "race": "Unique generation directories prevent name collisions but do not elect a publisher. Concurrent controller boots can replace the same Caddyfile. Failed preparation removes its own generation; no live Caddy reload or old-generation pruning here.",
       "effects": [
         {
-          "line": 387,
+          "line": 407,
           "call": "(folder / 'Caddyfile.pending').replace(path)",
           "kind": "config_publication"
         }
@@ -1058,7 +1070,7 @@
     },
     {
       "location": "app/tls.py:_prepare",
-      "sha256": "0a2c8e95c36f1ee35d8966993e40b1991a0b38e0e6805fab20b8f663f1932bf5",
+      "sha256": "5a21d93789740fd7686e44ef74a2f2fbdbdd17dfb95f10b1b2e8e1610485b05c",
       "roles": [
         "controller"
       ],
@@ -1070,12 +1082,12 @@
       "race": "Unique generation directories prevent name collisions but do not elect a publisher. Concurrent controller boots can replace the same Caddyfile. Failed preparation removes its own generation; no live Caddy reload or old-generation pruning here.",
       "effects": [
         {
-          "line": 217,
+          "line": 235,
           "call": "folder.mkdir(parents=True, mode=448)",
           "kind": "filesystem_preparation"
         },
         {
-          "line": 279,
+          "line": 297,
           "call": "shutil.rmtree(folder, ignore_errors=True)",
           "kind": "filesystem_delete"
         }
@@ -1133,7 +1145,7 @@
     },
     {
       "location": "app/worker.py:_loop@bootstrap",
-      "sha256": "4997ca51429ac05ade8afbafc8df2374d10e1d27ae086b9e9041abe82e742f56",
+      "sha256": "da47aca8e3ba4ee1265709c169944b834b8cff0aec14f53b7ff39534714b2425",
       "roles": [
         "controller",
         "worker"
@@ -1144,6 +1156,20 @@
       ],
       "purpose": "Initialize scheduler pools and local state before entering the recurring while loop. Loop body is deliberately excluded.",
       "race": "Each worker owns its own pools and local state. Scheduler leader lock is constructed here, then acquired within recurring ticks; no bootstrap schema fence is added.",
+      "effects": []
+    },
+    {
+      "location": "app/worker.py:main",
+      "sha256": "81ed3fd69787dde6d6c0055d6eda634ec179bf9822d7437facfd0e8060b6d268",
+      "roles": [
+        "worker"
+      ],
+      "backends": [
+        "sqlite",
+        "mysql"
+      ],
+      "purpose": "Standalone module runs read-only optional admission, then init and legacy migration; embedded start launches the same registry/scheduler loop.",
+      "race": "Standalone workers still perform DDL after admission. Registration claims identity before scheduler work; election and recurring work are separate from this bootstrap inventory.",
       "effects": []
     }
   ],
@@ -1272,6 +1298,11 @@
       "Job": "33f1d35b8a372e87315a2f5fa3d0599c0afe9d96a58a6d37766d937ceac3626c",
       "Audit": "6d71496fced39f272c1c65bf308c6942576838a62fd7cae6315b85d01a8a60e5",
       "HostPosture": "3b30ff769fd19a8d007f5e8079d1905fdf4397a56634ca0ab34b526ef30dbdfd",
+      "HostWorkloads": "ee324e01774519aa0720b86d57d395bf7528f6502b06c3d1f8900094eed59556",
+      "HostPythonDependencies": "1e610f8e7391f8e55251b33077341145abc0fd63d57319e570e756f0c75ee376",
+      "HostJarDependencies": "223089016c7c079c8aef03de671246d6f6c4152ff51c6d81e7d4e42b059c8eef",
+      "HostNpmDependencies": "09da3e49d623e46c6c282bfd2bb8e1909a934eab60908dd130b4a2462d8d01fd",
+      "HostPostureFamily": "8b27f70ca158d3c72f9123f8b24565164e19088053ab9d36bace28b9e7a915c9",
       "InventoryRevision": "a09d5c632c95b4acd9131b8cc70d289c10da5997ca0f2bac1af50772d80e60cb",
       "Observation": "02fcab0bdfac3e22d8b25117cb65edec5d4b4ef4d0a72f4a11eeb92d06df54e4",
       "Index:Index('ix_hosts_deleted_name_id', 'deleted_at', 'name', 'id')": "8fff029084324348727aee83dcd60c86cb5905b784aed7922fd2b59e8dbe9466",
@@ -1296,14 +1327,24 @@
       "Trust": "1c54421e2bc797808eabec2bbc65ffee2ae0281385b716a9b3cf2436300a86d0",
       "Index:Index('ix_file_trust_lookup', 'sha256', 'path_sha256', 'source')": "373156bd6fcdb25d51d0fd7827df2d6befb663925122a29097be82623ac157e4"
     },
+    "app/firmware_journal.py": {
+      "FirmwareOperation": "e4b7eb8d25283de465670961b03aac6111792abfa038377f1b89a4ae5105e891"
+    },
     "app/fleet_queries.py": {
       "SavedFleetQuery": "45408dd5ca31da24b6cefe31bf0530fb936a49faef5381861b53166372f8062d"
+    },
+    "app/idempotency_store.py": {
+      "IdempotencyRecord": "7880a29859e68470e7d09ac78b640696ded01f2a9969ff9ac1eacdf19fe370e8"
     },
     "app/identity.py": {
       "User": "ec39efbf8e1361474221d76edfb6fab0c04e113a1d457bc4947d78568f43b7d2"
     },
+    "app/incident_suppression_store.py": {
+      "IncidentSuppression": "b26dcbf40908a85130e87dc9107dbd35c668c3d8f8c836897c78b679ef6047cd"
+    },
     "app/incidents.py": {
       "Scan": "1fd107440dca9434e84129c1267ac9d5b698a6bc36fde25b724753cf8ccf57cf",
+      "ScanOriginal": "35ad18946afb7fdbf11c2071a7abcf30d1cb9cf157a8417089ebd903fb8a1465",
       "Inspection": "2e00433b059ba145b29908b5fce954d73e012c9194a5159efc811ddcd892d672",
       "Incident": "d427e0ea955695ac256330b06d5c49c326abf14c586072168dbc80c995fc409d",
       "Plan": "ba474ce7a2cbf7f19e22ed9f4a3d0d2de71cd1607190f7525cc06b0ca7de47c5",
@@ -1397,19 +1438,21 @@
   },
   "support_modules": {
     "app/ai_control_migration.py": "42db37fa9cdfa783f32a2871712e34adff2f7d66f832914b96ce59dabf3d7f02",
-    "app/controller_registry.py": "ddc36aad2e4b4db5e56051c81c317984e508dba65b9e0c5e99b26fa9e1cc8508",
+    "app/controller_registry.py": "2833597ac952fcb67166d63623c26995f78079477a847f613995de1a46ecc840",
     "app/coordination.py": "822b7db4624d99bc2524c863412bfda0611c4d9d661a900565be66f65babdeb4",
     "app/database_config.py": "036f7dbe6aef40708a73965f1459eeddcf5c991029b5abc4cc76bc44d4eb1c21",
-    "app/db.py": "84e402ff3121d2f66a7fd6e5a41d08daf8438efc57c6f305583c081e674d9f6f",
-    "app/host_assets.py": "e88262d43292edc23fad5414f42325855a911d1175bc2a856751594e91dbf2fd",
+    "app/db.py": "6f4c495d002c99b9a6fb4b28122fe33c6cfed26e931d892c8848c132aa113640",
+    "app/host_assets.py": "c3e8d645b435d35b16a7cf0925fe30f8ef876aa3ed7345acb0f5926e04baa96a",
     "app/notifications.py": "7bbfc070a44077c3ef36eb0d2b0ce60592fc8e81d728ae71796b4a2e86b07ea6",
-    "app/os_upgrade.py": "db6da1a8782582797a9c3383e3ea230b8be48b2bb34af04bdcbbd3d3f3f37ced",
-    "app/security.py": "b951fd3f75b85bb485a08f783eec698d1329557a244b07f75d288f16593eedc1",
-    "app/tls.py": "5d4e48a6ca3d031b8b8b120b686f2672e44f6171f3b7453d537b2b41dfb1022d",
-    "app/update_scores.py": "8256053fd17b6f170cd13ac44aa0196122e35465b1f320a27b93957b263f5903",
+    "app/os_upgrade.py": "1e8b05d9167cb4701f5dd5e7015beaebeb0a627ec6a6548ead5180d3e3eeb338",
+    "app/security.py": "1cf0194a6b56a238637c45a4c56fbdcf023deb9c7ba798fdb1dbde876d686982",
+    "app/tls.py": "504cc044fb331f0f842b2e112fa5e4149bd0a0fcf2c11ce5a822ec8f92dc3099",
+    "app/update_scores.py": "18cb47ebe17f1d91c502879999e6b8fe49918fa14c00bd028d194f3e7e410dac",
     "app/worker_health.py": "67d4f5a7c45bb4a32c44bf0c14176e95785207f26d084699a48456cdba883a72",
-    "app/worker_preflight.py": "ae54089de8fb9d8ce2747bda995d4457f79e6c54024ec424376ff24b859ae5bf",
-    "app/worker_registry.py": "80c0d03b181fdd5ef133c3c5bde93fc390675b196ea7a97ebc081a80ae40ec3b"
+    "app/worker_preflight.py": "25aee882e12fc7dc0561873afef69d2bed4f5670a5d4c024173ba5676ba898e4",
+    "app/worker_registry.py": "0d49b825029a50d9d3c07697d8808026c827b3ee130ef1bd53e19cfeac9ba9c3",
+    "app/controller_eligibility.py": "70d775ceac0388e5d2a44f67f804e6e1efee3249bc757c02d3501db3cbfff55b",
+    "app/deployment_placement.py": "e66e7d55e45ca53d7df9eb3179321f4854d2b694626179ed9575bdfdf35ab8b6"
   },
   "fingerprint_format": "ast-dump-full-fields-v1; eager is_lazy=0 omitted, true is_lazy retained"
 }
