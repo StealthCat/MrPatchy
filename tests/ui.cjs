@@ -348,6 +348,7 @@ const assert=require('assert/strict');
     await require('./ui_notification_tabs.cjs')(page);
     await require('./ui_admin_tools.cjs')(page,capture);
     await require('./ui_package_deferrals.cjs')(page,capture);
+    await require('./ui_fleet_query_cve.cjs')(page,capture);
     await require('./ui_design.cjs')(page,capture);
     assert.deepEqual(errors,[]);
     console.log('Desktop/mobile UI smoke checks passed');

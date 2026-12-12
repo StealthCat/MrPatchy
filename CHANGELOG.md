@@ -1,3 +1,9 @@
+## 1.228.16 — 2026-12-12
+
+1. [PR #2151](https://github.com/StealthCat/MrPatchy/pull/2151) — Filter saved fleet queries by open CVE exposure.
+
+Integrated in [PR #2929](https://github.com/StealthCat/MrPatchy/pull/2929). Allow administrators to filter saved queries by open CVE exposure alongside existing asset criteria.
+
 ## 1.228.15 — 2026-12-12
 
 1. [PR #2260](https://github.com/StealthCat/MrPatchy/pull/2260) — Classify lighttpd configuration package provenance in Startup Files.
