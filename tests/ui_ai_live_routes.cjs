@@ -25,7 +25,7 @@ module.exports=async(page,capture)=>{
   await row(feature).getByRole('cell',{name:'Inherits default'}).waitFor();
  }
  const followup=row('Follow-up triage');
- await followup.getByRole('cell',{name:'Follows first-pass triage'}).waitFor();
+ await followup.getByRole('cell',{name:'Inherits default'}).waitFor();
  assert.equal(await followup.locator('code').textContent(),defaultModel);
 
  // Saving a staged model enables its activation without changing live routing.
@@ -87,14 +87,21 @@ module.exports=async(page,capture)=>{
  assert.deepEqual((await request()).active_feature_routes.overrides,{});
  await row('Startup-file plans').getByRole('cell',{name:'Inherits default'}).waitFor();
  const beforeTriage=await request();
- await request('PUT',{expected_revision:beforeTriage.staged_feature_routes.revision,overrides:{triage_first:'gpt-4.1-mini'}});
+ await request('PUT',{expected_revision:beforeTriage.staged_feature_routes.revision,overrides:{triage_first:'gpt-4.1-mini',triage_followup:'gpt-4o-mini'}});
  await page.reload();
  const first=routes.getByRole('checkbox',{name:/First-pass behavior triage/});
  await first.check();
  await apply.click();
  await row('First-pass behavior triage').getByRole('cell',{name:'Feature override'}).waitFor();
- await followup.getByRole('cell',{name:'Follows first-pass triage'}).waitFor();
- assert.equal(await followup.locator('code').textContent(),'gpt-4.1-mini');
+ await followup.getByRole('cell',{name:'Inherits default'}).waitFor();
+ assert.equal(await followup.locator('code').textContent(),defaultModel);
+ const second=routes.getByRole('checkbox',{name:/Follow-up triage/});
+ await second.check();
+ await apply.click();
+ await followup.getByRole('cell',{name:'Feature override'}).waitFor();
+ assert.equal(await followup.locator('code').textContent(),'gpt-4o-mini');
+ assert.equal(await row('First-pass behavior triage').locator('code').textContent(),'gpt-4.1-mini');
+ await second.uncheck();
  await first.uncheck();
  await apply.click();
  await row('First-pass behavior triage').getByRole('cell',{name:'Inherits default'}).waitFor();

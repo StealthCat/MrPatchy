@@ -47,31 +47,35 @@ class TriageRetry(Base):
     reason: Mapped[str]=mapped_column(Text,default='')
 
 
-def configuration(s, *, settings=None):
+def configuration(s, *, settings=None, snapshot=None):
     from . import ai_connection_inventory as routes
     keys = ('config', 'openai_key', routes.ACTIVE_ROUTES_KEY)
-    snapshot = {row.key: row for row in s.scalars(select(Setting).where(Setting.key.in_(keys)))}
+    if snapshot is None:
+        snapshot = {row.key: row for row in s.scalars(select(Setting).where(Setting.key.in_(keys)))}
     if settings is None:
         settings = config_from_setting(snapshot.get('config'))
     key = snapshot.get('openai_key')
     active = snapshot.get(routes.ACTIVE_ROUTES_KEY)
-    return configuration_signature(triage_model(settings, active.value if active else None),
-                                   key.value if key else None)
+    first, followup = triage_models(settings, active.value if active else None)
+    return configuration_signature(first, key.value if key else None, followup)
 
 
-def triage_model(settings, active):
-    """The routed investigation model, or None when its route cannot be sent (#1939)."""
+def triage_models(settings, active):
+    """Both investigation models, or a pair of None values when its route cannot be sent (#1939)."""
     from . import ai_connection_inventory as routes
     try:
-        return routes.triage_model(settings, active)
+        return routes.triage_models(settings, active)
     except ValueError:
-        return None
+        return None, None
 
 
-def configuration_signature(model,key_value):
+def configuration_signature(model,key_value,followup=None):
     # The ciphertext is hashed locally, never returned. Model/key changes unblock
     # configuration failures; enable/disable toggles do not reset attempt limits.
-    return hashlib.sha256(json.dumps(['triage-retry-v1',model,key_value],sort_keys=True).encode()).hexdigest()
+    # Preserve existing retry history when both stages use the same model.
+    identity = (['triage-retry-v2', model, followup, key_value] if followup and followup != model
+                else ['triage-retry-v1', model, key_value])
+    return hashlib.sha256(json.dumps(identity,sort_keys=True).encode()).hexdigest()
 
 
 def _requires_new_configuration():

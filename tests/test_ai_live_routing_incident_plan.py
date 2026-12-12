@@ -63,7 +63,7 @@ def test_activated_override_is_frozen_and_sent(admin, configured, monkeypatch):
     # Activating one feature leaves the other inheriting the default.
     assert features['startup_plan']['model_source'] == 'default'
     assert inventory['live_routing_features'] == ['startup_plan', 'incident_plan', 'release_configuration', 'update_scoring',
-                                                'triage_first']
+                                                'triage_first', 'triage_followup']
     calls = capture(monkeypatch, configured)
     queued = queue(admin, configured)
     assert queued.status_code == 200, queued.text
