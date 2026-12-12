@@ -239,6 +239,7 @@ const assert=require('assert/strict');
     await require('./ui_investigation_finding.cjs')(page,capture);
     await require('./ui_investigation_pages.cjs')(page,capture);
     await require('./ui_ai_unclaimed_backlog.cjs')(page,capture);
+    await require('./ui_ai_plan_queue_age.cjs')(page,capture);
     await require('./ui_ai_budget_status.cjs')(page,capture);
     await require('./ui_ai_control_gates.cjs')(page,capture);
     await require('./ui_ai_control_preview.cjs')(page,capture);

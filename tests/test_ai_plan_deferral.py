@@ -162,9 +162,9 @@ def test_ready_plan_precedes_future_plan_backoff(admin):
         for identifier in ('ready-plan-host','future-plan-host','paused-plan-host'):
             session.add(Host(id=identifier,name=identifier,address='192.0.2.10',fingerprint='',state='online'))
         session.add_all([
-            Job(id='ready-plan',host_id='ready-plan-host',action='security-plan',payload={'_ai_deferred':True},next_at=0),
-            Job(id='future-plan',host_id='future-plan-host',action='startup-plan',payload={'_ai_deferred':True},next_at=now+300),
-            Job(id='paused-plan',host_id='paused-plan-host',action='security-plan',payload={'_ai_deferred':True},next_at=0),
+            Job(id='ready-plan',host_id='ready-plan-host',action='security-plan',payload={'_ai_deferred':True},next_at=0,created=now-60),
+            Job(id='future-plan',host_id='future-plan-host',action='startup-plan',payload={'_ai_deferred':True},next_at=now+300,created=now-30),
+            Job(id='paused-plan',host_id='paused-plan-host',action='security-plan',payload={'_ai_deferred':True},next_at=0,created=now-7200),
             Setting(key='server-ai:paused-plan-host',value={'paused':True}),
             Setting(key='worker:heartbeat',value={'seen':now}),
         ])
@@ -176,10 +176,12 @@ def test_ready_plan_precedes_future_plan_backoff(admin):
     response=admin.get('/api/investigation-status')
     assert response.status_code==200
     assert response.json()['plan_deferred_by_action']=={
-        'release-plan':{'deferred':0,'ready':0,'next_at':None},
-        'security-plan':{'deferred':2,'ready':1,'next_at':None},
-        'startup-plan':{'deferred':1,'ready':0,'next_at':pytest.approx(now+300)},
+        'release-plan':{'deferred':0,'ready':0,'next_at':None,'oldest_queued_at':None},
+        'security-plan':{'deferred':2,'ready':1,'next_at':None,'oldest_queued_at':pytest.approx(now-7200)},
+        'startup-plan':{'deferred':1,'ready':0,'next_at':pytest.approx(now+300),'oldest_queued_at':pytest.approx(now-30)},
     }
+    # A paused server's plan still counts as deferred, so its age is the oldest wait.
+    assert response.json()['plan_oldest_queued_at']==pytest.approx(now-7200)
     assert 'paused-plan-host' not in response.text
     with Session() as session:
         session.get(User,'admin').role='viewer'
@@ -187,6 +189,36 @@ def test_ready_plan_precedes_future_plan_backoff(admin):
     viewer=admin.get('/api/investigation-status')
     assert viewer.status_code==200
     assert set(viewer.json())=={'pending','oldest','enabled','workspace_paused'}
+
+
+def test_plan_queue_age_counts_only_deferred_plans(admin):
+    """#2767: the oldest queued time covers exactly the jobs counted by plan_deferred."""
+    now=time.time()
+    with Session() as session:
+        session.add(Host(id='age-host',name='age-host',address='192.0.2.10',fingerprint='',state='online'))
+        session.add_all([
+            Job(id='deferred-release',host_id='age-host',action='release-plan',payload={'_ai_deferred':True},next_at=now+60,created=now-500),
+            Job(id='deferred-release-new',host_id='age-host',action='release-plan',payload={'_ai_deferred':True},next_at=now+60,created=now-20),
+            # Not deferred, not queued or not a plan: none of these may set the oldest wait.
+            Job(id='fresh-plan',host_id='age-host',action='security-plan',payload={},next_at=0,created=now-9000),
+            Job(id='done-plan',host_id='age-host',action='startup-plan',payload={'_ai_deferred':True},state='complete',created=now-9000),
+            Job(id='other-job',host_id='age-host',action='scan',payload={'_ai_deferred':True},next_at=0,created=now-9000),
+            Setting(key='worker:heartbeat',value={'seen':now}),
+        ])
+        session.merge(Setting(key='config',value={'ai_enabled':True,'ai_model':'fixture-model'}))
+        session.merge(Setting(key='openai_key',value={'encrypted':seal('fixture-key')}))
+        session.commit()
+    status=admin.get('/api/investigation-status').json()
+    assert status['plan_deferred']==2
+    assert status['plan_oldest_queued_at']==pytest.approx(now-500)
+    rows=status['plan_deferred_by_action']
+    assert rows['release-plan']['oldest_queued_at']==pytest.approx(now-500)
+    assert rows['security-plan']['oldest_queued_at'] is None and rows['startup-plan']['oldest_queued_at'] is None
+    with Session() as session:
+        for identifier in ('deferred-release','deferred-release-new'):session.delete(session.get(Job,identifier))
+        session.commit()
+    status=admin.get('/api/investigation-status').json()
+    assert status['plan_deferred']==0 and status['plan_oldest_queued_at'] is None
 
 
 @pytest.mark.parametrize('include_resumed_server', (False, True))
