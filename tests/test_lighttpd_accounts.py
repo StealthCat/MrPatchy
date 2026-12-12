@@ -235,6 +235,8 @@ def test_agent_inventory_end_to_end(nss, tmp_path, monkeypatch):
     monkeypatch.setattr(agent, 'PERSISTENCE_ROOTS', (str(root),))
     monkeypatch.setattr(agent, 'PERSISTENCE_FILES', ())
     monkeypatch.setattr(agent, 'LIGHTTPD_DIR', str(root))
+    # Keep the walk off the host's package database (#1603 increment 6 queries dpkg for reduced files).
+    monkeypatch.setattr(agent._bridge(), 'rpm_backend', lambda: True)
     result = agent.persistence_inventory(time.monotonic() + 5, cron_jobs=True)
     assert sorted(set(nss)) == [('group', 'lighttpd'), ('passwd', 'lighttpd')]
     inventory = eval(repr(result).replace(str(root), '/etc/lighttpd'))  # noqa: S307 - repr of plain literals produced above

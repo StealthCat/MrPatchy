@@ -275,6 +275,16 @@ def validate_autofs_dpkg(report,entries):
     _validate_dpkg(report,expected,AUTOFS_DPKG_FILES,'autofs')
 
 
+# Reduced /etc/lighttpd/**/*.conf files (#1603 increment 6), the limit app/lighttpd_provenance.MAX_FILES applies.
+LIGHTTPD_DPKG_FILES=128
+
+
+def validate_lighttpd_dpkg(report,entries):
+    """Newer agents on dpkg hosts report the same dpkg-query evidence for every lighttpd configuration file
+    they reduced (``lighttpd`` entries); app/lighttpd_provenance classifies it."""
+    _validate_dpkg(report,{e['path'] for e in entries if 'lighttpd' in e},LIGHTTPD_DPKG_FILES,'lighttpd')
+
+
 def _validate_dpkg(report,expected,max_files,label):
     message=f'Invalid {label} package evidence'
     if not isinstance(report,dict) or set(report)!=REQUEST_KEY_DPKG_KEYS:raise ValueError(message)
@@ -2359,6 +2369,9 @@ def validate(inventory,*,entry_limit=None):
     if 'lvm_dpkg' in inventory:validate_lvm_dpkg(inventory['lvm_dpkg'],entries)
     if 'autofs_dpkg' in inventory:validate_autofs_dpkg(inventory['autofs_dpkg'],entries)
     if 'ifplugd_host' in inventory:validate_ifplugd_host(inventory['ifplugd_host'],entries)
+
+
+    if 'lighttpd_dpkg' in inventory:validate_lighttpd_dpkg(inventory['lighttpd_dpkg'],entries)
     if 'dbus_service_order' in inventory:validate_dbus_service_order(inventory['dbus_service_order'],entries,missing,scope)
     if inventory['state']=='collected' and (gaps or inventory['skipped']):raise ValueError('Persistence coverage contradicts collected state')
 

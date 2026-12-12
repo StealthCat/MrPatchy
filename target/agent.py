@@ -2265,7 +2265,7 @@ def request_key_dpkg(digests,deadline):
 
 def dpkg_evidence(digests,deadline,max_files):
     """Bounded dpkg-query -S/-W evidence for ``digests`` (path -> md5 of the hashed bytes). Shared by the
-    request-key (#1632), LVM cascade (#1599) and autofs (#1375) collectors; the controller classifies the raw output."""
+    request-key (#1632), LVM cascade (#1599), lighttpd (#1603) and autofs (#1375) collectors; the controller classifies the raw output."""
     files=[{'path':path,'md5':digests[path]} for path in sorted(digests)]
     result={'files':files,'search':None,'packages':None,'error':None}
     if len(files)>max_files:
@@ -5321,6 +5321,8 @@ def parse_dhcpd_defaults(data):
 # bin-environment values and credentials, is replaced by a dropped marker. Kept strings use the
 # best-effort credential redaction used for cron commands.
 LIGHTTPD_DIR = '/etc/lighttpd'
+# Reduced /etc/lighttpd files whose dpkg-query evidence is reported (#1603 increment 6); app/lighttpd_provenance.MAX_FILES.
+LIGHTTPD_DPKG_FILES = 128
 LIGHTTPD_TEXT_LIMIT = 1024*1024
 LIGHTTPD_TOKEN_LIMIT = 4000
 LIGHTTPD_STRING_LIMIT = 1024
@@ -6020,7 +6022,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
     visited_roots=set();current_root=None
     entry_bytes=0
     if cron_jobs:report['request_key_order']=[]
-    request_key_md5={};lvm_md5={};autofs_md5={}
+    request_key_md5={};lvm_md5={};autofs_md5={};lighttpd_md5={}
     fail2ban_reports=[]
     # Each fully listed D-Bus service directory's captured *.service names, in readdir() order (#1874 increment 3).
     if cron_jobs:report['dbus_service_order']={}
@@ -6190,6 +6192,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 request_key_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
             if lvm and row['kind']=='regular':
                 lvm_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
+            if 'lighttpd' in row:
+                lighttpd_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
             if (autofs or autofs_config) and row['kind']=='regular' and str(path) in AUTOFS_DPKG_PATHS:
                 autofs_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
         except TimeoutError:raise
@@ -6307,6 +6311,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         report['autofs_dpkg']=dpkg_evidence(autofs_md5,deadline,AUTOFS_DPKG_FILES)
     if cron_jobs and any(row['path']==IFPLUGD_DEFAULTS and 'ifplugd_defaults' in row for row in report['entries']):
         report['ifplugd_host']=ifplugd_host_observation(deadline)
+    if lighttpd_md5 and not _bridge().rpm_backend():
+        report['lighttpd_dpkg']=dpkg_evidence(lighttpd_md5,deadline,LIGHTTPD_DPKG_FILES)
     report['state']='incomplete' if report['gaps'] else 'collected'
     return report
 
