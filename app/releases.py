@@ -8,7 +8,7 @@ import subprocess
 import tarfile
 import time
 from urllib.parse import urlsplit
-from . import ai
+from . import ai, ai_budget
 from . import apt,ssh
 from .db import Base,Setting,config
 from sqlalchemy.orm import Mapped,mapped_column
@@ -280,7 +280,10 @@ def build(s,host,identifier):
         plan.pop('review_progress',None)
         if len(canonical(plan))>3_000_000:raise ValueError('Release plan exceeds 3 MiB')
     except Exception as error:
-        eligible=ai.defer_until(error)
+        over_cap=ai_budget.plan_cap_exceeded(error)
+        # A review larger than the whole cap blocks the plan instead of waiting forever (#2734).
+        eligible=None if over_cap else ai.defer_until(error)
+        if over_cap:error=ValueError(over_cap)
         if eligible is not None:
             store(row,plan);row.state='planning';row.error=getattr(error,'diagnostic',str(error))[:1000];s.commit()
             raise
