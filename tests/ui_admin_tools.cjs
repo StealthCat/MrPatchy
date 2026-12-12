@@ -38,7 +38,7 @@ module.exports=async(page,capture)=>{
  await queryForm.getByRole('button',{name:'Save changes'}).click();
  await queryForm.locator('[role=status]').filter({hasText:'changed; reload'}).waitFor();
  await page.locator('#close-modal').click();
- await page.goto(url('/#servers'));
+ await page.reload();
  await queries.locator('tr',{hasText:'UI overdue openssl'}).getByRole('button',{name:'Delete'}).click();
  await page.getByRole('button',{name:'Delete saved query'}).click();
  await queries.locator('tr',{hasText:'UI overdue openssl'}).waitFor({state:'detached'});
@@ -47,7 +47,7 @@ module.exports=async(page,capture)=>{
  const created=await page.request.post(url('/api/fleet/queries'),{headers:{'X-CSRF-Token':await csrf()},data:{name:'UI long overdue',filter:compliance}});
  assert.equal(created.status(),200);const saved=await created.json();
  const before=await (await page.request.get(url('/api/fleet/queries/'+saved.id+'/results'))).json();
- await page.goto(url('/#servers'));
+ await page.reload();
  const complianceRow=queries.locator('tr',{hasText:'UI long overdue'});
  assert.match(await complianceRow.textContent(),/compliance is overdue · an update 31\+ days past its deadline/);
  await complianceRow.getByRole('button',{name:'Edit'}).click();
@@ -116,7 +116,6 @@ module.exports=async(page,capture)=>{
  await page.locator('#server-freeze').filter({hasText:'No change freeze applies to this server now'}).waitFor();
 
  // Application probes on the server Maintenance tab.
- await page.goto(url('/#servers/'+encodeURIComponent(host)+'/maintenance'));
  const probes=page.locator('#server-app-probes');
  await probes.getByRole('heading',{name:'Application probes'}).waitFor();
  await probes.getByRole('button',{name:'+ Add probe'}).click();
