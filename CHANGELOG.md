@@ -1,3 +1,10 @@
+## 1.228.1 — 2026-12-12
+
+1. [PR #2124](https://github.com/StealthCat/MrPatchy/pull/2124) — Route process triage through an explicitly activated triage_first model.
+2. [PR #2117](https://github.com/StealthCat/MrPatchy/pull/2117) — Route update-importance scoring through explicitly activated feature models.
+
+Integrated in [PR #2899](https://github.com/StealthCat/MrPatchy/pull/2899). Route scoring and investigation calls through explicitly activated models. Follow-up shares the investigation model. Existing default routes remain intact.
+
 ## 1.228.0 — 2026-12-12
 
 1. [PR #2885](https://github.com/StealthCat/MrPatchy/pull/2885) — Persist firmware operation intent and reject unsafe replays.
