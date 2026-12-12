@@ -76,8 +76,8 @@ def test_unwired_rows_name_contracts_with_no_startup_files_import():
     evaluation = (ROOT / 'app' / 'startup_inventory.py').read_text(encoding='utf-8')
     evaluation += (ROOT / 'app' / 'persistence.py').read_text(encoding='utf-8')
     unwired = {
-        '1237': 'tuned_profiles', '1271': 'cloud_init_scripts', '1405': 'gdm_scripts',
-        '1874': 'dbus_system_activation', '1887': 'exim_commands', '1932': 'mercurial_system_config',
+        '1237': 'tuned_profiles',
+        '1887': 'exim_commands', '1932': 'mercurial_system_config',
     }
     status = {row[0][2:row[0].index(']')]: row[2] for row in startup_rows()}
     assert {n for n, s in status.items() if s == 'Partial (unwired)'} == set(unwired)
@@ -86,6 +86,37 @@ def test_unwired_rows_name_contracts_with_no_startup_files_import():
         assert not re.search(imported, evaluation), module
 
 
-def test_remaining_347_scope_is_still_stated():
-    assert 'not yet indexed' in MATRIX
-    assert 'Remaining: index the other roadmap issues #512 onward.' in MATRIX
+def test_newly_connected_evaluators_have_runtime_calls_and_release_evidence():
+    evaluation = (ROOT / 'app' / 'startup_inventory.py').read_text(encoding='utf-8')
+    rows = {row[0].split(']')[0][2:]: row for row in startup_rows()}
+    for issue, call, pr in (
+        ('1271', 'cloud_init_scripts.assess(', '2145'),
+        ('1405', 'gdm_scripts.evaluate(', '2148'),
+        ('1874', 'dbus_system_activation.assess(', '2127'),
+    ):
+        assert call in evaluation
+        assert rows[issue][2] == 'Partial'
+        assert pr in {number for number, _, _ in PR.findall(rows[issue][3])}
+
+
+def test_roadmap_history_is_separate_from_current_coverage():
+    current, history = MATRIX.split('## Closed roadmap history from #512 onward')
+    assert {'513', '515', '702', '1969'} <= set(ROW.findall(current))
+    archived = [int(n) for n in ROW.findall(history)]
+    assert archived == sorted(archived)
+    assert {512, 570, 2717, 2757} <= set(archived)
+    for line in history.splitlines():
+        if ROW.match(line):
+            assert len(cells(line)) == 3
+            assert cells(line)[-1] in {'Closed', 'Retired'}
+
+
+def test_release_evidence_is_consistent_with_snapshot():
+    # Only inspect releases through the documented snapshot. Later merges
+    # should not invalidate historical references.
+    snapshot = re.search(r'Status through \[v([\d.]+)\]', MATRIX).group(1)
+    assert '## ' + snapshot + ' ' in CHANGELOG
+    for pr, link, version in set(PR.findall(MATRIX)):
+        assert pr == link
+        assert changelog_version(int(pr)) == version, (pr, version)
+        assert tuple(map(int, version.split('.'))) <= tuple(map(int, snapshot.split('.')))
