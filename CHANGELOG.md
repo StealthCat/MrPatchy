@@ -1,3 +1,9 @@
+## 1.226.6 — 2026-12-12
+
+1. [PR #2330](https://github.com/StealthCat/MrPatchy/pull/2330) — Add annually recurring holiday change freezes in an explicit timezone.
+
+Integrated in [PR #2864](https://github.com/StealthCat/MrPatchy/pull/2864). Adds a recurring holiday calendar alongside existing absolute change freezes.
+
 ## 1.226.5 — 2026-12-12
 
 1. [PR #2380](https://github.com/StealthCat/MrPatchy/pull/2380) — Persist scoped incident suppressions with an administrator API.
