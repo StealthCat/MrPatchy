@@ -1,3 +1,9 @@
+## 1.227.13 — 2026-12-12
+
+1. [PR #2476](https://github.com/StealthCat/MrPatchy/pull/2476) — Rotate read-only service tokens with a bounded overlap and show their effective permissions.
+
+Integrated in [PR #2895](https://github.com/StealthCat/MrPatchy/pull/2895). Adds bounded overlap for read-only service token rotation.
+
 ## 1.227.12 — 2026-12-12
 
 1. [PR #2496](https://github.com/StealthCat/MrPatchy/pull/2496) — Report /readyz not ready when the instance key is unusable or mismatched.
