@@ -1,3 +1,9 @@
+## 1.228.14 — 2026-12-12
+
+1. [PR #2160](https://github.com/StealthCat/MrPatchy/pull/2160) — Read rsnapshot include_conf files below /etc and evaluate them in Startup Files.
+
+Integrated in [PR #2925](https://github.com/StealthCat/MrPatchy/pull/2925). Evaluate bounded /etc rsnapshot includes in Startup Files.
+
 ## 1.228.13 — 2026-12-12
 
 1. [PR #2161](https://github.com/StealthCat/MrPatchy/pull/2161) — Read /etc/gitconfig includes below /etc and evaluate them in Startup Files.
