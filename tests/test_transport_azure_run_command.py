@@ -266,6 +266,7 @@ def test_nothing_imports_the_module_yet():
         'transport_azure_blob_transfer.py',
         'transport_azure_discovery.py',
         'transport_azure_run_command.py',
+        'transport_azure_run_command_cleanup.py',
         'transport_azure_run_command_request.py',
         'transport_azure_vm_readiness.py',
     }
