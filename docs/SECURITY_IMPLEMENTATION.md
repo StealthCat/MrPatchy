@@ -3018,8 +3018,10 @@ says deferred work is kept rather than discarded, and links to `#settings/ai`.
   acknowledgement semantics are unchanged.
 - **Limitation:** near-exhaustion is not detected. When some headroom remains
   but it is smaller than the next call's quote, admission defers that call
-  without a notification, because no call payload is available here. Other
-  blocker producers (missing key, unknown pricing, provider backoff) remain open.
+  without a notification, because no call payload is available here. The other
+  blocker producers are now delivered: missing or unreadable saved key
+  (worker checkpoint #769), unpriced saved model (#735) and shared provider
+  backoff (#696); see #2717.
 
 Worker checkpoint #1281 updates the exhausted-cap notification. The configured
 budget boundary is a time to recheck. Spend from an earlier window can still
@@ -4940,7 +4942,8 @@ The following are unchanged:
 - Backoff timing, admission, Clear semantics, read/dismiss/acknowledgement and
   response authorization stay as they were.
 
-Missing-key and unknown-pricing blocker producers remain open.
+The missing-key (worker checkpoint #769) and unknown-pricing (#735) blocker
+producers are now delivered; see #2717.
 
 
 ### Durable cross-server process-triage fairness — worker checkpoint #388
