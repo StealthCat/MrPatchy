@@ -250,6 +250,15 @@ dialog::backdrop { background: #030d16b8; backdrop-filter: blur(8px); }
 .login-card { width: 100%; padding: 38px; border: 1px solid var(--line-bright); border-radius: 26px; background: linear-gradient(145deg, #2c485187, #152b37de); box-shadow: var(--shadow); }.login-greeting { display: block; margin-bottom: 24px; }.login-card h1 { font-size: 30px; margin: 12px 0; }.login-card h1 span { color: var(--mint); }.login-card p { color: var(--muted); font-size: 13px; margin-bottom: 28px; }.login-card .eyebrow { font-size: 8px; letter-spacing: 1.3px; }.login-card button { width: 100%; margin-top: 10px; }.login-card>a { display: block; text-align: center; margin-top: 20px; color: var(--mint); font-size: 13px; text-decoration: underline; text-underline-offset: 4px; }
 .login-footnote { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 10px; color: var(--muted); }.login-footnote .icon { width: 15px; height: 15px; }#login-error { display: block; color: var(--red); margin-top: 12px; }
 /* Patch calendar */
+#patch-readiness .schedule-stats {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  overflow-wrap: anywhere;
+  margin-block: 18px;
+}
+#patch-readiness .schedule-stats strong { font-size: 20px; }
+#patch-readiness .schedule-stats p { margin-top: 4px; }
+#patch-readiness summary { cursor: pointer; }
+#patch-readiness .table-wrap { margin-block: 12px; }
 .schedule-stats { display: grid; grid-template-columns: 1fr 1fr 2fr; gap: 16px; }.schedule-stats strong { display: block; font-size: 32px; color: var(--mint); margin: 8px 0; }.schedule-stats .eyebrow { font-size: 9px; letter-spacing: 1px; }.schedule-stats p { margin: 14px 0 0; }
 .schedule-list { display: grid; gap: 16px; }.schedule-item { display: flex; justify-content: space-between; align-items: start; gap: 16px; border-top: 1px solid var(--line); padding-top: 18px; }.schedule-item h3 { margin-bottom: 8px; }.schedule-item p { margin: 6px 0; }
 #patch-calendar { overflow: auto; max-height: 760px; border: 1px solid var(--line); border-radius: 14px; margin-bottom: 14px; }
