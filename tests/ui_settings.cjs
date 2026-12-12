@@ -162,7 +162,11 @@ module.exports=async(page,capture)=>{
   for(const section of ['ai','patching','database','https','history']){
    await page.locator('[href="#settings/'+section+'"]').first().click();
    await page.waitForFunction(section=>document.querySelector('.settings-nav [aria-current=page]')?.getAttribute('href')==='#settings/'+section,section);
-   if(section==='database')await page.locator('#database-form').waitFor();
+   if(section==='database'){
+    await page.locator('#database-form').waitFor();
+    // A long database path must fit even when the test controller has a short name.
+    await page.locator('#database-settings > p').first().evaluate(p=>p.append('/'+'x'.repeat(100)+'.sqlite'));
+   }
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,section+' overflows at '+width);
   }
  }
