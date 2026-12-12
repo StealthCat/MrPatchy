@@ -1,3 +1,9 @@
+## 1.228.0 — 2026-12-12
+
+1. [PR #2885](https://github.com/StealthCat/MrPatchy/pull/2885) — Persist firmware operation intent and reject unsafe replays.
+
+Integrated in [PR #2897](https://github.com/StealthCat/MrPatchy/pull/2897). Adds an operation journal keyed by the reviewed request digest. Prepare the new table on the controller before starting strict workers. This does not authorize or dispatch work.
+
 ## 1.227.13 — 2026-12-12
 
 1. [PR #2476](https://github.com/StealthCat/MrPatchy/pull/2476) — Rotate read-only service tokens with a bounded overlap and show their effective permissions.
