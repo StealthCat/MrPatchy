@@ -271,7 +271,7 @@ def ready():
     # Readiness for load balancers; /healthz stays liveness-only. Fixed reason codes only.
     from . import readiness
     from .db import Base
-    status,body=readiness.readiness(engine,Base.metadata)
+    status,body=readiness.readiness(engine,Base.metadata,key_check=readiness.instance_key_check)
     return JSONResponse(body,status_code=status,headers={'Cache-Control':'no-store'})
 class Login(BaseModel):
     username:str=Field(default='admin',pattern=r'^[A-Za-z0-9_.-]{1,64}$')
