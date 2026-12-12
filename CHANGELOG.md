@@ -1,3 +1,9 @@
+## 1.228.11 — 2026-12-12
+
+1. [PR #2146](https://github.com/StealthCat/MrPatchy/pull/2146) — Capture Mercurial prefix configuration directories as built-in startup scope.
+
+Integrated in [PR #2919](https://github.com/StealthCat/MrPatchy/pull/2919). Include Mercurial prefix directories in built-in startup scope.
+
 ## 1.228.10 — 2026-12-12
 
 1. [PR #2295](https://github.com/StealthCat/MrPatchy/pull/2295) — Capture Dovecot packaged protocol includes as built-in startup scope.

@@ -2336,6 +2336,9 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         # to choose the modules (pam_exec.so, pam_namespace.so) it loads and runs on each
                         # authentication and session. Metadata and SHA-256 only.
                         '/etc/pam.d',
+                        # Mercurial prefix configuration (#1932 increment 3): <prefix>/etc/mercurial beside an hg
+                        # in /usr/local/bin or /usr/bin, read before /etc/mercurial. Metadata and SHA-256 only.
+                        '/usr/local/etc/mercurial','/usr/etc/mercurial',
                         '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/request-key.d',
                         '/etc/clamav','/etc/clamd.d','/etc/freshclam.conf','/etc/dovecot',
                         # Dovecot's packaged protocol includes (#1620 increment 4). Metadata and SHA-256 only.
