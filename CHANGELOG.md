@@ -1,3 +1,9 @@
+## 1.227.8 — 2026-12-12
+
+1. [PR #2174](https://github.com/StealthCat/MrPatchy/pull/2174) — Mark budget reservations sent or uncertain without the fleet budget lock.
+
+Integrated in [PR #2884](https://github.com/StealthCat/MrPatchy/pull/2884). Sent and uncertain transitions retain budget accounting.
+
 ## 1.227.7 — 2026-12-12
 
 1. [PR #2211](https://github.com/StealthCat/MrPatchy/pull/2211) — Persist follow-up AI evidence without the fleet admission lock.
