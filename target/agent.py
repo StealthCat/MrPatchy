@@ -1423,10 +1423,18 @@ def parse_dbus_service(data):
     return result
 
 
+# Mercurial prefix configuration (#1932 increment 3): Mercurial 6.7 scmposix.systemrcpath reads
+# <prefix>/etc/mercurial (hgrc and hgrc.d/*.rc) before /etc/mercurial, where <prefix> is the parent of
+# the directory of argv[0] as invoked (never the symlink-resolved binary). The standard PATH directories
+# give /usr/local (hg in /usr/local/bin or /usr/local/sbin) and /usr (hg in /usr/bin or /usr/sbin); /bin
+# and /sbin give / and are skipped. Metadata and SHA-256 only. Built-in only while no saved custom path
+# overlaps them, so a saved custom /usr, /usr/local or /usr/local/etc keeps its own walk.
+MERCURIAL_PREFIX_ROOTS = ('/usr/local/etc/mercurial','/usr/etc/mercurial')
 # Explicit scope only: this inventory is not a complete enumeration of persistence.
 PERSISTENCE_ROOTS = ('/etc/systemd/system','/etc/cron.d','/etc/cron.daily',
                      '/etc/cron.hourly','/etc/cron.weekly','/etc/cron.monthly',
                      '/var/spool/cron','/etc/init.d','/etc/profile.d','/etc/request-key.d','/etc/mercurial',
+                     *MERCURIAL_PREFIX_ROOTS,
                      '/etc/clamav','/etc/clamd.d','/etc/dovecot','/usr/share/dovecot/protocols.d',
                      '/etc/swanctl','/etc/strongswan',
                      '/etc/strongswan.d','/etc/ipsec.d',
@@ -1584,6 +1592,9 @@ def validate_custom_paths(paths):
     # Dovecot's packaged protocol includes (#1620 increment 4) step aside the same way, so a saved custom
     # /usr, /usr/share or /usr/share/dovecot keeps its own walk.
     step_aside+=(DOVECOT_PROTOCOLS_DIR,)
+    # The Mercurial prefix directories (#1932 increment 3) step aside the same way, so a saved custom
+    # /usr, /usr/local or /usr/local/etc keeps its own walk.
+    step_aside+=MERCURIAL_PREFIX_ROOTS
     selected=[p for p in PERSISTENCE_ROOTS if p not in step_aside]+list(PERSISTENCE_FILES)
     for value in paths:
         if promoted_custom_path(value):
@@ -6056,6 +6067,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 # Only top-level *.service files, never a walk of /usr or /lib (#1874 increment 2).
                 if value in scope and value not in paths:dbus_service_files(report,deadline,gap,capture,value,cron_jobs)
                 continue
+            # A saved custom path at, inside or above it walks the Mercurial prefix directory instead.
+            if value in MERCURIAL_PREFIX_ROOTS and (value not in scope or value in paths):continue
             # A saved custom path at, inside or above it walks the generated Exim directory instead.
             if value==EXIM_GENERATED_ROOT and (value not in scope or value in paths):continue
             # Saved custom paths this root now covers keep their own traversal depth.
