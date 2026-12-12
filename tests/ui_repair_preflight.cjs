@@ -7,7 +7,9 @@ module.exports=async(page,hosts)=>{
  const repair=async route=>{repairs++;assert.equal(route.request().method(),'POST');assert.equal(route.request().postData()||'','');await route.fulfill({json:{job_id:'repair-1'}});};
  await page.route('**/api/hosts/'+id+'/patch-preflight',preflight);
  await page.route('**/api/hosts/'+id+'/actions/repair',repair);
- const manage=async()=>{if(await page.evaluate(()=>document.querySelector('#modal').open))await page.keyboard.press('Escape');await page.locator('[data-nav=servers]').click();await page.locator('#content').getByText(hosts[0].name,{exact:true}).waitFor();await page.getByRole('button',{name:'Manage ↗'}).first().click();await page.locator('#repair-packages').waitFor();};
+ const manage=async()=>{if(await page.evaluate(()=>document.querySelector('#modal').open))await page.keyboard.press('Escape');await page.locator('[data-nav=servers]').click();// The previous overview can still show the same name twice during navigation.
+  const card=page.locator('.server-directory-card').filter({has:page.locator('.server-name[href="#servers/'+id+'/overview"]')});
+  await card.getByRole('button',{name:'Manage ↗'}).click();await page.locator('#repair-packages').waitFor();};
  try{
   // Warning: the fixed server text is shown, escaped, and the repair request is unchanged.
   answer={state:'attention',threshold_percent:10,collected:now-60,warnings:[{code:'var-space-low',title:'The /var file system space is low',guidance:'Free space under /var. <b>x</b>',available_percent:2}],gaps:['These warnings are advisory.']};
