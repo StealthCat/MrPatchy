@@ -25,7 +25,7 @@ from .db import Session, engine, Host, Package, Behavior, Job, Setting, Audit, I
 from .security import password_hash, verify, token_hash, seal, needs_rehash, derive_key
 from . import ssh, apt, worker, tls, scheduling, ai, ai_runs, update_scores, install_times, package_history, packages as package_backend
 from . import ai_connection_inventory as ai_connections
-from . import asset_groups, host_assets
+from . import asset_groups, host_assets, cert_watch
 from . import service_tokens
 from starlette.concurrency import run_in_threadpool
 from .http_security import RequestSizeLimit
@@ -2025,6 +2025,17 @@ def patch_settings_save(body:PatchSettingsInput,user=Depends(admin_user)):
 @app.put('/api/settings/history')
 def history_settings_save(body:HistorySettingsInput,user=Depends(admin_user)):
     return save_settings_section(body.model_dump(),'history')
+
+@app.get('/api/settings/certificate-watch')
+def certificate_watch_view(user=Depends(admin_user)):
+    """Stored certificate watch list (#2439); nothing is collected from servers yet."""
+    with Session() as s:return cert_watch.current(s)
+
+@app.put('/api/settings/certificate-watch')
+def certificate_watch_save(body:cert_watch.WatchInput,user=Depends(admin_user)):
+    with worker.Lock('settings-cert-watch'):
+        with Session() as s:
+            result=cert_watch.save(s,body,user['username']);s.commit();return result
 
 class ProviderBackoffClearInput(BaseModel):
     model_config={'extra':'forbid','str_strip_whitespace':True}

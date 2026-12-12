@@ -294,6 +294,8 @@ EXPECTED_ROLES = {
     ('GET','/api/settings/database'):'admin',
     ('PUT','/api/settings/database'):'admin',
     ('POST','/api/settings/database/test'):'admin',
+    ('GET','/api/settings/certificate-watch'):'admin',
+    ('PUT','/api/settings/certificate-watch'):'admin',
     ('PUT','/api/settings/history'):'admin',
     ('PUT','/api/settings/patching'):'admin',
     ('POST','/api/settings/service-tokens'):'admin',
