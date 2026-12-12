@@ -1285,8 +1285,8 @@ def start():
     stop.clear()
     t=threading.Thread(target=loop,daemon=True); t.start(); return t
 
-if __name__=='__main__':
-    from . import operations
+def main():
+    """Standalone worker startup (``python -m app.worker``); callable so tests cover it (#2485)."""
     from .db import init
     import signal
     logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(name)s %(message)s')
@@ -1301,3 +1301,6 @@ if __name__=='__main__':
         signal.signal(signal.SIGTERM,lambda *args:stop.set())
         signal.signal(signal.SIGINT,lambda *args:stop.set())
         loop(role="worker")
+
+if __name__=='__main__':
+    main()
