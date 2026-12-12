@@ -1,3 +1,7 @@
+## 1.216.0 — 2026-12-12
+
+1. [PR #2635](https://github.com/StealthCat/MrPatchy/pull/2635): Adds a pure, bounded workload-to-process attribution contract that links only matching boot ID, PID namespace, PID and start time, carries inventory gaps forward, and reports malformed workload rows instead of aborting valid-peer attribution. Compatibility: additive, unwired code; no schema, API, authentication, scheduling, collector, UI or response-authorization change. Limits: the contract is not connected to the collector, storage, API or UI; per-PID collection, service attribution and dependency/SBOM/advisory work remain in #336. (Fixes #2577; Fixes #2626.)
+
 ## 1.215.1 — 2026-12-12
 
 1. [PR #2731](https://github.com/StealthCat/MrPatchy/pull/2731): Update scoring now blocks a batch whose conservative reservation exceeds the whole daily AI spend cap, with a cap/quote explanation; it appears in the existing blocked count and notification and can be explicitly retried after an administrator raises the cap. A refusal caused only by remaining headroom still defers until reset. Compatibility: the shared refusal keeps its behavior and gains optional `cap_exceeded` metadata; no schema, API, roles, scheduling, notification-producer or response-authorization change. Limits: a blocked batch stays together; raising cap alone requires **Retry blocked scores** (a model/key change re-admits it), and splitting batches is out of scope. Previously deferred rows in this condition become blocked when selected after reset. (Fixes #2730.)
