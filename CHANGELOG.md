@@ -1,3 +1,9 @@
+## 1.229.13 — 2026-12-12
+
+1. [PR #2235](https://github.com/StealthCat/MrPatchy/pull/2235) — Bump httpx from 0.28.1 to 0.29.0.
+
+Integrated in [PR #2959](https://github.com/StealthCat/MrPatchy/pull/2959). Refresh HTTPX and the hashed runtime lock.
+
 ## 1.229.12 — 2026-12-12
 
 1. [PR #2234](https://github.com/StealthCat/MrPatchy/pull/2234) — Bump uvicorn from 0.54.0 to 0.55.0.
