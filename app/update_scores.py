@@ -418,6 +418,26 @@ def _legacy_scoring_blocked(settings, now):
     ).offset(limit - 1).limit(1).exists()
 
 
+class RouteBlocked(ValueError):
+    """The batch's checked model route changed or became unsendable; nothing was sent."""
+
+
+def route(session, cfg, frozen=None):
+    """The checked update_scoring model route; raises ValueError before any AI call (#1939)."""
+    from . import ai_connection_inventory as connections
+    return connections.check_transmission(cfg, connections.active_routes(session), 'update_scoring', frozen)
+
+
+def scoring_model(session, cfg):
+    """The model new update-scoring batches use: an active feature override, else ``ai_model``.
+
+    Blocked-score signatures bind this model, so activating or removing an
+    override makes scores blocked under the previous model eligible again."""
+    from . import ai_connection_inventory as connections
+    resolved = connections.resolve(cfg, connections.active_routes(session), 'update_scoring')
+    return resolved['route']['model'] if resolved['ok'] else cfg.get('ai_model')
+
+
 def _scoring_configured(settings, credential_saved):
     return bool(settings['ai_enabled'] and settings['ai_updates_enabled']
                 and settings['ai_model'] and credential_saved)
@@ -511,7 +531,12 @@ def run_one(*, group=None):
             secret = settings.get('openai_key')
             now = time.time()
             if not _scoring_configured(cfg, bool(secret)):return
-            signature=ai_retry.configuration_signature(cfg['ai_model'],secret.value)
+            try:
+                frozen = route(s, cfg)
+            except ValueError:
+                return
+            model = frozen['model']
+            signature=ai_retry.configuration_signature(model,secret.value)
             if cfg['ai_control_mode'] == 'legacy' and s.scalar(select(_legacy_scoring_blocked(cfg, now))):
                 return
             admission_started = perf_counter()
@@ -537,7 +562,7 @@ def run_one(*, group=None):
                 host_ids.add(host.id)
                 # A stopped worker may leave this attempt without a run link.
                 # It is eligible at the normal retry time and only runs after linkage.
-                row.state='pending';row.attempted=now;row.next_at=0;row.model=cfg['ai_model'];row.score=None;row.configuration=''
+                row.state='pending';row.attempted=now;row.next_at=0;row.model=model;row.score=None;row.configuration=''
                 batch.append({'id':key,**evidence(host,package)})
                 availability.append(package.available_since)
                 if len(batch)>=5:break
@@ -560,12 +585,17 @@ def run_one(*, group=None):
             ai_policy.require(host_ids)
             key=unseal(encrypted)
             with Session() as s:
+                # Settings can change while waiting for policy or the host queue gate.
+                try:
+                    route(s, config_from_setting(s.get(Setting, 'config')), frozen)
+                except ValueError as error:
+                    raise RouteBlocked(str(error)) from error
                 # Publish the diagnostic run only if every pending attempt
                 # can be bound to it in the same transaction.
                 linked = _write_owned(s, ids, now, '', state='running', run_id=new_run_id)
                 if linked != len(ids):
                     raise RuntimeError('Could not link every admitted package score to its run.')
-                ai_runs.stage_run(s, 'update_scoring', cfg['ai_model'], subject=subject,
+                ai_runs.stage_run(s, 'update_scoring', model, subject=subject,
                                   host_ids=host_ids, run_id=new_run_id)
                 s.commit()
             linked_run = new_run_id
@@ -575,7 +605,7 @@ def run_one(*, group=None):
                 # Publish exact ownership before another batch may select.
                 admission.close()
             _execute_admitted_batch(
-                linked_run, cfg['ai_model'], key, batch, host_ids, now=now,
+                linked_run, model, key, batch, host_ids, now=now,
                 availability=availability, admission_seconds=admission_seconds,
             )
         except Exception as error:
@@ -592,7 +622,8 @@ def run_one(*, group=None):
                     configuration=signature if blocked else '',
                     explanation=(deferred_explanation(error) if deferred else
                         over_cap_explanation(*exceeded) if exceeded is not None else
-                        blocked_explanation(error) if blocked else ai_runs.safe_error(error)))
+                        blocked_explanation(error) if blocked else
+                        str(error)[:2000] if isinstance(error, RouteBlocked) else ai_runs.safe_error(error)))
                 s.commit()
             if deferred:ai_runs.defer(linked_run,next_at)
 

@@ -48,14 +48,24 @@ class TriageRetry(Base):
 
 
 def configuration(s, *, settings=None):
+    from . import ai_connection_inventory as routes
+    keys = ('config', 'openai_key', routes.ACTIVE_ROUTES_KEY)
+    snapshot = {row.key: row for row in s.scalars(select(Setting).where(Setting.key.in_(keys)))}
     if settings is None:
-        rows = s.scalars(select(Setting).where(Setting.key.in_(('config', 'openai_key'))))
-        snapshot = {row.key: row for row in rows}
         settings = config_from_setting(snapshot.get('config'))
-        key = snapshot.get('openai_key')
-    else:
-        key = s.get(Setting, 'openai_key')
-    return configuration_signature(settings['ai_model'], key.value if key else None)
+    key = snapshot.get('openai_key')
+    active = snapshot.get(routes.ACTIVE_ROUTES_KEY)
+    return configuration_signature(triage_model(settings, active.value if active else None),
+                                   key.value if key else None)
+
+
+def triage_model(settings, active):
+    """The routed investigation model, or None when its route cannot be sent (#1939)."""
+    from . import ai_connection_inventory as routes
+    try:
+        return routes.triage_model(settings, active)
+    except ValueError:
+        return None
 
 
 def configuration_signature(model,key_value):
