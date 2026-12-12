@@ -173,6 +173,9 @@ def reserve(payload):
                     policy_wait=True,retry_after=max(0,reset-now))
                 # Persist the reset observed at admission even if the caller records the wait later.
                 error.budget_wait_until=reset
+                # A quote above the whole cap can never fit in any window (#2730). Callers
+                # that can block the subject read this; the wait itself is unchanged.
+                error.cap_exceeded=(amount,cap) if amount>cap else None
                 raise error
             from . import ai_runs
             row=BudgetEntry(id=str(uuid.uuid4()),run_id=ai_runs.active.get() or '',created=now,updated=now,

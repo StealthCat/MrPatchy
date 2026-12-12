@@ -55,6 +55,23 @@ TOKEN_BUDGET_EXPLANATION=('The AI model used its whole response token budget bef
     'Changing the API key does not help.')
 
 
+def over_cap(error):
+    """Return (quote, cap) when a batch's own reservation exceeds the whole daily cap (#2730).
+
+    Capped admission refuses such a batch as a wait until the reset, but no window can
+    ever admit it, so scoring blocks it like process triage does (#1003) instead of
+    deferring it every day.
+    """
+    exceeded=getattr(error,'cap_exceeded',None) if isinstance(error,ai.AIError) else None
+    return exceeded if isinstance(exceeded,tuple) and len(exceeded)==2 else None
+
+
+def over_cap_explanation(quote,cap):
+    return (f'The daily spend cap (${cap:.4f}) is smaller than this scoring batch\'s conservative reservation '
+        f'(${quote:.4f}), so it can never be admitted. Nothing was reserved or sent. Raise the cap or change the '
+        'model, then use Retry blocked scores. The exact package evidence remains queued; other updates continue.')
+
+
 def blocked_explanation(error):
     """Explanation stored on every package of a blocked batch (#1162)."""
     cause=getattr(error,'cause',None)
@@ -528,16 +545,18 @@ def run_one(*, group=None):
             )
         except Exception as error:
             delay=getattr(error,'retry_after',0) if isinstance(error,ai.AIError) else 0
-            deferred=(isinstance(delay,(int,float)) and math.isfinite(delay) and delay>0 and
+            exceeded=over_cap(error)
+            deferred=(exceeded is None and isinstance(delay,(int,float)) and math.isfinite(delay) and delay>0 and
                 (error.policy_wait or error.transient))
             next_at = ai.defer_until(error) if deferred else 0
-            blocked=not deferred and blocked_by(error)
+            blocked=exceeded is not None or (not deferred and blocked_by(error))
             with Session() as s:
                 # Only rows still owned by this exact attempt take its outcome.
                 _write_owned(s, ids, now, linked_run,
                     state='deferred' if deferred else 'blocked' if blocked else 'error', next_at=next_at,
                     configuration=signature if blocked else '',
                     explanation=('Queued until shared AI eligibility; no evidence was discarded.' if deferred else
+                        over_cap_explanation(*exceeded) if exceeded is not None else
                         blocked_explanation(error) if blocked else ai_runs.safe_error(error)))
                 s.commit()
             if deferred:ai_runs.defer(linked_run,next_at)
