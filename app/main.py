@@ -3103,6 +3103,7 @@ def recovery_policy(host_id:str,body:RecoveryPolicy,user=Depends(admin_user)):
             guidance=ROLLBACK_ADAPTER_GUIDANCE.get(reason) if isinstance(reason,str) else None
             raise HTTPException(409,guidance or 'The target did not confirm a rollback adapter at /etc/mrpatchy/rollback. Check that a root-owned executable is installed on this server.')
         if body.reboot and not status['systemd']:raise HTTPException(409,'Automatic reboot requires systemd')
+        s.merge(Setting(key='rollback-check:'+host_id,value={'adapter':status.get('rollback_adapter') is True,'at':time.time()}))
         s.merge(Setting(key='recovery:'+host_id,value=body.model_dump()));audit(s,'set recovery policy',host_id);s.commit()
     return {'ok':True,'capabilities':status}
 
@@ -3297,6 +3298,19 @@ def decide_release(host_id:str,plan_id:str,body:ReleaseDecision,user=Depends(adm
         job=Job(id=str(uuid.uuid4()),host_id=host_id,action='release-upgrade',payload={'_host_revision':s.get(Host,host_id).lifecycle_revision,'plan_id':row.id,'digest':row.digest,'_actor':user['username']})
         row.job_id=job.id;row.state='approved';s.add(job);audit(s,'approve distribution upgrade',user['username']+' '+row.id+' '+row.digest);s.commit()
         return {'state':row.state,'job_id':job.id}
+
+
+@app.get('/api/schedules/insights')
+def patch_insights_view(offset:int=0,user=Depends(admin_user)):
+    from .patch_insights import dashboard
+    if not 0<=offset<=2147483647:raise HTTPException(400,'Invalid offset')
+    with Session() as s:return dashboard(s,offset)
+
+
+@app.post('/api/schedules/preview')
+def patch_conflicts(body:scheduling.ScheduleInput,exclude:str='',user=Depends(admin_user)):
+    from .patch_insights import conflicts
+    with Session() as s:return conflicts(s,body.model_dump(),exclude)
 
 
 @app.get('/api/schedules')
