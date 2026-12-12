@@ -1,3 +1,9 @@
+## 1.229.2 — 2026-12-12
+
+1. [PR #2467](https://github.com/StealthCat/MrPatchy/pull/2467) — Collect sudoers posture evidence read-only through the bridge.
+
+Integrated in [PR #2937](https://github.com/StealthCat/MrPatchy/pull/2937). Collect bounded sudo policy evidence via updated bridges.
+
 ## 1.229.1 — 2026-12-12
 
 1. [PR #2455](https://github.com/StealthCat/MrPatchy/pull/2455) — Collect administrator-listed certificate files read-only through the bridge.
