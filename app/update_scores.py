@@ -74,6 +74,9 @@ def over_cap_explanation(quote,cap):
 
 
 DEFERRED_EXPLANATION='Queued until shared AI eligibility; no evidence was discarded.'
+# Every daily-cap headroom deferral explanation starts with this text (#2733). The
+# scoring queue summary counts those waits by this prefix (#2772), so keep one copy.
+HEADROOM_EXPLANATION_PREFIX='This scoring batch needs a conservative reservation of $'
 
 
 def headroom_wait(error):
@@ -93,7 +96,7 @@ def deferred_explanation(error):
     try:
         reset=datetime.fromtimestamp(wait['reset'],timezone.utc).isoformat().replace('+00:00','Z')
         money=ai_budget._money
-        return (f'This scoring batch needs a conservative reservation of ${money(wait["quote"])}, more than the '
+        return (f'{HEADROOM_EXPLANATION_PREFIX}{money(wait["quote"])}, more than the '
             f'${money(wait["remaining"])} that remained of the shared daily AI spend cap of ${money(wait["cap"])} '
             f'({wait["timezone"]} day) when it was admitted. Nothing was reserved or sent. It stays queued, deferred '
             f'and not discarded, until the reset at {reset}, until enough headroom is released, or until an '
