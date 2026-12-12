@@ -1,3 +1,9 @@
+## 1.229.5 — 2026-12-12
+
+1. [PR #2148](https://github.com/StealthCat/MrPatchy/pull/2148) — Evaluate GDM login scripts in Startup Files from stored metadata.
+
+Integrated in [PR #2943](https://github.com/StealthCat/MrPatchy/pull/2943). Evaluate GDM login scripts from the stored inventory.
+
 ## 1.229.4 — 2026-12-12
 
 1. [PR #2145](https://github.com/StealthCat/MrPatchy/pull/2145) — Evaluate the agent's cloud-init script listing in Startup Files.
