@@ -50,14 +50,17 @@ def delivery_receipt(spool, stale=False):
     batches = count(spool.get('acknowledged_batches'))
     last = count(spool.get('last_acknowledged_at'))
     reported = spool.get('reported_at')
-    unavailable = {'status': UNAVAILABLE, 'acknowledged_batches': None, 'last_acknowledged_at': None}
+    unavailable = {'status': UNAVAILABLE, 'acknowledged_batches': None,
+                   'last_acknowledged_at': None, 'oldest_batch_delay_ms': None}
     if not valid_timestamp(reported):
         return unavailable
     if batches == 0 and 'last_acknowledged_at' in spool and spool['last_acknowledged_at'] is None:
-        return {'status': 'stale' if stale else 'no_receipt', 'acknowledged_batches': 0, 'last_acknowledged_at': None}
+        return {**unavailable, 'status': 'stale' if stale else 'no_receipt', 'acknowledged_batches': 0}
     if not batches or last is None or last > reported:
         return unavailable
-    return {'status': 'stale' if stale else 'available', 'acknowledged_batches': batches, 'last_acknowledged_at': last}
+    return {'status': 'stale' if stale else 'available', 'acknowledged_batches': batches,
+            'last_acknowledged_at': last,
+            'oldest_batch_delay_ms': count(spool.get('last_acknowledged_oldest_delay_ms'))}
 
 
 def valid_thresholds(warning,critical):
