@@ -42,15 +42,14 @@ def validation_reads(lease, rejected=False):
 
 def test_live_lease_reads_only_host_lifecycle_fields(lease):
     statements = validation_reads(lease)
-    assert len(statements) == 3
+    # The claim, subject and lifecycle share one statement (#2164).
+    assert len(statements) == 2
     assert len([sql for sql in statements if 'FROM settings' in sql]) == 1
-    assert statements[0].startswith('SELECT ai_triage_claims.')
-    evidence_reads = [sql for sql in statements if 'FROM behaviors' in sql or 'FROM hosts' in sql]
-    assert len(evidence_reads) == 1
-    sql = evidence_reads[0]
-    projection = sql.partition('FROM behaviors')[0]
+    sql = statements[0]
+    assert sql.startswith('SELECT ai_triage_claims.')
+    projection = sql.partition('FROM ai_triage_claims')[0]
     assert projection.endswith('hosts.id AS managed_host_id, hosts.enabled, hosts.deleted_at ')
-    assert 'LEFT OUTER JOIN hosts' in sql
+    assert 'LEFT OUTER JOIN behaviors' in sql and 'LEFT OUTER JOIN hosts' in sql
     assert 'hosts.inventory' not in projection and 'hosts.telemetry' not in projection
 
 
@@ -70,6 +69,7 @@ def test_fenced_lease_does_not_read_host_or_behavior(lease, state):
     if state == 'lost':
         assert statements == []
     else:
+        # One claim read; its behavior/host join matches only a live claim.
         assert len(statements) == 1 and statements[0].startswith('SELECT ai_triage_claims.')
     assert lease.lost.is_set()
 
