@@ -1,3 +1,7 @@
+## 1.217.1 — 2026-12-12
+
+1. [PR #2754](https://github.com/StealthCat/MrPatchy/pull/2754): Settings → AI → Usage limits previews how many over-cap blocked investigations and update-score batches fit under proposed controls, using an upper bound for rounded reservation quotes. Compatibility: adds the read-only `cap_blocked` preview field and UI summary; admission, reservations, retries, roles, scheduling and response authorization are unchanged. Limits: quote uncertainty is conservatively treated as not fitting, remaining window headroom may still defer work after retry, and recorded quotes are not recalculated after price changes.
+
 ## 1.217.0 — 2026-12-12
 
 1. [PR #2422](https://github.com/StealthCat/MrPatchy/pull/2422): Server AI Activity can summarize retained stage timings for process investigations and update-scoring runs linked to the selected server, applying the server filter before bounded sampling. Compatibility: adds an optional host_id filter to the admin-only timing summary; unscoped fleet results remain unchanged, with no schema, provider-call or scheduling change. Limits: scoring timings represent whole batches; results remain bounded by retained history and sample limits; representative deployment throughput remains open.
