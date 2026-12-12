@@ -160,9 +160,15 @@ def test_include_limit_and_duplicates(etc):
     assert [i['path'] for i in includes] == [str(n) for n in names[:persistence.RSNAPSHOT_INCLUDES]]
 
 
-def _valid_row(etc):
-    inc = etc / 'site.conf'
-    inc.write_text(INCLUDED)
+def _valid_row(monkeypatch):
+    # Controller validation uses the actual /etc scope on every test host.
+    inc = '/etc/site.conf'
+
+    def read(path, deadline):
+        assert path == inc
+        return 'regular', agent.parse_rsnapshot_conf(INCLUDED.encode(), known=agent.RSNAPSHOT_KNOWN)
+
+    monkeypatch.setattr(agent, 'read_rsnapshot_include', read)
     main = MAIN.format(inc=inc)
     return _entry(main, _agent_includes(main))
 
@@ -178,16 +184,16 @@ def _valid_row(etc):
     lambda r: r['rsnapshot_includes'][0]['rsnapshot']['statements'][-1].update(directive='unknown_directive'),
     lambda r: r['rsnapshot_includes'][0]['rsnapshot'].update(parsed=False, error='nul_byte', statements=[], inexact=[]),
 ])
-def test_validator_rejects_reports_agents_never_send(etc, mutate):
-    row = _valid_row(etc)
+def test_validator_rejects_reports_agents_never_send(monkeypatch, mutate):
+    row = _valid_row(monkeypatch)
     _validated(copy.deepcopy(row))
     mutate(row)
     with pytest.raises(ValueError):
         _validated(row)
 
 
-def test_whole_inventory_validation_and_metadata(etc):
-    row = _valid_row(etc)
+def test_whole_inventory_validation_and_metadata(monkeypatch):
+    row = _valid_row(monkeypatch)
     inventory = {'scope': [CONF], 'entries': [row], 'entries_examined': 1, 'skipped': 0, 'gaps': [],
                  'missing_roots': [], 'state': 'collected'}
     persistence.validate(inventory)
