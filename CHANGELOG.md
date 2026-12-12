@@ -1,3 +1,16 @@
+## 1.219.1 — 2026-12-12
+
+1. [PR #2694](https://github.com/StealthCat/MrPatchy/pull/2694) — Add a pure CycloneDX export contract for JAR (Maven) dependencies.
+2. [PR #2597](https://github.com/StealthCat/MrPatchy/pull/2597) — Add a pure CycloneDX export contract for container workloads.
+3. [PR #2583](https://github.com/StealthCat/MrPatchy/pull/2583) — Add a pure Maven advisory-matching contract for JAR dependencies.
+4. [PR #2578](https://github.com/StealthCat/MrPatchy/pull/2578) — Add a pure npm advisory-matching contract for npm dependencies.
+5. [PR #2563](https://github.com/StealthCat/MrPatchy/pull/2563) — Add a pure CycloneDX export contract for Python application dependencies.
+6. [PR #2431](https://github.com/StealthCat/MrPatchy/pull/2431) — Add a pure time-to-fix cohort report for the CVE exposure ledger.
+7. [PR #2410](https://github.com/StealthCat/MrPatchy/pull/2410) — Add a pure scoped, expiring posture exception contract.
+8. [PR #2379](https://github.com/StealthCat/MrPatchy/pull/2379) — Add a pure firewall posture rule family that fails closed on unverified inbound filtering.
+
+Integrated in [PR #2796](https://github.com/StealthCat/MrPatchy/pull/2796). These standalone helpers operate on supplied data. They do not start scans, change posture policy or expose new APIs. Runtime deployment and UI integration remain separate.
+
 ## 1.219.0 — 2026-12-12
 
 1. [PR #2722](https://github.com/StealthCat/MrPatchy/pull/2722): Administrators now receive an in-app notice when a queued process investigation's conservative reservation exceeds remaining daily-cap headroom but still fits the whole cap. The producer checks up to 50 oldest eligible investigations and binds/resolves the notice to the budget window, cap, pricing catalog and model; it uses the usable credential result and explains that the work is deferred, not discarded. Compatibility: adds read-only notification behavior through the existing notification surfaces; no schema/API, admission, reservation, retry, role, scheduling or response-authorization change. `collect_alerts()` reads and quotes eligible queued investigations when capped AI has a usable key and sufficient minimum-call headroom. Limits: process investigations only; release/incident/startup plans and scoring batches remain outside this slice. The window is bounded, and reservation amounts are local estimates rather than provider invoices. Production throughput acceptance and the rest of Roadmap A remain open.
