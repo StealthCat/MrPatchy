@@ -1,3 +1,9 @@
+## 1.230.0 — 2026-12-12
+
+1. [PR #2966](https://github.com/StealthCat/MrPatchy/pull/2966) — Route follow-up triage independently and bind both stages to the worker claim.
+
+Integrated in [PR #2968](https://github.com/StealthCat/MrPatchy/pull/2968). First-pass and follow-up triage now inherit the default independently. Upgrade workers and controller together. Select both overrides to keep a shared non-default model. Existing single-model cache and retry identities are preserved.
+
 ## 1.229.16 — 2026-12-12
 
 1. [PR #2095](https://github.com/StealthCat/MrPatchy/pull/2095) — Inventory startup side effects and detect bootstrap drift.
