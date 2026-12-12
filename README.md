@@ -842,7 +842,7 @@ ledger keeps no separate transmission timestamp. The same notice splits the unre
 amount into sent calls still awaiting reconciled usage and calls with a recorded uncertain
 outcome; both count toward the cap. When retained uncertain charges reduce the headroom
 under an enabled daily cap, administrators receive one in-app notice that opens AI Settings;
-the existing exhaustion notice takes over if the cap fills.
+the existing exhaustion notice takes over if the cap fills. Queued process investigations whose own reservation exceeds the remaining headroom but still fits the whole cap also receive an admin-only `daily-cap-deferred` in-app notice when capped-mode, usable-key, pricing and minimum-headroom checks pass. It checks up to 50 oldest eligible investigations, reports the largest deferred quote and budget/reset context, and is read-only; other paid paths remain outside this slice.
 
 A confirmed local HTTP connection-pool timeout receives a short local retry delay
 without creating or changing the fleet-wide provider backoff. Provider and ambiguous
