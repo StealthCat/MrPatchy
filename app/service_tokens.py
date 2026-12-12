@@ -12,6 +12,7 @@ from .db import Base, Session, audit
 from .security import token_hash
 
 MAX_LIFETIME = 90 * 86400
+MAX_OVERLAP = 86400
 READ_ROUTES = frozenset({
     '/api/hosts',
     '/api/hosts/{host_id}/packages',
@@ -40,18 +41,73 @@ class IssueToken(BaseModel):
     expires_in_seconds: int = Field(strict=True, ge=1, le=MAX_LIFETIME)
 
 
+class RotateToken(BaseModel):
+    model_config = {'extra': 'forbid'}
+    expires_in_seconds: int = Field(strict=True, ge=1, le=MAX_LIFETIME)
+    # How long the predecessor keeps working while clients switch over. It never extends
+    # the predecessor beyond its own expiry; 0 revokes it at once.
+    overlap_seconds: int = Field(strict=True, ge=0, le=MAX_OVERLAP)
+
+
+def scope():
+    """The effective permissions of every service token, shown before issuance."""
+    return {'role': 'viewer', 'methods': ['GET'], 'routes': sorted(READ_ROUTES)}
+
+
+def _usable(now):
+    # `revoked` holds the revocation time. A rotation with an overlap schedules it in the
+    # future, so the predecessor keeps working until then and can never be rotated again.
+    return (or_(ServiceToken.revoked.is_(None), ServiceToken.revoked > now), ServiceToken.expires > now)
+
+
+def _state(row, now):
+    if row.revoked is not None and row.revoked <= now:
+        return 'revoked'
+    if row.expires <= now:
+        return 'expired'
+    return 'rotating' if row.revoked is not None else 'active'
+
+
 def public(row):
-    return {key: getattr(row, key) for key in ('id', 'name', 'created', 'expires', 'last_used', 'revoked')}
+    return {**{key: getattr(row, key) for key in ('id', 'name', 'created', 'expires', 'last_used', 'revoked')},
+            'state': _state(row, time.time())}
+
+
+def _create(session, name, lifetime, now):
+    uid, secret = secrets.token_hex(16), secrets.token_urlsafe(32)
+    row = ServiceToken(id=uid, name=name, secret_hash=token_hash(secret), created=now, expires=now + lifetime)
+    session.add(row)
+    return row, f'mpst_{uid}.{secret}'
 
 
 def issue(session, body, actor):
-    uid, secret = secrets.token_hex(16), secrets.token_urlsafe(32)
+    row, token = _create(session, body.name, body.expires_in_seconds, time.time())
+    audit(session, 'service token created', f'{row.id} by {actor}')
+    return {**public(row), 'token': token, 'scope': scope()}
+
+
+def rotate(session, token_id, body, actor):
+    """Replace a usable token with a successor of the same name and scope.
+
+    Returns (status, result): 404 for an unknown or malformed ID, 409 when the token is
+    revoked, expired or already rotated, else 201 with the one-time successor secret. The
+    predecessor change is conditional on it being unrotated and usable, so concurrent
+    rotations or a concurrent revocation can never yield two successors or revive it."""
+    if not _ID.fullmatch(token_id):
+        return 404, None
     now = time.time()
-    row = ServiceToken(id=uid, name=body.name, secret_hash=token_hash(secret),
-                       created=now, expires=now + body.expires_in_seconds)
-    session.add(row)
-    audit(session, 'service token created', f'{uid} by {actor}')
-    return {**public(row), 'token': f'mpst_{uid}.{secret}'}
+    deadline = now + body.overlap_seconds
+    changed = session.execute(update(ServiceToken).where(
+        ServiceToken.id == token_id, ServiceToken.revoked.is_(None), ServiceToken.expires > now
+    ).values(revoked=case((ServiceToken.expires < deadline, ServiceToken.expires), else_=deadline))
+        .execution_options(synchronize_session=False)).rowcount
+    old = session.get(ServiceToken, token_id)
+    if changed != 1:
+        return (404 if old is None else 409), None
+    session.refresh(old)
+    row, token = _create(session, old.name, body.expires_in_seconds, now)
+    audit(session, 'service token rotated', f'{token_id} -> {row.id} by {actor}')
+    return 201, {**public(row), 'token': token, 'scope': scope(), 'replaces': public(old)}
 
 
 def list_tokens(session, limit, offset):
@@ -63,12 +119,16 @@ def list_tokens(session, limit, offset):
 def revoke(session, token_id, actor):
     if not _ID.fullmatch(token_id):
         return None
+    # A scheduled revocation from a rotation can be brought forward, never postponed.
+    now = time.time()
     result = session.execute(update(ServiceToken).where(
-        ServiceToken.id == token_id, ServiceToken.revoked.is_(None)
-    ).values(revoked=time.time()).execution_options(synchronize_session=False))
+        ServiceToken.id == token_id, or_(ServiceToken.revoked.is_(None), ServiceToken.revoked > now)
+    ).values(revoked=now).execution_options(synchronize_session=False))
     if result.rowcount == 1:
         audit(session, 'service token revoked', f'{token_id} by {actor}')
     row = session.get(ServiceToken, token_id)
+    if row is not None:
+        session.refresh(row)
     return public(row) if row else None
 
 
@@ -95,7 +155,7 @@ def identify(session, headers):
     supplied_hash = token_hash(match[2]) if match else _DUMMY_HASH
     matched = secrets.compare_digest(row.secret_hash if row else _DUMMY_HASH, supplied_hash)
     now = time.time()
-    if not (row and matched and row.revoked is None and row.expires > now):
+    if not (row and matched and (row.revoked is None or row.revoked > now) and row.expires > now):
         audit(session, 'service token rejected', 'invalid, expired or revoked credential')
         session.commit()
         return None
@@ -109,7 +169,7 @@ def record_use(session, token_id, route_path):
     used = case((or_(ServiceToken.last_used.is_(None), ServiceToken.last_used < now), now),
                 else_=ServiceToken.last_used)
     changed = session.execute(update(ServiceToken).where(
-        ServiceToken.id == token_id, ServiceToken.revoked.is_(None), ServiceToken.expires > now
+        ServiceToken.id == token_id, *_usable(now)
     ).values(last_used=used)).rowcount
     if changed == 1:
         audit(session, 'service token used', f'{token_id} GET {route_path}')
