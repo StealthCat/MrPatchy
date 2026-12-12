@@ -328,6 +328,7 @@ const assert=require('assert/strict');
     await require('./ui_spool_health.cjs')(page,capture);
     await require('./ui_ssh_posture.cjs')(page,capture);
     await require('./ui_workloads.cjs')(page,capture);
+    await require('./ui_python_dependencies.cjs')(page,capture);
     await require('./ui_host_assets.cjs')(page,capture);
     await require('./ui_notification_tabs.cjs')(page);
     await require('./ui_admin_tools.cjs')(page,capture);

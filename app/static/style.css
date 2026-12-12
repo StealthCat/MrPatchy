@@ -797,6 +797,10 @@ tbody tr:hover { background-color: #a2c8d309; }
 
 .calendar-event .schedule-reason{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 
+.python-dependency-table{position:relative}
+.python-dependency-table td,.python-dependency-gaps li{overflow-wrap:anywhere}
+.python-dependency-table td:first-child{min-width:8em}
+.python-dependency-packages{max-height:32rem;overflow:auto}
 .posture-rules{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px}
 .posture-rules>li{min-width:0;margin:0}
 .posture-rules h4{overflow-wrap:anywhere}
