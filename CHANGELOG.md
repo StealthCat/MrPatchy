@@ -1,3 +1,9 @@
+## 1.227.4 — 2026-12-12
+
+1. [PR #2165](https://github.com/StealthCat/MrPatchy/pull/2165) — Validate an AI triage lease with one claim read and one settings read.
+
+Integrated in [PR #2876](https://github.com/StealthCat/MrPatchy/pull/2876). Keeps claim and settings checks while reducing repeated reads.
+
 ## 1.227.3 — 2026-12-12
 
 1. [PR #2163](https://github.com/StealthCat/MrPatchy/pull/2163) — Load triage retry state with the admitted subject.
