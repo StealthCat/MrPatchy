@@ -66,6 +66,7 @@ def test_security_plan_headroom_deferral_names_the_cap_and_reset(admin, clock, m
         assert job.state == 'queued' and job.next_at == pytest.approx(RESET, abs=1)
         assert job.payload['_ai_deferred'] is True
         assert_headroom_output(job.output)
+        assert '$0.000001 of the $1.0000 daily cap' in job.output
     assert ledger_rows() == []
     # The job read API returns the stored explanation unchanged.
     result = admin.get('/api/jobs/' + job_id + '?host_id=cap-plan').json()

@@ -37,6 +37,12 @@ def _money(value):
     return amount if amount.is_finite() and amount >= 0 else None
 
 
+def _display(amount):
+    # Preserve sub-cent headroom without rounding a positive balance to zero.
+    rounded = f'{amount:.4f}'
+    return rounded if Decimal(rounded) == amount else format(amount, 'f').rstrip('0')
+
+
 def _amounts(error):
     """Optional amounts when admission attached the #2733 headroom detail."""
     detail = getattr(error, 'headroom_wait', None)
@@ -46,7 +52,7 @@ def _amounts(error):
     timezone = detail.get('timezone')
     if None in (quote, remaining, cap) or not isinstance(timezone, str) or not timezone or len(timezone) > 64:
         return ''
-    return (f' This plan needs ${quote:.4f}; ${remaining:.4f} of the ${cap:.4f} daily cap '
+    return (f' This plan needs ${_display(quote)}; ${_display(remaining)} of the ${_display(cap)} daily cap '
         f'({timezone} day) remained at admission.')
 
 
