@@ -777,6 +777,15 @@ async function workerRegistrations(revision,offset=0){
   const limit=document.createElement('span');limit.className='worker-http-capacity';
   limit.textContent='AI HTTP connections: '+(data.items[index].ai_http_capacity??'Not reported')+' process limit';cell.append(limit,document.createElement('br'),document.createTextNode('Transport ceiling, not provider or task capacity.'));
  });
+ // Per-worker AI start eligibility (#2781): derived from the last heartbeat; never promises a start.
+ const aiStartLabels={open:'free AI task slots',full:'all AI task slots in use',draining:'not starting AI tasks (draining)',drain_requested:'drain requested',blocked:'blocked by an invalid worker control',unknown:'unknown'};
+ root.querySelectorAll('.worker-registry-table tbody tr td:nth-child(4)>small').forEach((cell,index)=>{
+  const start=data.items[index]?.ai_start,known=start&&Object.hasOwn(aiStartLabels,start.state)?start.state:'unknown';
+  const fact=document.createElement('span');fact.className='worker-ai-start';fact.dataset.aiStart=known;
+  const free=known==='open'&&Number.isInteger(start.free_slots)?' ('+start.free_slots+')':'';
+  fact.textContent='AI start: '+aiStartLabels[known]+free+'. '+(start&&typeof start.reason==='string'?start.reason:'This registration did not include AI start eligibility.');
+  cell.append(document.createElement('br'),fact);
+ });
  root.querySelectorAll('.worker-control').forEach(button=>button.onclick=()=>{
   const row=data.items[Number(button.dataset.index)],action=row.control.action==='drain'?'resume':'drain';
   modal(action==='drain'?'Drain worker':'Resume worker admission',`<p><strong>${esc(row.id)}</strong><br>Boot <code>${esc(row.boot_id)}</code></p><p>${action==='drain'?'Stop new assignments after the worker observes this request. Assigned operations, queued polls, AI and notification work finish normally; they are not cancelled. The coordinator role is released.':'Allow this boot to accept work again under existing scheduler, global AI and per-server policies.'}</p><p class="help">This is a cooperative request, not a process shutdown, readiness check or recovery approval. Refresh Workers to see the observed revision and draining/drained state. Restarting creates a new boot and clears this boot-specific request.</p><form id="worker-control-form"><label>Reason<textarea name="reason" minlength="10" maxlength="1000" required></textarea></label><button class="primary">${action==='drain'?'Request drain':'Request resume'}</button></form>`);

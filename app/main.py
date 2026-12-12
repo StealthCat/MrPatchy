@@ -1610,7 +1610,8 @@ def known_good_observations(fingerprint:str,offset:int=0,limit:int=20,user=Depen
 @app.get('/api/operations/workers')
 def registered_workers(offset:int=0,user=Depends(admin_user)):
     from .worker_registry import page
-    return page(offset)
+    from .worker_ai_start import annotate
+    return annotate(page(offset))
 
 @app.get('/api/operations/controllers')
 def registered_controllers(offset:int=0,user=Depends(admin_user)):
