@@ -36,6 +36,7 @@ CAPABILITIES = MappingProxyType({
     'ack': Capability('agent maintenance', True, 'small', SSH_ONLY),
     'agent-status': Capability('agent maintenance', False, 'medium', SSH_ONLY),
     'app-probe': Capability('evidence', False, 'small', SSH_ONLY),
+    'audit-posture': Capability('inventory', False, 'small', SSH_ONLY),
     'authorized-keys': Capability('agent maintenance', True, 'small', SSH_ONLY),
     'backups': Capability('repair', False, 'large', SSH_ONLY),
     'complete-recovery': Capability('reboot', True, 'medium', SSH_ONLY),
