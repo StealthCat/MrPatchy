@@ -168,8 +168,9 @@ def test_earlier_custom_drop_in_directory_is_promoted_and_keeps_comparing():
     assert [(c['path'], c['kind']) for c in comparison['changes']] == [(DROPIN, 'changed')]
 
 
+# /etc/pam.d became additive built-in scope in increment 5 (tests/test_pam_stacks_scope.py); /usr/lib/pam.d is not.
 @pytest.mark.parametrize('extra', [SECURITY, SECURITY + '/limits.conf', SECURITY + '/limits.d', SECURITY + '/namespace.conf.bak',
-                                   '/etc/security/namespace.init.d', '/etc/pam.d'])
+                                   '/etc/security/namespace.init.d', '/usr/lib/pam.d'])
 def test_other_security_paths_are_not_additive_built_in_scope(extra):
     assert persistence.compare(inventory(), inventory(scope=(*EARLIER, extra)))['note'].startswith('Inventory scope changed')
 
