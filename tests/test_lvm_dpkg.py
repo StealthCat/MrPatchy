@@ -267,3 +267,51 @@ def test_startup_files_api_shows_the_provenance_on_the_lvm_row(admin):
     assert view['state'] == 'evaluated'
     assert view['records'][MAIN]['provenance'] == 'unverifiable'
     assert view['authorizes_response'] is False
+
+
+def lvm_rows(admin, value, host='one'):
+    persistence.validate(value)
+    with Session() as s:
+        s.add(Host(id=host, name=host, address='192.0.2.1', fingerprint='test'))
+        s.add(Inspection(id=host + '-new', host_id=host, created=time.time() - 1, report={'persistence': value}))
+        s.commit()
+    return {r['path']: r for r in admin.get(f'/api/hosts/{host}/security/startup-inventory').json()['items']}
+
+
+def test_every_lvm_row_carries_its_own_file_provenance(admin):
+    # #1599 increment 8: the Origin line of each cascade file's row, including host-tag files, which
+    # do not carry the LVM view themselves.
+    rows = [row(MAIN, TAGGED_MAIN, STOCK[0]['sha256']), row(LOCAL, PACKAGED_LVMLOCAL_CONF), row(TAG, TAG_TEXT)]
+    items = lvm_rows(admin, inventory(evidence(search=SEARCH_WITH_TAG, digests=[*STOCK, TAG_FILE]), rows))
+    assert items[TAG]['lvm_origin'] == {'state': 'evaluated', 'provenance': 'custom', 'basis': 'no_owning_package',
+                                        'verification': 'none'}
+    assert items[LOCAL]['lvm_origin'] == {'state': 'evaluated', 'provenance': 'unverifiable',
+                                          'basis': 'package_db_digest_match', 'verification': 'unauthenticated'}
+    assert items[MAIN]['lvm_origin']['provenance'] == 'unverifiable'
+    # Only lvm.conf carries the whole view; the other rows reuse it rather than repeating it.
+    assert 'lvm' in items[MAIN] and 'lvm' not in items[LOCAL] and 'lvm' not in items[TAG]
+    assert items[MAIN]['lvm']['provenance']['review'] == ['global/thin_check_executable']
+    assert all(r['origin'] == 'not_assessed' for r in items.values())
+
+
+@pytest.mark.parametrize('dpkg,state', [
+    (None, 'not_reported'),
+    ({'files': [{'path': d['path'], 'md5': d['md5']} for d in STOCK], 'search': None, 'packages': None,
+      'error': 'query_failed'}, 'query_failed')])
+def test_lvm_rows_without_provenance_evidence_have_no_class(admin, dpkg, state):
+    items = lvm_rows(admin, inventory(dpkg))
+    for path in (MAIN, LOCAL):
+        assert items[path]['lvm_origin'] == {'state': state, 'provenance': None, 'basis': None, 'verification': None}
+
+
+def test_a_file_without_a_provenance_record_has_no_class():
+    view = provenance(inventory(evidence()))
+    assert si.lvm_origin(view, TAG) == {'state': 'evaluated', 'provenance': None, 'basis': None, 'verification': None}
+
+
+def test_rows_outside_the_lvm_cascade_have_no_lvm_origin(admin):
+    value = inventory(evidence())
+    value['entries'].append({'path': '/etc/lvm/archive', 'kind': 'regular', 'uid': 0, 'gid': 0, 'mode': 0o644,
+                             'size': 1, 'mtime_ns': 1, 'sha256': 'e' * 64})
+    items = lvm_rows(admin, value)
+    assert 'lvm_origin' not in items.get('/etc/lvm/archive', {})
