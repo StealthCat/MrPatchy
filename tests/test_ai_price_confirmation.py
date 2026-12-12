@@ -184,16 +184,16 @@ def test_admitted_request_reads_one_catalog_before_transmission(admin, monkeypat
     receipts = []
     read_catalog = ai_pricing._stored_value
 
-    def read():
+    def read(*args):
         reads.append(True)
-        return read_catalog()
+        return read_catalog(*args)
 
     def respond(*args, **kwargs):
         assert len(reads) == 1
         # The price source can change after transmission starts. The reply must
         # still use the snapshot taken before this callback.
         monkeypatch.setattr(ai_pricing, '_stored_value',
-                            lambda: pytest.fail('Re-read prices after provider transmission'))
+                            lambda *args: pytest.fail('Re-read prices after provider transmission'))
         return httpx.Response(200, request=httpx.Request('POST', ai.URL), json={
             'status': 'completed', 'model': 'gpt-6-luna', 'service_tier': 'default',
             'usage': {'input_tokens': 100, 'output_tokens': 80, 'total_tokens': 180,
@@ -233,9 +233,9 @@ def test_deferred_uncapped_request_does_not_read_catalog(admin, monkeypatch, gat
     reads = []
     read_catalog = ai_pricing._stored_value
 
-    def read():
+    def read(*args):
         reads.append(True)
-        return read_catalog()
+        return read_catalog(*args)
 
     def defer(*args):
         raise ai.AIError('fixture admission wait', policy_wait=True, retry_after=5)
@@ -285,7 +285,7 @@ def test_unreadable_stored_catalog_holds_capped_admission_without_bundled_fallba
     assert admin.post(URL, json=confirm_body(catalog, rates=scaled(catalog, 100), days=7)).status_code == 200
     real_read, sent = ai_pricing._stored_value, []
 
-    def unreadable():
+    def unreadable(*args):
         raise OperationalError('SELECT settings', {}, Exception('connection lost'), connection_invalidated=True)
 
     monkeypatch.setattr(ai_pricing, '_stored_value', unreadable)
