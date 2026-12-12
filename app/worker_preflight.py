@@ -9,7 +9,7 @@ import json
 import hashlib
 from sqlalchemy import inspect
 from .db import DATA, Session, Setting
-from .security import cipher_for_key
+from .security import cipher_for_key,decrypt_token
 
 KEY='controller-state-v1'
 MARKER=b'Mr Patchy controller encryption check v1'
@@ -59,7 +59,7 @@ def publish(version):
         row=s.get(Setting,KEY)
         if row:
             data=row.value
-            if not isinstance(data,dict) or type(data.get('format')) is not int or data.get('format')!=1 or not isinstance(data.get('version'),str) or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',data['version']) or cipher.decrypt(data['encrypted'].encode())!=MARKER:
+            if not isinstance(data,dict) or type(data.get('format')) is not int or data.get('format')!=1 or not isinstance(data.get('version'),str) or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',data['version']) or decrypt_token(cipher,data['encrypted'])!=MARKER:
                 raise ValueError('Controller state receipt is invalid')
             if ('protocol' in data or 'requirements' in data) and (type(data.get('protocol')) is not int or data.get('protocol')!=PROTOCOL or not isinstance(data.get('requirements'),str) or not re.fullmatch('[a-f0-9]{64}',data['requirements'])):
                 raise ValueError('Controller receipt protocol is invalid')
@@ -80,7 +80,7 @@ def verify(version):
             row=s.get(Setting,KEY);data=row.value if row else None
             if not isinstance(data,dict) or type(data.get('format')) is not int or data.get('format')!=1 or data.get('version')!=version:
                 raise ValueError('Controller receipt missing or incompatible')
-            if cipher.decrypt(data['encrypted'].encode())!=MARKER:raise ValueError('Key mismatch')
+            if decrypt_token(cipher,data['encrypted'])!=MARKER:raise ValueError('Key mismatch')
             shape=schema_requirements()
             if type(data.get('protocol')) is not int or data.get('protocol')!=PROTOCOL or data.get('requirements')!=requirements_digest(shape):
                 raise ValueError('Receipt protocol or requirements differ')
