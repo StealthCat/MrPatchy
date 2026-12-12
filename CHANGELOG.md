@@ -1,3 +1,16 @@
+## 1.220.2 — 2026-12-12
+
+1. [PR #2788](https://github.com/StealthCat/MrPatchy/pull/2788) — Name only the saved mode's usage controls in AI retry confirmations.
+2. [PR #2791](https://github.com/StealthCat/MrPatchy/pull/2791) — Name only the saved AI mode's usage controls in the Retry blocked investigations help.
+3. [PR #2792](https://github.com/StealthCat/MrPatchy/pull/2792) — Name only the saved mode's controls in the automatic AI plan pacing line.
+4. [PR #2773](https://github.com/StealthCat/MrPatchy/pull/2773) — Explain daily-cap waits for queued investigations on the AI worker status.
+5. [PR #2713](https://github.com/StealthCat/MrPatchy/pull/2713) — Show trusted repository verification status on the fleet AI activity page.
+6. [PR #2794](https://github.com/StealthCat/MrPatchy/pull/2794) — Open matching fleet groups and improve inventory search, sorting and mobile navigation.
+7. [PR #2501](https://github.com/StealthCat/MrPatchy/pull/2501) — Show advisory resource and clock preflight for every server in the staged rollout review.
+8. [PR #2506](https://github.com/StealthCat/MrPatchy/pull/2506) — Show advisory preflight in the package recovery review.
+
+Integrated in [PR #2812](https://github.com/StealthCat/MrPatchy/pull/2812). Saved AI mode now determines retry and pacing guidance. Fleet and server browsing remain read-only. Preflight information is advisory and does not change approval requirements.
+
 ## 1.220.1 — 2026-12-12
 
 1. [PR #2784](https://github.com/StealthCat/MrPatchy/pull/2784) — Show the daily-cap headroom the proposed AI controls would leave in the usage-limits preview.
