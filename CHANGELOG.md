@@ -1,3 +1,9 @@
+## 1.224.1 — 2026-12-12
+
+1. [PR #2170](https://github.com/StealthCat/MrPatchy/pull/2170) — Show agent spool delivery in server Overview.
+
+Integrated in [PR #2826](https://github.com/StealthCat/MrPatchy/pull/2826). Server Overview distinguishes fresh, stale, missing and unsupported delivery receipts.
+
 ## 1.224.0 — 2026-12-12
 
 1. [PR #2116](https://github.com/StealthCat/MrPatchy/pull/2116) — Route release configuration reviews through explicitly activated feature models.
