@@ -1,3 +1,9 @@
+## 1.225.1 — 2026-12-12
+
+1. [PR #2695](https://github.com/StealthCat/MrPatchy/pull/2695) — Store host npm dependency evidence and serve it through a read API.
+
+Integrated in [PR #2850](https://github.com/StealthCat/MrPatchy/pull/2850). Adds a separate npm evidence table and bounded probe after JAR inventory. Older helpers report unavailable.
+
 ## 1.225.0 — 2026-12-12
 
 1. [PR #2690](https://github.com/StealthCat/MrPatchy/pull/2690) — Store host JAR dependency evidence and serve it through a read API.
