@@ -478,6 +478,10 @@ def validate_ifplugd_defaults(report,path):
 # app/dovecot_services reads. Only section headers, include patterns and the global/service keys the
 # contract evaluates keep values; every other value is dropped by the agent.
 DOVECOT_DIR='/etc/dovecot'
+# Packaged protocol includes (#1620 increment 4), which the stock Debian/Ubuntu dovecot.conf includes with
+# `!include_try /usr/share/dovecot/protocols.d/*.protocol`; reduced the same way.
+DOVECOT_PROTOCOLS_DIR='/usr/share/dovecot/protocols.d'
+DOVECOT_DIRS=(DOVECOT_DIR,DOVECOT_PROTOCOLS_DIR)
 DOVECOT_KEYS={'parsed','statements','truncated','dropped'}
 DOVECOT_KEPT_KEYS=frozenset(('protocols','default_internal_user','default_login_user','libexec_dir','executable',
                              'user','group','drop_priv_before_exec','process_min_avail','protocol','chroot'))
@@ -494,7 +498,7 @@ def _dovecot_text(value,limit=DOVECOT_VALUE):
 
 def validate_dovecot(report,path):
     """Strictly validate one file's Dovecot statement stream."""
-    if not path.startswith(DOVECOT_DIR+'/'):raise ValueError('Dovecot statements outside /etc/dovecot')
+    if not any(path.startswith(d+'/') for d in DOVECOT_DIRS):raise ValueError('Dovecot statements outside the Dovecot directories')
     if not isinstance(report,dict) or set(report)!=DOVECOT_KEYS:raise ValueError('Invalid Dovecot statements')
     if type(report['parsed']) is not bool or type(report['truncated']) is not bool or type(report['dropped']) is not int or not 0<=report['dropped']<=DOVECOT_LINES:
         raise ValueError('Invalid Dovecot statements')
@@ -2204,6 +2208,8 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         '/etc/kdump',
                         '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/request-key.d',
                         '/etc/clamav','/etc/clamd.d','/etc/freshclam.conf','/etc/dovecot',
+                        # Dovecot's packaged protocol includes (#1620 increment 4). Metadata and SHA-256 only.
+                        '/usr/share/dovecot/protocols.d',
                         '/etc/swanctl','/etc/strongswan','/etc/strongswan.conf','/etc/strongswan.d','/etc/ipsec.conf','/etc/ipsec.d','/etc/service','/etc/runit','/etc/sv','/etc/lighttpd',
                         '/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf','/etc/lvm',
                         '/etc/autofs.conf','/etc/default/autofs','/etc/sysconfig/autofs',
