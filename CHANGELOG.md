@@ -1,3 +1,9 @@
+## 1.228.5 — 2026-12-12
+
+1. [PR #2272](https://github.com/StealthCat/MrPatchy/pull/2272) — Feed the verified running systemd release into the specifier gate.
+
+Integrated in [PR #2907](https://github.com/StealthCat/MrPatchy/pull/2907). Explain systemd specifier support with the verified manager release.
+
 ## 1.228.4 — 2026-12-12
 
 1. [PR #2121](https://github.com/StealthCat/MrPatchy/pull/2121) — Collect Raspberry Pi boot-EEPROM status through a read-only bridge action.
