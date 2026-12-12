@@ -1,3 +1,9 @@
+## 1.227.3 — 2026-12-12
+
+1. [PR #2163](https://github.com/StealthCat/MrPatchy/pull/2163) — Load triage retry state with the admitted subject.
+
+Integrated in [PR #2874](https://github.com/StealthCat/MrPatchy/pull/2874). Uses the retry row loaded under the queue gate. The cap explanation remains available.
+
 ## 1.227.2 — 2026-12-12
 
 1. [PR #2239](https://github.com/StealthCat/MrPatchy/pull/2239) — Classify Exim configure-file package provenance.
