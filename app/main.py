@@ -2018,7 +2018,9 @@ def ai_settings_preview(body:AISettingsInput,user=Depends(admin_user)):
         return result|{'ai_controls_revision':revision,'expansion_confirmation':ai_control_preview.expansion_confirmation(revision,result['expansions']),
             'budget_reset':ai_control_preview.budget_reset(previous,proposed,time.time()),
             # Read-only: work the current cap blocks and how much the proposed controls would fit (#2753).
-            'cap_blocked':ai_cap_blocks.summary(s,previous,proposed)}
+            'cap_blocked':ai_cap_blocks.summary(s,previous,proposed),
+            # Read-only: counted spend and headroom the proposed cap and timezone would leave (#2782).
+            'budget_after':ai_control_preview.budget_after(s,previous,proposed,time.time())}
 
 @app.put('/api/settings/patching')
 def patch_settings_save(body:PatchSettingsInput,user=Depends(admin_user)):
