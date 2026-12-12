@@ -1,7 +1,8 @@
 """Shared fail-closed reducers for Debian package-database provenance evidence (roadmap F).
 
 Several startup-scope contracts classify where a configuration file came from using text the target's
-own dpkg database printed (``app/request_key_provenance`` for #1632, ``app/lvm_provenance`` for #1599).
+own dpkg database printed (``app/request_key_provenance`` for #1632, ``app/lvm_provenance`` for #1599,
+``app/fail2ban_provenance`` for #1263).
 This module holds the reducers they share so every contract applies one parser and one set of
 fail-closed rules:
 
