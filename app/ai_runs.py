@@ -285,13 +285,20 @@ def safe_error(error):
 def event(stage, message, *, state=None):
     run_id = active.get()
     if not run_id: return
+    message = message[:2000]
+    values = {'stage': stage, 'message': message}
+    if state:
+        values.update(state=state, finished=time.time())
     with Session() as s:
-        row = s.get(AIRun, run_id)
-        if not row or row.state!='running': return
-        row.stage = stage; row.message = message[:2000]
-        if state: row.state = state; row.finished = time.time()
-        s.add(AIEvent(run_id=run_id, stage=stage, message=message[:2000])); s.commit()
-    log.info('AI run=%s stage=%s %s', run_id, stage, message[:2000])
+        changed = s.execute(
+            update(AIRun).where(AIRun.id == run_id, AIRun.state == 'running').values(values)
+            .execution_options(synchronize_session=False)
+        )
+        if not changed.rowcount:
+            return
+        s.add(AIEvent(run_id=run_id, stage=stage, message=message))
+        s.commit()
+    log.info('AI run=%s stage=%s %s', run_id, stage, message)
 
 
 def defer(run_id,next_at):
