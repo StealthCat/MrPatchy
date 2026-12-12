@@ -48,7 +48,9 @@ def test_canary_first_then_soak_then_advance():
     done = {'ring': 0, 'done': ['h0']}
     assert 'ring_finished_at' in r.admit(p, done, 100)['reason']
     assert r.admit(p, {**done, 'ring_finished_at': 100}, 400)['reason'].endswith('300s remaining')
-    assert r.admit(p, {**done, 'ring_finished_at': 100}, 700)['action'] == 'advance'
+    assert r.admit(p, {**done, 'ring_finished_at': 100}, 700)['action'] == 'wait'  # no health yet (#2492)
+    healthy = {'h0': {'state': 'healthy', 'observed_at': 700}}
+    assert r.admit(p, {**done, 'ring_finished_at': 100, 'health': healthy}, 700)['action'] == 'advance'
     assert r.admit(p, {'ring': 2}, 0)['action'] == 'complete'
 
 
@@ -128,4 +130,89 @@ def test_integer_times_beyond_float_range_raise_ring_error(huge):
         r.admit(p, {'ring': 0}, huge)
     with pytest.raises(r.RingError, match='ring_finished_at'):
         r.admit(p, {'ring': 0, 'done': ['h0'], 'ring_finished_at': huge}, 100)
-    assert r.admit(p, {'ring': 0, 'done': ['h0'], 'ring_finished_at': 100}, 10**15)['action'] == 'advance'
+    late = {'h0': {'state': 'healthy', 'observed_at': 10**15}}
+    assert r.admit(p, {'ring': 0, 'done': ['h0'], 'ring_finished_at': 100, 'health': late}, 10**15)['action'] == 'advance'
+    with pytest.raises(r.RingError, match='finite current time'):
+        r.admit(p, {'ring': 0, 'done': ['h0'], 'ring_finished_at': 100, 'health': {'h0': {'state': 'healthy', 'observed_at': huge}}}, huge)
+    assert r.admit(p, {'ring': 0, 'done': ['h0'], 'ring_finished_at': 100,
+                       'health': {'h0': {'state': 'healthy', 'observed_at': huge}}}, 10**6)['action'] == 'wait'
+
+
+# #2492: a finished ring advances only after fresh post-soak application health.
+SOAK = {'ring': 0, 'done': ['h0'], 'ring_finished_at': 100}  # canary soak ends at 700
+
+
+def _obs(state, at):
+    return {'state': state, 'observed_at': at}
+
+
+def _gate(health, now=800, **kw):
+    return r.admit(r.plan(definition(), INV), {**SOAK, 'health': health}, now, **kw)
+
+
+def test_fresh_post_soak_health_advances():
+    s = _gate({'h0': _obs('healthy', 700)})
+    assert (s['action'], s['blocked']) == ('advance', [])
+    assert 'application health passed' in s['reason']
+
+
+@pytest.mark.parametrize('health,reason', [
+    ({}, 'no health observation'),
+    ({'h0': _obs('unknown', 750)}, 'health is unknown'),
+    ({'h0': _obs('healthy', 699)}, 'before the soak ended'),
+    ({'h0': _obs('healthy', 99)}, 'before the ring finished'),
+    ({'h0': _obs('healthy', 801)}, 'in the future'),
+    ({'h0': _obs('healthy', float('nan'))}, 'malformed'),
+    ({'h0': _obs('healthy', float('inf'))}, 'malformed'),
+    ({'h0': _obs('healthy', 10**400)}, 'malformed'),
+    ({'h0': _obs('healthy', -1)}, 'malformed'),
+    ({'h0': _obs('healthy', True)}, 'malformed'),
+    ({'h0': _obs('Healthy', 750)}, 'malformed'),
+    ({'h0': {'state': 'healthy'}}, 'malformed'),
+    ({'h0': {**_obs('healthy', 750), 'extra': 1}}, 'malformed'),
+    ({'h0': 'healthy'}, 'malformed'),
+    ({'h1': _obs('healthy', 750)}, 'no health observation'),
+])
+def test_missing_or_untrusted_health_never_advances(health, reason):
+    s = _gate(health)
+    assert s['action'] == 'wait'
+    assert 'fresh post-soak application health is required' in s['reason']
+    assert len(s['blocked']) == 1 and s['blocked'][0].startswith('h0: ') and reason in s['blocked'][0]
+
+
+def test_stale_health_waits_with_bounded_max_age():
+    assert _gate({'h0': _obs('healthy', 700)}, now=1600)['action'] == 'advance'  # exactly 900s old
+    s = _gate({'h0': _obs('healthy', 700)}, now=1601)
+    assert s['action'] == 'wait' and 'older than 900s' in s['blocked'][0]
+    assert _gate({'h0': _obs('healthy', 700)}, now=1601, health_max_age=1000)['action'] == 'advance'
+    for bad in (0, -1, 86401, True, 1.5, float('nan')):
+        with pytest.raises(r.RingError, match='health_max_age'):
+            _gate({'h0': _obs('healthy', 700)}, health_max_age=bad)
+
+
+def test_unhealthy_after_finish_halts_even_mid_soak():
+    s = _gate({'h0': _obs('unhealthy', 300)}, now=400)  # canary fails during its soak
+    assert s['action'] == 'halt' and s['blocked'] == ['h0: unhealthy after the ring finished']
+    assert _gate({'h0': _obs('unhealthy', 750)})['action'] == 'halt'
+    # A report from before the ring finished is not evidence about the rollout.
+    assert _gate({'h0': _obs('unhealthy', 50)}, now=400)['reason'].endswith('300s remaining')
+    assert _gate({'h0': _obs('healthy', 300)}, now=400)['reason'].endswith('300s remaining')
+
+
+def test_every_completed_host_needs_health_and_failed_hosts_are_not_required():
+    d = definition(rings=[{'name': 'main', 'hosts': ['h1', 'h2', 'h4'], 'max_failures': 1}], limits=[])
+    p = r.plan(d, INV)
+    base = {'ring': 0, 'done': ['h1', 'h2'], 'failed': ['h4'], 'ring_finished_at': 100}
+    one = {'h1': _obs('healthy', 150)}
+    s = r.admit(p, {**base, 'health': one}, 200)
+    assert s['action'] == 'wait' and s['blocked'] == ['h2: no health observation']
+    both = {**one, 'h2': _obs('healthy', 150)}
+    assert r.admit(p, {**base, 'health': both}, 200)['action'] == 'advance'
+    mixed = {**both, 'h2': _obs('unhealthy', 150)}
+    assert r.admit(p, {**base, 'health': mixed}, 200)['action'] == 'halt'
+
+
+@pytest.mark.parametrize('bad', [[], 'healthy', [('h0', {})], None])
+def test_health_must_be_a_mapping(bad):
+    with pytest.raises(r.RingError, match='health must be a mapping'):
+        r.admit(r.plan(definition(), INV), {**SOAK, 'health': bad}, 800)

@@ -17,6 +17,10 @@ MAX_LIMITS = 200
 MAX_PARALLEL = 100
 MAX_SOAK_SECONDS = 7 * 86400
 MAX_FAILURES = 1000
+# A soak health observation older than this cannot advance a ring (#2492).
+HEALTH_MAX_AGE_SECONDS = 900
+MAX_HEALTH_MAX_AGE_SECONDS = 86400
+HEALTH_STATES = ('healthy', 'unhealthy', 'unknown')
 MAX_INVENTORY_HOSTS=MAX_RINGS*MAX_HOSTS_PER_RING
 SCOPES = ('service', 'site')
 _NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
@@ -134,16 +138,73 @@ def _finite(value):
         return False
 
 
-def admit(effective, state, now):
+def _observation(value):
+    """Return (state, observed_at) for one host's health entry, or None when malformed."""
+    if not isinstance(value, dict) or set(value) - {'state', 'observed_at'}:
+        return None
+    state, observed = value.get('state'), value.get('observed_at')
+    if state not in HEALTH_STATES or not _finite(observed) or observed < 0:
+        return None
+    return state, observed
+
+
+def _soak_health(ring, hosts, health, finished, now, max_age):
+    """Apply the soak health gate (#2492) to the hosts a finished ring completed.
+
+    Returns ('halt', reasons) when any host reported unhealthy after the ring
+    finished, ('wait', reasons) when the soak or fresh post-soak health is still
+    missing, or ('advance', []) when every host is healthy after the full soak.
+    """
+    soak_end = finished + ring['soak_seconds']
+    unhealthy, missing = [], []
+    for host in hosts:
+        if host not in health:
+            missing.append(f'{host}: no health observation')
+            continue
+        entry = _observation(health[host])
+        if entry is None:
+            missing.append(f'{host}: health observation is malformed')
+            continue
+        status, observed = entry
+        if observed > now:
+            missing.append(f'{host}: health observation is in the future')
+        elif observed < finished:
+            missing.append(f'{host}: health was observed before the ring finished')
+        elif status == 'unhealthy':
+            unhealthy.append(f'{host}: unhealthy after the ring finished')
+        elif observed < soak_end:
+            missing.append(f'{host}: health was observed before the soak ended')
+        elif now - observed > max_age:
+            missing.append(f'{host}: health observation is older than {max_age}s')
+        elif status != 'healthy':
+            missing.append(f'{host}: health is unknown')
+    if unhealthy:
+        return 'halt', unhealthy
+    if now < soak_end:
+        return 'wait', []
+    return ('wait', missing) if missing else ('advance', [])
+
+
+def admit(effective, state, now, health_max_age=HEALTH_MAX_AGE_SECONDS):
     """Decide the next step. Returns {'action','ring','hosts','reason','blocked'}.
 
     state: ring (index), done, failed, in_flight, uncertain, unavailable (hosts down
-    for any reason, including other rollouts), ring_finished_at (epoch or None).
+    for any reason, including other rollouts), ring_finished_at (epoch or None) and
+    health ({host: {'state': 'healthy'|'unhealthy'|'unknown', 'observed_at': epoch}}).
     Failed, uncertain, in-flight and externally unavailable hosts all consume
     availability budget; capacity is never released on an unknown outcome.
+
+    A finished ring advances only when every host it completed reports healthy at or
+    after the end of the full soak, within ``health_max_age`` seconds and not in the
+    future. An unhealthy report after the ring finished halts the rollout, even mid-soak.
+    Missing, unknown, malformed, early, stale or future evidence waits (#2492).
     """
     if not isinstance(state,dict) or not _finite(now):
         raise RingError('state and finite current time are required')
+    max_age = _int(health_max_age, 'health_max_age', 1, MAX_HEALTH_MAX_AGE_SECONDS)
+    health = state.get('health', {})
+    if not isinstance(health, dict) or len(health) > MAX_INVENTORY_HOSTS:
+        raise RingError('health must be a mapping of host name to observation')
     rings = effective['definition']['rings']
     ring_index = _int(state.get('ring', 0), 'ring', 0, len(rings))
     done, failed = _hosts(state, 'done'), _hosts(state, 'failed')
@@ -170,10 +231,15 @@ def admit(effective, state, now):
             return result('wait', reason='ring finished; record ring_finished_at to begin soak')
         if not _finite(finished) or finished<0 or finished > now:
             raise RingError('ring_finished_at must be an epoch not after now')
+        verdict, reasons = _soak_health(ring, [h for h in ring['hosts'] if h in done], health, finished, now, max_age)
+        if verdict == 'halt':
+            return result('halt', reason=f"ring {ring['name']} reported unhealthy hosts after it finished", blocked=reasons)
         remaining = finished + ring['soak_seconds'] - now
         if remaining > 0:
             return result('wait', reason=f'soaking; {int(remaining)}s remaining')
-        return result('advance', reason=f"soak complete for ring {ring['name']}")
+        if verdict == 'wait':
+            return result('wait', reason=f"soak complete for ring {ring['name']}; fresh post-soak application health is required", blocked=reasons)
+        return result('advance', reason=f"soak and application health passed for ring {ring['name']}")
     if uncertain & in_ring:
         return result('wait', reason='uncertain outcome must be resolved before more work starts')
     slots = ring['max_parallel'] - len(active)
