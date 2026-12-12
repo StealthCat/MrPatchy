@@ -5,11 +5,11 @@ its conservative reservation exceeds the remaining daily-cap headroom is re-queu
 until the cap resets. The generic wait text does not distinguish that from rate
 or provider waits, so the job names the daily cap and the reset it waits for.
 """
-from decimal import Decimal, InvalidOperation
 import math
 import time
 
 from .ai import AIError
+from .ai_budget import plan_headroom_explanation
 
 
 GENERIC_TIMED = 'AI planning remains queued until the saved shared eligibility time.'
@@ -29,27 +29,6 @@ def _reset(error):
     return reset
 
 
-def _money(value):
-    try:
-        amount = Decimal(str(value))
-    except (InvalidOperation, ValueError, TypeError):
-        return None
-    return amount if amount.is_finite() and amount >= 0 else None
-
-
-def _amounts(error):
-    """Optional amounts when admission attached the #2733 headroom detail."""
-    detail = getattr(error, 'headroom_wait', None)
-    if not isinstance(detail, dict):
-        return ''
-    quote, remaining, cap = (_money(detail.get(key)) for key in ('quote', 'remaining', 'cap'))
-    timezone = detail.get('timezone')
-    if None in (quote, remaining, cap) or not isinstance(timezone, str) or not timezone or len(timezone) > 64:
-        return ''
-    return (f' This plan needs ${quote:.4f}; ${remaining:.4f} of the ${cap:.4f} daily cap '
-        f'({timezone} day) remained at admission.')
-
-
 def output(error, eligible):
     """Return the stored output for a deferred plan job; ``eligible`` is ``ai.defer_until``."""
     if not eligible:
@@ -57,8 +36,11 @@ def output(error, eligible):
     reset = _reset(error)
     if reset is None:
         return GENERIC_TIMED
+    detail = plan_headroom_explanation(error)
+    if detail:
+        return detail
     when = time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime(reset))
     return ('AI planning is waiting for the daily AI spend cap: the remaining headroom does not cover '
-        "this plan's conservative reservation." + _amounts(error) +
+        "this plan's conservative reservation."
         ' Nothing was reserved or sent. The plan stays queued, not discarded, and becomes eligible '
         f'again when the cap resets at {when}. Amounts are local estimates, not a provider invoice.')
