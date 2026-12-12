@@ -191,7 +191,7 @@ def test_startup_files_label_the_directories_and_state_the_gap():
     mechanism = next(m for m in startup_catalog._MECHANISMS if m['id'] == 'dbus_system')
     assert mechanism['parse'] == 'metadata' and mechanism['trigger'] == 'event' and mechanism['scope'] == 'system'
     assert [loc['path'] for loc in mechanism['locations']] == list(DIRS)
-    assert any(gap.startswith('D-Bus system bus:') and 'not yet parsed' in gap and 'merged-usr' in gap
+    assert any(gap.startswith('D-Bus system bus:') and 'never complete' in gap and 'merged-usr' in gap
                for gap in startup_inventory.GAPS)
 
 
