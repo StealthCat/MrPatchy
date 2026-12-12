@@ -30,7 +30,7 @@ def fs(tmp_path,monkeypatch):
     def write(rel,text,writable=0,uid=0):
         path=rel if rel.startswith(str(tmp_path)) else str(tmp_path/rel.lstrip('/'))
         os.makedirs(os.path.dirname(path),exist_ok=True)
-        with open(path,'w') as handle:handle.write(text)
+        with open(path,'w',encoding='utf-8',newline='\n') as handle:handle.write(text)
         info=os.stat(path);owners[(info.st_dev,info.st_ino)]=(uid,writable)
         return path
 
