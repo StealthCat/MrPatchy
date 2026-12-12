@@ -11,6 +11,8 @@ import secrets
 import shlex
 import threading
 import math
+import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import time
 import uuid
 from fastapi import FastAPI, HTTPException, Request, Response, Depends, Query
@@ -2132,9 +2134,33 @@ AI_TEST_TOKEN_BUDGET=('The model used its whole response token budget before fin
 _AI_TEST_FAILURES={ai.MODEL_REFUSAL:AI_TEST_MODEL_REFUSAL,ai.TOKEN_BUDGET:AI_TEST_TOKEN_BUDGET}
 
 
-def _ai_test_investigate(evidence,model,key):
+def _ai_test_budget_refusal(error,timezone):
+    """Explain a daily-cap refusal of the connection test (#2749).
+
+    ``ai_budget.reserve`` refuses a quote above the whole cap and one above the
+    remaining headroom with the same wait. A connection test is not deferred, so
+    say whether testing again after the reset can help. Returns None otherwise.
+    """
+    if not error.policy_wait:return None
+    exceeded=getattr(error,'cap_exceeded',None)
+    if isinstance(exceeded,tuple) and len(exceeded)==2:
+        quote,cap=exceeded
+        return (f'The daily AI spend cap (${cap:.4f}) is smaller than this connection test\'s conservative reservation '
+            f'(${quote:.4f}), so no budget window can admit it. Nothing was reserved. No provider request was sent. '
+            'Raise the cap or change the model, then test again.')
+    reset=getattr(error,'budget_wait_until',None)
+    if not isinstance(reset,(int,float)) or not math.isfinite(reset) or reset<=0:return None
+    try:zone=ZoneInfo(timezone or 'UTC')
+    except (ZoneInfoNotFoundError,ValueError):zone=ZoneInfo('UTC')
+    when=datetime.datetime.fromtimestamp(reset,zone).strftime('%Y-%m-%d %H:%M %Z')
+    return error.diagnostic+f' The budget window resets at {when}; test again after the reset or raise the cap.'
+
+
+def _ai_test_investigate(evidence,model,key,timezone='UTC'):
     try:return ai.investigate(evidence,model,key)
     except ai.AIError as error:
+        explained=_ai_test_budget_refusal(error,timezone)
+        if explained is not None:raise ai.AIError(explained,cause=error.cause) from None
         message=_AI_TEST_FAILURES.get(error.cause)
         if message is None or error.transient or error.policy_wait:raise
         raise ai.AIError(message,retry_after=error.retry_after,cause=error.cause) from None
@@ -2165,7 +2191,7 @@ def ai_test(body:AITestInput|None=None,user=Depends(admin_user)):
         try:
             with ai_runs.track('connection_test',cfg['ai_model'],subject=user['username']) as run_id:
                 key=unseal(encrypted)
-                _ai_test_investigate({'diagnostic':'Connection and JSON-schema compatibility test only. No process or server evidence was supplied. Return unknown risk and request no checks.'},cfg['ai_model'],key)
+                _ai_test_investigate({'diagnostic':'Connection and JSON-schema compatibility test only. No process or server evidence was supplied. Return unknown risk and request no checks.'},cfg['ai_model'],key,cfg.get('ai_budget_timezone') or 'UTC')
         except Exception as error:
             return JSONResponse({'detail':'Test failed for model '+cfg['ai_model']+'. '+ai_runs.safe_error(error)+' Your saved model was not changed.', 'model':cfg['ai_model'],'run_id':run_id},status_code=502)
         return {'ok':True,'model':cfg['ai_model'],'run_id':run_id,'detail':'OpenAI connection and structured-output test passed for model '+cfg['ai_model']+'. No server evidence was sent.'}
