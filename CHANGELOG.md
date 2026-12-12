@@ -1,3 +1,9 @@
+## 1.227.6 — 2026-12-12
+
+1. [PR #2192](https://github.com/StealthCat/MrPatchy/pull/2192) — Reject a closed AI rate gate without the fleet admission lock.
+
+Integrated in [PR #2880](https://github.com/StealthCat/MrPatchy/pull/2880). Closed rate gates can refuse work early. Opening the gate still requires locked validation.
+
 ## 1.227.5 — 2026-12-12
 
 1. [PR #2197](https://github.com/StealthCat/MrPatchy/pull/2197) — Wait briefly for the AI admission lock in administrator investigation actions.
