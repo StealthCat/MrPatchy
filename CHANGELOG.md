@@ -1,3 +1,7 @@
+## 1.217.0 — 2026-12-12
+
+1. [PR #2422](https://github.com/StealthCat/MrPatchy/pull/2422): Server AI Activity can summarize retained stage timings for process investigations and update-scoring runs linked to the selected server, applying the server filter before bounded sampling. Compatibility: adds an optional host_id filter to the admin-only timing summary; unscoped fleet results remain unchanged, with no schema, provider-call or scheduling change. Limits: scoring timings represent whole batches; results remain bounded by retained history and sample limits; representative deployment throughput remains open.
+
 ## 1.216.5 — 2026-12-12
 
 1. [PR #2735](https://github.com/StealthCat/MrPatchy/pull/2735): Update-scoring batches deferred by remaining daily-cap headroom now explain their conservative reservation, remaining headroom, cap/timezone, reset and queued-not-discarded status; other waits keep the generic explanation. Compatibility: stored explanation text changes on a subsequent deferral; no schema/API/role/admission/scheduling/notification/response-authorization change. Limits: release, incident and startup plan deferrals still use generic text; amounts are local estimates, not an invoice.
