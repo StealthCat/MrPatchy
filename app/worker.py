@@ -1027,7 +1027,9 @@ def _assess_active_behavior(s,row,cfg,secret):
             from . import known_good
             with Session() as provenance_read:updated=known_good.bind_vendor_provenance(provenance_read,row.host_id,updated,collected)
             if lease:
-                with lease.mutation() as (write,saved):
+                # Only this claimed subject's evidence changes, so the lease's
+                # own claim fence replaces the fleet admission lock (#2210).
+                with lease.own_mutation() as (write,saved):
                     # The lease ignores the observation-only process identity, so a
                     # respawn may have refreshed it since this local copy was taken.
                     # Keep the latest observation; the remote details stay bound to
