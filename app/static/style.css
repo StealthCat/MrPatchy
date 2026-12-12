@@ -124,6 +124,8 @@ main { margin-left: calc(var(--sidebar) + 32px); padding: 0 32px; max-width: 190
 .notification-sync-note { display:block;color:var(--muted);font-size:10px; }
 .notification-toasts { position:fixed;inset:auto 26px 26px auto;z-index:40;display:grid;gap:10px;width:min(380px,calc(100vw - 32px));max-height:calc(100dvh - 52px);overflow:auto;margin:0;padding:0;border:0;background:transparent;color:var(--text);pointer-events:none; }
 .notification-toasts[hidden] { display:none; }
+.notification-sync-gap:not(:empty) { display:block;margin-top:6px;color:var(--muted); }
+.notification-replay-gap { margin:0;padding:10px 14px;border:1px solid var(--line-bright);border-left:4px solid var(--blue);border-radius:12px;background:#0d1d24;font-size:12px;line-height:1.4; }
 .notification-toast { pointer-events:auto;padding:14px 16px;border:1px solid var(--line-bright);border-left:4px solid #f49a91;border-radius:16px;background:linear-gradient(var(--glass-strong),var(--glass-strong)),#0d1d24;backdrop-filter:blur(18px);box-shadow:0 18px 44px #020911aa;animation:notification-toast-in .18s ease-out; }
 .notification-toast[data-severity="critical"] { border-left-color:var(--red); }
 .notification-toast .notification-severity { color:var(--red);background:#ffb1a814; }
@@ -648,6 +650,11 @@ button.danger { border-color: var(--red); color: var(--red); }
 #ai-connection-inventory table td:first-child { font-weight:600; }
 #saved-fleet-queries .card-head { flex-wrap:wrap; align-items:flex-start; }#saved-fleet-queries .card-head p { margin-bottom:0; }
 .recovery-receipt summary { cursor:pointer; list-style-position:inside; }.recovery-receipt summary h2 { display:inline; }.recovery-receipt[open] summary { margin-bottom:12px; }
+#rollout-rings .card-head { flex-wrap:wrap; align-items:flex-start; }#rollout-rings .card-head p { margin-bottom:0; }
+.rollout-ring-table td { vertical-align:top; overflow-wrap:anywhere; }@media (min-width: 761px) { .rollout-ring-table td:first-child { min-width:8rem; overflow-wrap:normal; } }.rollout-ring-table td small { display:block; color:var(--muted); }
+.rollout-ring-summary { margin:0; padding-left:18px; }.rollout-ring-summary li { margin:2px 0 6px; }.unknown-server { color:var(--amber); }
+.rollout-ring-row, .rollout-limit-row { border:1px solid var(--line); border-radius:14px; padding:14px 16px; margin:0 0 12px; min-width:0; }
+.rollout-ring-row legend, .rollout-limit-row legend { padding:0 6px; color:var(--muted); font-size:12px; }.rollout-ring-row select[multiple] { width:100%; }
 
 /* Operator workspace */
 :root {

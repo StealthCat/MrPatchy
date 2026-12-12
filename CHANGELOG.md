@@ -1,3 +1,15 @@
+## 1.220.0 — 2026-12-12
+
+1. [PR #2729](https://github.com/StealthCat/MrPatchy/pull/2729) — Manage saved rollout ring definitions from Settings (supersedes #2710).
+2. [PR #2373](https://github.com/StealthCat/MrPatchy/pull/2373) — Show the distribution-upgrade badge in Security coverage search results.
+3. [PR #2378](https://github.com/StealthCat/MrPatchy/pull/2378) — Show distribution upgrade badges in alert views.
+4. [PR #2253](https://github.com/StealthCat/MrPatchy/pull/2253) — Explain notification replay gaps after cursor reset.
+5. [PR #2188](https://github.com/StealthCat/MrPatchy/pull/2188) — Show fleet spool delivery coverage.
+6. [PR #2284](https://github.com/StealthCat/MrPatchy/pull/2284) — Show the ifplugd action program evaluation in Startup Files.
+7. [PR #2513](https://github.com/StealthCat/MrPatchy/pull/2513) — Show advisory preflight in the release-upgrade review.
+
+Integrated in [PR #2808](https://github.com/StealthCat/MrPatchy/pull/2808). Administrators can manage stored ring definitions without starting rollouts. Upgrade badges and preflight evidence are advisory. Notification replay gaps and spool delivery coverage are visible. No new action permissions are granted.
+
 ## 1.219.5 — 2026-12-12
 
 1. [PR #2143](https://github.com/StealthCat/MrPatchy/pull/2143) — Add a pure HAProxy unit command-line contract for the environment files.
