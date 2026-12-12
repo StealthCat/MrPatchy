@@ -1,3 +1,16 @@
+## 1.220.1 — 2026-12-12
+
+1. [PR #2784](https://github.com/StealthCat/MrPatchy/pull/2784) — Show the daily-cap headroom the proposed AI controls would leave in the usage-limits preview.
+2. [PR #2783](https://github.com/StealthCat/MrPatchy/pull/2783) — Show each worker's AI start eligibility on Activity → Workers.
+3. [PR #2769](https://github.com/StealthCat/MrPatchy/pull/2769) — Show how long deferred AI plans have been queued.
+4. [PR #2779](https://github.com/StealthCat/MrPatchy/pull/2779) — Show daily-cap headroom waits in the update-scoring queue summary.
+5. [PR #2764](https://github.com/StealthCat/MrPatchy/pull/2764) — Explain daily-cap headroom deferrals on process investigations.
+6. [PR #2768](https://github.com/StealthCat/MrPatchy/pull/2768) — Name daily-cap headroom amounts when the AI connection test is refused.
+7. [PR #2786](https://github.com/StealthCat/MrPatchy/pull/2786) — Say whether shared AI gates or server pause hold newly queued Re-triage work.
+8. [PR #2746](https://github.com/StealthCat/MrPatchy/pull/2746) — Explain daily-cap headroom deferrals on AI plan jobs.
+
+Integrated in [PR #2810](https://github.com/StealthCat/MrPatchy/pull/2810). Adds diagnostic information to previews, worker status, scoring, plan jobs and investigation responses. Existing rate, cap, scheduling and authorization rules remain in effect. Amounts are local estimates.
+
 ## 1.220.0 — 2026-12-12
 
 1. [PR #2729](https://github.com/StealthCat/MrPatchy/pull/2729) — Manage saved rollout ring definitions from Settings (supersedes #2710).
