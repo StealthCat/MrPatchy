@@ -1144,6 +1144,10 @@ Overview has deep-linked Summary (`#overview`), Server attention
 attention searches stored names/addresses and groups expired, unknown, disabled or
 recent contact in twelve-card pages. Filter/page context survives navigation and
 refresh, clearing on reload/sign-out. A shrinking snapshot clamps the page.
+Select a Summary count to open the matching group from its first page with
+the previous search cleared. Both Server attention and Servers accept a pasted
+address with a port, including bracketed IPv6. In Servers, use **Sort by** to
+order the filtered inventory by name or contact time. Missing times appear last.
 
 Recent contact means a timestamp within two minutes, reported online state and no
 stored integrity findings or target error. Missing/future timestamps remain
