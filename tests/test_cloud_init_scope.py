@@ -113,6 +113,8 @@ def test_agent_hashes_scripts_without_running_them_or_following_links(tmp_path, 
     assert all(set(row) <= {'path', 'kind', 'uid', 'gid', 'mode', 'size', 'mtime_ns', 'sha256', 'target'}
                for row in result['entries'])
     assert 'not-a-real-secret' not in repr(result) and 'not-a-real-password' not in repr(result)
+    # The fixture root stands in for /var/lib/cloud/scripts for the controller's listing check (#1271 increment 3).
+    result['scope'].append(ROOT)
     persistence.validate(result)
 
 
@@ -175,7 +177,7 @@ def test_catalogs_label_paths_and_state_the_gap():
     assert mechanism['parse'] == 'metadata' and mechanism['trigger'] == 'boot' and mechanism['scope'] == 'system'
     assert [loc['path'] for loc in mechanism['locations']] == [ROOT]
     assert ROOT in startup_catalog._all_locations('debian') and ROOT in startup_catalog._all_locations('rpm')
-    assert any(ROOT in gap and 'per-instance' in gap and 'not yet evaluated' in gap and 'run-parts' in gap
+    assert any(ROOT in gap and 'per-instance' in gap and 'runparts rules' in gap and 'run-parts' in gap
                for gap in startup_inventory.GAPS)
     # The contract from increment 1 reads what this directory holds.
     assert cloud_init_scripts is not None
