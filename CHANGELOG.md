@@ -1,3 +1,9 @@
+## 1.228.17 — 2026-12-12
+
+1. [PR #2417](https://github.com/StealthCat/MrPatchy/pull/2417) — Show a fleet SSH posture rollup that never counts unverified servers as compliant.
+
+Integrated in [PR #2931](https://github.com/StealthCat/MrPatchy/pull/2931). Summarize fleet SSH posture with separate unknown coverage.
+
 ## 1.228.16 — 2026-12-12
 
 1. [PR #2151](https://github.com/StealthCat/MrPatchy/pull/2151) — Filter saved fleet queries by open CVE exposure.
