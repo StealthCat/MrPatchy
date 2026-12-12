@@ -1,3 +1,9 @@
+## 1.224.7 — 2026-12-12
+
+1. [PR #2540](https://github.com/StealthCat/MrPatchy/pull/2540) — Add a pure Azure VM Agent readiness contract separate from Mr Patchy agent verification.
+
+Integrated in [PR #2838](https://github.com/StealthCat/MrPatchy/pull/2838). Pure transport contract only. No runtime wiring or change to permissions.
+
 ## 1.224.6 — 2026-12-12
 
 1. [PR #2535](https://github.com/StealthCat/MrPatchy/pull/2535) — Add a pure Azure Managed Run Command request-body contract with a fixed reviewed wrapper.
