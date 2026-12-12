@@ -176,6 +176,9 @@ def reserve(payload):
                 # A quote above the whole cap can never fit in any window (#2730). Callers
                 # that can block the subject read this; the wait itself is unchanged.
                 error.cap_exceeded=(amount,cap) if amount>cap else None
+                # A quote within the cap waits only for headroom (#2733); callers may explain it.
+                error.headroom_wait=None if amount>cap else dict(
+                    quote=amount,remaining=max(cap-counted,Decimal(0)),cap=cap,timezone=name,reset=reset)
                 raise error
             from . import ai_runs
             row=BudgetEntry(id=str(uuid.uuid4()),run_id=ai_runs.active.get() or '',created=now,updated=now,
@@ -612,3 +615,23 @@ def plan_cap_exceeded(error):
     return (f'The daily spend cap (${cap:.4f}) is smaller than this AI plan\'s conservative reservation '
         f'(${quote:.4f}), so it can never be admitted. Nothing was reserved or sent. Raise the cap or change the '
         'model, then queue the plan again.')
+
+
+def plan_headroom_explanation(error):
+    """Return why an AI plan waits for daily-cap headroom, or None (#2743).
+
+    Only a refusal whose quote fits the whole cap carries ``headroom_wait`` (#2733).
+    Rate and provider waits, pauses and malformed details keep the generic text.
+    """
+    from .ai import AIError
+    wait=getattr(error,'headroom_wait',None) if isinstance(error,AIError) else None
+    if not isinstance(wait,dict):return None
+    try:
+        reset=datetime.fromtimestamp(wait['reset'],timezone.utc).isoformat().replace('+00:00','Z')
+        return (f'This AI plan needs a conservative reservation of ${_money(wait["quote"])}, more than the '
+            f'${_money(wait["remaining"])} that remained of the shared daily AI spend cap of ${_money(wait["cap"])} '
+            f'({wait["timezone"]} day) when it was admitted. Nothing was reserved or sent. The plan stays queued, '
+            f'deferred and not discarded, until the reset at {reset}, until enough headroom is released, or until '
+            'an administrator raises the cap or changes the mode. Amounts are local estimates, not a provider invoice.')
+    except (KeyError,TypeError,ValueError,OverflowError,OSError,ArithmeticError):
+        return None
