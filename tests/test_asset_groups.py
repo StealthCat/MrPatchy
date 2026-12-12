@@ -45,3 +45,14 @@ def test_inherited_parent_policy_applies_to_child_members_only():
     groups=[rule('prod',{'field':'environment','value':'production'},policy={'k':1}),rule('edge',{'field':'tag','value':'edge'},parent='prod')]
     assert ag.effective_policy(1,groups,A)['policy']['k']['source']=='prod'
     assert ag.effective_policy(2,groups,A)['policy']=={}
+def test_child_overrides_parent_when_host_matches_both():
+    groups=[rule('prod',{'field':'environment','value':'production'},policy={'k':'parent','only_parent':1}),
+        rule('crit',{'field':'criticality','op':'min','value':'critical'},parent='prod',policy={'k':'child'}),
+        rule('nyc',{'field':'site','value':'nyc'},policy={'k':'peer'})]
+    r=ag.effective_policy(3,groups[:2],A)
+    assert r['groups']==['crit','prod'] and r['conflicts']==[]
+    assert r['policy']=={'k':{'value':'child','source':'crit','priority':0},'only_parent':{'value':1,'source':'prod','priority':0}}
+    assert ag.effective_policy(1,groups[:2],A)['policy']['k']['value']=='parent'  # parent-only member
+    # An unrelated peer at equal priority still conflicts with the child's value.
+    c=ag.effective_policy(3,groups,A)
+    assert c['conflicts']==[{'key':'k','priority':0,'groups':['crit','nyc'],'values':["'child'","'peer'"]}]

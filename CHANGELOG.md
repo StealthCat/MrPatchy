@@ -1,3 +1,9 @@
+## 1.226.2 — 2026-12-12
+
+1. [PR #2525](https://github.com/StealthCat/MrPatchy/pull/2525) — Preview asset group membership and effective policy for stored servers.
+
+Integrated in [PR #2856](https://github.com/StealthCat/MrPatchy/pull/2856). Adds an administrator preview of asset group membership and effective policy without writing changes.
+
 ## 1.226.1 — 2026-12-12
 
 1. [PR #2587](https://github.com/StealthCat/MrPatchy/pull/2587) — Find which servers run a container image by immutable digest.
