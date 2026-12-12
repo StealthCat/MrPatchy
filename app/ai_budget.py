@@ -173,6 +173,9 @@ def reserve(payload):
                     policy_wait=True,retry_after=max(0,reset-now))
                 # Persist the reset observed at admission even if the caller records the wait later.
                 error.budget_wait_until=reset
+                # A quote above the whole cap can never fit in any window (#2730). Callers
+                # that can block the subject read this; the wait itself is unchanged.
+                error.cap_exceeded=(amount,cap) if amount>cap else None
                 raise error
             from . import ai_runs
             row=BudgetEntry(id=str(uuid.uuid4()),run_id=ai_runs.active.get() or '',created=now,updated=now,
@@ -594,3 +597,18 @@ def history_csv(result):
             row['timezone'],row['call_count'],row['settled_usd'],row['reserved_usd'],row['sent_usd'],
             row['uncertain_usd'],row['other_usd'],row['counted_usd'])])
     return buffer.getvalue()
+
+
+def plan_cap_exceeded(error):
+    """Return an explanation when an AI plan's own reservation exceeds the whole cap (#2734).
+
+    Admission refuses that call as a wait until the reset (#2730), but no window can
+    ever admit it, so planning callers stop instead of deferring it every day.
+    """
+    from .ai import AIError
+    exceeded=getattr(error,'cap_exceeded',None) if isinstance(error,AIError) else None
+    if not (isinstance(exceeded,tuple) and len(exceeded)==2):return None
+    quote,cap=exceeded
+    return (f'The daily spend cap (${cap:.4f}) is smaller than this AI plan\'s conservative reservation '
+        f'(${quote:.4f}), so it can never be admitted. Nothing was reserved or sent. Raise the cap or change the '
+        'model, then queue the plan again.')

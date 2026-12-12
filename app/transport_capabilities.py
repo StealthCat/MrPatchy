@@ -53,6 +53,7 @@ CAPABILITIES = MappingProxyType({
     'jar-dependencies': Capability('inventory', False, 'large', SSH_ONLY),
     'key': Capability('repair', True, 'large', SSH_ONLY),
     'mac-posture': Capability('inventory', False, 'small', SSH_ONLY),
+    'npm-dependencies': Capability('inventory', False, 'large', SSH_ONLY),
     'observability': Capability('agent maintenance', True, 'small', SSH_ONLY),
     'operation-status': Capability('agent maintenance', False, 'small', SSH_ONLY),
     'package-owners': Capability('evidence', False, 'medium', SSH_ONLY),
