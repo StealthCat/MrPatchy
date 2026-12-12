@@ -466,9 +466,35 @@ const AdminTools=(()=>{
     <p id="incident-deadline-status" class="help">${deadlineStatus()}</p>
     <label>Reason<textarea name="reason" rows="3" required minlength="10" maxlength="4000"></textarea></label><button>Save case priority</button><p class="help" role="status"></p>
    </form>
+   <form id="incident-links-form"><h3>Tickets and recovery procedures</h3><p class="help">References for administrators. Mr Patchy never opens or acts on these links.</p><ul id="incident-links"></ul>
+    <div class="form-grid"><label>Type<select name="kind" required><option value="ticket">Ticket</option><option value="recovery">Recovery procedure</option></select></label>
+    <label>Label<input name="label" required maxlength="200"></label></div>
+    <label>URL<input name="url" type="url" required maxlength="2000" placeholder="https://"></label>
+    <label>Reason (required to add or remove a link)<textarea name="reason" rows="2" required minlength="10" maxlength="4000"></textarea></label><button id="incident-link-add">Add link</button><p class="help" role="status"></p>
+   </form>
    <form id="incident-note-form"><h3>Add investigator note</h3><label>Note<textarea name="note" required maxlength="4000"></textarea></label><button>Add note</button><p class="help" role="status"></p></form>`);
   const revision=modalRevision,owner=$('#incident-owner-form'),note=$('#incident-note-form');
   const priority=$('#incident-priority-form'),deadline=$('#incident-deadline-status');
+  const links=$('#incident-links-form'),linkList=$('#incident-links'),linkStatus=links.querySelector('[role=status]');
+  const linkKind={ticket:'Ticket',recovery:'Recovery procedure'};
+  const renderLinks=()=>{
+   const current=state.links||[];
+   linkList.innerHTML=current.length?current.map(link=>`<li>${esc(linkKind[link.kind]||link.kind)}: <a href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(link.label)}</a> <button type="button" data-remove-link="${esc(link.id)}" aria-label="Remove ${esc(link.label)}">Remove</button></li>`).join(''):'<li class="help">No linked tickets or recovery procedures.</li>';
+   linkList.querySelectorAll('[data-remove-link]').forEach(button=>button.onclick=async()=>{
+    const reason=links.elements.namedItem('reason');
+    if(reason.value.trim().length<10){linkStatus.textContent='Enter a reason of at least 10 characters to remove a link.';reason.focus();return;}
+    const sent=reason.value;
+    const saved=await run(button,linkStatus,()=>api(base+'/case/links/'+encodeURIComponent(button.dataset.removeLink),'DELETE',{reason:sent,expected_revision:state.revision}),'Link removed.');
+    if(saved&&revision===modalRevision){state=saved;renderLinks();if(reason.value===sent)reason.value='';}
+   });
+  };
+  renderLinks();
+  links.onsubmit=async event=>{
+   event.preventDefault();
+   const fields=new FormData(links);
+   const saved=await run($('#incident-link-add'),linkStatus,()=>api(base+'/case/links','POST',{kind:fields.get('kind'),label:fields.get('label'),url:fields.get('url'),reason:fields.get('reason'),expected_revision:state.revision}),'Link added.');
+   if(saved&&revision===modalRevision){state=saved;renderLinks();links.reset();}
+  };
   owner.onsubmit=async event=>{event.preventDefault();const d=new FormData(owner);
    const saved=await run(owner.querySelector('button'),owner.querySelector('[role=status]'),()=>api(base+'/owner','PUT',{owner:d.get('owner'),reason:d.get('reason'),expected_revision:state.revision}));
    if(saved&&revision===modalRevision){$('#modal').close();toast('Case owner saved');if(reload)await reload();}};

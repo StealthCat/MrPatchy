@@ -4346,6 +4346,17 @@ class IncidentCasePriority(BaseModel):
     reason:str=Field(min_length=10,max_length=4000)
     expected_revision:int=Field(ge=0)
 
+class IncidentCaseLink(BaseModel):
+    kind:str=Field(pattern=r'^(ticket|recovery)$')
+    label:str=Field(min_length=1,max_length=200)
+    url:str=Field(min_length=1,max_length=2000)
+    reason:str=Field(min_length=10,max_length=4000)
+    expected_revision:int=Field(ge=0)
+
+class IncidentCaseLinkRemoval(BaseModel):
+    reason:str=Field(min_length=10,max_length=4000)
+    expected_revision:int=Field(ge=0)
+
 class IncidentNote(BaseModel):
     note:str=Field(min_length=1,max_length=4000)
 
@@ -4364,6 +4375,29 @@ def security_incident_case_priority(host_id:str,incident_id:str,body:IncidentCas
             if not row or row.host_id!=host_id:raise HTTPException(404,'Incident not found')
             try:incidents.update_case_priority(s,row,body.severity,body.deadline,body.reason,user['username'],body.expected_revision)
             except incidents.CaseRevisionConflict as e:raise HTTPException(409,str(e))
+            except ValueError as e:raise HTTPException(422,str(e))
+            s.commit();return incidents.case_state(s,row)
+
+@app.post('/api/hosts/{host_id}/security/incidents/{incident_id}/case/links')
+def security_incident_case_link(host_id:str,incident_id:str,body:IncidentCaseLink,user=Depends(admin_user)):
+    with host_change(host_id,allow_quarantined=True):
+        with Session() as s:
+            row=s.get(incidents.Incident,incident_id)
+            if not row or row.host_id!=host_id:raise HTTPException(404,'Incident not found')
+            try:incidents.add_case_link(s,row,body.kind,body.label,body.url,body.reason,user['username'],body.expected_revision)
+            except incidents.CaseRevisionConflict as e:raise HTTPException(409,str(e))
+            except ValueError as e:raise HTTPException(422,str(e))
+            s.commit();return incidents.case_state(s,row)
+
+@app.delete('/api/hosts/{host_id}/security/incidents/{incident_id}/case/links/{link_id}')
+def security_incident_case_link_removal(host_id:str,incident_id:str,link_id:str,body:IncidentCaseLinkRemoval,user=Depends(admin_user)):
+    with host_change(host_id,allow_quarantined=True):
+        with Session() as s:
+            row=s.get(incidents.Incident,incident_id)
+            if not row or row.host_id!=host_id:raise HTTPException(404,'Incident not found')
+            try:incidents.remove_case_link(s,row,link_id,body.reason,user['username'],body.expected_revision)
+            except incidents.CaseRevisionConflict as e:raise HTTPException(409,str(e))
+            except LookupError as e:raise HTTPException(404,str(e))
             except ValueError as e:raise HTTPException(422,str(e))
             s.commit();return incidents.case_state(s,row)
 

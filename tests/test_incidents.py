@@ -218,17 +218,17 @@ def test_case_owner_and_notes_are_revisioned_and_do_not_touch_incident(admin,rec
     base='/api/hosts/a/security/incidents/'+identifier
     with Session() as s:
         before=s.get(incidents.Incident,identifier);state,updated=before.state,before.updated
-    assert admin.get(base+'/case').json()=={'owner':'','revision':0,'severity':None,'deadline':None,'overdue':False}
+    assert admin.get(base+'/case').json()=={'owner':'','revision':0,'severity':None,'deadline':None,'overdue':False,'links':[]}
     reason='Taking the investigation'
     assert admin.put(base+'/owner',json={'owner':'admin','reason':reason,'expected_revision':1}).status_code==409
     assert admin.put(base+'/owner',json={'owner':'nobody','reason':reason,'expected_revision':0}).status_code==422
     assert admin.put(base+'/owner',json={'owner':'admin','reason':'short','expected_revision':0}).status_code==422
-    assert admin.put(base+'/owner',json={'owner':'admin','reason':reason,'expected_revision':0}).json()=={'owner':'admin','revision':1,'severity':None,'deadline':None,'overdue':False}
+    assert admin.put(base+'/owner',json={'owner':'admin','reason':reason,'expected_revision':0}).json()=={'owner':'admin','revision':1,'severity':None,'deadline':None,'overdue':False,'links':[]}
     assert admin.put(base+'/owner',json={'owner':'admin','reason':reason,'expected_revision':1}).status_code==422
     assert admin.put(base+'/owner',json={'owner':'admin','reason':reason,'expected_revision':0}).status_code==409
     assert admin.post(base+'/notes',json={'note':'  '}).status_code==422
     assert admin.post(base+'/notes',json={'note':'Checked the file hash with the owner'}).json()=={'recorded':True}
-    assert admin.put(base+'/owner',json={'owner':'','reason':'Handing back to the queue','expected_revision':1}).json()=={'owner':'','revision':2,'severity':None,'deadline':None,'overdue':False}
+    assert admin.put(base+'/owner',json={'owner':'','reason':'Handing back to the queue','expected_revision':1}).json()=={'owner':'','revision':2,'severity':None,'deadline':None,'overdue':False,'links':[]}
     kinds=[e['kind'] for e in admin.get(base+'/timeline').json()['items']]
     assert sorted(k for k in kinds if k!='detection')==['assign','assign','note']
     with Session() as s:
@@ -249,11 +249,11 @@ def test_case_priority_shares_revision_and_preserves_incident(admin,recorded):
         s.commit()
 
     initial=admin.get(base+'/case').json()
-    assert initial=={'owner':'','revision':0,'severity':None,'deadline':None,'overdue':False}
+    assert initial=={'owner':'','revision':0,'severity':None,'deadline':None,'overdue':False,'links':[]}
     response=admin.put(base+'/case',json=payload)
     assert response.status_code==200,response.text
     assert response.json()=={'owner':'','revision':1,'severity':'critical',
-                             'deadline':payload['deadline'],'overdue':True}
+                             'deadline':payload['deadline'],'overdue':True,'links':[]}
     assert admin.put(base+'/case',json={**payload,'severity':'low'}).status_code==409
     owner={'owner':'admin','reason':'Taking the investigation','expected_revision':0}
     assert admin.put(base+'/owner',json=owner).status_code==409
@@ -272,7 +272,7 @@ def test_case_priority_shares_revision_and_preserves_incident(admin,recorded):
         assert s.get(incidents.Plan,plan_id).state=='approved'
     assert admin.get(base+'/case').json()['overdue'] is True
     cleared=admin.put(base+'/case',json={**payload,'deadline':None,'expected_revision':2}).json()
-    assert cleared=={'owner':'admin','revision':3,'severity':'critical','deadline':None,'overdue':False}
+    assert cleared=={'owner':'admin','revision':3,'severity':'critical','deadline':None,'overdue':False,'links':[]}
 
 
 @pytest.mark.parametrize('state',['resolved','false_positive','acknowledged','open'])
@@ -311,6 +311,101 @@ def test_case_endpoints_admin_only_and_host_scoped(admin,recorded):
     with Session() as s:s.get(User,'admin').role='operator';s.commit()
     assert admin.get('/api/hosts/a/security/incidents/'+identifier+'/case').status_code==403
     assert admin.post('/api/hosts/a/security/incidents/'+identifier+'/notes',json={'note':'x'}).status_code==403
+
+
+def test_case_links_share_revision_and_preserve_incident(admin,recorded):
+    identifier,_=recorded
+    base='/api/hosts/a/security/incidents/'+identifier
+    with Session() as s:
+        row=s.get(incidents.Incident,identifier)
+        original=(row.state,row.updated,row.scan_id,copy.deepcopy(row.evidence))
+        plan_id='case-link-approved-plan'
+        s.add(incidents.Plan(id=plan_id,incident_id=identifier,state='approved',evidence_digest='fixture',content={}))
+        s.commit()
+    ticket={'kind':'ticket','label':'INC-4821','url':'https://tickets.example.test/browse/INC-4821',
+            'reason':'Tracking the host owner response','expected_revision':0}
+    added=admin.post(base+'/case/links',json=ticket)
+    assert added.status_code==200,added.text
+    state=added.json()
+    assert state['revision']==1
+    [link]=state['links']
+    assert {k:link[k] for k in ('kind','label','url')}=={'kind':'ticket','label':'INC-4821','url':ticket['url']}
+    assert admin.post(base+'/case/links',json=ticket).status_code==409
+    assert admin.post(base+'/case/links',json={**ticket,'expected_revision':1}).status_code==422  # duplicate
+    recovery={**ticket,'kind':'recovery','label':'Restore web tier','url':'http://wiki.example.test/runbooks/web#restore','expected_revision':1}
+    state=admin.post(base+'/case/links',json=recovery).json()
+    assert [item['label'] for item in state['links']]==['INC-4821','Restore web tier']
+    # Owner and priority edits share the case revision with links.
+    owner={'owner':'admin','reason':'Taking the investigation','expected_revision':1}
+    assert admin.put(base+'/owner',json=owner).status_code==409
+    assert admin.put(base+'/owner',json={**owner,'expected_revision':2}).json()['revision']==3
+    removal={'reason':'Ticket was a duplicate','expected_revision':2}
+    assert admin.request('DELETE',base+'/case/links/'+link['id'],json=removal).status_code==409
+    assert admin.request('DELETE',base+'/case/links/unknown',json={**removal,'expected_revision':3}).status_code==404
+    assert admin.request('DELETE',base+'/case/links/'+link['id'],json={**removal,'reason':'short','expected_revision':3}).status_code==422
+    state=admin.request('DELETE',base+'/case/links/'+link['id'],json={**removal,'expected_revision':3}).json()
+    assert state['revision']==4 and [item['label'] for item in state['links']]==['Restore web tier']
+    assert admin.get(base+'/case').json()==state
+    assert admin.request('DELETE',base+'/case/links/'+link['id'],json={**removal,'expected_revision':4}).status_code==404
+    # The removed link can be added again as a new reference.
+    readded=admin.post(base+'/case/links',json={**ticket,'expected_revision':4}).json()
+    assert [item['label'] for item in readded['links']]==['Restore web tier','INC-4821']
+    assert readded['links'][1]['id']!=link['id']
+
+    entries=[item for item in admin.get(base+'/timeline').json()['items'] if item['kind']=='case-link']
+    assert sorted(item['details']['action'] for item in entries)==['add','add','add','remove']
+    removed=next(item for item in entries if item['details']['action']=='remove')
+    assert removed['actor']=='admin'
+    assert removed['details']=={'action':'remove','link':link,'reason':removal['reason'],'expected_revision':3}
+    with Session() as s:
+        row=s.get(incidents.Incident,identifier)
+        assert (row.state,row.updated,row.scan_id,row.evidence)==original
+        assert s.get(incidents.Plan,plan_id).state=='approved'
+
+
+@pytest.mark.parametrize('url',[
+    'ftp://files.example.test/x','javascript:alert(1)','//example.test/x','/runbooks/web','https://',
+    'https://user:secret@example.test/x','https://user@example.test/x','https://example.test/a b',
+    'https://example.test/\nx','https://example.test:99999/x','https://example.test/'+'a'*2000,'data:text/html,x',
+])
+def test_case_links_reject_unsafe_urls(admin,recorded,url):
+    identifier,_=recorded
+    response=admin.post('/api/hosts/a/security/incidents/'+identifier+'/case/links',json={
+        'kind':'ticket','label':'Ticket','url':url,'reason':'Tracking the host owner response','expected_revision':0})
+    assert response.status_code==422,url
+    assert admin.get('/api/hosts/a/security/incidents/'+identifier+'/case').json()['links']==[]
+
+
+def test_case_links_are_bounded_and_validated(admin,recorded):
+    identifier,_=recorded
+    path='/api/hosts/a/security/incidents/'+identifier+'/case/links'
+    payload={'kind':'ticket','label':'Ticket','url':'https://tickets.example.test/1','reason':'Tracking the host owner response','expected_revision':0}
+    assert admin.post(path,json={**payload,'kind':'email'}).status_code==422
+    assert admin.post(path,json={**payload,'label':'   '}).status_code==422
+    assert admin.post(path,json={**payload,'label':'a\x07b'}).status_code==422
+    assert admin.post(path,json={**payload,'reason':'short'}).status_code==422
+    for index in range(incidents.CASE_LINK_LIMIT):
+        response=admin.post(path,json={**payload,'url':f'https://tickets.example.test/{index}','expected_revision':index})
+        assert response.status_code==200,response.text
+    limit=incidents.CASE_LINK_LIMIT
+    over=admin.post(path,json={**payload,'url':'https://tickets.example.test/over','expected_revision':limit})
+    assert over.status_code==422 and 'at most' in over.json()['detail']
+
+
+@pytest.mark.parametrize('role',['viewer','operator'])
+def test_case_links_are_admin_only_and_host_scoped(admin,recorded,role):
+    identifier,_=recorded
+    path='/security/incidents/'+identifier+'/case/links'
+    payload={'kind':'ticket','label':'Ticket','url':'https://tickets.example.test/1','reason':'Tracking the host owner response','expected_revision':0}
+    assert admin.post('/api/hosts/b'+path,json=payload).status_code==404
+    link=admin.post('/api/hosts/a'+path,json=payload).json()['links'][0]
+    removal={'reason':'Ticket was a duplicate','expected_revision':1}
+    assert admin.request('DELETE','/api/hosts/b'+path+'/'+link['id'],json=removal).status_code==404
+    with Session() as s:
+        s.get(User,'admin').role=role
+        s.commit()
+    assert admin.post('/api/hosts/a'+path,json={**payload,'expected_revision':1}).status_code==403
+    assert admin.request('DELETE','/api/hosts/a'+path+'/'+link['id'],json=removal).status_code==403
 
 
 def test_scan_paths_share_target_rules_across_entry_points(admin,recorded):
