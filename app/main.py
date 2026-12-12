@@ -75,7 +75,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.221.1"
+APP_VERSION = "1.222.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -3028,6 +3028,16 @@ def get_python_advisories(host_id:str,user=Depends(admin_user)):
     with Session() as s:
         host_or_404(s,host_id,options=[load_only(Host.id)])
         return results.report(s,host_id)
+@app.get('/api/python-advisories/fleet')
+def fleet_python_advisories(user=Depends(admin_user)):
+    """Read-only fleet PyPI advisory exposure over stored scans; nothing is sent or written (#2678)."""
+    from . import python_advisory_fleet,python_advisory_results as results
+    with Session() as s:
+        query=select(Host.id).where(Host.deleted_at==0,Host.enabled==True)  # noqa: E712
+        ids=s.scalars(readable_host_records(query,Host.id,user)).all()
+        max_age=python_dependency_coverage_max_age(config(s))
+        entries=results.fleet_entries(s,ids,time.time(),max_age)
+        return {**python_advisory_fleet.summarize(entries),'max_age':max_age,'coverage':results.COVERAGE}
 
 @app.get('/api/cve-exposure/fleet')
 def fleet_cve_exposure(user=Depends(admin_user)):
@@ -4431,6 +4441,17 @@ class IncidentCasePriority(BaseModel):
     reason:str=Field(min_length=10,max_length=4000)
     expected_revision:int=Field(ge=0)
 
+class IncidentCaseLink(BaseModel):
+    kind:str=Field(pattern=r'^(ticket|recovery)$')
+    label:str=Field(min_length=1,max_length=200)
+    url:str=Field(min_length=1,max_length=2000)
+    reason:str=Field(min_length=10,max_length=4000)
+    expected_revision:int=Field(ge=0)
+
+class IncidentCaseLinkRemoval(BaseModel):
+    reason:str=Field(min_length=10,max_length=4000)
+    expected_revision:int=Field(ge=0)
+
 class IncidentNote(BaseModel):
     note:str=Field(min_length=1,max_length=4000)
 
@@ -4449,6 +4470,29 @@ def security_incident_case_priority(host_id:str,incident_id:str,body:IncidentCas
             if not row or row.host_id!=host_id:raise HTTPException(404,'Incident not found')
             try:incidents.update_case_priority(s,row,body.severity,body.deadline,body.reason,user['username'],body.expected_revision)
             except incidents.CaseRevisionConflict as e:raise HTTPException(409,str(e))
+            except ValueError as e:raise HTTPException(422,str(e))
+            s.commit();return incidents.case_state(s,row)
+
+@app.post('/api/hosts/{host_id}/security/incidents/{incident_id}/case/links')
+def security_incident_case_link(host_id:str,incident_id:str,body:IncidentCaseLink,user=Depends(admin_user)):
+    with host_change(host_id,allow_quarantined=True):
+        with Session() as s:
+            row=s.get(incidents.Incident,incident_id)
+            if not row or row.host_id!=host_id:raise HTTPException(404,'Incident not found')
+            try:incidents.add_case_link(s,row,body.kind,body.label,body.url,body.reason,user['username'],body.expected_revision)
+            except incidents.CaseRevisionConflict as e:raise HTTPException(409,str(e))
+            except ValueError as e:raise HTTPException(422,str(e))
+            s.commit();return incidents.case_state(s,row)
+
+@app.delete('/api/hosts/{host_id}/security/incidents/{incident_id}/case/links/{link_id}')
+def security_incident_case_link_removal(host_id:str,incident_id:str,link_id:str,body:IncidentCaseLinkRemoval,user=Depends(admin_user)):
+    with host_change(host_id,allow_quarantined=True):
+        with Session() as s:
+            row=s.get(incidents.Incident,incident_id)
+            if not row or row.host_id!=host_id:raise HTTPException(404,'Incident not found')
+            try:incidents.remove_case_link(s,row,link_id,body.reason,user['username'],body.expected_revision)
+            except incidents.CaseRevisionConflict as e:raise HTTPException(409,str(e))
+            except LookupError as e:raise HTTPException(404,str(e))
             except ValueError as e:raise HTTPException(422,str(e))
             s.commit();return incidents.case_state(s,row)
 
@@ -4804,3 +4848,13 @@ def startup_inventory(host_id:str,offset:int=0,q:str='',expected_digest:str='',u
     with Session() as s:
         host_or_404(s,host_id)
         return inventory.page(s,host_id,offset,q,expected_digest)
+
+
+@app.get('/api/hosts/{host_id}/security/automation-conflicts')
+def automation_conflict_findings(host_id:str,user=Depends(admin_user)):
+    """Read-only conflict findings from stored inventory and jobs; never a disable plan or action (#1965)."""
+    from . import automation_conflict_findings as conflicts
+    with Session() as s:
+        host=host_or_404(s,host_id)
+        if host.deleted_at:raise HTTPException(409,'Deleted servers have no current automation findings')
+        return conflicts.findings(s,host_id)

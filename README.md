@@ -56,6 +56,11 @@ follow [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Server workspaces
 
+Verified Python inventories retain changes from the previous verified collection.
+Fleet PyPI exposure reports use stored scans. Missing scans leave coverage unknown.
+Administrators can attach ticket and recovery links to an incident case.
+Links are references only. Adding a link does not perform a recovery action.
+
 Under **Servers**, saved queries can filter on owner, site, environment and criticality.
 In **Overview → OS support**, group the migration queue by release, owner, site or criticality.
 A supported Fedora upgrade path alone does not confirm an upgrade offer.

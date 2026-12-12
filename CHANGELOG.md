@@ -1,3 +1,16 @@
+## 1.222.0 — 2026-12-12
+
+1. [PR #2679](https://github.com/StealthCat/MrPatchy/pull/2679) — Show fleet PyPI advisory exposure from stored scans through a read-only API.
+2. [PR #2610](https://github.com/StealthCat/MrPatchy/pull/2610) — Store Python dependency changes since the previous verified collection.
+3. [PR #2359](https://github.com/StealthCat/MrPatchy/pull/2359) — Notify administrators when an incident case passes its response deadline.
+4. [PR #2326](https://github.com/StealthCat/MrPatchy/pull/2326) — Link external tickets and recovery procedures to incident cases.
+5. [PR #2258](https://github.com/StealthCat/MrPatchy/pull/2258) — Verify notification reconnect across controller processes.
+6. [PR #2083](https://github.com/StealthCat/MrPatchy/pull/2083) — Show read-only automation conflict findings for a server.
+7. [PR #2194](https://github.com/StealthCat/MrPatchy/pull/2194) — Guard AI run diagnostic events without a preliminary read.
+8. [PR #2200](https://github.com/StealthCat/MrPatchy/pull/2200) — Guard AI diagnostic deferrals without reloading the run.
+
+Integrated in [PR #2818](https://github.com/StealthCat/MrPatchy/pull/2818). Adds read-only reporting and audited administrator actions for case links. No schema migration. Deployment permissions and AI admission remain unchanged. Existing Python inventories need a new verified collection to produce a change comparison.
+
 ## 1.221.1 — 2026-12-12
 
 1. [PR #2319](https://github.com/StealthCat/MrPatchy/pull/2319) — Evaluate GDM custom.conf display settings and fix Init applicability.

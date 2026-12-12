@@ -298,13 +298,20 @@ def safe_error(error):
 def event(stage, message, *, state=None):
     run_id = active.get()
     if not run_id: return
+    message = message[:2000]
+    values = {'stage': stage, 'message': message}
+    if state:
+        values.update(state=state, finished=time.time())
     with Session() as s:
-        row = s.get(AIRun, run_id)
-        if not row or row.state!='running': return
-        row.stage = stage; row.message = message[:2000]
-        if state: row.state = state; row.finished = time.time()
-        s.add(AIEvent(run_id=run_id, stage=stage, message=message[:2000])); s.commit()
-    log.info('AI run=%s stage=%s %s', run_id, stage, message[:2000])
+        changed = s.execute(
+            update(AIRun).where(AIRun.id == run_id, AIRun.state == 'running').values(values)
+            .execution_options(synchronize_session=False)
+        )
+        if not changed.rowcount:
+            return
+        s.add(AIEvent(run_id=run_id, stage=stage, message=message))
+        s.commit()
+    log.info('AI run=%s stage=%s %s', run_id, stage, message)
 
 
 def defer(run_id,next_at):
@@ -313,10 +320,15 @@ def defer(run_id,next_at):
     message=('Work remains queued until shared AI eligibility; no provider request will bypass the saved floor.' if next_at else
         'Work remains queued until server and global AI resume; no provider request will bypass the administrator pause.')
     with Session() as s:
-        row=s.get(AIRun,run_id)
-        if not row or row.state!='error':return
-        row.state='deferred';row.stage='deferred';row.message=message;row.finished=time.time()
-        s.add(AIEvent(run_id=run_id,stage='deferred',message=message));s.commit()
+        changed = s.execute(
+            update(AIRun).where(AIRun.id == run_id, AIRun.state == 'error')
+            .values(state='deferred', stage='deferred', message=message, finished=time.time())
+            .execution_options(synchronize_session=False)
+        )
+        if not changed.rowcount:
+            return
+        s.add(AIEvent(run_id=run_id, stage='deferred', message=message))
+        s.commit()
 
 
 def stage_run(session, purpose, model, host_id='', subject='', host_ids=None, *, run_id=None):
