@@ -22,6 +22,7 @@ EXPECTED_ROLES = {
     ('GET','/api/hosts/{host_id}/npm-dependencies'):'viewer',
     ('GET','/api/workload-images'):'viewer',
     ('GET','/api/posture/ssh'):'viewer',
+    ('GET','/api/hosts/{host_id}/posture/mac'):'viewer',
     ('PUT','/api/hosts/{host_id}/asset'):'admin',
     ('POST','/api/asset-groups/preview'):'admin',
     ('GET','/'):'public',

@@ -138,6 +138,15 @@ class HostNpmDependencies(Base):
     collected_at: Mapped[float] = mapped_column(Double,default=0)
     last_attempt: Mapped[dict] = mapped_column(JSON)
 
+
+class HostPostureFamily(Base):
+    """Bounded per-server posture evidence for rule families beyond SSH (#2474), keyed by family."""
+    __tablename__ = 'host_posture_families'
+    host_id: Mapped[str] = mapped_column(String(36),primary_key=True)
+    family: Mapped[str] = mapped_column(String(32),primary_key=True)
+    evidence: Mapped[dict] = mapped_column(JSON)
+    rule_version: Mapped[int] = mapped_column(Integer)
+
 class InventoryRevision(Base):
     __tablename__ = 'inventory_revisions'
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
