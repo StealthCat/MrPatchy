@@ -8,16 +8,16 @@ import logging
 import threading
 import time
 import uuid
-import math
 import re
 from sqlalchemy import select, delete, update
 from . import host_lifecycle,response_status,worker_health, app_probes, notifications
 from .db import Session, Host, Package, Behavior, Job, Setting, InventoryRevision, Observation, config, audit
-from . import ai_transport, ai_policy, incidents, apt, ssh, operations, releases, scheduling, ai, ai_runs, ai_retry, package_history, update_scores, packages as package_backend  # noqa: F401 (tests reach worker.incidents and worker.apt)
+from . import ai_transport, ai_policy, incidents, apt, ssh, operations, releases, scheduling, ai, ai_budget, ai_runs, ai_retry, package_history, update_scores, packages as package_backend  # noqa: F401 (tests reach worker.incidents and worker.apt)
 from target.bridge import AGENT_FILES, AGENT_DROPIN
 from .agent_spool_health import counter_epoch
 from .security import unseal
 from .coordination import Lock
+from .posture import MAX_COLLECTED_AT
 log=logging.getLogger(__name__)
 stop=threading.Event()
 host_locks={}; locks_guard=threading.Lock()
@@ -80,7 +80,12 @@ def _enqueue_active(s,host_id,action,payload=None):
     job_id=stage_job(s,host_id,action,payload); s.commit(); return job_id
 
 def save_inventory(s,h,inv):
-    from . import posture_evidence
+    from . import posture,posture_evidence
+    # Reject before any write: an int this large cannot be converted to a float, bound to
+    # SQL or stored in a MySQL JSON column. Other malformed values keep the tolerant path.
+    collected=inv.get('collected')
+    if type(collected) is int and not -posture.MAX_COLLECTED_AT<collected<posture.MAX_COLLECTED_AT:
+        raise ValueError('Invalid inventory collection time')
     posture_evidence.store(s,h.id,inv.get('ssh_posture'))
     inv={key:value for key,value in inv.items() if key!='ssh_posture'}
     items=package_backend.installed(inv)
@@ -131,6 +136,34 @@ def probe_upgrade_offer(s,h,inv):
     os_upgrade.record_offer(s,h,raw,time.time())
     s.commit()
 
+def probe_container_workloads(s,h):
+    """Collect the read-only Docker/Podman inventory (#2066) after inventory is committed.
+
+    Like the upgrade-offer probe it runs outside any open write transaction. Every
+    outcome is recorded; a failure never replaces the last verified report.
+    """
+    from . import workload_evidence
+    try:raw=ssh.call(h,{'action':'container-workloads'},timeout=60)
+    except host_lifecycle.Inactive:return
+    except Exception as error:raw=workload_evidence.probe_failure(error)
+    try:workload_evidence.store(s,h.id,raw,time.time());s.commit()
+    except Exception:
+        s.rollback();audit(s,'container workload inventory not stored',h.id);s.commit()
+
+def probe_python_dependencies(s,h):
+    """Collect the read-only host Python dependency listing (#2594) after inventory is committed.
+
+    Like the container probe it runs outside any open write transaction. Every
+    outcome is recorded; a failure never replaces the last verified report.
+    """
+    from . import python_dependency_evidence
+    try:raw=ssh.call(h,{'action':'python-dependencies'},timeout=60)
+    except host_lifecycle.Inactive:return
+    except Exception as error:raw=python_dependency_evidence.probe_failure(error)
+    try:python_dependency_evidence.store(s,h.id,raw,time.time());s.commit()
+    except Exception:
+        s.rollback();audit(s,'Python dependency inventory not stored',h.id);s.commit()
+
 def update_repos(s,h):
     # Repository resolution does not depend on a live SSH connection.
     inv=h.inventory
@@ -144,6 +177,8 @@ def update_repos(s,h):
         else:
             save_inventory(s,h,inv);s.commit()
             probe_upgrade_offer(s,h,inv)
+            probe_container_workloads(s,h)
+            probe_python_dependencies(s,h)
     packages,output=package_backend.refresh(h.id,inv,repository_access(s,h.id))
     known={p.name:p for p in s.scalars(select(Package).where(Package.host_id==h.id))}
     for item in packages:
@@ -178,6 +213,14 @@ def record_behavior(s,h,p,observed):
         s.add(Behavior(id=key,host_id=h.id,evidence=e,first_seen=observed,last_seen=observed))
         s.flush()
 
+def collector_time(value):
+    """True for an int/float epoch time strictly inside (-MAX_COLLECTED_AT, MAX_COLLECTED_AT).
+
+    A range comparison rather than math.isfinite: an int too large for a float would raise
+    OverflowError there, and an absurd but finite time would otherwise be stored. NaN and
+    +/-inf fail the comparison. Existing int/float type checks (including bool) are kept."""
+    return isinstance(value,(int,float)) and -MAX_COLLECTED_AT<value<MAX_COLLECTED_AT
+
 def ingest_events(s,h,snapshot):
     from . import execution_scans
     execution_policy=execution_scans.policy(s,h.id)
@@ -186,7 +229,7 @@ def ingest_events(s,h,snapshot):
     if not isinstance(events,list) or len(events)>8: raise ValueError('Invalid event batch')
     for event in events:
         eid=str(uuid.UUID(event['id']));observed=event['observed']
-        if not isinstance(observed,(int,float)) or not math.isfinite(observed) or observed>time.time()+120: raise ValueError('Invalid event time')
+        if not collector_time(observed) or observed>time.time()+120: raise ValueError('Invalid event time')
         key=hashlib.sha256((h.id+eid).encode()).hexdigest()
         if not s.get(Observation,key):
             for process in event.get('processes',[]): record_behavior(s,h,process,observed)
@@ -258,7 +301,7 @@ def ebpf_diagnostic_current(status,diagnostic):
     # A tagged status comes from a collector that tags every warning it records.
     if diagnostic.get('instance')!=current:return False
     at,since=diagnostic.get('at'),status.get('since')
-    numeric=lambda value:isinstance(value,(int,float)) and not isinstance(value,bool) and math.isfinite(value)
+    numeric=lambda value:not isinstance(value,bool) and collector_time(value)
     return not (status.get('state')=='active' and numeric(at) and numeric(since) and at<since)
 
 def collector_finding(error):
@@ -276,7 +319,7 @@ def ingest(s,h,snapshot,include_inventory=True):
     if not t: raise RuntimeError('Collector has not produced telemetry yet')
     for name in ('collected','hashed_at'):
         value=t.get(name,0)
-        if not isinstance(value,(int,float)) or not math.isfinite(value):
+        if not collector_time(value):
             raise ValueError('Invalid telemetry timestamp: '+name)
     if t.get('collected',0)>time.time()+120: raise RuntimeError('Target clock is ahead; cannot verify telemetry freshness')
     if t.get('collected',0)<h.telemetry.get('collected',0):
@@ -710,7 +753,11 @@ def execute_locked(job_id):
             s.rollback()
             job=s.get(Job,job_id)
             h=s.get(Host,job.host_id)
-            eligible=ai.defer_until(e) if job.action in ('release-plan','security-plan','startup-plan') else None
+            planning=job.action in ('release-plan','security-plan','startup-plan')
+            over_cap=ai_budget.plan_cap_exceeded(e) if planning else None
+            # A plan larger than the whole cap can never fit any window (#2734): fail it once.
+            if over_cap:e=ai.AIError(over_cap)
+            eligible=ai.defer_until(e) if planning else None
             if eligible is not None:
                 job.state='queued';job.next_at=eligible
                 job.payload={**job.payload,'_ai_deferred':True}
@@ -830,7 +877,9 @@ def investigate_one(owner=None):
             else:
                 # Controlled waits are queued work, not failed runs.
                 eligible=ai.defer_until(e)
-                if getattr(e,'policy_wait',False) and eligible is not None:ai_runs.defer(lease.run_id,eligible)
+                # A call over the whole cap is blocked, not queued, so its run stays failed (#2738).
+                if getattr(e,'policy_wait',False) and eligible is not None and retry.state!='blocked':
+                    ai_runs.defer(lease.run_id,eligible)
 
 def _assess_behavior(s,row,cfg,secret):
     from . import ai_policy,ai_claims

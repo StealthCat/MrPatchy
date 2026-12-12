@@ -161,6 +161,7 @@ async function serverOverview(revision,{root,hostId,previous}){
  const reads=[loadPanel('summary','server details','summary',data=>serverOverviewDetails(data,hostId,section))];
  if(section==='summary')reads.push(loadPanel('spool','spool health','spool-health',spool=>spoolCard(spool,hostId)));
  if(section==='system')reads.push(loadPanel('posture','SSH configuration','posture',sshPostureCard));
+ if(section==='system')reads.push(loadPanel('workloads','container workloads','workloads',workloadsCard));
  if(isAdmin()&&section==='summary'){const panel=document.createElement('section');panel.className='card file-status-panel';root.append(panel);fileStatusPanel(panel,hostId,current).catch(()=>{});}
  if(sessionStorage.getItem('mrpatchy-enrollment-success:'+currentUser.username)===hostId){
   const notice=document.createElement('div');notice.className='notice';notice.setAttribute('role','status');
@@ -173,6 +174,44 @@ async function serverOverview(revision,{root,hostId,previous}){
 function sshPostureCard(data){
  const states={pass:'Pass',fail:'Needs attention',unknown:'Unknown',not_applicable:'Not applicable'};
  return `<section class="card" data-ssh-posture><h3>SSH configuration</h3><p>${esc(data.coverage||'Global defaults only. No connection-specific Match evaluation.')}</p><p class="help">Collected: ${data.evidence_collected_at?esc(new Date(data.evidence_collected_at*1000).toLocaleString()):'Not available'} · Rule pack ${esc(data.version)}. Refreshes with scheduled inventory or an operator inventory refresh.</p><ul class="posture-rules">${(data.results||[]).map(row=>`<li class="card"><h4>${esc(row.setting)}</h4><p><strong>${esc(states[row.state]||'Unknown')}</strong></p><dl class="server-facts"><div><dt>Measured</dt><dd>${esc(row.measured??'Not available')}</dd></div><div><dt>Expected</dt><dd>${esc(row.expected)}</dd></div></dl><p class="help">${esc(row.reason)}</p>${row.remediation?`<p>${esc(row.remediation)}</p>`:''}</li>`).join('')}</ul><p class="help">These checks do not change server configuration.</p></section>`;
+}
+
+function workloadsCard(data){
+ const when=t=>t?esc(new Date(t*1000).toLocaleString()):'Not available';
+ const ev=data.evidence,attempt=data.last_attempt||{};
+ const runtimeText={accessible:'Read',inaccessible:'Not readable',not_installed:'Not installed',not_reported:'Did not report'};
+ const states={current:'Current',stale:'Last verified report; latest collection failed',unavailable:'Not collected yet',not_collected:'Not collected yet'};
+ const failure=data.failure?`<p class="notice" role="status">Latest collection ${when(attempt.at)}: ${esc(data.failure)} The last verified report is still shown.</p>`:'';
+ if(!ev)return `<section class="card" data-workloads><h3>Container workloads</h3><p><strong>${esc(states[data.state]||'Unknown')}</strong></p>${data.failure?`<p class="notice" role="status">${esc(data.failure)}</p>`:'<p class="help">Collected with the next inventory refresh.</p>'}<p class="help">${esc(data.coverage)}</p></section>`;
+ const rows=(ev.workloads||[]).map(w=>`<tr><td>${esc(w.name)}</td><td>${esc(w.runtime)}</td><td>${w.state==='running'?'Running':'Stopped'}</td><td><code title="${esc(w.image_digest)}">${esc(w.image_digest.slice(0,19))}…</code></td><td>${w.image_tag?esc(w.image_tag):'<span class="help">No tag</span>'}</td></tr>`).join('');
+ const table=rows?`<div class="table-wrap workload-table"><table><caption>Containers</caption><thead><tr><th scope="col">Name</th><th scope="col">Runtime</th><th scope="col">State</th><th scope="col">Image ID</th><th scope="col">Tag</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p>No containers were reported by the readable runtimes.</p>';
+ const runtimes=(ev.runtimes||[]).map(r=>`<div><dt>${esc(r.runtime)}</dt><dd>${esc(runtimeText[r.status]||'Unknown')}</dd></div>`).join('');
+ return `<section class="card" data-workloads><h3>Container workloads</h3><p><strong>${esc(states[data.state]||'Unknown')}</strong></p>${failure}<p class="help">Collected: ${when(ev.collected_at)} · Refreshes with each inventory refresh. Read-only; nothing is started, stopped or pulled.</p><dl class="server-facts">${runtimes}</dl>${table}${workloadChanges(ev)}<h4>Coverage gaps</h4><ul class="workload-gaps">${(ev.gaps||[]).map(g=>`<li>${esc(g)}</li>`).join('')}</ul><p class="help">${esc(data.coverage)}</p></section>`;
+}
+
+// Renders the stored comparison with the previous collection. Only the current
+// report's containers can be named; earlier names and images are not retained.
+function workloadChanges(ev){
+ const heading='<h4>Changes since the previous collection</h4>',c=ev.changes;
+ if(!c||typeof c!=='object')return `${heading}<p class="help" data-workload-changes="none">No previous collection is stored for comparison, so changes are not shown.</p>`;
+ const list=v=>Array.isArray(v)?v.filter(k=>typeof k==='string'):[];
+ const byKey=new Map((ev.workloads||[]).map(w=>[w.key,w]));
+ const image=d=>`<code title="${esc(d)}">${esc(String(d).slice(0,19))}…</code>`;
+ const earlier=key=>{const at=key.indexOf(':');return `${esc(key.slice(0,at))} container <code title="${esc(key.slice(at+1))}">${esc(key.slice(at+1,at+13))}</code>`;};
+ const current=key=>{const w=byKey.get(key);return w?`<strong>${esc(w.name)}</strong> <span class="help">(${esc(w.runtime)}, ${w.state==='running'?'running':'stopped'}, image ${image(w.image_digest)})</span>`:earlier(key);};
+ const pairs=(Array.isArray(c.replaced)?c.replaced:[]).filter(p=>Array.isArray(p)&&p.length===2&&p.every(k=>typeof k==='string'));
+ const replacedOld=new Set(pairs.map(p=>p[0])),replacedNew=new Set(pairs.map(p=>p[1]));
+ const items=[
+  ...pairs.map(([was,now])=>`<li><span class="workload-change">Replaced</span> ${current(now)} is a new container with the same name. Previous container: ${earlier(was)}.</li>`),
+  ...list(c.added).filter(k=>!replacedNew.has(k)).map(k=>`<li><span class="workload-change">Added</span> ${current(k)}</li>`),
+  ...list(c.changed).map(k=>`<li><span class="workload-change">State or image changed</span> ${current(k)}. The earlier state and image are not retained.</li>`),
+  ...list(c.removed).filter(k=>!replacedOld.has(k)).map(k=>`<li><span class="workload-change">No longer reported</span> ${earlier(k)}. Its earlier name and image are not retained.</li>`),
+  ...Object.entries(c.retagged&&typeof c.retagged==='object'?c.retagged:{}).map(([tag,digests])=>`<li><span class="workload-change">Tag moved</span> <code>${esc(tag)}</code> now labels a newly seen image ID ${list(digests).map(image).join(', ')} on this server. This is not the registry's current resolution.</li>`),
+ ];
+ const partial=ev.truncated||(ev.runtimes||[]).some(r=>r.status!=='accessible'||r.incomplete);
+ const scope=partial?'<p class="notice" role="note" data-workload-changes="partial">This comparison covers only the containers that readable runtimes reported. A container shown as no longer reported may still exist on a runtime that is not readable now, or past the listing limit.</p>':'';
+ const body=items.length?`<ul class="workload-changes" data-workload-changes="list">${items.join('')}</ul>`:'<p data-workload-changes="empty">No container changes were found between this collection and the previous one. Changes that happened and reverted between collections are not observed.</p>';
+ return `${heading}${scope}${body}`;
 }
 
 function serverOverviewDetails(data,hostId,section){
@@ -198,7 +237,7 @@ function serverOverviewDetails(data,hostId,section){
 async function serverPatching(revision,context){
  if(location.hash.slice(1).split('/')[3]==='jobs')return operationDetail(revision,context,location.hash.slice(1).split('/')[4]||'');
  const {root,hostId}=context;let cursor=new Date();cursor.setHours(0,0,0,0);
- root.innerHTML=`<section class="card"><div class="toolbar"><div><h3>Scheduled start windows</h3><p class="help">Times use ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}. These are allowed start windows, not promised completion times.</p></div><div class="actions"><button id="server-period-prev">← Previous month</button><button id="server-period-today">Today</button><button id="server-period-next">Next month →</button></div></div><p id="server-period" class="help"></p><div id="server-calendar"></div></section><div id="server-patch-policies"></div><section class="card"><h3>Pending updates &amp; expected installation</h3><div id="server-patch-forecast"></div></section>${isAdmin()?'<section class="card" id="server-exposure-history" aria-labelledby="server-exposure-history-title"><h3 id="server-exposure-history-title">CVE exposure history</h3><div class="exposure-history-body"></div></section>':''}<section id="server-operations"><h3>Operations for this server</h3><div id="server-job-list"></div></section>`;
+ root.innerHTML=`<section class="card"><div class="toolbar"><div><h3>Scheduled start windows</h3><p class="help">Times use ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}. These are allowed start windows, not promised completion times.</p></div><div class="actions"><button id="server-period-prev">← Previous month</button><button id="server-period-today">Today</button><button id="server-period-next">Next month →</button></div></div><p id="server-period" class="help"></p><div id="server-calendar"></div></section><div id="server-patch-policies"></div><section class="card"><h3>Pending updates &amp; expected installation</h3><div id="server-patch-forecast"></div></section>${isAdmin()?'<section class="card" id="server-exposure-history" aria-labelledby="server-exposure-history-title"><h3 id="server-exposure-history-title">CVE exposure history</h3><div class="exposure-history-body"></div></section><section class="card" id="server-python-advisories" aria-labelledby="server-python-advisories-title"><h3 id="server-python-advisories-title">Python package advisories (PyPI)</h3><div class="python-advisories-body"></div></section>':''}<section id="server-operations"><h3>Operations for this server</h3><div id="server-job-list"></div></section>`;
  const calendar=$('#server-calendar'),policies=$('#server-patch-policies'),forecast=$('#server-patch-forecast'),jobsRoot=$('#server-job-list'),pager=panelPager(()=>root.isConnected&&currentView(revision,'servers'));
  const load=async()=>{
   const turn=pager.begin(),start=new Date(cursor.getFullYear(),cursor.getMonth(),1),end=new Date(cursor.getFullYear(),cursor.getMonth()+1,1);
@@ -214,7 +253,7 @@ async function serverPatching(revision,context){
  };
  $('#server-period-prev').onclick=()=>{cursor=new Date(cursor.getFullYear(),cursor.getMonth()-1,1);load();};$('#server-period-next').onclick=()=>{cursor=new Date(cursor.getFullYear(),cursor.getMonth()+1,1);load();};$('#server-period-today').onclick=()=>{cursor=new Date();load();};
  const pending=async()=>{try{const rows=await api('/hosts/'+hostId+'/packages?updates=true');if(!root.isConnected)return;forecast.innerHTML=rows.length?`<div class="table-wrap"><table><thead><tr><th>Package</th><th>Candidate</th><th>Priority / deadline</th><th>Expected installation</th></tr></thead><tbody>${rows.map(p=>`<tr><td>${esc(p.name)}${p.held?'<small>Held by target policy</small>':''}</td><td>${esc(p.candidate)}</td><td>${badge(p.priority)}<small>${date(p.due)}</small></td><td>${installationCell(p.installation)}</td></tr>`).join('')}</tbody></table></div><a href="${serverLink(hostId,'packages')}" class="button">Review &amp; install updates</a>`:'<p class="help">No pending updates in the latest repository results.</p>';}catch(error){if(root.isConnected)forecast.innerHTML=PatchyUI.error('Unable to load forecast',esc(error.message));}};
- await Promise.all([load(),pending(),exposureHistory(revision,root,hostId),activity(revision,{hostId,root:jobsRoot})]);
+ await Promise.all([load(),pending(),exposureHistory(revision,root,hostId),pythonAdvisories(revision,root,hostId),activity(revision,{hostId,root:jobsRoot})]);
 }
 
 // Stored advisory-scan ledger only (#858): version applicability, never exploitation evidence, a clean-host verdict
@@ -263,6 +302,90 @@ function exposureHistoryContent(history){
   return '<li><div>'+state+' <strong>'+text(row.advisory_id)+'</strong>'+cves+'</div><div class="help">Package '+text(row.package)+fixed+reopened+'</div><div class="help">First affected '+esc(time(row.first_affected_at))+' at version '+text(row.first_affected_version)+' · Last affected '+esc(time(row.last_affected_at))+' at version '+text(row.last_affected_version)+'</div>'+publication+resolution+'</li>';
  }).join('');
  return summary+truncated+'<ul class="advisory-applicability exposure-history-list">'+rows+'</ul>'+limits+coverage+refresh;
+}
+
+// Stored administrator OSV PyPI scan (#2660, #2698): version applicability for the server's last verified Python
+// dependency report, never exploitation evidence or a clean-host verdict. Loading makes no outbound call; only the
+// confirmed Run action sends PyPI package names and versions to OSV.dev. Administrators only, like the endpoint.
+const PYTHON_ADVISORY_ROWS=100,PYTHON_ADVISORY_GAPS=20;
+async function pythonAdvisories(revision,root,hostId){
+ const card=root.querySelector('#server-python-advisories');if(!card)return;
+ const body=card.querySelector('.python-advisories-body'),pager=panelPager(()=>body.isConnected&&currentView(revision,'servers'));
+ const path='/operations/'+encodeURIComponent(hostId)+'/python-advisories';
+ const bind=()=>{
+  const retry=body.querySelector('.python-advisories-retry');if(retry)retry.onclick=load;
+  const run=body.querySelector('[data-python-advisory-scan]');if(!run)return;
+  run.onclick=()=>{
+   modal('Run PyPI advisory scan','<p>Send the PyPI package names and versions from this server’s last verified Python dependency report to OSV.dev and store the matched advisories?</p><p class="help">The server is not contacted and nothing is installed or changed. Distribution-managed packages are withheld from PyPI version ranges. The result is version applicability only; a package without a matched advisory is not proven safe.</p><button type="button" class="primary" id="python-advisory-scan-confirm">Send package names and versions to OSV.dev</button>');
+   const request=modalRequest(),confirm=$('#python-advisory-scan-confirm');
+   confirm.onclick=async()=>{
+    confirm.disabled=true;
+    try{
+     const data=await api(path,'POST');
+     if(!request.sameSession())return;
+     if(body.isConnected&&currentView(revision,'servers')){pager.begin();body.innerHTML=pythonAdvisoryContent(data);bind();}
+     request.close('PyPI advisory scan stored.');
+    }catch(error){request.error(error);}
+    finally{if(confirm.isConnected)confirm.disabled=false;}
+   };
+  };
+ };
+ const load=async()=>{
+  const turn=pager.begin(),current=()=>pager.live(turn);
+  body.innerHTML='<p role="status">Loading PyPI advisory scan…</p>';
+  try{
+   const data=await api(path);
+   if(!current())return;
+   body.innerHTML=pythonAdvisoryContent(data);
+  }catch(error){
+   if(!current())return;
+   body.innerHTML='<div class="notice" role="alert"><p>The PyPI advisory scan result is unavailable. The rest of this page is unaffected.</p><button type="button" class="python-advisories-retry">Retry PyPI advisory scan</button></div>';
+  }
+  bind();
+ };
+ await load();
+}
+
+function pythonAdvisoryContent(data){
+ const time=value=>typeof value==='number'&&Number.isFinite(value)&&value>0?date(value):'Unknown';
+ const count=value=>Number.isSafeInteger(value)&&value>=0?value.toLocaleString():'Unknown';
+ const text=value=>typeof value==='string'&&value?esc(value):'Unknown';
+ const run='<div class="actions"><button type="button" data-python-advisory-scan>Run PyPI advisory scan</button></div>';
+ const limits='<p class="help">This is PyPI version applicability for the packages in the stored report. It is not exploitation evidence, not a clean-host verdict and does not cover virtualenvs, user site-packages or container images.</p>';
+ const report=data&&typeof data==='object'&&!Array.isArray(data)?data:null;
+ const coverage=report&&typeof report.coverage==='string'&&report.coverage?'<p class="help python-advisories-coverage">'+esc(report.coverage)+'</p>':'';
+ if(!report||!['not_checked','checked','stale'].includes(report.state))return '<div class="notice" role="status"><p>The PyPI advisory scan result is unavailable in this response.</p></div>'+limits+run;
+ if(report.state==='not_checked')return '<p>No PyPI advisory scan has been stored for this server. That is not a clean-host verdict.</p>'+limits+coverage+run;
+ const result=report.result&&typeof report.result==='object'&&!Array.isArray(report.result)?report.result:null;
+ if(!result)return '<div class="notice" role="status"><p>The stored PyPI advisory scan is malformed, so every package is unknown.</p></div>'+limits+coverage+run;
+ const counts=result.counts&&typeof result.counts==='object'&&!Array.isArray(result.counts)?result.counts:{};
+ const stale=report.state==='stale'||report.stale===true,complete=result.complete===true&&!stale;
+ const state=stale?'<span class="badge pending">Stale</span>':complete?'<span class="badge complete">Complete</span>':'<span class="badge high">Incomplete</span>';
+ const facts='<div class="status-facts" role="status">'+[['affected','Affected'],['unknown','Unknown'],['vendor_managed','Vendor-managed'],['not_affected','Not affected']].map(([key,label])=>'<span><strong>'+count(counts[key])+'</strong>'+label+'</span>').join('')+'</div>';
+ const when='<p class="help">'+state+' Scanned '+esc(time(result.checked))+' · Evidence collected '+esc(time(result.evidence_collected_at))+' · '+count(result.sent)+' package queries sent · '+count(result.fetched)+' advisory records fetched</p>';
+ const notices=[];
+ if(stale)notices.push('Newer Python dependency evidence has been stored since this scan. Run the scan again to check the current packages.');
+ if(result.complete!==true)notices.push('This scan is incomplete. Packages without a result are unknown, not unaffected.');
+ if(result.truncated_for_storage===true)notices.push('The scan result was too large to store, so per-package results are unknown.');
+ const unknown=Array.isArray(result.unknown_components)?result.unknown_components.length:null;
+ if(unknown)notices.push(unknown.toLocaleString()+' package'+(unknown===1?' was':'s were')+' not answered by OSV.dev and '+(unknown===1?'is':'are')+' unknown.');
+ const notice=notices.length?'<div class="notice python-advisories-notice">'+notices.map(n=>'<p>'+esc(n)+'</p>').join('')+'</div>':'';
+ const labels={affected:['high','Affected'],unknown:['pending','Unknown'],vendor_managed:['pending','Vendor-managed']};
+ const listed=(Array.isArray(result.results)?result.results:[]).filter(row=>row&&typeof row==='object'&&Object.hasOwn(labels,row.status));
+ listed.sort((a,b)=>Object.keys(labels).indexOf(a.status)-Object.keys(labels).indexOf(b.status));
+ const shown=listed.slice(0,PYTHON_ADVISORY_ROWS);
+ const rows=shown.map(row=>{
+  const [tone,label]=labels[row.status],aliases=Array.isArray(row.aliases)?row.aliases.filter(a=>typeof a==='string'&&a):[];
+  const where=typeof row.environment==='string'&&row.environment?' · Environment '+esc(row.environment):'';
+  return '<li><div><span class="badge '+tone+'">'+label+'</span> <strong>'+text(row.advisory)+'</strong>'+(aliases.length?' · '+esc(aliases.join(', ')):'')+'</div><div class="help">Package '+text(row.name)+' '+text(row.version)+where+'</div><div class="help">'+text(row.reason)+'</div></li>';
+ }).join('');
+ const more=listed.length>shown.length?'<p class="help">'+(listed.length-shown.length).toLocaleString()+' more not listed.</p>':'';
+ const affected=Number.isSafeInteger(counts.affected)?counts.affected:null;
+ const empty=!listed.length?'<p>'+(affected===0&&complete?'No PyPI advisory matched the packages in the stored report. A package without a matched advisory is not proven safe.':'No affected, unknown or vendor-managed result is listed. Packages without a result are not proven safe.')+'</p>':'';
+ const list=rows?'<ul class="advisory-applicability python-advisories-list">'+rows+'</ul>'+more:'';
+ const gapList=(Array.isArray(result.gaps)?result.gaps:[]).filter(g=>typeof g==='string'&&g);
+ const gaps=gapList.length?'<details class="python-advisories-gaps"><summary>Coverage gaps ('+gapList.length.toLocaleString()+')</summary><ul>'+gapList.slice(0,PYTHON_ADVISORY_GAPS).map(g=>'<li>'+esc(g)+'</li>').join('')+'</ul>'+(gapList.length>PYTHON_ADVISORY_GAPS?'<p class="help">'+(gapList.length-PYTHON_ADVISORY_GAPS).toLocaleString()+' more not listed.</p>':'')+'</details>':'';
+ return facts+when+notice+empty+list+gaps+limits+coverage+run;
 }
 
 function serverWindowText(windows){

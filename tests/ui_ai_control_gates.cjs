@@ -10,7 +10,10 @@ module.exports=async(page,capture)=>{
    {code:'rate_throttle',message:'The shared smooth-rate throttle is waiting for its next start.',next_at:now+1800,recheck_at:null}],limitations},
   indefinite:{generated_at:now,mode:'daily_cap',can_start_now:false,next_start_at:null,blockers:[
    {code:'disabled',message:'Central AI provider calls are disabled by an administrator.',next_at:null,recheck_at:null},
-   {code:'daily_cap',message:'The daily spend cap has no remaining recorded headroom; retained prior windows make the configured reset a recheck boundary only.',next_at:null,recheck_at:now+7200}],limitations},
+   {code:'daily_cap',message:'The daily spend cap has no remaining recorded headroom; retained prior windows make the configured reset a recheck boundary only.',next_at:null,recheck_at:now+7200},
+   {code:'daily_cap_below_minimum',message:'The daily spend cap of $0.01 is smaller than the smallest conservative reservation of $0.08015 that any paid AI call with the saved model needs, so no paid call can be admitted and the daily reset does not help. Raise the cap, change the model or change the mode.',next_at:null,recheck_at:null}],limitations},
+  paused:{generated_at:now,mode:'rate',can_start_now:false,next_start_at:null,blockers:[
+   {code:'paused',message:'AI integration is paused for this workspace. Resume it in Settings → AI & models to send new provider requests.',next_at:null,recheck_at:null}],limitations},
   legacy:{generated_at:now,mode:'legacy',can_start_now:true,next_start_at:null,blockers:[],limitations,purpose_limits:[
    {purpose:'triage',limit:20,used:20,state:'exhausted',next_at:now+900},
    {purpose:'update_scoring',limit:20,used:3,state:'disabled',next_at:null},
@@ -20,7 +23,16 @@ module.exports=async(page,capture)=>{
  };
  const status={pending:2,active:0,queued:2,reported_capacity:2,ready:2,blocked:0,paused:0,hourly_limit:20,recent_attempts:0,worker_seen:now,enabled:true,reason:'ready',message:'Waiting for shared admission.',retry_at:null,last_error:'',admission:{mode:'rate',rate_per_hour:12}};
  const gates=route=>{requests++;return mode==='error'?route.fulfill({status:500,json:{detail:'boom'}}):route.fulfill({json:snapshots[mode]});};
- const statusRoute=route=>route.fulfill({json:status});const rows=route=>route.fulfill({json:[]});
+ const pauseMessage=snapshots.paused.blockers[0].message;
+ const statusRoute=route=>route.fulfill({json:mode==='paused'?{
+  ...status,enabled:false,workspace_paused:true,reason:'paused',message:pauseMessage,
+ }:status});
+ const scoring=route=>route.fulfill({json:{
+  current_updates:1,counts:{complete:0,running:0,eligible:1,deferred:0,retry_wait:0,blocked:0},
+  scheduler:mode==='paused'?'ai_paused':'enabled',
+ }});
+ const rows=route=>route.fulfill({json:[]});
+ await page.route('**/api/update-scores/status',scoring);
  await page.route('**/api/settings/ai-control-status',gates);await page.route('**/api/investigation-status',statusRoute);await page.route('**/api/investigations?*',rows);
  try{
   await page.goto(new URL('/#investigations',page.url()).href);await page.reload();
@@ -73,8 +85,27 @@ module.exports=async(page,capture)=>{
   await card.getByText('No automatic next start.',{exact:false}).waitFor();
   const indefinite=await card.innerText();
   assert.match(indefinite,/Central AI disabled/);assert.match(indefinite,/No scheduled end/);
+  // #2737: a cap below the smallest paid call is labelled and never given a reset time.
+  assert.match(indefinite,/Daily cap below smallest call · The daily spend cap of \$0\.01 [^\n]*daily reset does not help[^\n]*\n\s*No scheduled end/);
   assert.match(indefinite,/Recheck at .*not a promised start/);
   assert.doesNotMatch(indefinite,/Next eligible start:/);
+
+  mode='paused';await page.reload();
+  await card.getByText('Workspace AI paused',{exact:true}).waitFor();
+  const resumeLink=card.getByRole('link',{name:'Open AI settings'});
+  assert.equal(await resumeLink.getAttribute('href'),'#settings/ai');
+  assert.match(await card.innerText(),/Resume it in Settings → AI & models/);
+  assert.equal(await card.getByText('Central AI disabled',{exact:true}).count(),0);
+  assert.match(await card.innerText(),/No automatic next start/);
+  const workerCard=page.locator('.card').filter({has:page.getByRole('heading',{name:'AI worker status',exact:true})});
+  await workerCard.getByText(pauseMessage,{exact:true}).waitFor();
+  await page.getByText(/Queue: 2 pending.*workspace AI paused/).waitFor();
+  for(const width of [320,768,1440]){
+   await page.setViewportSize({width,height:1000});
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+   await workerCard.scrollIntoViewIfNeeded();
+   await capture('ai-control-workspace-pause-'+width);
+  }
 
   mode='error';await page.reload();
   await card.getByText('Shared AI start gates are unavailable right now.',{exact:false}).waitFor();
@@ -95,17 +126,33 @@ module.exports=async(page,capture)=>{
   const identity=async route=>{const response=await route.fetch();return route.fulfill({response,json:{...await response.json(),role:'viewer'}});};
   await page.route('**/api/identity',identity);
   try{
+   mode='paused';
    const calls=requests;await page.reload();
-   await page.getByText('Oldest pending:',{exact:false}).waitFor();
+   await page.getByText(/Queue: 2 pending.*workspace AI paused/).waitFor();
+   assert.equal(await page.getByRole('heading',{name:'AI worker status',exact:true}).count(),0);
    assert.equal(await page.locator('#ai-control-gates').count(),0);
    assert.equal(requests,calls);
   }finally{await page.unroute('**/api/identity',identity);}
-  await page.reload();await card.getByText('held by 1 shared gate',{exact:false}).waitFor();
+  mode='malformed';await page.reload();await card.getByText('held by 1 shared gate',{exact:false}).waitFor();
 
   // The fleet AI activity page shows the same snapshot above its run filters.
   mode='finite';
   await page.goto(new URL('/#ai-logs',page.url()).href);
   const activityCard=page.getByRole('region',{name:'Shared AI start gates',exact:true});
+  mode='paused';await page.reload();
+  await activityCard.getByText('Workspace AI paused',{exact:true}).waitFor();
+  await workerCard.getByText(pauseMessage,{exact:true}).waitFor();
+  const scoringQueue=page.locator('#ai-scoring-queue');
+  await scoringQueue.getByText(/Workspace AI is paused.*Settings/).waitFor();
+  assert.doesNotMatch(await scoringQueue.innerText(),/Central AI provider calls are disabled/);
+  for(const width of [320,768,1440]){
+   await page.setViewportSize({width,height:1000});
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+   await scoringQueue.scrollIntoViewIfNeeded();
+   await capture('ai-activity-scoring-pause-'+width);
+  }
+  await page.setViewportSize({width:1440,height:1000});
+  mode='finite';await page.reload();
   await activityCard.getByText('held by 2 shared gates',{exact:false}).waitFor();
   assert.equal(await page.locator('#ai-control-gates').count(),1);
   const activity=await activityCard.innerText();
@@ -159,6 +206,7 @@ module.exports=async(page,capture)=>{
   await page.goto(new URL('/#investigations',page.url()).href);await page.reload();
   await card.getByText('All shared global gates are open now.',{exact:false}).waitFor();
  }finally{
+  await page.unroute('**/api/update-scores/status',scoring);
   await page.unroute('**/api/settings/ai-control-status',gates);await page.unroute('**/api/investigation-status',statusRoute);await page.unroute('**/api/investigations?*',rows);
  }
 };

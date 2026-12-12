@@ -237,6 +237,66 @@ def test_retained_snapshots_backfill_without_duplicate_current_change(admin):
         worker.save_inventory(s,h,inventory('3'));s.commit();assert len(list(s.scalars(select(package_history.PackageEvent))))==3
 
 
+@pytest.mark.parametrize('collected',[10**400,-10**400,2**64,253402300800,-253402300800])
+def test_invalid_inventory_collection_time_is_rejected_before_any_write(admin,collected):
+    """#2409: an oversized int raised OverflowError in package history instead of a clear rejection."""
+    from app.db import InventoryRevision
+    with Session() as s:
+        h=host(s);before=dict(h.inventory);s.commit()
+        bad=inventory('1');bad['collected']=collected
+        with pytest.raises(ValueError,match='Invalid inventory collection time'):worker.save_inventory(s,h,bad)
+        s.rollback()
+        assert h.inventory==before and s.scalar(select(package_history.PackageEvent.id)) is None
+        assert s.scalar(select(InventoryRevision.id)) is None and s.scalar(select(Package.id)) is None
+
+
+def skip_unless_json_storable(value):
+    """MySQL's JSON type rejects NaN, infinities and ints beyond double range (error 3140),
+    so such a stored inventory cannot exist there; the rejection or fallback is still
+    covered on SQLite."""
+    from app.db import engine
+    unstorable=(type(value) is float and value!=value) or value in (float('inf'),float('-inf')) or (type(value) is int and abs(value)>2**63)
+    if unstorable and engine.dialect.name in ('mysql','mariadb'):pytest.skip('MySQL JSON cannot store this value')
+
+
+@pytest.mark.parametrize('collected',[float('nan'),float('inf'),True,'x',0,-5,1e300])
+def test_other_malformed_collection_times_keep_the_tolerant_fallback(admin,collected):
+    with Session() as s:
+        skip_unless_json_storable(collected)
+        h=host(s);inv=inventory('1');inv['collected']=collected
+        start=time.time();worker.save_inventory(s,h,inv);s.commit()
+        assert start<=s.scalar(select(package_history.PackageEvent)).observed<=time.time()
+
+
+def test_missing_inventory_collection_time_still_falls_back_to_now(admin):
+    with Session() as s:
+        h=host(s);inv=inventory('1');del inv['collected']
+        start=time.time();worker.save_inventory(s,h,inv);s.commit()
+        assert start<=s.scalar(select(package_history.PackageEvent)).observed<=time.time()
+
+
+@pytest.mark.parametrize('collected',[10**400,-10**400,float('nan'),True])
+def test_package_history_record_falls_back_on_unrepresentable_time(admin,collected):
+    with Session() as s:
+        h=host(s);inv=inventory('1');inv['collected']=collected
+        start=time.time();package_history.record(s,h,inv,{},[{'name':'test','installed':'1','dpkg_state':'install ok installed'}]);s.commit()
+        assert start<=s.scalar(select(package_history.PackageEvent)).observed<=time.time()
+
+
+@pytest.mark.parametrize('collected',[10**400,-10**400,float('nan'),True])
+def test_retained_revision_with_unrepresentable_time_backfills_at_revision_time(admin,collected):
+    from app.db import InventoryRevision
+    skip_unless_json_storable(collected)
+    with Session() as s:
+        h=host(s);pkg(s,h,name='test:amd64',version='1',candidate='2');h.inventory=inventory('1')
+        created=time.time()-100;legacy=inventory('1');legacy['collected']=collected
+        s.add(InventoryRevision(id='legacy',host_id=h.id,created=created,inventory=legacy));s.commit()
+        worker.save_inventory(s,h,inventory('2'));s.commit()
+        rows=list(s.scalars(select(package_history.PackageEvent).order_by(package_history.PackageEvent.id)))
+        assert [(r.action,r.before,r.after) for r in rows]==[('baseline',[],['1']),('version_changed',['1'],['2'])]
+        assert rows[0].observed==pytest.approx(created)
+
+
 def test_historical_scores_match_installed_version_and_transition(admin):
     now=time.time()
     with Session() as s:

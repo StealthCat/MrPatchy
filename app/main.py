@@ -11,6 +11,8 @@ import secrets
 import shlex
 import threading
 import math
+import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import time
 import uuid
 from fastapi import FastAPI, HTTPException, Request, Response, Depends, Query
@@ -33,6 +35,8 @@ from . import fleet_queries, operations, incidents, connections, host_lifecycle,
 from .identity import User,consume_otp,new_secret
 from .security import unseal
 from . import rollout_ring_store
+from . import firmware_policy_store
+from . import patch_deferral_store
 
 @asynccontextmanager
 async def lifespan(app):
@@ -71,7 +75,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = '1.190.18'
+APP_VERSION = "1.216.5"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -943,6 +947,25 @@ def fleet_spool_health(user=Depends(viewer_user)):
         rows=s.scalars(readable_host_records(query,Host.id,user)).all()
         return agent_spool_health.fleet(rows,limits=agent_spool_health.thresholds(config(s)))
 
+def workload_coverage_max_age(cfg):
+    """Container evidence freshness: collection runs with the repository check, so reuse its rule (#2669)."""
+    from . import workload_coverage
+    from .db import DEFAULTS
+    try:minutes=float(cfg.get('repo_minutes'))
+    except (TypeError,ValueError,OverflowError):minutes=float(DEFAULTS['repo_minutes'])
+    if not math.isfinite(minutes) or minutes<=0:minutes=float(DEFAULTS['repo_minutes'])
+    return min(minutes*120,workload_coverage.MAX_AGE_LIMIT)
+
+@app.get('/api/workload-coverage')
+def fleet_workload_coverage(user=Depends(viewer_user)):
+    """Read-only fleet container coverage over stored evidence; no probe or write (#2669)."""
+    from . import workload_coverage,workload_evidence
+    with Session() as s:
+        query=select(Host.id).where(Host.deleted_at==0,Host.enabled==True)  # noqa: E712
+        ids=s.scalars(readable_host_records(query,Host.id,user)).all()
+        reports=workload_evidence.reports(s,ids)
+        return workload_coverage.summarize(reports,time.time(),workload_coverage_max_age(config(s)))
+
 @app.get('/api/hosts/{host_id}/posture')
 def host_posture(host_id:str,user=Depends(viewer_user)):
     from . import posture_evidence
@@ -950,6 +973,54 @@ def host_posture(host_id:str,user=Depends(viewer_user)):
         host=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at)])
         require_host_read(s,host.id,user)
         return posture_evidence.report(s,host.id)
+
+@app.get('/api/hosts/{host_id}/workloads')
+def host_workloads(host_id:str,user=Depends(viewer_user)):
+    from . import workload_evidence
+    with Session() as s:
+        host=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at)])
+        require_host_read(s,host.id,user)
+        return workload_evidence.report(s,host.id)
+
+
+@app.get('/api/hosts/{host_id}/python-dependencies')
+def host_python_dependencies(host_id:str,user=Depends(viewer_user)):
+    from . import python_dependency_evidence
+    with Session() as s:
+        host=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at)])
+        require_host_read(s,host.id,user)
+        return python_dependency_evidence.report(s,host.id)
+
+def python_dependency_coverage_max_age(cfg):
+    """Python evidence freshness: collection runs with the repository check, so reuse its rule (#2672)."""
+    from . import python_dependency_coverage
+    from .db import DEFAULTS
+    try:minutes=float(cfg.get('repo_minutes'))
+    except (TypeError,ValueError,OverflowError):minutes=float(DEFAULTS['repo_minutes'])
+    if not math.isfinite(minutes) or minutes<=0:minutes=float(DEFAULTS['repo_minutes'])
+    return min(minutes*120,python_dependency_coverage.MAX_AGE_LIMIT)
+
+@app.get('/api/python-dependency-coverage')
+def fleet_python_dependency_coverage(user=Depends(viewer_user)):
+    """Read-only fleet Python dependency coverage over stored evidence; no probe or write (#2672)."""
+    from . import python_dependency_coverage,python_dependency_evidence
+    with Session() as s:
+        query=select(Host.id).where(Host.deleted_at==0,Host.enabled==True)  # noqa: E712
+        ids=s.scalars(readable_host_records(query,Host.id,user)).all()
+        reports=python_dependency_evidence.reports(s,ids)
+        max_age=python_dependency_coverage_max_age(config(s))
+        return {**python_dependency_coverage.summarize(reports,time.time(),max_age),'max_age':max_age}
+
+@app.get('/api/python-packages')
+def python_package_servers(name:str='',version:str='',user=Depends(viewer_user)):
+    """Which readable servers have a Python package, from stored evidence only (#2673)."""
+    from . import python_dependency_lookup
+    with Session() as s:
+        try:
+            # An empty version matches any version; the rejected value is never echoed back.
+            return python_dependency_lookup.lookup(s,name,version or None,lambda query:readable_host_records(query,Host.id,user))
+        except python_dependency_lookup.QueryError as error:
+            raise HTTPException(400,str(error)) from None
 
 @app.get('/api/hosts/{host_id}/spool-health')
 def host_spool_health(host_id:str,user=Depends(viewer_user)):
@@ -2063,9 +2134,33 @@ AI_TEST_TOKEN_BUDGET=('The model used its whole response token budget before fin
 _AI_TEST_FAILURES={ai.MODEL_REFUSAL:AI_TEST_MODEL_REFUSAL,ai.TOKEN_BUDGET:AI_TEST_TOKEN_BUDGET}
 
 
-def _ai_test_investigate(evidence,model,key):
+def _ai_test_budget_refusal(error,timezone):
+    """Explain a daily-cap refusal of the connection test (#2749).
+
+    ``ai_budget.reserve`` refuses a quote above the whole cap and one above the
+    remaining headroom with the same wait. A connection test is not deferred, so
+    say whether testing again after the reset can help. Returns None otherwise.
+    """
+    if not error.policy_wait:return None
+    exceeded=getattr(error,'cap_exceeded',None)
+    if isinstance(exceeded,tuple) and len(exceeded)==2:
+        quote,cap=exceeded
+        return (f'The daily AI spend cap (${cap:.4f}) is smaller than this connection test\'s conservative reservation '
+            f'(${quote:.4f}), so no budget window can admit it. Nothing was reserved. No provider request was sent. '
+            'Raise the cap or change the model, then test again.')
+    reset=getattr(error,'budget_wait_until',None)
+    if not isinstance(reset,(int,float)) or not math.isfinite(reset) or reset<=0:return None
+    try:zone=ZoneInfo(timezone or 'UTC')
+    except (ZoneInfoNotFoundError,ValueError):zone=ZoneInfo('UTC')
+    when=datetime.datetime.fromtimestamp(reset,zone).strftime('%Y-%m-%d %H:%M %Z')
+    return error.diagnostic+f' The budget window resets at {when}; test again after the reset or raise the cap.'
+
+
+def _ai_test_investigate(evidence,model,key,timezone='UTC'):
     try:return ai.investigate(evidence,model,key)
     except ai.AIError as error:
+        explained=_ai_test_budget_refusal(error,timezone)
+        if explained is not None:raise ai.AIError(explained,cause=error.cause) from None
         message=_AI_TEST_FAILURES.get(error.cause)
         if message is None or error.transient or error.policy_wait:raise
         raise ai.AIError(message,retry_after=error.retry_after,cause=error.cause) from None
@@ -2096,7 +2191,7 @@ def ai_test(body:AITestInput|None=None,user=Depends(admin_user)):
         try:
             with ai_runs.track('connection_test',cfg['ai_model'],subject=user['username']) as run_id:
                 key=unseal(encrypted)
-                _ai_test_investigate({'diagnostic':'Connection and JSON-schema compatibility test only. No process or server evidence was supplied. Return unknown risk and request no checks.'},cfg['ai_model'],key)
+                _ai_test_investigate({'diagnostic':'Connection and JSON-schema compatibility test only. No process or server evidence was supplied. Return unknown risk and request no checks.'},cfg['ai_model'],key,cfg.get('ai_budget_timezone') or 'UTC')
         except Exception as error:
             return JSONResponse({'detail':'Test failed for model '+cfg['ai_model']+'. '+ai_runs.safe_error(error)+' Your saved model was not changed.', 'model':cfg['ai_model'],'run_id':run_id},status_code=502)
         return {'ok':True,'model':cfg['ai_model'],'run_id':run_id,'detail':'OpenAI connection and structured-output test passed for model '+cfg['ai_model']+'. No server evidence was sent.'}
@@ -2441,6 +2536,53 @@ def save_freezes(body:FreezeInput,user=Depends(admin_user)):
         audit(s,'change freezes',json.dumps({'actor':user['username'],'before':before,'after':rows,'previous_revision':body.expected_revision},sort_keys=True))
         s.commit()
         return freeze_view(s)
+class FirmwarePolicyInput(BaseModel):
+    model_config={'extra':'forbid'}
+    layers:list[dict]=Field(default_factory=list,max_length=firmware_policy_store.MAX_LAYERS)
+    expected_revision:str=Field(default='',pattern=r'^(?:[a-f0-9]{64})?$')
+def firmware_policy_view(s):
+    base={'revision':firmware_policy_store.revision(s),'precedence':list(firmware_policy_store.SCOPES),
+          'note':'Narrower layers win each field: fleet, then device class, then server, then server and device class. Exclusion is sticky; an unattended opt-in counts only on the narrowest matching layer. Package schedules and approvals never grant firmware actions.'}
+    try: layers=firmware_policy_store.load(s)
+    except ValueError:
+        return {**base,'layers':[],'servers':{},'orphaned':[],'policy_valid':False,
+                'error':'Saved firmware policy is malformed; previews report a blocking conflict until an administrator replaces it.'}
+    servers=freeze_live_servers(s,{layer['host_id'] for layer in layers if 'host_id' in layer})
+    orphaned=sorted(firmware_policy_store.layer_key(layer) for layer in layers if 'host_id' in layer and layer['host_id'] not in servers)
+    return {**base,'layers':[{**layer,'key':firmware_policy_store.layer_key(layer)} for layer in layers],'servers':servers,'orphaned':orphaned,'policy_valid':True}
+def firmware_policy_errors(error):
+    return HTTPException(422,{'message':'Firmware policy is invalid','errors':error.errors})
+@app.get('/api/firmware/policies')
+def get_firmware_policies(user=Depends(admin_user)):
+    with Session() as s: return firmware_policy_view(s)
+@app.put('/api/firmware/policies')
+def save_firmware_policies(body:FirmwarePolicyInput,user=Depends(admin_user)):
+    """Create, update and delete firmware policy layers by replacing the revisioned list."""
+    named=firmware_policy_store.named_host_ids(body.layers)
+    with worker.Lock('firmware-policy-config'),Session() as s:
+        if body.expected_revision!=firmware_policy_store.revision(s):raise HTTPException(409,'Firmware policy changed; reload it before editing')
+        try: rows=firmware_policy_store.clean_layers(body.layers,user['username'],time.time(),set(freeze_live_servers(s,named)))
+        except firmware_policy_store.FieldErrors as error: raise firmware_policy_errors(error)
+        old=s.get(Setting,firmware_policy_store.KEY)
+        before=old.value.get('layers',[]) if old and isinstance(old.value,dict) and isinstance(old.value.get('layers'),list) else []
+        # Measure the complete audit record before any write (#2458): MySQL TEXT holds 65,535 bytes.
+        try: detail=firmware_policy_store.audit_detail(user['username'],before,rows,body.expected_revision)
+        except firmware_policy_store.FieldErrors as error: raise firmware_policy_errors(error)
+        s.merge(Setting(key=firmware_policy_store.KEY,value={'layers':rows}))
+        audit(s,'firmware policy',detail)
+        s.commit()
+        return firmware_policy_view(s)
+@app.get('/api/firmware/policies/preview')
+def preview_firmware_policy(host_id:str=Query(max_length=36),device_class:str=Query(default='',max_length=64),
+                            installed_version:str|None=Query(default=None,max_length=128),user=Depends(admin_user)):
+    """Effective firmware policy for one server and device class; read-only and never authorizing."""
+    device_class=device_class.strip().lower() or None
+    with Session() as s:
+        if host_or_404(s,host_id).deleted_at:raise HTTPException(404,'Server not found')
+        try: layers=firmware_policy_store.load(s)
+        except ValueError: layers=None
+        return {'revision':firmware_policy_store.revision(s),
+                **firmware_policy_store.preview(layers,host_id,device_class,installed_version,time.time())}
 @app.get('/api/operations/{host_id}/freeze')
 def get_host_freeze(host_id:str,user=Depends(admin_user)):
     """Whether change freezes block dispatch to this server now, and until when."""
@@ -2453,6 +2595,81 @@ def get_host_freeze(host_id:str,user=Depends(admin_user)):
         return {'host_id':host_id,'frozen':bool(active),'policy_valid':True,'clear_at':clear_at,
                 'active':[{'start':row['start'],'end':row['end'],'reason':row['reason'],'owner':row['owner'],
                            'scope':'fleet' if freezes.fleet_wide(row) else 'server'} for row in active]}
+
+class DeferralCreateInput(BaseModel):
+    model_config={'extra':'forbid'}
+    package:str=Field(max_length=240)
+    version:str|None=Field(default=None,max_length=240)
+    server_ids:list[str]=Field(default_factory=list,max_length=500)
+    reason:str=Field(max_length=200)
+    expires_at:str=Field(max_length=40)
+    expected_revision:str=Field(default='',pattern=r'^(?:[a-f0-9]{64})?$')
+class DeferralReviseInput(BaseModel):
+    model_config={'extra':'forbid'}
+    action:str=Field(pattern=r'^(extended|reviewed|revoked)$')
+    expires_at:str|None=Field(default=None,max_length=40)
+    expected_revision:str=Field(default='',pattern=r'^(?:[a-f0-9]{64})?$')
+DEFERRAL_MALFORMED='Saved package deferrals are malformed; an administrator must repair them before they can change.'
+def deferral_view(s):
+    """Stored package deferrals with state; storage only, never consulted at dispatch (#2457)."""
+    now=time.time()
+    base={'revision':patch_deferral_store.revision(s),'authorizes_dispatch':False,'applied_by_scheduler':False,
+          'note':'Deferrals are recorded for review only. Scheduling does not consult them yet, so they do not change what is dispatched.'}
+    try: rows=patch_deferral_store.load(s)
+    except ValueError: return {**base,'deferrals':[],'servers':{},'policy_valid':False,'error':DEFERRAL_MALFORMED}
+    ids={item for row in rows for item in (row['deferral'].get('server_ids') if isinstance(row['deferral'].get('server_ids'),list) else []) if isinstance(item,str)}
+    servers=freeze_live_servers(s,ids)
+    return {**base,'deferrals':patch_deferral_store.view(rows,now,servers),'servers':servers,'policy_valid':True}
+def deferral_write(s,expected):
+    """Current rows under the deferral lock, refusing stale or malformed state."""
+    if expected!=patch_deferral_store.revision(s):raise HTTPException(409,'Package deferrals changed; reload them before editing')
+    try: return patch_deferral_store.load(s)
+    except ValueError: raise HTTPException(409,DEFERRAL_MALFORMED) from None
+def deferral_commit(s,action,user,rows,before,changed,expected):
+    patch_deferral_store.save(s,rows)
+    audit(s,action,json.dumps({'actor':user['username'],'id':(changed or before)['id'],'before':before,'after':changed,
+                               'previous_revision':expected},sort_keys=True))
+    s.commit()
+@app.get('/api/operations/deferrals')
+def get_deferrals(user=Depends(admin_user)):
+    with Session() as s: return deferral_view(s)
+@app.post('/api/operations/deferrals')
+def create_deferral(body:DeferralCreateInput,user=Depends(admin_user)):
+    try: expires=freezes.parse_instant(body.expires_at)
+    except (ValueError,OverflowError) as error: raise HTTPException(400,'expires_at: '+str(error))
+    with worker.Lock('patch-deferral-config'),Session() as s:
+        rows=deferral_write(s,body.expected_revision)
+        unknown=sorted(set(body.server_ids)-set(freeze_live_servers(s,[item for item in body.server_ids if isinstance(item,str)])))
+        if unknown:raise HTTPException(400,'Unknown or deleted server: '+unknown[0])
+        after,row=patch_deferral_store.create(rows,body.package,body.version,body.server_ids,user['username'],body.reason,time.time(),expires)
+        if after is None:raise HTTPException(400,row)
+        deferral_commit(s,'package deferral created',user,after,None,row,body.expected_revision)
+        return {**deferral_view(s),'id':row['id']}
+@app.post('/api/operations/deferrals/{deferral_id}/revise')
+def revise_deferral(deferral_id:str,body:DeferralReviseInput,user=Depends(admin_user)):
+    expires=None
+    if body.action=='extended':
+        if body.expires_at is None:raise HTTPException(400,'An extension requires expires_at')
+        try: expires=freezes.parse_instant(body.expires_at)
+        except (ValueError,OverflowError) as error: raise HTTPException(400,'expires_at: '+str(error))
+    elif body.expires_at is not None:raise HTTPException(400,'Only an extension takes expires_at')
+    with worker.Lock('patch-deferral-config'),Session() as s:
+        rows=deferral_write(s,body.expected_revision)
+        index=patch_deferral_store.find(rows,deferral_id)
+        if index is None:raise HTTPException(404,'Deferral not found')
+        before=rows[index]
+        after,row=patch_deferral_store.revise(rows,deferral_id,body.action,user['username'],time.time(),expires)
+        if after is None:raise HTTPException(400,row)
+        deferral_commit(s,'package deferral '+body.action,user,after,before,row,body.expected_revision)
+        return deferral_view(s)
+@app.delete('/api/operations/deferrals/{deferral_id}')
+def delete_deferral(deferral_id:str,expected_revision:str=Query('',pattern=r'^(?:[a-f0-9]{64})?$'),user=Depends(admin_user)):
+    with worker.Lock('patch-deferral-config'),Session() as s:
+        rows=deferral_write(s,expected_revision)
+        after,row=patch_deferral_store.remove(rows,deferral_id,time.time())
+        if after is None:raise HTTPException(404 if row is None else 400,row or 'Deferral not found')
+        deferral_commit(s,'package deferral deleted',user,after,row,None,expected_revision)
+        return deferral_view(s)
 
 class NotificationInput(BaseModel):
     enabled:bool=False
@@ -2748,6 +2965,33 @@ def get_advisories(host_id:str,user=Depends(admin_user)):
         from .advisories import retained,history
         result=retained(row.value) if row else {'results':[],'coverage':'Not checked'}
         return {**result,'exposure_history':history(s,host_id,latest=result)}
+
+@app.post('/api/operations/{host_id}/python-advisories')
+def scan_python_advisories(host_id:str,user=Depends(admin_user)):
+    # Explicit administrator action like the OS package scan: PyPI names and versions go to
+    # OSV.dev; the server is not contacted. No session or host lock is held across the network calls.
+    from . import python_advisory_results as results
+    from .advisories import osv_querybatch,_fetch_records
+    with Session() as s:
+        h=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at)])
+        if not host_lifecycle.active(h):raise HTTPException(409,'Server management is disabled or deleted')
+        try:stored=results.evidence(s,h.id)
+        except results.NoEvidence:
+            raise HTTPException(409,'No verified Python dependency evidence is stored for this server yet') from None
+    result=results.run(stored,osv_querybatch,_fetch_records)
+    with Session() as s:
+        host_or_404(s,host_id,options=[load_only(Host.id)])
+        results.store(s,host_id,result)
+        audit(s,'scan python advisories',f"{user['username']} {host_id} complete={result['complete']} "
+              f"affected={(result['counts'] or {}).get('affected',0)}")
+        s.commit()
+        return results.report(s,host_id)
+@app.get('/api/operations/{host_id}/python-advisories')
+def get_python_advisories(host_id:str,user=Depends(admin_user)):
+    from . import python_advisory_results as results
+    with Session() as s:
+        host_or_404(s,host_id,options=[load_only(Host.id)])
+        return results.report(s,host_id)
 
 @app.get('/api/cve-exposure/fleet')
 def fleet_cve_exposure(user=Depends(admin_user)):

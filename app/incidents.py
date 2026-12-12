@@ -3,6 +3,7 @@ from . import host_lifecycle
 import hashlib
 import json
 import math
+import sys
 import time
 import uuid
 from sqlalchemy import String, JSON, Double, Text, select, func, literal, or_
@@ -93,12 +94,18 @@ def resolve_host_notifications(s,host_id,reason='The server was deleted; its mal
 def digest(evidence):return hashlib.sha256(json.dumps(evidence,sort_keys=True,separators=(',',':')).encode()).hexdigest()
 
 
+def _coverage_number(value):
+    """A finite JSON number; an int beyond float range would make isfinite() raise OverflowError (#2395)."""
+    if type(value) is int:return abs(value)<=sys.float_info.max
+    return type(value) is float and math.isfinite(value)
+
+
 def coverage_context(report):
     """Bound the target-supplied context sent to AI; receipts retain the full report."""
     result={key:str(report[key])[:500] for key in ('state','engine','engine_version') if key in report}
     for key in ('version','started','finished','scanned','skipped'):
         value=report.get(key)
-        if type(value) in (int,float) and math.isfinite(value) and value>=0:result[key]=value
+        if _coverage_number(value) and value>=0:result[key]=value
     gaps=report.get('gaps',[])
     if not isinstance(gaps,list):gaps=['Invalid coverage gap metadata']
     result['gaps']=[str(gap)[:500] for gap in gaps[:20]]
@@ -110,7 +117,7 @@ def coverage_context(report):
     result['signatures']={'state':state if state in ('recent','stale','future','changed','unknown') else 'unknown'}
     for key in ('built_at','checked_at','age_seconds','max_age_seconds'):
         value=signatures.get(key)
-        if type(value) in (int,float) and math.isfinite(value):result['signatures'][key]=value
+        if _coverage_number(value):result['signatures'][key]=value
     if 'database_version' in signatures:result['signatures']['database_version']=str(signatures['database_version'])[:64]
     proof=report.get('rule_bundle')
     if isinstance(proof,dict):result['rule_bundle']={k:proof[k] for k in ('bundle_id','rules_sha256','manifest_sha256','keyring_sha256','issued','expires','signers') if k in proof}

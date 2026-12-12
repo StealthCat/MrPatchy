@@ -443,7 +443,9 @@ def _pending_behavior_scope():
 def viewer_status(s):
     pending,oldest=s.execute(select(func.count(),func.min(Behavior.first_seen))
         .select_from(Behavior).where(*_pending_behavior_scope())).one()
-    return {'pending':pending,'oldest':oldest,'enabled':config(s)['ai_enabled']}
+    cfg=config(s)
+    return {'pending':pending,'oldest':oldest,'enabled':cfg['ai_enabled'],
+            'workspace_paused':cfg['ai_integration_paused']}
 
 
 def status(s):
@@ -526,7 +528,8 @@ def status(s):
         retry=min([value for value in (retry,provider_backoff['next_at']) if value is not None])
     if admission['mode'] in ('rate','rate_and_daily') and admission['next_at'] and admission['next_at']>now:
         retry=min([value for value in (retry,admission['next_at']) if value is not None])
-    if not cfg['ai_enabled']: reason='disabled'; message='Automatic AI triage is disabled in Settings.'
+    if cfg['ai_integration_paused']: reason='paused'; message=ai_policy.GLOBAL_PAUSE_MESSAGE
+    elif not cfg['ai_enabled']: reason='disabled'; message='Automatic AI triage is disabled in Settings.'
     elif not cfg['ai_model'] or not s.get(Setting,'openai_key'): reason='configuration'; message='Save a model ID and API key in Settings.'
     elif not seen or now-seen>90: reason='worker_unavailable'; message='No recent scheduler heartbeat. Check app/worker container logs and DISABLE_SCHEDULER.'
     elif active_count:
@@ -559,7 +562,7 @@ def status(s):
     else: reason='ready'; message='Pending behaviors are eligible; waiting for the next AI worker slot.'
     return {'pending':pending_count,'oldest':oldest,'hourly_limit':cfg['ai_hourly_limit'],
             'enabled':cfg['ai_enabled'],'reason':reason,'message':message,'ready':ready,'retry_at':retry,'worker_seen':seen,
-            'blocked':blocked,'paused':paused,
+            'blocked':blocked,'paused':paused,'workspace_paused':cfg['ai_integration_paused'],
             'eligible_unclaimed':waiting,'oldest_eligible_unclaimed_observation_at':oldest_waiting,
             'active':active_count,'active_lease_expires_at':active_lease_expires,
             'queued':max(0,pending_count-active_count),'reported_capacity':capacity or None,

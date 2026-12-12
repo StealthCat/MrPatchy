@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import event
 
-from app import ai, ai_admission, ai_budget, ai_control_status, ai_pricing, ai_provider_backoff, ai_runs
+from app import ai, ai_admission, ai_budget, ai_control_status, ai_policy, ai_pricing, ai_provider_backoff, ai_runs
 from app.db import Session, Setting
 from app.security import seal
 
@@ -113,6 +113,50 @@ def test_gate_explains_active_provider_wait(admin, monkeypatch, retry_after, del
     now += delay
     expired = admin.get('/api/settings/ai-control-status').json()
     assert expired['can_start_now'] and not expired['blockers']
+
+
+@pytest.mark.parametrize('enabled', [True, False])
+def test_workspace_pause_reports_resume_guidance_and_preserves_saved_enablement(admin, enabled):
+    configure(enabled=enabled)
+    pause_route = '/api/settings/ai-pause'
+    gates_route = '/api/settings/ai-control-status'
+    with Session() as session:
+        session.add(ai_provider_backoff.ProviderBackoff(
+            id='global', blocked_until=4_000_000_000, failures=1,
+            reason=ai_provider_backoff.RETRY_AFTER_REASON))
+        session.commit()
+
+    paused = admin.put(pause_route, json={'paused': True, 'expected_revision': ''})
+    assert paused.status_code == 200
+    gated = admin.get(gates_route).json()
+    assert not gated['can_start_now']
+    assert gated['next_start_at'] is None
+    assert [item['code'] for item in gated['blockers']] == ['paused', 'provider_backoff']
+    assert gated['blockers'][0] == {
+        'code': 'paused', 'message': ai_policy.GLOBAL_PAUSE_MESSAGE,
+        'next_at': None, 'recheck_at': None,
+    }
+    worker = admin.get('/api/investigation-status').json()
+    assert not worker['enabled']
+    assert worker['workspace_paused'] is True
+    assert worker['reason'] == 'paused'
+    assert worker['message'] == ai_policy.GLOBAL_PAUSE_MESSAGE
+    assert admin.get('/api/update-scores/status').json()['scheduler'] == 'ai_paused'
+    with Session() as session:
+        assert session.get(Setting, 'config').value['ai_enabled'] is enabled
+
+    resumed = admin.put(pause_route, json={'paused': False, 'expected_revision': paused.json()['revision']})
+    assert resumed.status_code == 200
+    refreshed = admin.get(gates_route).json()
+    expected = ['provider_backoff'] if enabled else ['disabled', 'provider_backoff']
+    assert [item['code'] for item in refreshed['blockers']] == expected
+    assert refreshed['next_start_at'] == (4_000_000_000 if enabled else None)
+    worker = admin.get('/api/investigation-status').json()
+    assert worker['enabled'] is enabled
+    assert worker['workspace_paused'] is False
+    assert (worker['reason'] == 'disabled') is not enabled
+    expected_scheduler = 'enabled' if enabled else 'ai_disabled'
+    assert admin.get('/api/update-scores/status').json()['scheduler'] == expected_scheduler
 
 
 def test_indefinite_policy_or_configuration_blocker_refuses_a_claimed_time(admin):

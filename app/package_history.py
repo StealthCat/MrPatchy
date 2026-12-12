@@ -1,10 +1,10 @@
 """Observed package changes, distinct from requested/failed package operations."""
-import math
 import time
 from contextvars import ContextVar
 from sqlalchemy import String, JSON, Double, Integer, select
 from sqlalchemy.orm import Mapped, mapped_column
 from .db import Base
+from . import posture
 
 operation = ContextVar('package_operation', default=None)
 class PackageEvent(Base):
@@ -44,7 +44,8 @@ def versions(inv, name, fallback, index=None):
 
 def record(s, host, inventory, old, items):
     now=time.time(); observed=inventory.get('collected',now)
-    if not isinstance(observed,(int,float)) or not math.isfinite(observed) or observed<=0 or observed>now+120:observed=now
+    # A range check, not math.isfinite: an int too large for a float would raise OverflowError.
+    if not posture.valid_collected_at(observed) or observed>now+120:observed=now
     context=operation.get() or {}
     def add(name, action, before, after, state_before='', state_after='', baseline=False):
         s.add(PackageEvent(host_id=host.id,name=name,action=action,before=before,after=after,state_before=state_before,
@@ -89,7 +90,7 @@ def backfill(s,host):
                 current={name:(sorted(values),state) for name,(values,state) in current.items()}
             else:current={p['name']:([p['installed']],p['dpkg_state']) for p in installed(inv.get('status',''))}
             observed=inv.get('collected',revision.created)
-            if not isinstance(observed,(int,float)) or not math.isfinite(observed) or observed<=0 or observed>revision.created+120:observed=revision.created
+            if not posture.valid_collected_at(observed) or observed>revision.created+120:observed=revision.created
             for name in sorted(set(current)|set(previous or {})):
                 before,state_before=(previous or {}).get(name,([],''));after,state_after=current.get(name,([],''))
                 action='baseline' if previous is None else 'installed' if name not in previous else 'removed' if name not in current else 'version_changed' if before!=after else 'state_changed' if state_before!=state_after else None

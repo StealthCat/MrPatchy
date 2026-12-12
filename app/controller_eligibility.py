@@ -18,7 +18,6 @@ compatibility are evaluated. Reasons are fixed text; reported values other than 
 heartbeat are never copied.
 """
 import hashlib
-import math
 import re
 import time
 
@@ -27,7 +26,7 @@ from sqlalchemy import select
 from . import controller_membership as membership
 from . import controller_registry as registry
 from .db import Base, Session, Setting
-from .worker_registry import FRESH_SECONDS, source_version
+from .worker_registry import FRESH_SECONDS, report_number, source_version
 
 # Version of the membership evidence carried in a controller self-report. Increment when the meaning of the
 # evidence fields changes so older and newer controllers are reported as incompatible rather than eligible.
@@ -65,13 +64,9 @@ def evidence():
     return {'protocol': PROTOCOL, 'schema': schema_fingerprint()}
 
 
-def _number(value):
-    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0 else None
-
-
 def _member(data):
     """Map a stored self-report to a membership record, or ``None`` when evidence is malformed."""
-    started, heartbeat = _number(data.get('started')), _number(data.get('heartbeat'))
+    started, heartbeat = report_number(data.get('started')), report_number(data.get('heartbeat'))
     if started is None or heartbeat is None:
         return None
     member = {
@@ -91,7 +86,7 @@ def evaluate(data, now, deployment, duplicated=False):
         return 'identity_collision', 'identity_collision'
     if data.get('state') == 'stopped':
         return 'stopped', 'stopped'
-    heartbeat = _number(data.get('heartbeat'))
+    heartbeat = report_number(data.get('heartbeat'))
     if heartbeat is None:
         return 'invalid', 'invalid'
     if not 0 <= now - heartbeat <= FRESH_SECONDS:
@@ -143,7 +138,7 @@ def summary(now=None):
             state, reason = 'invalid', 'invalid'  # record stored under another identity's key
         else:
             state, reason = evaluate(data, now, deployment, duplicated=identity is not None and claims[identity] > 1)
-        heartbeat = _number(data.get('heartbeat'))
+        heartbeat = report_number(data.get('heartbeat'))
         items.append({'id': identity or key[len(registry.PREFIX):], 'state': state, 'reason': REASONS[reason],
                       'incompatibility': reason if reason in ('version', 'protocol', 'schema') else None,
                       'heartbeat': heartbeat, 'age_seconds': max(0, now - heartbeat) if heartbeat is not None else None})

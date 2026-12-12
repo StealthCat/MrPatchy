@@ -4,7 +4,8 @@ from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import case, func, null, select, union_all
 
-from . import ai_admission, ai_budget, ai_credential_notifications, ai_pricing, ai_provider_backoff
+from . import (ai_admission, ai_budget, ai_credential_notifications, ai_policy, ai_pricing, ai_provider_backoff,
+               budget_headroom_notifications)
 from .db import Setting, config
 
 
@@ -130,7 +131,9 @@ def snapshot(session, now=None):
     def add(code, message, next_at=None, recheck_at=None):
         blockers.append({'code': code, 'message': message, 'next_at': next_at, 'recheck_at': recheck_at})
 
-    if not settings['ai_enabled']:
+    if settings['ai_integration_paused']:
+        add('paused', ai_policy.GLOBAL_PAUSE_MESSAGE)
+    elif not settings['ai_enabled']:
         add('disabled', 'Central AI provider calls are disabled by an administrator.')
     if not settings['ai_model'] or session.get(Setting, 'openai_key') is None:
         add('configuration', 'A saved model and API key are required before provider calls can start.')
@@ -143,6 +146,15 @@ def snapshot(session, now=None):
         pricing = ai_pricing.model_status(settings['ai_model'], now)
         if not pricing['ok']:
             add('pricing', PRICING_MESSAGES[pricing['code']])
+        else:
+            # A cap below the smallest paid call can never admit one, in any window (#2737).
+            floor = budget_headroom_notifications.cap_below_minimum(settings['ai_model'], settings['ai_daily_cap_usd'], now)
+            if floor is not None:
+                add('daily_cap_below_minimum', 'The daily spend cap of $' + ai_budget._money(Decimal(str(
+                    settings['ai_daily_cap_usd']))) + ' is smaller than the smallest conservative reservation of $' +
+                    ai_budget._money(floor['amount_usd']) + ' that any paid AI call with the saved model needs, so '
+                    'no paid call can be admitted and the daily reset does not help. Raise the cap, change the model '
+                    'or change the mode.')
     if provider['blocked']:
         reason = provider['reason']
         message = reason if reason in PROVIDER_WAIT_REASONS else GENERIC_PROVIDER_WAIT

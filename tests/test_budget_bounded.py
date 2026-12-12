@@ -3,7 +3,18 @@ import pytest
 
 from app import ai_budget
 from app.db import Session, config
+from tests.budget_clock import pin_midday_utc
 from test_ai_budget import configure
+
+
+@pytest.fixture(autouse=True)
+def midday_clock():
+    """Seeded ledger rows, reservations and status reads share one UTC daily-cap window (#2559)."""
+    # A private MonkeyPatch is torn down after the test's own `monkeypatch`, so a test
+    # that sets the clock itself still overrides this shift.
+    with pytest.MonkeyPatch.context() as patch:
+        pin_midday_utc(patch)
+        yield
 
 
 @pytest.mark.parametrize('count', [1000, 10000])

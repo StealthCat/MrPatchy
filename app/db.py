@@ -106,6 +106,22 @@ class HostPosture(Base):
     evidence: Mapped[dict] = mapped_column(JSON)
     rule_version: Mapped[int] = mapped_column(Integer)
 
+class HostWorkloads(Base):
+    # Last verified container workload report plus the latest probe outcome (#2066).
+    __tablename__ = 'host_workloads'
+    host_id: Mapped[str] = mapped_column(String(36),primary_key=True)
+    evidence: Mapped[dict|None] = mapped_column(JSON,nullable=True)
+    collected_at: Mapped[float] = mapped_column(Double,default=0)
+    last_attempt: Mapped[dict] = mapped_column(JSON)
+
+class HostPythonDependencies(Base):
+    # Last verified host Python dependency report plus the latest probe outcome (#2594).
+    __tablename__ = 'host_python_dependencies'
+    host_id: Mapped[str] = mapped_column(String(36),primary_key=True)
+    evidence: Mapped[dict|None] = mapped_column(JSON,nullable=True)
+    collected_at: Mapped[float] = mapped_column(Double,default=0)
+    last_attempt: Mapped[dict] = mapped_column(JSON)
+
 class InventoryRevision(Base):
     __tablename__ = 'inventory_revisions'
     id: Mapped[str] = mapped_column(String(64), primary_key=True)

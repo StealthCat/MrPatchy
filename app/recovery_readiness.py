@@ -36,6 +36,14 @@ def names(value,label,required=False):
     return sorted({text(v,60,label) for v in value})
 
 
+def _is_finite(value):
+    # math.isfinite converts integers to floats, which can overflow.
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def receipt(data,now=None):
     """Validate and normalise one receipt; raise ValueError on anything unexpected."""
     now=time.time() if now is None else now
@@ -47,7 +55,7 @@ def receipt(data,now=None):
     if stage not in STAGES:raise ValueError('Unknown stage')
     if data.get('result') not in ('success','failure'):raise ValueError('result must be success or failure')
     done=data.get('completed')
-    if isinstance(done,bool) or not isinstance(done,(int,float)) or not math.isfinite(done) or done<=0:raise ValueError('completed must be an epoch time')
+    if isinstance(done,bool) or not isinstance(done,(int,float)) or not _is_finite(done) or done<=0:raise ValueError('completed must be an epoch time')
     if done>now+CLOCK_SKEW:raise ValueError('completed is in the future')
     custody=data.get('key_custody','unknown')
     if custody not in CUSTODY:raise ValueError('key_custody must be external, local or unknown')
@@ -57,7 +65,7 @@ def receipt(data,now=None):
         if not isinstance(value,str) or not re.fullmatch('[a-f0-9]{64}',value):raise ValueError(name+' must be a lowercase SHA-256 identity')
         identity[name]=value
     checked=data.get('key_verified_at')
-    if type(checked) not in (int,float) or not math.isfinite(checked) or not 0<checked<=done:
+    if type(checked) not in (int,float) or not _is_finite(checked) or not 0<checked<=done:
         raise ValueError('key_verified_at must be a valid verification time before receipt completion')
     parent=data.get('parent_id','')
     if stage=='backup':
@@ -83,7 +91,7 @@ def readiness(items,now=None):
     latest={}
     def completed(item):
         value=item.get('completed')
-        return value if type(value) in (int,float) and math.isfinite(value) else float('inf')
+        return value if type(value) in (int,float) and _is_finite(value) else float('inf')
     for stage in STAGES:
         mine=[x for x in items if x['stage']==stage]
         if mine:latest[stage]=max(mine,key=completed)
@@ -117,7 +125,7 @@ def readiness(items,now=None):
     custody=backup.get('key_custody','unknown') if backup and stages['backup']['state']=='ok' else 'unknown'
     if custody!='external':blockers.append('encryption-key custody is not confirmed outside the protected deployment')
     checked=backup.get('key_verified_at') if backup else None
-    if type(checked) not in (int,float) or not math.isfinite(checked) or not 0<=now-checked<=MAX_AGE['isolated_restore']:
+    if type(checked) not in (int,float) or not _is_finite(checked) or not 0<=now-checked<=MAX_AGE['isolated_restore']:
         blockers.append('encryption-key verification is missing or stale')
     return {'ready':not blockers,'stages':stages,'declared_scope':sorted(scope),'unverified_scope':uncovered,
             'key_custody':custody,'blockers':blockers,'generated':now,

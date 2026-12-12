@@ -1,3 +1,270 @@
+## 1.216.5 — 2026-12-12
+
+1. [PR #2735](https://github.com/StealthCat/MrPatchy/pull/2735): Update-scoring batches deferred by remaining daily-cap headroom now explain their conservative reservation, remaining headroom, cap/timezone, reset and queued-not-discarded status; other waits keep the generic explanation. Compatibility: stored explanation text changes on a subsequent deferral; no schema/API/role/admission/scheduling/notification/response-authorization change. Limits: release, incident and startup plan deferrals still use generic text; amounts are local estimates, not an invoice.
+
+## 1.216.4 — 2026-12-12
+
+1. [PR #2751](https://github.com/StealthCat/MrPatchy/pull/2751): AI connection-test refusals now distinguish a quote above the entire daily cap (no window can admit it; reports cap and quote, with no reservation/provider request) from exhausted remaining headroom (retains its existing message and includes the reset time in the configured budget timezone). Compatibility: user-facing 502 detail text changes for these refusal cases; response shape/status, admission and saved settings are unchanged. Limits: no schema, role, scheduling or response-authorization change. (Fixes #2749.)
+
+## 1.216.3 — 2026-12-12
+
+1. [PR #2741](https://github.com/StealthCat/MrPatchy/pull/2741): Triage investigations whose follow-up or actual first-stage reservation exceeds the whole daily cap now block immediately under the current signature instead of waiting for reset; the reason names cap and reservation, and distinguishes an already-sent first-stage call from a call not sent. Remaining-headroom refusals retain their reset wait. Compatibility: an already-deferred subject becomes blocked on its next retry, as the existing admission preflight does. Limits: no schema, role, scheduling, notification-producer or response-authorization change. (Fixes #2738.)
+
+## 1.216.2 — 2026-12-12
+
+1. [PR #2740](https://github.com/StealthCat/MrPatchy/pull/2740): AI control status now reports a daily cap below the smallest paid-call reservation as an indefinite `daily_cap_below_minimum` blocker, prevents starts, and explains that reset will not help; the headroom notice no longer repeats each day. Caps that only lack remaining headroom retain their reset wait. Compatibility: API clients may see the additive blocker code, and an existing below-minimum notice may be republished once with updated wording. Limits: no schema, admission, reservation, role, scheduling or response-authorization change. (Fixes #2737.)
+
+## 1.216.1 — 2026-12-12
+
+1. [PR #2736](https://github.com/StealthCat/MrPatchy/pull/2736): AI security and startup plans whose own conservative reservation exceeds the whole daily spend cap now fail once, and release plans become blocked, with an explanation naming the cap and quote; they no longer re-queue at every reset. Plans that exceed only remaining headroom still wait for reset. Compatibility: an already queued plan with an impossible whole-cap reservation fails or blocks on its next run after reset and must be explicitly queued again after settings are corrected. Limits: no schema, API, role, scheduling or response-authorization change; batch splitting remains out of scope. (Fixes #2734.)
+
+## 1.216.0 — 2026-12-12
+
+1. [PR #2635](https://github.com/StealthCat/MrPatchy/pull/2635): Adds a pure, bounded workload-to-process attribution contract that links only matching boot ID, PID namespace, PID and start time, carries inventory gaps forward, and reports malformed workload rows instead of aborting valid-peer attribution. Compatibility: additive, unwired code; no schema, API, authentication, scheduling, collector, UI or response-authorization change. Limits: the contract is not connected to the collector, storage, API or UI; per-PID collection, service attribution and dependency/SBOM/advisory work remain in #336. (Fixes #2577; Fixes #2626.)
+
+## 1.215.1 — 2026-12-12
+
+1. [PR #2731](https://github.com/StealthCat/MrPatchy/pull/2731): Update scoring now blocks a batch whose conservative reservation exceeds the whole daily AI spend cap, with a cap/quote explanation; it appears in the existing blocked count and notification and can be explicitly retried after an administrator raises the cap. A refusal caused only by remaining headroom still defers until reset. Compatibility: the shared refusal keeps its behavior and gains optional `cap_exceeded` metadata; no schema, API, roles, scheduling, notification-producer or response-authorization change. Limits: a blocked batch stays together; raising cap alone requires **Retry blocked scores** (a model/key change re-admits it), and splitting batches is out of scope. Previously deferred rows in this condition become blocked when selected after reset. (Fixes #2730.)
+
+## 1.215.0 — 2026-12-12
+
+1. [PR #2727](https://github.com/StealthCat/MrPatchy/pull/2727): Adds an SSH-only, read-only `npm-dependencies` bridge action that gathers bounded host npm lockfile metadata from fixed project and global roots. Unsafe/absolute/traversal link targets and registry URLs are withheld; unreadable, oversized, unsupported and truncated inputs remain explicit gaps. Compatibility: additive bridge capability; no schema, API, storage, controller wiring, UI, authentication, scheduling or response-authorization change. Limits: controller does not call the action yet; home/container roots, Yarn/pnpm, SBOM/API/UI and npm advisories are not included, and hidden-lockfile freshness is not checked. (Fixes #2684; Refs #336; supersedes PR #2687.)
+
+## 1.214.4 — 2026-12-12
+
+1. [PR #2728](https://github.com/StealthCat/MrPatchy/pull/2728): Adds an administrator-only PyPI advisory card to a server's Patching timeline to view stored OSV results and request a fresh scan after confirmation; synchronizes the browser test with the asynchronous loading state. Compatibility: additive UI and test changes using existing endpoints; no API, schema, authentication, scheduling or response-authorization change. Limits: only a confirmed scan sends PyPI package names and versions to OSV.dev; it does not contact the server or change packages, and advisory matches do not establish exploitability or safety. Virtualenv, user-site and container coverage, fleet UI, npm/JAR matching and scheduled scans remain outside this slice. (Fixes #2698; Refs #336; supersedes PR #2700.)
+
+## 1.214.3 — 2026-12-11
+
+1. [PR #2699](https://github.com/StealthCat/MrPatchy/pull/2699): Adds Overview › Monitoring display of stored container-workload and Python dependency coverage per readable server, including bounded unknown/incomplete-server reasons; malformed or missing values remain unknown, and unknown servers are never counted as empty. Compatibility: additive UI using two existing read-only GET APIs on Monitoring only; no API, schema, authentication, scheduling or response-authorization change. Limits: npm/JAR coverage awaits #2689/#2693; no fleet package lookup or advisory view; broader #336 remains open. (Fixes #2697; Refs #336)
+
+## 1.214.2 — 2026-12-11
+
+1. [PR #2706](https://github.com/StealthCat/MrPatchy/pull/2706): Adds an administrator UI to view and manage stored package patch deferrals, including revision-checked changes, expiry, review and history. Compatibility: additive UI over existing endpoints; no schema or scheduler behavior change. Limits: deferrals do not block or authorize dispatch; broader #340 work remains. (Fixes #2703; Refs #340)
+
+## 1.214.1 — 2026-12-11
+
+1. [PR #2704](https://github.com/StealthCat/MrPatchy/pull/2704): Adds a Security coverage lookup for stored Python package inventories by package name and optional exact version, with matched package details and evidence freshness. Compatibility: additive UI only; no API, schema, role, authorization, scheduling or response-authorization change. Limits: no advisory results or npm, JAR or container-image lookup. (Fixes #2702; Refs #336)
+
+## 1.214.0 — 2026-12-11
+
+1. [PR #2708](https://github.com/StealthCat/MrPatchy/pull/2708): Adds an administrator Settings page to list, issue (with a one-time secret display) and revoke existing viewer-level read-only API service tokens. The secret is not persisted and clears when the notice is dismissed or the section is left. Also isolates the database-probe test fake from the application's MySQL pool, fixing the native-test failure. Compatibility: additive UI and test-only isolation; no API, schema, authorization, role, scheduling or response-authorization change. Limits: no token rotation or effective-permission preview; the existing route allowlist and expiry behavior remain. (Fixes #2707; Fixes #2711; Refs #337)
+
+## 1.213.0 — 2026-12-11
+
+1. [PR #2686](https://github.com/StealthCat/MrPatchy/pull/2686): Adds a pure, unwired CycloneDX 1.5 export contract for normalized npm inventory, with install-path identity, recomputed purls, length-checked SRI hashes, workspace/link relationships and explicit coverage gaps. Compatibility: no runtime/API/schema/collection behavior changes. Limits: hashes describe lockfile metadata, package-to-package relationships remain unknown, and the exporter is not wired to the SBOM endpoint. (Fixes #2685; Refs #336)
+
+## 1.212.0 — 2026-12-11
+
+1. [PR #2680](https://github.com/StealthCat/MrPatchy/pull/2680): Adds SSH-only read-only `jar-dependencies` collection of Maven metadata from host JAR/WAR/EAR archives under fixed roots; no extraction, installation or execution. Compatibility: additive bridge inventory action; no controller, storage, API, UI, authorization or schema changes. Limits: metadata only from bounded `pom.properties` reads; fixed roots, depth, archive, time and byte bounds can leave reports incomplete, and nested archives are memory-only. (Fixes #2677; Refs #336)
+
+## 1.211.0 — 2026-12-11
+
+1. [PR #2675](https://github.com/StealthCat/MrPatchy/pull/2675): Adds viewer-only `GET /api/python-packages?name=<name>[&version=<version>]` over stored host dependency reports; missing or unverified evidence remains unknown, stale evidence is labelled, and invalid queries are rejected before reads without echoing input. Compatibility: additive read API with no schema, collection, role, scheduling or response-authorization change. Limits: API-only, based on stored reports and reported collection time, with no UI or max-age freshness rule. (Fixes #2673; Refs #336)
+
+## 1.210.0 — 2026-12-11
+
+1. [PR #2674](https://github.com/StealthCat/MrPatchy/pull/2674): Adds viewer-only, read-only `GET /api/python-dependency-coverage` over stored reports for readable enabled servers, with bounded batched reads and repository-check freshness. Uncollected or incomplete evidence remains unknown, never an assertion that dependencies are absent. Compatibility: additive API; no schema, authentication, collection, scheduling or response-authorization change. Limits: no fleet UI; evidence remains collection-dependent. (Fixes #2672; Refs #336)
+
+## 1.209.0 — 2026-12-11
+
+1. [PR #2670](https://github.com/StealthCat/MrPatchy/pull/2670): Adds the viewer-only, read-only `GET /api/workload-coverage` endpoint over stored container-workload evidence, with batched reads and repository-check freshness; missing or incomplete evidence remains unknown. Compatibility: additive API; no schema or remote-call change. Limits: no fleet UI, evidence remains collection-dependent, and reads are batched at 500 servers. (Fixes #2669; Refs #336)
+
+## 1.208.1 — 2026-12-11
+
+1. [PR #2668](https://github.com/StealthCat/MrPatchy/pull/2668): Counts malformed, out-of-root and duplicate JAR archive records per root and treats an affected root as unknown in comparisons, avoiding false package additions, removals or changes while keeping other roots comparable. Compatibility: additive root-level rejected-record count; no runtime, API, schema or authorization change. Limits: an entire affected root is unknown, and this remains a pure, unwired contract without a JAR collector. (Fixes #2666; Refs #336)
+
+## 1.208.0 — 2026-12-11
+
+1. [PR #2663](https://github.com/StealthCat/MrPatchy/pull/2663): Adds administrator-initiated OSV PyPI advisory scans over verified stored host Python dependency evidence, with per-server compact results, stale status and incomplete evidence or failed lookups retained as unknown. Compatibility: additive administrator-only API using existing Setting storage (no migration); only package names and versions go to OSV.dev, and the managed server is not contacted. Limits: API-only, host environments only, no scheduled scans or virtualenv/user-site/container coverage; record fetch is bounded to 200 advisories or 60 seconds. (Fixes #2660; Fixes #2665; Refs #336)
+
+## 1.207.0 — 2026-12-11
+
+1. [PR #2661](https://github.com/StealthCat/MrPatchy/pull/2661): Adds a pure npm application-dependency inventory contract keyed by install path and treats projects with skipped package records as unknown, avoiding false package removals or additions. Compatibility: additive per-project rejected-record metadata; the contract is unwired and makes no runtime, API, schema, role or authorization changes. Limits: collection, persistence, API/UI wiring and broader dependency/advisory coverage remain in #336. (Fixes #2547; Fixes #2658; Refs #336)
+
+## 1.206.0 — 2026-12-11
+
+1. [PR #2662](https://github.com/StealthCat/MrPatchy/pull/2662): Adds a pure JAR (Maven) application-dependency inventory contract and treats archives with skipped or conflicting pom.properties records as unknown, avoiding false package additions or removals. Compatibility: additive per-archive rejected-record metadata; the contract is unwired and makes no runtime, API, schema, role or authorization changes. Limits: collection, persistence, API/UI wiring and broader dependency/advisory coverage remain in #336. (Fixes #2553; Fixes #2659; Refs #336)
+
+## 1.205.1 — 2026-12-11
+
+1. [PR #2582](https://github.com/StealthCat/MrPatchy/pull/2582): The server Overview → System Container workloads card shows added, removed, replaced, state/image-changed and moved-tag comparisons from the previous collection. Missing baselines, empty comparisons and partial runtime coverage are labelled, and dynamic text is escaped. Compatibility: UI-only; no API, schema, role or authorization changes. Limits: only the immediately previous collection is compared; earlier names, states and images are not retained, and changes made and reverted between collections are not observed. (Fixes #2581; Refs #336)
+
+## 1.205.0 — 2026-12-11
+
+1. [PR #2643](https://github.com/StealthCat/MrPatchy/pull/2643): Adds a pure PyPI upgrade-target contract that selects a supplied fixed version outside all known affected ranges, preserves unknown/undecided outcomes and flags vendor-managed or prerelease targets. Compatibility: additive information-only helper; it never installs or authorizes an upgrade. Limits: runtime/UI wiring and broader fleet presentation remain in #336. (Fixes #2642; Refs #336)
+
+## 1.204.1 — 2026-12-11
+
+1. [PR #2649](https://github.com/StealthCat/MrPatchy/pull/2649): Both pure fleet coverage rollups skip malformed server IDs without stringifying arbitrary keys; workload coverage reports skipped IDs and remains incomplete when rows are omitted. Compatibility: additive result metadata; malformed rows are excluded. No API/schema/authentication/scheduling/response-authorization changes. Limits: broader fleet inventory/UI remains in #336. (Fixes #2648; Refs #336)
+
+## 1.204.0 — 2026-12-11
+
+1. [PR #2653](https://github.com/StealthCat/MrPatchy/pull/2653): Adds a pure fleet OSV PyPI advisory exposure rollup for affected, unknown and distribution-managed servers; incomplete evidence is never implied safe, and malformed non-string server IDs are counted rather than aborting. Compatibility: additive, unwired module, tests and checkpoint; no API/schema/runtime/authentication/scheduling/response-authorization change. Limits: route wiring, storage and fleet UI remain in #336. (Fixes #2652; Fixes #2630; Refs #336)
+
+## 1.203.0 — 2026-12-10
+
+1. [PR #2639](https://github.com/StealthCat/MrPatchy/pull/2639): Adds a pure OSV PyPI scan driver composing the query plan and matcher through injected transport; malformed inventory and failed or incomplete exchanges remain unknown, and matcher uncertainty is reported as unknown rather than unaffected. Compatibility: additive, unwired module, tests and checkpoint; no runtime/API/schema/authorization change. Limits: opt-in/data-sharing-gated wiring, storage and fleet UI remain in #336. (Fixes #2638; Fixes #2640; Refs #336; final integration: [PR #2655](https://github.com/StealthCat/MrPatchy/pull/2655))
+
+## 1.202.0 — 2026-12-10
+
+1. [PR #2634](https://github.com/StealthCat/MrPatchy/pull/2634): Adds a pure, unwired fleet lookup over stored normalized Python dependency inventories, distinguishing found, absent and unknown; only accessible, complete environments support an absent result, while partial or malformed coverage remains unknown and valid server peers survive. Compatibility: additive module, tests and checkpoint only; no runtime/API/schema/collector/authorization change. Limits: exact version strings only, with no range or advisory evaluation, storage, route or UI. (Fixes #2589; Fixes #2624; Refs #336; final integration: [PR #2651](https://github.com/StealthCat/MrPatchy/pull/2651))
+
+## 1.201.2 — 2026-12-10
+
+1. [PR #2637](https://github.com/StealthCat/MrPatchy/pull/2637): Hardens the pure PyPI advisory matcher against malformed inventory fields and records. Non-list components, gaps or environments produce explicit gaps; malformed components are counted and skipped, and only string-keyed environment records can affect provenance. Valid peer results remain available. Compatibility: normalized inventory behavior is unchanged; malformed data that previously crashed or was silently skipped now yields fixed uncertainty gaps. Limits: the matcher remains unwired and does not read stored evidence or contact targets. No API, schema, dependency, authentication, scheduling or response-authorization change. (Fixes #2622; Refs #336; integration: [PR #2646](https://github.com/StealthCat/MrPatchy/pull/2646); final integration: [PR #2647](https://github.com/StealthCat/MrPatchy/pull/2647))
+## 1.201.1 — 2026-12-10
+
+1. [PR #2631](https://github.com/StealthCat/MrPatchy/pull/2631): Adds a pure fleet container-workload coverage rollup for stored server evidence, with complete, partial, stale, unavailable and not-collected statuses; only fresh complete evidence can establish that a server has no workloads. Malformed workload or image rows make that server unavailable and cannot abort valid peers or count as empty. Images are deduplicated by immutable digest and explicitly marked not scanned, with coverage gaps retained. Compatibility: adds an unwired module, tests and checkpoint only; no runtime, API, schema, dependency, authentication, scheduling or response-authorization changes. Limits: no collection/API/UI integration or image-content scanning; Python/npm/JAR dependency rollups remain outside this slice. (Fixes #2615; Fixes #2620; Refs #336)
+
+## 1.201.0 — 2026-12-10
+
+1. [PR #2629](https://github.com/StealthCat/MrPatchy/pull/2629): SSH posture now checks the six evaluated settings against values found in standard sshd `Match` blocks; an unsafe override fails, and malformed or incomplete Match coverage withholds otherwise-passing rules. Adds Match-block count and coverage disclosure. Compatibility: older helper evidence without a Match report keeps its prior global-only verdict; collection remains read-only with no schema, authentication, scheduling or response-authorization change. Limits: Match criteria/per-connection applicability and alternate `sshd -f` config paths are not evaluated; validation uses fixtures, not real targets. (Fixes #2480; Refs #335)
+
+## 1.200.0 — 2026-12-10
+
+1. [PR #2628](https://github.com/StealthCat/MrPatchy/pull/2628): Adds a pure OSV querybatch planning and pagination contract for PyPI dependencies; unanswered queries and unretrieved advisory records remain unknown, while malformed inventory gaps produce an explicit coverage gap. Compatibility: new unwired module and tests only; no runtime, API, schema or dependency changes. Limits: live OSV exchange, persistence and UI remain outside this change. (Fixes #2613; Fixes #2625; Refs #336)
+
+## 1.199.0 — 2026-12-10
+
+1. [PR #2623](https://github.com/StealthCat/MrPatchy/pull/2623): Add a pure fleet coverage rollup for stored Python dependency evidence, classifying servers as complete, partial, stale, unavailable or not collected; only complete evidence can establish an empty dependency set. Malformed component links and oversized time inputs no longer abort peer results. Compatibility: adds an unwired module without changing runtime behavior, APIs, schemas or dependencies. Limits: no API/UI; virtualenv and workload environments remain outside collector coverage. (Fixes #2616; Fixes #2619; Refs #336)
+
+## 1.198.3 — 2026-12-10
+
+1. [PR #2612](https://github.com/StealthCat/MrPatchy/pull/2612): Withhold PyPI range outcomes for distribution-managed Python packages (Debian/RPM installer markers or standard distribution-only site paths) as `vendor_managed`; retain PyPI evaluation for pip/uv and unrecorded non-distribution paths, disclose provenance, and count withheld components. Compatibility: adds provenance and a `vendor_managed` count to the still-unwired matcher. Limits: no runtime behavior changes; OS advisory retrieval and linkage remain future #336 work. (Fixes #2605; Refs #336)
+
+## 1.198.2 — 2026-12-10
+
+1. [PR #2558](https://github.com/StealthCat/MrPatchy/pull/2558): Add a bounded, pure PyPI advisory-matching contract for normalized Python dependency components, including PEP 440 ordering, OSV `ECOSYSTEM` ranges and explicit versions. Unsupported ranges and legacy or unparseable versions remain `unknown`, never unaffected, and inventory coverage gaps are preserved. Compatibility: adds an unwired module without changing runtime behavior, APIs, schemas or dependencies. Limits: does not retrieve/store advisories or connect collection, API or UI; distribution provenance is not handled and remains tracked by [#2605](https://github.com/StealthCat/MrPatchy/issues/2605). (Fixes #2557; Refs #336)
+
+## 1.198.1 — 2026-12-10
+
+1. [PR #2604](https://github.com/StealthCat/MrPatchy/pull/2604): Collapse same-version `dist-info` and `egg-info` records for one Python distribution into one component, preferring `dist-info` regardless of report order; different versions remain conflicts, so Debian/Ubuntu system environments remain comparable without hiding installed packages. Compatibility: output shape unchanged; inventories that previously classified the pair as conflicting now expose one component. No schema, UI, role, scheduling or response-authorization change. Limits: OS-package linkage, comparison presentation and broader environment coverage remain under #336. (Fixes #2603; Refs #336)
+
+## 1.198.0 — 2026-12-10
+
+1. [PR #2596](https://github.com/StealthCat/MrPatchy/pull/2596): Store host Python dependency evidence from the bounded, read-only collector after each successful inventory refresh and expose it through viewer `GET /api/hosts/{host_id}/python-dependencies`; failed, malformed, older and all-inaccessible reports preserve the last verified evidence and record allow-listed attempt reasons, while a host with no reported environments is unknown, not absent. Compatibility: adds the idempotently created `host_python_dependencies` table to existing databases (no data migration) and one SSH bridge call per successful refresh (60-second transport limit, 30-second collector budget); older helpers report `helper_unavailable`. No UI, scheduling, authentication or response-authorization change. Limits: fixed host system Python roots only; virtualenvs, user-site and container image dependencies, comparison presentation and advisory matching remain outside this delivery under #336. (Fixes #2594, #2598; Refs #336)
+
+## 1.197.2 — 2026-12-10
+
+1. [PR #2592](https://github.com/StealthCat/MrPatchy/pull/2592): Container workload comparisons no longer report workloads as added or removed when the corresponding runtime listing is unreadable, incomplete, truncated or contains skipped records; those runtimes are listed as unknown, while tag-only overflow does not suppress workload comparisons. Compatibility: adds coverage fields to the pure inventory and stored evidence contracts; older evidence remains readable and uses conservative truncation handling. No schema, collector, UI, scheduling or response-authorization change. Limits: broader workload storage presentation, SBOM and advisory scope remain in #336. (Fixes #2590; Refs #336)
+
+## 1.197.1 — 2026-12-10
+
+1. [PR #2586](https://github.com/StealthCat/MrPatchy/pull/2586): Treat Python environments with skipped malformed or conflicting distribution records as unknown during dependency comparison, avoiding false package additions or removals while preserving comparisons for unaffected environments. Compatibility: adds a per-environment rejected-record count to the pure inventory contract; no runtime, API, schema, collector, or UI change. Limits: this contract remains unwired; broader collection, storage, API/UI, and advisory work remains in #336. (Fixes #2585; Refs #336)
+
+## 1.197.0 — 2026-12-10
+
+1. [PR #2573](https://github.com/StealthCat/MrPatchy/pull/2573): Add a read-only host Python distribution metadata action that scans fixed system site-packages and dist-packages roots, reads bounded metadata headers only, does not follow symlinks or import/execute packages, and reports unreadable or truncated coverage explicitly. Compatibility: new SSH-only inventory action; no existing caller, controller/API/schema/auth/scheduler or response-authorization change. Limits: virtualenvs, user and container environments are not covered; conflicting same-name dist-info/egg-info records remain withheld; controller storage, API/UI, SBOM and advisory matching remain in #336. (Fixes #2572, #2575; Refs #336)
+
+## 1.196.5 — 2026-12-10
+
+1. [PR #2571](https://github.com/StealthCat/MrPatchy/pull/2571): Keep the confirmed lease-reset, pause, drain, bounded-ledger admission and response-retention tests within a stable midday-UTC budget window while preserving deliberate reset-crossing coverage and leaving the already guarded cap-contention suite unchanged (Fixes #2559). Compatibility: test and checkpoint documentation only; no runtime, API, schema, role, scheduler or response-authorization change. Limits: no product behavior changes.
+
+## 1.196.4 — 2026-12-10
+
+1. [PR #2568](https://github.com/StealthCat/MrPatchy/pull/2568): Keep daily-cap lease-acceptance tests, including the crash-worker subprocess, inside one midday-UTC window while preserving the hung-worker case's deliberate reset crossing (Fixes #2566; part of #2559). Compatibility: tests and checkpoint documentation only; no runtime, API, schema, role, scheduler or response-authorization change. Limits: parent #2559 remains open for lease-reset non-crossing cases and exposure review of sibling suites.
+
+## 1.196.3 — 2026-12-10
+
+1. [PR #2564](https://github.com/StealthCat/MrPatchy/pull/2564): Pin the receipt-failure, connection-loss, verdict-outcome and advisory-plan-recovery daily-cap test suites at midday UTC so slow runs crossing midnight do not change the test day. Compatibility: tests and checkpoint documentation only; no runtime, API, schema, role, scheduler or response-authorization change. Limits: #2559 remains open for subprocess clock alignment, intentional reset-crossing cases and assessment of sibling suites.
+
+## 1.196.2 — 2026-12-10
+
+1. [PR #2560](https://github.com/StealthCat/MrPatchy/pull/2560): Stabilize follow-up daily-cap acceptance tests against UTC midnight by pinning each test window at midday; the tests retain deliberate reset-crossing behavior. Compatibility: test and documentation changes only; no runtime, API, schema, or response-authorization change. Limits: sibling daily-cap suites remain tracked separately in P3 #2559.
+
+## 1.196.1 — 2026-12-09
+
+1. [PR #2545](https://github.com/StealthCat/MrPatchy/pull/2545): Keep digest-pinned container repository references out of movable-tag and tag-movement reporting, including legacy stored workload evidence, while preserving local image IDs, genuine tags and saved records (#2544). Compatibility: no schema change; API projections now omit immutable references previously misreported as mutable tags. Limits: existing stored evidence is projected without rewriting it; broader #1943 and #336 collection/integration scope remains open.
+
+## 1.196.0 — 2026-12-09
+
+1. [PR #2536](https://github.com/StealthCat/MrPatchy/pull/2536): Add a pure, unwired Python application-dependency inventory contract for host and container-workload environments, with PEP 503 names, stable per-environment identities and explicit malformed, conflicting or unreadable-data gaps (#2534). Compatibility: no runtime, API, schema, role, scheduler or response-authorization change. Limits: no target collection, storage, API/UI, npm/JAR, SBOM or advisory matching; broader #336 remains open.
+
+## 1.195.0 — 2026-12-09
+
+1. [PR #2531](https://github.com/StealthCat/MrPatchy/pull/2531): Add a pure, unwired self-maintenance impact planner that evaluates verified placement, health, transaction effects and explicitly supported failover to advise whether a proposed host transaction may proceed, drain first, defer or block. Malformed component kinds/executor IDs fail closed, including P3 fix #2532. Compatibility: no runtime, API, schema, role, scheduler or response-authorization change. Limits: no discovery, operator preview, runtime admission, durable reservations/recovery, drain/failover wiring or end-to-end maintenance; #444 remains open.
+
+## 1.194.1 — 2026-12-09
+
+1. [PR #2538](https://github.com/StealthCat/MrPatchy/pull/2538): Preserve the latest container-workload collection attempt when helper diagnostics contain malformed JSON types. Failed probes retain the last verified report; partial reports keep readable rows and use fixed coverage or failure text without exposing raw diagnostic values. Compatibility: no schema, migration, API-shape or authorization change. Limits: #1943 and #336 retain their separate open scope.
+
+## 1.194.0 — 2026-12-09
+
+1. [PR #2465](https://github.com/StealthCat/MrPatchy/pull/2465): Store the latest verified per-server Docker and Podman workload inventory and expose it through a viewer-readable API and System page, including explicit runtime coverage gaps and separate failed/older collection status. Compatibility: additive `host_workloads` table created through the existing startup `create_all` path; SSH repository refresh adds one bounded, read-only bridge call, and older helpers are reported without failing refresh. Limits: rootless per-user stores, image contents and agent-pushed inventory refreshes are not covered; #1943 and #336 remain open for broader scope.
+
+## 1.193.0 — 2026-12-09
+
+1. [PR #2459](https://github.com/StealthCat/MrPatchy/pull/2459): Add a revision-checked administrator API to create, extend, independently review, revoke and delete ended package deferrals with bounded review history and audit; full histories still permit terminal revocation. Compatibility: additive `Setting`-backed storage with no schema migration. Limit: scheduling does not consult these records yet; scheduler/UI integration remains in #340.
+
+## 1.192.0 — 2026-12-09
+
+1. [PR #2456](https://github.com/StealthCat/MrPatchy/pull/2456): Add an audited, revision-checked administrator API for layered firmware policies and an effective-policy preview with inherited fields and conflicts; invalid and unknown versions fail closed. This also resolves P3 #2458 by validating audit-record size before writes, returning a field error instead of a MySQL 500, and preserving complete before/after history for accepted updates. Compatibility: additive API and settings storage, no schema migration. Limits: no campaign scheduling, dispatch, UI, alerts or compliance integration; these remain in #400.
+
+## 1.191.0 — 2026-12-09
+
+1. [PR #2449](https://github.com/StealthCat/MrPatchy/pull/2449): Add a bounded, read-only `account-posture` SSH bridge action and transport capability for account/password classifications and authorized-key metadata; incomplete account enumeration or uncertain effective key-file settings remain incomplete, and only configured global SSH key files are read. This also fixes P3 #2452's false-complete coverage and extra-file findings. Compatibility: additive bridge capability only; no database schema, existing API/UI or response-authorization changes. Limits: connection-specific `Match` overrides, LDAP/SSSD accounts and real-target platform validation are not included; broader controller persistence/API/UI work remains in #335.
+
+## 1.190.33 — 2026-12-09
+
+1. [PR #2454](https://github.com/StealthCat/MrPatchy/pull/2454): Bound known-good lookup-counter pruning by the earlier of the worker observation day and the shared database's UTC day, preventing a fast worker clock from deleting still-retained counters while preserving the exclusive 400-day boundary, earlier observation dates and the update-only increment path. Compatibility: no schema, API or UI changes. Limit: the safeguard uses the database server's UTC clock and does not correct skew at the database server itself.
+
+## 1.190.32 — 2026-12-09
+
+1. [PR #2500](https://github.com/StealthCat/MrPatchy/pull/2500): Bind Caddy's unauthenticated admin API to its control-network address and allow only the app's configured admin Host; re-render wildcard Caddyfiles at startup while leaving port 2019 unpublished. Compatibility: Compose recreates Caddy to receive CADDY_CONTROL_IP; custom deployments must set that value to Caddy's control address and use CADDY_ADMIN in http(s)://host:port form (bracketed IPv6 is rejected and fails closed). Limits: a live edge-network denial check is tracked separately in #2504; broader edge routing is unchanged.
+
+## 1.190.31 — 2026-12-09
+
+1. [PR #2446](https://github.com/StealthCat/MrPatchy/pull/2446): Bound the administrator known-good cache lookup summary to the current UTC day and preceding 29 days, excluding future buckets from reported hit/miss totals and future-only first-date metadata while preserving older tracking dates and stored buckets. Compatibility: diagnostic reporting only; no schema, lookup, recording, retention, authorization, or response-shape changes. Limits: future buckets enter the rolling summary when their UTC date arrives; reporting does not rewrite stored rows.
+
+## 1.190.30 — 2026-12-09
+
+1. [PR #2441](https://github.com/StealthCat/MrPatchy/pull/2441): Distinguish a workspace AI pause from saved disablement in worker status, Fleet Investigations and the scoring queue; expose the additive `workspace_paused` investigation-status boolean and direct administrators to the resume setting. Compatibility: additive status data and scoring status; existing `enabled` and disablement meanings remain unchanged, with no schema, scheduling, queue execution, provider-call or response-authorization changes. Limits: per-server scoring counts (#2414) and per-server timing (#2422) remain separate work; broader Roadmap A scope remains open.
+
+## 1.190.29 — 2026-12-09
+
+1. [PR #2396](https://github.com/StealthCat/MrPatchy/pull/2396): Prevent oversized, non-finite or boolean scanner coverage values from raising during bounded scan-context construction; on SQLite, preserve the scan receipt and findings while omitting unrepresentable context values. Compatibility: no schema, API, settings, UI, plan-validation, receipt-integrity, evidence-digest or response-authorization changes. Limit: MySQL JSON handling for integers beyond double range remains unresolved and unverified, so #2395 remains open.
+
+## 1.190.28 — 2026-12-09
+
+1. [PR #2432](https://github.com/StealthCat/MrPatchy/pull/2432): Add an argument-free, read-only `mac-posture` bridge action for SELinux/AppArmor mode and profile-count evidence, with an SSH-only transport-capability entry. Reject writerless FIFOs and non-regular config inputs without blocking; unreadable or unrecognised status remains unchecked, and profile names and file contents never leave the target. Compatibility: additive target action; no schema, authentication, scheduling or response-authorization change; older controllers do not call the new action, while older target bridges retain their existing unknown-action behavior. Limits: controller storage, API and UI wiring remain a later #335 slice; updated targets need the normal bridge deployment; no real SELinux/AppArmor host was available; kernel command-line overrides and the legacy `/selinux` mount are not read.
+
+## 1.190.27 — 2026-12-08
+
+1. [PR #2383](https://github.com/StealthCat/MrPatchy/pull/2383): Add a pure, unwired audit and logging posture evaluator for auditd, kernel auditing, loaded rules and persistent log retention. Reuse the shared collection-time bound so oversized or otherwise invalid timestamps return unknown instead of raising, completing the audit/logging sibling guard in #2390. Compatibility: additive evaluator and tests only; no schema, API, authentication, scheduling, AI, UI or response-authorization changes. Limits: target collection, storage, API and UI remain unimplemented; #335 remains open.
+
+## 1.190.26 — 2026-12-08
+
+1. [PR #2374](https://github.com/StealthCat/MrPatchy/pull/2374): Add a pure, unwired SELinux/AppArmor posture evaluator for confinement state, SELinux runtime and boot modes, and AppArmor enforcement. It uses the shared collection-time bound so oversized or otherwise invalid timestamps return unknown instead of raising OverflowError. Compatibility: additive module, tests and checkpoint only; no schema, API, authentication, scheduling, AI, UI or response-authorization changes. Limits: target collection, storage, API and UI remain unimplemented; #2390 remains partial for the audit/logging sibling guard, and #335 remains open.
+
+## 1.190.25 — 2026-12-08
+
+1. [PR #2365](https://github.com/StealthCat/MrPatchy/pull/2365): Add a pure, unwired sudo posture evaluator for passwordless ALL grants, authentication defaults, pseudo-terminal use and sudo logging. It uses the shared collection-time bound so oversized or otherwise unusable timestamps return unknown rather than raising OverflowError. Compatibility: additive module, tests and checkpoint only; no schema, API, authentication, scheduling, AI or response-authorization changes. Limits: target collection, storage, API and UI remain unimplemented; #2390 remains partial for sibling evaluator guards, and #335 remains open.
+
+## 1.190.24 — 2026-12-08
+
+1. [PR #2384](https://github.com/StealthCat/MrPatchy/pull/2384): Add a pure local-account and authorized-keys posture evaluator for UID 0, password state, authorized_keys permissions/ownership and weak SSH keys; incomplete or unreadable evidence never reports compliance. The evaluator reuses the shared collection-time range guard. Compatibility: additive, unwired module only; no schema, API, authentication, scheduling, AI or response-authorization change. Limit: target collection, storage, API and UI remain unimplemented; #2390 remains partial for sibling evaluator guards.
+
+## 1.190.23 — 2026-12-08
+
+1. [PR #2427](https://github.com/StealthCat/MrPatchy/pull/2427): Shared AI start gates now distinguish an active workspace pause from saved AI-disabled settings and link administrators back to the resume control. Compatibility: the read-only status API adds a possible `paused` blocker code; consumers enumerating blocker codes should allow it. Saved enablement, provider enforcement, other gates and resume behavior remain unchanged. Limit: a workspace pause is indefinite until an administrator resumes it; this does not set a scheduled end or authorize provider work.
+
+## 1.190.22 — 2026-12-08
+
+1. [PR #2424](https://github.com/StealthCat/MrPatchy/pull/2424): Four pure contracts (revision freshness, CVE exposure windows, firmware policy and rollout-ring admission) now return their documented invalid/unknown outcomes for integer times beyond float range instead of raising `OverflowError`. Compatibility: finite in-range values and existing NaN/infinity handling remain unchanged; no schema, API, agent, scheduling, AI, role, audit or response-authorization change. Limit: these contracts have no runtime callers on main yet, so this hardens their pure interfaces only.
+
+## 1.190.21 — 2026-12-08
+
+1. [PR #2418](https://github.com/StealthCat/MrPatchy/pull/2418): Reject out-of-range collector event and telemetry timestamps with the existing clear errors, avoid overflow in eBPF diagnostic time comparisons, and retain validation before writes. Compatibility: in-range values, the telemetry zero default, NaN/infinity rejection and existing future-time behavior are unchanged; no schema, API, authentication, scheduling or response-authorization changes. Limit: malformed batches remain rejected without acknowledgment, as before.
+
+## 1.190.20 — 2026-12-08
+
+1. [PR #2411](https://github.com/StealthCat/MrPatchy/pull/2411): Reject inventory collection times with unrepresentable integer values before any inventory writes, and use overflow-safe range checks in package history with existing fallbacks. Compatibility: other malformed inventory values retain the tolerant path; no schema, API, scheduling, authentication or response-authorization changes. Limit: finite future times within the supported bound remain accepted, and MySQL JSON cannot store some raw malformed fixtures that are exercised only on SQLite.
+
+## 1.190.19 — 2026-12-08
+
+1. [PR #2407](https://github.com/StealthCat/MrPatchy/pull/2407): Keep Deployment health available when a controller has an out-of-range timestamp, classify that controller as invalid, reject invalid recovery receipt timestamps with existing HTTP 400 errors and no receipt/audit write, and keep readiness unknown for invalid retained backup times. Compatibility: finite values, API/schema and role behavior remain unchanged; no scheduling, recovery action or response authorization changes. Limit: the retained oversized JSON fixture is SQLite-only because MySQL JSON rejects that raw value; receipt validation runs on both engines.
+
 ## 1.190.18 — 2026-12-08
 
 1. [PR #2401](https://github.com/StealthCat/MrPatchy/pull/2401): Reject integers too large for a float in malware-response policies and detections. Normalization reports invalid input, evaluation fails closed with no authorized or would-authorize actions, and the policy API returns 400 without writing. Compatibility: valid values, API shape and authorization behavior are unchanged. Limit: MySQL JSON cannot store the raw overflow value, so invalid stored-row recovery is exercised only on SQLite.

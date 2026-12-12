@@ -3,6 +3,7 @@
 import base64
 import fcntl
 import hashlib
+import io
 import json
 import os
 from contextlib import ExitStack,contextmanager
@@ -13,6 +14,7 @@ import sys
 import stat
 import time
 import tempfile
+import zipfile
 
 ROOT = Path('/opt/drpatch')
 LIB='/usr/local/lib/mrpatchy'
@@ -168,9 +170,370 @@ def ssh_posture():
                 return dict(result,error='malformed_output')
             settings[parts[0]]=parts[1]
         if set(settings)!=set(SSH_POSTURE_KEYS):return dict(result,error='malformed_output')
-        return dict(result,settings=settings)
+        return dict(result,settings=settings,match=ssh_match_overrides(binary))
     except (TimeoutError,subprocess.TimeoutExpired):return dict(result,error='collection_timeout')
     except (OSError,ValueError,RuntimeError):return dict(result,error='collection_failed')
+
+
+# Checked keywords set inside sshd Match blocks (#2480, part of #335). `sshd -T` reports only global
+# defaults, so a Match block can override a passing value for some connections. This reads the
+# configuration and its Include files the way sshd does and returns only checked keyword names,
+# validated values and a block count: never paths, other keywords or file content.
+SSHD_CONFIG='/etc/ssh/sshd_config'
+SSHD_CONFIG_DIR='/etc/ssh'
+SSHD_MATCH_MAX_FILES=64
+SSHD_MATCH_MAX_DEPTH=16
+SSHD_MATCH_FILE_LIMIT=262144
+SSHD_MATCH_MAX_VALUES=16
+SSHD_MATCH_MAX_BLOCKS=10000
+SSHD_CONFIG_LINE=re.compile(r'\s*([A-Za-z][A-Za-z0-9]*)(?:\s*=\s*|\s+|$)(.*)')
+
+
+def ssh_match_overrides(binary='/usr/sbin/sshd'):
+    """Return {'complete','blocks','overrides':{keyword:[value,...]}} for checked keywords in Match blocks.
+
+    A Match context lasts to the end of its file and is inherited by files it includes, as in sshd.
+    Any unreadable, oversized or unparsable input, or a non-default sshd location, leaves complete False."""
+    import glob
+    import shlex
+    state={'complete':binary=='/usr/sbin/sshd','blocks':0,'files':0,'overrides':{}}
+
+    def incomplete():state['complete']=False
+
+    def parse(path,in_match,depth):
+        if depth>SSHD_MATCH_MAX_DEPTH or state['files']>=SSHD_MATCH_MAX_FILES:return incomplete()
+        state['files']+=1
+        try:
+            with open(path,'rb') as handle:data=handle.read(SSHD_MATCH_FILE_LIMIT+1)
+        except OSError:return incomplete()
+        if len(data)>SSHD_MATCH_FILE_LIMIT:return incomplete()
+        try:text=data.decode('utf-8')
+        except UnicodeDecodeError:return incomplete()
+        for line in text.splitlines():
+            if not line.strip() or line.lstrip().startswith('#'):continue
+            found=SSHD_CONFIG_LINE.fullmatch(line)
+            if not found:incomplete();continue
+            keyword=found.group(1).lower()
+            if keyword not in ('match','include') and not (in_match and keyword in SSH_POSTURE_KEYS):continue
+            try:args=shlex.split(found.group(2),comments=True)
+            except ValueError:incomplete();continue
+            if keyword=='match':
+                in_match=True;state['blocks']+=1
+                if state['blocks']>SSHD_MATCH_MAX_BLOCKS:return incomplete()
+            elif keyword=='include':
+                if not args:incomplete()
+                for pattern in args:
+                    pattern=pattern if pattern.startswith('/') else SSHD_CONFIG_DIR+'/'+pattern
+                    for name in sorted(glob.glob(pattern)):parse(name,in_match,depth+1)
+            else:
+                value=args[0].lower() if args else ''
+                values=state['overrides'].setdefault(keyword,[])
+                if not re.fullmatch('[a-z0-9-]{1,64}',value):incomplete()
+                elif value not in values:
+                    if len(values)>=SSHD_MATCH_MAX_VALUES:incomplete()
+                    else:values.append(value)
+        return None
+
+    try:parse(SSHD_CONFIG,False,0)
+    except (OSError,ValueError,RecursionError):incomplete()
+    overrides={key:values for key,values in sorted(state['overrides'].items()) if values}
+    return {'complete':state['complete'],'blocks':min(state['blocks'],SSHD_MATCH_MAX_BLOCKS),'overrides':overrides}
+
+
+# Local-account and authorized-keys posture evidence (#2447) for app/posture_accounts.py.
+# Only account names, UIDs, a password-field classification, ownership/permission booleans,
+# key types and RSA modulus sizes leave the target. Hashes, key blobs, comments, options and
+# paths never do. Anything not positively understood makes the evidence incomplete.
+ACCOUNT_FILE_LIMIT=4_000_000
+ACCOUNT_KEY_FILE_LIMIT=1_000_000
+ACCOUNT_MAX=10000
+ACCOUNT_MAX_KEY_FILES=10000
+ACCOUNT_MAX_KEYS=1000
+ACCOUNT_DEADLINE=20
+ACCOUNT_MAX_UID=2**32-2
+ACCOUNT_KEY_FILES=('.ssh/authorized_keys','.ssh/authorized_keys2')
+# Key coverage is derived from global `sshd -T` output only; connection-specific Match overrides stay unverified.
+ACCOUNT_KEY_SCOPE='global_sshd_settings'
+ACCOUNT_PATHS={'login_defs':'/etc/login.defs','users':'/etc/passwd','shadow':'/etc/shadow'}
+ACCOUNT_KEY_PREFIXES=('ssh-','ecdsa-','sk-')
+_ACCOUNT_KEY_TYPE=re.compile(r'[a-z0-9][a-z0-9@._-]{0,63}')
+_ACCOUNT_CRYPT=re.compile(r'\$[A-Za-z0-9]{1,16}\$[^\s:]+|[./0-9A-Za-z]{13}')
+
+
+def account_read(path,limit,dir_fd=None):
+    """Bounded no-follow read of a regular file; O_NONBLOCK keeps a FIFO from blocking the open."""
+    fd=os.open(path,os.O_RDONLY|os.O_CLOEXEC|os.O_NOCTTY|os.O_NONBLOCK|os.O_NOFOLLOW,dir_fd=dir_fd)
+    try:
+        info=os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):raise ValueError('not a regular file')
+        chunks=[];size=0
+        while True:
+            chunk=os.read(fd,min(65536,limit+1-size))
+            if not chunk:break
+            chunks.append(chunk);size+=len(chunk)
+            if size>limit:raise ValueError('oversized')
+        return b''.join(chunks),info
+    finally:os.close(fd)
+
+
+def account_uid_min(data):
+    """UID_MIN as shadow-utils' getdef reads login.defs: the last definition wins. Only plain decimal is accepted."""
+    value=None
+    for line in data.decode('utf-8','replace').split('\n'):
+        parts=line.split()
+        if parts and parts[0]=='UID_MIN':value=parts[1].strip('"') if len(parts)>1 else ''
+    return int(value) if value is not None and re.fullmatch('[0-9]{1,6}',value) else None
+
+
+def account_field_state(field):
+    if field=='':return 'empty'
+    if field[0] in '!*':return 'locked'
+    return 'usable' if _ACCOUNT_CRYPT.fullmatch(field) else 'unreadable'
+
+
+def account_rsa_bits(key_type,blob):
+    """Modulus size from an ssh-rsa key or RSA certificate public blob, or None when it cannot be parsed."""
+    try:
+        data=base64.b64decode(blob,validate=True)
+        def field(offset):
+            if offset+4>len(data):raise ValueError
+            size=int.from_bytes(data[offset:offset+4],'big')
+            if offset+4+size>len(data):raise ValueError
+            return data[offset+4:offset+4+size],offset+4+size
+        name,offset=field(0)
+        if name!=key_type.encode():return None
+        if key_type!='ssh-rsa':_,offset=field(offset)  # certificate nonce
+        _,offset=field(offset)  # e
+        modulus,_=field(offset)
+        bits=int.from_bytes(modulus,'big').bit_length()
+        return bits if 0<bits<=65536 else None
+    except (ValueError,TypeError):return None
+
+
+def account_key(line):
+    """{'type','bits'} for one authorized_keys line, or None for blanks and comments. Options are skipped
+    as sshd does (up to the first unquoted blank). An unrecognized line reports an empty type."""
+    text=line.strip()
+    if not text or text.startswith('#'):return None
+    def typed(tokens):
+        if tokens and _ACCOUNT_KEY_TYPE.fullmatch(tokens[0]) and tokens[0].startswith(ACCOUNT_KEY_PREFIXES):
+            bits=account_rsa_bits(tokens[0],tokens[1]) if tokens[0] in ('ssh-rsa','ssh-rsa-cert-v01@openssh.com') and len(tokens)>1 else None
+            return {'type':tokens[0],'bits':bits}
+        return None
+    key=typed(text.split(None,2))
+    if key:return key
+    index=0;quoted=False
+    while index<len(text) and (quoted or text[index] not in ' \t'):
+        if text[index]=='\\' and text[index+1:index+2]=='"':index+=2;continue
+        if text[index]=='"':quoted=not quoted
+        index+=1
+    return typed(text[index:].split(None,2)) or {'type':'','bits':None}
+
+
+def account_sshd_key_files():
+    """The exact supported authorized_keys files the global effective sshd settings name, in order, or None
+    when that cannot be established, a file outside the defaults is named or AuthorizedKeysCommand is set.
+    Connection-specific Match-block overrides are not evaluated (see ACCOUNT_KEY_SCOPE)."""
+    binary=next((name for name in ('/usr/sbin/sshd','/usr/local/sbin/sshd') if Path(name).is_file()),None)
+    if binary is None:return None
+    try:
+        output,_,code=bounded([binary,'-T'],timeout=10,limit=32768,return_status=True,allowed_codes=tuple(range(256)),stdin=subprocess.DEVNULL,
+            env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'})
+    except (TimeoutError,subprocess.TimeoutExpired,OSError,ValueError,RuntimeError):return None
+    if code!=0:return None
+    settings={}
+    for line in output.splitlines():
+        parts=line.split()
+        if parts and parts[0] in ('authorizedkeysfile','authorizedkeyscommand'):
+            if parts[0] in settings:return None
+            settings[parts[0]]=parts[1:]
+    files=settings.get('authorizedkeysfile')
+    if not files or not set(files)<=set(ACCOUNT_KEY_FILES) or settings.get('authorizedkeyscommand')!=['none']:return None
+    return tuple(dict.fromkeys(files))
+
+
+def account_key_file(account,uid,home,relative):
+    """(entry, complete) for one authorized_keys path walked with no-follow directory descriptors.
+    A missing file is complete with no entry; a symlink or unreadable component is incomplete."""
+    fds=[]
+    try:
+        try:fds.append(os.open(home,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC))
+        except (FileNotFoundError,NotADirectoryError):return None,True
+        infos=[os.fstat(fds[-1])]
+        parts=relative.split('/')
+        for part in parts[:-1]:
+            try:fds.append(os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC,dir_fd=fds[-1]))
+            except FileNotFoundError:return None,True
+            except NotADirectoryError:
+                # O_DIRECTORY|O_NOFOLLOW reports a symlinked directory as ENOTDIR, not ELOOP.
+                return None,not stat.S_ISLNK(os.lstat(part,dir_fd=fds[-1]).st_mode)
+            infos.append(os.fstat(fds[-1]))
+        try:data,info=account_read(parts[-1],ACCOUNT_KEY_FILE_LIMIT,dir_fd=fds[-1])
+        except (FileNotFoundError,NotADirectoryError):return None,True
+        infos.append(info)
+        keys=[]
+        for line in data.decode('utf-8','replace').split('\n'):
+            key=account_key(line)
+            if key is None:continue
+            if len(keys)==ACCOUNT_MAX_KEYS:return None,False
+            keys.append(key)
+        return {'account':account,'writable_by_others':any(item.st_mode&0o022 for item in infos),
+                'owner_ok':all(item.st_uid in (uid,0) for item in infos),'keys':keys},True
+    except (OSError,ValueError):return None,False  # ELOOP (symlink), EACCES, non-regular or oversized
+    finally:
+        for fd in fds:os.close(fd)
+
+
+def account_posture():
+    """Fixed read-only collection of the posture_accounts evidence shape."""
+    deadline=time.monotonic()+ACCOUNT_DEADLINE
+    result={'version':1,'collected_at':time.time(),'source':'passwd, shadow, login.defs, authorized_keys','uid_min':None,
+            'accounts_complete':False,'keys_complete':False,'key_settings_scope':ACCOUNT_KEY_SCOPE,'key_files_checked':[],'accounts':[],'key_files':[]}
+    try:result['uid_min']=account_uid_min(account_read(ACCOUNT_PATHS['login_defs'],ACCOUNT_FILE_LIMIT)[0])
+    except (OSError,ValueError):pass
+    try:users=account_read(ACCOUNT_PATHS['users'],ACCOUNT_FILE_LIMIT)[0].decode('utf-8','replace')
+    except (OSError,ValueError):return dict(result,error='passwd_unreadable')
+    complete=True;enumerated=True;shadow=None
+    try:
+        shadow={}
+        for line in account_read(ACCOUNT_PATHS['shadow'],ACCOUNT_FILE_LIMIT)[0].decode('utf-8','replace').split('\n'):
+            if not line:continue
+            fields=line.split(':')
+            if line[0] in '+-' or len(fields)!=9 or not fields[0]:complete=False;continue
+            shadow.setdefault(fields[0],fields[1])
+    except (OSError,ValueError):complete=False;shadow=None
+    homes=[]
+    for line in users.split('\n'):
+        if not line:continue
+        fields=line.split(':')
+        if line[0] in '+-' or len(fields)!=7 or not fields[0] or not re.fullmatch('[0-9]{1,10}',fields[2]) or int(fields[2])>ACCOUNT_MAX_UID:
+            complete=enumerated=False;continue
+        if len(result['accounts'])==ACCOUNT_MAX:complete=enumerated=False;break
+        name,field,uid=fields[0],fields[1],int(fields[2])
+        if field=='x':state='unreadable' if shadow is None or name not in shadow else account_field_state(shadow[name])
+        else:state=account_field_state(field)
+        result['accounts'].append({'name':name,'uid':uid,'password':state})
+        homes.append((name,uid,fields[5]))
+    result['accounts_complete']=complete
+    key_files=account_sshd_key_files()
+    # A skipped or truncated passwd entry was never inspected, so key coverage cannot be complete.
+    # Shadow gaps affect only password evidence: names and homes still come from a fully parsed passwd.
+    keys_complete=key_files is not None and enumerated
+    result['key_files_checked']=list(key_files or ())
+    if key_files is not None:
+        for name,uid,home in homes:
+            if time.monotonic()>deadline:keys_complete=False;break
+            if not home.startswith('/'):continue  # sshd cannot resolve a relative home either
+            home=os.path.realpath(home)
+            for relative in key_files:
+                entry,ok=account_key_file(name,uid,home,relative)
+                keys_complete=keys_complete and ok
+                if entry is None:continue
+                if len(result['key_files'])==ACCOUNT_MAX_KEY_FILES:keys_complete=False;break
+                result['key_files'].append(entry)
+    result['keys_complete']=keys_complete
+    return result
+
+
+# Read-only SELinux/AppArmor status for the posture_mac rule family (#2429, part of #335).
+# Fixed kernel/config paths only; no command runs and nothing is written. Only modes and
+# profile counts leave the target: never profile names, paths or file content.
+MAC_PATHS={
+    'selinux_enforce':'/sys/fs/selinux/enforce',
+    'selinux_config':'/etc/selinux/config',
+    'apparmor_module':'/sys/module/apparmor',
+    'apparmor_enabled':'/sys/module/apparmor/parameters/enabled',
+    'lsm':'/sys/kernel/security/lsm',
+    'apparmor_profiles':'/sys/kernel/security/apparmor/profiles',
+}
+MAC_SMALL_LIMIT=4096
+MAC_CONFIG_LIMIT=65536
+MAC_PROFILES_LIMIT=16*1024*1024
+MAC_MAX_PROFILES=100000
+# AppArmor profile modes as the kernel prints them. kill enforces (and kills on denial);
+# unconfined profiles confine nothing. Any other mode is not interpreted.
+MAC_ENFORCE_MODES=('enforce','kill')
+MAC_COMPLAIN_MODES=('complain',)
+MAC_NEUTRAL_MODES=('unconfined',)
+MAC_PROFILE_LINE=re.compile(rb'(?:[^\n]*) \(([a-z_]{1,32})\)')
+
+
+def mac_read(path,limit,nofollow=False):
+    """Read at most ``limit`` bytes; raise ValueError when the file is larger. securityfs
+    and sysfs report size 0, so read until EOF instead of trusting stat."""
+    fd=os.open(path,os.O_RDONLY|os.O_CLOEXEC|os.O_NOCTTY|(os.O_NOFOLLOW if nofollow else 0))
+    try:
+        if nofollow and not stat.S_ISREG(os.fstat(fd).st_mode):raise ValueError('not a regular file')
+        chunks=[];size=0
+        while True:
+            chunk=os.read(fd,min(65536,limit+1-size))
+            if not chunk:break
+            chunks.append(chunk);size+=len(chunk)
+            if size>limit:raise ValueError('oversized')
+        return b''.join(chunks)
+    finally:os.close(fd)
+
+
+def mac_selinux_config_mode(data):
+    """SELINUX= as libselinux's selinux_getenforcemode reads it: the first line starting with
+    the exact tag whose value begins, case-insensitively, with a known mode."""
+    for line in data.split(b'\n'):
+        if not line.startswith(b'SELINUX='):continue
+        value=line[len(b'SELINUX='):].lower()
+        for mode in ('enforcing','permissive','disabled'):
+            if value.startswith(mode.encode()):return mode
+    return None
+
+
+def mac_selinux():
+    enforce,config=MAC_PATHS['selinux_enforce'],MAC_PATHS['selinux_config']
+    mounted,configured=os.path.lexists(enforce),os.path.lexists(config)
+    if not mounted and not configured:return {'present':False}
+    if mounted:
+        try:value=mac_read(enforce,MAC_SMALL_LIMIT).strip()
+        except (OSError,ValueError):return None
+        mode={b'1':'enforcing',b'0':'permissive'}.get(value)
+        if mode is None:return None
+    else:mode='disabled'  # SELinux mounts selinuxfs whenever it is enabled
+    config_mode=None
+    if configured:
+        try:config_mode=mac_selinux_config_mode(mac_read(config,MAC_CONFIG_LIMIT,nofollow=True))
+        except (OSError,ValueError):config_mode=None
+    return {'present':True,'mode':mode,'config_mode':config_mode}
+
+
+def mac_apparmor():
+    if not os.path.isdir(MAC_PATHS['apparmor_module']):return {'present':False}
+    try:flag=mac_read(MAC_PATHS['apparmor_enabled'],MAC_SMALL_LIMIT).strip()
+    except (OSError,ValueError):return None
+    if flag not in (b'Y',b'N'):return None
+    enabled=flag==b'Y'
+    if enabled:
+        try:active=mac_read(MAC_PATHS['lsm'],MAC_SMALL_LIMIT).strip().split(b',')
+        except (OSError,ValueError):active=None  # an unreadable LSM list leaves the parameter
+        if active is not None and b'apparmor' not in active:enabled=False
+    if not enabled:return {'present':True,'enabled':False,'enforce':None,'complain':None}
+    try:data=mac_read(MAC_PATHS['apparmor_profiles'],MAC_PROFILES_LIMIT)
+    except (OSError,ValueError):return None
+    enforce=complain=0
+    lines=[line for line in data.split(b'\n') if line]
+    if len(lines)>MAC_MAX_PROFILES:return None
+    for line in lines:
+        match=MAC_PROFILE_LINE.fullmatch(line)
+        if not match:return None
+        mode=match[1].decode()
+        if mode in MAC_ENFORCE_MODES:enforce+=1
+        elif mode in MAC_COMPLAIN_MODES:complain+=1
+        elif mode not in MAC_NEUTRAL_MODES:return None
+    return {'present':True,'enabled':True,'enforce':enforce,'complain':complain}
+
+
+def mac_posture():
+    """Bounded SELinux/AppArmor status in the posture_mac evidence shape. A framework whose
+    status cannot be read or is not understood is reported as None (not checked)."""
+    result={'version':1,'collected_at':time.time(),'source':'selinuxfs, /etc/selinux/config, AppArmor securityfs'}
+    try:return dict(result,selinux=mac_selinux(),apparmor=mac_apparmor())
+    except Exception:return dict(result,error='collection_failed')
 
 
 def run(args, timeout=1800):
@@ -228,7 +591,7 @@ def _workload_record(runtime,line):
     name=name[1:] if name.startswith('/') else name
     if re.fullmatch('[0-9a-f]{64}',image):image='sha256:'+image
     running=status in WORKLOAD_RUNNING
-    tag=reference if reference and not re.fullmatch('(sha256:)?[0-9a-f]{12,64}',reference) else None
+    tag=reference if reference and '@' not in reference and not re.fullmatch('(sha256:)?[0-9a-f]{12,64}',reference) else None
     pids=[pid] if running and type(pid) is int and 0<pid<2**22 else []
     return {'runtime':runtime,'id':cid,'name':name,'state':'running' if running else 'stopped',
             'image_digest':image,'image_tag':tag,'pids':pids}
@@ -279,6 +642,668 @@ def container_workloads():
         if status.get('reason')=='not_installed':report['not_installed'].append(runtime);continue
         report['runtimes'][runtime]=status;report['containers'].extend(containers)
         report['truncated']=report['truncated'] or truncated
+    return report
+
+
+# Host npm lockfile metadata (#2684, part of #336). Only these fixed roots are
+# searched; container filesystems, home directories and other paths are not
+# covered. Application roots are walked for project directories; a global
+# prefix is only checked as one project directory. Lockfiles are read with
+# bounded bytes and parsed only as JSON. Nothing runs npm or node, and nothing
+# is resolved, installed or executed; package.json is never read. Bounds mirror
+# app/npm_dependency_inventory, which the controller uses to validate this
+# report; the collector never imports it.
+NPMDEP_APP_ROOTS=('/opt','/srv','/var/www')
+NPMDEP_GLOBAL_PREFIXES=('/usr/lib','/usr/local/lib')
+NPMDEP_HIDDEN='node_modules/.package-lock.json'
+# One source per project, in this order: the hidden lockfile records what is
+# installed, and npm prefers a shrinkwrap over package-lock.json.
+NPMDEP_SOURCES=(NPMDEP_HIDDEN,'npm-shrinkwrap.json','package-lock.json')
+NPMDEP_FIELDS=('version','name','integrity','link','dev','optional','devOptional','peer','inBundle')
+NPMDEP_MAX_PROJECTS=64
+NPMDEP_MAX_PACKAGES=8192
+NPMDEP_MAX_DEPTH=32
+NPMDEP_MAX_ROOT_ENTRIES=262144
+NPMDEP_MAX_VALUE=2048
+NPMDEP_LOCK_BYTES=16*1024*1024
+NPMDEP_READ_BUDGET=128*1024*1024
+NPMDEP_SECONDS=30
+# Mirrors app/npm_dependency_inventory.PATH_SEGMENT; it excludes ':', so no URL can pass.
+NPMDEP_PATH_SEGMENT=re.compile(r'[A-Za-z0-9_.+@~-]+')
+NPMDEP_PROJECT_ID=re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}')
+# Stands in for a value that is not a short JSON scalar. The controller rejects
+# it in every field (it is not a bool, version, name or integrity), so the
+# record is counted as malformed without the original value crossing the bridge.
+NPMDEP_INVALID='<invalid>'
+
+
+class _NpmdepDeadline(Exception):
+    pass
+
+
+class _NpmdepLimit(Exception):
+    def __init__(self,reason):
+        super().__init__(reason);self.reason=reason
+
+
+def _npmdep_value(value):
+    if value is None or isinstance(value,(bool,int)):return value
+    if isinstance(value,str) and len(value)<=NPMDEP_MAX_VALUE:return value
+    return NPMDEP_INVALID
+
+
+def _npmdep_relative(value):
+    """True only for a project-relative path the contract can accept: no absolute path, no empty, ``.`` or ``..`` segment, no URL."""
+    if not isinstance(value,str) or not value or len(value)>NPMDEP_MAX_VALUE or value.startswith('/'):return False
+    return all(part not in ('','.','..') and NPMDEP_PATH_SEGMENT.fullmatch(part) for part in value.split('/'))
+
+
+def _npmdep_entry(entry):
+    """Only the fields the contract reads. Registry ``resolved`` URLs never leave the host."""
+    if not isinstance(entry,dict):return NPMDEP_INVALID
+    out={field:_npmdep_value(entry[field]) for field in NPMDEP_FIELDS if field in entry}
+    if entry.get('link') is True:
+        # A link target is a local relative path. Anything URL-like is withheld,
+        # so the controller rejects the record instead of receiving the URL.
+        resolved=entry.get('resolved')
+        out['resolved']=resolved if _npmdep_relative(resolved) else None
+    return out
+
+
+def _npmdep_lockfile(data):
+    """(lockfileVersion, reduced packages map or None) from raw bytes, or None when not a JSON object."""
+    try:document=json.loads(data.decode('utf-8'))
+    except (UnicodeDecodeError,ValueError,RecursionError):return None
+    if not isinstance(document,dict):return None
+    version=_npmdep_value(document.get('lockfileVersion'))
+    packages=document.get('packages')
+    if not isinstance(packages,dict):return version,None
+    # One more than the controller bound lets it report truncation itself; the
+    # root entry ("") describes the project, not a dependency.
+    keys=sorted(key for key in packages if key!='')[:NPMDEP_MAX_PACKAGES+1]
+    return version,{key:_npmdep_entry(packages[key]) for key in keys}
+
+
+def _npmdep_probe(dir_fd,name):
+    """lstat-based state of one lockfile name: None when absent, else file/symlink/not_file/unreadable."""
+    try:mode=os.lstat(name,dir_fd=dir_fd).st_mode
+    except FileNotFoundError:return None
+    except OSError:return 'unreadable'
+    if stat.S_ISLNK(mode):return 'symlink'
+    return 'file' if stat.S_ISREG(mode) else 'not_file'
+
+
+def _npmdep_fill(dir_fd,name,status,state,record):
+    if status!='file':record['reason']=status;return record
+    if state['budget']<=0:record['reason']='read_budget';return record
+    limit=min(NPMDEP_LOCK_BYTES,state['budget'])
+    data=_pydep_read(dir_fd,name,limit+1)
+    if data is None:record['reason']='unreadable';return record
+    state['budget']-=len(data)
+    if len(data)>limit:
+        record['reason']='lockfile_limit' if limit==NPMDEP_LOCK_BYTES else 'read_budget';return record
+    if time.monotonic()>state['deadline']:raise _NpmdepDeadline()
+    parsed=_npmdep_lockfile(data)
+    if parsed is None:record['reason']='invalid_lockfile';return record
+    record['accessible']=True;record['lockfile_version']=parsed[0]
+    if parsed[1] is not None:record['packages']=parsed[1]
+    return record
+
+
+def _npmdep_project(dir_fd,path,has_node_modules,state,inside_project):
+    """The project record for one directory, or None when it is not a project.
+
+    The first present source wins, even if it cannot be read: falling back to a
+    different file would silently report other packages than are installed.
+    """
+    record={'scope':'host','path':path,'accessible':False}
+    if has_node_modules:
+        try:modules=os.open('node_modules',PYDEP_DIR_FLAGS,dir_fd=dir_fd)
+        except OSError:
+            record.update(source=NPMDEP_HIDDEN,reason='unreadable');return record
+        try:
+            status=_npmdep_probe(modules,'.package-lock.json')
+            if status is not None:
+                record['source']=NPMDEP_HIDDEN
+                return _npmdep_fill(modules,'.package-lock.json',status,state,record)
+        finally:os.close(modules)
+    for source in NPMDEP_SOURCES[1:]:
+        status=_npmdep_probe(dir_fd,source)
+        if status is not None:
+            record['source']=source
+            return _npmdep_fill(dir_fd,source,status,state,record)
+    if not has_node_modules or inside_project:return None
+    # Installed packages without any lockfile: present, but their versions are unknown.
+    record.update(source=NPMDEP_HIDDEN,reason='no_lockfile')
+    return record
+
+
+def _npmdep_add(record,state,out):
+    """Give the record a stable id from its path (a digest when not a valid, unused id) and keep it."""
+    path=record['path'];ident=path.strip('/').replace('/','-')
+    if not NPMDEP_PROJECT_ID.fullmatch(ident) or ident in state['ids']:
+        ident='npm-'+hashlib.sha256(path.encode('utf-8','surrogateescape')).hexdigest()[:32]
+    state['ids'].add(ident)
+    out.append({'id':ident,**record})
+    # One more than the controller bound lets it report truncation itself.
+    if len(out)>NPMDEP_MAX_PROJECTS:raise _NpmdepLimit('project_limit')
+
+
+def _npmdep_open_dir(path):
+    """A directory fd for an absolute path, refusing a symlink at every component."""
+    fd=None
+    try:
+        for part in path.strip('/').split('/'):
+            nxt=os.open(part if fd is not None else '/'+part,PYDEP_DIR_FLAGS,dir_fd=fd)
+            if fd is not None:os.close(fd)
+            fd=nxt
+        return fd
+    except BaseException:
+        if fd is not None:os.close(fd)
+        raise
+
+
+def _npmdep_walk(dir_fd,path,depth,state,out,inside_project):
+    entries=[]
+    with os.scandir(dir_fd) as listing:
+        for entry in listing:
+            if time.monotonic()>state['deadline']:raise _NpmdepDeadline()
+            state['entries']+=1
+            if state['entries']>NPMDEP_MAX_ROOT_ENTRIES:raise _NpmdepLimit('entry_limit')
+            if entry.is_dir(follow_symlinks=False):entries.append(entry.name)
+    record=_npmdep_project(dir_fd,path,'node_modules' in entries,state,inside_project)
+    if record is not None:
+        _npmdep_add(record,state,out)
+        inside_project=inside_project or record.get('reason')!='no_lockfile'
+    # node_modules belongs to the project above; dot-directories are caches and VCS state.
+    for name in sorted(entries):
+        if name=='node_modules' or name.startswith('.'):continue
+        if time.monotonic()>state['deadline']:raise _NpmdepDeadline()
+        if depth>=NPMDEP_MAX_DEPTH:raise _NpmdepLimit('depth_limit')
+        try:fd=os.open(name,PYDEP_DIR_FLAGS,dir_fd=dir_fd)
+        except OSError:raise _NpmdepLimit('unreadable') from None
+        try:_npmdep_walk(fd,f'{path}/{name}',depth+1,state,out,inside_project)
+        finally:os.close(fd)
+
+
+def _npmdep_root(path,walk,state,out):
+    """Collect one fixed root. A root that cannot be fully searched is a not-accessible record at its path."""
+    placeholder={'scope':'host','path':path,'source':NPMDEP_SOURCES[0] if not walk else NPMDEP_SOURCES[2],'accessible':False}
+    try:mode=os.lstat(path).st_mode
+    except FileNotFoundError:return
+    except OSError:reason='unreadable'
+    else:
+        if stat.S_ISLNK(mode):reason='symlink'
+        elif not stat.S_ISDIR(mode):reason='not_directory'
+        elif time.monotonic()>state['deadline']:reason='time_budget'
+        else:reason=None
+    if reason is None:
+        state['entries']=0
+        try:
+            fd=_npmdep_open_dir(path)
+            try:
+                if walk:_npmdep_walk(fd,path,0,state,out,False)
+                else:
+                    try:modules=os.lstat('node_modules',dir_fd=fd).st_mode
+                    except FileNotFoundError:return
+                    if stat.S_ISLNK(modules):raise _NpmdepLimit('symlink')
+                    if not stat.S_ISDIR(modules):return
+                    record=_npmdep_project(fd,path,True,state,False)
+                    if record is not None:_npmdep_add(record,state,out)
+            finally:os.close(fd)
+            return
+        except _NpmdepDeadline:reason='time_budget'
+        except _NpmdepLimit as limit:
+            if limit.reason=='project_limit':raise
+            # The controller contract has no partial state for an unfinished
+            # walk, so the root is reported as not accessible, never complete.
+            reason=limit.reason
+        except OSError:reason='unreadable'
+    placeholder['reason']=reason
+    _npmdep_add(placeholder,state,out)
+
+
+def npm_dependencies():
+    """Fixed read-only host npm lockfile listing for ``npm_dependency_inventory.normalize``.
+
+    Application roots are walked without following symlinks, never entering
+    ``node_modules`` or dot-directories, for directories holding a lockfile.
+    Global prefixes are checked as one project directory each. Only the fields
+    the contract reads cross the bridge. A root that is unreadable, or whose
+    walk passes the time, depth or entry bound, is listed as a not-accessible
+    project at the root path, so the controller reports it as a gap. Past the
+    project bound one extra record is listed, so ``normalize`` reports the
+    inventory as truncated.
+    """
+    state={'deadline':time.monotonic()+NPMDEP_SECONDS,'budget':NPMDEP_READ_BUDGET,'entries':0,'ids':set()}
+    projects=[]
+    try:
+        for path in NPMDEP_APP_ROOTS:_npmdep_root(path,True,state,projects)
+        for path in NPMDEP_GLOBAL_PREFIXES:_npmdep_root(path,False,state,projects)
+    except _NpmdepLimit:
+        pass
+    return {'version':1,'collected_at':int(time.time()),'projects':projects,
+            'truncated':len(projects)>NPMDEP_MAX_PROJECTS}
+
+
+# Host Python distribution metadata (#2572, part of #336). Only these fixed system
+# roots are searched; virtualenvs, user site-packages and container environments
+# are not covered. Bounds mirror app/python_dependency_inventory, which the
+# controller uses to validate this report; the collector never imports it.
+PYDEP_ROOTS=('/usr/lib','/usr/lib64','/usr/local/lib')
+PYDEP_INTERPRETER=re.compile(r'python3(?:\.[0-9]{1,3})?')
+PYDEP_SITE_DIRS=('site-packages','dist-packages')
+PYDEP_MAX_ENVIRONMENTS=64
+PYDEP_MAX_DISTRIBUTIONS=4096
+PYDEP_MAX_ROOT_ENTRIES=65536
+PYDEP_MAX_ENV_ENTRIES=65536
+PYDEP_METADATA_BYTES=65536
+PYDEP_INSTALLER_BYTES=64
+PYDEP_SECONDS=30
+PYDEP_DIR_FLAGS=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC
+PYDEP_FILE_FLAGS=os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC
+
+
+class _PydepDeadline(Exception):
+    pass
+
+
+def _pydep_read(dir_fd,name,limit):
+    """Bytes of one regular file below dir_fd, never following a symlink; None if unreadable."""
+    try:fd=os.open(name,PYDEP_FILE_FLAGS,dir_fd=dir_fd)
+    except OSError:return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):return None
+        chunks=[];size=0
+        while size<limit:
+            chunk=os.read(fd,min(65536,limit-size))
+            if not chunk:break
+            chunks.append(chunk);size+=len(chunk)
+        return b''.join(chunks)
+    except OSError:return None
+    finally:os.close(fd)
+
+
+def _pydep_header(data):
+    """First Name and Version header values of core metadata; never guessed."""
+    found={}
+    if data is None:return None,None
+    for line in data.decode('utf-8','replace').splitlines():
+        if not line.strip():break
+        if line[:1] in (' ','\t') or ':' not in line:continue
+        key,value=line.split(':',1);key=key.strip().lower()
+        if key in ('name','version') and key not in found:found[key]=value.strip()
+    return found.get('name'),found.get('version')
+
+
+def _pydep_distribution(env_fd,entry):
+    name=entry.name
+    if name.endswith('.dist-info') and entry.is_dir(follow_symlinks=False):
+        fmt='dist-info';metadata='METADATA'
+    elif name.endswith('.egg-info') and entry.is_dir(follow_symlinks=False):
+        fmt='egg-info';metadata='PKG-INFO'
+    elif name.endswith('.egg-info') and entry.is_file(follow_symlinks=False):
+        fmt='egg-info';metadata=None
+    else:return None
+    installer=None
+    if metadata is None:data=_pydep_read(env_fd,name,PYDEP_METADATA_BYTES)
+    else:
+        try:fd=os.open(name,PYDEP_DIR_FLAGS,dir_fd=env_fd)
+        except OSError:data=None
+        else:
+            try:
+                data=_pydep_read(fd,metadata,PYDEP_METADATA_BYTES)
+                if fmt=='dist-info':
+                    raw=_pydep_read(fd,'INSTALLER',PYDEP_INSTALLER_BYTES)
+                    installer=raw.decode('utf-8','replace').strip() or None if raw else None
+            finally:os.close(fd)
+    dist_name,version=_pydep_header(data)
+    # A missing or malformed header is passed on unchanged so the controller counts it.
+    record={'name':dist_name,'version':version,'format':fmt}
+    if installer is not None:record['installer']=installer
+    return record
+
+
+def _pydep_environment(path,deadline):
+    env={'id':path.strip('/').replace('/','-'),'scope':'host','path':path,'accessible':False}
+    fd=None
+    try:
+        for part in path.strip('/').split('/'):
+            nxt=os.open(part if fd is not None else '/'+part,PYDEP_DIR_FLAGS,dir_fd=fd)
+            if fd is not None:os.close(fd)
+            fd=nxt
+        distributions=[];examined=0
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                if time.monotonic()>deadline:raise _PydepDeadline()
+                examined+=1
+                # The controller contract has no partial state for an unfinished
+                # listing, so it is reported as not accessible rather than complete.
+                if examined>PYDEP_MAX_ENV_ENTRIES:
+                    env['reason']='entry_limit';return env
+                record=_pydep_distribution(fd,entry)
+                if record is None:continue
+                distributions.append(record)
+                # One more than the controller bound lets it report truncation itself.
+                if len(distributions)>PYDEP_MAX_DISTRIBUTIONS:break
+    except OSError:
+        env['reason']='unreadable';return env
+    finally:
+        if fd is not None:os.close(fd)
+    distributions.sort(key=lambda item:(str(item['name']),str(item['version']),item['format']))
+    env['accessible']=True;env['distributions']=distributions
+    return env
+
+
+def _pydep_candidates(deadline):
+    """Fixed environment paths and their lstat modes; symlinks are never followed.
+
+    Discovery shares the collection deadline. A root or interpreter directory
+    left unvisited when it passes is returned as a ``time_budget`` gap, never
+    silently dropped; an absent root seen before then is left out.
+    """
+    paths=[];unreadable=[]
+    for index,root in enumerate(PYDEP_ROOTS):
+        if time.monotonic()>deadline:
+            unreadable.extend((left,'time_budget') for left in PYDEP_ROOTS[index:]);break
+        try:
+            if not stat.S_ISDIR(os.lstat(root).st_mode):continue
+            names=[]
+            with os.scandir(root) as entries:
+                for count,entry in enumerate(entries):
+                    if count>=PYDEP_MAX_ROOT_ENTRIES:unreadable.append((root,'entry_limit'));break
+                    if time.monotonic()>deadline:raise _PydepDeadline()
+                    if PYDEP_INTERPRETER.fullmatch(entry.name) and entry.is_dir(follow_symlinks=False):names.append(entry.name)
+        except FileNotFoundError:continue
+        except _PydepDeadline:
+            unreadable.extend((left,'time_budget') for left in PYDEP_ROOTS[index:]);break
+        except OSError:unreadable.append((root,'unreadable'));continue
+        names=sorted(names)
+        for position,name in enumerate(names):
+            if time.monotonic()>deadline:
+                unreadable.extend((f'{root}/{left}','time_budget') for left in names[position:])
+                unreadable.extend((left,'time_budget') for left in PYDEP_ROOTS[index+1:])
+                return paths,unreadable
+            found={}
+            for site in PYDEP_SITE_DIRS:
+                path=f'{root}/{name}/{site}'
+                try:mode=os.lstat(path).st_mode
+                except FileNotFoundError:continue
+                except OSError:unreadable.append((f'{root}/{name}','unreadable'));continue
+                found[site]=mode
+            for site,mode in found.items():
+                path=f'{root}/{name}/{site}'
+                if stat.S_ISLNK(mode):
+                    # A bare link to its real sibling (Debian's site-packages -> dist-packages)
+                    # is the same environment, already listed. Any other symlink is reported
+                    # as not accessible and never followed.
+                    try:target=os.readlink(path)
+                    except OSError:target=None
+                    if target in found and target!=site and stat.S_ISDIR(found[target]):continue
+                paths.append((path,mode))
+    return paths,unreadable
+
+
+def python_dependencies():
+    """Fixed read-only host Python distribution listing for ``python_dependency_inventory.normalize``.
+
+    Only ``Name``/``Version`` core-metadata headers and the ``INSTALLER`` marker are
+    read, with bounded bytes and no symlinks followed. Nothing is imported, executed,
+    resolved or installed. Environments beyond the time budget are reported as not
+    accessible rather than left out.
+
+    Every gap is carried in ``environments`` so the contract reports it: an
+    unreadable (or over-long) root or interpreter directory is a not-accessible
+    host environment at that path, listed first, and an absent root is left out.
+    Past the environment bound one extra not-accessible placeholder is listed, so
+    ``normalize`` sees more than its bound and reports the inventory as truncated.
+    """
+    deadline=time.monotonic()+PYDEP_SECONDS
+    report={'version':1,'collected_at':int(time.time()),'environments':[],'unreadable_roots':[],'truncated':False}
+    candidates,unreadable=_pydep_candidates(deadline)
+    # Inaccessible roots come first, then candidates; the combined list is capped,
+    # with one not-accessible placeholder for the first path past the bound.
+    entries=[(path,reason,None) for path,reason in sorted(dict(unreadable).items())]
+    entries+=[(path,None,mode) for path,mode in candidates]
+    overflow=None
+    if len(entries)>PYDEP_MAX_ENVIRONMENTS:
+        report['truncated']=True
+        path=entries[PYDEP_MAX_ENVIRONMENTS][0]
+        overflow={'id':path.strip('/').replace('/','-'),'scope':'host','path':path,'accessible':False,'reason':'environment_limit'}
+        entries=entries[:PYDEP_MAX_ENVIRONMENTS]
+    report['unreadable_roots']=[path for path,reason,_ in entries if reason is not None]
+    for path,reason,mode in entries:
+        if reason is not None:
+            report['environments'].append({'id':path.strip('/').replace('/','-'),'scope':'host','path':path,'accessible':False,'reason':reason})
+            continue
+        env={'id':path.strip('/').replace('/','-'),'scope':'host','path':path,'accessible':False}
+        if stat.S_ISLNK(mode):env['reason']='symlink'
+        elif not stat.S_ISDIR(mode):env['reason']='not_directory'
+        elif time.monotonic()>deadline:env['reason']='time_budget'
+        else:
+            try:env=_pydep_environment(path,deadline)
+            except _PydepDeadline:env['reason']='time_budget'
+        report['environments'].append(env)
+    if overflow is not None:report['environments'].append(overflow)
+    return report
+# Host JAR (Maven) archive metadata (#2677, part of #336). Only these fixed roots
+# are walked; container filesystems and other paths are not covered. An archive
+# is only opened as a ZIP to read its central directory and the embedded
+# META-INF/maven/<groupId>/<artifactId>/pom.properties members. Nothing is
+# extracted to disk, loaded, executed or resolved. Bounds mirror
+# app/jar_dependency_inventory, which the controller uses to validate this
+# report; the collector never imports it.
+JARDEP_ROOTS=('/usr/share/java','/usr/local/share/java','/opt')
+JARDEP_EXTENSIONS=('.jar','.war','.ear')
+JARDEP_MAX_ROOTS=64
+JARDEP_MAX_ARCHIVES=4096
+JARDEP_MAX_POMS=512
+JARDEP_MAX_NESTING=2
+JARDEP_MAX_DEPTH=12
+JARDEP_MAX_ROOT_ENTRIES=262144
+JARDEP_MAX_ZIP_ENTRIES=65536
+JARDEP_MAX_CENTRAL_BYTES=16*1024*1024
+JARDEP_POM_BYTES=16384
+JARDEP_NESTED_BYTES=32*1024*1024
+JARDEP_INFLATE_BUDGET=256*1024*1024
+JARDEP_SECONDS=30
+JARDEP_POM_MEMBER=re.compile(r'META-INF/maven/[^/]+/[^/]+/pom\.properties')
+JARDEP_PROPERTY=re.compile(r'([^=:\s]+)\s*[=:\s]\s*(.*)')
+JARDEP_KEYS={'groupId':'group_id','artifactId':'artifact_id','version':'version'}
+
+
+class _JardepDeadline(Exception):
+    pass
+
+
+class _JardepLimit(Exception):
+    def __init__(self,reason):
+        super().__init__(reason);self.reason=reason
+
+
+def _jardep_properties(data):
+    """``groupId``/``artifactId``/``version`` of one pom.properties; the last value wins, as in Java.
+
+    Values are passed on unchanged, so a malformed one reaches the controller,
+    which rejects and counts it. Nothing is inferred from the member path.
+    """
+    found={field:None for field in JARDEP_KEYS.values()}
+    for line in data.decode('utf-8','replace').splitlines():
+        line=line.strip()
+        if not line or line[0] in '#!':continue
+        match=JARDEP_PROPERTY.fullmatch(line)
+        if match and match.group(1) in JARDEP_KEYS:found[JARDEP_KEYS[match.group(1)]]=match.group(2).strip()
+    return found
+
+
+def _jardep_entry_count(handle):
+    """Central-directory entry count from the end record, or None for a non-ZIP or ZIP64 archive.
+
+    It is read before ``zipfile`` builds its member list, so a huge central
+    directory is refused without parsing it.
+    """
+    size=handle.seek(0,2)
+    if size<22:return None
+    tail_size=min(size,22+65535)
+    handle.seek(size-tail_size);tail=handle.read(tail_size)
+    at=len(tail)-22 if tail[-22:-18]==b'PK\x05\x06' else tail.rfind(b'PK\x05\x06')
+    if at<0 or len(tail)-at<22:return None
+    entries=int.from_bytes(tail[at+10:at+12],'little');central=int.from_bytes(tail[at+12:at+16],'little')
+    if entries==0xFFFF or central==0xFFFFFFFF:return None
+    if entries>JARDEP_MAX_ZIP_ENTRIES or central>JARDEP_MAX_CENTRAL_BYTES:return -1
+    return entries
+
+
+def _jardep_archive(path,handle,depth,state,out):
+    """Append the record for one archive (and its nested archives) to ``out``.
+
+    A corrupt, over-large or unsupported archive is ``readable: false``. Nested
+    archives use the ``outer!/inner`` address and share one decompression budget.
+    """
+    record={'path':path,'readable':False}
+    out.append(record)
+    if len(out)>JARDEP_MAX_ARCHIVES:raise _JardepLimit('archive_limit')
+    try:
+        count=_jardep_entry_count(handle)
+        if count is None or count<0:return
+        handle.seek(0)
+        archive=zipfile.ZipFile(handle)
+        members=archive.infolist()
+    except (OSError,EOFError,ValueError,RuntimeError,NotImplementedError,zipfile.BadZipFile):
+        return
+    poms=[];nested=[]
+    for info in members:
+        if time.monotonic()>state['deadline']:raise _JardepDeadline()
+        name=info.filename
+        if info.is_dir():continue
+        if JARDEP_POM_MEMBER.fullmatch(name):
+            # One more than the controller bound lets it report truncation itself.
+            if len(poms)<=JARDEP_MAX_POMS:poms.append(info)
+        elif depth<JARDEP_MAX_NESTING and name.lower().endswith(JARDEP_EXTENSIONS):
+            nested.append(info)
+    found=[]
+    for info in poms:
+        # An unreadable or over-large member still counts, as a record the controller rejects.
+        unreadable={field:None for field in JARDEP_KEYS.values()}
+        if info.file_size>JARDEP_POM_BYTES or state['budget']<JARDEP_POM_BYTES:
+            found.append(unreadable);continue
+        try:
+            with archive.open(info) as member:data=member.read(JARDEP_POM_BYTES+1)
+        except Exception:  # zlib, CRC, encryption and format errors in untrusted data
+            found.append(unreadable);continue
+        state['budget']-=len(data)
+        found.append(unreadable if len(data)>JARDEP_POM_BYTES else _jardep_properties(data))
+    record['readable']=True;record['poms']=found
+    for info in sorted(nested,key=lambda item:item.filename):
+        if time.monotonic()>state['deadline']:raise _JardepDeadline()
+        inner=f'{path}!/{info.filename}'
+        if info.file_size>JARDEP_NESTED_BYTES or info.file_size>state['budget']:
+            out.append({'path':inner,'readable':False})
+            if len(out)>JARDEP_MAX_ARCHIVES:raise _JardepLimit('archive_limit')
+            continue
+        try:
+            with archive.open(info) as member:data=member.read(JARDEP_NESTED_BYTES+1)
+        except Exception:  # zlib, CRC, encryption and format errors in untrusted data
+            data=None
+        if data is None or len(data)>JARDEP_NESTED_BYTES:
+            out.append({'path':inner,'readable':False})
+            if len(out)>JARDEP_MAX_ARCHIVES:raise _JardepLimit('archive_limit')
+            continue
+        state['budget']-=len(data)
+        _jardep_archive(inner,io.BytesIO(data),depth+1,state,out)
+
+
+def _jardep_open_dir(path):
+    """A directory fd for an absolute path, refusing a symlink at every component."""
+    fd=None
+    try:
+        for part in path.strip('/').split('/'):
+            nxt=os.open(part if fd is not None else '/'+part,PYDEP_DIR_FLAGS,dir_fd=fd)
+            if fd is not None:os.close(fd)
+            fd=nxt
+        return fd
+    except BaseException:
+        if fd is not None:os.close(fd)
+        raise
+
+
+def _jardep_walk(dir_fd,path,depth,state,out):
+    with os.scandir(dir_fd) as listing:
+        entries=[]
+        for entry in listing:
+            if time.monotonic()>state['deadline']:raise _JardepDeadline()
+            state['entries']+=1
+            if state['entries']>JARDEP_MAX_ROOT_ENTRIES:raise _JardepLimit('entry_limit')
+            entries.append(entry)
+    for entry in sorted(entries,key=lambda item:item.name):
+        if time.monotonic()>state['deadline']:raise _JardepDeadline()
+        name=entry.name;child=f'{path}/{name}'
+        if entry.is_dir(follow_symlinks=False):
+            if depth>=JARDEP_MAX_DEPTH:raise _JardepLimit('depth_limit')
+            try:fd=os.open(name,PYDEP_DIR_FLAGS,dir_fd=dir_fd)
+            except OSError:raise _JardepLimit('unreadable')
+            try:_jardep_walk(fd,child,depth+1,state,out)
+            finally:os.close(fd)
+        elif entry.is_file(follow_symlinks=False) and name.lower().endswith(JARDEP_EXTENSIONS):
+            try:fd=os.open(name,PYDEP_FILE_FLAGS,dir_fd=dir_fd)
+            except OSError:
+                out.append({'path':child,'readable':False})
+                if len(out)>JARDEP_MAX_ARCHIVES:raise _JardepLimit('archive_limit')
+                continue
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    os.close(fd);fd=None
+                    out.append({'path':child,'readable':False})
+                    if len(out)>JARDEP_MAX_ARCHIVES:raise _JardepLimit('archive_limit')
+                    continue
+                handle=os.fdopen(fd,'rb');fd=None
+                with handle:_jardep_archive(child,handle,0,state,out)
+            finally:
+                if fd is not None:os.close(fd)
+
+
+def _jardep_root(path,state):
+    root={'id':path.strip('/').replace('/','-'),'scope':'host','path':path,'accessible':False}
+    try:mode=os.lstat(path).st_mode
+    except FileNotFoundError:return None
+    except OSError:root['reason']='unreadable';return root
+    if stat.S_ISLNK(mode):root['reason']='symlink';return root
+    if not stat.S_ISDIR(mode):root['reason']='not_directory';return root
+    if time.monotonic()>state['deadline']:root['reason']='time_budget';return root
+    archives=[];state['entries']=0
+    try:
+        fd=_jardep_open_dir(path)
+        try:_jardep_walk(fd,path,0,state,archives)
+        finally:os.close(fd)
+    except _JardepDeadline:
+        root['reason']='time_budget';return root
+    except _JardepLimit as limit:
+        if limit.reason!='archive_limit':
+            # The controller contract has no partial state for an unfinished walk,
+            # so the root is reported as not accessible rather than complete.
+            root['reason']=limit.reason;return root
+    except OSError:
+        root['reason']='unreadable';return root
+    root['accessible']=True;root['archives']=archives
+    return root
+
+
+def jar_dependencies():
+    """Fixed read-only host JAR listing for ``jar_dependency_inventory.normalize``.
+
+    Present fixed roots are walked without following symlinks. Each ``.jar``,
+    ``.war`` or ``.ear`` is read only as a ZIP, for its central directory and
+    embedded ``pom.properties`` members, with bounded bytes. A root whose walk
+    passes the time, depth or entry bound, or meets an unreadable directory, is
+    reported as not accessible with a reason rather than as complete. Past the
+    archive bound one extra record is listed, so ``normalize`` reports the root
+    as truncated.
+    """
+    state={'deadline':time.monotonic()+JARDEP_SECONDS,'budget':JARDEP_INFLATE_BUDGET,'entries':0}
+    report={'version':1,'collected_at':int(time.time()),'roots':[]}
+    for path in JARDEP_ROOTS[:JARDEP_MAX_ROOTS]:
+        root=_jardep_root(path,state)
+        if root is not None:report['roots'].append(root)
     return report
 def rpm_backend():
     return not Path('/var/lib/dpkg/status').exists()
@@ -847,9 +1872,18 @@ def handle(req):
         agent=managed('agent')
         if action=='process-prepare':return agent.process_prepare(req.get('quarantine_id'),req.get('quarantine_plan'),req.get('expected'),req.get('boot_id'),req.get('pid_namespace'))
         return agent.process_response(req.get('id'),req.get('plan'),req.get('approval'),status_only=action=='process-status',resume=action=='process-resume')
+    if action=='npm-dependencies':
+        if set(req)!={'action'}:raise ValueError('npm dependency inventory accepts no arguments')
+        return npm_dependencies()
     if action=='container-workloads':
         if set(req)!={'action'}:raise ValueError('Container inventory accepts no arguments')
         return container_workloads()
+    if action=='python-dependencies':
+        if set(req)!={'action'}:raise ValueError('Python dependency inventory accepts no arguments')
+        return python_dependencies()
+    if action=='jar-dependencies':
+        if set(req)!={'action'}:raise ValueError('JAR dependency inventory accepts no arguments')
+        return jar_dependencies()
     if action=='app-probe':return app_probe(req.get('probes'))
     if action=='response-service-health':
         return managed('agent').response_service_health(req.get('id'),req.get('plan_digest'),req.get('units'))
@@ -978,6 +2012,12 @@ def handle(req):
     if action == 'ssh-posture':
         if set(req)!={'action'}:raise ValueError('SSH posture accepts no arguments')
         return ssh_posture()
+    if action == 'account-posture':
+        if set(req)!={'action'}:raise ValueError('Account posture accepts no arguments')
+        return account_posture()
+    if action == 'mac-posture':
+        if set(req)!={'action'}:raise ValueError('MAC posture accepts no arguments')
+        return mac_posture()
     if action == 'upgrade-offer':
         return upgrade_offer()
     if action == 'repository':
