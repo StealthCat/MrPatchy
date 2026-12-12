@@ -1,3 +1,7 @@
+## 1.216.3 — 2026-12-12
+
+1. [PR #2741](https://github.com/StealthCat/MrPatchy/pull/2741): Triage investigations whose follow-up or actual first-stage reservation exceeds the whole daily cap now block immediately under the current signature instead of waiting for reset; the reason names cap and reservation, and distinguishes an already-sent first-stage call from a call not sent. Remaining-headroom refusals retain their reset wait. Compatibility: an already-deferred subject becomes blocked on its next retry, as the existing admission preflight does. Limits: no schema, role, scheduling, notification-producer or response-authorization change. (Fixes #2738.)
+
 ## 1.216.2 — 2026-12-12
 
 1. [PR #2740](https://github.com/StealthCat/MrPatchy/pull/2740): AI control status now reports a daily cap below the smallest paid-call reservation as an indefinite `daily_cap_below_minimum` blocker, prevents starts, and explains that reset will not help; the headroom notice no longer repeats each day. Caps that only lack remaining headroom retain their reset wait. Compatibility: API clients may see the additive blocker code, and an existing below-minimum notice may be republished once with updated wording. Limits: no schema, admission, reservation, role, scheduling or response-authorization change. (Fixes #2737.)
