@@ -1,3 +1,31 @@
+## 1.216.4 — 2026-12-12
+
+1. [PR #2751](https://github.com/StealthCat/MrPatchy/pull/2751): AI connection-test refusals now distinguish a quote above the entire daily cap (no window can admit it; reports cap and quote, with no reservation/provider request) from exhausted remaining headroom (retains its existing message and includes the reset time in the configured budget timezone). Compatibility: user-facing 502 detail text changes for these refusal cases; response shape/status, admission and saved settings are unchanged. Limits: no schema, role, scheduling or response-authorization change. (Fixes #2749.)
+
+## 1.216.3 — 2026-12-12
+
+1. [PR #2741](https://github.com/StealthCat/MrPatchy/pull/2741): Triage investigations whose follow-up or actual first-stage reservation exceeds the whole daily cap now block immediately under the current signature instead of waiting for reset; the reason names cap and reservation, and distinguishes an already-sent first-stage call from a call not sent. Remaining-headroom refusals retain their reset wait. Compatibility: an already-deferred subject becomes blocked on its next retry, as the existing admission preflight does. Limits: no schema, role, scheduling, notification-producer or response-authorization change. (Fixes #2738.)
+
+## 1.216.2 — 2026-12-12
+
+1. [PR #2740](https://github.com/StealthCat/MrPatchy/pull/2740): AI control status now reports a daily cap below the smallest paid-call reservation as an indefinite `daily_cap_below_minimum` blocker, prevents starts, and explains that reset will not help; the headroom notice no longer repeats each day. Caps that only lack remaining headroom retain their reset wait. Compatibility: API clients may see the additive blocker code, and an existing below-minimum notice may be republished once with updated wording. Limits: no schema, admission, reservation, role, scheduling or response-authorization change. (Fixes #2737.)
+
+## 1.216.1 — 2026-12-12
+
+1. [PR #2736](https://github.com/StealthCat/MrPatchy/pull/2736): AI security and startup plans whose own conservative reservation exceeds the whole daily spend cap now fail once, and release plans become blocked, with an explanation naming the cap and quote; they no longer re-queue at every reset. Plans that exceed only remaining headroom still wait for reset. Compatibility: an already queued plan with an impossible whole-cap reservation fails or blocks on its next run after reset and must be explicitly queued again after settings are corrected. Limits: no schema, API, role, scheduling or response-authorization change; batch splitting remains out of scope. (Fixes #2734.)
+
+## 1.216.0 — 2026-12-12
+
+1. [PR #2635](https://github.com/StealthCat/MrPatchy/pull/2635): Adds a pure, bounded workload-to-process attribution contract that links only matching boot ID, PID namespace, PID and start time, carries inventory gaps forward, and reports malformed workload rows instead of aborting valid-peer attribution. Compatibility: additive, unwired code; no schema, API, authentication, scheduling, collector, UI or response-authorization change. Limits: the contract is not connected to the collector, storage, API or UI; per-PID collection, service attribution and dependency/SBOM/advisory work remain in #336. (Fixes #2577; Fixes #2626.)
+
+## 1.215.1 — 2026-12-12
+
+1. [PR #2731](https://github.com/StealthCat/MrPatchy/pull/2731): Update scoring now blocks a batch whose conservative reservation exceeds the whole daily AI spend cap, with a cap/quote explanation; it appears in the existing blocked count and notification and can be explicitly retried after an administrator raises the cap. A refusal caused only by remaining headroom still defers until reset. Compatibility: the shared refusal keeps its behavior and gains optional `cap_exceeded` metadata; no schema, API, roles, scheduling, notification-producer or response-authorization change. Limits: a blocked batch stays together; raising cap alone requires **Retry blocked scores** (a model/key change re-admits it), and splitting batches is out of scope. Previously deferred rows in this condition become blocked when selected after reset. (Fixes #2730.)
+
+## 1.215.0 — 2026-12-12
+
+1. [PR #2727](https://github.com/StealthCat/MrPatchy/pull/2727): Adds an SSH-only, read-only `npm-dependencies` bridge action that gathers bounded host npm lockfile metadata from fixed project and global roots. Unsafe/absolute/traversal link targets and registry URLs are withheld; unreadable, oversized, unsupported and truncated inputs remain explicit gaps. Compatibility: additive bridge capability; no schema, API, storage, controller wiring, UI, authentication, scheduling or response-authorization change. Limits: controller does not call the action yet; home/container roots, Yarn/pnpm, SBOM/API/UI and npm advisories are not included, and hidden-lockfile freshness is not checked. (Fixes #2684; Refs #336; supersedes PR #2687.)
+
 ## 1.214.4 — 2026-12-12
 
 1. [PR #2728](https://github.com/StealthCat/MrPatchy/pull/2728): Adds an administrator-only PyPI advisory card to a server's Patching timeline to view stored OSV results and request a fresh scan after confirmation; synchronizes the browser test with the asynchronous loading state. Compatibility: additive UI and test changes using existing endpoints; no API, schema, authentication, scheduling or response-authorization change. Limits: only a confirmed scan sends PyPI package names and versions to OSV.dev; it does not contact the server or change packages, and advisory matches do not establish exploitability or safety. Virtualenv, user-site and container coverage, fleet UI, npm/JAR matching and scheduled scans remain outside this slice. (Fixes #2698; Refs #336; supersedes PR #2700.)
