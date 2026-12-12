@@ -410,7 +410,7 @@ const AdminTools=(()=>{
 
  /* ---------- AI provider connection inventory (Settings → AI) ---------- */
  const featureLabels={triage_first:'First-pass behavior triage',triage_followup:'Follow-up triage',update_scoring:'Update scoring',incident_plan:'Incident response plans',startup_plan:'Startup-file plans',release_configuration:'Distribution upgrade planning',connection_test:'Connection test',model_discovery:'Model discovery'};
- const modelSource=f=>!f.billable?'Not billable':f.model_source==='feature'?'Feature override':f.live_routing?'Inherits default':f.scope==='host'?'Default (live routing not yet available)':'Default';
+ const modelSource=f=>!f.billable?'Not billable':f.follows==='triage_first'?'Follows first-pass triage':f.model_source==='feature'?'Feature override':f.live_routing?'Inherits default':f.scope==='host'?'Default (live routing not yet available)':'Default';
  const liveTable=data=>`<h3 id="ai-live-models-title">Live AI models</h3>
    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="ai-live-models-title"><table><thead><tr><th scope="col">Feature</th><th scope="col">Live model</th><th scope="col">Model source</th><th scope="col">Scope</th><th scope="col">Enabled</th><th scope="col">Ready</th><th scope="col">Billable</th></tr></thead><tbody>${data.features.map(f=>`<tr><td>${esc(featureLabels[f.id]||f.id)}</td><td><code>${esc(f.model||'None')}</code></td><td>${esc(modelSource(f))}</td><td>${f.scope==='host'?'Per server':'Connection'}</td><td>${f.enabled_by_settings?'Yes':'No'}</td><td>${badge(f.configuration_complete?'complete':'incomplete')}</td><td>${f.billable?'Yes':'No'}</td></tr>`).join('')}</tbody></table></div>`;
  // Live routes and the live table refresh in place; the staged editor above them
