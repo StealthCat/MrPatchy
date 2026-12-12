@@ -1024,6 +1024,15 @@ def python_package_servers(name:str='',version:str='',user=Depends(viewer_user))
         except python_dependency_lookup.QueryError as error:
             raise HTTPException(400,str(error)) from None
 
+
+@app.get('/api/hosts/{host_id}/jar-dependencies')
+def host_jar_dependencies(host_id:str,user=Depends(viewer_user)):
+    from . import jar_dependency_evidence
+    with Session() as s:
+        host=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at)])
+        require_host_read(s,host.id,user)
+        return jar_dependency_evidence.report(s,host.id)
+
 @app.get('/api/hosts/{host_id}/spool-health')
 def host_spool_health(host_id:str,user=Depends(viewer_user)):
     with Session() as s:

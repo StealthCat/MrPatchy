@@ -122,6 +122,14 @@ class HostPythonDependencies(Base):
     collected_at: Mapped[float] = mapped_column(Double,default=0)
     last_attempt: Mapped[dict] = mapped_column(JSON)
 
+class HostJarDependencies(Base):
+    # Last verified host JAR (Maven) dependency report plus the latest probe outcome (#2689).
+    __tablename__ = 'host_jar_dependencies'
+    host_id: Mapped[str] = mapped_column(String(36),primary_key=True)
+    evidence: Mapped[dict|None] = mapped_column(JSON,nullable=True)
+    collected_at: Mapped[float] = mapped_column(Double,default=0)
+    last_attempt: Mapped[dict] = mapped_column(JSON)
+
 class InventoryRevision(Base):
     __tablename__ = 'inventory_revisions'
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
