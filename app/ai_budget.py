@@ -184,31 +184,39 @@ def reserve(payload):
             session.add(row);session.commit();return row.id
 
 
+# reserved -> sent and sent -> uncertain keep counting the full reservation, so
+# they cannot change the counted daily total that reserve() admits against. Each
+# is one exact-status UPDATE by primary key; the row write orders it against
+# release_unsent/reconcile. They therefore skip the fleet ai-shared-budget lock,
+# which would add a wait behind every reserve() and, on MySQL, a lock connection
+# to each outbound provider call (#2171). Transitions that can lower or raise
+# the counted total (release_unsent, reconcile) keep the lock.
+
+
 def mark_sent(identifier,call_id):
     if not identifier:return
-    with Lock('ai-shared-budget'):
-        with Session() as session:
-            ledger = BudgetEntry.__table__
-            # Preserve the exact Python status check with MySQL's case-insensitive text collation.
-            status = ledger.c.status
-            if session.get_bind().dialect.name == 'mysql':
-                reserved = cast(status, LargeBinary) == b'reserved'
-            else:
-                reserved = status.collate('BINARY') == 'reserved'
-            changed = session.execute(
-                update(ledger).where(
-                    ledger.c.id == identifier,
-                    reserved,
-                ).values(
-                    status='sent',
-                    call_id=call_id or '',
-                    updated=time.time(),
-                    reason='Provider transmission began; the reserved ceiling remains counted until reconciliation.',
-                )
+    with Session() as session:
+        ledger = BudgetEntry.__table__
+        # Preserve the exact Python status check with MySQL's case-insensitive text collation.
+        status = ledger.c.status
+        if session.get_bind().dialect.name == 'mysql':
+            reserved = cast(status, LargeBinary) == b'reserved'
+        else:
+            reserved = status.collate('BINARY') == 'reserved'
+        changed = session.execute(
+            update(ledger).where(
+                ledger.c.id == identifier,
+                reserved,
+            ).values(
+                status='sent',
+                call_id=call_id or '',
+                updated=time.time(),
+                reason='Provider transmission began; the reserved ceiling remains counted until reconciliation.',
             )
-            if changed.rowcount != 1:
-                raise RuntimeError('AI budget reservation changed before provider transmission')
-            session.commit()
+        )
+        if changed.rowcount != 1:
+            raise RuntimeError('AI budget reservation changed before provider transmission')
+        session.commit()
 
 
 def release_unsent(identifier,reason,*,pool_timeout_call_id=None):
@@ -268,19 +276,19 @@ def reconcile(identifier,values):
 def mark_uncertain(identifier,reason):
     if not identifier:return
     ledger = BudgetEntry.__table__
-    with Lock('ai-shared-budget'):
-        with Session() as session:
-            state = ledger.c.status
-            # Only an exact sent state can transition, even on MySQL's default collation.
-            if session.get_bind().dialect.name in ('mysql', 'mariadb'):
-                sent = cast(state, LargeBinary) == b'sent'
-            else:
-                sent = state.collate('BINARY') == 'sent'
-            result = session.execute(ledger.update().where(ledger.c.id == identifier, sent).values(
-                status='uncertain', updated=time.time(), reason=str(reason)[:500],
-            ))
-            if result.rowcount == 1:
-                session.commit()
+    # Counted-total neutral: no fleet budget lock (see mark_sent).
+    with Session() as session:
+        state = ledger.c.status
+        # Only an exact sent state can transition, even on MySQL's default collation.
+        if session.get_bind().dialect.name in ('mysql', 'mariadb'):
+            sent = cast(state, LargeBinary) == b'sent'
+        else:
+            sent = state.collate('BINARY') == 'sent'
+        result = session.execute(ledger.update().where(ledger.c.id == identifier, sent).values(
+            status='uncertain', updated=time.time(), reason=str(reason)[:500],
+        ))
+        if result.rowcount == 1:
+            session.commit()
 
 
 def _survives_reset(now,reset,amount):
