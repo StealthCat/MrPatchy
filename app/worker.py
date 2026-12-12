@@ -530,6 +530,7 @@ def execute_locked(job_id):
         claimed=1 if resuming else s.execute(update(Job).where(Job.id==job_id,Job.state=='queued',Job.next_at<=time.time()).values(state='running')).rowcount
         s.commit()
         if claimed!=1:return
+        started_patch=time.perf_counter()
         s.refresh(job)
         h=s.get(Host,job.host_id);protected=job.action=='release-upgrade';result={}
         # Non-journaled mutation progress: None before the request is sent,
@@ -815,6 +816,12 @@ def execute_locked(job_id):
         from . import job_notifications
         job_notifications.publish_outcome_safely(s,job)
         s.commit()
+        if job.action=='patch' and (job.state=='complete' or (isinstance(result,dict) and result.get('outcome')=='rolled_back')):
+            try:
+                from .patch_insights import record_patch
+                record_patch(job.host_id,time.perf_counter()-started_patch,result,
+                             bool(job.payload.get('_recovery_policy',{}).get('rollback')))
+            except Exception:log.exception('Could not record patch timing')
 
 def mutation_outcome_uncertain(stage,error):
     """Whether a non-journaled target mutation has an unverified outcome.
@@ -1087,7 +1094,14 @@ def periodic_ticks(now,state):
         if now<due:continue
         try:
             callback=getattr(importlib.import_module('.'+module,__package__),attribute)
+            began=time.perf_counter()
             callback(now)
+            if name=='patch schedules' and now>=state.get('next_metrics',0):
+                state['next_metrics']=now+300
+                try:
+                    from .patch_insights import sample
+                    sample(now,time.perf_counter()-began)
+                except Exception:log.exception('Patch metrics sampling failed')
         except IdentityLost:raise  # Control-plane identity loss must still stop admission.
         except Exception:
             failures=min(failures+1,5)

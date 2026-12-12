@@ -222,3 +222,15 @@ Keep partially delivered issues open and document blockers. Close an unmerged PR
 only when demonstrably duplicate or superseded, with evidence and links. Report
 merged PRs/versions, validation and issue status, or a concise checkpoint when
 blocked. Do not invent feature work or empty version bumps to fill the run.
+
+## Avoid overlapping claims
+
+Before opening a new issue or taking a slot, compare the affected screen or API,
+trigger and expected outcome against existing issues, drafts and ready handoffs.
+Include that short description in the roster entry. Recheck after posting the
+claim, including claims against other issue numbers. If two workers target the
+same behavior, keep the earlier compatible claim and explicitly split or park
+the other before editing. For duplicate ready PRs compare both diffs and tests,
+record the chosen implementation on both threads, preserve branch history and
+verify the union of the acceptance criteria before closing the underlying issues.
+Track active slots on the writable successor roster #2682 while #1032 is full.

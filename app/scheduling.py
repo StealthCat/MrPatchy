@@ -281,7 +281,10 @@ def job_guard(s, job, now=None):
             run.host_id == job.host_id and now >= run.expires):
         # An expired window is a missed run (alerting), not an authorization change.
         job.state = 'cancelled'; job.output = 'Scheduled start window expired'
-        run.state = 'skipped'; run.detail = 'Scheduled start window expired before execution'; s.commit(); return False
+        run.state = 'skipped'; run.detail = 'Scheduled start window expired before execution'
+        from .patch_insights import missed
+        missed(s,run)
+        s.commit(); return False
     if (not run or not schedule or not schedule.policy['enabled'] or schedule.revision != run.revision or
             run.host_id != job.host_id or now >= run.expires):
         job.state = 'cancelled'; job.output = 'Scheduled authorization changed or start window expired'; s.commit(); return False
@@ -395,6 +398,9 @@ def tick(now=None):
                     caches[schedule.id] = TickCache(s, {r.host_id for r in waiting}, waiting, shared)
             for run in sorted(runs, key=lambda r: ({'critical':0,'high':1,'regular':2}[r.trigger],r.due,r.id)):
                 advance(s, run, now, caches.get(run.schedule_id))
+                if run.state == 'skipped':
+                    from .patch_insights import missed
+                    missed(s,run)
                 s.flush()
             s.commit()
     finally: lock.release()

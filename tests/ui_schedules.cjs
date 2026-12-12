@@ -2,6 +2,7 @@ const assert=require('assert/strict');
 module.exports=async function schedulesUI(page,capture){
   await page.locator('[data-nav=schedules]').click();
   await page.getByRole('heading',{name:'Patch schedules'}).waitFor();
+  await page.locator('#patch-readiness [data-refresh]').waitFor();
   await page.getByRole('button',{name:'+ Create schedule'}).click();
   const form=page.locator('#schedule-form');
   await form.locator('[name=name]').fill('Daily fleet care');
@@ -17,6 +18,7 @@ module.exports=async function schedulesUI(page,capture){
   await form.locator('[name=approved]').check();
   await page.getByRole('button',{name:'Review schedule →'}).click();
   await page.getByRole('heading',{name:'Review unattended patching'}).waitFor();
+  await page.getByRole('heading',{name:'Schedule conflicts'}).waitFor();
   assert.match(await page.locator('#modal-body').innerText(),/outside maintenance windows allowed/);
   await page.getByRole('button',{name:'Approve & enable schedule'}).click();
   await page.locator('[data-pause-schedule]').waitFor();
