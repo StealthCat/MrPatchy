@@ -1,3 +1,9 @@
+## 1.228.7 — 2026-12-12
+
+1. [PR #2184](https://github.com/StealthCat/MrPatchy/pull/2184) — Hash the RPM-family /etc/sysconfig/squid as built-in startup scope.
+
+Integrated in [PR #2911](https://github.com/StealthCat/MrPatchy/pull/2911). Hash Squid service options in RPM-family startup scope.
+
 ## 1.228.6 — 2026-12-12
 
 1. [PR #2181](https://github.com/StealthCat/MrPatchy/pull/2181) — Show the backend of a withheld CUPS DeviceURI from its scheme.
