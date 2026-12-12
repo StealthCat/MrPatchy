@@ -1,3 +1,9 @@
+## 1.227.11 — 2026-12-12
+
+1. [PR #2508](https://github.com/StealthCat/MrPatchy/pull/2508) — Read versioned mp1 secret envelopes alongside legacy Fernet tokens.
+
+Integrated in [PR #2891](https://github.com/StealthCat/MrPatchy/pull/2891). Supports reading versioned and legacy ciphertext. Existing writes stay unchanged.
+
 ## 1.227.10 — 2026-12-12
 
 1. [PR #2185](https://github.com/StealthCat/MrPatchy/pull/2185) — Shorten the capped AI reservation critical section under the fleet budget lock.
