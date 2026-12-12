@@ -1,3 +1,16 @@
+## 1.221.1 — 2026-12-12
+
+1. [PR #2319](https://github.com/StealthCat/MrPatchy/pull/2319) — Evaluate GDM custom.conf display settings and fix Init applicability.
+2. [PR #2217](https://github.com/StealthCat/MrPatchy/pull/2217) — Decide the updown plugin for legacy ipsec.conf connections from strongswan.conf.
+3. [PR #2216](https://github.com/StealthCat/MrPatchy/pull/2216) — Assess Samba dfree command and magic script substitution and invocation.
+4. [PR #2092](https://github.com/StealthCat/MrPatchy/pull/2092) — Inventory process-local locks and caches with a guard test.
+5. [PR #2404](https://github.com/StealthCat/MrPatchy/pull/2404) — Show update scoring assignments in worker registrations.
+6. [PR #2487](https://github.com/StealthCat/MrPatchy/pull/2487) — Test the standalone worker's startup AI admission migration.
+7. [PR #2345](https://github.com/StealthCat/MrPatchy/pull/2345) — Measure capped scoring on SQLite and MySQL.
+8. [PR #2278](https://github.com/StealthCat/MrPatchy/pull/2278) — Verify live notification read synchronization in two browser sessions.
+
+Integrated in [PR #2816](https://github.com/StealthCat/MrPatchy/pull/2816). Worker registrations report unfinished scoring batches. Startup analysis is advisory. The new inventory and tests document process-local state and exercise worker initialization, score handling and notification synchronization.
+
 ## 1.221.0 — 2026-12-12
 
 1. [PR #2442](https://github.com/StealthCat/MrPatchy/pull/2442) — Report the Fedora dnf system-upgrade path in OS upgrade status without asserting an offer.

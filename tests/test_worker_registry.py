@@ -27,6 +27,29 @@ def test_registration_exclusive_heartbeat_stop_and_version(admin,monkeypatch):
     with registry.Registration() as second:assert second.boot!=first.boot
 
 
+def test_scoring_workload_projects_valid_legacy_and_malformed_reports(admin, monkeypatch):
+    monkeypatch.setenv('MRPATCHY_WORKER_ID', 'scoring-fixture')
+    monkeypatch.setenv('MRPATCHY_AI_SCORING_CONCURRENCY', '2')
+    with registry.Registration() as node:
+        node.last -= 16
+        node.heartbeat(True, [], 0, 3, 0, False, 1)
+        row = next(row for row in admin.get('/api/operations/workers').json()['items'] if row['id'] == node.id)
+        assert row['active_ai_tasks'] == 3
+        assert row['active_scoring_tasks'] == 1 and row['scoring_capacity'] == 2
+    with Session.begin() as session:
+        for identity, fields in (
+            ('legacy', {}),
+            ('invalid-count', {'active_scoring_tasks': 3, 'scoring_capacity': 2}),
+            ('invalid-limit', {'active_scoring_tasks': 0, 'scoring_capacity': True}),
+        ):
+            session.add(Setting(key=registry.record_key(identity), value={'id': identity, **fields}))
+    rows = {row['id']: row for row in admin.get('/api/operations/workers').json()['items']}
+    assert rows['scoring-fixture']['active_scoring_tasks'] == 0
+    assert rows['legacy']['scoring_capacity'] is None and rows['legacy']['active_scoring_tasks'] is None
+    assert rows['invalid-count']['scoring_capacity'] == 2 and rows['invalid-count']['active_scoring_tasks'] is None
+    assert rows['invalid-limit']['scoring_capacity'] is None and rows['invalid-limit']['active_scoring_tasks'] is None
+
+
 def test_stale_future_invalid_version_and_secret_projection(admin):
     version=APP_VERSION
     values=[('fresh',{'heartbeat':1000,'state':'reporting','version':version}),('stale',{'heartbeat':879,'state':'reporting','version':version}),('future',{'heartbeat':1006,'state':'reporting','version':version}),('mismatch',{'heartbeat':1000,'state':'reporting','version':'0.0.1'}),('missing-version',{'heartbeat':1000,'state':'reporting'}),('broken',{'heartbeat':'invalid','secret':'must-not-leak'})]

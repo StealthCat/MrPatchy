@@ -1153,7 +1153,12 @@ def _loop(reporter):
                         try:leader.release()
                         except Exception:pass
                         is_leader=False
-                draining=reporter.heartbeat(is_leader,[key for key,(future,_) in active_jobs.items() if not future.done()],sum(future.running() for future in active_polls.values()),sum(not future.done() for future in ai_tasks),sum(not future.running() and not future.done() for future in active_polls.values()),notification_task is not None and not notification_task.done())
+                assigned_ai = [kind for future,kind in ai_tasks.items() if not future.done()]
+                draining=reporter.heartbeat(
+                    is_leader,[key for key,(future,_) in active_jobs.items() if not future.done()],
+                    sum(future.running() for future in active_polls.values()),len(assigned_ai),
+                    sum(not future.running() and not future.done() for future in active_polls.values()),
+                    notification_task is not None and not notification_task.done(),assigned_ai.count('scoring'))
                 worker_health.touch()
                 if draining and is_leader:leader.release();is_leader=False
                 if not draining and not is_leader:
@@ -1300,8 +1305,8 @@ def start():
     stop.clear()
     t=threading.Thread(target=loop,daemon=True); t.start(); return t
 
-if __name__=='__main__':
-    from . import operations
+def main():
+    """Standalone worker startup (``python -m app.worker``); callable so tests cover it (#2485)."""
     from .db import init
     import signal
     logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(name)s %(message)s')
@@ -1316,3 +1321,6 @@ if __name__=='__main__':
         signal.signal(signal.SIGTERM,lambda *args:stop.set())
         signal.signal(signal.SIGINT,lambda *args:stop.set())
         loop(role="worker")
+
+if __name__=='__main__':
+    main()

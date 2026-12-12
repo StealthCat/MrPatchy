@@ -103,9 +103,10 @@ def test_no_macros():
 
 
 def test_other_commands_list_macros_without_assessing_them():
-    result = _cfg('[s]\n  path = /srv\n  dfree command = /bin/df %U\n  printable = yes\n  printing = bsd\n'
+    # dfree command and magic script are assessed since increment 10 (tests/test_samba_file_macros.py).
+    result = _cfg('[s]\n  path = /srv\n  printable = yes\n  printing = bsd\n'
                   '  print command = lpr %s %J\n[global]\n  add user script = /sbin/useradd %u\n')
-    for parameter, share, tokens in (('dfree command', 's', ['%U']), ('print command', 's', ['%s', '%J']),
+    for parameter, share, tokens in (('print command', 's', ['%s', '%J']),
                                      ('add user script', None, ['%u'])):
         cmd = _command(result, parameter, share)
         assert [m['macro'] for m in cmd['macros']] == tokens

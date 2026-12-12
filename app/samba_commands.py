@@ -56,6 +56,14 @@ and ``source3/param/loadparm.c`` section/parameter handling, checked against
   whether the connecting client chooses that text. ``%U``, ``%m`` and ``%L`` are client-chosen
   names, reduced to lowercase letters, digits, ``.``, ``-``, ``_`` and spaces. smbd then hands
   the command to ``/bin/sh``, so a space splits the client's text into more arguments.
+* ``dfree command`` and ``magic script`` (#1580 increment 10, ``BASIC_MACRO_SOURCES``): smbd
+  substitutes these with its global substitution, which leaves ``%u``, ``%g``, ``%G``, ``%H``,
+  ``%S`` and ``%P`` literal and substitutes the same client-chosen names. Each entry has an
+  ``invocation``: ``dfree command`` is executed as one program path without a shell, with the
+  directory as its only argument, so a value holding a space never runs (``runs_as_written``
+  false, not counted as a root command); ``magic script`` names the client-written file whose
+  close runs it. Connect/disconnect commands are ``shell``; printing and global commands are
+  ``not_assessed``.
 """
 from __future__ import annotations
 
@@ -89,10 +97,18 @@ CLOSE_FLAGS = {'root preexec close': 'root preexec', 'preexec close': 'preexec'}
 # have no file system.
 FILE_COMMANDS: dict[str, dict[str, Any]] = {
     # Run with the share-relative directory as its argument when a client asks for free space.
-    'dfree command': {'trigger': 'disk_free_query', 'primary_group': 'root', 'client_supplied_program': False},
+    # Native smbd 4.19.5 (#1580 increment 10) executes the whole substituted value as one
+    # program path, with no shell and the directory as its only argument (execve of
+    # ``["<value>", "."]``): a value with a space never runs (``ENOENT``) and smbd then reports
+    # the file system's own free space.
+    'dfree command': {'trigger': 'disk_free_query', 'primary_group': 'root', 'client_supplied_program': False,
+                      'invocation': 'program_path'},
     # The value names a file; when a client closes a file it wrote with that name, smbd marks it
-    # executable, runs it, deletes it and keeps its output (``magic output``).
-    'magic script': {'trigger': 'client_file_close', 'primary_group': None, 'client_supplied_program': True},
+    # executable, runs it, deletes it and keeps its output (``magic output``). The substituted
+    # value is the file name compared with the closed file (native: ``%U.sh`` ran ``zed.sh`` for
+    # user ``Zed``).
+    'magic script': {'trigger': 'client_file_close', 'primary_group': None, 'client_supplied_program': True,
+                     'invocation': 'client_file'},
 }
 
 # Global (P_GLOBAL) parameters whose value is a command. ``root`` only where the Samba
@@ -190,9 +206,24 @@ MACRO_SOURCES: dict[str, tuple[str, bool]] = {
     'S': ('share', False), 'P': ('share', False),
     **{c: ('server', False) for c in 'dhijtvwDNTV'},
 }
+# ``%`` substitutions smbd makes in ``dfree command`` and ``magic script`` (#1580 increment 10).
+# smbd substitutes these values with its global substitution (``talloc_sub_basic``), not the
+# per-connection one the connect/disconnect commands use. Native Ubuntu 24.04 smbd 4.19.5 logged
+# the substituted ``dfree command`` holding every ``%`` + letter, and a ``magic script`` of
+# ``%S%u.sh`` ran a file literally named ``%S%u.sh``:
+# * ``%u``, ``%g``, ``%G``, ``%H`` (the Unix account), ``%S`` and ``%P`` (the share) stay literal.
+# * Every other macro is substituted as in ``MACRO_SOURCES``. ``%U`` (``a;b|Q$(id)`` gave
+#   ``a_b_q__id_``), ``%m`` (``mach;x y`` gave ``mach_x y``), ``%L`` and ``%M`` are chosen by the
+#   client with the same filter, so in ``dfree command = /srv/smbt/%U`` the user name
+#   ``REC.sh`` made smbd execute ``/srv/smbt/rec.sh``.
+BASIC_MACRO_SOURCES: dict[str, tuple[str, bool]] = {
+    k: v for k, v in MACRO_SOURCES.items() if k not in 'ugGHSP'}
 # The characters smbd keeps in a client-chosen name; every other character becomes ``_``.
 CLIENT_NAME_FILTER = 'lowercase_letters_digits_dot_dash_underscore_space'
-_MACRO_ASSESSED = frozenset(SHARE_COMMANDS)
+_MACRO_TABLES: dict[str, dict[str, tuple[str, bool]]] = {
+    **{name: MACRO_SOURCES for name in SHARE_COMMANDS},
+    **{name: BASIC_MACRO_SOURCES for name in FILE_COMMANDS},
+}
 MAX_MACROS = 32
 
 
@@ -200,8 +231,9 @@ def macros(parameter: str, value: str) -> list[dict[str, Any]]:
     """The ``%`` macros in a command value, each once, in order of first appearance.
 
     Like smbd, every ``%`` is examined, so ``%%U`` holds ``%U``. For the connect/disconnect
-    commands each macro has its ``source`` and ``client_chosen``; for other commands smbd's
-    substitution was not observed and both are ``not_assessed``/``None``. The list is bounded
+    commands, ``dfree command`` and ``magic script`` each macro smbd substitutes has its
+    ``source`` and ``client_chosen`` (a letter smbd leaves literal is not listed); for other
+    commands smbd's substitution was not observed and both are ``not_assessed``/``None``. The list is bounded
     to ``MAX_MACROS`` entries for display; ``all_macros`` returns every macro for classification.
     """
     return all_macros(parameter, value)[:MAX_MACROS]
@@ -212,7 +244,8 @@ def all_macros(parameter: str, value: str) -> list[dict[str, Any]]:
 
     The number of entries is bounded by the length of the value, which the parser limits.
     """
-    assessed = parameter in _MACRO_ASSESSED
+    table = _MACRO_TABLES.get(parameter)
+    assessed = table is not None
     found: list[dict[str, Any]] = []
     seen: set[str] = set()
     for i, ch in enumerate(value):
@@ -226,8 +259,8 @@ def all_macros(parameter: str, value: str) -> list[dict[str, Any]]:
             name = value[i + 3:end] if end > 0 else ''
             if name and not any(c in _WS for c in name):
                 token, source = f'%$({name})', ('server_environment', False)
-        elif nxt in MACRO_SOURCES:
-            token, source = '%' + nxt, MACRO_SOURCES[nxt]
+        elif table is not None and nxt in table:
+            token, source = '%' + nxt, table[nxt]
         elif not assessed and nxt.isalpha():
             token = '%' + nxt
         if token is None or token in seen:
@@ -641,7 +674,8 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
                 account, trigger = GLOBAL_COMMANDS[name]
                 commands.append({'parameter': name, 'share': None, 'template': None, 'command': value,
                                  'account': account, 'trigger': trigger, 'file': path, 'line': line,
-                                 'share_available': None, 'refuses_connection_on_failure': None})
+                                 'share_available': None, 'refuses_connection_on_failure': None,
+                                 'invocation': 'not_assessed', 'runs_as_written': None})
         for share in shares.values():
             params = share['params']
             available = _bool(params.get('available'), True)
@@ -675,6 +709,7 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
                     'share_available': available,
                     'refuses_connection_on_failure': _bool(params.get(close_flag), False) if close_flag else False,
                     'primary_group': None, 'client_supplied_program': False,
+                    'invocation': 'shell', 'runs_as_written': True,
                 })
             if share['name'].upper() in added_upper:
                 continue  # IPC shares have no file system: smbd never asks them for free space or file closes
@@ -697,6 +732,9 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
                     'refuses_connection_on_failure': False,
                     'primary_group': spec['primary_group'],
                     'client_supplied_program': spec['client_supplied_program'],
+                    'invocation': spec['invocation'],
+                    # smbd executes the whole dfree command value as one path, so a space means it never runs.
+                    'runs_as_written': not (spec['invocation'] == 'program_path' and any(ch in _WS for ch in value)),
                 })
             printing = params.get('printing', (DEFAULT_PRINTING, '', 0))
             if not _bool(params.get('printable'), False):
@@ -735,6 +773,7 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
                     'refuses_connection_on_failure': False,
                     'primary_group': None, 'client_supplied_program': False,
                     'printing': printing[0], 'value_source': source,
+                    'invocation': 'not_assessed', 'runs_as_written': None,
                 })
     for command in commands:
         # Classify from every macro in the accepted command; only the displayed list is bounded,
@@ -756,10 +795,10 @@ def analyze(config_text: str | None, includes: Mapping[str, str | None] | None =
         'reject_reason': reject_reason,
         'commands': commands,
         'root_commands': [c for c in commands if (c['account'] == 'root' or c.get('root_for_admin_users'))
-                          and c['share_available'] is not False],
+                          and c['share_available'] is not False and c['runs_as_written'] is not False],
         'client_text_root_commands': [c for c in commands if c['client_chosen_text']
                                       and (c['account'] == 'root' or c.get('root_for_admin_users'))
-                                      and c['share_available'] is not False],
+                                      and c['share_available'] is not False and c['runs_as_written'] is not False],
         'shares': sorted(s['name'] for s in shares.values()) if loads else [],
         'configured_not_evaluated': sorted(configured_not_evaluated),
         'notes': notes[:64],

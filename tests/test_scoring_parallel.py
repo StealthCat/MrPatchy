@@ -91,6 +91,10 @@ def test_scheduler_overlaps_disjoint_scoring_and_keeps_fence_during_drain(admin,
                 if available:
                     fence.release()
                 assert not available
+                report = worker_registry.page()['items'][0]
+                assert report['state'] == 'draining' and report['coordinator'] is False
+                assert report['active_ai_tasks'] == 2
+                assert report['active_scoring_tasks'] == 2 and report['scoring_capacity'] == 2
                 release.set()
         except BaseException:
             release.set()
