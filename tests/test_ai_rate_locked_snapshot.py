@@ -53,8 +53,12 @@ def test_provider_admission_reads_paced_settings_and_deadline_once(admin, monkey
     with Session() as session:
         row = session.get(ai_admission.Admission, 'global')
         assert (row.next_at, row.admitted) == ((now + 45, 4) if blocked else (now + 180, 5))
-    assert len(reads) == 1
-    assert 'settings' in reads[0] and 'ai_admission' in reads[0]
+    if blocked:
+        # #2190: a closed gate is rejected from the unlocked read; the lock is never entered.
+        assert reads == []
+    else:
+        assert len(reads) == 1
+        assert 'settings' in reads[0] and 'ai_admission' in reads[0]
 
 
 def test_rate_admission_uses_defaults_when_both_rows_are_absent(admin, monkeypatch):
