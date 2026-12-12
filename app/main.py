@@ -80,7 +80,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.227.12"
+APP_VERSION = "1.227.13"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -710,6 +710,21 @@ def os_migration_queue_view(limit:int=Query(50,ge=1,le=200),offset:int=Query(0,g
 def issue_service_token(body:service_tokens.IssueToken,user=Depends(admin_user)):
     with Session() as s:
         result=service_tokens.issue(s,body,user['username'])
+        s.commit()
+        return result
+
+
+@app.get('/api/settings/service-tokens/scope')
+def service_token_scope(user=Depends(admin_user)):
+    return service_tokens.scope()
+
+
+@app.post('/api/settings/service-tokens/{token_id}/rotate',status_code=201)
+def rotate_service_token(token_id:str,body:service_tokens.RotateToken,user=Depends(admin_user)):
+    with Session() as s:
+        status,result=service_tokens.rotate(s,token_id,body,user['username'])
+        if status==404:raise HTTPException(404,'Service token not found')
+        if status==409:raise HTTPException(409,'Service token is revoked, expired or already rotated')
         s.commit()
         return result
 

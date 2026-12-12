@@ -175,3 +175,152 @@ def test_concurrent_use_does_not_move_last_used_backwards(admin, monkeypatch):
     clock.time = lambda: issued['created'] + 10
     assert admin.get('/api/hosts', headers=headers).status_code == 200
     assert admin.get(PATH).json()[0]['last_used'] == issued['created'] + 20
+
+
+# Rotation and effective-permission preview (#2475, part of #337).
+
+def rotate(admin, token_id, expect=201, **fields):
+    payload = {'expires_in_seconds': 7200, 'overlap_seconds': 0, **fields}
+    result = admin.post(f'{PATH}/{token_id}/rotate', json=payload)
+    assert result.status_code == expect, result.text
+    return result.json()
+
+
+def frozen_clock(monkeypatch, start=1_800_000_000.0):
+    clock = SimpleNamespace(time=lambda: start)
+    monkeypatch.setattr(service_tokens, 'time', clock)
+    return clock
+
+
+def test_scope_preview_matches_the_enforced_allowlist(admin):
+    expected = {'role': 'viewer', 'methods': ['GET'], 'routes': sorted(service_tokens.READ_ROUTES)}
+    preview = admin.get(f'{PATH}/scope')
+    assert preview.status_code == 200 and preview.json() == expected
+    issued = issue(admin)
+    assert issued['scope'] == expected and issued['state'] == 'active'
+    assert rotate(admin, issued['id'])['scope'] == expected
+
+
+def test_rotation_without_overlap_revokes_the_predecessor_at_once(admin, monkeypatch):
+    clock = frozen_clock(monkeypatch)
+    old = issue(admin)
+    new = rotate(admin, old['id'], expires_in_seconds=600)
+    assert new['name'] == old['name'] and new['id'] != old['id']
+    assert new['expires'] == clock.time() + 600 and new['state'] == 'active'
+    assert new['replaces']['id'] == old['id'] and new['replaces']['revoked'] == clock.time()
+    assert 'token' not in new['replaces']
+    clock.time = lambda: 1_800_000_001.0
+    assert admin.get('/api/hosts', headers=bearer(old['token'])).status_code == 401
+    assert admin.get('/api/hosts', headers=bearer(new['token'])).status_code == 200
+    states = {row['id']: row['state'] for row in admin.get(PATH).json()}
+    assert states == {old['id']: 'revoked', new['id']: 'active'}
+
+
+def test_predecessor_works_only_during_the_overlap(admin, monkeypatch):
+    clock = frozen_clock(monkeypatch)
+    start = clock.time()
+    old = issue(admin, expires_in_seconds=86400)
+    new = rotate(admin, old['id'], overlap_seconds=300)
+    assert new['replaces']['revoked'] == start + 300 and new['replaces']['state'] == 'rotating'
+    assert new['replaces']['expires'] == old['expires']
+    clock.time = lambda: start + 299
+    assert admin.get('/api/hosts', headers=bearer(old['token'])).status_code == 200
+    clock.time = lambda: start + 300
+    assert admin.get('/api/hosts', headers=bearer(old['token'])).status_code == 401
+    assert admin.get('/api/hosts', headers=bearer(new['token'])).status_code == 200
+
+
+def test_rotation_never_extends_the_predecessor(admin, monkeypatch):
+    clock = frozen_clock(monkeypatch)
+    start = clock.time()
+    old = issue(admin, expires_in_seconds=60)
+    new = rotate(admin, old['id'], overlap_seconds=service_tokens.MAX_OVERLAP)
+    assert new['replaces']['revoked'] == start + 60 == new['replaces']['expires']
+    clock.time = lambda: start + 60
+    assert admin.get('/api/hosts', headers=bearer(old['token'])).status_code == 401
+
+
+def test_a_token_has_at_most_one_successor(admin, monkeypatch):
+    frozen_clock(monkeypatch)
+    old = issue(admin)
+    first = rotate(admin, old['id'], overlap_seconds=600)
+    second = admin.post(f"{PATH}/{old['id']}/rotate", json={'expires_in_seconds': 60, 'overlap_seconds': 0})
+    assert second.status_code == 409
+    # The successor itself can be rotated; only the predecessor is spent.
+    assert rotate(admin, first['id'])['replaces']['id'] == first['id']
+    assert len(admin.get(PATH).json()) == 3
+
+
+def test_stale_concurrent_rotation_creates_nothing(admin):
+    old = issue(admin)
+    body = service_tokens.RotateToken(expires_in_seconds=60, overlap_seconds=120)
+    with Session() as first, Session() as second:
+        assert service_tokens.rotate(first, old['id'], body, 'first')[0] == 201
+        first.commit()
+        assert service_tokens.rotate(second, old['id'], body, 'second') == (409, None)
+        second.commit()
+    with Session() as s:
+        rows = list(s.scalars(select(service_tokens.ServiceToken)))
+        successor = next(row.id for row in rows if row.id != old['id'])
+        assert len(rows) == 2
+        details = [a.detail for a in s.scalars(select(Audit).where(Audit.action == 'service token rotated'))]
+        assert details == [f"{old['id']} -> {successor} by first"]
+
+def test_revoked_expired_unknown_and_malformed_tokens_cannot_rotate(admin, monkeypatch):
+    clock = frozen_clock(monkeypatch)
+    revoked, expiring = issue(admin), issue(admin, expires_in_seconds=10)
+    admin.delete(f"{PATH}/{revoked['id']}")
+    clock.time = lambda: expiring['expires']
+    rotate(admin, revoked['id'], expect=409)
+    rotate(admin, expiring['id'], expect=409)
+    rotate(admin, secrets.token_hex(16), expect=404)
+    rotate(admin, 'not-a-token-id', expect=404)
+    assert len(admin.get(PATH).json()) == 2
+    with Session() as s:
+        assert not list(s.scalars(select(Audit).where(Audit.action == 'service token rotated')))
+
+
+def test_explicit_revocation_ends_the_overlap_early_and_never_postpones_it(admin, monkeypatch):
+    clock = frozen_clock(monkeypatch)
+    start = clock.time()
+    old = issue(admin)
+    rotate(admin, old['id'], overlap_seconds=600)
+    clock.time = lambda: start + 10
+    revoked = admin.delete(f"{PATH}/{old['id']}").json()
+    assert revoked['revoked'] == start + 10 and revoked['state'] == 'revoked'
+    assert admin.get('/api/hosts', headers=bearer(old['token'])).status_code == 401
+    clock.time = lambda: start + 20
+    assert admin.delete(f"{PATH}/{old['id']}").json()['revoked'] == start + 10
+
+
+@pytest.mark.parametrize('fields', [
+    {'overlap_seconds': -1}, {'overlap_seconds': service_tokens.MAX_OVERLAP + 1}, {'overlap_seconds': '5'},
+    {'overlap_seconds': True}, {'overlap_seconds': 1.5}, {'expires_in_seconds': 0},
+    {'expires_in_seconds': service_tokens.MAX_LIFETIME + 1}, {'name': 'Renamed'},
+])
+def test_rotation_arguments_are_bounded(admin, fields):
+    old = issue(admin)
+    rotate(admin, old['id'], expect=422, **fields)
+    assert admin.post(f"{PATH}/{old['id']}/rotate", json={'expires_in_seconds': 60}).status_code == 422
+    assert admin.get(PATH).json()[0]['state'] == 'active'
+
+
+def test_rotation_is_admin_csrf_protected_and_never_leaks_secrets(admin):
+    old = issue(admin)
+    body = {'expires_in_seconds': 60, 'overlap_seconds': 0}
+    assert admin.post(f"{PATH}/{old['id']}/rotate", json=body, headers={'X-CSRF-Token': ''}).status_code == 403
+    for role in ('viewer', 'operator'):
+        client = session_for(admin, role)
+        assert client.get(f'{PATH}/scope').status_code == 403
+        assert client.post(f"{PATH}/{old['id']}/rotate", json=body).status_code == 403
+    for method, path in (('GET', f'{PATH}/scope'), ('POST', f"{PATH}/{old['id']}/rotate")):
+        assert admin.request(method, path, headers=bearer(old['token']), json=body).status_code == 403
+    new = rotate(admin, old['id'])
+    secrets_ = [t.split('.')[1] for t in (old['token'], new['token'])]
+    listed = json.dumps(admin.get(PATH).json())
+    assert not any(secret in listed or secret in json.dumps(new['replaces']) for secret in secrets_)
+    with Session() as s:
+        records = list(s.scalars(select(Audit).where(Audit.action.like('service token%'))))
+        assert all(secret not in a.detail for a in records for secret in secrets_)
+        rotated = next(a for a in records if a.action == 'service token rotated')
+        assert rotated.detail == f"{old['id']} -> {new['id']} by admin"
