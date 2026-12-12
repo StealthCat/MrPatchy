@@ -38,6 +38,18 @@ def minimum_call_reservation(model, now=None):
     return ai_pricing.reservation({'model': model, 'max_output_tokens': INVESTIGATION_TOKENS, 'input': ''}, now)
 
 
+def cap_below_minimum(model, cap, now=None):
+    """Return the floor quote when the whole cap is below the smallest paid call, else None.
+
+    Such a cap can never admit a paid call in any window, so a reset does not help (#2737).
+    An unpriced model or invalid catalog returns None: its own gate and notice apply.
+    """
+    floor = minimum_call_reservation(model, now)
+    if floor['ok'] and Decimal(str(cap)) < floor['amount_usd']:
+        return floor
+    return None
+
+
 def _current(session):
     event = session.scalar(select(NotificationEvent).where(
         *(getattr(NotificationEvent, key) == value for key, value in NOTIFICATION.items())))
@@ -52,7 +64,11 @@ def publish(session, cfg, now):
         enabled, name, _start, reset, _groups, counted, cap, _rec = ai_budget._state(session, cfg, now)
         # An unpriced model or stale catalog has its own notification; a reached cap has its own.
         if enabled and floor['ok'] and counted < cap and cap - counted < floor['amount_usd']:
-            binding = '\n'.join((name, repr(float(reset)), ai_budget._money(cap), floor['pricing_version'],
+            whole = cap < floor['amount_usd']
+            # A cap below the floor stays unusable after every reset, so it is not rebound
+            # to the window: the notice is raised once per cap, catalog and model (#2737).
+            window = 'every-window' if whole else repr(float(reset))
+            binding = '\n'.join((name, window, ai_budget._money(cap), floor['pricing_version'],
                                  hashlib.sha256(model.encode('utf-8')).hexdigest()))
             subject_revision = 'headroom:' + hashlib.sha256(binding.encode('utf-8')).hexdigest()
             current = _current(session)
@@ -61,14 +77,24 @@ def publish(session, cfg, now):
             if current is None or current.lifecycle != 'active' or current.subject_revision != subject_revision:
                 reset_text = datetime.fromtimestamp(reset, timezone.utc).isoformat().replace('+00:00', 'Z')
                 remaining = max(cap - counted, Decimal(0))
-                message = ('Only $' + ai_budget._money(remaining) + ' of the shared daily AI spend cap of $' +
-                    ai_budget._money(cap) + ' (' + name + ' day) remains, less than the smallest conservative '
-                    'reservation of $' + ai_budget._money(floor['amount_usd']) + ' that any paid AI call with the '
-                    'saved model needs. Every new paid AI call, including triage, scoring and plans, is deferred, '
-                    'not discarded, until the reset at ' + reset_text + ' or until an administrator changes the cap '
-                    'or mode. These amounts were recorded when this notice was raised; Settings shows current totals. '
-                    'Counted spend conservatively includes reserved and uncertain charges; it is a local estimate, '
-                    'not a provider invoice.')
+                if whole:
+                    message = ('The shared daily AI spend cap of $' + ai_budget._money(cap) + ' (' + name + ' day) '
+                        'is smaller than the smallest conservative reservation of $' +
+                        ai_budget._money(floor['amount_usd']) + ' that any paid AI call with the saved model needs, '
+                        'so no paid AI call, including triage, scoring and plans, can be admitted in any window. '
+                        'The daily reset does not help. Queued work is kept, not discarded; raise the cap, change '
+                        'the model or change the mode before paid AI calls can start. These amounts were recorded '
+                        'when this notice was raised; Settings shows current totals. They are local estimates, not '
+                        'a provider invoice.')
+                else:
+                    message = ('Only $' + ai_budget._money(remaining) + ' of the shared daily AI spend cap of $' +
+                        ai_budget._money(cap) + ' (' + name + ' day) remains, less than the smallest conservative '
+                        'reservation of $' + ai_budget._money(floor['amount_usd']) + ' that any paid AI call with the '
+                        'saved model needs. Every new paid AI call, including triage, scoring and plans, is deferred, '
+                        'not discarded, until the reset at ' + reset_text + ' or until an administrator changes the cap '
+                        'or mode. These amounts were recorded when this notice was raised; Settings shows current totals. '
+                        'Counted spend conservatively includes reserved and uncertain charges; it is a local estimate, '
+                        'not a provider invoice.')
                 notifications.publish(session, **NOTIFICATION, subject_revision=subject_revision,
                                       severity='medium', reason=message, deep_link='#settings/ai/limits',
                                       minimum_role='admin', now=now)
