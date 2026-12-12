@@ -1,6 +1,6 @@
 const assert=require('assert/strict');
 module.exports=async(page,capture)=>{
- const id='spool-ui-host',now=Date.now()/1000;let mode='warning';
+ const id='spool-ui-host',now=Date.now()/1000,acknowledgedAt=Math.floor(now)-95;let mode='warning';
  const host={id,name:'Spool UI server',address:'192.0.2.77',port:22,state:'online',enabled:true,deleted_at:0,integrity:[],last_seen:now,error:'',repo_error:'',package_manager:'apt',architecture:'amd64'};
  const health=()=>{
   if(mode==='fail')return null;
@@ -8,7 +8,12 @@ module.exports=async(page,capture)=>{
   const queue=['ok','empty','legacy','invalid'].includes(mode)?{pending_batches:2,queued_bytes:100,capacity_bytes:1000,utilization_percent:10}:{pending_batches:9,queued_bytes:950,capacity_bytes:1000,utilization_percent:95};
   if(mode==='empty')queue.pending_batches=0;
   const age=mode==='legacy'?{}:mode==='empty'?{oldest_age_seconds:null,oldest_age_status:'empty'}:mode==='invalid'?{oldest_age_seconds:null,oldest_age_status:'unavailable',oldest_age_reason:'<img src=x onerror=window.__ageInjected=true>'}:mode==='stale'?{oldest_age_seconds:null,oldest_age_status:'stale'}:{oldest_age_seconds:120,oldest_age_status:'available'};
-  return {...age,host_id:id,status:mode==='stale'?'stale':'fresh',pressure:mode==='ok'?'ok':mode==='stale'?'ok':'critical',collected:now,queue,
+  let delivery={status:'available',last_acknowledged_at:acknowledgedAt,acknowledged_batches:42};
+  if(mode==='stale')delivery={...delivery,status:'stale'};
+  if(mode==='empty')delivery={status:'no_receipt',last_acknowledged_at:null,acknowledged_batches:0};
+  if(mode==='legacy')delivery=undefined;
+  if(mode==='invalid')delivery={status:'available',last_acknowledged_at:'<img src=x onerror=window.__deliveryInjected=true>',acknowledged_batches:false};
+  return {...age,host_id:id,status:mode==='stale'?'stale':'fresh',pressure:mode==='ok'?'ok':mode==='stale'?'ok':'critical',collected:now,queue,delivery,
    loss:mode==='ok'?{dropped_batches:0,lost_observations:0,by_reason:{oversize:{batches:0,observations:0},capacity:{batches:0,observations:0}},unclassified_batches:0}:{dropped_batches:3,lost_observations:12,by_reason:{oversize:{batches:1,observations:4},capacity:{batches:2,observations:8}},unclassified_batches:null}};
  };
  const handler=async route=>{
@@ -32,6 +37,12 @@ module.exports=async(page,capture)=>{
   assert.match(text,/oversize: 1 batches, 4 observations/);
   assert.equal(await card.locator('[role=alert]').count(),1);
   assert.match(text,/Oldest queued observation\s*120 seconds at agent report/);
+  const deliveryTime=card.getByText('Last acknowledged delivery',{exact:true}).locator('..').locator('dd');
+  const deliveredBatches=card.getByText('Acknowledged batches (current spool)',{exact:true}).locator('..').locator('dd');
+  const expectedDate=await page.evaluate(t=>new Date(t*1000).toLocaleString(),acknowledgedAt);
+  assert.equal(await deliveryTime.count(),1,'server Overview shows the delivery receipt');
+  assert.equal(await deliveryTime.innerText(),expectedDate);
+  assert.equal(await deliveredBatches.innerText(),'42');
   for(const width of [320,768,1440]){
    await page.setViewportSize({width,height:1000});
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
@@ -44,9 +55,18 @@ module.exports=async(page,capture)=>{
   mode='stale';await page.reload();await card.waitFor();
   assert.equal(await card.getAttribute('data-spool-health'),'stale');assert.match(await card.innerText(),/stale/);
   assert.match(await card.innerText(),/Stale — await fresh telemetry/);
+  assert.equal(await deliveryTime.innerText(),expectedDate+' (stale)');
+  assert.equal(await deliveredBatches.innerText(),'42 (stale)');
   mode='empty';await page.reload();await card.waitFor();assert.match(await card.innerText(),/No pending observations/);
+  assert.equal(await deliveryTime.innerText(),'No acknowledgment recorded yet');
+  assert.equal(await deliveredBatches.innerText(),'0');
   mode='legacy';await page.reload();await card.waitFor();assert.match(await card.innerText(),/Unavailable — This agent did not report backlog age/);
+  assert.equal(await deliveryTime.innerText(),'Unavailable from this agent report');
+  assert.equal(await deliveredBatches.innerText(),'Not reported');
   mode='invalid';await page.reload();await card.waitFor();assert.equal(await card.locator('img[src=x]').count(),0);assert.equal(await page.evaluate(()=>window.__ageInjected),undefined);
+  assert.equal(await deliveryTime.innerText(),'Unavailable from this agent report');
+  assert.equal(await deliveredBatches.innerText(),'Not reported');
+  assert.equal(await page.evaluate(()=>window.__deliveryInjected),undefined);
   mode='unavailable';await page.reload();await card.waitFor();
   assert.equal(await card.getAttribute('data-spool-health'),'unavailable');assert.match(await card.innerText(),/No spool counters/);
   mode='fail';await page.reload();await card.waitFor();
