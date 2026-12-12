@@ -464,10 +464,15 @@ def status(s):
     def counted(condition):return func.count(case((condition,1)))
     # One statement keeps the triage counts and minima on a single snapshot:
     # separate reads let a concurrent insert make `paused` negative.
-    pending_count,oldest,unpaused_count,ready,blocked,retry,waiting,oldest_waiting=s.execute(select(
+    # Daily-cap waits keep their reason prefix when amounts are appended (#2761).
+    budget_wait=and_(unpaused,Behavior.host_id.in_(host_lifecycle.active_ids()),TR.state=='deferred',
+        TR.next_at>now,or_(*(TR.reason.startswith(prefix,autoescape=True)
+            for prefix in (ai_retry.BUDGET_WAIT_REASON,ai_retry.FOLLOW_UP_BUDGET_WAIT_REASON))))
+    pending_count,oldest,unpaused_count,ready,blocked,retry,waiting,oldest_waiting,timed,budget_waiting=s.execute(select(
         func.count(),func.min(Behavior.first_seen),counted(unpaused),counted(and_(unpaused,ready_sql)),
         counted(and_(unpaused,blocked_sql)),func.min(case((and_(unpaused,wake>now),wake))),
         counted(eligible_unclaimed),func.min(case((eligible_unclaimed,Behavior.first_seen))),
+        counted(and_(unpaused,wake>now)),counted(budget_wait),
     ).select_from(Behavior).outerjoin(TR,TR.subject==Behavior.id)
         .outerjoin(claim,and_(claim.subject==Behavior.id,claim.expires>now)).where(*pending_where)).one()
     paused=pending_count-unpaused_count
@@ -557,12 +562,19 @@ def status(s):
         message=('Deferred update scoring is held because update scoring is disabled.' if not cfg['ai_updates_enabled']
                  else 'Deferred update scoring is held until its server can resume AI work.')
     elif not pending_count: reason='idle'; message='No unapproved pending behaviors. Collectors must report observations before triage can run.'
+    elif not ready and retry and budget_waiting:
+        reason='backoff'
+        message=(f'{budget_waiting} investigation(s) are waiting for the daily AI spend cap to reset or for headroom '
+            'to be released; no provider request was sent for them.')
+        if timed>budget_waiting:
+            message+=' Other investigations are waiting for transient-failure, rate or interrupted-attempt retry eligibility.'
+        message+=' Configuration failures require review.'
     elif not ready and retry: reason='backoff'; message='Transient or interrupted investigations are waiting for retry eligibility. Configuration failures require review.'
     elif not ready: reason='blocked'; message='Investigations need configuration review, explicit retry or server AI resume. No automatic call is eligible.'
     else: reason='ready'; message='Pending behaviors are eligible; waiting for the next AI worker slot.'
     return {'pending':pending_count,'oldest':oldest,'hourly_limit':cfg['ai_hourly_limit'],
             'enabled':cfg['ai_enabled'],'reason':reason,'message':message,'ready':ready,'retry_at':retry,'worker_seen':seen,
-            'blocked':blocked,'paused':paused,'workspace_paused':cfg['ai_integration_paused'],
+            'blocked':blocked,'budget_deferred':budget_waiting,'paused':paused,'workspace_paused':cfg['ai_integration_paused'],
             'eligible_unclaimed':waiting,'oldest_eligible_unclaimed_observation_at':oldest_waiting,
             'active':active_count,'active_lease_expires_at':active_lease_expires,
             'queued':max(0,pending_count-active_count),'reported_capacity':capacity or None,
