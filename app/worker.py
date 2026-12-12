@@ -546,7 +546,7 @@ def execute_locked(job_id):
                 and health.value.get('issues') and all(i.get('path')=='/opt/drpatch/.ssh/authorized_keys' for i in health.value['issues']))
             if not resuming and not rotation_retry and health and health.value.get('state') in ('blocked','drifted','unavailable') and job.action not in ('agent-check','agent-update','deploy','security-plan','startup-plan','evidence-archive-status',*quarantine.ACTIONS):
                 raise ValueError('Agent verification failed; review Agent health before executing remote operations')
-            if job.action=='release-plan':result=releases.build(s,h,job.payload['plan_id']);job.output=json.dumps(result)
+            if job.action=='release-plan':result=releases.build(s,h,job.payload['plan_id'],job.payload.get('ai_route'));job.output=json.dumps(result)
             elif job.action=='release-upgrade':
                 result=releases.execute(s,h,job)
                 job.output=json.dumps(result)
