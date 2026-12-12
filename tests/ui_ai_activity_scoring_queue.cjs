@@ -37,6 +37,17 @@ module.exports=async(page,capture)=>{
   await settings.getByText('current pending updates',{exact:false}).waitFor();
   assert.equal(await settings.innerText(),text);
 
+  // #2772: daily-cap headroom waits are named inside the deferred count, only when present.
+  assert.doesNotMatch(text,/daily-cap headroom/);
+  queue={...base,budget_deferred:1};await open();
+  await notice.getByText('waiting for daily-cap headroom',{exact:false}).waitFor();
+  assert.match(await notice.innerText(),/1 deferred by shared admission \(1 waiting for daily-cap headroom\) · 1 waiting for the hourly retry/);
+  for(const odd of [0,'<b>2</b>',-1,1.5]){
+   queue={...base,budget_deferred:odd};await open();
+   await notice.getByText('eligible now',{exact:false}).waitFor();
+   assert.doesNotMatch(await notice.innerText(),/daily-cap headroom/);
+   assert.equal(await notice.locator('b').count(),0);
+  }
   queue={...base,scheduler:'ai_disabled',current_updates:1,unscored:0,paused_server_updates:0,
    counts:{eligible:0,retry_wait:0,deferred:0,blocked:0,running:0,complete:1},next_eligible_at:null,oldest_waiting_since:null};
   await open();await notice.getByText('current pending update',{exact:false}).waitFor();

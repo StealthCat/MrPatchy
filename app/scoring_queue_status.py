@@ -4,7 +4,9 @@ Process triage reports its queue in ``/api/investigation-status``. This module
 gives update scoring the same kind of summary: how many current pending updates
 are scored, running, eligible now, deferred by shared admission, waiting out the
 one-hour retry after an error, or blocked under the saved model/key (the #815
-predicate), plus the next finite eligibility and the oldest unscored wait.
+predicate), plus the next finite eligibility and the oldest unscored wait. ``budget_deferred``
+(#2772) says how many of the deferred updates wait for daily-cap headroom: their
+batch's conservative reservation exceeded the remaining cap (#2733).
 
 Each current candidate ``Package`` on an active, unpaused server is classified
 once against the score row with its exact scheduler identity
@@ -38,6 +40,9 @@ LIMITATIONS = (
     ('Counts cover current pending updates on active, unpaused servers. Shared AI start gates (rate throttle, '
      'daily cap, provider backoff, legacy hourly allowance) and per-server pause still decide when a batch '
      'starts, so "eligible now" is not a promise that scoring starts immediately.'),
+    ('"Waiting for daily-cap headroom" counts deferred updates whose batch reservation was larger than the '
+     'remaining daily cap when admitted. A cap with nothing left, rate throttling and provider backoff keep the '
+     'general deferred wording.'),
     ('The summary is a point-in-time read. A scoring pass or inventory refresh that runs at the same time can '
      'change the counts immediately afterwards.'),
 )
@@ -110,10 +115,13 @@ def status(session, cfg, now=None):
     counts = dict.fromkeys(CLASSES, 0)
     oldest_waiting = None
     next_eligible_at = None
+    budget_deferred = 0
     # A new attempt can still reference a previous run while the worker links its new run.
     state = (
         select(UpdateScore.id, UpdateScore.state, UpdateScore.attempted, UpdateScore.next_at,
-               UpdateScore.configuration, AIRun.state.label('linked_run_state'))
+               UpdateScore.configuration, AIRun.state.label('linked_run_state'),
+               UpdateScore.explanation.startswith(update_scores.HEADROOM_EXPLANATION_PREFIX, autoescape=True)
+               .label('headroom'))
         .outerjoin(AIRun, and_(AIRun.id == UpdateScore.run_id, AIRun.purpose == 'update_scoring',
                               AIRun.state.in_(('running', 'interrupted')), AIRun.started >= UpdateScore.attempted,
                               UpdateScore.state == 'running'))
@@ -121,13 +129,15 @@ def status(session, cfg, now=None):
     batch = []
 
     def flush():
-        nonlocal oldest_waiting, next_eligible_at
+        nonlocal oldest_waiting, next_eligible_at, budget_deferred
         rows = {row.id: row for row in
                 session.execute(state.where(UpdateScore.id.in_([key for _, key in batch])))}
         for package, key in batch:
             row = rows.get(key)
             name, wait = classify(row, signature, now, linked_run_state=row.linked_run_state if row is not None else None)
             counts[name] += 1
+            if name == 'deferred' and row.headroom:
+                budget_deferred += 1
             if name != 'complete' and (oldest_waiting is None or package.available_since < oldest_waiting):
                 oldest_waiting = package.available_since
             if wait is not None and (next_eligible_at is None or wait < next_eligible_at):
@@ -148,6 +158,7 @@ def status(session, cfg, now=None):
         'scheduler': _scheduler_state(cfg, configured=signature is not None),
         'current_updates': total,
         'counts': counts,
+        'budget_deferred': budget_deferred,
         'unscored': total - counts['complete'],
         'paused_server_updates': paused,
         'next_eligible_at': next_eligible_at,

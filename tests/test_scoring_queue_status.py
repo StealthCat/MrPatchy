@@ -360,3 +360,62 @@ def test_scheduler_state_explains_why_nothing_starts(admin, changes, state):
     if changes.get('ai_model') == '':
         # Without a saved signature no row counts as blocked under it.
         assert result['counts']['blocked'] == 0
+
+
+def _headroom_error(now):
+    error = ai.AIError('daily cap headroom', retry_after=900, policy_wait=True)
+    error.headroom_wait = {'quote': '0.020000', 'remaining': '0.010000', 'cap': '1.000000',
+                           'timezone': 'UTC', 'reset': now + 900}
+    return error
+
+
+def test_daily_cap_headroom_deferrals_are_counted_separately(admin, monkeypatch):
+    # #2772: deferred rows whose batch reservation exceeded the remaining daily cap
+    # (#2733 explanation) are named; other deferrals and other states are not.
+    monkeypatch.setattr(ai.transport, 'post', no_provider)
+    now = seed()
+    headroom = update_scores.deferred_explanation(_headroom_error(now))
+    assert headroom.startswith(update_scores.HEADROOM_EXPLANATION_PREFIX)
+    assert result_counts(now)['budget_deferred'] == 0
+    with Session() as s:
+        hosts = {row.host_id: row for row in s.scalars(select(update_scores.UpdateScore))}
+        # The current deferred row waits for headroom; the expired deferral carries the
+        # same text but is due now, and a blocked row's text never counts.
+        for host in ('deferred', 'expired', 'blocked'):
+            hosts[host].explanation = headroom
+        s.commit()
+    result = result_counts(now)
+    assert result['counts']['deferred'] == 1 and result['budget_deferred'] == 1
+    with Session() as s:
+        row = s.scalars(select(update_scores.UpdateScore).where(update_scores.UpdateScore.host_id == 'deferred')).one()
+        row.explanation = update_scores.DEFERRED_EXPLANATION
+        s.commit()
+    result = result_counts(now)
+    assert result['counts']['deferred'] == 1 and result['budget_deferred'] == 0
+
+
+def test_headroom_count_never_exceeds_deferred_and_ignores_lookalike_text(admin):
+    now = seed()
+    with Session() as s:
+        row = s.scalars(select(update_scores.UpdateScore).where(update_scores.UpdateScore.host_id == 'deferred')).one()
+        # LIKE wildcards in a lookalike explanation must not match the literal prefix.
+        row.explanation = update_scores.HEADROOM_EXPLANATION_PREFIX.replace(' ', '_') + '1'
+        s.commit()
+    assert result_counts(now)['budget_deferred'] == 0
+
+
+def test_endpoint_reports_the_headroom_count_without_amounts_or_text(admin):
+    now = seed()
+    with Session() as s:
+        row = s.scalars(select(update_scores.UpdateScore).where(update_scores.UpdateScore.host_id == 'deferred')).one()
+        row.explanation = update_scores.deferred_explanation(_headroom_error(now))
+        s.commit()
+    body = admin.get(STATUS).json()
+    assert body['budget_deferred'] == 1 and body['counts']['deferred'] == 1
+    text = json.dumps(body)
+    for private in ('0.020000', '0.010000', 'conservative reservation of', 'secret-package'):
+        assert private not in text
+
+
+def result_counts(now):
+    return summary(now)
