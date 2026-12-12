@@ -87,13 +87,14 @@ def instance_key_check(connection):
     """Return ``None`` when the local key decrypts the receipt canary, else one fixed reason code."""
     from .db import Setting
     from .worker_preflight import KEY, MARKER
+    from .security import decrypt_token
     cipher = read_instance_key(key_path())
     if cipher is None:
         return 'instance_key_unavailable'
     try:
         receipt = connection.execute(select(Setting.value).where(Setting.key == KEY)).scalar()
         if isinstance(receipt, dict) and isinstance(receipt.get('encrypted'), str) \
-                and cipher.decrypt(receipt['encrypted'].encode()) == MARKER:
+                and decrypt_token(cipher, receipt['encrypted']) == MARKER:
             return None
     except Exception:
         pass

@@ -322,3 +322,25 @@ def test_unknown_key_check_result_is_ready_only_when_none(tmp_path):
     assert readiness.check(engine, metadata, key_check=lambda c: 'surprise') == 'instance_key_unavailable'
     readiness.reset()
     assert readiness.check(engine, metadata, key_check=lambda c: False) == 'instance_key_unavailable'
+
+
+@pytest.mark.parametrize('key_id', ['local-1', 'unavailable'])
+def test_readiness_and_preflight_agree_on_enveloped_receipts(client, key_id):
+    from app.db import Setting
+    from app.worker_preflight import KEY
+    with Session() as session:
+        row = session.get(Setting, KEY)
+        original = row.value
+        wrapped = dict(original, encrypted=f"mp1:{key_id}:{original['encrypted']}")
+        row.value = wrapped
+        session.commit()
+    try:
+        expected = ((200, {'ready': True}) if key_id == 'local-1' else
+                    (503, {'ready': False, 'reason': 'instance_key_mismatch'}))
+        assert _route_reason(client) == expected
+        with Session() as session:
+            assert session.get(Setting, KEY).value == wrapped
+    finally:
+        with Session() as session:
+            session.get(Setting, KEY).value = original
+            session.commit()
