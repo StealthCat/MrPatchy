@@ -342,7 +342,7 @@ def collect_alerts(now=None,observing_since=None):
             for owner,job_id in s.execute(select(Job.host_id,Job.id).where(Job.host_id.in_(chunk),Job.state=='recovery_required')):recoveries.setdefault(owner,[]).append(job_id)
             overdue_hosts.update(s.scalars(select(Package.host_id).where(Package.host_id.in_(chunk),Package.candidate!='',Package.available_since>0,
                 Package.available_since<now- min(cfg['deadlines'].values())*3600).distinct()))
-        settings={row.key:row for row in s.scalars(select(Setting).where(Setting.key.in_([prefix+owner for owner in ids for prefix in ('agent-status:','persistence-baseline:',os_upgrade.PREFIX)])))} if ids else {}
+        settings={row.key:row for row in s.scalars(select(Setting).where(Setting.key.in_([prefix+owner for owner in ids for prefix in ('agent-status:','persistence-baseline:',os_upgrade.PREFIX,'execution-scan-policy:')])))} if ids else {}
         from . import agent_integrity_notifications
         agent_integrity_notifications.publish(hosts,now,lambda *args:_operational_notification(s,*args),published)
         from . import resource_attention_notifications
@@ -354,7 +354,8 @@ def collect_alerts(now=None,observing_since=None):
                 if host_quarantined(s,host.id):record(host,'disabled server recovery','This disabled server retains response or recovery holds. Re-enable management to review them; deletion is blocked until reconciled.')
                 continue
             from . import execution_scans
-            execution_policy=execution_scans.policy(s,host.id)
+            # Read in the batch above: a missing per-host policy would otherwise cost one lookup per server.
+            execution_policy=execution_scans.policy(s,host.id,settings.get('execution-scan-policy:'+host.id))
             if execution_policy['enabled'] and execution_scans.coverage(s,host.id,execution_policy,now)['limited']:
                 record(host,'execution scan coverage','Execution-triggered scan coverage is limited by dropped, expired, skipped or failed work. Review Security → Execution-triggered scans and scan history. No clean-host conclusion is available.')
             from . import response_monitor
@@ -433,6 +434,10 @@ def collect_alerts(now=None,observing_since=None):
         ai_provider_backoff.publish_notification(s,cfg,now)
         from . import deadline_notifications
         deadline_notifications.publish(s,hosts,cfg,now,lambda *args:_operational_notification(s,*args),published)
+        # In-app only: fixed text naming the case severity; never changes the incident (#2357).
+        from . import incident_deadline_notifications
+        try:incident_deadline_notifications.publish(s,now)
+        except ValueError:logging.getLogger(__name__).warning('Skipped in-app incident case deadline notifications')
         for alert in s.scalars(select(Alert).where(Alert.state!='resolved')):
             if alert.id not in active:alert.state='resolved'
         _resolve_operational_notifications(s,published,now)
