@@ -72,7 +72,7 @@ def test_activated_override_is_frozen_audited_and_sent(admin, monkeypatch):
     # Features without live routing keep the default even when staged.
     assert (features['triage_first']['model'], features['triage_first']['model_source']) == ('test-model', 'default')
     assert inventory['live_routing_features'] == ['startup_plan', 'incident_plan', 'release_configuration', 'update_scoring',
-                                                'triage_first']
+                                                'triage_first', 'triage_followup']
     calls = capture(monkeypatch, identifier)
     queued = queue(admin, identifier)
     assert queued.status_code == 200
@@ -138,7 +138,7 @@ def test_activation_validation_and_conflicts(admin):
     setup_incident(admin)
     assert activate(admin, ['startup_plan'], 0).status_code == 400  # Nothing staged.
     staged = stage(admin, {'startup_plan': OVERRIDE, 'triage_followup': OVERRIDE})
-    assert activate(admin, ['triage_followup'], staged).status_code == 400  # No live routing yet.
+    assert activate(admin, ['unknown_feature'], staged).status_code in (400, 422)
     assert activate(admin, ['startup_plan'], staged - 1).status_code == 409
     assert activate(admin, ['startup_plan'], staged, revision=3).status_code == 409
     assert admin.put(ACTIVE, json={'expected_revision': 0, 'staged_revision': staged,

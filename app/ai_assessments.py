@@ -121,6 +121,15 @@ def queue(s,row,expected,reason,actor,withdraw_approval):
     return request
 
 
+def triage_policy(first, followup):
+    """Use a distinct policy digest for every split route, even on a one-call result."""
+    from . import ai
+    policy = ai.investigation_policy()
+    if followup and followup != first:
+        policy = {**policy, 'routing': {'version': 2, 'first': first, 'followup': followup}}
+    return policy, [digest([policy]), digest([policy, policy])]
+
+
 def record(s,row,model,result,inputs):
     from . import ai_runs
     request=s.get(Refresh,row.id)

@@ -256,6 +256,23 @@ def test_exhausted_cap_does_not_admit_a_hit_on_a_paused_server(client, provider)
     assert reused()
 
 
+def test_split_route_cannot_reuse_single_model_result_at_cap(client, provider):
+    from app.ai_connection_inventory import ACTIVE_ROUTES_KEY
+    configure()
+    seed()
+    exhaust()
+    with Session.begin() as s:
+        s.merge(Setting(key=ACTIVE_ROUTES_KEY, value={
+            'revision': 1, 'overrides': {'triage_followup': 'gpt-4.1-mini'}}))
+    worker.investigate_one()
+    assert held()
+    with Session.begin() as s:
+        s.get(Setting, ACTIVE_ROUTES_KEY).value = {'revision': 2, 'overrides': {}}
+    worker.investigate_one()
+    assert reused()
+    assert provider.bodies == []
+
+
 def test_probe_is_read_only_and_agrees_with_the_worker_lookup(client, provider):
     configure()
     seed()

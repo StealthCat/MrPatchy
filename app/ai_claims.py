@@ -209,7 +209,7 @@ def _oldest_subject(s,host_id,signature,now):
     return s.scalar(select(candidates.c.id).order_by(candidates.c.first_seen,candidates.c.id).limit(1))
 
 
-def _free_hit(s,model,election_filters):
+def _free_hit(s,model,election_filters,followup=None):
     """Oldest eligible subject, within a bounded rotating window, with an exact known-good hit.
 
     Used while a shared provider start gate is closed. The same pause, lifecycle,
@@ -285,7 +285,7 @@ def _free_hit(s,model,election_filters):
             # The queue end was reached: wrap to the oldest subjects not probed yet.
             probe+=window(or_(Behavior.first_seen.is_(None),~after(cursor)),limit=FREE_HIT_SCAN-len(probe))
     for row in probe:
-        if known_good.exact_hit_available(s,row,model):
+        if known_good.route_hit_available(s,row,model,followup):
             _free_hit_cursor=_free_hit_candidates=_free_hit_sweep=None
             return row
     if swept_pass:
@@ -350,15 +350,12 @@ def acquire(owner=None):
             secret = settings.get('openai_key')
             if not cfg['ai_enabled'] or not cfg['ai_model'] or not secret:
                 return None
-            # One routed model per investigation (#1939): an unsendable route
-            # (such as an unpriced override) admits nothing. Every later use,
-            # including the claim signature the lease revalidates before each
-            # provider call, binds this model.
+            # A first-pass answer can request more evidence. Fence both routes before either call.
             active = settings.get(routes.ACTIVE_ROUTES_KEY)
-            model = ai_retry.triage_model(cfg, active.value if active else None)
-            if not model:
+            model, followup = ai_retry.triage_models(cfg, active.value if active else None)
+            if not model or not followup:
                 return None
-            cfg = {**cfg, 'ai_model': model}
+            cfg = {**cfg, 'ai_model': model, 'ai_followup_model': followup}
             if not owner_valid(s, owner, admission_settings=settings):
                 return None
             if cfg['ai_control_mode']=='legacy' and _legacy_allowance_reached(s,cfg['ai_hourly_limit'],now):
@@ -371,7 +368,7 @@ def acquire(owner=None):
             if free_only and s.scalar(select(known_good.Entry.fingerprint).where(
                     known_good.Entry.active.is_(True),known_good.Entry.model==cfg['ai_model'].strip()).limit(1)) is None:
                 return None
-            signature=ai_retry.configuration_signature(cfg['ai_model'],secret.value)
+            signature=ai_retry.configuration_signature(model,secret.value,followup)
             # Active claims are globally bounded by worker capacity. Resolve
             # each occupied host's revisioned policy under this admission lock
             # so a settings change and the next claim cannot cross.
@@ -390,7 +387,7 @@ def acquire(owner=None):
             # unfundable paid head must not hold it back (#1490).
             for _ in range(2):
                 if free_only:
-                    row=_free_hit(s,cfg['ai_model'],election_filters)
+                    row=_free_hit(s,model,election_filters,followup)
                     if not row:return None
                     subject=row.id;host_id=row.host_id
                 else:
@@ -463,7 +460,7 @@ def _admit(s,subject,host_id,cfg,secret,owner,signature,now,free_only,claim_lock
             if free_only:
                 # Re-check under the host queue gate. A subsequent cache
                 # miss still goes through paid admission at the provider boundary.
-                if not known_good.exact_hit_available(s,row,cfg['ai_model']):return None
+                if not known_good.route_hit_available(s,row,cfg['ai_model'],cfg.get('ai_followup_model')):return None
             elif cfg['ai_control_mode'] in ai_pricing.CAP_MODES:
                 try:payload=ai.investigation_payload(row.evidence,cfg['ai_model'])
                 except ai.AIError as error:
@@ -489,7 +486,7 @@ def _admit(s,subject,host_id,cfg,secret,owner,signature,now,free_only,claim_lock
                 cap=Decimal(str(cfg['ai_daily_cap_usd']))
                 over=quote['ok'] and quote['amount_usd']>cap
                 if ((over or ai_budget.waiting(s,now,quote=quote)) and
-                    not known_good.exact_hit_available(s,row,cfg['ai_model'])):
+                    not known_good.route_hit_available(s,row,cfg['ai_model'],cfg.get('ai_followup_model'))):
                     if over:ai_retry.over_cap(s,row,signature,quote['amount_usd'],cap,retry);s.commit();return None
                     # Leave it queued and unchanged; the caller probes for a free hit.
                     return _UNFUNDED
@@ -536,16 +533,14 @@ class Lease:
         if (not row or row.host_id!=self.host_id or ai_assessments.lease_revision(row)!=claim.revision or
             (selected.managed_host_id is not None and not host_lifecycle.active(selected))):
             self.lost.set();raise Lost()
-        # The model, the credential and this worker's registration together.
-        keys=('config','openai_key')
+        # Read both routes, credential and worker registration in the same snapshot.
+        from .ai_connection_inventory import ACTIVE_ROUTES_KEY
+        keys=('config','openai_key',ACTIVE_ROUTES_KEY)
         if self.owner is not None:
             from .worker_registry import record_key
             keys+=(record_key(self.owner[0]),)
         settings={item.key:item for item in s.scalars(select(Setting).where(Setting.key.in_(keys)))}
-        # Keep ai_retry.configuration the one definition of the claim signature.
-        # The credential row loaded above is in this session's identity map, so
-        # its lookup there issues no further statement.
-        configuration=ai_retry.configuration(s,settings=config_from_setting(settings.get('config')))
+        configuration=ai_retry.configuration(s,snapshot=settings)
         # Recheck expiry and the heartbeat fence after database I/O.
         if (self.lost.is_set() or claim.expires<=time.time() or configuration!=claim.configuration or
             not _lease_owner_valid(settings.get(keys[-1]) if self.owner is not None else None,self.owner)):

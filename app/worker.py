@@ -986,8 +986,8 @@ def ai_claims_lost():
 def _assess_active_behavior(s,row,cfg,secret):
     from . import ai_assessments,ai_claims,known_good,triage_notifications
     lease=ai_claims.current.get()
-    policy=ai.investigation_policy()
-    policy_hashes=[ai_assessments.digest([policy]),ai_assessments.digest([policy,policy])]
+    followup_model=cfg.get('ai_followup_model') or cfg['ai_model']
+    policy,policy_hashes=ai_assessments.triage_policy(cfg['ai_model'],followup_model)
 
     # Resolve authenticated file provenance before cache lookup or provider input.
     # This never approves a behavior: authentic programs can be abused.
@@ -1044,8 +1044,9 @@ def _assess_active_behavior(s,row,cfg,secret):
             # The first-stage call already went out, so say so (#1007 review).
             if follow_up and error.cause==ai.EVIDENCE_SIZE:error.cause=ai.FOLLOW_UP_EVIDENCE_SIZE
             raise
-        inputs.append({'evidence':prepared,'policy':policy})
-        try:return ai.investigate(prepared,cfg['ai_model'],unseal(secret.value['encrypted']))
+        model=followup_model if follow_up else cfg['ai_model']
+        inputs.append({'evidence':prepared,'policy':policy,'model':model})
+        try:return ai.investigate(prepared,model,unseal(secret.value['encrypted']))
         except ai.AIError as error:
             # Only the follow-up was withheld by the cap; the first-stage call was sent (#1286).
             if follow_up and error.policy_wait and getattr(error,'budget_wait_until',None) is not None:
