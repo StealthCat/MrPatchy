@@ -1,9 +1,10 @@
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import threading
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet,InvalidToken
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
@@ -26,14 +27,51 @@ def cipher(): return _key()[1]
 def derive_key(purpose):
     """Purpose-bound subkey (HKDF-SHA256) so the Fernet key itself is never reused as another secret."""
     return HKDF(algorithm=hashes.SHA256(),length=32,salt=None,info=b'mrpatchy:'+purpose.encode()).derive(_key()[0])
+# Versioned envelope `mp1:<key_id>:<fernet token>` (docs/SECRET_CUSTODY.md section 4, #2507).
+# Read side only: seal() still writes bare Fernet tokens, which read as LEGACY_KEY_ID, so
+# stored data and backups are unchanged until a later slice enables envelope writes.
+LEGACY_KEY_ID='local-1'
+ENVELOPE_PREFIX='mp1:'
+_KEY_ID=re.compile(r'[A-Za-z0-9._-]{1,64}')
+_ENVELOPE_VERSION=re.compile(r'mp[0-9]+:')
+class SecretKeyUnavailable(InvalidToken):
+    """An envelope names a key id this process cannot use. Fails closed like a bad token.
+
+    The message names only the key id, never key or secret material. It subclasses
+    InvalidToken so every existing decrypt-failure path treats it as undecryptable."""
+    def __init__(self,key_id):
+        self.key_id=key_id
+        super().__init__(f'secret key id {key_id!r} is not available')
+class MalformedEnvelope(InvalidToken):
+    """A value starts like an envelope but is not a valid `mp1:<key_id>:<token>`."""
+def envelope_key_id(value):
+    """Return (key_id, fernet_token) for a stored value; a bare Fernet token is LEGACY_KEY_ID.
+
+    Fernet tokens are URL-safe base64 and never contain ':', so any ':' marks an envelope."""
+    if ':' not in value: return LEGACY_KEY_ID,value
+    if not value.startswith(ENVELOPE_PREFIX):
+        raise MalformedEnvelope('unsupported envelope version' if _ENVELOPE_VERSION.match(value) else 'malformed envelope')
+    key_id,sep,token=value[len(ENVELOPE_PREFIX):].partition(':')
+    if not sep or not _KEY_ID.fullmatch(key_id) or not token or ':' in token: raise MalformedEnvelope('malformed envelope')
+    return key_id,token
+def _legacy_token(value):
+    key_id,token=envelope_key_id(value)
+    # Only the local-file provider exists (section 3). Never try another key for an unknown id.
+    if key_id!=LEGACY_KEY_ID: raise SecretKeyUnavailable(key_id)
+    return token
 def seal(value): return cipher().encrypt(value.encode()).decode()
-def unseal(value): return cipher().decrypt(value.encode()).decode()
+def unseal(value): return cipher().decrypt(_legacy_token(value).encode()).decode()
 def cipher_for_key(key):
     """Fernet for caller-read key bytes; never reads, creates or caches secret.key."""
     return Fernet(key)
+def decrypt_token(cipher,value):
+    """Raw plaintext bytes from a legacy token or mp1:local-1 envelope with a caller's cipher.
+
+    The cipher must hold the local-1 key (the worker preflight canary's private key file)."""
+    return cipher.decrypt(_legacy_token(value).encode())
 def unseal_with_key(key,value):
-    """Decrypt a bare Fernet token with caller-read key bytes (database profiles, recovery)."""
-    return cipher_for_key(key).decrypt(value.encode()).decode()
+    """Decrypt with caller-read key bytes (database profiles, recovery); key is the local-1 key."""
+    return cipher_for_key(key).decrypt(_legacy_token(value).encode()).decode()
 SCRYPT_N,SCRYPT_R,SCRYPT_P=2**17,8,1
 _KDF_SLOTS=threading.BoundedSemaphore(int(os.getenv('KDF_CONCURRENCY','4')))
 def _scrypt(password,salt,n,r,p):
