@@ -1,5 +1,5 @@
 const assert=require('assert/strict');
-// Parsed ClamAV event commands render as escaped rows with event, account and conditions; rejected, older-agent, symlinked and RPM files are explained.
+// Parsed ClamAV event commands render as escaped rows with event, account and conditions; rejected, older-agent and symlinked files are explained, and RPM clamd.d files name their clamd@ instance.
 module.exports=async(page,capture)=>{
  const host=await page.evaluate(async()=>(await(await fetch('/api/hosts')).json())[0].id);
  const command=(line,directive,trigger,text,extra)=>({directive,line,trigger,runs:true,command:text,truncated:false,redacted:false,argv:['sh','-c',text],account:{name:'clamav',source:'DatabaseOwner_default'},waits:null,substitutions:{},command_source:directive,exit_status_outside_daemon:null,...extra});
@@ -8,10 +8,11 @@ module.exports=async(page,capture)=>{
  const fresh=view('freshclam',[command(1,'OnUpdateExecute','database_updated','EXIT_1',{exit_status_outside_daemon:1}),command(3,'OnOutdatedExecute','newer_clamav_announced','/bin/old %v',{runs:false,argv:null,command_source:'depends_on_daemon_mode'}),
   command(4,'OnErrorExecute','update_failed','/bin/err',{account:{name:'bob',source:'DatabaseOwner',line:5}})],{daemon_line:6});
  const rejected=view('clamd',[command(1,'VirusEvent','virus_found','/bin/v',{runs:false,account:{name:'root',source:'start_account'},waits:true})],{accepted:false,error:{line:2,reason:'example_config'}});
+ const scan=view('clamd',[command(2,'VirusEvent','virus_found','/usr/local/bin/alert %v',{account:{name:'clamscan',source:'User',line:1},waits:true})],{instance:'scan'});
  const row=(path,extra)=>({path,mechanism:'clamav',mechanism_label:'ClamAV configuration',kind:'regular',uid:0,gid:0,mode:420,sha256:'c'.repeat(64),change:'not_compared',jobs_state:'not_crontab',...extra});
  const handler=route=>route.fulfill({json:{inspection_id:'clamav-receipt',created:Date.now()/1000,state:'collected',baseline_state:'not_compared',digest:'clamav-digest',
   items:[row('/etc/clamav/clamd.conf',{clamav_state:'parsed',clamav:clamd}),row('/etc/clamav/freshclam.conf',{clamav_state:'parsed',clamav:fresh}),row('/etc/clamav/clamd.conf.rejected',{clamav_state:'parsed',clamav:rejected}),
-   row('/etc/clamav/clamd.conf.older',{clamav_state:'not_reported'}),row('/etc/clamd.d/scan.conf',{mechanism:'clamav_clamd_d',mechanism_label:'ClamAV clamd configuration',clamav_state:'not_parsed_family'}),
+   row('/etc/clamav/clamd.conf.older',{clamav_state:'not_reported'}),row('/etc/clamd.d/scan.conf',{mechanism:'clamav_clamd_d',mechanism_label:'ClamAV clamd configuration',clamav_state:'parsed',clamav:scan}),
    row('/etc/clamav/clamd.conf.nul',{clamav_state:'parsed',clamav:{...view('clamd',[]),parsed:false,accepted:false}})],
   total:6,more:false,cron:{files:0,jobs:0,unparsed:0,truncated:false,not_reported:0},scope:['/etc/clamav','/etc/clamd.d','/etc/freshclam.conf'],
   catalog:[{id:'clamav',label:'ClamAV configuration · 5 parsed event commands · rejected by the option parser · not reported by this agent version',observed_files:5}],missing_roots:[],skipped:0,gaps:['ClamAV gap'],note:'Bounded stored metadata.'}});
@@ -34,7 +35,10 @@ module.exports=async(page,capture)=>{
   assert.match(notice,/clamd rejects this file at line 2 because of an Example line, so it loads no configuration and runs none of these commands/);
   assert.match(await tables.nth(2).innerText(),/Never: the file is rejected/);
   await page.getByText('ClamAV event commands: not reported by this agent version.',{exact:false}).waitFor();
-  await page.getByText('RPM-family ClamAV configuration is hashed but not yet parsed',{exact:false}).waitFor();
+  await page.getByRole('heading',{name:'clamd@scan event commands (1)',exact:true}).waitFor();
+  assert.match(await tables.nth(3).innerText(),/VirusEvent\s+Every detection\s+\/usr\/local\/bin\/alert %v\s+clamscan \(User, line 1; primary group only\)/);
+  await page.getByText('The clamd@scan service loads this file; whether that instance is enabled or running is not observed',{exact:false}).waitFor();
+  assert.equal(await page.getByText('hashed but not yet parsed',{exact:false}).count(),0);
   await page.getByText('The file contained NUL bytes or was over 1 MiB, so no commands are shown.',{exact:false}).waitFor();
   assert.equal(await page.locator('#content img[src=x]').count(),0);assert.equal(await page.evaluate(()=>window.__clamInjected),undefined);
   for(const width of [320,768,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await capture('startup-clamav-'+width);}
