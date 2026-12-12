@@ -1,3 +1,9 @@
+## 1.229.11 — 2026-12-12
+
+1. [PR #2233](https://github.com/StealthCat/MrPatchy/pull/2233) — Bump cryptography from 50.0.2 to 51.0.0.
+
+Integrated in [PR #2955](https://github.com/StealthCat/MrPatchy/pull/2955). Refresh cryptography and the hashed runtime lock.
+
 ## 1.229.10 — 2026-12-12
 
 1. [PR #2232](https://github.com/StealthCat/MrPatchy/pull/2232) — Bump authlib from 1.9.10 to 1.9.11.
