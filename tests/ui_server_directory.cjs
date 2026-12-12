@@ -2,6 +2,8 @@ const assert=require('assert/strict');
 module.exports=async(page,capture)=>{
  const now=Date.now()/1000;let writes=0;
  let rows=Array.from({length:29},(_,i)=>({id:'directory-'+i,name:'Node '+String(i+1).padStart(2,'0'),address:'192.0.2.'+(i+1),port:22,architecture:'amd64',package_manager:'apt',state:i===28?'disabled':'online',enabled:i!==28,last_seen:now,integrity:[],error:''}));
+ rows[2].name='Node 3';
+ rows[0].last_seen=null;rows[28].last_seen=now-600;rows[26].last_seen=now-300;
  rows[1].address='2001:db8:85a3::8a2e:370:7334';rows[1].port=2222;
  rows[0].name='Node <img src=x onerror="window.__directoryInjected=true">';rows[0].error='Diagnostic <svg onload="window.__directoryInjected=true">';
  const handler=route=>{if(route.request().method()!=='GET')writes++;return route.fulfill({json:rows});};
@@ -12,6 +14,30 @@ module.exports=async(page,capture)=>{
   assert.equal(await page.locator('.server-directory-card small').filter({hasText:'2001:db8'}).textContent(),'[2001:db8:85a3::8a2e:370:7334]:2222');
   assert.equal(await page.locator('#content img[src=x],#content svg[onload]').count(),0);
   assert.equal(await page.evaluate(()=>window.__directoryInjected),undefined);
+  const search=page.locator('#server-list-search'),sort=page.getByRole('combobox',{name:'Sort by',exact:true});
+  const names=()=>page.locator('.server-name strong').allTextContents();
+  await search.fill('  [2001:DB8:85A3::8a2e:370:7334]:2222 ');
+  assert.deepEqual(await names(),['Node 02'],'pasted IPv6 endpoint');
+  await search.fill('192.0.2.29:22');assert.deepEqual(await names(),['Node 29']);
+  await search.fill('22');assert.deepEqual(await names(),['Node 22']);
+  await search.fill('');
+  await sort.selectOption('oldest');
+  assert.deepEqual((await names()).slice(0,2),['Node 29','Node 27'],'sort the entire fleet before paging');
+  await page.locator('#server-list-state').selectOption('enabled');
+  assert.equal((await names())[0],'Node 27');
+  const oldSort=await sort.elementHandle();
+  await page.locator('#refresh-page').click();await page.waitForFunction(node=>!node.isConnected,oldSort);
+  assert.equal(await sort.inputValue(),'oldest');
+  await page.locator('#server-list-next').click();
+  assert.equal((await names()).at(-1),rows[0].name,'missing contact goes last');
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'server-list-count');
+  await page.keyboard.press('Tab');assert.ok(await page.locator('.server-name').first().evaluate(n=>n===document.activeElement));
+  await sort.selectOption('newest');assert.equal((await names())[0],'Node 02');
+  await sort.selectOption('name');
+  const sorted=await names();
+  assert.ok(sorted.includes('Node 3')&&sorted.indexOf('Node 3')<sorted.indexOf('Node 10'),'natural name order');
+  await page.locator('#server-list-clear').click();assert.equal(await sort.inputValue(),'default');
+  assert.equal((await names())[0],rows[0].name);
   await page.locator('#server-list-next').click();assert.equal(await page.locator('.server-directory-card').count(),5);
   await page.locator('[data-nav=overview]').click();await page.locator('[data-nav=servers]').click();
   await page.locator('#server-list-page').filter({hasText:'Page 2 of 2'}).waitFor();
@@ -32,5 +58,5 @@ module.exports=async(page,capture)=>{
   }
   rows=[];await page.locator('#refresh-page').click();await page.getByRole('heading',{name:'No servers enrolled yet',exact:true}).waitFor();
   assert.equal(writes,0,'Directory browsing must not queue or mutate anything');
- }finally{await page.evaluate(()=>Object.assign(serverListContext,{q:'',state:'all',offset:0}));await page.unroute('**/api/hosts',handler);await page.setViewportSize({width:1440,height:1000});}
+ }finally{await page.evaluate(()=>Object.assign(serverListContext,{q:'',state:'all',sort:'default',offset:0}));await page.unroute('**/api/hosts',handler);await page.setViewportSize({width:1440,height:1000});}
 };

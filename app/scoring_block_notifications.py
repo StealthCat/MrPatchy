@@ -11,7 +11,7 @@ import hashlib
 
 from sqlalchemy import and_, func, select, update
 
-from . import ai_policy, ai_retry, host_lifecycle, notifications
+from . import ai_policy, ai_retry, ai_retry_wording, host_lifecycle, notifications
 from .db import Package, Setting
 from .update_scores import UpdateScore
 
@@ -25,8 +25,12 @@ MESSAGE = ('AI update-importance scoring is blocked by a non-transient AI provid
            'blocked updates eligible again; after resolving a provider-side cause such as quota, use Retry '
            'blocked scores in AI settings. Patching and package inventory are unaffected; scores are advisory.')
 RESOLVED = 'No pending update score remains blocked by the AI configuration that caused the earlier failure.'
-RETRY_EXPLANATION = ('Retry requested by an administrator; queued for the next scoring pass. AI pause, '
-                     'shared rate and daily-cap admission still apply.')
+
+
+def retry_explanation(mode):
+    """Score explanation stored by an administrator retry under ``mode`` (#2787)."""
+    return ('Retry requested by an administrator; queued for the next scoring pass. '
+            + ai_retry_wording.still_applies(mode, data_sharing=False))
 
 
 def _blocked_query(session, cfg, columns):
@@ -65,13 +69,14 @@ def retry(session, cfg):
         return 0
     ids = list(session.scalars(query))
     retried = 0
+    explanation = retry_explanation(cfg['ai_control_mode'])
     for start in range(0, len(ids), 400):
         # Re-check state and signature in the UPDATE so a concurrent change is never overwritten.
         retried += session.execute(update(UpdateScore).where(
             UpdateScore.id.in_(ids[start:start + 400]), UpdateScore.state == 'blocked',
             UpdateScore.configuration == signature).values(
             state='pending', configuration='', attempted=0, next_at=0,
-            explanation=RETRY_EXPLANATION).execution_options(synchronize_session=False)).rowcount or 0
+            explanation=explanation).execution_options(synchronize_session=False)).rowcount or 0
     return retried
 
 

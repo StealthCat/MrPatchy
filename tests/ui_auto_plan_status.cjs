@@ -31,7 +31,8 @@ module.exports=async(page,capture)=>{
   assert.match(text,/3 open incidents awaiting an automatic attempt \(oldest updated .+\)/);
   assert.match(text,/A plan has been queued for this server since .+; the next one waits for it/);
   assert.match(text,/Latest automatic attempt: failed at /);
-  assert.match(text,/No plan-specific hourly limit; the shared AI start gates/);
+  assert.match(text,/No plan-specific hourly limit; the shared rate throttle and provider backoff pace each plan\./);
+  assert.doesNotMatch(text,/daily spend cap|daily cap/,'rate mode names no daily cap (#2790)');
   assert.match(text,/Smooth-rate throttle · The current rate slot is full/);
   assert.match(text,/Shared provider backoff · Provider retry window is active/);
   assert.match(text,/Worker capacity, server readiness and plan-specific checks still apply/);
@@ -83,6 +84,20 @@ module.exports=async(page,capture)=>{
    status=value;await page.reload();
    await notice.getByText('Status unavailable right now',{exact:false}).waitFor();
    assert.match(await notice.innerText(),/never means a plan will start/);
+  }
+
+  // Every non-legacy mode names only its own controls (#2790).
+  for(const [saved,expected,absent] of [
+   ['daily_cap',/No plan-specific hourly limit; the daily spend cap and provider backoff pace each plan\./,/rate throttle/],
+   ['rate_and_daily',/No plan-specific hourly limit; the shared rate throttle, daily spend cap and provider backoff pace each plan\./,/Unthrottled/],
+   ['unthrottled',/No plan-specific hourly limit; Mr Patchy rate and spend limits are off \(Unthrottled\), so only provider limits and backoff pace each plan\./,/rate throttle|daily spend cap|daily cap/],
+   ['<b>future</b>',/No plan-specific hourly limit; the configured AI usage limits and provider backoff pace each plan\./,/rate throttle|daily spend cap/]]){
+   status={...base,pacing:{mode:saved,limit:null,used:null,remaining:null,next_at:null}};
+   gates={mode:saved,can_start_now:true,next_start_at:null,blockers:[]};
+   await page.reload();await notice.getByText(expected).waitFor();
+   const pacingLine=await notice.locator('span.help').textContent();
+   assert.doesNotMatch(pacingLine,absent,saved+' pacing names only its own controls');
+   assert.equal(await notice.locator('b').count(),0);
   }
  }finally{
   await page.unroute('**/api/hosts/*/security/auto-plan-status',statusRoute);

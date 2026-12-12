@@ -6,7 +6,8 @@ const startupViewContext=new Map();
 const historyViewContext=new Map();
 const activityViewContext=new Map();const investigationListAddress=new Map();let investigationFilterFocus=null;
 const fleetReviewContext={q:'',filter:'attention',offset:0};
-const serverListContext={q:"",state:"all",ai:"all",offset:0};
+const directoryDefaults={q:'',state:'all',ai:'all',sort:'default',offset:0};
+const serverListContext={...directoryDefaults};
 let csrf='',hosts=[],selected='',page='overview',toastTimer,modalRevision=0,releaseRequest=0,renderRevision=0,sessionRevision=0,currentUser=null;
 const date=t=>t?new Date(t*1000).toLocaleString():'Not yet';
 const badge=s=>`<span class="badge ${esc(s)}">${esc(s)}</span>`;
@@ -40,7 +41,7 @@ function loginError(message){$('#login-error').textContent=message;$('#login-err
 function showLogin(reason=''){
  NotificationShell.reset();
  pendingNavToast=null;sessionRevision++;renderRevision++;modalRevision++;releaseRequest++;
- packageViewContext.clear();aiListContext.clear();assessmentOffsets.clear();startupViewContext.clear();historyViewContext.clear();activityViewContext.clear();investigationListAddress.clear();Object.assign(fleetReviewContext,{q:'',filter:'attention',offset:0});Object.assign(serverListContext,{q:'',state:'all',ai:'all',offset:0});csrf='';hosts=[];selected='';currentUser=null;document.body.dataset.role='viewer';document.title='Sign in · Mr Patchy';
+ packageViewContext.clear();aiListContext.clear();assessmentOffsets.clear();startupViewContext.clear();historyViewContext.clear();activityViewContext.clear();investigationListAddress.clear();Object.assign(fleetReviewContext,{q:'',filter:'attention',offset:0});Object.assign(serverListContext,directoryDefaults);csrf='';hosts=[];selected='';currentUser=null;document.body.dataset.role='viewer';document.title='Sign in · Mr Patchy';
  $('#modal').close();$('#modal-body').replaceChildren();$('#content').replaceChildren();
  $('#toast').style.display='none';clearTimeout(toastTimer);
  loginError(reason);
@@ -185,7 +186,14 @@ function fleetObservation(host,now){
  return {kind:'recent',label:'Recent contact',reason:'Contact within two minutes and no stored integrity findings. Individual collectors may still be stale.'};
 }
 async function overview(revision=renderRevision){
- const requested=location.hash.slice(1)||'overview';
+ let requested=location.hash.slice(1)||'overview';
+ // Summary links select a group once. The ordinary tab and background refresh retain manual filters.
+ const group=new Map([['overview/review','attention'],['overview/recent','recent'],['overview/disabled','disabled']]).get(requested);
+ if(group){
+  Object.assign(fleetReviewContext,{q:'',filter:group,offset:0});
+  requested='overview/attention';
+  history.replaceState(history.state,'','#'+requested);
+ }
  if(requested==='overview/files'&&isAdmin()){
   $('#breadcrumb').textContent='Workspace / Overview / File status';
   document.title='File status · Fleet Overview · Mr Patchy';
@@ -205,6 +213,7 @@ async function overview(revision=renderRevision){
  $('#breadcrumb').textContent='Workspace / Overview / '+labels[section];document.title=labels[section]+' · Fleet Overview · Mr Patchy';
  const navigation='<nav class="overview-sections" aria-label="Fleet overview pages">'+PatchyUI.sectionNavigation(entries,section,link,entries.map(item=>item[0]),[])+'</nav>';
  const recent=observations.filter(row=>row.kind==='recent').length,attention=observations.filter(row=>!['recent','disabled'].includes(row.kind)).length;
+ const disabled=observations.filter(row=>row.kind==='disabled').length;
  const num=value=>Number(value).toLocaleString();
  const spoolSummary=()=>{
   if(!spool?.counts)return '<section class="card fleet-reading" data-fleet-spool="unavailable"><h2>Agent event spool</h2><p class="help">Spool health could not be loaded. Absence of data is not evidence that no events were lost.</p></section>';
@@ -241,16 +250,16 @@ async function overview(revision=renderRevision){
  let content='';
  if(section==='summary'){
   const integrityCount=integrityRows().length;
-  content=`<div class="stats">${stat('Recent contact',recent,'No stored integrity findings; not readiness','servers','accent')}${stat('Servers to review',attention,'Contact gaps or stored findings','investigations',attention?'warn':'','#overview/attention')}${stat('Updates available',d.updates,esc(d.packages.toLocaleString())+' installed package records','packages','','#updates')}${stat('Past patch deadline',d.overdue,'Based on configured priority deadlines','schedules',d.overdue?'warn':'')}</div>
-   <div class="quick-links" aria-label="Fleet shortcuts"><a href="#overview/attention">${PatchyUI.icon('servers')} Review server attention ${PatchyUI.icon('arrow')}</a><a href="#updates">${PatchyUI.icon('packages')} Review updates</a><a href="#investigations">${PatchyUI.icon('investigations')} Investigate behaviors</a><a href="#schedules" data-admin>${PatchyUI.icon('schedules')} Plan patching</a></div>
-   <div class="fleet-summary-grid"><section class="card fleet-reading"><div class="card-head"><h2>Review queue</h2><a class="mint" href="#overview/attention">Review servers →</a></div><dl class="fleet-review-facts"><div><dt>Stored integrity findings</dt><dd><a class="mint" href="#overview/findings" aria-label="${integrityCount} stored integrity findings across enabled servers">${integrityCount}</a></dd></div><div><dt>Behaviors awaiting trust</dt><dd>${esc(d.investigations)}</dd></div><div><dt>Disabled servers</dt><dd>${observations.filter(row=>row.kind==='disabled').length}</dd></div></dl><p class="help">Counts are observations, not confirmed attacks. A vulnerable version or AI opinion alone does not authorize containment.</p><a href="#overview/monitoring" class="mint">Understand collection & coverage →</a></section>
+  content=`<div class="stats">${stat('Recent contact',recent,'No stored integrity findings; not readiness','servers','accent','#overview/recent')}${stat('Servers to review',attention,'Contact gaps or stored findings','investigations',attention?'warn':'','#overview/review')}${stat('Updates available',d.updates,esc(d.packages.toLocaleString())+' installed package records','packages','','#updates')}${stat('Past patch deadline',d.overdue,'Based on configured priority deadlines','schedules',d.overdue?'warn':'')}</div>
+   <div class="quick-links" aria-label="Fleet shortcuts"><a href="#overview/review">${PatchyUI.icon('servers')} Review server attention ${PatchyUI.icon('arrow')}</a><a href="#updates">${PatchyUI.icon('packages')} Review updates</a><a href="#investigations">${PatchyUI.icon('investigations')} Investigate behaviors</a><a href="#schedules" data-admin>${PatchyUI.icon('schedules')} Plan patching</a></div>
+   <div class="fleet-summary-grid"><section class="card fleet-reading"><div class="card-head"><h2>Review queue</h2><a class="mint" href="#overview/review">Review servers →</a></div><dl class="fleet-review-facts"><div><dt>Stored integrity findings</dt><dd><a class="mint" href="#overview/findings" aria-label="${integrityCount} stored integrity findings across enabled servers">${integrityCount}</a></dd></div><div><dt>Behaviors awaiting trust</dt><dd>${esc(d.investigations)}</dd></div><div><dt>Disabled servers</dt><dd><a class="mint" href="#overview/disabled" aria-label="${disabled} disabled servers">${disabled}</a></dd></div></dl><p class="help">Counts are observations, not confirmed attacks. A vulnerable version or AI opinion alone does not authorize containment.</p><a href="#overview/monitoring" class="mint">Understand collection & coverage →</a></section>
    <section class="card fleet-reading"><div class="card-head"><h2>Servers needing review</h2></div>
-    ${attention ? `<ul class="attention-preview">${observations.filter(row=>!['recent','disabled'].includes(row.kind)).slice(0,3).map(row=>`<li><a href="${serverLink(row.host.id)}">${esc(row.host.name)}${PatchyUI.upgradeBadge(row.host)}</a><span>${esc(row.label)}</span></li>`).join('')}</ul><a class="mint" href="#overview/attention">Review all ${attention} →</a>` : '<p class="help">No current contact gaps or stored findings among enabled servers.</p><a class="mint" href="#overview/monitoring">Review monitoring coverage →</a>'}
+    ${attention ? `<ul class="attention-preview">${observations.filter(row=>!['recent','disabled'].includes(row.kind)).slice(0,3).map(row=>`<li><a href="${serverLink(row.host.id)}">${esc(row.host.name)}${PatchyUI.upgradeBadge(row.host)}</a><span>${esc(row.label)}</span></li>`).join('')}</ul><a class="mint" href="#overview/review">Review all ${attention} →</a>` : '<p class="help">No current contact gaps or stored findings among enabled servers.</p><a class="mint" href="#overview/monitoring">Review monitoring coverage →</a>'}
    </section></div>
    ${spoolSummary()}
    <section class="card fleet-reading"><div class="card-head"><h2>Your servers</h2><a class="mint" href="#servers">View all ${snapshot.length} →</a></div>${snapshot.length?`<div class="fleet-observation-grid">${observations.slice(0,3).map(tile).join('')}</div>`:empty('Make room for your first server','Enroll a supported Linux machine, verify installation, then review its collection results.','<button data-admin data-action="add">Enroll a server →</button>')}</section>`;
  }else if(section==='attention'){
-  content=`<section class="card fleet-reading"><div class="toolbar" id="fleet-review-controls"><label>Find a server<input type="search" id="fleet-review-search" value="${esc(fleetReviewContext.q)}" placeholder="Name or address"></label><label>Review group<select id="fleet-review-filter"><option value="attention">Needs review</option><option value="all">All servers</option><option value="stale">Expired contact</option><option value="unknown">Unknown freshness</option><option value="disabled">Management disabled</option><option value="recent">Recent contact</option></select></label><button id="fleet-review-reset">Reset filters</button></div><p class="help" id="fleet-review-count" role="status"></p><div id="fleet-review-cards"></div><div class="actions"><button id="fleet-review-prev">Previous</button><span class="help" id="fleet-review-page"></span><button id="fleet-review-next">Next</button></div></section>`;
+  content=`<section class="card fleet-reading"><div class="toolbar" id="fleet-review-controls"><label>Find a server<input type="search" id="fleet-review-search" value="${esc(fleetReviewContext.q)}" placeholder="Name or address"></label><label>Review group<select id="fleet-review-filter"><option value="attention">Needs review</option><option value="all">All servers</option><option value="stale">Expired contact</option><option value="unknown">Unknown freshness</option><option value="disabled">Management disabled</option><option value="recent">Recent contact</option></select></label><button id="fleet-review-reset">Reset filters</button></div><p class="help" id="fleet-review-count" tabindex="-1" aria-describedby="fleet-review-page" role="status"></p><div id="fleet-review-cards"></div><div class="actions"><button id="fleet-review-prev">Previous</button><span class="help" id="fleet-review-page"></span><button id="fleet-review-next">Next</button></div></section>`;
  }else if(section==='findings'){
   content='<section class="card" id="fleet-integrity-findings"></section>';
  }else if(section==='lifecycle'){
@@ -270,7 +279,7 @@ async function overview(revision=renderRevision){
  if(section!=='attention')return;
  const state=fleetReviewContext,search=$('#fleet-review-search'),filter=$('#fleet-review-filter');filter.value=state.filter;
  const draw=()=>{
-  const q=state.q.toLocaleLowerCase(),rows=observations.filter(row=>(state.filter==='all'||(state.filter==='attention'?!['recent','disabled'].includes(row.kind):row.kind===state.filter))&&[row.host.name,row.host.address].some(value=>String(value||'').toLocaleLowerCase().includes(q)));
+  const q=state.q.trim().toLocaleLowerCase(),rows=observations.filter(row=>(state.filter==='all'||(state.filter==='attention'?!['recent','disabled'].includes(row.kind):row.kind===state.filter))&&matchesServer(row.host,q));
   const visible=pagedRows(state,rows,12,'#fleet-review');
   $('#fleet-review-count').textContent=rows.length+' matching of '+snapshot.length+' servers. Reasons describe stored observations at page load.';
   $('#fleet-review-cards').innerHTML=rows.length?'<div class="fleet-observation-grid">'+visible.map(tile).join('')+'</div>':empty(snapshot.length?'No servers in this view':'No servers enrolled yet',snapshot.length?'Change the filters to inspect other groups. No matches does not certify full protection.':'Add and verify a server to begin collecting observations.');
@@ -309,7 +318,7 @@ function renderFleetIntegrityFindings(root,rows){
   root.innerHTML=empty('No stored integrity findings','Enabled servers have no findings in their latest stored snapshots. Missing or stale observations cannot verify integrity.');
   return;
  }
- root.innerHTML='<p id="fleet-integrity-count" class="help" role="status"></p><div class="table-wrap"><table class="integrity-findings-table"><thead><tr><th>Server</th><th>Path or source</th><th>Finding</th></tr></thead><tbody id="fleet-integrity-rows"></tbody></table></div><div class="actions"><button id="fleet-integrity-prev">Previous</button><span id="fleet-integrity-page" class="help"></span><button id="fleet-integrity-next">Next</button></div>';
+ root.innerHTML='<p id="fleet-integrity-count" tabindex="-1" aria-describedby="fleet-integrity-page" class="help" role="status"></p><div class="table-wrap"><table class="integrity-findings-table"><thead><tr><th>Server</th><th>Path or source</th><th>Finding</th></tr></thead><tbody id="fleet-integrity-rows"></tbody></table></div><div class="actions"><button id="fleet-integrity-prev">Previous</button><span id="fleet-integrity-page" class="help"></span><button id="fleet-integrity-next">Next</button></div>';
  const state=fleetIntegrityContext,size=50,prefix='#fleet-integrity';
  const draw=()=>{
   const visible=pagedRows(state,rows,size,prefix);
@@ -351,6 +360,27 @@ async function fleetUpdates(revision=renderRevision){
  $('#fleet-updates-next').onclick=()=>{state.offset+=size;load().catch(e=>toast(e.message));};
  await load();
 }
+function matchesServer(host,q,inventory=false){
+ if(!q)return true;
+ const fields=[host.name,host.address];
+ // A bare number should not match every server using the default port.
+ if(q.includes(':'))fields.push(PatchyUI.endpoint(host.address,host.port));
+ if(inventory)fields.push(host.architecture,host.package_manager);
+ return fields.some(value=>String(value??'').toLocaleLowerCase().includes(q));
+}
+function sortServers(rows,order){
+ if(order==='default')return;
+ const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
+ const byName=(a,b)=>collator.compare(a.name,b.name);
+ if(order==='name'){rows.sort(byName);return;}
+ const hasContact=h=>Number.isFinite(h.last_seen)&&h.last_seen>0;
+ rows.sort((a,b)=>{
+  const left=hasContact(a),right=hasContact(b);
+  if(left!==right)return left?-1:1;
+  if(!left||a.last_seen===b.last_seen)return byName(a,b);
+  return order==='oldest'?a.last_seen-b.last_seen:b.last_seen-a.last_seen;
+ });
+}
 function pagedRows(state,rows,size,prefix){
  state.offset=Math.min(state.offset,Math.max(0,Math.ceil(rows.length/size)-1)*size);
  $(prefix+'-page').textContent=rows.length?'Page '+(state.offset/size+1)+' of '+Math.ceil(rows.length/size):'No results';
@@ -358,27 +388,47 @@ function pagedRows(state,rows,size,prefix){
  return rows.slice(state.offset,state.offset+size);
 }
 function bindPager(state,size,prefix,draw){
- for(const [suffix,step] of [['prev',-size],['next',size]])$(prefix+'-'+suffix).onclick=()=>{state.offset+=step;draw();$(prefix+'-count').scrollIntoView({block:'nearest'});};
+ for(const [suffix,step] of [['prev',-size],['next',size]])$(prefix+'-'+suffix).onclick=()=>{
+  state.offset+=step;draw();
+  const count=$(prefix+'-count');
+  count.focus({preventScroll:true});
+  count.scrollIntoView({block:'start'});
+ };
 }
 async function servers(revision=renderRevision,quiet=false){
  if(location.hash==='#servers/deleted')return deletedServers(revision);
  if(location.hash.startsWith('#servers/'))return serverWorkspace(revision,quiet);
  const root=$('#content'),state=serverListContext;
- root.innerHTML=heading('Server inventory','Filter managed servers by name, address or status.','<button class="primary" data-admin data-action="add">+ Add server</button>'+(isAdmin()?'<a class="button" href="#servers/deleted">Deleted servers</a>':''))+`
- <section class="card server-directory" aria-label="Managed servers"><div class="toolbar" id="server-list-controls"><label>Find a server<input id="server-list-search" type="search" placeholder="Name, address or architecture" value="${esc(state.q)}"></label><label>Management<select id="server-list-state"><option value="all">All servers</option><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select></label>${isAdmin()?'<label>Server AI<select id="server-list-ai"><option value="all">All servers</option><option value="paused">AI paused</option><option value="active">AI not paused</option></select></label>':''}<button id="server-list-clear">Reset filters</button></div>${isAdmin()?'<p class="help">Server AI shows each server\'s stored pause setting. A server that is not paused still needs global AI to be enabled and configured.</p>':''}<p class="help" id="server-list-count" role="status"></p><div id="server-list-cards"></div><div class="actions server-list-pagination"><button id="server-list-prev">Previous</button><span id="server-list-page" class="help"></span><button id="server-list-next">Next</button></div></section><section class="card" id="fleet-patch-compliance" aria-label="Patch compliance"></section><section class="card" id="saved-fleet-queries"></section>`;
+ root.innerHTML=heading('Server inventory','Search by name, address, architecture or package manager.','<button class="primary" data-admin data-action="add">+ Add server</button>'+(isAdmin()?'<a class="button" href="#servers/deleted">Deleted servers</a>':''))+`
+ <section class="card server-directory" aria-label="Managed servers">
+  <div class="toolbar" id="server-list-controls">
+  <label>Find a server<input id="server-list-search" type="search" placeholder="Name or address and port" value="${esc(state.q)}"></label>
+  <label>Management<select id="server-list-state"><option value="all">All servers</option><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select></label>
+  ${isAdmin()?'<label>Server AI<select id="server-list-ai"><option value="all">All servers</option><option value="paused">AI paused</option><option value="active">AI not paused</option></select></label>':''}
+  <label>Sort by<select id="server-list-sort"><option value="default">Default order</option><option value="name">Name A–Z</option><option value="oldest">Oldest contact</option><option value="newest">Latest contact</option></select></label>
+  <button id="server-list-clear">Reset filters</button></div>
+  ${isAdmin()?'<p class="help">Server AI shows the saved pause setting. Global AI must also be enabled and configured.</p>':''}
+  <p class="help" id="server-list-count" tabindex="-1" aria-describedby="server-list-page" role="status"></p>
+  <div id="server-list-cards"></div>
+  <div class="actions server-list-pagination"><button id="server-list-prev">Previous</button><span id="server-list-page" class="help"></span><button id="server-list-next">Next</button></div></section>
+  <section class="card" id="fleet-patch-compliance" aria-label="Patch compliance"></section>
+  <section class="card" id="saved-fleet-queries"></section>`;
+ const sort=$('#server-list-sort');sort.value=state.sort;
  const search=$('#server-list-search'),filter=$('#server-list-state'),aiFilter=$('#server-list-ai');filter.value=state.state;
  // Only administrators receive ai_paused; never let a stale AI filter hide servers from other roles.
  if(!aiFilter)state.ai='all';else aiFilter.value=state.ai;
  const draw=()=>{
-  const q=state.q.toLocaleLowerCase(),rows=hosts.filter(h=>(state.state==='all'||(state.state==='enabled'?h.enabled!==false:h.enabled===false))&&(state.ai==='all'||(state.ai==='paused')===(h.ai_paused===true))&&[h.name,h.address,h.architecture,h.package_manager].some(value=>String(value||'').toLocaleLowerCase().includes(q)));
+  const q=state.q.trim().toLocaleLowerCase(),rows=hosts.filter(h=>(state.state==='all'||(state.state==='enabled'?h.enabled!==false:h.enabled===false))&&(state.ai==='all'||(state.ai==='paused')===(h.ai_paused===true))&&matchesServer(h,q,true));
+  sortServers(rows,state.sort);
   const visible=pagedRows(state,rows,24,'#server-list');
   $('#server-list-count').textContent=rows.length+' matching of '+hosts.length+' managed servers. Status is the latest stored observation.';
   $('#server-list-cards').innerHTML=rows.length?`<div class="server-directory-grid">${visible.map(serverDirectoryCard).join('')}</div>`:empty(hosts.length?'No matching servers':'No servers enrolled yet',hosts.length?'Change or reset the filters to see your fleet.':'Add a server, prepare its target and verify installation before monitoring begins.');
-  $('#server-list-clear').disabled=!state.q&&state.state==='all'&&state.ai==='all'&&state.offset===0;
+  $('#server-list-clear').disabled=!state.q&&state.state==='all'&&state.ai==='all'&&state.sort==='default'&&state.offset===0;
  };
  search.oninput=()=>{state.q=search.value;state.offset=0;draw();};filter.onchange=()=>{state.state=filter.value;state.offset=0;draw();};
+ sort.onchange=()=>{state.sort=sort.value;state.offset=0;draw();};
  if(aiFilter)aiFilter.onchange=()=>{state.ai=aiFilter.value;state.offset=0;draw();};
- $('#server-list-clear').onclick=()=>{Object.assign(state,{q:'',state:'all',ai:'all',offset:0});search.value='';filter.value='all';if(aiFilter)aiFilter.value='all';draw();search.focus();};
+ $('#server-list-clear').onclick=()=>{Object.assign(state,directoryDefaults);search.value='';filter.value='all';if(aiFilter)aiFilter.value='all';sort.value=state.sort;draw();search.focus();};
  bindPager(state,24,'#server-list',draw);
  draw();
  AdminTools.patchCompliance($('#fleet-patch-compliance'));
@@ -504,12 +554,14 @@ async function inspect(id){
  $('#resume-enrollment').onclick=()=>prepareServer(id);$('#finish-enrollment').onclick=()=>finishServer(id);
  $('#host-history').onclick=()=>historyModal(id);
  $('#release-upgrade').onclick=()=>releasePanel(id);
- $('#repair-packages').onclick=()=>{modal('Review package recovery',`<p>${h.package_manager==='rpm'?'Rebuild and verify the RPM database':'Run dpkg configuration and APT dependency repair'} on <strong>${esc(h.name)}</strong>?</p><p class="help">${h.package_manager==='rpm'?'This verifies database structure only. Review dependency problems separately; no packages will be installed or removed.':'This can install dependencies and run maintainer scripts that restart services. Package removal is prohibited.'} Review the result in Activity before retrying a failed repair.</p><button class="primary" id="confirm-repair">Run recovery</button>`);$('#confirm-repair').onclick=async()=>{try{await api(`/hosts/${id}/actions/repair`,'POST');$('#modal').close();toast('Package recovery queued');}catch(e){toast(e.message);}};};
+ $('#repair-packages').onclick=async event=>{const button=event.currentTarget,revision=modalRevision,session=sessionRevision;button.disabled=true;let preflight=null;try{preflight=await advisoryWithin(api(`/hosts/${id}/patch-preflight`),PREFLIGHT_DEADLINE_MS);}finally{button.disabled=false;}if(revision!==modalRevision||session!==sessionRevision||!button.isConnected||!$('#modal').open)return;modal('Review package recovery',`<p>${h.package_manager==='rpm'?'Rebuild and verify the RPM database':'Run dpkg configuration and APT dependency repair'} on <strong>${esc(h.name)}</strong>?</p><p class="help">${h.package_manager==='rpm'?'This verifies database structure only. Review dependency problems separately; no packages will be installed or removed.':'This can install dependencies and run maintainer scripts that restart services. Package removal is prohibited.'} Review the result in Activity before retrying a failed repair.</p>${preflightSummary(preflight)}<button class="primary" id="confirm-repair">Run recovery</button>`);$('#confirm-repair').onclick=async()=>{try{await api(`/hosts/${id}/actions/repair`,'POST');$('#modal').close();toast('Package recovery queued');}catch(e){toast(e.message);}};};
 }
 // Advisory reads get a bounded wait: an unsettled request falls back to the unavailable note instead of holding a required review open.
 const PREFLIGHT_DEADLINE_MS=2000;
 function advisoryWithin(promise,ms){let timer;return Promise.race([Promise.resolve(promise).catch(()=>null),new Promise(resolve=>{timer=setTimeout(()=>resolve(null),ms);})]).finally(()=>clearTimeout(timer));}
-function preflightSummary(pre){if(!pre||typeof pre!=='object')return '<div class="notice preflight-summary" data-preflight-state="unavailable"><strong>Server health before patching</strong><p>Preflight health could not be loaded. Installation review continues; the target is revalidated at execution.</p></div>';const warnings=Array.isArray(pre.warnings)?pre.warnings:[],gaps=Array.isArray(pre.gaps)?pre.gaps:[];const state=['attention','clear','partial','unknown'].includes(pre.state)?pre.state:'unknown';const heading={attention:'Preflight warnings for this server',clear:'No preflight warnings from the last telemetry',partial:warnings.length?'Preflight warnings from the reported signals':'No preflight warnings from the reported signals',unknown:'Server health before patching is unknown'}[state];const list=warnings.length?`<ul>${warnings.map(w=>`<li data-preflight-warning="${esc(w.code)}"><strong>${esc(w.title)}</strong>${typeof w.available_percent==='number'?` · ${esc(w.available_percent)}% available`:''}<br>${esc(w.guidance)}</li>`).join('')}</ul>`:'';const when=typeof pre.collected==='number'?`<p class="help">Telemetry collected ${esc(date(pre.collected))}. Threshold: ${esc(pre.threshold_percent)}% available or less.</p>`:'';return `<div class="notice preflight-summary" data-preflight-state="${state}" ${warnings.length&&['attention','partial'].includes(state)?'role="alert"':''}><strong>${esc(heading)}</strong>${list}${when}${gaps.map(g=>`<small>${esc(g)}</small>`).join('<br>')}</div>`;}
+// Staged rollout review (#2499): one advisory count line, never an all-clear when any server's health is unknown.
+function rolloutPreflightCount(list){const known=['attention','clear','partial','unknown'];let warned=0,unknown=0;for(const pre of list){const valid=pre&&typeof pre==='object'&&known.includes(pre.state);if(valid&&Array.isArray(pre.warnings)&&pre.warnings.length)warned++;if(!valid||pre.state==='unknown'||pre.state==='partial')unknown++;}const total=list.length,parts=[];parts.push(warned?`${warned} of ${total} servers ${warned===1?'has':'have'} preflight warnings`:`No preflight warnings from the reported signals on ${total} servers`);if(unknown)parts.push(`${unknown} with unknown, partial or unavailable health`);return `<p class="notice preflight-count" data-preflight-warned="${warned}" data-preflight-unknown="${unknown}" ${warned?'role="alert"':''}><strong>Server health before patching:</strong> ${esc(parts.join('; '))}. Warnings are advisory and do not block approval; each server is revalidated at execution.</p>`;}
+function preflightSummary(pre,options={}){if(!pre||typeof pre!=='object')return '<div class="notice preflight-summary" data-preflight-state="unavailable"><strong>Server health before patching</strong><p>Preflight health could not be loaded. Installation review continues; the target is revalidated at execution.</p></div>';const warnings=Array.isArray(pre.warnings)?pre.warnings:[],gaps=Array.isArray(pre.gaps)?pre.gaps:[];const state=['attention','clear','partial','unknown'].includes(pre.state)?pre.state:'unknown';const heading={attention:'Preflight warnings for this server',clear:'No preflight warnings from the last telemetry',partial:warnings.length?'Preflight warnings from the reported signals':'No preflight warnings from the reported signals',unknown:'Server health before patching is unknown'}[state];const list=warnings.length?`<ul>${warnings.map(w=>`<li data-preflight-warning="${esc(w.code)}"><strong>${esc(w.title)}</strong>${typeof w.available_percent==='number'?` · ${esc(w.available_percent)}% available`:''}<br>${esc(w.guidance)}</li>`).join('')}</ul>`:'';const when=typeof pre.collected==='number'?`<p class="help">Telemetry collected ${esc(date(pre.collected))}. Threshold: ${esc(pre.threshold_percent)}% available or less.</p>`:'';return `<div class="notice preflight-summary" data-preflight-state="${state}" ${options.alert!==false&&warnings.length&&['attention','partial'].includes(state)?'role="alert"':''}><strong>${esc(heading)}</strong>${list}${when}${gaps.map(g=>`<small>${esc(g)}</small>`).join('<br>')}</div>`;}
 function recoverySummary(policy){return `<div class="notice"><strong>Approved recovery policy</strong><p>Automatic reboot: <strong>${policy.reboot?'enabled — services may be interrupted':'disabled'}</strong><br>Snapshot rollback: <strong>${policy.rollback?'enabled after a failed patch or post-reboot health check':'disabled'}</strong></p><small>Changing this policy before execution requires a new patch approval.</small></div>`;}
 function historyModal(id,kind='inventory'){
  modalRevision++;$('#modal').close();const link=serverLink(id,'history/'+kind);
@@ -527,13 +579,21 @@ function investigationFilter(cachedOnly){return `<div class="toolbar investigati
 // Navigation scrolls to the top, so the refocus after a change scrolls the control back into view,
 // and again once the start-gates card above it has loaded and moved it.
 function bindInvestigationFilter(root,base){const select=root.querySelector('#investigation-filter');if(!select)return;const target=investigationFilterFocus;investigationFilterFocus=null;const refocused=target===location.hash;if(refocused)select.focus();select.onchange=()=>{const next=base+(select.value==='cached'?'/cached':'');investigationFilterFocus=next;location.hash=next;};return refocused?select:null;}
+// Name only the saved AI control mode's usage controls (#2789), in the same words
+// as the server's retry confirmation (app/ai_retry_wording.py, #2787). Hourly
+// limits exist only in legacy mode; an unknown or missing mode stays generic.
+const AI_RETRY_MODE_CONTROLS={legacy:'legacy hourly limits',rate:'the shared rate throttle',daily_cap:'the daily spend cap',rate_and_daily:'the shared rate throttle and daily spend cap'};
+function aiRetryStillApplies(mode){
+ if(mode==='unthrottled')return 'Mr Patchy rate and spend limits are off (Unthrottled); AI pause, data sharing and provider limits still apply.';
+ return `AI pause, data sharing, provider limits and ${typeof mode==='string'&&Object.hasOwn(AI_RETRY_MODE_CONTROLS,mode)?AI_RETRY_MODE_CONTROLS[mode]:'the configured AI usage limits'} still apply.`;
+}
 // Fleet Investigations offers one administrator retry for every investigation
 // blocked under the current AI configuration (#934). It sends no provider request;
-// pause, data sharing and shared admission still decide when each one runs.
+// pause, data sharing and the saved mode's usage controls still decide when each one runs.
 function retryBlockedInvestigations(status,hostId=null){
  const count=status?.blocked;
  if(!isAdmin()||!Number.isInteger(count)||count<1)return '';
- return `<div class="actions" id="retry-blocked-investigations"><button data-action="retry-blocked-investigations"${hostId?` data-host="${esc(hostId)}"`:''}>Retry blocked investigations</button><p class="help">${count} investigation${count===1?' is':'s are'} blocked${hostId?' on this server':''} after a non-transient failure. Each investigation\'s retry reason names the cause. Retry after correcting the provider account, key or model when that is the cause; evidence too large to share fails again and needs manual review. No provider request is sent now; AI pause, data sharing and shared rate and daily-cap admission still apply.</p></div>`;
+ return `<div class="actions" id="retry-blocked-investigations"><button data-action="retry-blocked-investigations"${hostId?` data-host="${esc(hostId)}"`:''}>Retry blocked investigations</button><p class="help">${count} investigation${count===1?' is':'s are'} blocked${hostId?' on this server':''} after a non-transient failure. Each investigation\'s retry reason names the cause. Retry after correcting the provider account, key or model when that is the cause; evidence too large to share fails again and needs manual review. No provider request is sent now; ${esc(aiRetryStillApplies(status.admission?.mode??status.admission_mode))}</p></div>`;
 }
 // Page 2 and later have their own address (#974): <view>[/cached]/page/<n>. Page 1 keeps the bare
 // view address, so reloads, Back/Forward and shared links reproduce the page as well as the filter.
@@ -923,8 +983,8 @@ function expertWorkflows(){
  modal('Reviewed fleet workflows',`<form id="rollout-form"><label>Server IDs in rollout order (first is canary, one per line)<textarea name="hosts">${esc(hosts.map(h=>h.id).join('\n'))}</textarea></label><p class="help">${hosts.map(h=>esc(h.id+' = '+h.name)).join('<br>')}</p><label>Package names including architecture (one per line)<textarea name="packages" placeholder="openssl:amd64"></textarea></label><p class="help">Each server uses its current reviewed candidate. Later servers wait for successful patching and service-health checks on the preceding server. Maintenance windows apply. Review each server’s current reboot and rollback policy before submitting.</p><button class="primary">Queue staged rollout</button></form><h3>Advisory matching</h3><form id="advisory-form"><label>Server<select name="host">${hosts.map(h=>`<option value="${h.id}">${esc(h.name)}</option>`).join('')}</select></label><label>Installed package names (up to 100, one per line)<textarea name="packages"></textarea></label><p class="help">This sends selected source package names/versions and distro release to OSV. Unsupported derivatives are reported rather than assumed safe.</p><button>Query advisory IDs</button></form><div id="advisory-applicability" aria-live="polite"></div><details><summary>Raw advisory result</summary><pre id="advisory-result"></pre></details>`);
  const lines=value=>value.split('\n').map(x=>x.trim()).filter(Boolean);
  $('#rollout-form').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target),hostIds=lines(f.get('hosts')),packageNames=lines(f.get('packages'));try{
- const policies=Object.fromEntries(await Promise.all(hostIds.map(async id=>[id,await api('/hosts/'+id+'/patch-policy')])));
- modal('Review staged rollout',`<p>Servers run in this order, with the first acting as canary. A failed or unreconciled server blocks later stages.</p>${hostIds.map(id=>`<h3>${esc(hostName(id))}</h3>${recoverySummary(policies[id])}`).join('')}<pre>${esc(packageNames.join('\n'))}</pre><button class="primary" id="confirm-rollout">Approve staged rollout</button>`);
+ const [policyPairs,preflights]=await Promise.all([Promise.all(hostIds.map(async id=>[id,await api('/hosts/'+id+'/patch-policy')])),Promise.all(hostIds.map(id=>advisoryWithin(api('/hosts/'+id+'/patch-preflight'),PREFLIGHT_DEADLINE_MS)))]);const policies=Object.fromEntries(policyPairs);
+ modal('Review staged rollout',`<p>Servers run in this order, with the first acting as canary. A failed or unreconciled server blocks later stages.</p>${rolloutPreflightCount(preflights)}${hostIds.map((id,i)=>`<h3>${esc(hostName(id))}</h3>${recoverySummary(policies[id])}${preflightSummary(preflights[i],{alert:false})}`).join('')}<pre>${esc(packageNames.join('\n'))}</pre><button class="primary" id="confirm-rollout">Approve staged rollout</button>`);
  $('#confirm-rollout').onclick=async()=>{const confirmButton=$('#confirm-rollout');confirmButton.disabled=true;try{const result=await api('/operations/rollouts','POST',{hosts:hostIds,packages:packageNames,expected_recovery_policies:policies});$('#modal').close();toast('Rollout queued: '+result.jobs.length+' servers');}catch(error){confirmButton.disabled=false;toast(error.message);}};
  }catch(error){toast(error.message);}};
  $('#advisory-form').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);try{const result=await api('/operations/'+f.get('host')+'/advisories','POST',{packages:lines(f.get('packages'))});$('#advisory-applicability').innerHTML=advisoryApplicability(result);$('#advisory-result').textContent=JSON.stringify(result,null,2);}catch(error){toast(error.message);}};

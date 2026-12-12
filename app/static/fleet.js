@@ -319,7 +319,7 @@ function triageStatus(status){
  const minimum=count(status.per_server_limit_min??1),maximum=count(status.per_server_limit_max??status.per_server_limit);
  const oldestUnclaimed=status.oldest_eligible_unclaimed_observation_at;
  const unclaimedWait=Number.isFinite(oldestUnclaimed)&&oldestUnclaimed>0?`<p class="help"><strong>Oldest eligible unclaimed observation:</strong> first seen ${date(oldestUnclaimed)} (about ${waitAge(Date.now()/1000-oldestUnclaimed)} ago). This is observation age, not time since it became eligible. Shared rate, budget and provider admission and available worker capacity may still delay dispatch.</p>`:'';
- return `<div class="card"><div class="card-head"><h2>AI worker status</h2>${badge(status.reason||'unknown')}</div><p>${esc(status.message||'Refresh to see worker status.')}</p><div class="status-facts"><span><strong>${status.pending||0}</strong> pending</span><span><strong>${count(status.active)}</strong> active investigations</span><span><strong>${count(status.queued)}</strong> queued</span><span><strong>${count(status.scoring_deferred)}</strong> scoring deferred</span><span><strong>${count(status.scoring_ready)}</strong> scoring eligible now</span><span><strong>${count(status.plan_deferred)}</strong> plans deferred</span><span><strong>${count(status.plan_ready)}</strong> plans eligible now</span><span><strong>${count(status.reported_capacity)}</strong> reported AI slots</span><span><strong>${status.ready||0}</strong> investigations eligible now</span><span><strong>${count(status.eligible_unclaimed)}</strong> eligible, unclaimed</span><span><strong>${status.blocked||0}</strong> need review</span><span><strong>${status.paused||0}</strong> paused</span><span><strong>${esc(control)}</strong></span></div><p class="help">Independent investigations can run in parallel. Each server is configurable from ${minimum} to ${maximum} process investigations (default ${count(status.per_server_limit)}), still bounded by global capacity. Update scoring and advisory plans retain their exact next eligibility after a shared refusal. Reported capacity includes draining workers; it does not guarantee available capacity.</p>${spend}${providerWait}${planDetails}${leaseExpiry}${unclaimedWait}<p class="help">Worker heartbeat: ${date(status.worker_seen)}${status.retry_at?' · Next eligibility: '+date(status.retry_at):''}${status.scoring_next_at?' · Scoring: '+date(status.scoring_next_at):''}${planTiming}</p>${status.last_error?`<div class="notice">${esc(status.last_error)}</div>`:''}<div class="actions"><a href="#ai-logs" class="button" data-admin>View AI run logs</a><a href="#settings/ai" class="button" data-admin>AI settings &amp; connection test</a></div></div>`;
+ return `<div class="card"><div class="card-head"><h2>AI worker status</h2>${badge(status.reason||'unknown')}</div><p>${esc(status.message||'Refresh to see worker status.')}</p><div class="status-facts"><span><strong>${status.pending||0}</strong> pending</span><span><strong>${count(status.active)}</strong> active investigations</span><span><strong>${count(status.queued)}</strong> queued</span><span><strong>${count(status.scoring_deferred)}</strong> scoring deferred</span><span><strong>${count(status.scoring_ready)}</strong> scoring eligible now</span><span><strong>${count(status.plan_deferred)}</strong> plans deferred</span><span><strong>${count(status.plan_ready)}</strong> plans eligible now</span><span><strong>${count(status.reported_capacity)}</strong> reported AI slots</span><span><strong>${status.ready||0}</strong> investigations eligible now</span><span><strong>${count(status.eligible_unclaimed)}</strong> eligible, unclaimed</span><span><strong>${status.blocked||0}</strong> need review</span><span><strong>${count(status.budget_deferred)}</strong> daily-cap waits</span><span><strong>${status.paused||0}</strong> paused</span><span><strong>${esc(control)}</strong></span></div><p class="help">Independent investigations can run in parallel. Each server is configurable from ${minimum} to ${maximum} process investigations (default ${count(status.per_server_limit)}), still bounded by global capacity. Update scoring and advisory plans retain their exact next eligibility after a shared refusal. Reported capacity includes draining workers; it does not guarantee available capacity.</p>${spend}${providerWait}${planDetails}${leaseExpiry}${unclaimedWait}<p class="help">Worker heartbeat: ${date(status.worker_seen)}${status.retry_at?' · Next eligibility: '+date(status.retry_at):''}${status.scoring_next_at?' · Scoring: '+date(status.scoring_next_at):''}${planTiming}</p>${status.last_error?`<div class="notice">${esc(status.last_error)}</div>`:''}<div class="actions"><a href="#ai-logs" class="button" data-admin>View AI run logs</a><a href="#settings/ai" class="button" data-admin>AI settings &amp; connection test</a></div></div>`;
 }
 function aiMoney(amount){
  if(amount===null||amount===undefined||!Number.isFinite(Number(amount)))return 'Unavailable';
@@ -351,7 +351,7 @@ async function aiDiagnostics(revision=renderRevision,context=null){
  const key=context?.hostId||'fleet',saved=aiListContext.get(key)||{purpose:'',state:'',offset:0};
  const status=context?null:await api('/investigation-status');if(!currentView(revision,context?'servers':'ai-logs')||!root.isConnected)return;
  root.innerHTML=(context?'<p class="help">AI activity linked to this server. Shared scoring batches show the whole batch cost, not a per-server charge. Older runs without a server association remain in fleet AI logs.</p>':heading('AI run logs','Persistent run stages, provider errors, retries, and worker health.')+triageStatus(status)+(isAdmin()?'<div class="notice" id="ai-scoring-queue" role="status" aria-live="polite"><strong>Scoring queue</strong> · Loading…</div>':''))+`<div class="toolbar"><label>Purpose<select id="ai-log-purpose"><option value="">All logged AI activity</option><option value="triage">Process triage</option><option value="update_scoring">Update importance</option><option value="connection_test">Connection tests</option><option value="release_configuration">Release configuration</option><option value="security_plan">Security response plans</option><option value="worker">Worker failures</option></select></label><label>State<select id="ai-log-state"><option value="">All run states</option><option value="running">Running</option><option value="complete">Complete</option><option value="error">Failed</option><option value="deferred">Deferred</option><option value="interrupted">Interrupted</option></select></label><p class="help">API keys, raw prompts and provider bodies are excluded.</p></div><p class="help">Costs are estimated in USD from returned token usage and saved public rates. Older activity and calls without usage or known pricing show Unavailable.</p><div class="card" id="ai-log-table"></div><div class="actions"><button id="ai-log-prev">Previous</button><button id="ai-log-next">Next</button></div>`;
- if(!context&&isAdmin()){loadAiActivityScoringQueue(root,revision);bindAiControlGates(root,revision);bindTriageTimingSummary(root,revision);bindTriageQueueServers(root,revision);bindKnownGoodSummary(root,revision);bindKnownGoodLookups(root,revision);}
+ if(!context&&isAdmin()){loadAiActivityScoringQueue(root,revision);bindAiControlGates(root,revision);bindTriageTimingSummary(root,revision);bindTriageQueueServers(root,revision);bindTrustedVerification(root,revision);bindKnownGoodSummary(root,revision);bindKnownGoodLookups(root,revision);}
  let offset=saved.offset,ticket=0;
  const table=$('#ai-log-table'),purposeFilter=$('#ai-log-purpose'),stateFilter=$('#ai-log-state');
  purposeFilter.value=saved.purpose;stateFilter.value=saved.state;
@@ -454,6 +454,59 @@ function bindTriageQueueServers(root,revision){
    clear();
    status.textContent='Server backlog is unavailable. Fleet queue totals above still apply.';
    button.textContent='Retry server backlog';
+  }finally{if(active())button.disabled=false;}
+ };
+}
+
+// Deterministic trusted repository verification before AI (#1980), read on demand (#2712).
+const TRUSTED_VERIFICATION_STATUS={verified:'Verified, awaiting resolution',unverified:'Not verified',mismatch:'Content differs from the trusted source'};
+const TRUSTED_VERIFICATION_GAPS={
+ executable_identity_unverified:'Executable identity not verified by the agent',
+ library_identity_unverified:'A mapped library identity not verified by the agent',
+ script_identity_unverified:'Script identity not verified by the agent',
+ provenance_malformed:'File provenance record is malformed',
+ remote_network_activity:'Remote network activity',
+ network_activity_malformed:'Network activity record is malformed',
+ interpreter_or_dual_use_network_activity:'Interpreter or dual-use tool with network activity',
+ interpreter_program_unverified:'Program run by an interpreter is not a verified script',
+ executable_unowned:'Executable not owned by an installed package',library_unowned:'Library not owned by an installed package',script_unowned:'Script not owned by an installed package',
+ executable_unchecked:'Executable ownership not checked yet',library_unchecked:'Library ownership not checked yet',script_unchecked:'Script ownership not checked yet',
+ executable_mismatch:'Executable differs from the trusted source',library_mismatch:'Library differs from the trusted source',script_mismatch:'Script differs from the trusted source',
+ executable_artifact_unavailable:'Executable package version not available from a trusted source',library_artifact_unavailable:'Library package version not available from a trusted source',script_artifact_unavailable:'Script package version not available from a trusted source',
+ executable_not_in_artifact:'Executable missing from its trusted package',library_not_in_artifact:'Library missing from its trusted package',script_not_in_artifact:'Script missing from its trusted package',
+};
+function bindTrustedVerification(root,revision){
+ const panel=document.createElement('section');
+ panel.className='card';
+ panel.setAttribute('aria-labelledby','ai-trusted-verification-title');
+ panel.innerHTML='<h2 id="ai-trusted-verification-title">Trusted verification before AI</h2><p class="help">Pending process investigations whose files match an authenticated trusted source are resolved as low without a provider call. This shows how many were resolved and why the rest still need AI. A verified result is not an administrator approval and authorizes no response. This read starts no verification and changes no limit, pause or budget.</p><button type="button">Load verification status</button><p class="help" role="status"></p><div class="status-facts" hidden></div><div class="trusted-verification-gaps" hidden><h3 id="ai-trusted-verification-gaps-title">Most common reasons AI is still needed</h3><p class="help">Counted from a bounded sample of checked pending investigations. One investigation can have several reasons.</p><div class="table-wrap" tabindex="0" role="region" aria-labelledby="ai-trusted-verification-gaps-title"></div></div>';
+ root.querySelector('.toolbar').before(panel);
+ const button=panel.querySelector('button'),status=panel.querySelector('[role=status]'),facts=panel.querySelector('.status-facts'),gaps=panel.querySelector('.trusted-verification-gaps'),table=gaps.querySelector('.table-wrap');
+ const active=()=>panel.isConnected&&currentView(revision,'ai-logs')&&isAdmin();
+ const valid=value=>Number.isSafeInteger(value)&&value>=0;
+ const count=value=>valid(value)?value.toLocaleString():'Unavailable';
+ const clear=()=>{facts.hidden=true;facts.innerHTML='';gaps.hidden=true;table.innerHTML='';};
+ button.onclick=async()=>{
+  if(!active()||button.disabled)return;
+  button.disabled=true;status.textContent='Loading verification status…';
+  try{
+   const data=await api('/investigation-status/trusted-verification');
+   if(!active())return;
+   const value=data&&typeof data==='object'&&!Array.isArray(data)?data:{};
+   const plain=v=>v&&typeof v==='object'&&!Array.isArray(v)?Object.entries(v).filter(([key])=>typeof key==='string'&&key):[];
+   const unverified=plain(value.unverified).sort(([a],[b])=>a.localeCompare(b));
+   facts.innerHTML=[[value.pending,'pending process investigations'],[value.awaiting_check,'not yet checked'],...unverified.map(([key,n])=>[n,(TRUSTED_VERIFICATION_STATUS[key]||key).toLowerCase()]),[value.resolved_without_ai,'resolved without AI']].map(([n,label])=>`<span><strong>${esc(count(n))}</strong> ${esc(label)}</span>`).join('');
+   facts.hidden=false;
+   const sample=plain(value.top_gaps_sample).filter(([,n])=>valid(n)&&n>0).sort(([a,x],[b,y])=>y-x||a.localeCompare(b));
+   table.innerHTML=sample.length?`<table><thead><tr><th scope="col">Reason</th><th scope="col">In sample</th></tr></thead><tbody>${sample.map(([key,n])=>`<tr><td>${esc(TRUSTED_VERIFICATION_GAPS[key]||key)}${TRUSTED_VERIFICATION_GAPS[key]?`<small><code>${esc(key)}</code></small>`:''}</td><td>${count(n)}</td></tr>`).join('')}</tbody></table>`:'';
+   gaps.hidden=!sample.length;
+   status.textContent=valid(value.pending)&&value.pending===0?'No process investigation is pending. Resolved counts are retained records.':'Point-in-time read. Resolved counts are retained records.';
+   button.textContent='Refresh verification status';
+  }catch{
+   if(!active())return;
+   clear();
+   status.textContent='Verification status is unavailable. You can still inspect individual AI runs.';
+   button.textContent='Retry verification status';
   }finally{if(active())button.disabled=false;}
  };
 }
@@ -728,6 +781,13 @@ async function fleetAutoPlans(revision,root){
  await load();
 }
 const AUTO_PLAN_SHARED_MODES=['rate','daily_cap','rate_and_daily','unthrottled'];
+// Non-legacy pacing line for automatic AI plans (#2790). Names only the saved
+// mode's own controls, like aiAdmissionControl; legacy text stays with each caller.
+const AUTO_PLAN_MODE_CONTROLS={rate:'the shared rate throttle and provider backoff',daily_cap:'the daily spend cap and provider backoff',rate_and_daily:'the shared rate throttle, daily spend cap and provider backoff'};
+function automaticPlanPacing(mode){
+ if(mode==='unthrottled')return 'No plan-specific hourly limit; Mr Patchy rate and spend limits are off (Unthrottled), so only provider limits and backoff pace each plan.';
+ return 'No plan-specific hourly limit; '+(Object.hasOwn(AUTO_PLAN_MODE_CONTROLS,mode)?AUTO_PLAN_MODE_CONTROLS[mode]:'the configured AI usage limits and provider backoff')+' pace each plan.';
+}
 function automaticPlanGateSlot(mode,announce=false){
  if(!AUTO_PLAN_SHARED_MODES.includes(mode))return '';
  return `<div class="help" data-auto-plan-gates${announce?' role="status"':''}>Loading shared AI start gates…</div>`;
@@ -759,7 +819,7 @@ function fleetAutoPlansContent(data){
  const limits='<p class="help">Each server opts in on its Security tab. Plans are proposals for review and never execute automatically. Ready means a plan can be requested, not that one will start: AI pause, response holds and the shared AI start gates still decide.</p>';
  if(!data||typeof data!=='object'||!Array.isArray(data.items)||!data.totals||!data.pacing)return '<div class="notice" role="status"><p>Automatic AI plan status is unavailable in this response. This never means a plan will start.</p></div>'+limits+refresh;
  const t=data.totals,p=data.pacing;
- const pacing=p.mode==='legacy'?'Legacy fleet allowance: '+count(p.used)+' of '+count(p.limit)+' plan requests used this hour'+(typeof p.next_at==='number'?' · next free '+esc(time(p.next_at)):'')+'.':'No plan-specific hourly limit; the shared AI start gates (rate throttle, daily cap, provider backoff) pace each plan.';
+ const pacing=p.mode==='legacy'?'Legacy fleet allowance: '+count(p.used)+' of '+count(p.limit)+' plan requests used this hour'+(typeof p.next_at==='number'?' · next free '+esc(time(p.next_at)):'')+'.':esc(automaticPlanPacing(p.mode));
  const summary='<div class="status-facts" role="status"><span><strong>'+count(t.servers)+'</strong>Servers opted in</span><span><strong>'+count(t.ready)+'</strong>Ready</span><span><strong>'+count(t.awaiting)+(t.awaiting_truncated?'+':'')+'</strong>Incidents awaiting an attempt</span><span><strong>'+count(t.active_plans)+'</strong>Plan jobs queued or running</span></div><p class="help">'+pacing+'</p>'+automaticPlanGateSlot(p.mode,true);
  const truncated=data.truncated===true?'<div class="notice">Only the first '+count(data.items.length)+' opted-in servers are shown, ordered by name. The totals count the listed servers only.</div>':'';
  if(!data.items.length)return summary+'<p>No server has automatic AI plans enabled. Turn them on from a server\'s Security tab.</p>'+limits+refresh;
