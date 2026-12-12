@@ -58,4 +58,3 @@ def test_known_good_tracking_names_delivering_checkpoints_and_keeps_production_g
     missing = [sentence for sentence in expected if sentence not in text]
     assert missing == []
     assert text.count('(see #2757). Matched production acceptance remains open.') == 5
-
