@@ -16,9 +16,16 @@ module.exports=async(page,capture)=>{
     result_persistence:{samples:2,errors:0,p50_ms:1.5,p95_ms:2},
     oldest_update_age:{samples:1,errors:0,p50_ms:42,p95_ms:42}
   }};
+  const plans={...scoring,purpose:'security_plan',sampled_runs:4,stages:{
+    provider:{samples:4,errors:1,p50_ms:700,p95_ms:1500.5},
+    budget_reserve_lock_wait:{samples:4,errors:0,p50_ms:0.5,p95_ms:3},
+    run:{samples:4,errors:1,p50_ms:800,p95_ms:1600}
+  }};
   const routeHandler=async route=>{
     const purpose=new URL(route.request().url()).searchParams.get('purpose');purposes.push(purpose);
     if(purpose==='update_scoring')return route.fulfill({json:scoring});
+    if(purpose==='security_plan')return route.fulfill({json:plans});
+    if(purpose==='release_configuration')return route.fulfill({json:{...plans,purpose:'update_scoring'}});
     switch(++calls){
       case 1:return route.fulfill({status:503,json:{detail:'Internal fixture details'}});
       case 2:return route.fulfill({json:{...populated,sampled_runs:0,runs_without_samples:0,discarded_events:0,events_truncated:false,first_sample_at:null,last_sample_at:null,stages:{}}});
@@ -69,6 +76,27 @@ module.exports=async(page,capture)=>{
       await capture('ai-scoring-timings-'+width);
     }
     await page.setViewportSize(originalViewport);
+    assert.deepEqual(await activity.locator('option').evaluateAll(options=>options.map(o=>[o.value,o.textContent])),[
+      ['triage','Process triage'],['update_scoring','Update importance'],
+      ['security_plan','Security plans'],['release_configuration','Release configuration reviews']]);
+    await activity.selectOption('security_plan');
+    await panel.getByRole('button',{name:'Load timing summary'}).click();
+    await panel.getByRole('row',{name:/budget reserve lock wait/}).waitFor();
+    assert.deepEqual(await panel.getByRole('row',{name:/^provider/}).getByRole('cell').allTextContents(),['4','1','700','1,500.5']);
+    assert.match(await panel.getByRole('status').textContent(),/^Security plans: 4 runs sampled/);
+    assert.doesNotMatch(await panel.getByRole('status').textContent(),/Oldest update age/);
+    assert.equal(await panel.getByRole('row',{name:/ssh evidence/}).count(),0);
+    assert.equal(await panel.getByRole('table').getByText('Security plans').count(),1);
+    for(const width of [320,1440]){
+      await page.setViewportSize({width,height:900});
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+      await capture('ai-plan-timings-'+width);
+    }
+    await page.setViewportSize(originalViewport);
+    await activity.selectOption('release_configuration');
+    await panel.getByRole('button',{name:'Load timing summary'}).click();
+    await panel.getByRole('status').filter({hasText:'Release configuration reviews timing summary is unavailable'}).waitFor();
+    assert.equal(await panel.getByRole('table').isVisible(),false);
     await activity.selectOption('triage');
     await panel.getByRole('button',{name:'Load timing summary'}).click();
     await panel.getByRole('row',{name:/ssh evidence/}).waitFor();
@@ -85,7 +113,7 @@ module.exports=async(page,capture)=>{
     await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
     release();await response;
     assert.equal(await panel.count(),0);
-    assert.ok(purposes.every(p=>p==='triage'||p==='update_scoring'));
+    assert.ok(purposes.every(p=>['triage','update_scoring','security_plan','release_configuration'].includes(p)));
   }finally{
     release();await page.unroute(pattern,routeHandler);await page.setViewportSize(originalViewport);
   }

@@ -110,7 +110,18 @@ TIMING_STAGES = {'provider_admission','provider','receipt_persistence','usage_pe
 
 
 TIMING_SUMMARY_RUN_LIMIT = 100
-TIMING_SUMMARY_PURPOSES = ('triage', 'update_scoring')
+TIMING_SUMMARY_PURPOSES = ('triage', 'update_scoring', 'security_plan', 'release_configuration')
+# Planning runs record only the shared provider, budget-lock and persistence stages.
+_PLAN_TIMING_STAGES = frozenset({
+    'provider_admission', 'provider', 'receipt_persistence', 'usage_persistence', 'result_persistence', 'run',
+    'budget_reserve_lock_wait', 'budget_reserve_lock_hold', 'budget_reconcile_lock_wait', 'budget_reconcile_lock_hold',
+})
+TIMING_SUMMARY_STAGES = {
+    'triage': frozenset(TIMING_STAGES - {'oldest_update_age', 'host_activity_wait'}),
+    'update_scoring': frozenset(TIMING_STAGES),
+    'security_plan': _PLAN_TIMING_STAGES,
+    'release_configuration': _PLAN_TIMING_STAGES,
+}
 TIMING_SUMMARY_EVENT_LIMIT = 2048
 _TIMING_MESSAGE = re.compile(r'([a-z ]{1,32}): ([0-9]{1,16}\.[0-9]{3}) ms; outcome=(complete|error)')
 
@@ -118,7 +129,8 @@ _TIMING_MESSAGE = re.compile(r'([a-z ]{1,32}): ([0-9]{1,16}\.[0-9]{3}) ms; outco
 def triage_timing_summary(s, limit, purpose='triage'):
     """Summarize a bounded sample of retained timing events for one AI activity.
 
-    Process triage is the default; update scoring records the same stage events.
+    Process triage is the default. Update scoring records the same stage events;
+    security and release planning list only the stages their runs record.
     """
     if purpose not in TIMING_SUMMARY_PURPOSES:
         raise ValueError('unsupported timing summary purpose')
@@ -129,7 +141,7 @@ def triage_timing_summary(s, limit, purpose='triage'):
         .limit(limit)
         .cte('sampled_timing_runs')
     )
-    timing_stages = TIMING_STAGES if purpose == 'update_scoring' else TIMING_STAGES - {'oldest_update_age', 'host_activity_wait'}
+    timing_stages = TIMING_SUMMARY_STAGES[purpose]
     stage_names = {'timing_' + stage: stage for stage in sorted(timing_stages)}
     sampled_events = (
         select(AIEvent.id, AIEvent.run_id, AIEvent.stage, AIEvent.created,
