@@ -1,3 +1,9 @@
+## 1.226.3 — 2026-12-12
+
+1. [PR #2443](https://github.com/StealthCat/MrPatchy/pull/2443) — Store an administrator certificate watch list with a validated API.
+
+Integrated in [PR #2858](https://github.com/StealthCat/MrPatchy/pull/2858). Stores the administrator certificate watch list separately from other settings.
+
 ## 1.226.2 — 2026-12-12
 
 1. [PR #2525](https://github.com/StealthCat/MrPatchy/pull/2525) — Preview asset group membership and effective policy for stored servers.
