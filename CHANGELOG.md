@@ -1,3 +1,9 @@
+## 1.229.7 — 2026-12-12
+
+1. [PR #2303](https://github.com/StealthCat/MrPatchy/pull/2303) — Show syslog-ng package provenance in Startup Files.
+
+Integrated in [PR #2947](https://github.com/StealthCat/MrPatchy/pull/2947). Report syslog-ng package provenance from the reduced inventory.
+
 ## 1.229.6 — 2026-12-12
 
 1. [PR #2149](https://github.com/StealthCat/MrPatchy/pull/2149) — Verify the pam_namespace model from the installed Linux-PAM build.

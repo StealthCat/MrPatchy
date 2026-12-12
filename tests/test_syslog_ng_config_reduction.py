@@ -248,6 +248,9 @@ def test_agent_reduces_hashed_files_below_etc_syslog_ng_and_validates(tmp_path, 
             row['target'] = '/usr/share/syslog-ng/include/scl.conf'
     real['scope'] = ['/etc/syslog-ng']
     real['missing_roots'] = []
+    # On a dpkg host the agent also reports package evidence naming the temporary paths; that evidence is
+    # covered by tests/test_syslog_ng_dpkg.py.
+    real.pop('syslog_ng_dpkg', None)
     persistence.validate(real)
     assert all('syslog_ng' not in persistence.metadata(row) for row in real['entries'])
 
