@@ -25,6 +25,11 @@ never loaded. The derivative (Raspberry Pi) check comes from that summary's
 detected status; a summary that cannot rule a derivative out, or that describes
 a different inventory collection, sends the server to the needs-evidence list.
 
+Rows also carry the server's descriptive asset metadata (owner, site,
+criticality, environment) so the same queue can be grouped by owner, site or
+criticality (#2341). Metadata that fails validation is reported as invalid and
+grouped as unassigned; it is never guessed.
+
 Nothing here contacts a server or starts, schedules, authorizes or changes an
 upgrade.
 """
@@ -33,7 +38,7 @@ from datetime import date, datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import defer
 
-from . import os_lifecycle, os_lifecycle_notifications, os_upgrade
+from . import asset_groups, os_lifecycle, os_lifecycle_notifications, os_upgrade
 from .db import Host, Setting
 from target import release as release_rules
 
@@ -43,6 +48,11 @@ DEFAULT_LIMIT = 50
 # the same collection still matches within a millisecond.
 COLLECTED_TOLERANCE = 0.001
 PI_MESSAGE_PREFIX = 'Raspberry Pi OS major upgrades'
+
+GROUP_BY = ('release', 'owner', 'site', 'criticality')
+UNASSIGNED_LABELS = {'owner': 'No owner assigned', 'site': 'No site assigned',
+                     'criticality': 'No criticality assigned'}
+ASSET_FIELDS = ('owner', 'site', 'criticality', 'environment')
 
 PHASE_LABELS = {
     'ended': 'Vendor support ended',
@@ -145,20 +155,48 @@ def _page(items, limit, offset):
     return items[offset:offset + limit]
 
 
-def _groups(rows):
+def _asset(value):
+    """Return the descriptive metadata for one row; invalid stored metadata is never guessed."""
+    try:
+        asset = asset_groups.normalize_asset(value or {})
+    except ValueError:
+        return {**{field: '' for field in ASSET_FIELDS}, 'asset_valid': False}
+    return {**{field: asset[field] for field in ASSET_FIELDS}, 'asset_valid': True}
+
+
+def _group_key(row, group_by):
+    """Sort key placing each group contiguously; unassigned groups sort last."""
+    value = row[group_by]
+    if group_by == 'criticality':
+        rank = (len(asset_groups.CRITICALITIES) - asset_groups.CRITICALITIES.index(value)) if value else 99
+        return (rank, value)
+    return (0 if value else 1, value.casefold(), value)
+
+
+def _groups(rows, group_by='release'):
     groups = {}
     for row in rows:
-        key = (row['vendor'], row['release'])
-        group = groups.setdefault(key, {'vendor': row['vendor'], 'release': row['release'], 'label': row['label'],
-                                        'deadline': row['deadline'], 'candidate': row['candidate'], 'servers': []})
+        if group_by == 'release':
+            key = (row['vendor'], row['release'])
+            group = groups.setdefault(key, {'vendor': row['vendor'], 'release': row['release'], 'label': row['label'],
+                                            'deadline': row['deadline'], 'candidate': row['candidate'], 'servers': []})
+        else:
+            value = row[group_by]
+            group = groups.setdefault(value, {'group_by': group_by, 'value': value or None, 'assigned': bool(value),
+                                              'label': value or UNASSIGNED_LABELS[group_by],
+                                              'deadline': row['deadline'], 'releases': [], 'servers': []})
+            if row['label'] not in group['releases']:
+                group['releases'].append(row['label'])
         group['deadline'] = min(group['deadline'], row['deadline'])
         group['servers'].append(row)
     return list(groups.values())
 
 
 def build(session, now, max_age_seconds, warning_days, *, limit=DEFAULT_LIMIT, offset=0,
-          evidence_limit=DEFAULT_LIMIT, evidence_offset=0):
+          evidence_limit=DEFAULT_LIMIT, evidence_offset=0, group_by='release'):
     """Return the bounded report-only queue for enabled, non-deleted, enrolled servers."""
+    if group_by not in GROUP_BY:
+        raise ValueError('group_by must be one of ' + ', '.join(GROUP_BY))
     limit, evidence_limit = max(1, min(int(limit), MAX_LIMIT)), max(1, min(int(evidence_limit), MAX_LIMIT))
     offset, evidence_offset = max(0, int(offset)), max(0, int(evidence_offset))
     days = os_lifecycle_notifications.warning_days(warning_days)
@@ -174,14 +212,18 @@ def build(session, now, max_age_seconds, warning_days, *, limit=DEFAULT_LIMIT, o
         kind, item = classify(inventory, summary, now, max_age_seconds, days)
         if not kind:
             continue
-        item = {'host_id': host.id, 'name': host.name, 'state_seen': host.state, 'last_seen': host.last_seen, **item}
+        item = {'host_id': host.id, 'name': host.name, 'state_seen': host.state, 'last_seen': host.last_seen,
+                **item, **_asset(host.asset)}
         (queue if kind == 'queue' else evidence).append(item)
     queue.sort(key=lambda row: (row['deadline'], row['vendor'], row['release'], row['name'], row['host_id']))
+    if group_by != 'release':
+        # Stable sort: groups stay contiguous across pages and keep deadline order inside each group.
+        queue.sort(key=lambda row: _group_key(row, group_by))
     evidence.sort(key=lambda row: (row['coverage'], row['name'], row['host_id']))
     page = _page(queue, limit, offset)
     return {
         'generated_at': now, 'warning_days': days, 'catalog_reviewed': os_lifecycle.CATALOG_REVIEWED,
-        'total': len(queue), 'limit': limit, 'offset': offset, 'groups': _groups(page),
+        'total': len(queue), 'limit': limit, 'offset': offset, 'group_by': group_by, 'groups': _groups(page, group_by),
         'needs_evidence': {'total': len(evidence), 'limit': evidence_limit, 'offset': evidence_offset,
                            'items': _page(evidence, evidence_limit, evidence_offset)},
         'report_only': True,
