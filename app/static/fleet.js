@@ -202,7 +202,7 @@ function aiAdmissionControl(status){
 // Shared AI start gates (#727): renders the administrator-only control snapshot
 // from /api/settings/ai-control-status (#546). Display-only; never a promise that
 // a specific call will start.
-const AI_GATE_LABELS={paused:'Workspace AI paused',disabled:'Central AI disabled',configuration:'Configuration incomplete',credential:'Saved API key unreadable',pricing:'Verified pricing unavailable',provider_backoff:'Shared provider backoff',rate_throttle:'Smooth-rate throttle',daily_cap:'Daily spend cap'};
+const AI_GATE_LABELS={paused:'Workspace AI paused',disabled:'Central AI disabled',configuration:'Configuration incomplete',credential:'Saved API key unreadable',pricing:'Verified pricing unavailable',provider_backoff:'Shared provider backoff',rate_throttle:'Smooth-rate throttle',daily_cap:'Daily spend cap',daily_cap_below_minimum:'Daily cap below smallest call'};
 const aiGateTime=value=>Number.isFinite(value)&&value>0?date(value):null;
 function aiGateItems(blockers){
  return blockers.map(blocker=>{
