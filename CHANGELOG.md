@@ -1,3 +1,9 @@
+## 1.229.1 — 2026-12-12
+
+1. [PR #2455](https://github.com/StealthCat/MrPatchy/pull/2455) — Collect administrator-listed certificate files read-only through the bridge.
+
+Integrated in [PR #2935](https://github.com/StealthCat/MrPatchy/pull/2935). Read only administrator-listed certificate paths via updated bridges.
+
 ## 1.229.0 — 2026-12-12
 
 1. [PR #2477](https://github.com/StealthCat/MrPatchy/pull/2477) — Store and show SELinux/AppArmor posture results for each server.
