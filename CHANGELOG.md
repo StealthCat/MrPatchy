@@ -1,3 +1,9 @@
+## 1.228.6 — 2026-12-12
+
+1. [PR #2181](https://github.com/StealthCat/MrPatchy/pull/2181) — Show the backend of a withheld CUPS DeviceURI from its scheme.
+
+Integrated in [PR #2909](https://github.com/StealthCat/MrPatchy/pull/2909). Show the CUPS backend scheme while keeping device addresses private.
+
 ## 1.228.5 — 2026-12-12
 
 1. [PR #2272](https://github.com/StealthCat/MrPatchy/pull/2272) — Feed the verified running systemd release into the specifier gate.
