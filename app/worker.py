@@ -761,7 +761,9 @@ def execute_locked(job_id):
             if eligible is not None:
                 job.state='queued';job.next_at=eligible
                 job.payload={**job.payload,'_ai_deferred':True}
-                job.output=('AI planning remains queued until '+('the saved shared eligibility time.' if eligible else 'AI is resumed for this server and globally.'))
+                # A daily-cap headroom wait names the plan's quote and the reset (#2743).
+                job.output=(ai_budget.plan_headroom_explanation(e) or
+                    'AI planning remains queued until '+('the saved shared eligibility time.' if eligible else 'AI is resumed for this server and globally.'))
                 audit(s,'deferred '+job.action,job.host_id+' controlled AI wait')
                 s.commit();return
             uncertain=mutation_outcome_uncertain(mutation_stage,e)

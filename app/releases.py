@@ -285,7 +285,8 @@ def build(s,host,identifier):
         eligible=None if over_cap else ai.defer_until(error)
         if over_cap:error=ValueError(over_cap)
         if eligible is not None:
-            store(row,plan);row.state='planning';row.error=getattr(error,'diagnostic',str(error))[:1000];s.commit()
+            store(row,plan);row.state='planning'
+            row.error=(ai_budget.plan_headroom_explanation(error) or getattr(error,'diagnostic',str(error)))[:1000];s.commit()
             raise
         plan['blockers'].append(str(error)[:1000])
     finally:
