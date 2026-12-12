@@ -8,7 +8,7 @@ import httpx
 from sqlalchemy import String,Text,Double,select,func,or_
 from sqlalchemy.orm import Mapped,mapped_column
 from . import ai_policy_repair_notifications
-from . import ai_budget,ai_control_migration,ai_credential_notifications,ai_pricing,budget_headroom_notifications,host_lifecycle,notifications,os_upgrade,scoring_block_notifications,triage_block_notifications
+from . import ai_budget,ai_control_migration,ai_credential_notifications,ai_pricing,budget_deferral_notifications,budget_headroom_notifications,host_lifecycle,notifications,os_upgrade,scoring_block_notifications,triage_block_notifications
 from .db import Base,Session,Setting,Host,Package,Job,config
 from .security import unseal
 
@@ -307,12 +307,17 @@ def collect_alerts(now=None,observing_since=None):
                 try:_operational_notification(s,host_id,kind,message,now)
                 except ValueError:logging.getLogger(__name__).warning('Skipped in-app notification for %s alert on %s',kind,host_id)
         # In-app only: an unusable saved key stops every paid AI path before sending.
-        ai_credential_notifications.publish(s,cfg,now)
+        key_unusable=ai_credential_notifications.publish(s,cfg,now)
         ai_policy_repair_notifications.publish(s,cfg,now)
         ai_budget.publish_unpriced_model_notification(s,cfg,now)
         _pricing_catalog_alert(s,cfg,record,now)
         ai_budget.publish_cap_notification(s,cfg,now)
-        budget_headroom_notifications.publish(s,cfg,now)
+        # One read serves both headroom notices (#819, #2721).
+        headroom_notice,deferral_notice=budget_deferral_notifications.lookup(s)
+        budget_headroom_notifications.publish(s,cfg,now,headroom_notice)
+        # In-app only: a queued investigation whose own quote exceeds the headroom (#2721).
+        # Reuses the saved-key state above, so a missing key is never reported as a budget wait.
+        budget_deferral_notifications.publish(s,cfg,now,deferral_notice,key_usable=not key_unusable)
         # In-app only: blocked triage already shows on the Investigations status card.
         triage_block_notifications.publish(s,cfg,now)
         scoring_block_notifications.publish(s,cfg,now)
