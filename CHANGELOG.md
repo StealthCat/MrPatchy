@@ -1,3 +1,9 @@
+## 1.227.5 — 2026-12-12
+
+1. [PR #2197](https://github.com/StealthCat/MrPatchy/pull/2197) — Wait briefly for the AI admission lock in administrator investigation actions.
+
+Integrated in [PR #2878](https://github.com/StealthCat/MrPatchy/pull/2878). Administrator actions use a bounded wait while worker lease renewal retains its safety margin.
+
 ## 1.227.4 — 2026-12-12
 
 1. [PR #2165](https://github.com/StealthCat/MrPatchy/pull/2165) — Validate an AI triage lease with one claim read and one settings read.
