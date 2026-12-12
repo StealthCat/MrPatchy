@@ -15,7 +15,7 @@ import base64
 import binascii
 import hashlib
 import posixpath
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from cryptography import x509
@@ -193,7 +193,8 @@ def classify(
         fingerprint = hashlib.sha256(cert.public_bytes(Encoding.DER)).hexdigest()
     except Exception:  # noqa: BLE001 - any parse failure is unknown, never valid
         return _result(path, 'unknown', 'unparseable', collected_at)
-    current = datetime.fromtimestamp(current_time, tz=timezone.utc)
+    # The accepted range extends through year 9999, beyond Windows gmtime.
+    current = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=current_time)
     remaining = (not_after - current).total_seconds()
     days = int(remaining // 86400)
     if current < not_before:
