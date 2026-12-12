@@ -1,3 +1,9 @@
+## 1.228.13 — 2026-12-12
+
+1. [PR #2161](https://github.com/StealthCat/MrPatchy/pull/2161) — Read /etc/gitconfig includes below /etc and evaluate them in Startup Files.
+
+Integrated in [PR #2923](https://github.com/StealthCat/MrPatchy/pull/2923). Evaluate bounded /etc system Git configuration includes in Startup Files.
+
 ## 1.228.12 — 2026-12-12
 
 1. [PR #2283](https://github.com/StealthCat/MrPatchy/pull/2283) — Report who runs lvmlockctl --kill and how it reads the kill command.
