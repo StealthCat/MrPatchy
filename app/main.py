@@ -27,7 +27,7 @@ from .db import Session, engine, Host, Package, Behavior, Job, Setting, Audit, I
 from .security import password_hash, verify, token_hash, seal, needs_rehash, derive_key
 from . import ssh, apt, worker, tls, scheduling, ai, ai_runs, update_scores, install_times, package_history, packages as package_backend
 from . import ai_connection_inventory as ai_connections
-from . import asset_groups, host_assets
+from . import asset_group_preview, asset_groups, host_assets
 from . import service_tokens
 from starlette.concurrency import run_in_threadpool
 from .http_security import RequestSizeLimit
@@ -672,6 +672,13 @@ def host_asset_update(host_id:str,body:host_assets.AssetUpdate,user=Depends(admi
         result=host_assets.replace(s,host_id,body.expected_revision,body.asset.model_dump(),user['username'])
         s.commit()
         return result
+
+
+@app.post('/api/asset-groups/preview')
+def asset_group_preview_view(body:asset_group_preview.PreviewInput,user=Depends(admin_user)):
+    """Read-only draft group membership and effective-policy preview; persists and starts nothing (#2523)."""
+    with Session() as s:
+        return asset_group_preview.preview(s,body)
 
 
 @app.get('/api/os-lifecycle/migration-queue')

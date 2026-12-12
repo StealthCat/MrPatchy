@@ -19,6 +19,7 @@ EXPECTED_ROLES = {
     ('GET','/api/python-packages'):'viewer',
     ('GET','/api/python-dependency-coverage'):'viewer',
     ('PUT','/api/hosts/{host_id}/asset'):'admin',
+    ('POST','/api/asset-groups/preview'):'admin',
     ('GET','/'):'public',
     ('GET','/api/ai/known-good/summary'):'admin',
     ('GET','/api/ai/known-good/lookups'):'admin',
