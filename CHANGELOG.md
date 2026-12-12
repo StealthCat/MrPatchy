@@ -1,3 +1,9 @@
+## 1.224.10 — 2026-12-12
+
+1. [PR #2750](https://github.com/StealthCat/MrPatchy/pull/2750) — Show AI stage timing percentiles for security plans and release configuration reviews.
+
+Integrated in [PR #2844](https://github.com/StealthCat/MrPatchy/pull/2844). Adds stage timing percentiles for security plans and release configuration reviews while retaining server-scoped timings.
+
 ## 1.224.9 — 2026-12-12
 
 1. [PR #2567](https://github.com/StealthCat/MrPatchy/pull/2567) — Add a pure Azure run-command cleanup and retention contract.
