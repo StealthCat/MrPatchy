@@ -1,3 +1,9 @@
+## 1.227.7 — 2026-12-12
+
+1. [PR #2211](https://github.com/StealthCat/MrPatchy/pull/2211) — Persist follow-up AI evidence without the fleet admission lock.
+
+Integrated in [PR #2882](https://github.com/StealthCat/MrPatchy/pull/2882). Persists follow-up evidence with a lease ownership check.
+
 ## 1.227.6 — 2026-12-12
 
 1. [PR #2192](https://github.com/StealthCat/MrPatchy/pull/2192) — Reject a closed AI rate gate without the fleet admission lock.
