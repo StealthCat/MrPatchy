@@ -346,8 +346,12 @@ def _config_files(fs: _FS, name: str) -> list[str]:
 
 
 def _read_main(ctx: _Ctx) -> tuple[_Parser, list[str]]:
+    return read_files(ctx, _config_files(ctx.fs, 'jail'))
+
+
+def read_files(ctx: _Ctx, config_files: list[str]) -> tuple[_Parser, list[str]]:
+    """``SafeConfigParserWithIncludes.read`` over ``config_files`` and their includes."""
     main = _Parser(ctx)
-    config_files = _config_files(ctx.fs, 'jail')
     full = ctx.includes(config_files, []) if config_files else []
     loaded = []
     for path in full:
