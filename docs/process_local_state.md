@@ -68,6 +68,9 @@ controller: package-ownership lookups and their failure backoff
 | `app/main.py` | `login_account_failures` | dict | correctness_risk | Failures per account by address for spread-guessing detection | Guessing spread across controllers can stay below the per-controller threshold |
 | `app/main.py` | `login_account_next_sweep` | global | correctness_risk | Next sweep of expired account-failure entries | Part of the per-controller login throttle above |
 | `app/plan_notifications.py` | `_cursors` | dict | safe_per_process | Leader-local keyset cursors for bounded notification scans | Runs on the elected leader only; a restart or leader change starts a new rotation by design |
+| `app/readiness.py` | `_lock` | lock | safe_per_process | Readiness probe handoff | Each process coordinates only its own callers |
+| `app/readiness.py` | `_inflight` | global | safe_per_process | Active probe future | Concurrent checks in this controller share a local result |
+| `app/readiness.py` | `_schema_verified_at` | global | safe_per_process | Last successful schema check | A short local cache limits repeated probes for this controller |
 | `app/repository_verification.py` | `_owner_cache` | dict | needs_shared_state | Package-ownership hints per server and path (TTL) | Each controller repeats the same SSH ownership lookups; the values are untrusted hints |
 | `app/repository_verification.py` | `_owner_failures` | dict | needs_shared_state | Ownership lookup failure backoff per server | Each controller relearns the 30-minute backoff, so a failing server is probed once per controller |
 | `app/repository_verification.py` | `_owner_lock` | lock | safe_per_process | Owner cache and failure map | Guards only the process-local maps above |
