@@ -13,7 +13,7 @@ import hashlib
 
 from sqlalchemy import and_, func, or_, select
 
-from . import ai_policy, ai_retry, host_lifecycle, notifications
+from . import ai_policy, ai_retry, ai_retry_wording, host_lifecycle, notifications
 from .db import Behavior
 
 IDENTITY = dict(source='ai-triage', kind='configuration-blocked',
@@ -28,7 +28,9 @@ RESOLVED = 'No process investigation remains blocked by the earlier non-transien
 
 
 RETRY_LIMIT = 200
-RETRY_ANALYSIS = 'Retry requested by an administrator; hourly limits still apply.'
+def retry_analysis(mode):
+    """Investigation text stored when an administrator retries it under ``mode``."""
+    return 'Retry requested by an administrator. ' + ai_retry_wording.still_applies(mode)
 
 
 def _blocked(signature, now):
@@ -75,7 +77,7 @@ def retry_candidates(session, now, limit=RETRY_LIMIT, ids=None, host_id=None):
     return list(session.execute(query))
 
 
-def retry(session, ids, now):
+def retry(session, ids, now, mode):
     """Re-queue the given candidates exactly like single-item retry. Returns the count.
 
     The caller holds the ``ai-triage`` lock and the rows' ``queue`` activity
@@ -86,11 +88,12 @@ def retry(session, ids, now):
     """
     current = [row_id for row_id, _ in retry_candidates(session, now, limit=len(ids), ids=ids)] if ids else []
     retried = 0
+    analysis = retry_analysis(mode)
     for row in session.scalars(select(Behavior).where(Behavior.id.in_(current))):
         ai_retry.manual(session, row, now)
         row.attempted = 0
         row.verdict = 'pending'
-        row.analysis = RETRY_ANALYSIS
+        row.analysis = analysis
         retried += 1
     return retried
 
