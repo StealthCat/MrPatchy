@@ -223,6 +223,7 @@ def build(session, now, max_age_seconds, warning_days, *, limit=DEFAULT_LIMIT, o
     page = _page(queue, limit, offset)
     return {
         'generated_at': now, 'warning_days': days, 'catalog_reviewed': os_lifecycle.CATALOG_REVIEWED,
+        'catalog_revision': os_lifecycle.CATALOG_REVISION,
         'total': len(queue), 'limit': limit, 'offset': offset, 'group_by': group_by, 'groups': _groups(page, group_by),
         'needs_evidence': {'total': len(evidence), 'limit': evidence_limit, 'offset': evidence_offset,
                            'items': _page(evidence, evidence_limit, evidence_offset)},
