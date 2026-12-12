@@ -1,3 +1,11 @@
+## 1.227.0 — 2026-12-12
+
+1. [PR #2123](https://github.com/StealthCat/MrPatchy/pull/2123) — Count distinct declared controller and worker hosts in HA readiness.
+2. [PR #2120](https://github.com/StealthCat/MrPatchy/pull/2120) — Show effective deployment mode and unsupported HA gaps in deployment health.
+3. [PR #2122](https://github.com/StealthCat/MrPatchy/pull/2122) — Record declared host identity and show controller/worker host placement.
+
+Integrated in [PR #2868](https://github.com/StealthCat/MrPatchy/pull/2868). Shows configured deployment mode, uncovered HA requirements and distinct declared hosts alongside controller eligibility. This is read-only and does not change routing.
+
 ## 1.226.7 — 2026-12-12
 
 1. [PR #2479](https://github.com/StealthCat/MrPatchy/pull/2479) — Honor an Idempotency-Key on host queue actions with a durable replay record.
