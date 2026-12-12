@@ -55,15 +55,6 @@ def assert_headroom_output(output):
     assert 'saved shared eligibility time' not in output
 
 
-def assert_detailed_output(output):
-    assert 'conservative reservation of $' in output
-    assert 'shared daily AI spend cap' in output
-    assert 'Nothing was reserved or sent' in output
-    assert 'stays queued until the reset at 2026-11-01T00:00:00Z' in output
-    assert 'not a provider invoice' in output
-    assert 'saved shared eligibility time' not in output
-
-
 def test_security_plan_headroom_deferral_names_the_cap_and_reset(admin, clock, monkeypatch):
     configure(Decimal(1))
     spend('0.999999')
@@ -74,12 +65,13 @@ def test_security_plan_headroom_deferral_names_the_cap_and_reset(admin, clock, m
         job = session.get(Job, job_id)
         assert job.state == 'queued' and job.next_at == pytest.approx(RESET, abs=1)
         assert job.payload['_ai_deferred'] is True
-        assert_detailed_output(job.output)
+        assert_headroom_output(job.output)
+        assert '$0.000001 of the $1.0000 daily cap' in job.output
     assert ledger_rows() == []
     # The job read API returns the stored explanation unchanged.
     result = admin.get('/api/jobs/' + job_id + '?host_id=cap-plan').json()
     assert result['ai_deferred'] is True
-    assert_detailed_output(result['output'])
+    assert_headroom_output(result['output'])
 
 
 def seed_startup_plan():
@@ -129,8 +121,8 @@ def test_release_plan_headroom_deferral_names_amounts_when_admission_reports_the
         job = session.get(Job, job_id)
         assert job.state == 'queued' and job.next_at == RESET
         assert job.payload['_ai_deferred'] is True
-        assert_detailed_output(job.output)
-        assert '$0.042, more than the $0.01 that remained of the shared daily AI spend cap of $1 (Europe/Paris day)' in job.output
+        assert_headroom_output(job.output)
+        assert 'This plan needs $0.0420; $0.0100 of the $1.0000 daily cap (Europe/Paris day) remained' in job.output
 
 
 def test_rate_wait_keeps_the_generic_output(admin, monkeypatch):

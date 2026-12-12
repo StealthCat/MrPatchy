@@ -615,34 +615,3 @@ def plan_cap_exceeded(error):
     return (f'The daily spend cap (${cap:.4f}) is smaller than this AI plan\'s conservative reservation '
         f'(${quote:.4f}), so it can never be admitted. Nothing was reserved or sent. Raise the cap or change the '
         'model, then queue the plan again.')
-
-
-def plan_headroom_explanation(error):
-    """Return why an AI plan waits for daily-cap headroom, or None (#2743).
-
-    Only a refusal whose quote fits the whole cap carries ``headroom_wait`` (#2733).
-    Rate and provider waits, pauses and malformed details keep the generic text.
-    """
-    from .ai import AIError
-    if not isinstance(error,AIError) or not error.policy_wait or getattr(error,'cap_exceeded',None) is not None:
-        return None
-    wait=getattr(error,'headroom_wait',None)
-    if not isinstance(wait,dict):return None
-    try:
-        quote,remaining,cap=(wait[key] for key in ('quote','remaining','cap'))
-        if not all(isinstance(v,Decimal) and v.is_finite() for v in (quote,remaining,cap)):
-            return None
-        if not 0 <= remaining < quote <= cap:return None
-        zone=wait['timezone']
-        if not isinstance(zone,str) or not zone.strip() or len(zone)>64:return None
-        instant=wait['reset']
-        if type(instant) not in (int,float) or instant<=0 or instant!=getattr(error,'budget_wait_until',instant):
-            return None
-        reset=datetime.fromtimestamp(instant,timezone.utc).isoformat().replace('+00:00','Z')
-        return (f'This AI plan needs a conservative reservation of ${_money(quote)}, more than the '
-            f'${_money(remaining)} that remained of the shared daily AI spend cap of ${_money(cap)} '
-            f'({zone} day) at admission. Nothing was reserved or sent. The plan stays queued until the reset at '
-            f'{reset}, enough budget is released, or an administrator changes the cap or mode. '
-            'Amounts are local estimates, not a provider invoice.')
-    except (KeyError,TypeError,ValueError,OverflowError,OSError,ArithmeticError):
-        return None

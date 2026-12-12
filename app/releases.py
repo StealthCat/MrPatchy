@@ -8,7 +8,7 @@ import subprocess
 import tarfile
 import time
 from urllib.parse import urlsplit
-from . import ai, ai_budget
+from . import ai, ai_budget, plan_deferral
 from . import apt,ssh
 from .db import Base,Setting,config
 from sqlalchemy.orm import Mapped,mapped_column
@@ -286,7 +286,11 @@ def build(s,host,identifier):
         if over_cap:error=ValueError(over_cap)
         if eligible is not None:
             store(row,plan);row.state='planning'
-            row.error=(ai_budget.plan_headroom_explanation(error) or getattr(error,'diagnostic',str(error)))[:1000];s.commit()
+            # A daily-cap headroom wait stores the same explanation as the plan job (#2743, #2745).
+            explained=plan_deferral.output(error,eligible)
+            if explained in (plan_deferral.GENERIC_TIMED,plan_deferral.GENERIC_PAUSED):
+                explained=getattr(error,'diagnostic',str(error))
+            row.error=explained[:1000];s.commit()
             raise
         plan['blockers'].append(str(error)[:1000])
     finally:
