@@ -4767,6 +4767,82 @@ def parse_dhcpd(data):
     return result
 
 
+# Files dhcpd.conf includes (#1593 increment 8). For each retained `include "path";` statement in a reduced
+# /etc/dhcp/dhcpd.conf or /etc/ltsp/dhcpd.conf whose kept target is an already normalised absolute path below
+# /etc (dhcpd does not resolve relative targets, so app/dhcpd_execute reports those as gaps), the agent opens
+# that one file read-only (every ancestor and the file itself with O_NOFOLLOW, identity re-checked, the
+# DHCPD_TEXT_LIMIT size limit) and reduces it with parse_dhcpd, so only the values the contract reads leave
+# the server. Includes inside included files are followed the same way, depth first in the order dhcpd reads
+# them, to app/dhcpd_execute.MAX_INCLUDE_DEPTH levels and DHCPD_INCLUDES files in all; each path is read once.
+# Other paths and symlinks are never opened, and nothing is run. app/persistence.dhcpd_include_paths recomputes
+# the same sequence from the reported tokens.
+DHCPD_INCLUDES = 32
+DHCPD_INCLUDE_DEPTH = 8
+DHCPD_INCLUDE_ROOT = '/etc/'
+DHCPD_INCLUDE_TOKENS = 40000  # all included files together; a later file past it is reported as unknown
+
+
+def dhcpd_include_target(value):
+    """The include target the agent may open, or None."""
+    if not isinstance(value,str) or not value.startswith(DHCPD_INCLUDE_ROOT) or '\x00' in value or len(value)>4096:return None
+    parts=value.split('/')[1:]
+    if len(parts)<2 or any(p in ('','.','..') for p in parts):return None
+    return value
+
+
+def dhcpd_include_values(report):
+    """The kept include targets of one reduced report, in file order."""
+    if not report or not report.get('parsed'):return
+    tokens=report['tokens'];keep=dhcpd_retained([(kind,value,line) for line,kind,value in tokens])[0]
+    for index,(_,kind,value) in enumerate(tokens[:-1]):
+        nxt=tokens[index+1]
+        if kind=='name' and value.lower()=='include' and nxt[1]=='string' and keep[index+1]:yield nxt[2]
+
+
+def read_dhcpd_include(value,deadline):
+    """Read one included dhcpd configuration file without following any symlink: (state, reduced report or None)."""
+    path=Path(value);fd=None
+    if time.monotonic()>deadline:return 'unknown',None
+    try:
+        with scan_root(path.parent) as parent:
+            before=os.stat(path.name,dir_fd=parent,follow_symlinks=False)
+            if stat.S_ISLNK(before.st_mode):return 'unknown',None
+            if not stat.S_ISREG(before.st_mode):return 'not_regular',None
+            if before.st_size>DHCPD_TEXT_LIMIT:return 'regular',parse_dhcpd(b'\x00')
+            fd=os.open(path.name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=parent)
+            opened=os.fstat(fd)
+            if (before.st_dev,before.st_ino)!=(opened.st_dev,opened.st_ino):return 'unknown',None
+            content=bytearray()
+            bounded_fd_sha256(fd,DHCPD_TEXT_LIMIT,TimeoutError,'dhcpd include read budget exhausted',deadline=deadline,sink=content.extend)
+            after=os.fstat(fd)
+            if (before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=(after.st_size,after.st_mtime_ns,after.st_ctime_ns):return 'unknown',None
+    except FileNotFoundError:return 'absent',None
+    except (OSError,ValueError,TimeoutError):return 'unknown',None
+    finally:
+        if fd is not None:os.close(fd)
+    return 'regular',parse_dhcpd(bytes(content))
+
+
+def dhcpd_includes(report,path,deadline,read=read_dhcpd_include):
+    """The files a reduced dhcpd configuration includes, depth first in dhcpd's reading order and bounded."""
+    out=[];seen={path};budget=[DHCPD_INCLUDE_TOKENS]
+    def walk(current,depth):
+        if depth>DHCPD_INCLUDE_DEPTH:return
+        for value in dhcpd_include_values(current):
+            target=dhcpd_include_target(value)
+            if target is None or target in seen:continue
+            if len(out)>=DHCPD_INCLUDES:return
+            seen.add(target)
+            state,included=read(target,deadline)
+            if included is not None:
+                if len(included['tokens'])>budget[0]:state,included='unknown',None
+                else:budget[0]-=len(included['tokens'])
+            out.append({'path':target,'state':state,'dhcpd':included})
+            if included is not None:walk(included,depth+1)
+    walk(report,1)
+    return out
+
+
 # ISC dhcpd command line (#1593 increment 5): /etc/default/isc-dhcp-server is reduced, from the exact
 # hashed bytes, with the plain NAME=value rules of app/dhcpd_command_line.parse_defaults. Only the variable
 # names and the INTERFACESv4/INTERFACESv6 values (the words the packaged unit appends to dhcpd's argv) are
@@ -5771,6 +5847,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 row['collectd']=parse_collectd(bytes(content),deadline)
             if dhcpd and row['kind']=='regular':
                 row['dhcpd']=parse_dhcpd(bytes(content))
+                row['dhcpd_includes']=dhcpd_includes(row['dhcpd'],str(path),deadline)
             if dhcpd_defaults and row['kind']=='regular':
                 row['dhcpd_defaults']=parse_dhcpd_defaults(bytes(content))
             if samba and row['kind']=='regular':
