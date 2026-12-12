@@ -3443,11 +3443,15 @@ def retry_blocked_investigations(user=Depends(admin_user)):
 
 @app.get('/api/hosts/{host_id}/investigations/blocked')
 def host_blocked_investigations(host_id:str,user=Depends(admin_user)):
-    """Count one server's investigations blocked under the current AI configuration (#946)."""
+    """Count one server's investigations blocked under the current AI configuration (#946).
+
+    ``admission_mode`` lets the server tab's retry help name only the saved
+    mode's usage controls, as the fleet status does (#2789)."""
     from . import triage_block_notifications as blocked
     with Session() as s:
-        host_or_404(s,host_id)
-        return {'blocked':blocked.blocked_count(s,time.time(),host_id)[0] if config(s).get('ai_enabled') else 0}
+        host_or_404(s,host_id);cfg=config(s)
+        return {'blocked':blocked.blocked_count(s,time.time(),host_id)[0] if cfg.get('ai_enabled') else 0,
+                'admission_mode':cfg['ai_control_mode']}
 
 @app.post('/api/hosts/{host_id}/investigations/blocked/retry')
 def retry_host_blocked_investigations(host_id:str,user=Depends(admin_user)):

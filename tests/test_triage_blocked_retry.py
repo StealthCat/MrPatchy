@@ -156,14 +156,24 @@ HOST_COUNT = '/api/hosts/{}/investigations/blocked'
 
 
 def test_host_count_is_scoped_to_one_server(blocked):
-    assert blocked.get(HOST_COUNT.format('one')).json() == {'blocked': 1}
-    assert blocked.get(HOST_COUNT.format('two')).json() == {'blocked': 1}
+    assert blocked.get(HOST_COUNT.format('one')).json()['blocked'] == 1
+    assert blocked.get(HOST_COUNT.format('two')).json()['blocked'] == 1
     assert blocked.get(HOST_COUNT.format('missing')).status_code == 404
     with Session() as s:
         row = s.get(Setting, 'config')
         row.value = {**row.value, 'ai_enabled': False}
         s.commit()
-    assert blocked.get(HOST_COUNT.format('one')).json() == {'blocked': 0}
+    assert blocked.get(HOST_COUNT.format('one')).json()['blocked'] == 0
+
+
+def test_host_count_reports_the_saved_admission_mode(blocked):
+    # The server tab names only this mode's usage controls in its retry help (#2789).
+    for mode in ('legacy', 'rate', 'daily_cap', 'rate_and_daily', 'unthrottled'):
+        with Session() as s:
+            row = s.get(Setting, 'config')
+            row.value = {**row.value, 'ai_control_mode': mode}
+            s.commit()
+        assert blocked.get(HOST_COUNT.format('one')).json() == {'blocked': 1, 'admission_mode': mode}
 
 
 def test_host_retry_requeues_only_that_server_without_a_provider_call(blocked, monkeypatch):
@@ -176,7 +186,7 @@ def test_host_retry_requeues_only_that_server_without_a_provider_call(blocked, m
     assert calls == []
     assert states() == {'one': ('pending', None), 'two': ('error', 'blocked')}
     assert blocked_now() == 1
-    assert blocked.get(HOST_COUNT.format('one')).json() == {'blocked': 0}
+    assert blocked.get(HOST_COUNT.format('one')).json()['blocked'] == 0
     with Session() as s:
         entries = list(s.scalars(select(Audit).where(Audit.action == ACTION)))
         assert len(entries) == 1 and entries[0].detail.endswith('re-queued 1 blocked investigation(s) on one')

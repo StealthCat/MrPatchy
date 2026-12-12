@@ -527,13 +527,21 @@ function investigationFilter(cachedOnly){return `<div class="toolbar investigati
 // Navigation scrolls to the top, so the refocus after a change scrolls the control back into view,
 // and again once the start-gates card above it has loaded and moved it.
 function bindInvestigationFilter(root,base){const select=root.querySelector('#investigation-filter');if(!select)return;const target=investigationFilterFocus;investigationFilterFocus=null;const refocused=target===location.hash;if(refocused)select.focus();select.onchange=()=>{const next=base+(select.value==='cached'?'/cached':'');investigationFilterFocus=next;location.hash=next;};return refocused?select:null;}
+// Name only the saved AI control mode's usage controls (#2789), in the same words
+// as the server's retry confirmation (app/ai_retry_wording.py, #2787). Hourly
+// limits exist only in legacy mode; an unknown or missing mode stays generic.
+const AI_RETRY_MODE_CONTROLS={legacy:'legacy hourly limits',rate:'the shared rate throttle',daily_cap:'the daily spend cap',rate_and_daily:'the shared rate throttle and daily spend cap'};
+function aiRetryStillApplies(mode){
+ if(mode==='unthrottled')return 'Mr Patchy rate and spend limits are off (Unthrottled); AI pause, data sharing and provider limits still apply.';
+ return `AI pause, data sharing, provider limits and ${typeof mode==='string'&&Object.hasOwn(AI_RETRY_MODE_CONTROLS,mode)?AI_RETRY_MODE_CONTROLS[mode]:'the configured AI usage limits'} still apply.`;
+}
 // Fleet Investigations offers one administrator retry for every investigation
 // blocked under the current AI configuration (#934). It sends no provider request;
-// pause, data sharing and shared admission still decide when each one runs.
+// pause, data sharing and the saved mode's usage controls still decide when each one runs.
 function retryBlockedInvestigations(status,hostId=null){
  const count=status?.blocked;
  if(!isAdmin()||!Number.isInteger(count)||count<1)return '';
- return `<div class="actions" id="retry-blocked-investigations"><button data-action="retry-blocked-investigations"${hostId?` data-host="${esc(hostId)}"`:''}>Retry blocked investigations</button><p class="help">${count} investigation${count===1?' is':'s are'} blocked${hostId?' on this server':''} after a non-transient failure. Each investigation\'s retry reason names the cause. Retry after correcting the provider account, key or model when that is the cause; evidence too large to share fails again and needs manual review. No provider request is sent now; AI pause, data sharing and shared rate and daily-cap admission still apply.</p></div>`;
+ return `<div class="actions" id="retry-blocked-investigations"><button data-action="retry-blocked-investigations"${hostId?` data-host="${esc(hostId)}"`:''}>Retry blocked investigations</button><p class="help">${count} investigation${count===1?' is':'s are'} blocked${hostId?' on this server':''} after a non-transient failure. Each investigation\'s retry reason names the cause. Retry after correcting the provider account, key or model when that is the cause; evidence too large to share fails again and needs manual review. No provider request is sent now; ${esc(aiRetryStillApplies(status.admission?.mode??status.admission_mode))}</p></div>`;
 }
 // Page 2 and later have their own address (#974): <view>[/cached]/page/<n>. Page 1 keeps the bare
 // view address, so reloads, Back/Forward and shared links reproduce the page as well as the filter.
