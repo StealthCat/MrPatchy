@@ -1,3 +1,15 @@
+## 1.216.3 — 2026-12-12
+
+1. [PR #2741](https://github.com/StealthCat/MrPatchy/pull/2741): Triage investigations whose follow-up or actual first-stage reservation exceeds the whole daily cap now block immediately under the current signature instead of waiting for reset; the reason names cap and reservation, and distinguishes an already-sent first-stage call from a call not sent. Remaining-headroom refusals retain their reset wait. Compatibility: an already-deferred subject becomes blocked on its next retry, as the existing admission preflight does. Limits: no schema, role, scheduling, notification-producer or response-authorization change. (Fixes #2738.)
+
+## 1.216.2 — 2026-12-12
+
+1. [PR #2740](https://github.com/StealthCat/MrPatchy/pull/2740): AI control status now reports a daily cap below the smallest paid-call reservation as an indefinite `daily_cap_below_minimum` blocker, prevents starts, and explains that reset will not help; the headroom notice no longer repeats each day. Caps that only lack remaining headroom retain their reset wait. Compatibility: API clients may see the additive blocker code, and an existing below-minimum notice may be republished once with updated wording. Limits: no schema, admission, reservation, role, scheduling or response-authorization change. (Fixes #2737.)
+
+## 1.216.1 — 2026-12-12
+
+1. [PR #2736](https://github.com/StealthCat/MrPatchy/pull/2736): AI security and startup plans whose own conservative reservation exceeds the whole daily spend cap now fail once, and release plans become blocked, with an explanation naming the cap and quote; they no longer re-queue at every reset. Plans that exceed only remaining headroom still wait for reset. Compatibility: an already queued plan with an impossible whole-cap reservation fails or blocks on its next run after reset and must be explicitly queued again after settings are corrected. Limits: no schema, API, role, scheduling or response-authorization change; batch splitting remains out of scope. (Fixes #2734.)
+
 ## 1.216.0 — 2026-12-12
 
 1. [PR #2635](https://github.com/StealthCat/MrPatchy/pull/2635): Adds a pure, bounded workload-to-process attribution contract that links only matching boot ID, PID namespace, PID and start time, carries inventory gaps forward, and reports malformed workload rows instead of aborting valid-peer attribution. Compatibility: additive, unwired code; no schema, API, authentication, scheduling, collector, UI or response-authorization change. Limits: the contract is not connected to the collector, storage, API or UI; per-PID collection, service attribution and dependency/SBOM/advisory work remain in #336. (Fixes #2577; Fixes #2626.)

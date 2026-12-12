@@ -12,7 +12,7 @@ import re
 from sqlalchemy import select, delete, update
 from . import host_lifecycle,response_status,worker_health, app_probes, notifications
 from .db import Session, Host, Package, Behavior, Job, Setting, InventoryRevision, Observation, config, audit
-from . import ai_transport, ai_policy, incidents, apt, ssh, operations, releases, scheduling, ai, ai_runs, ai_retry, package_history, update_scores, packages as package_backend  # noqa: F401 (tests reach worker.incidents and worker.apt)
+from . import ai_transport, ai_policy, incidents, apt, ssh, operations, releases, scheduling, ai, ai_budget, ai_runs, ai_retry, package_history, update_scores, packages as package_backend  # noqa: F401 (tests reach worker.incidents and worker.apt)
 from target.bridge import AGENT_FILES, AGENT_DROPIN
 from .agent_spool_health import counter_epoch
 from .security import unseal
@@ -753,7 +753,11 @@ def execute_locked(job_id):
             s.rollback()
             job=s.get(Job,job_id)
             h=s.get(Host,job.host_id)
-            eligible=ai.defer_until(e) if job.action in ('release-plan','security-plan','startup-plan') else None
+            planning=job.action in ('release-plan','security-plan','startup-plan')
+            over_cap=ai_budget.plan_cap_exceeded(e) if planning else None
+            # A plan larger than the whole cap can never fit any window (#2734): fail it once.
+            if over_cap:e=ai.AIError(over_cap)
+            eligible=ai.defer_until(e) if planning else None
             if eligible is not None:
                 job.state='queued';job.next_at=eligible
                 job.payload={**job.payload,'_ai_deferred':True}
@@ -873,7 +877,9 @@ def investigate_one(owner=None):
             else:
                 # Controlled waits are queued work, not failed runs.
                 eligible=ai.defer_until(e)
-                if getattr(e,'policy_wait',False) and eligible is not None:ai_runs.defer(lease.run_id,eligible)
+                # A call over the whole cap is blocked, not queued, so its run stays failed (#2738).
+                if getattr(e,'policy_wait',False) and eligible is not None and retry.state!='blocked':
+                    ai_runs.defer(lease.run_id,eligible)
 
 def _assess_behavior(s,row,cfg,secret):
     from . import ai_policy,ai_claims
