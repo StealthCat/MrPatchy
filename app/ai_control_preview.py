@@ -226,3 +226,33 @@ def budget_reset(stored, proposed, now):
             'seconds_until_proposed_reset': max(0, int(after['next_reset'] - now)),
             'carryover': RESET_CARRYOVER if current else
             CAP_START}
+
+
+HEADROOM_NOTE = ('Counted spend uses the same conservative ledger total as admission: settled calls count their '
+                 'reconciled cost and every other unreleased call counts its full reservation. Admission still '
+                 'checks the remaining headroom when each call is made, so other work can use it first. '
+                 'Estimates are not provider invoices.')
+
+
+def budget_after(session, stored, proposed, now):
+    """Return the daily-cap headroom the proposed controls would leave, or ``None`` (#2782).
+
+    Uses ``ai_budget.status``, the read-only total that admission uses, evaluated
+    once with the saved controls and once with the proposed mode, cap and timezone.
+    It never reserves, releases, writes or contacts a provider. ``None`` means the
+    proposed mode has no daily cap. ``remaining_change_usd`` is ``None`` when the
+    saved controls have no cap, because there is no current headroom to compare.
+    """
+    from . import ai_budget
+    after_values = dict(stored) | {key: proposed[key] for key in FIELDS if key in proposed}
+    if after_values['ai_control_mode'] not in CAP_MODES:
+        return None
+    after = ai_budget.status(session, now, settings=after_values)
+    remaining = Decimal(after['remaining_usd'])
+    change = None
+    if stored['ai_control_mode'] in CAP_MODES:
+        before = ai_budget.status(session, now, settings=dict(stored))
+        change = ai_budget._money(remaining - Decimal(before['remaining_usd']))
+    return {'cap_usd': after['cap_usd'], 'counted_usd': after['counted_usd'],
+            'remaining_usd': after['remaining_usd'], 'next_reset': after['next_reset'],
+            'exhausted': remaining <= 0, 'remaining_change_usd': change, 'note': HEADROOM_NOTE}
