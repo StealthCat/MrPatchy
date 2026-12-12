@@ -15,6 +15,7 @@ from .db import Session, Host, Package, Behavior, Job, Setting, InventoryRevisio
 from . import ai_transport, ai_policy, incidents, apt, ssh, operations, releases, scheduling, ai, ai_runs, ai_retry, package_history, update_scores, packages as package_backend  # noqa: F401 (tests reach worker.incidents and worker.apt)
 from target.bridge import AGENT_FILES, AGENT_DROPIN
 from .agent_spool_health import counter_epoch
+from . import plan_deferral
 from .security import unseal
 from .coordination import Lock
 from .posture import MAX_COLLECTED_AT
@@ -757,7 +758,7 @@ def execute_locked(job_id):
             if eligible is not None:
                 job.state='queued';job.next_at=eligible
                 job.payload={**job.payload,'_ai_deferred':True}
-                job.output=('AI planning remains queued until '+('the saved shared eligibility time.' if eligible else 'AI is resumed for this server and globally.'))
+                job.output=plan_deferral.output(e,eligible)
                 audit(s,'deferred '+job.action,job.host_id+' controlled AI wait')
                 s.commit();return
             uncertain=mutation_outcome_uncertain(mutation_stage,e)
