@@ -217,3 +217,108 @@ def test_every_non_serving_verdict_is_a_known_reason(monkeypatch):
         monkeypatch.setattr(readiness, 'check', lambda *args, r=reason, **kwargs: r)
         status, body = readiness.readiness(None, None)
         assert status == 503 and body['ready'] is False and body['reason'] in readiness.REASONS
+
+
+# Instance key readiness (#2494): the key file and the receipt canary are checked read-only on every probe.
+
+def _route_reason(client):
+    readiness.reset()
+    response = client.get('/readyz')
+    return response.status_code, response.json()
+
+
+def test_route_checks_the_instance_key_and_receipt(client, tmp_path, monkeypatch):
+    from app.security import cipher_for_key
+    from cryptography.fernet import Fernet
+    real = readiness.key_path()
+    assert _route_reason(client) == (200, {'ready': True})
+
+    missing = tmp_path / 'secret-key-path-xyz' / 'secret.key'
+    monkeypatch.setattr(readiness, 'key_path', lambda: missing)
+    status, body = _route_reason(client)
+    assert (status, body) == (503, {'ready': False, 'reason': 'instance_key_unavailable'})
+    assert 'secret-key-path-xyz' not in repr(body)
+    assert not missing.exists() and not missing.parent.exists()  # never created
+
+    directory = tmp_path / 'is-a-directory'
+    directory.mkdir()
+    monkeypatch.setattr(readiness, 'key_path', lambda: directory)
+    assert _route_reason(client)[1]['reason'] == 'instance_key_unavailable'
+
+    garbage = tmp_path / 'garbage.key'
+    garbage.write_bytes(b'not a fernet key')
+    monkeypatch.setattr(readiness, 'key_path', lambda: garbage)
+    assert _route_reason(client)[1]['reason'] == 'instance_key_unavailable'
+
+    other = tmp_path / 'other.key'
+    other.write_bytes(Fernet.generate_key())
+    monkeypatch.setattr(readiness, 'key_path', lambda: other)
+    assert _route_reason(client) == (503, {'ready': False, 'reason': 'instance_key_mismatch'})
+    assert other.read_bytes() and cipher_for_key(other.read_bytes())  # left exactly as found
+
+    monkeypatch.setattr(readiness, 'key_path', lambda: real)
+    assert _route_reason(client) == (200, {'ready': True})
+
+
+@pytest.mark.parametrize('receipt', [None, 'not-a-dict', {'format': 1}, {'format': 1, 'encrypted': 'gAAAAA-bogus'}])
+def test_missing_or_malformed_receipt_is_a_mismatch_and_not_republished(client, receipt):
+    from app.db import Setting
+    from app.worker_preflight import KEY
+    with Session() as s:
+        row = s.get(Setting, KEY)
+        original = row.value
+        if receipt is None:
+            s.delete(row)
+        else:
+            row.value = receipt
+        s.commit()
+    try:
+        assert _route_reason(client) == (503, {'ready': False, 'reason': 'instance_key_mismatch'})
+        with Session() as s:
+            row = s.get(Setting, KEY)
+            assert (row.value if row else None) == receipt
+    finally:
+        with Session() as s:
+            s.merge(Setting(key=KEY, value=original))
+            s.commit()
+    assert _route_reason(client) == (200, {'ready': True})
+
+
+def test_key_check_issues_no_writes_and_runs_every_probe(client, tmp_path, monkeypatch):
+    from app.main import engine
+    from app.db import Base
+    seen = statements(engine)
+    clock = [1000.0]
+    assert readiness.check(engine, Base.metadata, clock=lambda: clock[0],
+                           key_check=readiness.instance_key_check) == 'ok'
+    other = tmp_path / 'rotated.key'
+    from cryptography.fernet import Fernet
+    other.write_bytes(Fernet.generate_key())
+    monkeypatch.setattr(readiness, 'key_path', lambda: other)
+    # The schema verdict is still cached, but the key is re-read.
+    assert readiness.check(engine, Base.metadata, clock=lambda: clock[0] + 1,
+                           key_check=readiness.instance_key_check) == 'instance_key_mismatch'
+    assert not [sql for sql in seen if sql.lstrip().upper().startswith(WRITES)]
+
+
+def test_schema_and_database_failures_take_precedence_over_the_key(tmp_path):
+    calls = []
+    engine = sqlite_engine(tmp_path / 'empty.db')
+    assert readiness.check(engine, schema(), key_check=lambda c: calls.append(1) or 'instance_key_mismatch') \
+        == 'schema_incompatible'
+    broken = create_engine('sqlite:///' + str(tmp_path / 'nowhere' / 'db.sqlite'))
+    assert readiness.check(broken, schema(), key_check=lambda c: calls.append(1)) == 'database_unavailable'
+    assert calls == []
+
+
+def test_unknown_key_check_result_is_ready_only_when_none(tmp_path):
+    engine = sqlite_engine(tmp_path / 'ok.db')
+    metadata = schema()
+    metadata.create_all(engine)
+    assert readiness.check(engine, metadata, key_check=lambda c: None) == 'ok'
+    readiness.reset()
+    assert readiness.check(engine, metadata, key_check=lambda c: 'instance_key_unavailable') == 'instance_key_unavailable'
+    readiness.reset()
+    assert readiness.check(engine, metadata, key_check=lambda c: 'surprise') == 'instance_key_unavailable'
+    readiness.reset()
+    assert readiness.check(engine, metadata, key_check=lambda c: False) == 'instance_key_unavailable'
