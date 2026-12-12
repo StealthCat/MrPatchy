@@ -1,3 +1,9 @@
+## 1.229.6 — 2026-12-12
+
+1. [PR #2149](https://github.com/StealthCat/MrPatchy/pull/2149) — Verify the pam_namespace model from the installed Linux-PAM build.
+
+Integrated in [PR #2945](https://github.com/StealthCat/MrPatchy/pull/2945). Use verified Linux-PAM builds to select the pam_namespace model.
+
 ## 1.229.5 — 2026-12-12
 
 1. [PR #2148](https://github.com/StealthCat/MrPatchy/pull/2148) — Evaluate GDM login scripts in Startup Files from stored metadata.
