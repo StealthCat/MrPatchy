@@ -1,3 +1,15 @@
+## 1.216.0 — 2026-12-12
+
+1. [PR #2635](https://github.com/StealthCat/MrPatchy/pull/2635): Adds a pure, bounded workload-to-process attribution contract that links only matching boot ID, PID namespace, PID and start time, carries inventory gaps forward, and reports malformed workload rows instead of aborting valid-peer attribution. Compatibility: additive, unwired code; no schema, API, authentication, scheduling, collector, UI or response-authorization change. Limits: the contract is not connected to the collector, storage, API or UI; per-PID collection, service attribution and dependency/SBOM/advisory work remain in #336. (Fixes #2577; Fixes #2626.)
+
+## 1.215.1 — 2026-12-12
+
+1. [PR #2731](https://github.com/StealthCat/MrPatchy/pull/2731): Update scoring now blocks a batch whose conservative reservation exceeds the whole daily AI spend cap, with a cap/quote explanation; it appears in the existing blocked count and notification and can be explicitly retried after an administrator raises the cap. A refusal caused only by remaining headroom still defers until reset. Compatibility: the shared refusal keeps its behavior and gains optional `cap_exceeded` metadata; no schema, API, roles, scheduling, notification-producer or response-authorization change. Limits: a blocked batch stays together; raising cap alone requires **Retry blocked scores** (a model/key change re-admits it), and splitting batches is out of scope. Previously deferred rows in this condition become blocked when selected after reset. (Fixes #2730.)
+
+## 1.215.0 — 2026-12-12
+
+1. [PR #2727](https://github.com/StealthCat/MrPatchy/pull/2727): Adds an SSH-only, read-only `npm-dependencies` bridge action that gathers bounded host npm lockfile metadata from fixed project and global roots. Unsafe/absolute/traversal link targets and registry URLs are withheld; unreadable, oversized, unsupported and truncated inputs remain explicit gaps. Compatibility: additive bridge capability; no schema, API, storage, controller wiring, UI, authentication, scheduling or response-authorization change. Limits: controller does not call the action yet; home/container roots, Yarn/pnpm, SBOM/API/UI and npm advisories are not included, and hidden-lockfile freshness is not checked. (Fixes #2684; Refs #336; supersedes PR #2687.)
+
 ## 1.214.4 — 2026-12-12
 
 1. [PR #2728](https://github.com/StealthCat/MrPatchy/pull/2728): Adds an administrator-only PyPI advisory card to a server's Patching timeline to view stored OSV results and request a fresh scan after confirmation; synchronizes the browser test with the asynchronous loading state. Compatibility: additive UI and test changes using existing endpoints; no API, schema, authentication, scheduling or response-authorization change. Limits: only a confirmed scan sends PyPI package names and versions to OSV.dev; it does not contact the server or change packages, and advisory matches do not establish exploitability or safety. Virtualenv, user-site and container coverage, fleet UI, npm/JAR matching and scheduled scans remain outside this slice. (Fixes #2698; Refs #336; supersedes PR #2700.)
