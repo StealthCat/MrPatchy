@@ -189,3 +189,35 @@ def test_two_threads_racing_one_key_queue_exactly_one_job(admin):
     assert not errors, errors
     assert sorted(replayed for _, replayed in outcomes) == [False, True]
     assert outcomes[0][0] == outcomes[1][0] and jobs(identifier) == [outcomes[0][0]['job_id']]
+
+
+def test_replay_rechecks_server_status_pin_and_queue_without_losing_receipt(admin):
+    identifier = create(admin, 'Recheck replay')
+    value = key()
+    first = refresh(admin, identifier, value)
+    assert first.status_code == 200
+    with Session() as s:
+        host = s.get(Host, identifier)
+        pin = host.fingerprint
+        host.enabled = False
+        s.commit()
+    assert refresh(admin, identifier, value).status_code == 409
+    with Session() as s:
+        host = s.get(Host, identifier)
+        host.enabled = True
+        host.fingerprint = ''
+        s.commit()
+    assert refresh(admin, identifier, value).status_code == 400
+    with Session() as s:
+        s.get(Host, identifier).fingerprint = pin
+        extra = [Job(id=str(uuid.uuid4()), host_id=identifier, action='repair', state='queued', payload={}) for _ in range(49)]
+        s.add_all(extra)
+        s.commit()
+    assert refresh(admin, identifier, value).status_code == 429
+    with Session() as s:
+        s.scalar(select(Job).where(Job.host_id == identifier, Job.action == 'repair')).state = 'complete'
+        s.commit()
+    retry = refresh(admin, identifier, value)
+    assert retry.status_code == 200 and retry.json() == first.json()
+    assert retry.headers[idempotency_store.REPLAYED_HEADER] == 'true'
+    assert len(jobs(identifier)) == audits(identifier) == 1

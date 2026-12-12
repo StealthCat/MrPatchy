@@ -1250,7 +1250,13 @@ def enqueue_host_action(host_id,action,request=None,user=None,response=None):
     # Durable replay (#2478): the record commits with the job, so only accepted work is remembered.
     keyed=idempotency_store.prepare('user:'+user['username'],key,'host-action:'+action,[host_id])
     result,replayed=idempotency_store.run(keyed,queue)
-    if replayed:response.headers[idempotency_store.REPLAYED_HEADER]='true'
+    if replayed:
+        # A receipt is not permission to bypass a later change in server state (#2478).
+        with host_lifecycle.activity([host_id],'queue'), Session() as s:
+            h=host_or_404(s,host_id)
+            if not h.fingerprint:raise HTTPException(400,'Pin the host fingerprint first')
+            worker.ensure_queue_capacity(s,host_id)
+        response.headers[idempotency_store.REPLAYED_HEADER]='true'
     return result
 @app.post('/api/hosts/{host_id}/actions/refresh')
 def host_refresh(host_id:str,request:Request,response:Response,user=Depends(operator_user)): return enqueue_host_action(host_id,'refresh',request,user,response)
