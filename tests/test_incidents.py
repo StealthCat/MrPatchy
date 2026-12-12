@@ -330,15 +330,19 @@ def test_coverage_context_drops_unrepresentable_numbers(bad):
 
 
 def test_oversized_coverage_number_keeps_scan_findings(admin):
-    # MySQL's JSON type cannot store an integer beyond double range, so the immutable
-    # receipt itself is rejected there; that storage gap is tracked separately (#2395).
-    if engine.dialect.name in ('mysql','mariadb'):pytest.skip('MySQL JSON cannot store the oversized receipt number')
     with Session() as s:
         s.add(Host(id='a',name='a',address='192.0.2.1',fingerprint='test'));s.commit()
         report={'state':'completed_with_findings','started':10**400,'signatures':{'state':'recent','age_seconds':-10**400},
                 'findings':[{'path':'/tmp/fixture','sha256':'b'*64,'evidence':'fixture rule'}]}
         incidents.record(s,'a','oversized-scan',report);s.commit()
-        assert s.get(incidents.Scan,'oversized-scan') is not None
+        import hashlib,json
+        raw=s.get(incidents.ScanOriginal,'oversized-scan')
+        assert json.loads(raw.serialized)==report
+        assert hashlib.sha256(raw.serialized.encode()).hexdigest()==raw.sha256
+        assert s.get(incidents.Scan,'oversized-scan').report['started'] is None
+        incidents.record(s,'a','oversized-scan',{})
+        s.commit()
+        assert json.loads(s.get(incidents.ScanOriginal,'oversized-scan').serialized)==report
         row=s.scalar(select(incidents.Incident))
         assert row.state=='open' and row.evidence['sha256']=='b'*64
         assert 'started' not in row.evidence['scan_context'] and 'age_seconds' not in row.evidence['scan_context']['signatures']

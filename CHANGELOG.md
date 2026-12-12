@@ -1,3 +1,7 @@
+## 1.218.0 — 2026-12-12
+
+1. [PR #2778](https://github.com/StealthCat/MrPatchy/pull/2778) fixes unattended patch delays from deferred AI plans, preserves completed and failed schedule outcomes during edits, and batches scheduler reads. Adds administrator readiness and conflict previews, missed-window alerts, historical duration estimates, compliance trends, recovery evidence, worker metrics and an optional isolated restore timer. Startup adds the security_scan_originals table to retain exceptional scan receipts with SHA-256 digests while portable JSON replaces unrepresentable numbers with null. No new action permissions are granted. Timing and trend history starts after upgrade. Back up before upgrading controllers and workers together.
+
 ## 1.217.1 — 2026-12-12
 
 1. [PR #2754](https://github.com/StealthCat/MrPatchy/pull/2754): Settings → AI → Usage limits previews how many over-cap blocked investigations and update-score batches fit under proposed controls, using an upper bound for rounded reservation quotes. Compatibility: adds the read-only `cap_blocked` preview field and UI summary; admission, reservations, retries, roles, scheduling and response authorization are unchanged. Limits: quote uncertainty is conservatively treated as not fitting, remaining window headroom may still defer work after retry, and recorded quotes are not recalculated after price changes.
