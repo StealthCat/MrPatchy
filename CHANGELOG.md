@@ -1,3 +1,9 @@
+## 1.230.1 — 2026-12-12
+
+1. [PR #2969](https://github.com/StealthCat/MrPatchy/pull/2969) — Reconcile the capability matrix with main and index roadmap history.
+
+Integrated in [PR #2971](https://github.com/StealthCat/MrPatchy/pull/2971). Reconcile the capability matrix through v1.230.0. Separate archived roadmap decisions from verified delivery and check Startup Files evaluator wiring against release evidence.
+
 ## 1.230.0 — 2026-12-12
 
 1. [PR #2966](https://github.com/StealthCat/MrPatchy/pull/2966) — Route follow-up triage independently and bind both stages to the worker claim.
