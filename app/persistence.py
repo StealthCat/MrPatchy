@@ -1,5 +1,5 @@
 """Compare bounded, immutable startup inventories; differences are not malware verdicts."""
-from . import git_system_config, haproxy_programs, host_lifecycle, ifplugd_init, samba_commands, syslog_ng_programs
+from . import dhcpd_execute, git_system_config, haproxy_programs, host_lifecycle, ifplugd_init, samba_commands, syslog_ng_programs
 import re
 from pathlib import PurePosixPath
 
@@ -1037,9 +1037,74 @@ def dhcpd_retained(tokens):
     return keep
 
 
-def validate_dhcpd(report,path):
-    """Strictly validate the dhcpd.conf token stream; no value outside the reported statements is accepted."""
-    if path not in DHCPD_CONFS:raise ValueError('dhcpd tokens outside /etc/dhcp/dhcpd.conf and /etc/ltsp/dhcpd.conf')
+# Included files (#1593 increment 8): beside /etc/dhcp/dhcpd.conf and /etc/ltsp/dhcpd.conf, agents report the files
+# their retained `include "path";` statements name, when the kept target is an already normalised absolute path below
+# /etc. They follow includes inside included files the same way, depth first in dhcpd's reading order, to the
+# contract's nesting depth and at most 32 files, reading each path once and never following a symlink. Each file is
+# reduced like dhcpd.conf, so only the values the contract reads are kept.
+DHCPD_INCLUDES=32
+DHCPD_INCLUDE_DEPTH=dhcpd_execute.MAX_INCLUDE_DEPTH
+DHCPD_INCLUDE_ROOT='/etc/'
+DHCPD_INCLUDE_STATES=('regular','absent','not_regular','unknown')
+# All included files together keep at most this many tokens; agents report later files as unknown past it.
+DHCPD_INCLUDE_TOKENS=40000
+
+
+def dhcpd_include_target(value):
+    """The include target agents open, or None."""
+    if not isinstance(value,str) or not value.startswith(DHCPD_INCLUDE_ROOT) or '\x00' in value or len(value)>4096:return None
+    parts=value.split('/')[1:]
+    if len(parts)<2 or any(p in ('','.','..') for p in parts):return None
+    return value
+
+
+def dhcpd_include_values(report):
+    """The kept include targets of one reduced report, in file order."""
+    if not report or not report.get('parsed'):return
+    tokens=report['tokens'];keep=dhcpd_retained(tokens)
+    for index,(_,kind,value) in enumerate(tokens[:-1]):
+        nxt=tokens[index+1]
+        if kind=='name' and value.lower()=='include' and nxt[1]=='string' and keep[index+1]:yield nxt[2]
+
+
+def dhcpd_include_paths(report,path,reports):
+    """The include paths agents read for a main report, given the reports already read (path -> report or None)."""
+    out=[];seen={path}
+    def walk(current,depth):
+        if depth>DHCPD_INCLUDE_DEPTH:return
+        for value in dhcpd_include_values(current):
+            target=dhcpd_include_target(value)
+            if target is None or target in seen:continue
+            if len(out)>=DHCPD_INCLUDES:return
+            seen.add(target);out.append(target)
+            if reports.get(target) is not None:walk(reports[target],depth+1)
+    walk(report,1)
+    return out
+
+
+def validate_dhcpd_includes(includes,report,path):
+    """Strictly validate the included files agents report beside a dhcpd configuration (#1593 increment 8)."""
+    if path not in DHCPD_CONFS or not isinstance(includes,list) or len(includes)>DHCPD_INCLUDES:raise ValueError('Invalid dhcpd includes')
+    reports={}
+    for item in includes:
+        if not isinstance(item,dict) or set(item)!={'path','state','dhcpd'} or item['state'] not in DHCPD_INCLUDE_STATES:
+            raise ValueError('Invalid dhcpd include')
+        if not isinstance(item['path'],str) or item['path'] in reports:raise ValueError('Invalid dhcpd include')
+        if item['state']=='regular':
+            if not isinstance(item['dhcpd'],dict):raise ValueError('Invalid dhcpd include')
+            validate_dhcpd(item['dhcpd'],item['path'],included=True)
+        elif item['dhcpd'] is not None:raise ValueError('Invalid dhcpd include')
+        reports[item['path']]=item['dhcpd']
+    if sum(len(r['tokens']) for r in reports.values() if r is not None)>DHCPD_INCLUDE_TOKENS:raise ValueError('dhcpd includes over the token budget')
+    if [i['path'] for i in includes]!=dhcpd_include_paths(report,path,reports):
+        raise ValueError('dhcpd includes do not match the include statements')
+
+
+def validate_dhcpd(report,path,included=False):
+    """Strictly validate the dhcpd.conf token stream; no value outside the reported statements is accepted. With
+    ``included`` the path is one a dhcpd configuration includes (increment 8)."""
+    if path not in DHCPD_CONFS and not (included and dhcpd_include_target(path)==path):
+        raise ValueError('dhcpd tokens outside /etc/dhcp/dhcpd.conf and /etc/ltsp/dhcpd.conf')
     if not isinstance(report,dict) or set(report)!=DHCPD_KEYS:raise ValueError('Invalid dhcpd tokens')
     if any(type(report[k]) is not bool for k in ('parsed','truncated','redacted')):raise ValueError('Invalid dhcpd tokens')
     tokens,gaps=report['tokens'],report['lex_gaps']
@@ -1397,6 +1462,52 @@ def validate_dkms_hook_programs(items):
         if kind not in DKMS_HOOK_KINDS or (type(executable) is not bool if kind=='regular' else executable is not None):
             raise ValueError('Invalid DKMS hook program kind')
         previous=rel
+
+
+# dkms tree registrations (#1524 increment 6): mirrors target/agent.py dkms_tree_registrations. Reported only
+# alongside the built-in /usr/src listing; metadata from lstat/readlink of the default /var/lib/dkms tree.
+DKMS_TREE='/var/lib/dkms'
+DKMS_TREE_NAME=re.compile(r'[A-Za-z0-9][A-Za-z0-9_.+:~-]{0,199}')
+DKMS_TREE_KERNEL=re.compile(r'[0-9]+\.[A-Za-z0-9_.+~-]{0,199}')
+DKMS_TREE_ARCH=re.compile(r'[A-Za-z0-9_-]{1,32}')
+DKMS_TREE_TARGET=re.compile(r'/[A-Za-z0-9_.+:~/-]{1,1023}')
+DKMS_TREE_STATES=('listed','absent','unreadable')
+DKMS_TREE_SOURCES=('link','directory','other','absent')
+DKMS_TREE_LIMIT=64
+DKMS_TREE_KERNELS=16
+
+
+def validate_dkms_tree(tree,scope):
+    if DKMS_SOURCE_ROOT not in scope:raise ValueError('DKMS tree report without the /usr/src listing')
+    if not isinstance(tree,dict) or set(tree)!={'state','truncated','skipped','modules'} or tree['state'] not in DKMS_TREE_STATES:
+        raise ValueError('Invalid DKMS tree')
+    modules=tree['modules']
+    if type(tree['truncated']) is not bool or type(tree['skipped']) is not int or not 0<=tree['skipped']<=1_000_000 or not isinstance(modules,list) or len(modules)>DKMS_TREE_LIMIT:
+        raise ValueError('Invalid DKMS tree')
+    if tree['state']!='listed' and (modules or tree['truncated'] or tree['skipped']):raise ValueError('Invalid DKMS tree state')
+    previous=None
+    for item in modules:
+        if not isinstance(item,dict) or set(item)!={'module','version','source','target','kernels'}:raise ValueError('Invalid DKMS registration')
+        module,version,target,kernels=item['module'],item['version'],item['target'],item['kernels']
+        if not all(isinstance(v,str) and DKMS_TREE_NAME.fullmatch(v) for v in (module,version)) or version.startswith('kernel-'):
+            raise ValueError('Invalid DKMS registration name')
+        key=(module.encode(),version.encode())
+        if previous is not None and key<=previous:raise ValueError('Unsorted DKMS registrations')
+        previous=key
+        if item['source'] not in DKMS_TREE_SOURCES:raise ValueError('Invalid DKMS registration source')
+        if target is not None and (item['source']!='link' or not isinstance(target,str) or not DKMS_TREE_TARGET.fullmatch(target)
+                                   or any(p in ('.','..') for p in target.split('/'))):
+            raise ValueError('Invalid DKMS registration target')
+        if not isinstance(kernels,list) or len(kernels)>DKMS_TREE_KERNELS:raise ValueError('Invalid DKMS registration kernels')
+        last=None
+        for k in kernels:
+            if not isinstance(k,dict) or set(k)!={'kernel','arch','built','installed'}:raise ValueError('Invalid DKMS kernel')
+            if not isinstance(k['kernel'],str) or not DKMS_TREE_KERNEL.fullmatch(k['kernel']) or not isinstance(k['arch'],str) or not DKMS_TREE_ARCH.fullmatch(k['arch']):
+                raise ValueError('Invalid DKMS kernel name')
+            if type(k['built']) is not bool or k['installed'] not in (True,False,None):raise ValueError('Invalid DKMS kernel state')
+            pair=(k['kernel'].encode(),k['arch'].encode())
+            if last is not None and pair<=last:raise ValueError('Unsorted DKMS kernels')
+            last=pair
 
 
 def validate_dkms(report,path):
@@ -1874,7 +1985,7 @@ def validate_fail2ban(report,path):
 
 def metadata(row):
     """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/autofs configuration/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git/D-Bus service/fail2ban and syslog-ng option detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','ifplugd_defaults','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service','fail2ban','syslog_ng_options','syslog_ng')} if row is not None else None
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','ifplugd_defaults','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_includes','dhcpd_defaults','rsnapshot','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','dbus_service','fail2ban','syslog_ng_options','syslog_ng')} if row is not None else None
 
 
 def validate_systemctl_release(report):
@@ -2058,6 +2169,9 @@ def validate(inventory,*,entry_limit=None):
         if 'dhcpd' in row:
             if row['kind']!='regular':raise ValueError('dhcpd tokens require a regular file')
             validate_dhcpd(row['dhcpd'],path)
+        if 'dhcpd_includes' in row:
+            if 'dhcpd' not in row:raise ValueError('dhcpd includes require reduced dhcpd tokens')
+            validate_dhcpd_includes(row['dhcpd_includes'],row['dhcpd'],path)
         if 'dhcpd_defaults' in row:
             if row['kind']!='regular':raise ValueError('dhcpd defaults require a regular file')
             validate_dhcpd_defaults(row['dhcpd_defaults'],path)
@@ -2103,6 +2217,7 @@ def validate(inventory,*,entry_limit=None):
     if 'runit_directories' in inventory:
         validate_runit_directories(inventory['runit_directories'], scope, missing, seen)
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
+    if 'dkms_tree' in inventory:validate_dkms_tree(inventory['dkms_tree'],scope)
     if 'request_key_order' in inventory:validate_request_key_order(inventory['request_key_order'],entries)
     if 'request_key_dpkg' in inventory:validate_request_key_dpkg(inventory['request_key_dpkg'],entries)
     if 'lvm_dpkg' in inventory:validate_lvm_dpkg(inventory['lvm_dpkg'],entries)
@@ -2202,6 +2317,10 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         # kdump-utils capture environment runs their executable entries as root after a kernel
                         # crash. Metadata and SHA-256 only.
                         '/etc/kdump',
+                        # PAM service stacks (#1564 increment 5): /etc/pam.d, which every PAM-using program reads
+                        # to choose the modules (pam_exec.so, pam_namespace.so) it loads and runs on each
+                        # authentication and session. Metadata and SHA-256 only.
+                        '/etc/pam.d',
                         '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/request-key.d',
                         '/etc/clamav','/etc/clamd.d','/etc/freshclam.conf','/etc/dovecot',
                         '/etc/swanctl','/etc/strongswan','/etc/strongswan.conf','/etc/strongswan.d','/etc/ipsec.conf','/etc/ipsec.d','/etc/service','/etc/runit','/etc/sv','/etc/lighttpd',

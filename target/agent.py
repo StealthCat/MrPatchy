@@ -696,6 +696,7 @@ def pending_events():
                      'oldest_observed':oldest,'reported_at':time.time(),
                      'acknowledged_batches':counters.get('acknowledged_batches',0),
                      'last_acknowledged_at':counters.get('last_acknowledged_at'),
+                     'last_acknowledged_oldest_delay_ms':counters.get('last_acknowledged_oldest_delay_ms'),
                      'pending':count,'queued_bytes':queued_bytes,'capacity_bytes':settings['capacity_bytes'],
                      'batch_limit_bytes':batch_limit_bytes,'dropped':dropped,
                      'counter_epoch':counter_epoch,
@@ -728,20 +729,27 @@ def acknowledge(ids):
     if not isinstance(ids,list) or len(ids)>8 or any(not isinstance(x,str) or len(x)!=36 for x in ids):
         raise ValueError('Invalid event acknowledgement')
     with spool_db() as db:
-        removed = 0
+        observed = []
         for x in ids:
-            row=db.execute('SELECT length(CAST(payload AS BLOB)) FROM events WHERE id=?',(x,)).fetchone()
+            row=db.execute('SELECT length(CAST(payload AS BLOB)), observed FROM events WHERE id=?',(x,)).fetchone()
             if row:
                 # A concurrent duplicate acknowledgement may already have deleted the row:
                 # only the call whose DELETE removed it may decrement the counters.
                 if db.execute('DELETE FROM events WHERE id=?',(x,)).rowcount==1:
                     db.execute("UPDATE counters SET value=MAX(0,value-?) WHERE name='queued_bytes'",(row[0],))
                     db.execute("UPDATE counters SET value=MAX(0,value-1) WHERE name='queued_count'")
-                    removed += 1
-        if removed:
-            spool_counter(db, 'acknowledged_batches', removed)
-            db.execute('INSERT INTO counters VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',
-                       ('last_acknowledged_at', int(time.time())))
+                    observed.append(row[1])
+        if observed:
+            acknowledged_at = time.time()
+            oldest_delay_ms = None
+            if all(type(stamp) in (int, float) and 0 <= stamp <= acknowledged_at for stamp in observed):
+                delay_ms = (acknowledged_at - min(observed)) * 1000
+                if delay_ms <= 2**53:
+                    oldest_delay_ms = round(delay_ms)
+            spool_counter(db, 'acknowledged_batches', len(observed))
+            db.executemany('INSERT INTO counters VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',
+                           [('last_acknowledged_at', int(acknowledged_at)),
+                            ('last_acknowledged_oldest_delay_ms', oldest_delay_ms)])
     return {'acknowledged':len(ids)}
 
 def hash_artifact(path,cache,expected=None,deadline=None,metadata=None):
@@ -1435,6 +1443,7 @@ PERSISTENCE_ROOTS = ('/etc/systemd/system','/etc/cron.d','/etc/cron.daily',
                      '/etc/dkms',
                      '/etc/exim4','/var/lib/exim4','/etc/exim',
                      '/etc/gdm3','/etc/gdm',
+                     '/etc/pam.d',
                      '/etc/security/namespace.d')+DBUS_SERVICE_DIRS
 PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/anacrontab',
                      '/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
@@ -1524,6 +1533,10 @@ PROMOTED_PERSISTENCE_ROOTS = ('/etc/request-key.d','/etc/mercurial','/etc/clamav
                               # GDM (#1405 increment 2): the Init, PostLogin, PreSession and PostSession script
                               # directories and custom.conf/daemon.conf; gdm runs those scripts as root.
                               '/etc/gdm3','/etc/gdm',
+                              # PAM service stacks (#1564 increment 5): every PAM-using program (login, sshd,
+                              # sudo, su, cron, gdm) reads its stack here and loads the modules it names,
+                              # including pam_exec.so and pam_namespace.so, which run programs as root.
+                              '/etc/pam.d',
                               '/etc/security/namespace.d')
 # Built-in roots that may themselves be a symlink by design. runit's /etc/service is a directory
 # on some layouts and, on Debian and Ubuntu, the symlink runit/runsvdir/current (#1628). A
@@ -4767,6 +4780,82 @@ def parse_dhcpd(data):
     return result
 
 
+# Files dhcpd.conf includes (#1593 increment 8). For each retained `include "path";` statement in a reduced
+# /etc/dhcp/dhcpd.conf or /etc/ltsp/dhcpd.conf whose kept target is an already normalised absolute path below
+# /etc (dhcpd does not resolve relative targets, so app/dhcpd_execute reports those as gaps), the agent opens
+# that one file read-only (every ancestor and the file itself with O_NOFOLLOW, identity re-checked, the
+# DHCPD_TEXT_LIMIT size limit) and reduces it with parse_dhcpd, so only the values the contract reads leave
+# the server. Includes inside included files are followed the same way, depth first in the order dhcpd reads
+# them, to app/dhcpd_execute.MAX_INCLUDE_DEPTH levels and DHCPD_INCLUDES files in all; each path is read once.
+# Other paths and symlinks are never opened, and nothing is run. app/persistence.dhcpd_include_paths recomputes
+# the same sequence from the reported tokens.
+DHCPD_INCLUDES = 32
+DHCPD_INCLUDE_DEPTH = 8
+DHCPD_INCLUDE_ROOT = '/etc/'
+DHCPD_INCLUDE_TOKENS = 40000  # all included files together; a later file past it is reported as unknown
+
+
+def dhcpd_include_target(value):
+    """The include target the agent may open, or None."""
+    if not isinstance(value,str) or not value.startswith(DHCPD_INCLUDE_ROOT) or '\x00' in value or len(value)>4096:return None
+    parts=value.split('/')[1:]
+    if len(parts)<2 or any(p in ('','.','..') for p in parts):return None
+    return value
+
+
+def dhcpd_include_values(report):
+    """The kept include targets of one reduced report, in file order."""
+    if not report or not report.get('parsed'):return
+    tokens=report['tokens'];keep=dhcpd_retained([(kind,value,line) for line,kind,value in tokens])[0]
+    for index,(_,kind,value) in enumerate(tokens[:-1]):
+        nxt=tokens[index+1]
+        if kind=='name' and value.lower()=='include' and nxt[1]=='string' and keep[index+1]:yield nxt[2]
+
+
+def read_dhcpd_include(value,deadline):
+    """Read one included dhcpd configuration file without following any symlink: (state, reduced report or None)."""
+    path=Path(value);fd=None
+    if time.monotonic()>deadline:return 'unknown',None
+    try:
+        with scan_root(path.parent) as parent:
+            before=os.stat(path.name,dir_fd=parent,follow_symlinks=False)
+            if stat.S_ISLNK(before.st_mode):return 'unknown',None
+            if not stat.S_ISREG(before.st_mode):return 'not_regular',None
+            if before.st_size>DHCPD_TEXT_LIMIT:return 'regular',parse_dhcpd(b'\x00')
+            fd=os.open(path.name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=parent)
+            opened=os.fstat(fd)
+            if (before.st_dev,before.st_ino)!=(opened.st_dev,opened.st_ino):return 'unknown',None
+            content=bytearray()
+            bounded_fd_sha256(fd,DHCPD_TEXT_LIMIT,TimeoutError,'dhcpd include read budget exhausted',deadline=deadline,sink=content.extend)
+            after=os.fstat(fd)
+            if (before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=(after.st_size,after.st_mtime_ns,after.st_ctime_ns):return 'unknown',None
+    except FileNotFoundError:return 'absent',None
+    except (OSError,ValueError,TimeoutError):return 'unknown',None
+    finally:
+        if fd is not None:os.close(fd)
+    return 'regular',parse_dhcpd(bytes(content))
+
+
+def dhcpd_includes(report,path,deadline,read=read_dhcpd_include):
+    """The files a reduced dhcpd configuration includes, depth first in dhcpd's reading order and bounded."""
+    out=[];seen={path};budget=[DHCPD_INCLUDE_TOKENS]
+    def walk(current,depth):
+        if depth>DHCPD_INCLUDE_DEPTH:return
+        for value in dhcpd_include_values(current):
+            target=dhcpd_include_target(value)
+            if target is None or target in seen:continue
+            if len(out)>=DHCPD_INCLUDES:return
+            seen.add(target)
+            state,included=read(target,deadline)
+            if included is not None:
+                if len(included['tokens'])>budget[0]:state,included='unknown',None
+                else:budget[0]-=len(included['tokens'])
+            out.append({'path':target,'state':state,'dhcpd':included})
+            if included is not None:walk(included,depth+1)
+    walk(report,1)
+    return out
+
+
 # ISC dhcpd command line (#1593 increment 5): /etc/default/isc-dhcp-server is reduced, from the exact
 # hashed bytes, with the plain NAME=value rules of app/dhcpd_command_line.parse_defaults. Only the variable
 # names and the INTERFACESv4/INTERFACESv6 values (the words the packaged unit appends to dhcpd's argv) are
@@ -5504,6 +5593,109 @@ def dkms_module_confs(report,deadline,gap,capture):
     except OSError:gap(root,'DKMS source root inaccessible or symlinked')
 
 
+# dkms tree registration (#1524 increment 6): dkms 3.0.11 treats <module>/<version> as added when
+# $dkms_tree/<module>/<version> is a directory whose source is a symlink or directory (is_module_added); add_module
+# links source to $source_tree/<module>-<version>. module_status_built treats <kernel>/<arch> (kernel matching
+# +([0-9]).*) as built when it holds a module directory, and _is_module_installed requires the
+# $dkms_tree/<module>/kernel-<kernel>-<arch> symlink to resolve to that directory; dkms_install creates it as
+# <version>/<kernel>/<arch>. Only the default tree is listed, with lstat and readlink: no file is read, no link is
+# followed and nothing is run. Names outside the bounded patterns are counted in 'skipped', never reported.
+DKMS_TREE = '/var/lib/dkms'
+DKMS_TREE_KERNEL = r'[0-9]+\.[A-Za-z0-9_.+~-]{0,199}'
+DKMS_TREE_ARCH = r'[A-Za-z0-9_-]{1,32}'
+DKMS_TREE_TARGET = r'/[A-Za-z0-9_.+:~/-]{1,1023}'
+DKMS_TREE_LIMIT = 64
+DKMS_TREE_KERNELS = 16
+
+
+def dkms_tree_registrations(report,deadline,gap):
+    """List the dkms tree's module/version registrations; metadata only."""
+    tree={'state':'listed','truncated':False,'skipped':0,'modules':[]}
+    report['dkms_tree']=tree
+    def listing(fd):
+        names=[]
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                report['entries_examined']+=1
+                if report['entries_examined']>SCAN_MAX_ENTRIES or time.monotonic()>deadline:raise TimeoutError('Traversal budget exhausted')
+                names.append((entry.name,entry.stat(follow_symlinks=False)))
+        return sorted(names,key=lambda item:item[0].encode('utf-8','surrogateescape'))
+    def opened(fd,name,info):
+        child=os.open(name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+        now=os.fstat(child)
+        if (now.st_dev,now.st_ino)!=(info.st_dev,info.st_ino):os.close(child);raise ValueError('Directory changed')
+        return child
+    walk=_dkms_tree_walk(tree,listing,opened)
+    try:
+        with scan_root(Path(DKMS_TREE)) as root:
+            try:walk(root)
+            except FileNotFoundError as exc:raise ValueError('Tree changed') from exc
+    except FileNotFoundError:tree.update(state='absent',modules=[],truncated=False,skipped=0)
+    except TimeoutError:
+        # A walk cut short by the shared budget must never read as a complete listing.
+        tree['truncated']=True
+        raise
+    except (OSError,ValueError):
+        tree.update(state='unreadable',modules=[],truncated=False,skipped=0)
+        gap(Path(DKMS_TREE),'DKMS tree inaccessible, symlinked or changed')
+
+
+def dkms_installed_link(target,version,kernel,arch):
+    """True when kernel-<kernel>-<arch> is the link dkms_install makes to this version's build directory, False
+    when it is that form for another version, and None for any other target, which is not resolved here."""
+    if target==f'{version}/{kernel}/{arch}':return True
+    parts=target.split('/')
+    if len(parts)==3 and parts[1:]==[kernel,arch] and re.fullmatch(DKMS_SOURCE_NAME,parts[0]):return False
+    return None
+
+
+def _dkms_tree_walk(tree,listing,opened):
+    def walk(root):
+            for module,minfo in listing(root):
+                if not stat.S_ISDIR(minfo.st_mode):continue
+                if not re.fullmatch(DKMS_SOURCE_NAME,module):tree['skipped']+=1;continue
+                mfd=opened(root,module,minfo)
+                try:
+                    children=listing(mfd)
+                    links={name:info for name,info in children if name.startswith('kernel-') and stat.S_ISLNK(info.st_mode)}
+                    for version,vinfo in children:
+                        if not stat.S_ISDIR(vinfo.st_mode) or version.startswith('kernel-'):continue
+                        if not re.fullmatch(DKMS_SOURCE_NAME,version):tree['skipped']+=1;continue
+                        if len(tree['modules'])>=DKMS_TREE_LIMIT:tree['truncated']=True;return
+                        vfd=opened(mfd,version,vinfo)
+                        try:
+                            item={'module':module,'version':version,'source':'absent','target':None,'kernels':[]}
+                            for name,info in listing(vfd):
+                                if name=='source':
+                                    if stat.S_ISLNK(info.st_mode):
+                                        item['source']='link';target=os.readlink(name,dir_fd=vfd)
+                                        if re.fullmatch(DKMS_TREE_TARGET,target) and not any(p in ('.','..') for p in target.split('/')):item['target']=target
+                                    else:item['source']='directory' if stat.S_ISDIR(info.st_mode) else 'other'
+                                    continue
+                                if not stat.S_ISDIR(info.st_mode) or not re.fullmatch(DKMS_TREE_KERNEL,name):continue
+                                kfd=opened(vfd,name,info)
+                                try:
+                                    for arch,ainfo in listing(kfd):
+                                        if not stat.S_ISDIR(ainfo.st_mode):continue
+                                        if not re.fullmatch(DKMS_TREE_ARCH,arch):tree['skipped']+=1;continue
+                                        afd=opened(kfd,arch,ainfo)
+                                        try:
+                                            try:built=stat.S_ISDIR(os.stat('module',dir_fd=afd,follow_symlinks=False).st_mode)
+                                            except FileNotFoundError:built=False
+                                        finally:os.close(afd)
+                                        installed=False
+                                        if f'kernel-{name}-{arch}' in links:
+                                            target=os.readlink(f'kernel-{name}-{arch}',dir_fd=mfd)
+                                            installed=dkms_installed_link(target,version,name,arch)
+                                        if len(item['kernels'])>=DKMS_TREE_KERNELS:tree['truncated']=True;break
+                                        item['kernels'].append({'kernel':name,'arch':arch,'built':built,'installed':installed})
+                                finally:os.close(kfd)
+                            tree['modules'].append(item)
+                        finally:os.close(vfd)
+                finally:os.close(mfd)
+    return walk
+
+
 def dbus_service_files(report,deadline,gap,capture,value,ordered=False):
     """Capture the top-level *.service files of one D-Bus system service directory (#1874): one listing, never a
     walk. Read-only; scan_root opens every ancestor with O_NOFOLLOW and capture() records a symlinked file
@@ -5771,6 +5963,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 row['collectd']=parse_collectd(bytes(content),deadline)
             if dhcpd and row['kind']=='regular':
                 row['dhcpd']=parse_dhcpd(bytes(content))
+                row['dhcpd_includes']=dhcpd_includes(row['dhcpd'],str(path),deadline)
             if dhcpd_defaults and row['kind']=='regular':
                 row['dhcpd_defaults']=parse_dhcpd_defaults(bytes(content))
             if samba and row['kind']=='regular':
@@ -5871,6 +6064,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         if dkms_source_listing(paths) and DKMS_SOURCE_ROOT in scope:
             current_root=DKMS_SOURCE_ROOT;visited_roots.add(current_root)
             dkms_module_confs(report,deadline,gap,capture)
+            dkms_tree_registrations(report,deadline,gap)
         for value in paths:
             current_root=value;visited_roots.add(value)
             if promoted_custom_path(value):continue
