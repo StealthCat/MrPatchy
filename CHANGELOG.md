@@ -1,3 +1,9 @@
+## 1.228.9 — 2026-12-12
+
+1. [PR #2229](https://github.com/StealthCat/MrPatchy/pull/2229) — Evaluate kdump hook directories into the Startup Files run sequence.
+
+Integrated in [PR #2915](https://github.com/StealthCat/MrPatchy/pull/2915). Include kdump hook directories in the startup run sequence.
+
 ## 1.228.8 — 2026-12-12
 
 1. [PR #2187](https://github.com/StealthCat/MrPatchy/pull/2187) — Show runit.service boot-enablement evidence in Startup Files.
