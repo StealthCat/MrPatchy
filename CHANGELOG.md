@@ -1,3 +1,9 @@
+## 1.229.10 — 2026-12-12
+
+1. [PR #2232](https://github.com/StealthCat/MrPatchy/pull/2232) — Bump authlib from 1.9.10 to 1.9.11.
+
+Integrated in [PR #2953](https://github.com/StealthCat/MrPatchy/pull/2953). Refresh Authlib and the hashed runtime lock.
+
 ## 1.229.9 — 2026-12-12
 
 1. [PR #2231](https://github.com/StealthCat/MrPatchy/pull/2231) — Bump playwright from 1.65.1 to 1.65.2.
