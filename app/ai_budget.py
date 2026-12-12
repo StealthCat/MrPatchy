@@ -176,6 +176,9 @@ def reserve(payload):
                 # A quote above the whole cap can never fit in any window (#2730). Callers
                 # that can block the subject read this; the wait itself is unchanged.
                 error.cap_exceeded=(amount,cap) if amount>cap else None
+                # A quote within the cap waits only for headroom (#2733); callers may explain it.
+                error.headroom_wait=None if amount>cap else dict(
+                    quote=amount,remaining=max(cap-counted,Decimal(0)),cap=cap,timezone=name,reset=reset)
                 raise error
             from . import ai_runs
             row=BudgetEntry(id=str(uuid.uuid4()),run_id=ai_runs.active.get() or '',created=now,updated=now,
