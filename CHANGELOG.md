@@ -1,3 +1,9 @@
+## 1.229.9 — 2026-12-12
+
+1. [PR #2231](https://github.com/StealthCat/MrPatchy/pull/2231) — Bump playwright from 1.65.1 to 1.65.2.
+
+Integrated in [PR #2951](https://github.com/StealthCat/MrPatchy/pull/2951). Playwright browser test runtime and package hashes updated.
+
 ## 1.229.8 — 2026-12-12
 
 1. [PR #2127](https://github.com/StealthCat/MrPatchy/pull/2127) — Show D-Bus system activation in Startup Files.
