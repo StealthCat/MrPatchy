@@ -114,7 +114,7 @@ def test_follow_up_that_only_exceeds_the_remaining_headroom_still_waits_for_the_
     with Session() as s:reset=ai_budget.status(s)['next_reset']
     assert sent==[True]
     assert retry_state=='deferred' and next_at==pytest.approx(reset,abs=1) and attempts==0
-    assert reason==ai_retry.FOLLOW_UP_BUDGET_WAIT_REASON and run_state=='deferred'
+    assert reason.startswith(ai_retry.FOLLOW_UP_BUDGET_WAIT_REASON+' ') and run_state=='deferred'
 
 
 def test_over_cap_refusal_without_the_flag_keeps_the_reset_wait(admin):
