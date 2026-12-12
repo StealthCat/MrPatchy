@@ -1,3 +1,9 @@
+## 1.229.3 — 2026-12-12
+
+1. [PR #2147](https://github.com/StealthCat/MrPatchy/pull/2147) — Parse RPM-family ClamAV configuration in Startup Files.
+
+Integrated in [PR #2939](https://github.com/StealthCat/MrPatchy/pull/2939). Recognize RPM-family ClamAV configuration files.
+
 ## 1.229.2 — 2026-12-12
 
 1. [PR #2467](https://github.com/StealthCat/MrPatchy/pull/2467) — Collect sudoers posture evidence read-only through the bridge.
