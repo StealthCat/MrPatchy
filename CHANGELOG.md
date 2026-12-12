@@ -1,3 +1,11 @@
+## 1.215.0 — 2026-12-12
+
+1. [PR #2727](https://github.com/StealthCat/MrPatchy/pull/2727): Adds an SSH-only, read-only `npm-dependencies` bridge action that gathers bounded host npm lockfile metadata from fixed project and global roots. Unsafe/absolute/traversal link targets and registry URLs are withheld; unreadable, oversized, unsupported and truncated inputs remain explicit gaps. Compatibility: additive bridge capability; no schema, API, storage, controller wiring, UI, authentication, scheduling or response-authorization change. Limits: controller does not call the action yet; home/container roots, Yarn/pnpm, SBOM/API/UI and npm advisories are not included, and hidden-lockfile freshness is not checked. (Fixes #2684; Refs #336; supersedes PR #2687.)
+
+## 1.214.4 — 2026-12-12
+
+1. [PR #2728](https://github.com/StealthCat/MrPatchy/pull/2728): Adds an administrator-only PyPI advisory card to a server's Patching timeline to view stored OSV results and request a fresh scan after confirmation; synchronizes the browser test with the asynchronous loading state. Compatibility: additive UI and test changes using existing endpoints; no API, schema, authentication, scheduling or response-authorization change. Limits: only a confirmed scan sends PyPI package names and versions to OSV.dev; it does not contact the server or change packages, and advisory matches do not establish exploitability or safety. Virtualenv, user-site and container coverage, fleet UI, npm/JAR matching and scheduled scans remain outside this slice. (Fixes #2698; Refs #336; supersedes PR #2700.)
+
 ## 1.214.3 — 2026-12-11
 
 1. [PR #2699](https://github.com/StealthCat/MrPatchy/pull/2699): Adds Overview › Monitoring display of stored container-workload and Python dependency coverage per readable server, including bounded unknown/incomplete-server reasons; malformed or missing values remain unknown, and unknown servers are never counted as empty. Compatibility: additive UI using two existing read-only GET APIs on Monitoring only; no API, schema, authentication, scheduling or response-authorization change. Limits: npm/JAR coverage awaits #2689/#2693; no fleet package lookup or advisory view; broader #336 remains open. (Fixes #2697; Refs #336)
