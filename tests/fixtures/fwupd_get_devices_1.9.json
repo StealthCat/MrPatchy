@@ -1,0 +1,70 @@
+{
+  "Devices" : [
+    {
+      "Name" : "System Firmware",
+      "DeviceId" : "a45df35ac0e948ee180fe216a5f703f32dda163f",
+      "Guid" : [
+        "230c8b18-8d9b-53ec-838b-6cfc0383493a"
+      ],
+      "Serial" : "PF2XYZ01",
+      "Plugin" : "uefi_capsule",
+      "Protocol" : "org.uefi.capsule",
+      "Flags" : [
+        "internal",
+        "updatable",
+        "require-ac",
+        "supported",
+        "registered",
+        "needs-reboot",
+        "usable-during-update"
+      ],
+      "Vendor" : "LENOVO",
+      "VendorIds" : [
+        "DMI:LENOVO"
+      ],
+      "Version" : "0.1.42",
+      "VersionLowest" : "0.1.1",
+      "VersionFormat" : "triplet",
+      "Icons" : [
+        "computer"
+      ],
+      "Created" : 1733212800
+    },
+    {
+      "Name" : "Samsung SSD 980 PRO 1TB",
+      "DeviceId" : "71b677ca0f1bc2c5b804fa1d59e52064ce589293",
+      "Guid" : [
+        "5f6b3a3e-8a8c-5c2e-9a6f-3f8f7b1e2a11"
+      ],
+      "Serial" : "S5GXNF0R123456A",
+      "Plugin" : "nvme",
+      "Flags" : [
+        "internal",
+        "updatable",
+        "require-ac",
+        "registered",
+        "needs-reboot"
+      ],
+      "Vendor" : "Samsung",
+      "Version" : "5B2QGXA7",
+      "VersionFormat" : "plain",
+      "Created" : 1733212800
+    },
+    {
+      "Name" : "TPM",
+      "DeviceId" : "c6a80ac3a22083423992a3cb15018989f37834d6",
+      "Guid" : [
+        "ff71992e-52f7-5eea-94ef-883e56e034c6"
+      ],
+      "Plugin" : "tpm",
+      "Flags" : [
+        "internal",
+        "registered"
+      ],
+      "Vendor" : "ST Microelectronics",
+      "Version" : "1.258.0.0",
+      "VersionFormat" : "quad",
+      "Created" : 1733212800
+    }
+  ]
+}

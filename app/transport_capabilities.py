@@ -49,6 +49,7 @@ CAPABILITIES = MappingProxyType({
     'evidence-prepare': Capability('evidence', False, 'medium', SSH_ONLY),
     'evidence-preserve': Capability('evidence', True, 'medium', SSH_ONLY),
     'evidence-status': Capability('evidence', False, 'medium', SSH_ONLY),
+    'firmware-inventory': Capability('inventory', False, 'large', SSH_ONLY),
     'health': Capability('inventory', False, 'medium', SSH_ONLY),
     'inventory': Capability('inventory', False, 'large', SSH_ONLY),
     'jar-dependencies': Capability('inventory', False, 'large', SSH_ONLY),
