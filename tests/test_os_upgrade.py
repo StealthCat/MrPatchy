@@ -164,3 +164,55 @@ def test_malformed_legacy_inventory_survives_backfill_and_summary(admin):
         s.get(Setting,os_upgrade.PREFIX+'huge').value={**saved,'valid':True,'collected':10**400}
         s.commit()
     assert next(h for h in admin.get('/api/hosts').json() if h['id']=='huge')['os_upgrade']['status']=='unknown'
+
+
+# Fedora report-only dnf system-upgrade path (#2440).
+@pytest.mark.parametrize('version,target,variant',[('43','44',''),('44','45',''),('43','44','VARIANT_ID=server\n'),
+                                                    ('44','45','VARIANT_ID="workstation"\n'),('44','45','VARIANT_ID=cloud\n')])
+def test_fedora_dnf_path_is_supported_never_available(version,target,variant):
+    r=os_upgrade.status(host(f'NAME="Fedora Linux"\nID=fedora\nVERSION_ID={version}\n{variant}'),NOW)
+    assert (r['status'],r['distribution'],r['from_version'],r['to_version'])==('supported','fedora',version,target)
+    assert 'dnf system-upgrade' in r['message'] and 'does not verify the offer' in r['message']
+    assert 'offer_checked' not in r
+
+@pytest.mark.parametrize('os_text',['ID=fedora\nVERSION_ID=42\n','ID=fedora\nVERSION_ID=45\n','ID=fedora\nVERSION_ID=46\n',
+    'ID=fedora\nVERSION_ID=rawhide\n','ID=fedora\n',
+    'ID=fedora\nVERSION_ID=44\nVARIANT_ID=silverblue\n','ID=fedora\nVERSION_ID=44\nVARIANT_ID=coreos\n',
+    'ID=fedora\nVERSION_ID=44\nVARIANT_ID=iot\n','ID=fedora\nVERSION_ID=44\nVARIANT_ID=container\n',
+    'ID=fedora\nVERSION_ID=44\nVARIANT_ID=something-new\n'])
+def test_fedora_without_a_reviewed_dnf_path_is_unsupported(os_text):
+    r=os_upgrade.status(host(os_text),NOW)
+    assert r['status']=='unsupported' and 'to_version' not in r
+
+@pytest.mark.parametrize('os_text',['ID=rhel\nVERSION_ID="9.6"\n','ID=almalinux\nVERSION_ID="9.6"\n','ID=rocky\nVERSION_ID="9.6"\n',
+                                    'ID=centos\nVERSION_ID="9"\n','ID="fedora-asahi-remix"\nVERSION_ID=44\n'])
+def test_other_rpm_families_stay_unsupported(os_text):
+    assert os_upgrade.status(host(os_text),NOW)['status']=='unsupported'
+
+def _saved(detected):
+    return {'version':1,'has_os':True,'valid':True,'collected':NOW-60,'detected':detected}
+
+@pytest.mark.parametrize('detected',[
+    {'status':'available','distribution':'fedora','from_version':'44','to_version':'45','message':'m'},
+    {'status':'supported','distribution':'fedora','from_version':'44','to_version':'46','message':'m'},
+    {'status':'supported','distribution':'fedora','from_version':'42','to_version':'43','message':'m'},
+    {'status':'supported','distribution':'fedora','from_version':'22.04','to_version':'24.04','message':'m'},
+    {'status':'supported','distribution':'ubuntu','from_version':'43','to_version':'44','message':'m'}])
+def test_tampered_stored_fedora_summary_is_unknown(detected):
+    assert os_upgrade.status(host(),NOW,saved=_saved(detected))['status']=='unknown'
+
+def test_stored_fedora_snapshot_round_trips_and_never_binds_an_ubuntu_offer():
+    inv=host('ID=fedora\nVERSION_ID=44\n').inventory
+    value=os_upgrade.snapshot(inv)
+    assert os_upgrade.status(host(),NOW,saved=value)['status']=='supported'
+    assert os_upgrade.probe_applicable(inv) is False and os_upgrade._offer_target(value) is None
+    value['offer']={'state':'available','version':'45','probed_at':NOW-60,'from_version':'44','to_version':'45'}
+    r=os_upgrade.status(host(),NOW,saved=value)
+    assert r['status']=='supported' and 'offered_version' not in r
+
+def test_fedora_snapshot_is_stored_through_ingestion(client):
+    with Session() as s:
+        h=Host(id='fed1',name='Fedora',address='192.0.2.51',fingerprint='fixture',state='online',last_seen=time.time(),
+               inventory={'os':'ID=fedora\nVERSION_ID=43\n','status':'','files':{},'collected':time.time()})
+        s.add(h);os_upgrade.store(s,h,h.inventory);s.commit()
+        assert s.get(Setting,os_upgrade.PREFIX+'fed1').value['detected']['to_version']=='44'
