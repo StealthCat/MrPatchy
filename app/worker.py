@@ -15,6 +15,7 @@ from .db import Session, Host, Package, Behavior, Job, Setting, InventoryRevisio
 from . import ai_transport, ai_policy, incidents, apt, ssh, operations, releases, scheduling, ai, ai_budget, ai_runs, ai_retry, package_history, update_scores, packages as package_backend  # noqa: F401 (tests reach worker.incidents and worker.apt)
 from target.bridge import AGENT_FILES, AGENT_DROPIN
 from .agent_spool_health import counter_epoch
+from . import plan_deferral
 from .security import unseal
 from .coordination import Lock
 from .posture import MAX_COLLECTED_AT
@@ -530,6 +531,7 @@ def execute_locked(job_id):
         claimed=1 if resuming else s.execute(update(Job).where(Job.id==job_id,Job.state=='queued',Job.next_at<=time.time()).values(state='running')).rowcount
         s.commit()
         if claimed!=1:return
+        started_patch=time.perf_counter()
         s.refresh(job)
         h=s.get(Host,job.host_id);protected=job.action=='release-upgrade';result={}
         # Non-journaled mutation progress: None before the request is sent,
@@ -761,9 +763,7 @@ def execute_locked(job_id):
             if eligible is not None:
                 job.state='queued';job.next_at=eligible
                 job.payload={**job.payload,'_ai_deferred':True}
-                # A daily-cap headroom wait names the plan's quote and the reset (#2743).
-                job.output=(ai_budget.plan_headroom_explanation(e) or
-                    'AI planning remains queued until '+('the saved shared eligibility time.' if eligible else 'AI is resumed for this server and globally.'))
+                job.output=plan_deferral.output(e,eligible)
                 audit(s,'deferred '+job.action,job.host_id+' controlled AI wait')
                 s.commit();return
             uncertain=mutation_outcome_uncertain(mutation_stage,e)
@@ -817,6 +817,12 @@ def execute_locked(job_id):
         from . import job_notifications
         job_notifications.publish_outcome_safely(s,job)
         s.commit()
+        if job.action=='patch' and (job.state=='complete' or (isinstance(result,dict) and result.get('outcome')=='rolled_back')):
+            try:
+                from .patch_insights import record_patch
+                record_patch(job.host_id,time.perf_counter()-started_patch,result,
+                             bool(job.payload.get('_recovery_policy',{}).get('rollback')))
+            except Exception:log.exception('Could not record patch timing')
 
 def mutation_outcome_uncertain(stage,error):
     """Whether a non-journaled target mutation has an unverified outcome.
@@ -879,7 +885,9 @@ def investigate_one(owner=None):
             else:
                 # Controlled waits are queued work, not failed runs.
                 eligible=ai.defer_until(e)
-                if getattr(e,'policy_wait',False) and eligible is not None:ai_runs.defer(lease.run_id,eligible)
+                # A call over the whole cap is blocked, not queued, so its run stays failed (#2738).
+                if getattr(e,'policy_wait',False) and eligible is not None and retry.state!='blocked':
+                    ai_runs.defer(lease.run_id,eligible)
 
 def _assess_behavior(s,row,cfg,secret):
     from . import ai_policy,ai_claims
@@ -1087,7 +1095,14 @@ def periodic_ticks(now,state):
         if now<due:continue
         try:
             callback=getattr(importlib.import_module('.'+module,__package__),attribute)
+            began=time.perf_counter()
             callback(now)
+            if name=='patch schedules' and now>=state.get('next_metrics',0):
+                state['next_metrics']=now+300
+                try:
+                    from .patch_insights import sample
+                    sample(now,time.perf_counter()-began)
+                except Exception:log.exception('Patch metrics sampling failed')
         except IdentityLost:raise  # Control-plane identity loss must still stop admission.
         except Exception:
             failures=min(failures+1,5)

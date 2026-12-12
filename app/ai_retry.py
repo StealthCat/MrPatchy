@@ -110,7 +110,14 @@ def failed(s,row,error,now):
     elif cause=='follow_up_evidence_size':retry.reason=FOLLOW_UP_EVIDENCE_SIZE_BLOCKED_REASON
     elif cause=='model_refusal':retry.reason=MODEL_REFUSAL_BLOCKED_REASON
     elif cause=='token_budget':retry.reason=TOKEN_BUDGET_BLOCKED_REASON
-    if isinstance(error,AIError) and error.policy_wait:
+    exceeded=getattr(error,'cap_exceeded',None) if isinstance(error,AIError) and error.policy_wait else None
+    if isinstance(exceeded,tuple) and len(exceeded)==2:
+        # The call's own reservation exceeds the whole cap, so no reset can admit
+        # it (#2738). Block it now, like the admission refusal (#1003), instead of
+        # promising a reset. No attempt is counted; other investigations continue.
+        retry.attempts=max(0,retry.attempts-1)
+        retry.reason=over_cap_reason(*exceeded,follow_up=cause=='follow_up_budget')
+    elif isinstance(error,AIError) and error.policy_wait:
         retry.attempts=max(0,retry.attempts-1)
         retry.state='deferred';retry.next_at=now+(error.retry_after or 0)
         provider_wait=getattr(error,'provider_wait_until',0)
@@ -126,7 +133,7 @@ def failed(s,row,error,now):
             retry.reason='Waiting for shared provider backoff; no provider request was sent.'
         elif budget_reset is not None:
             retry.next_at=max(now,budget_reset)
-            retry.reason=FOLLOW_UP_BUDGET_WAIT_REASON if cause=='follow_up_budget' else BUDGET_WAIT_REASON
+            retry.reason=headroom_wait_reason(error,follow_up=cause=='follow_up_budget')
         elif error.retry_after:
             retry.next_at=defer_until(error,now)
             # Only rate waiters share the pacing queue. Budget and provider
@@ -150,6 +157,51 @@ def failed(s,row,error,now):
     return retry
 
 
+def headroom_wait_reason(error,*,follow_up=False):
+    """Explain a triage call deferred because its quote exceeds the remaining daily-cap headroom (#2761).
+
+    The refusal's ``headroom_wait`` detail (#2733) names the amounts observed at
+    admission. The existing reason stays first, so its meaning is unchanged; the
+    amounts follow. A refusal without a well-formed detail keeps the existing text.
+    """
+    base=FOLLOW_UP_BUDGET_WAIT_REASON if follow_up else BUDGET_WAIT_REASON
+    wait=getattr(error,'headroom_wait',None)
+    if not isinstance(wait,dict):return base
+    from datetime import datetime, timezone
+    from decimal import Decimal
+    from .ai_budget import _money
+    try:
+        quote,remaining,cap=(wait[key] for key in ('quote','remaining','cap'))
+        if not all(isinstance(value,Decimal) and value.is_finite() and value>=0 for value in (quote,remaining,cap)):
+            return base
+        zone=wait['timezone']
+        if not isinstance(zone,str) or not zone or len(zone)>64:return base
+        reset=wait['reset']
+        if type(reset) not in (int,float) or not math.isfinite(reset) or reset<=0:return base
+        instant=datetime.fromtimestamp(reset,timezone.utc).isoformat().replace('+00:00','Z')
+    except (KeyError,TypeError,ValueError,OverflowError,OSError,ArithmeticError):
+        return base
+    call='required follow-up' if follow_up else 'call'
+    unsent='Nothing was reserved for the follow-up.' if follow_up else 'Nothing was reserved or sent.'
+    return (f'{base} This investigation\'s {call} needs a conservative reservation of ${_money(quote)}, more than the '
+        f'${_money(remaining)} that remained of the shared daily AI spend cap of ${_money(cap)} ({zone} day) when it '
+        f'was admitted. {unsent} It stays queued, deferred and not discarded, until the reset at {instant}, until '
+        'enough headroom is released, or until an administrator raises the cap or changes the mode. Amounts are '
+        'local estimates, not a provider invoice.')
+
+
+def over_cap_reason(quote,cap,*,follow_up=False):
+    """Explain a triage call whose own conservative reservation exceeds the whole cap."""
+    if follow_up:
+        return (f'The daily spend cap (${cap:.4f}) is smaller than this investigation\'s required follow-up '
+            f'reservation (${quote:.4f}), so the follow-up can never be admitted and was not sent. The earlier '
+            'first-stage provider call was sent and can still count toward the cap. Raise the cap or change the '
+            'model, then explicitly retry. Other investigations continue.')
+    return (f'The daily spend cap (${cap:.4f}) is smaller than this investigation\'s conservative '
+        f'reservation (${quote:.4f}), so it can never be admitted. Nothing was reserved or sent. Raise the '
+        'cap or change the model, then explicitly retry. Other investigations continue.')
+
+
 def over_cap(s,row,signature,quote,cap):
     """Block a subject whose conservative reservation alone exceeds the daily cap.
 
@@ -162,9 +214,7 @@ def over_cap(s,row,signature,quote,cap):
         retry=TriageRetry(subject=row.id,configuration=signature,attempts=0);s.add(retry)
     if retry.configuration!=signature:retry.attempts=0
     retry.configuration=signature;retry.state='blocked';retry.next_at=0
-    retry.reason=(f'The daily spend cap (${cap:.4f}) is smaller than this investigation\'s conservative '
-        f'reservation (${quote:.4f}), so it can never be admitted. Nothing was reserved or sent. Raise the '
-        'cap or change the model, then explicitly retry. Other investigations continue.')
+    retry.reason=over_cap_reason(quote,cap)
     return retry
 
 

@@ -7,7 +7,7 @@ import uuid
 from decimal import Decimal
 from contextvars import ContextVar
 from contextlib import contextmanager
-from sqlalchemy import String, Text, Double, Integer, JSON, Index, select, delete, func, and_, case, union_all, update
+from sqlalchemy import String, Text, Double, Integer, JSON, Index, select, delete, func, and_, or_, case, union_all, update
 from sqlalchemy.orm import Mapped, mapped_column
 from .db import Base, Session, Setting, Behavior, Package, Job, config
 from . import ai_pricing
@@ -82,6 +82,17 @@ def prune_history(s, cutoff):
     s.execute(delete(AIRun).where(AIRun.started < cutoff, AIRun.state != 'running'))
 
 
+def runs_for_host(host_id):
+    """Match server AI history, including scores linked before durable membership."""
+    from .update_scores import UpdateScore
+
+    return or_(
+        AIRun.host_id == host_id,
+        AIRun.id.in_(select(AIRunHost.run_id).where(AIRunHost.host_id == host_id)),
+        AIRun.id.in_(select(UpdateScore.run_id).where(UpdateScore.host_id == host_id)),
+    )
+
+
 def shared_run_ids(s, run_ids):
     """Return the visible runs with score or membership links to multiple servers."""
     if not run_ids:
@@ -115,17 +126,19 @@ TIMING_SUMMARY_EVENT_LIMIT = 2048
 _TIMING_MESSAGE = re.compile(r'([a-z ]{1,32}): ([0-9]{1,16}\.[0-9]{3}) ms; outcome=(complete|error)')
 
 
-def triage_timing_summary(s, limit, purpose='triage'):
+def triage_timing_summary(s, limit, purpose='triage', *, host_id=None):
     """Summarize a bounded sample of retained timing events for one AI activity.
 
     Process triage is the default; update scoring records the same stage events.
     """
     if purpose not in TIMING_SUMMARY_PURPOSES:
         raise ValueError('unsupported timing summary purpose')
+    runs = select(AIRun.id).where(
+        AIRun.purpose == purpose, AIRun.state.in_(('complete', 'error')), AIRun.finished > 0)
+    if host_id is not None:
+        runs = runs.where(runs_for_host(host_id))
     sampled_runs = (
-        select(AIRun.id)
-        .where(AIRun.purpose == purpose, AIRun.state.in_(('complete', 'error')), AIRun.finished > 0)
-        .order_by(AIRun.started.desc(), AIRun.id)
+        runs.order_by(AIRun.started.desc(), AIRun.id)
         .limit(limit)
         .cte('sampled_timing_runs')
     )
@@ -493,22 +506,24 @@ def status(s):
     plan_unpaused=and_(Job.host_id.in_(host_lifecycle.active_ids()),Job.host_id.not_in(ai_policy.paused_ids()))
     plan_due=and_(Job.next_at<=now,plan_unpaused)
     plan_future=Job.next_at>now
-    plan_by_action={action:{'deferred':0,'ready':0,'next_at':None} for action in plan_actions}
+    plan_by_action={action:{'deferred':0,'ready':0,'next_at':None,'oldest_queued_at':None} for action in plan_actions}
     # Canonical labels preserve the existing action predicate under MySQL collations.
     plan_action=case(*[(Job.action==action,action) for action in plan_actions]).label('plan_action')
     plan_rows=s.execute(select(plan_action,func.count(),counted(plan_due),
         func.min(case((plan_future,Job.next_at))),
-        func.min(case((and_(plan_future,plan_unpaused),Job.next_at))))
+        func.min(case((and_(plan_future,plan_unpaused),Job.next_at))),func.min(Job.created))
         .where(*plan_where).group_by('plan_action'))
     plan_next_eligible=None
-    for action,deferred,due,next_at,eligible_at in plan_rows:
-        plan_by_action[action]={'deferred':deferred,'ready':due,'next_at':next_at}
+    for action,deferred,due,next_at,eligible_at,oldest_queued in plan_rows:
+        # Job creation time: how long the plan has been queued, not time since its last deferral.
+        plan_by_action[action]={'deferred':deferred,'ready':due,'next_at':next_at,'oldest_queued_at':oldest_queued}
         if eligible_at is not None and (plan_next_eligible is None or eligible_at<plan_next_eligible):
             plan_next_eligible=eligible_at
     if not cfg['ai_enabled']:plan_next_eligible=None
     plan_deferred=sum(row['deferred'] for row in plan_by_action.values())
     plan_ready=sum(row['ready'] for row in plan_by_action.values())
     plan_next=min((row['next_at'] for row in plan_by_action.values() if row['next_at'] is not None),default=None)
+    plan_oldest=min((row['oldest_queued_at'] for row in plan_by_action.values() if row['oldest_queued_at'] is not None),default=None)
     if scoring_next is not None:retry=min([value for value in (retry,scoring_next) if value is not None])
     if plan_next_eligible is not None:retry=min([value for value in (retry,plan_next_eligible) if value is not None])
     if provider_backoff['blocked']:
@@ -559,5 +574,5 @@ def status(s):
             'last_run':last_run,'admission':admission,'budget':budget,'provider_backoff':provider_backoff,
             'scoring_deferred':scoring_deferred,'scoring_ready':scoring_ready,'scoring_next_at':scoring_next,
             'plan_deferred':plan_deferred,'plan_ready':plan_ready,'plan_next_at':plan_next,
-            'plan_next_eligible_at':plan_next_eligible,
+            'plan_next_eligible_at':plan_next_eligible,'plan_oldest_queued_at':plan_oldest,
             'plan_deferred_by_action':plan_by_action}

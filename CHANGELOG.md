@@ -1,3 +1,125 @@
+## 1.220.1 — 2026-12-12
+
+1. [PR #2784](https://github.com/StealthCat/MrPatchy/pull/2784) — Show the daily-cap headroom the proposed AI controls would leave in the usage-limits preview.
+2. [PR #2783](https://github.com/StealthCat/MrPatchy/pull/2783) — Show each worker's AI start eligibility on Activity → Workers.
+3. [PR #2769](https://github.com/StealthCat/MrPatchy/pull/2769) — Show how long deferred AI plans have been queued.
+4. [PR #2779](https://github.com/StealthCat/MrPatchy/pull/2779) — Show daily-cap headroom waits in the update-scoring queue summary.
+5. [PR #2764](https://github.com/StealthCat/MrPatchy/pull/2764) — Explain daily-cap headroom deferrals on process investigations.
+6. [PR #2768](https://github.com/StealthCat/MrPatchy/pull/2768) — Name daily-cap headroom amounts when the AI connection test is refused.
+7. [PR #2786](https://github.com/StealthCat/MrPatchy/pull/2786) — Say whether shared AI gates or server pause hold newly queued Re-triage work.
+8. [PR #2746](https://github.com/StealthCat/MrPatchy/pull/2746) — Explain daily-cap headroom deferrals on AI plan jobs.
+
+Integrated in [PR #2810](https://github.com/StealthCat/MrPatchy/pull/2810). Adds diagnostic information to previews, worker status, scoring, plan jobs and investigation responses. Existing rate, cap, scheduling and authorization rules remain in effect. Amounts are local estimates.
+
+## 1.220.0 — 2026-12-12
+
+1. [PR #2729](https://github.com/StealthCat/MrPatchy/pull/2729) — Manage saved rollout ring definitions from Settings (supersedes #2710).
+2. [PR #2373](https://github.com/StealthCat/MrPatchy/pull/2373) — Show the distribution-upgrade badge in Security coverage search results.
+3. [PR #2378](https://github.com/StealthCat/MrPatchy/pull/2378) — Show distribution upgrade badges in alert views.
+4. [PR #2253](https://github.com/StealthCat/MrPatchy/pull/2253) — Explain notification replay gaps after cursor reset.
+5. [PR #2188](https://github.com/StealthCat/MrPatchy/pull/2188) — Show fleet spool delivery coverage.
+6. [PR #2284](https://github.com/StealthCat/MrPatchy/pull/2284) — Show the ifplugd action program evaluation in Startup Files.
+7. [PR #2513](https://github.com/StealthCat/MrPatchy/pull/2513) — Show advisory preflight in the release-upgrade review.
+
+Integrated in [PR #2808](https://github.com/StealthCat/MrPatchy/pull/2808). Administrators can manage stored ring definitions without starting rollouts. Upgrade badges and preflight evidence are advisory. Notification replay gaps and spool delivery coverage are visible. No new action permissions are granted.
+
+## 1.219.5 — 2026-12-12
+
+1. [PR #2143](https://github.com/StealthCat/MrPatchy/pull/2143) — Add a pure HAProxy unit command-line contract for the environment files.
+2. [PR #2541](https://github.com/StealthCat/MrPatchy/pull/2541) — Add a pure TuneD profile recommender contract for automatic mode.
+3. [PR #2288](https://github.com/StealthCat/MrPatchy/pull/2288) — Classify collectd configuration package provenance for exec programs.
+4. [PR #2251](https://github.com/StealthCat/MrPatchy/pull/2251) — Classify TCP wrappers table provenance and the libwrap0 postinst templates.
+5. [PR #2244](https://github.com/StealthCat/MrPatchy/pull/2244) — Reduce RPM package-database evidence for request-key provenance.
+6. [PR #2225](https://github.com/StealthCat/MrPatchy/pull/2225) — Evaluate the RPM PostgreSQL unit's effective PGDATA data directory.
+7. [PR #2269](https://github.com/StealthCat/MrPatchy/pull/2269) — Classify fail2ban configuration package provenance per starting jail.
+8. [PR #2103](https://github.com/StealthCat/MrPatchy/pull/2103) — Run the TuneD profile contract against TuneD's own loader.
+
+Integrated in [PR #2804](https://github.com/StealthCat/MrPatchy/pull/2804). These contracts interpret supplied configuration and package records. The optional TuneD comparison needs an extracted package. Agent collection and runtime behavior remain unchanged.
+
+## 1.219.4 — 2026-12-12
+
+1. [PR #2530](https://github.com/StealthCat/MrPatchy/pull/2530) — Add a pure Azure Blob transfer-object binding contract for Managed Run Command transport.
+2. [PR #2554](https://github.com/StealthCat/MrPatchy/pull/2554) — Add a pure Azure ARM error classification and retry-versus-reconcile contract.
+3. [PR #2521](https://github.com/StealthCat/MrPatchy/pull/2521) — Add a pure S3 transfer-object binding contract for AWS SSM transport.
+4. [PR #2526](https://github.com/StealthCat/MrPatchy/pull/2526) — Add a pure database-reference and artifact-store reconciliation contract for HA durable artifacts.
+5. [PR #2600](https://github.com/StealthCat/MrPatchy/pull/2600) — Attribute workload-scoped Python dependencies to container images by digest.
+6. [PR #2082](https://github.com/StealthCat/MrPatchy/pull/2082) — Document a Google Cloud native transport feasibility design.
+7. [PR #2758](https://github.com/StealthCat/MrPatchy/pull/2758) — Stop listing delivered known-good cache work as open in roadmap B tracking.
+8. [PR #2719](https://github.com/StealthCat/MrPatchy/pull/2719) — Stop listing delivered AI blocker notification producers as open.
+
+Integrated in [PR #2802](https://github.com/StealthCat/MrPatchy/pull/2802). The cloud and workload helpers process supplied metadata only. No provider calls, credential handling, artifact deletion or transport activation are added. Google Cloud remains a design proposal.
+
+## 1.219.3 — 2026-12-12
+
+1. [PR #2489](https://github.com/StealthCat/MrPatchy/pull/2489) — Add a pure offline firmware bundle inspection contract.
+2. [PR #2338](https://github.com/StealthCat/MrPatchy/pull/2338) — Add a pure fwupd security-fix/undo preview and re-check contract.
+3. [PR #2333](https://github.com/StealthCat/MrPatchy/pull/2333) — Add a pure scoped, expiring BIOS setting drift exception contract.
+4. [PR #2329](https://github.com/StealthCat/MrPatchy/pull/2329) — Add a pure approved firmware integrity-baseline contract.
+5. [PR #2312](https://github.com/StealthCat/MrPatchy/pull/2312) — Add a pure approved-baseline drift contract for fwupd host security attributes.
+6. [PR #2084](https://github.com/StealthCat/MrPatchy/pull/2084) — Compose firmware contracts into a pure install-plan builder.
+7. [PR #2344](https://github.com/StealthCat/MrPatchy/pull/2344) — Add a pure scheduled-dispatch precedence and next-eligible preview.
+8. [PR #2516](https://github.com/StealthCat/MrPatchy/pull/2516) — Add a pure key-rotation replica preflight for mp1 envelopes.
+
+Integrated in [PR #2800](https://github.com/StealthCat/MrPatchy/pull/2800). The new evaluators use supplied evidence only. They do not install firmware, dispatch jobs, rotate keys or change runtime authorization.
+
+## 1.219.2 — 2026-12-12
+
+1. [PR #2518](https://github.com/StealthCat/MrPatchy/pull/2518) — Add a pure bounded resource-history contract for device-health signals.
+2. [PR #2358](https://github.com/StealthCat/MrPatchy/pull/2358) — Add a pure persistence and hysteresis contract for device-health alert state.
+3. [PR #2353](https://github.com/StealthCat/MrPatchy/pull/2353) — Add a pure SMART/NVMe disk health summary contract.
+4. [PR #2348](https://github.com/StealthCat/MrPatchy/pull/2348) — Add a pure kernel-error summary contract for device health.
+5. [PR #2491](https://github.com/StealthCat/MrPatchy/pull/2491) — Add a pure service dependency group contract for application health gates.
+6. [PR #2486](https://github.com/StealthCat/MrPatchy/pull/2486) — Add a pure replication-health adapter contract for reviewed application probes.
+7. [PR #2497](https://github.com/StealthCat/MrPatchy/pull/2497) — Add a pure drain/rejoin receipt contract for rollout rings.
+8. [PR #2463](https://github.com/StealthCat/MrPatchy/pull/2463) — Add a pure ticket/SIEM field-mapping contract with a stable event ID and origin marker.
+
+Integrated in [PR #2798](https://github.com/StealthCat/MrPatchy/pull/2798). These helpers evaluate supplied observations and policies. No collection, drain, notification delivery or runtime scheduling behavior changes.
+
+## 1.219.1 — 2026-12-12
+
+1. [PR #2694](https://github.com/StealthCat/MrPatchy/pull/2694) — Add a pure CycloneDX export contract for JAR (Maven) dependencies.
+2. [PR #2597](https://github.com/StealthCat/MrPatchy/pull/2597) — Add a pure CycloneDX export contract for container workloads.
+3. [PR #2583](https://github.com/StealthCat/MrPatchy/pull/2583) — Add a pure Maven advisory-matching contract for JAR dependencies.
+4. [PR #2578](https://github.com/StealthCat/MrPatchy/pull/2578) — Add a pure npm advisory-matching contract for npm dependencies.
+5. [PR #2563](https://github.com/StealthCat/MrPatchy/pull/2563) — Add a pure CycloneDX export contract for Python application dependencies.
+6. [PR #2431](https://github.com/StealthCat/MrPatchy/pull/2431) — Add a pure time-to-fix cohort report for the CVE exposure ledger.
+7. [PR #2410](https://github.com/StealthCat/MrPatchy/pull/2410) — Add a pure scoped, expiring posture exception contract.
+8. [PR #2379](https://github.com/StealthCat/MrPatchy/pull/2379) — Add a pure firewall posture rule family that fails closed on unverified inbound filtering.
+
+Integrated in [PR #2796](https://github.com/StealthCat/MrPatchy/pull/2796). These standalone helpers operate on supplied data. They do not start scans, change posture policy or expose new APIs. Runtime deployment and UI integration remain separate.
+
+## 1.219.0 — 2026-12-12
+
+1. [PR #2722](https://github.com/StealthCat/MrPatchy/pull/2722): Administrators now receive an in-app notice when a queued process investigation's conservative reservation exceeds remaining daily-cap headroom but still fits the whole cap. The producer checks up to 50 oldest eligible investigations and binds/resolves the notice to the budget window, cap, pricing catalog and model; it uses the usable credential result and explains that the work is deferred, not discarded. Compatibility: adds read-only notification behavior through the existing notification surfaces; no schema/API, admission, reservation, retry, role, scheduling or response-authorization change. `collect_alerts()` reads and quotes eligible queued investigations when capped AI has a usable key and sufficient minimum-call headroom. Limits: process investigations only; release/incident/startup plans and scoring batches remain outside this slice. The window is bounded, and reservation amounts are local estimates rather than provider invoices. Production throughput acceptance and the rest of Roadmap A remain open.
+
+## 1.218.0 — 2026-12-12
+
+1. [PR #2778](https://github.com/StealthCat/MrPatchy/pull/2778) fixes unattended patch delays from deferred AI plans, preserves completed and failed schedule outcomes during edits, and batches scheduler reads. Adds administrator readiness and conflict previews, missed-window alerts, historical duration estimates, compliance trends, recovery evidence, worker metrics and an optional isolated restore timer. Startup adds the security_scan_originals table to retain exceptional scan receipts with SHA-256 digests while portable JSON replaces unrepresentable numbers with null. No new action permissions are granted. Timing and trend history starts after upgrade. Back up before upgrading controllers and workers together.
+
+## 1.217.1 — 2026-12-12
+
+1. [PR #2754](https://github.com/StealthCat/MrPatchy/pull/2754): Settings → AI → Usage limits previews how many over-cap blocked investigations and update-score batches fit under proposed controls, using an upper bound for rounded reservation quotes. Compatibility: adds the read-only `cap_blocked` preview field and UI summary; admission, reservations, retries, roles, scheduling and response authorization are unchanged. Limits: quote uncertainty is conservatively treated as not fitting, remaining window headroom may still defer work after retry, and recorded quotes are not recalculated after price changes.
+
+## 1.217.0 — 2026-12-12
+
+1. [PR #2422](https://github.com/StealthCat/MrPatchy/pull/2422): Server AI Activity can summarize retained stage timings for process investigations and update-scoring runs linked to the selected server, applying the server filter before bounded sampling. Compatibility: adds an optional host_id filter to the admin-only timing summary; unscoped fleet results remain unchanged, with no schema, provider-call or scheduling change. Limits: scoring timings represent whole batches; results remain bounded by retained history and sample limits; representative deployment throughput remains open.
+
+## 1.216.5 — 2026-12-12
+
+1. [PR #2735](https://github.com/StealthCat/MrPatchy/pull/2735): Update-scoring batches deferred by remaining daily-cap headroom now explain their conservative reservation, remaining headroom, cap/timezone, reset and queued-not-discarded status; other waits keep the generic explanation. Compatibility: stored explanation text changes on a subsequent deferral; no schema/API/role/admission/scheduling/notification/response-authorization change. Limits: release, incident and startup plan deferrals still use generic text; amounts are local estimates, not an invoice.
+
+## 1.216.4 — 2026-12-12
+
+1. [PR #2751](https://github.com/StealthCat/MrPatchy/pull/2751): AI connection-test refusals now distinguish a quote above the entire daily cap (no window can admit it; reports cap and quote, with no reservation/provider request) from exhausted remaining headroom (retains its existing message and includes the reset time in the configured budget timezone). Compatibility: user-facing 502 detail text changes for these refusal cases; response shape/status, admission and saved settings are unchanged. Limits: no schema, role, scheduling or response-authorization change. (Fixes #2749.)
+
+## 1.216.3 — 2026-12-12
+
+1. [PR #2741](https://github.com/StealthCat/MrPatchy/pull/2741): Triage investigations whose follow-up or actual first-stage reservation exceeds the whole daily cap now block immediately under the current signature instead of waiting for reset; the reason names cap and reservation, and distinguishes an already-sent first-stage call from a call not sent. Remaining-headroom refusals retain their reset wait. Compatibility: an already-deferred subject becomes blocked on its next retry, as the existing admission preflight does. Limits: no schema, role, scheduling, notification-producer or response-authorization change. (Fixes #2738.)
+
+## 1.216.2 — 2026-12-12
+
+1. [PR #2740](https://github.com/StealthCat/MrPatchy/pull/2740): AI control status now reports a daily cap below the smallest paid-call reservation as an indefinite `daily_cap_below_minimum` blocker, prevents starts, and explains that reset will not help; the headroom notice no longer repeats each day. Caps that only lack remaining headroom retain their reset wait. Compatibility: API clients may see the additive blocker code, and an existing below-minimum notice may be republished once with updated wording. Limits: no schema, admission, reservation, role, scheduling or response-authorization change. (Fixes #2737.)
+
 ## 1.216.1 — 2026-12-12
 
 1. [PR #2736](https://github.com/StealthCat/MrPatchy/pull/2736): AI security and startup plans whose own conservative reservation exceeds the whole daily spend cap now fail once, and release plans become blocked, with an explanation naming the cap and quote; they no longer re-queue at every reset. Plans that exceed only remaining headroom still wait for reset. Compatibility: an already queued plan with an impossible whole-cap reservation fails or blocks on its next run after reset and must be explicitly queued again after settings are corrected. Limits: no schema, API, role, scheduling or response-authorization change; batch splitting remains out of scope. (Fixes #2734.)

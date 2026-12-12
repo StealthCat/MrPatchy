@@ -2584,7 +2584,8 @@ assessments linked at publication are excluded from the reuse counts. A single
 aggregate SQL statement returns only counts and preserves historical reuse
 after revocation. These counts describe retained records and do not verify
 current context, measure misses, or estimate provider calls, billing or
-performance. Dashboard presentation and matched production acceptance remain open.
+performance. Dashboard presentation is delivered by worker checkpoint #713 (see
+#2757). Matched production acceptance remains open.
 
 Worker checkpoint #713 adds an administrator-only **Fleet known-good cache**
 panel to fleet AI logs. It loads the summary on demand and shows the four
@@ -2592,8 +2593,9 @@ retained counts. When reuse assessments are linked to revoked candidates, it
 says those assessments need review. Malformed counts render as Unavailable,
 failures keep individual runs usable, and other roles never request the
 endpoint. The panel adds presentation only: lookup, publication, revocation,
-role, approval and response boundaries are unchanged. Hit/miss reasons,
-saved-call or cost estimates and matched production acceptance remain open.
+role, approval and response boundaries are unchanged. Hit/miss reasons are
+delivered by worker checkpoints #763 and #802, and saved-call and cost
+estimates by #749 (see #2757). Matched production acceptance remains open.
 
 Worker checkpoint #781 records administrator review completion for a revoked
 candidate. The admin-only, CSRF-protected `POST /api/ai/known-good/{fingerprint}/review`
@@ -2621,9 +2623,10 @@ linked-assessment count. The deep link opens the original candidate's history
 page, which already shows the revocation and links to the contradictory
 assessment. Rolled-back saves, calls that revoke nothing and administrator API
 revocations publish nothing. The producer adds no SMTP/webhook alert and changes
-no lookup, publication, revocation, approval or response semantics. Recording
-review completion, notifying administrator-initiated revocations, hit/miss
-reasons and saved-call estimates remain open.
+no lookup, publication, revocation, approval or response semantics. Later
+worker checkpoints deliver review completion (#781), notices for
+administrator-initiated revocations (#779), hit/miss reasons (#763, #802) and
+saved-call estimates (#749); see #2757.
 
 Worker checkpoint #763 explains process-triage cache misses. When the exact
 known-good lookup returns no hit, the worker opens a separate read-only session
@@ -2636,8 +2639,9 @@ candidate, or found an active candidate that was not reusable at lookup time
 `lookup()`, hits, publication, revocation, budget, role and response
 boundaries are unchanged. A cache hit records no miss event, and a failed
 diagnostic is logged without affecting the verdict. The events are ordinary
-pruned AI-log diagnostics. Durable miss counters, saved-call estimates and
-matched production acceptance remain open.
+pruned AI-log diagnostics. Durable miss counters are delivered by worker
+checkpoint #802 and saved-call estimates by #749 (see #2757). Matched
+production acceptance remains open.
 
 Worker checkpoint #1027 covers the "log retention" acceptance item. The worker's
 hourly history cleanup now lives in `worker.prune_history(s, cutoff)`. It deletes
@@ -2701,8 +2705,9 @@ runs and receipts in bounded batches without loading evidence or snapshots
 assessments count toward unavailable coverage. It is not a provider invoice,
 does not measure misses and does not predict what a fresh investigation would
 cost today. Lookup, publication, revocation, pause, budget, role, approval and
-response boundaries are unchanged. Hit/miss reasons and matched production
-acceptance remain open.
+response boundaries are unchanged. Hit/miss reasons are delivered by worker
+checkpoints #763 and #802 (see #2757). Matched production acceptance remains
+open.
 
 Worker checkpoint #779 notifies the other administrators when an
 administrator revokes a fleet known-good candidate through
@@ -2716,8 +2721,9 @@ stays in the audit log and on the assessment history, which the deep link opens
 unavailable). Not-found, version-changed and already-revoked requests publish
 nothing, and a later AI contradiction of an already revoked candidate adds no
 second event. The producer adds no SMTP/webhook alert and changes no lookup,
-publication, revocation, role, approval or response semantics. Recording review
-completion, hit/miss reasons and matched production acceptance remain open.
+publication, revocation, role, approval or response semantics. Review
+completion is delivered by worker checkpoint #781 and hit/miss reasons by #763
+and #802 (see #2757). Matched production acceptance remains open.
 
 ### Selected-investigation Re-triage — worker checkpoint #887
 
@@ -3018,8 +3024,10 @@ says deferred work is kept rather than discarded, and links to `#settings/ai`.
   acknowledgement semantics are unchanged.
 - **Limitation:** near-exhaustion is not detected. When some headroom remains
   but it is smaller than the next call's quote, admission defers that call
-  without a notification, because no call payload is available here. Other
-  blocker producers (missing key, unknown pricing, provider backoff) remain open.
+  without a notification, because no call payload is available here. The other
+  blocker producers are now delivered: missing or unreadable saved key
+  (worker checkpoint #769), unpriced saved model (#735) and shared provider
+  backoff (#696); see #2717.
 
 Worker checkpoint #1281 updates the exhausted-cap notification. The configured
 budget boundary is a time to recheck. Spend from an earlier window can still
@@ -3133,7 +3141,9 @@ every paid call until the reset, while neither the exhausted notice nor (below
   acknowledgement and response authorization. The producer only reads.
 - **Limitation:** headroom that fits the smallest call but not a particular
   larger request (for example a release plan) still defers that request
-  without a notice, because no queued payload is quoted here.
+  without a notice, because no queued payload is quoted here. For queued
+  process investigations, #2721 adds the `ai-budget`/`daily-cap-deferred`
+  notice (see `docs/checkpoints/2721.md`); other paid paths remain open.
 
 Worker checkpoint #810 makes the #739 advance-warning threshold configurable.
 `ai_daily_cap_warning_percent` (integer 0-99, default 80) is saved through
@@ -4940,7 +4950,8 @@ The following are unchanged:
 - Backoff timing, admission, Clear semantics, read/dismiss/acknowledgement and
   response authorization stay as they were.
 
-Missing-key and unknown-pricing blocker producers remain open.
+The missing-key (worker checkpoint #769) and unknown-pricing (#735) blocker
+producers are now delivered; see #2717.
 
 
 ### Durable cross-server process-triage fairness — worker checkpoint #388

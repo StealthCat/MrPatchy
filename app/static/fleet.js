@@ -202,7 +202,7 @@ function aiAdmissionControl(status){
 // Shared AI start gates (#727): renders the administrator-only control snapshot
 // from /api/settings/ai-control-status (#546). Display-only; never a promise that
 // a specific call will start.
-const AI_GATE_LABELS={paused:'Workspace AI paused',disabled:'Central AI disabled',configuration:'Configuration incomplete',credential:'Saved API key unreadable',pricing:'Verified pricing unavailable',provider_backoff:'Shared provider backoff',rate_throttle:'Smooth-rate throttle',daily_cap:'Daily spend cap'};
+const AI_GATE_LABELS={paused:'Workspace AI paused',disabled:'Central AI disabled',configuration:'Configuration incomplete',credential:'Saved API key unreadable',pricing:'Verified pricing unavailable',provider_backoff:'Shared provider backoff',rate_throttle:'Smooth-rate throttle',daily_cap:'Daily spend cap',daily_cap_below_minimum:'Daily cap below smallest call'};
 const aiGateTime=value=>Number.isFinite(value)&&value>0?date(value):null;
 function aiGateItems(blockers){
  return blockers.map(blocker=>{
@@ -276,7 +276,7 @@ function bindAiControlGates(root,revision){
 function scoringQueueSummary(q){
  if(!q||!q.counts)return '<strong>Scoring queue</strong> · Unavailable right now. This never means scoring may start; shared start gates and pause still apply.';
  const c=q.counts,stopped={ai_paused:'Workspace AI is paused. Resume it in Settings → AI & models to start new scoring batches.',ai_disabled:'Central AI provider calls are disabled, so no scoring batch starts.',scoring_disabled:'Automatic update scoring is off, so no scoring batch starts.',not_configured:'A saved model and API key are required before scoring can start.'}[q.scheduler];
- return `<strong>Scoring queue</strong> · ${esc(q.current_updates)} current pending update${q.current_updates===1?'':'s'}: ${esc(c.complete)} scored · ${esc(c.running)} running · ${esc(c.eligible)} eligible now · ${esc(c.deferred)} deferred by shared admission · ${esc(c.retry_wait)} waiting for the hourly retry · ${esc(c.blocked)} blocked${q.paused_server_updates?' · '+esc(q.paused_server_updates)+' on AI-paused servers (not queued)':''}.${q.unscored?'<br>Oldest unscored since '+esc(date(q.oldest_waiting_since))+(q.next_eligible_at?' · next timed eligibility '+esc(date(q.next_eligible_at)):''):''}${stopped?'<br>'+esc(stopped):''}<br><span class="help">Shared start gates, per-server pause and the daily cap still decide when a batch starts. Scores are advisory.</span>`;
+ return `<strong>Scoring queue</strong> · ${esc(q.current_updates)} current pending update${q.current_updates===1?'':'s'}: ${esc(c.complete)} scored · ${esc(c.running)} running · ${esc(c.eligible)} eligible now · ${esc(c.deferred)} deferred by shared admission${Number.isSafeInteger(q.budget_deferred)&&q.budget_deferred>0?` (${q.budget_deferred} waiting for daily-cap headroom)`:''} · ${esc(c.retry_wait)} waiting for the hourly retry · ${esc(c.blocked)} blocked${q.paused_server_updates?' · '+esc(q.paused_server_updates)+' on AI-paused servers (not queued)':''}.${q.unscored?'<br>Oldest unscored since '+esc(date(q.oldest_waiting_since))+(q.next_eligible_at?' · next timed eligibility '+esc(date(q.next_eligible_at)):''):''}${stopped?'<br>'+esc(stopped):''}<br><span class="help">Shared start gates, per-server pause and the daily cap still decide when a batch starts. Scores are advisory.</span>`;
 }
 // Daily-cap window on the Investigations worker card (#876). Display-only, from
 // the same admin-only ai_budget.status payload that Settings shows.
@@ -306,16 +306,17 @@ function triageStatus(status){
  const planTime=hasPlanEligibility?status.plan_next_eligible_at:status.plan_next_at;
  const planTiming=Number.isFinite(planTime)&&planTime>0
   ?' · '+(hasPlanEligibility?'Advisory plans eligible after: ':'Advisory plan recorded retry: ')+date(planTime):'';
+ const waitAge=seconds=>{const s=Math.max(0,Math.floor(seconds));if(s<60)return s+'s';const m=Math.floor(s/60);if(m<60)return m+'m';const h=Math.floor(m/60);if(h<48)return h+'h '+(m%60)+'m';return Math.floor(h/24)+'d '+(h%24)+'h';};
  const planDetails=plans&&status.plan_deferred>0?`<details><summary>Deferred plans by purpose</summary>
- <p class="help">Queue-ready means the job is due and server AI is active. Shared controls can still delay a start. Recorded retry times may belong to paused servers.</p>
+ <p class="help">Queue-ready means the job is due and server AI is active. Shared controls can still delay a start. Recorded retry times may belong to paused servers. Queued-since times are job age, not time since the latest deferral.</p>
  <ul>${[['release-plan','Release plans'],['security-plan','Incident plans'],['startup-plan','Startup plans']].map(([action,label])=>{
   const row=plans[action]||{};
-  return `<li><strong>${label}</strong> · ${count(row.deferred)} deferred · ${count(row.ready)} queue-ready${row.next_at?' · Recorded retry '+date(row.next_at):''}</li>`;
+  const queued=Number.isFinite(row.oldest_queued_at)&&row.oldest_queued_at>0&&row.deferred>0?` · oldest queued since ${date(row.oldest_queued_at)} (about ${waitAge(Date.now()/1000-row.oldest_queued_at)} ago)`:'';
+  return `<li><strong>${label}</strong> · ${count(row.deferred)} deferred · ${count(row.ready)} queue-ready${queued}${row.next_at?' · Recorded retry '+date(row.next_at):''}</li>`;
  }).join('')}</ul></details>`:'';
  const provider=status.provider_backoff||{};const providerWait=provider.blocked?`<p class="help"><strong>Shared provider backoff:</strong> ${esc(provider.failures)} consecutive transient failure(s) · next eligible ${date(provider.next_at)}. New calls are blocked before rate or budget admission.</p>`:'';
  const leaseExpiry=status.active_lease_expires_at?`<p class="help"><strong>Earliest live lease expiry:</strong> ${date(status.active_lease_expires_at)}. If no renewal arrives, expiry permits fenced recovery; it does not prove that a provider request stopped or was not billed.</p>`:'';
  const minimum=count(status.per_server_limit_min??1),maximum=count(status.per_server_limit_max??status.per_server_limit);
- const waitAge=seconds=>{const s=Math.max(0,Math.floor(seconds));if(s<60)return s+'s';const m=Math.floor(s/60);if(m<60)return m+'m';const h=Math.floor(m/60);if(h<48)return h+'h '+(m%60)+'m';return Math.floor(h/24)+'d '+(h%24)+'h';};
  const oldestUnclaimed=status.oldest_eligible_unclaimed_observation_at;
  const unclaimedWait=Number.isFinite(oldestUnclaimed)&&oldestUnclaimed>0?`<p class="help"><strong>Oldest eligible unclaimed observation:</strong> first seen ${date(oldestUnclaimed)} (about ${waitAge(Date.now()/1000-oldestUnclaimed)} ago). This is observation age, not time since it became eligible. Shared rate, budget and provider admission and available worker capacity may still delay dispatch.</p>`:'';
  return `<div class="card"><div class="card-head"><h2>AI worker status</h2>${badge(status.reason||'unknown')}</div><p>${esc(status.message||'Refresh to see worker status.')}</p><div class="status-facts"><span><strong>${status.pending||0}</strong> pending</span><span><strong>${count(status.active)}</strong> active investigations</span><span><strong>${count(status.queued)}</strong> queued</span><span><strong>${count(status.scoring_deferred)}</strong> scoring deferred</span><span><strong>${count(status.scoring_ready)}</strong> scoring eligible now</span><span><strong>${count(status.plan_deferred)}</strong> plans deferred</span><span><strong>${count(status.plan_ready)}</strong> plans eligible now</span><span><strong>${count(status.reported_capacity)}</strong> reported AI slots</span><span><strong>${status.ready||0}</strong> investigations eligible now</span><span><strong>${count(status.eligible_unclaimed)}</strong> eligible, unclaimed</span><span><strong>${status.blocked||0}</strong> need review</span><span><strong>${status.paused||0}</strong> paused</span><span><strong>${esc(control)}</strong></span></div><p class="help">Independent investigations can run in parallel. Each server is configurable from ${minimum} to ${maximum} process investigations (default ${count(status.per_server_limit)}), still bounded by global capacity. Update scoring and advisory plans retain their exact next eligibility after a shared refusal. Reported capacity includes draining workers; it does not guarantee available capacity.</p>${spend}${providerWait}${planDetails}${leaseExpiry}${unclaimedWait}<p class="help">Worker heartbeat: ${date(status.worker_seen)}${status.retry_at?' · Next eligibility: '+date(status.retry_at):''}${status.scoring_next_at?' · Scoring: '+date(status.scoring_next_at):''}${planTiming}</p>${status.last_error?`<div class="notice">${esc(status.last_error)}</div>`:''}<div class="actions"><a href="#ai-logs" class="button" data-admin>View AI run logs</a><a href="#settings/ai" class="button" data-admin>AI settings &amp; connection test</a></div></div>`;
@@ -365,16 +366,18 @@ async function aiDiagnostics(revision=renderRevision,context=null){
  $('#ai-log-prev').disabled=offset===0;$('#ai-log-next').disabled=!data.more;
 
  }catch(e){if(turn===ticket&&table.isConnected)toast(e.message);}};
+ if(context&&isAdmin())bindTriageTimingSummary(root,revision,context);
  purposeFilter.onchange=stateFilter.onchange=()=>{offset=0;load();};$('#ai-log-prev').onclick=()=>{offset=Math.max(0,offset-50);load();};$('#ai-log-next').onclick=()=>{offset+=50;load();};await load();
 }
-function bindTriageTimingSummary(root,revision){
+function bindTriageTimingSummary(root,revision,context=null){
  const panel=document.createElement('section');
  panel.className='card';
  panel.setAttribute('aria-labelledby','ai-triage-timing-title');
  panel.innerHTML='<h2 id="ai-triage-timing-title">AI stage timings</h2><p class="help">Compare elapsed times across recent completed and failed runs of one AI activity. Stages can overlap. Retained diagnostics may have gaps.</p><div class="ai-timing-controls"><label>Activity<select id="ai-timing-purpose"><option value="triage">Process triage</option><option value="update_scoring">Update importance</option></select></label><button type="button">Load timing summary</button></div><p class="help" role="status"></p><div class="table-wrap" tabindex="0" role="region" aria-label="Timing percentiles by stage" hidden></div>';
+ if(context)panel.querySelector('.help').textContent='Compare elapsed times across recent finished AI runs linked to this server. Stages can overlap. Older unlinked runs are available in fleet AI logs.';
  root.querySelector('.toolbar').before(panel);
  const button=panel.querySelector('button'),select=panel.querySelector('select'),status=panel.querySelector('[role=status]'),table=panel.querySelector('.table-wrap');
- const active=()=>panel.isConnected&&currentView(revision,'ai-logs')&&isAdmin();
+ const active=()=>panel.isConnected&&currentView(revision,context?'servers':'ai-logs')&&isAdmin();
  const count=value=>Number.isSafeInteger(value)&&value>=0?value.toLocaleString():'Unavailable';
  const duration=value=>Number.isFinite(value)&&value>=0?value.toLocaleString(undefined,{maximumFractionDigits:3}):'—';
  const label=()=>select.selectedOptions[0]?.textContent||'AI';
@@ -387,7 +390,9 @@ function bindTriageTimingSummary(root,revision){
   button.disabled=true;status.textContent=`Loading ${name.toLowerCase()} timing summary…`;
   const current=()=>active()&&turn===ticket;
   try{
-   const data=await api('/ai/triage/timings?purpose='+encodeURIComponent(purpose));
+   const params=new URLSearchParams({purpose});
+   if(context)params.set('host_id',context.hostId);
+   const data=await api('/ai/triage/timings?'+params);
    if(!current())return;
    if(data.purpose!==purpose)throw new Error('Unexpected timing summary activity');
    const rows=Object.entries(data.stages).map(([stage,row])=>`<tr><th scope="row">${esc(stage.replaceAll('_',' '))}</th><td>${count(row.samples)}</td><td>${count(row.errors)}</td><td>${duration(row.p50_ms)}</td><td>${duration(row.p95_ms)}</td></tr>`);
@@ -403,6 +408,9 @@ function bindTriageTimingSummary(root,revision){
    }
    if(purpose==='update_scoring'&&Object.hasOwn(data.stages,'oldest_update_age')){
     status.textContent+=' Oldest update age measures time from first observed pending availability to batch selection.';
+   }
+   if(context&&purpose==='update_scoring'&&hasSamples){
+    status.textContent+=' Timings cover entire scoring batches. A batch can include several servers.';
    }
    button.textContent='Refresh timing summary';
   }catch{
@@ -602,9 +610,11 @@ async function fleetSecurityCoverage(revision){
  const current=()=>currentView(revision,'security')&&root.isConnected;
  const load=async()=>{const turn=++ticket;try{
   const data=await api('/security/coverage?offset='+offset+'&q='+encodeURIComponent(query));if(!current()||turn!==ticket)return;
+  // Same report-only os_upgrade status as other server listings, from the loaded /api/hosts list (#2371).
+  const known=new Map(hosts.map(h=>[h.id,h])),upgradeBadge=id=>PatchyUI.upgradeBadge(known.get(id));
   const labels={never_scanned:'No durable receipt',recorded:'Coverage recorded',attempt_failed:'Latest attempt failed',receipt_missing:'Receipt missing',pending:'Scan pending',overdue:'Scan overdue',incomplete:'Incomplete coverage',findings:'Findings recorded'};
   const engine=(name,r)=>'<section class="card"><h3>'+name+' · <span class="badge '+esc(r.state)+'">'+esc(labels[r.state]||r.state)+'</span>'+'</h3><p>'+date(r.created)+' · Signatures: '+esc(r.signatures)+(r.overdue?' · Coverage is overdue or absent':'')+'</p><p>'+r.scanned+' files scanned · '+r.findings+' findings in latest receipt</p><details><summary>Scope, gaps and latest attempt</summary><pre>'+esc(JSON.stringify({roots:r.roots,gaps:r.gaps,last_attempt:r.last_attempt,scan_id:r.scan_id},null,2))+'</pre></details></section>';
-  root.querySelector('#coverage-results').innerHTML='<p>'+data.summary.servers+' servers on this page · '+data.summary.disabled+' disabled · '+data.summary.open_incidents+' open or acknowledged scanner incidents</p>'+data.items.map(h=>'<article class="card"><div class="card-head"><h2>'+esc(h.name)+'</h2><a class="button" href="'+serverLink(h.id,'security')+'">Review server security</a></div><p>'+badge(h.enabled?'enabled':'disabled')+' · Last contact '+date(h.last_seen)+' · '+h.open_incidents+' open incidents · ClamAV age limit '+h.expected_hours+' hours · YARA age limit 24 hours</p>'+(!h.enabled?'<p class="notice">Management is disabled. These results are historical; collection is suspended.</p>':'')+'<div class="server-grid">'+engine('ClamAV',h.engines.ClamAV)+engine('YARA',h.engines.YARA)+'</div></article>').join('')+(data.items.length?'':'<p>No matching managed servers.</p>');
+  root.querySelector('#coverage-results').innerHTML='<p>'+data.summary.servers+' servers on this page · '+data.summary.disabled+' disabled · '+data.summary.open_incidents+' open or acknowledged scanner incidents</p>'+data.items.map(h=>'<article class="card"><div class="card-head"><h2>'+esc(h.name)+upgradeBadge(h.id)+'</h2><a class="button" href="'+serverLink(h.id,'security')+'">Review server security</a></div><p>'+badge(h.enabled?'enabled':'disabled')+' · Last contact '+date(h.last_seen)+' · '+h.open_incidents+' open incidents · ClamAV age limit '+h.expected_hours+' hours · YARA age limit 24 hours</p>'+(!h.enabled?'<p class="notice">Management is disabled. These results are historical; collection is suspended.</p>':'')+'<div class="server-grid">'+engine('ClamAV',h.engines.ClamAV)+engine('YARA',h.engines.YARA)+'</div></article>').join('')+(data.items.length?'':'<p>No matching managed servers.</p>');
   root.querySelector('#coverage-prev').disabled=!offset;root.querySelector('#coverage-next').disabled=!data.more;
  }catch(error){if(current()&&turn===ticket)root.querySelector('#coverage-results').innerHTML=PatchyUI.error('Unable to load coverage',esc(error.message));}};
  root.querySelector('#coverage-search').onsubmit=e=>{e.preventDefault();query=new FormData(e.currentTarget).get('q').trim();offset=0;load();};root.querySelector('#coverage-prev').onclick=()=>{offset=Math.max(0,offset-50);load();};root.querySelector('#coverage-next').onclick=()=>{offset+=50;load();};root.querySelector('#coverage-refresh').onclick=load;fleetPythonPackages(revision,root);await Promise.all([load(),fleetExposure(revision,root),fleetAutoPlans(revision,root),fleetAutoPlanRetry(revision,root)]);

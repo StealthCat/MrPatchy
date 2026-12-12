@@ -25,7 +25,7 @@ def next_window(windows,start,end):
 class Planner:
     def __init__(self,s,host,now=None):
         self.s=s;self.host=host;self.now=time.time() if now is None else now
-        self.jobs=list(s.scalars(select(Job).where(Job.host_id==host.id,Job.state.in_(('queued','running','recovery_required'))).order_by(Job.created)))
+        self.jobs=list(s.scalars(select(Job).where(Job.host_id==host.id,scheduling.patch_blocker(s,self.now)).order_by(Job.created)))
         window=s.get(Setting,'window:'+host.id);self.windows=window.value['windows'] if window else []
         self.policy=operations.recovery_policy(s,host.id)
         self.schedules=[r for r in s.scalars(select(scheduling.PatchSchedule)) if r.policy['enabled'] and (r.policy['all_hosts'] or host.id in r.policy['host_ids'])]

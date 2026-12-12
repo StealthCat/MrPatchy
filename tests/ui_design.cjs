@@ -15,6 +15,7 @@ module.exports=async(page,capture)=>{
       await page.locator('[data-nav='+view+']').click();
       await page.waitForFunction(view=>document.querySelector('[data-nav='+view+']')?.getAttribute('aria-current')==='page',view);
       await page.locator('#page-title').waitFor();
+      if(view==='schedules')await page.locator('#patch-readiness [data-refresh]').waitFor();
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,view+' overflows at '+width);
       if(['investigations','schedules'].includes(view)){
         const pose=view==='schedules'?'plan':'inspect';

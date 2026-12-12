@@ -305,3 +305,53 @@ def test_deleted_schedule_cannot_spawn_after_refresh(fleet,admin):
     with Session() as s:
         assert not s.scalar(select(Job.id).where(Job.action=='patch'))
         assert all(r.state=='cancelled' for r in s.scalars(select(sched.PatchRun)))
+
+
+@pytest.mark.parametrize('mode', ['server','global','deferred','running','recovery_required','manual'])
+def test_advisory_wait_is_not_a_patch_hold(fleet,mode):
+    with Session() as s:
+        s.merge(Setting(key='config',value={'ai_enabled':True,'ai_integration_paused':mode=='global'}))
+        if mode=='server':s.add(Setting(key='server-ai:alpha',value={'paused':True}))
+        s.add(Job(id='other',host_id='alpha',action='patch' if mode=='manual' else 'security-plan',
+                  state=mode if mode in ('running','recovery_required') else 'queued',
+                  next_at=fleet+600 if mode=='deferred' else 0))
+        s.commit()
+    sched.tick(fleet)
+    assert bool(runs()[0].refresh_id)==(mode in ('server','global','deferred'))
+
+
+def test_edit_preserves_finished_results(fleet):
+    with Session() as s:
+        for state in ('complete','failed','recovery_required','queued','running'):
+            s.add(Job(id=state,host_id='alpha',action='patch',state=state,output='evidence'))
+            s.add(sched.PatchRun(id=state,schedule_id='schedule',host_id='alpha',revision=1,
+                                trigger='regular',due=fleet,expires=fleet+60,state='queued',job_id=state))
+        s.commit()
+        sched.cancel_pending(s,'schedule','edited')
+        s.commit()
+        for row in sched.recent_results(s):
+            assert row['state']==('cancelled' if row['id']=='queued' else row['id'])
+
+
+def test_batched_run_and_refresh_reads(fleet):
+    from sqlalchemy import event
+    from app.db import engine
+    with Session() as s:
+        row=s.get(sched.PatchSchedule,'schedule')
+        host=s.get(Host,'alpha')
+        s.add_all(Job(id=str(i),host_id='alpha',action='refresh',state='complete') for i in range(12))
+        s.commit()
+        queries=[]
+        def capture(conn,cursor,statement,*args):
+            if statement.lstrip().upper().startswith('SELECT'):queries.append(statement)
+        event.listen(engine,'before_cursor_execute',capture)
+        try:
+            known={}
+            for i in range(12):sched.add_run(s,row,host,'regular',fleet+i,str(i),known=known)
+            assert not queries
+            for i,run in enumerate(known.values()):run.refresh_id=str(i)
+            cache=sched.TickCache(s,['alpha'],list(known.values()))
+            queries.clear()
+            assert cache and all(s.get(Job,str(i)) for i in range(12))
+            assert not queries
+        finally:event.remove(engine,'before_cursor_execute',capture)

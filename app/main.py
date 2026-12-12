@@ -11,6 +11,8 @@ import secrets
 import shlex
 import threading
 import math
+import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import time
 import uuid
 from fastapi import FastAPI, HTTPException, Request, Response, Depends, Query
@@ -25,7 +27,7 @@ from .db import Session, engine, Host, Package, Behavior, Job, Setting, Audit, I
 from .security import password_hash, verify, token_hash, seal, needs_rehash, derive_key
 from . import ssh, apt, worker, tls, scheduling, ai, ai_runs, update_scores, install_times, package_history, packages as package_backend
 from . import ai_connection_inventory as ai_connections
-from . import asset_groups, host_assets
+from . import asset_groups, host_assets, retriage_start
 from . import service_tokens
 from starlette.concurrency import run_in_threadpool
 from .http_security import RequestSizeLimit
@@ -73,7 +75,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.216.1"
+APP_VERSION = "1.220.1"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -1454,8 +1456,11 @@ def retriage_investigation(behavior_id:str,body:RetriageInput,user=Depends(admin
                 try:refresh=ai_assessments.queue(s,row,body.expected_revision,reason,user['username'],body.withdraw_approval)
                 except ValueError as error:raise HTTPException(409,str(error)) from None
                 s.commit()
-                return {'ok':True,'request_id':refresh.id,'detail':'Fresh triage queued. Prior assessment retained; AI pause, model settings and admission limits still apply.'}
     finally:lock.release()
+    # Read after commit: this report never refuses or rolls back the queued request (#2785).
+    start=retriage_start.read([host_id])
+    return {'ok':True,'request_id':refresh.id,'ai_start':start,
+        'detail':'Fresh triage queued. Prior assessment retained; AI pause, model settings and admission limits still apply.'+retriage_start.explain(start)}
 
 
 @app.post('/api/investigations/retriage')
@@ -1498,9 +1503,10 @@ def retriage_investigations(body:BulkRetriageInput,user=Depends(admin_user)):
                 requests=[ai_assessments.queue(s,rows[id],expected[id],reason,user['username'],body.withdraw_approval) for id in ids]
                 audit(s,'request bulk AI re-triage',f"{user['username']} {len(requests)} investigation(s) "+' '.join(request.id for request in requests))
                 s.commit()
-            return {'ok':True,'queued':len(requests),'request_ids':[request.id for request in requests],
-                'detail':f'Fresh triage queued for {len(requests)} investigation(s). Prior assessments retained; AI pause, model settings and admission limits still apply.'}
     finally:lock.release()
+    start=retriage_start.read(host_ids.values())
+    return {'ok':True,'queued':len(requests),'request_ids':[request.id for request in requests],'ai_start':start,
+        'detail':f'Fresh triage queued for {len(requests)} investigation(s). Prior assessments retained; AI pause, model settings and admission limits still apply.'+retriage_start.explain(start)}
 
 @app.get('/api/ai/known-good/summary')
 def known_good_summary(user=Depends(admin_user)):
@@ -1608,7 +1614,8 @@ def known_good_observations(fingerprint:str,offset:int=0,limit:int=20,user=Depen
 @app.get('/api/operations/workers')
 def registered_workers(offset:int=0,user=Depends(admin_user)):
     from .worker_registry import page
-    return page(offset)
+    from .worker_ai_start import annotate
+    return annotate(page(offset))
 
 @app.get('/api/operations/controllers')
 def registered_controllers(offset:int=0,user=Depends(admin_user)):
@@ -2006,7 +2013,7 @@ def ai_settings_save(body:AISettingsInput,user=Depends(admin_user)):
 @app.post('/api/settings/ai/preview')
 def ai_settings_preview(body:AISettingsInput,user=Depends(admin_user)):
     # Read-only: compares the posted controls with stored values; no settings, audit or provider call.
-    from . import ai_budget,ai_control_preview
+    from . import ai_budget,ai_cap_blocks,ai_control_preview
     if not ai_budget.valid_timezone(body.ai_budget_timezone):raise HTTPException(400,'Enter a valid IANA timezone for the daily AI budget reset')
     proposed=body.model_dump(include=set(body.model_fields_set)&set(ai_control_preview.PREVIEW_FIELDS))
     with Session() as s:
@@ -2014,7 +2021,11 @@ def ai_settings_preview(body:AISettingsInput,user=Depends(admin_user)):
         result=ai_control_preview.compare(previous,proposed);revision=ai_controls_revision(previous)
         # Concrete window boundaries (#1267) stay outside the expansion texts, so the confirmation never depends on the clock.
         return result|{'ai_controls_revision':revision,'expansion_confirmation':ai_control_preview.expansion_confirmation(revision,result['expansions']),
-            'budget_reset':ai_control_preview.budget_reset(previous,proposed,time.time())}
+            'budget_reset':ai_control_preview.budget_reset(previous,proposed,time.time()),
+            # Read-only: work the current cap blocks and how much the proposed controls would fit (#2753).
+            'cap_blocked':ai_cap_blocks.summary(s,previous,proposed),
+            # Read-only: counted spend and headroom the proposed cap and timezone would leave (#2782).
+            'budget_after':ai_control_preview.budget_after(s,previous,proposed,time.time())}
 
 @app.put('/api/settings/patching')
 def patch_settings_save(body:PatchSettingsInput,user=Depends(admin_user)):
@@ -2132,9 +2143,57 @@ AI_TEST_TOKEN_BUDGET=('The model used its whole response token budget before fin
 _AI_TEST_FAILURES={ai.MODEL_REFUSAL:AI_TEST_MODEL_REFUSAL,ai.TOKEN_BUDGET:AI_TEST_TOKEN_BUDGET}
 
 
-def _ai_test_investigate(evidence,model,key):
+def _ai_test_budget_refusal(error,timezone):
+    """Explain a daily-cap refusal of the connection test (#2749).
+
+    ``ai_budget.reserve`` refuses a quote above the whole cap and one above the
+    remaining headroom with the same wait. A connection test is not deferred, so
+    say whether testing again after the reset can help. Returns None otherwise.
+    """
+    if not error.policy_wait:return None
+    exceeded=getattr(error,'cap_exceeded',None)
+    if isinstance(exceeded,tuple) and len(exceeded)==2:
+        quote,cap=exceeded
+        return (f'The daily AI spend cap (${cap:.4f}) is smaller than this connection test\'s conservative reservation '
+            f'(${quote:.4f}), so no budget window can admit it. Nothing was reserved. No provider request was sent. '
+            'Raise the cap or change the model, then test again.')
+    reset=getattr(error,'budget_wait_until',None)
+    if not isinstance(reset,(int,float)) or not math.isfinite(reset) or reset<=0:return None
+    try:zone=ZoneInfo(timezone or 'UTC')
+    except (ZoneInfoNotFoundError,ValueError):zone=ZoneInfo('UTC')
+    when=datetime.datetime.fromtimestamp(reset,zone).strftime('%Y-%m-%d %H:%M %Z')
+    return (error.diagnostic+_ai_test_headroom_amounts(getattr(error,'headroom_wait',None))
+        +f' The budget window resets at {when}; test again after the reset or raise the cap.')
+
+
+def _ai_test_headroom_amounts(wait):
+    """Name the amounts behind a connection-test headroom refusal (#2766).
+
+    ``ai_budget.reserve`` attaches them when the quote fits the whole cap but not the
+    headroom left (#2733). Missing or malformed details add nothing.
+    """
+    from decimal import Decimal
+    from . import ai_budget
+    if not isinstance(wait,dict):return ''
+    try:
+        values=[wait[name] for name in ('quote','remaining','cap')]
+        zone=wait['timezone']
+        if not all(isinstance(value,(Decimal,int)) and not isinstance(value,bool) and Decimal(value).is_finite()
+                and value>=0 for value in values):return ''
+        if not isinstance(zone,str) or not zone or len(zone)>64 or not zone.isprintable():return ''
+        quote,remaining,cap=(ai_budget._money(value) for value in values)
+    except (KeyError,TypeError,ValueError,ArithmeticError):
+        return ''
+    return (f' This connection test needs a conservative reservation of ${quote}, more than the ${remaining} that '
+        f'remained of the shared daily AI spend cap of ${cap} ({zone} day) when it was admitted. Nothing was reserved. '
+        'Amounts are local estimates, not a provider invoice.')
+
+
+def _ai_test_investigate(evidence,model,key,timezone='UTC'):
     try:return ai.investigate(evidence,model,key)
     except ai.AIError as error:
+        explained=_ai_test_budget_refusal(error,timezone)
+        if explained is not None:raise ai.AIError(explained,cause=error.cause) from None
         message=_AI_TEST_FAILURES.get(error.cause)
         if message is None or error.transient or error.policy_wait:raise
         raise ai.AIError(message,retry_after=error.retry_after,cause=error.cause) from None
@@ -2165,7 +2224,7 @@ def ai_test(body:AITestInput|None=None,user=Depends(admin_user)):
         try:
             with ai_runs.track('connection_test',cfg['ai_model'],subject=user['username']) as run_id:
                 key=unseal(encrypted)
-                _ai_test_investigate({'diagnostic':'Connection and JSON-schema compatibility test only. No process or server evidence was supplied. Return unknown risk and request no checks.'},cfg['ai_model'],key)
+                _ai_test_investigate({'diagnostic':'Connection and JSON-schema compatibility test only. No process or server evidence was supplied. Return unknown risk and request no checks.'},cfg['ai_model'],key,cfg.get('ai_budget_timezone') or 'UTC')
         except Exception as error:
             return JSONResponse({'detail':'Test failed for model '+cfg['ai_model']+'. '+ai_runs.safe_error(error)+' Your saved model was not changed.', 'model':cfg['ai_model'],'run_id':run_id},status_code=502)
         return {'ok':True,'model':cfg['ai_model'],'run_id':run_id,'detail':'OpenAI connection and structured-output test passed for model '+cfg['ai_model']+'. No server evidence was sent.'}
@@ -3075,6 +3134,7 @@ def recovery_policy(host_id:str,body:RecoveryPolicy,user=Depends(admin_user)):
             guidance=ROLLBACK_ADAPTER_GUIDANCE.get(reason) if isinstance(reason,str) else None
             raise HTTPException(409,guidance or 'The target did not confirm a rollback adapter at /etc/mrpatchy/rollback. Check that a root-owned executable is installed on this server.')
         if body.reboot and not status['systemd']:raise HTTPException(409,'Automatic reboot requires systemd')
+        s.merge(Setting(key='rollback-check:'+host_id,value={'adapter':status.get('rollback_adapter') is True,'at':time.time()}))
         s.merge(Setting(key='recovery:'+host_id,value=body.model_dump()));audit(s,'set recovery policy',host_id);s.commit()
     return {'ok':True,'capabilities':status}
 
@@ -3271,6 +3331,19 @@ def decide_release(host_id:str,plan_id:str,body:ReleaseDecision,user=Depends(adm
         return {'state':row.state,'job_id':job.id}
 
 
+@app.get('/api/schedules/insights')
+def patch_insights_view(offset:int=0,user=Depends(admin_user)):
+    from .patch_insights import dashboard
+    if not 0<=offset<=2147483647:raise HTTPException(400,'Invalid offset')
+    with Session() as s:return dashboard(s,offset)
+
+
+@app.post('/api/schedules/preview')
+def patch_conflicts(body:scheduling.ScheduleInput,exclude:str='',user=Depends(admin_user)):
+    from .patch_insights import conflicts
+    with Session() as s:return conflicts(s,body.model_dump(),exclude)
+
+
 @app.get('/api/schedules')
 def patch_schedules(user=Depends(admin_user)):
     with Session() as s:
@@ -3314,13 +3387,15 @@ def delete_patch_schedule(schedule_id:str,body:ScheduleRevision,user=Depends(adm
 
 @app.get('/api/ai/triage/timings')
 def ai_triage_timings(limit: int = ai_runs.TIMING_SUMMARY_RUN_LIMIT, purpose: str = 'triage',
-                      user=Depends(admin_user)):
+                      host_id: str | None = None, user=Depends(admin_user)):
     if not 1 <= limit <= ai_runs.TIMING_SUMMARY_RUN_LIMIT:
         raise HTTPException(400, 'Invalid timing sample limit')
     if purpose not in ai_runs.TIMING_SUMMARY_PURPOSES:
         raise HTTPException(400, 'Invalid timing summary activity')
     with Session() as s:
-        return ai_runs.triage_timing_summary(s, limit, purpose)
+        if host_id is not None:
+            host_id = host_or_404(s, host_id, options=[load_only(Host.id)]).id
+        return ai_runs.triage_timing_summary(s, limit, purpose, host_id=host_id)
 
 
 @app.get('/api/ai/runs')
@@ -3335,9 +3410,7 @@ def ai_run_list(purpose:str='',host_id:str='',offset:int=0,limit:int=50,state:st
         if state:query=query.where(ai_runs.AIRun.state==state)
         if host_id:
             host_or_404(s,host_id)
-            query=query.where((ai_runs.AIRun.host_id==host_id)|ai_runs.AIRun.id.in_(
-                select(ai_runs.AIRunHost.run_id).where(ai_runs.AIRunHost.host_id==host_id))|ai_runs.AIRun.id.in_(
-                select(update_scores.UpdateScore.run_id).where(update_scores.UpdateScore.host_id==host_id)))
+            query=query.where(ai_runs.runs_for_host(host_id))
         rows=list(s.scalars(query.order_by(ai_runs.AIRun.started.desc(),ai_runs.AIRun.id).offset(offset).limit(limit+1)))
         receipts=ai_runs.call_receipts(s,[r.id for r in rows[:limit]])
         shared=ai_runs.shared_run_ids(s,[r.id for r in rows[:limit]])

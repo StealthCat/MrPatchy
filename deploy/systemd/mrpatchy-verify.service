@@ -1,0 +1,20 @@
+[Unit]
+Description=Verify the newest Mr Patchy recovery bundle in temporary storage
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=mrpatchy-drill
+Group=mrpatchy-drill
+WorkingDirectory=/opt/mrpatchy
+EnvironmentFile=/etc/mrpatchy/verify.env
+ExecStart=/opt/mrpatchy/.venv/bin/python scripts/verify_restore.py --host ${BACKUP_HOST}
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+Environment=RESTIC_CACHE_DIR=/tmp/restic-cache
+TimeoutStartSec=2h

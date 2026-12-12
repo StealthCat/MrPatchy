@@ -27,13 +27,20 @@ def defer(error,now):
         return retry.state,retry.attempts,retry.next_at,retry.reason
 
 
+# Fits one reservation of payload() but not two, so the refusal is headroom-only.
+# A cap below a single reservation is blocked instead of deferred (#2738).
+HEADROOM_CAP=Decimal('0.0008')
+
+
 def cap_refusal():
+    assert ai_budget.reserve(payload())  # use the headroom
     with pytest.raises(ai.AIError) as refused:ai_budget.reserve(payload())
+    assert refused.value.cap_exceeded is None
     return refused.value
 
 
 def test_daily_cap_deferral_names_the_cap_and_its_reset(admin):
-    configure(mode='daily_cap',cap=Decimal('0.000001'))
+    configure(mode='daily_cap',cap=HEADROOM_CAP)
     seed();now=time.time()
     error=cap_refusal()
     assert error.policy_wait and error.retry_after>0
@@ -46,7 +53,7 @@ def test_daily_cap_deferral_names_the_cap_and_its_reset(admin):
 
 
 def test_rate_and_daily_cap_refusal_also_names_the_cap(admin):
-    configure(mode='rate_and_daily',cap=Decimal('0.000001'))
+    configure(mode='rate_and_daily',cap=HEADROOM_CAP)
     seed()
     reason=defer(cap_refusal(),time.time())[3]
     assert 'daily AI spend cap' in reason and 'rate' not in reason
@@ -87,7 +94,7 @@ def add_waiter(subject, next_at, reason, provider_until=0):
 @pytest.mark.parametrize('mode', ['daily_cap', 'rate_and_daily'])
 @pytest.mark.parametrize('after_reset', [False, True])
 def test_budget_retry_uses_its_reset_even_when_another_wait_runs_later(admin, mode, after_reset):
-    configure(mode=mode, cap=Decimal('0.000001'))
+    configure(mode=mode, cap=HEADROOM_CAP)
     seed()
     refusal = cap_refusal()
     with Session() as s:
@@ -95,7 +102,10 @@ def test_budget_retry_uses_its_reset_even_when_another_wait_runs_later(admin, mo
     add_waiter('rate-waiter', reset + 120, RATE_REASON)
     recorded_at = reset + 1 if after_reset else reset - 1
 
-    assert defer(refusal, recorded_at) == ('deferred', 0, max(reset, recorded_at), CAP_REASON)
+    state, attempts, next_at, reason = defer(refusal, recorded_at)
+    assert (state, attempts, next_at) == ('deferred', 0, max(reset, recorded_at))
+    # #2761: the headroom refusal keeps the cap sentence first, then names the amounts.
+    assert reason.startswith(CAP_REASON + ' ') and 'Amounts are local estimates' in reason
 
 
 @pytest.mark.parametrize('existing_rate_waiter', [False, True])

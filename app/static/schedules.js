@@ -39,10 +39,12 @@ async function schedules(revision=renderRevision){
  $('#content').innerHTML=heading('Patch schedules','Manage recurring patch windows and out-of-cycle updates.','<button class="primary" id="new-schedule">+ Create schedule</button>')+`
  <div class="schedule-stats"><div class="card"><span class="eyebrow">RECURRING SCHEDULES</span><strong>${enabled.length}</strong><span class="help">enabled · ${data.schedules.length-enabled.length} paused</span></div><div class="card"><span class="eyebrow">OUT-OF-CYCLE POLICIES</span><strong>${urgent.length}</strong><span class="help">schedules watching high / critical updates</span></div><div class="card"><span class="eyebrow">INSTALLATION POLICY</span><p class="help">Only explicitly enabled schedules install updates. Healthy targets, verified repositories, package holds and recovery checks still apply.</p></div></div>
  <section class="card"><div class="toolbar"><div><h2 id="calendar-title">Patch calendar</h2><span class="help">Display timezone: ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)} · windows show allowed start times, not predicted duration</span></div><label>View<select id="calendar-view"><option value="month">Month calendar</option><option value="day">Day · hourly</option></select></label></div><div class="toolbar"><div class="actions"><button id="calendar-prev" aria-label="Previous period">←</button><button id="calendar-today">Today</button><button id="calendar-next" aria-label="Next period">→</button></div><label>Date<input id="calendar-date" type="date" value="${localDay(scheduleDate)}"></label></div><div id="patch-calendar" aria-live="polite"></div><p class="help">Mint: regular patching · amber: high priority · red: critical. Select a day for its hourly view. Out-of-cycle events appear after eligible updates are detected.</p></section>
+ <section class="card" id="patch-readiness">Loading readiness…</section>
  <section class="card" id="change-freezes"></section>
  <section class="card" id="package-deferrals"></section>
  <section class="card"><h2>Your schedules</h2>${data.schedules.length?`<div class="schedule-list">${data.schedules.map(p=>`<article class="schedule-item"><div><h3>${esc(p.name)} ${badge(p.enabled?'enabled':'paused')}</h3><p>${esc(scheduleDescription(p))}</p><p class="help">${p.all_hosts?'All configured servers, including future enrollments':p.host_ids.length+' selected servers'} · ${p.window_minutes} minute start window · ${esc(p.priorities.join(', '))}</p><p class="help">${['critical','high'].map(level=>`${level}: ${p[level].enabled?'after '+p[level].after_minutes+' min'+(p[level].bypass_window?' · bypasses maintenance windows':' · respects maintenance windows'):'off'}`).map(esc).join('<br>')}</p></div><div class="actions"><button data-edit-schedule="${p.id}">Edit</button>${p.enabled?`<button data-pause-schedule="${p.id}">Pause</button>`:''}<button data-delete-schedule="${p.id}">Delete</button></div></article>`).join('')}</div>`:empty('A predictable patching rhythm','Create a schedule for all servers or a selected group. Automatic installation stays off until you approve it.')}</section>
  <section class="card"><div class="card-head"><h2>Recent scheduled runs</h2><a href="#activity" class="mint">Full job output ↗</a></div>${data.runs.length?`<div class="table-wrap"><table><thead><tr><th>Start</th><th>Server</th><th>Trigger</th><th>State</th><th>Details</th></tr></thead><tbody>${data.runs.map(r=>`<tr><td>${date(r.due)}</td><td>${esc(hostName(r.host_id))}</td><td>${badge(r.trigger)}</td><td>${badge(r.state)}</td><td><p class="schedule-reason">${esc(r.detail)}</p>${scheduleResultLink(r)}</td></tr>`).join('')}</tbody></table></div>`:empty('No scheduled runs yet','Future recurring windows appear above. Run history records queued, skipped, failed and completed work.')}</section>`;
+ patchReadiness($('#patch-readiness'));
  AdminTools.changeFreezes($('#change-freezes'));
  AdminTools.packageDeferrals($('#package-deferrals'));
  $('#new-schedule').onclick=()=>scheduleEditor();
@@ -101,8 +103,60 @@ function scheduleEditor(existing){
  try{new Intl.DateTimeFormat('en',{timeZone:body.timezone});}catch{return toast('Enter a valid IANA timezone, such as America/New_York.');}
  for(const level of ['critical','high'])body[level]={enabled:f.has(level+'_enabled'),after_minutes:+f.get(level+'_after'),bypass_window:f.has(level+'_bypass')};
  if(!body.priorities.length||(!body.all_hosts&&!body.host_ids.length)||!body.days.length)return toast('Select servers, weekdays and at least one regular priority.');
- modal('Review unattended patching',`<p><strong>${esc(body.name)}</strong> · ${badge(body.enabled?'enabled':'paused')}</p><p>${esc(scheduleDescription(body))} · ${body.window_minutes} minute start window</p><p>Scope: ${body.all_hosts?'all configured servers, including future enrollments':body.host_ids.map(id=>esc(hostName(id))).join(', ')}</p><p>Regular priorities: ${esc(body.priorities.join(', '))}</p>${['critical','high'].map(level=>`<p>${level}: ${body[level].enabled?'after '+body[level].after_minutes+' minutes'+(body[level].bypass_window?' <strong>outside maintenance windows allowed</strong>':' · respects maintenance windows'):'disabled'}</p>`).join('')}<p>Automatic reboot: <strong>${body.recovery.reboot?'permitted':'off'}</strong> · snapshot rollback: <strong>${body.recovery.rollback?'permitted':'off'}</strong></p><p class="help">Enabled schedules install matching updates without individual approval. Server recovery policies must match. Package installation may restart services.</p><button id="back-schedule">Back to edit</button> <button class="primary" id="save-schedule">${body.enabled?'Approve & enable schedule':'Save paused schedule'}</button>`);
+ const preview=modalRequest(),reviewButton=form.querySelector('button[type=submit]')||form.querySelector('button:last-of-type');
+ let report;
+ if(reviewButton)reviewButton.disabled=true;
+ try{report=await api('/schedules/preview'+(editing?'?exclude='+encodeURIComponent(existing.id):''),'POST',body);}
+ catch(error){return preview.error(error);}
+ finally{if(reviewButton)reviewButton.disabled=false;}
+ if(!preview.active()||!form.isConnected)return;
+ modal('Review unattended patching',`<p><strong>${esc(body.name)}</strong> · ${badge(body.enabled?'enabled':'paused')}</p><p>${esc(scheduleDescription(body))} · ${body.window_minutes} minute start window</p><p>Scope: ${body.all_hosts?'all configured servers, including future enrollments':body.host_ids.map(id=>esc(hostName(id))).join(', ')}</p><p>Regular priorities: ${esc(body.priorities.join(', '))}</p>${['critical','high'].map(level=>`<p>${level}: ${body[level].enabled?'after '+body[level].after_minutes+' minutes'+(body[level].bypass_window?' <strong>outside maintenance windows allowed</strong>':' · respects maintenance windows'):'disabled'}</p>`).join('')}<p>Automatic reboot: <strong>${body.recovery.reboot?'permitted':'off'}</strong> · snapshot rollback: <strong>${body.recovery.rollback?'permitted':'off'}</strong></p><p class="help">Enabled schedules install matching updates without individual approval. Server recovery policies must match. Package installation may restart services.</p><h3>Schedule conflicts</h3><p>Next 62 days · ${report.occurrences} regular starts · ${report.servers} active servers</p>${report.warnings.length?report.warnings.map(w=>`<p role="status">${esc(w)}</p>`).join(''):'<p>No conflicts found for regular starts or current work.</p>'}<button id="back-schedule">Back to edit</button> <button class="primary" id="save-schedule">${body.enabled?'Approve & enable schedule':'Save paused schedule'}</button>`);
  $('#back-schedule').onclick=()=>scheduleEditor({...body,...(editing?{id:existing.id}:{})});
  const request=modalRequest();$('#save-schedule').onclick=async e=>{const button=e.currentTarget;if(button.disabled)return;button.disabled=true;try{await api('/schedules'+(editing?'/'+existing.id:''),editing?'PUT':'POST',body);request.close('Patch schedule saved');if(request.sameSession()&&page==='schedules')await schedules();}catch(error){request.error(error);if(request.active())button.disabled=false;}};
  };
+}
+
+// The dashboard never starts a scan or a patch. Only the current page may paint.
+async function patchReadiness(root,offset=0){
+ const ticket=String(Number(root.dataset.ticket||0)+1);
+ root.dataset.ticket=ticket;
+ const current=()=>root.isConnected&&root.dataset.ticket===ticket;
+ root.setAttribute('aria-busy','true');
+ try{
+  const data=await api('/schedules/insights?offset='+offset);
+  if(!current())return;
+  const age=seconds=>seconds<60?Math.round(seconds)+' s':Math.ceil(seconds/60)+' min';
+  const history=data.trend||[],latest=history.at(-1);
+  const stamp=t=>new Date(t*1000).toLocaleString();
+  const trend=history.map(p=>`<tr><td>${new Date(p.at*1000).toISOString().slice(0,10)}</td><td>${p.critical}</td><td>${p.high}</td><td>${p.unknown}</td><td>${p.servers.compliant} / ${p.total}</td><td>${p.servers.unknown}</td></tr>`).reverse().join('');
+  const rows=data.rows.map(row=>{
+   const evidence=Object.entries(row.evidence).map(([name,ok])=>`<div>${ok?'✓':'—'} ${esc(name)}</div>`).join('');
+   const duration=row.samples?`${age(row.seconds)} · ${row.samples} runs`:'No history';
+   const windowText=row.minutes_left===null?'Unrestricted':row.minutes_left===0?'Closed':Math.ceil(row.minutes_left)+' min left';
+   return `<tr><td><a class="mint" href="${serverLink(row.id,'patching')}">${esc(row.name)}</a></td>
+    <td>${row.blockers.length?row.blockers.map(esc).join('<br>'):'No observed blockers'}</td>
+    <td>${row.critical} critical · ${row.high} high${row.unknown?' · '+row.unknown+' unknown age':''}</td>
+    <td>${duration}<br>${windowText}${row.overrun?'<br><strong>May exceed window</strong>':''}</td>
+    <td><details><summary>${row.recovery_score}/100</summary>${evidence}</details></td></tr>`;
+  }).join('');
+  root.innerHTML=`<div class="toolbar"><h2>Patch readiness</h2><button data-refresh>Refresh readiness</button></div>
+   <p>Regular windows · active servers · final checks still apply. Urgent policies may bypass a maintenance window.</p>
+   <div class="schedule-stats"><div><strong>${data.queued} queued</strong><p>Oldest wait ${age(data.oldest_seconds)}</p></div>
+   <div><strong>${data.completions} completions</strong><p>Last hour across workers</p></div>
+   <div><strong>${data.db_ms} ms database</strong><p>Scheduler ${data.scheduler_ms==null?'awaiting sample':data.scheduler_ms+' ms · '+stamp(data.at)}</p></div></div>
+   <p>${latest?`Fleet overdue · ${latest.critical} critical over 24h · ${latest.high} high over 7d · ${latest.unknown} unknown age · sampled ${stamp(latest.at)}`:'Awaiting first fleet sample'}</p>
+   ${trend?`<details><summary>Daily policy compliance and overdue updates · ${history.length} samples</summary><div class="table-wrap"><table><thead><tr><th>UTC day</th><th>Critical</th><th>High</th><th>Unknown age</th><th>Compliant servers</th><th>Stale or unknown servers</th></tr></thead><tbody>${trend}</tbody></table></div></details>`:''}
+   <div class="table-wrap"><table><thead><tr><th>Server</th><th>Readiness</th><th>Overdue updates</th><th>Median patch time</th><th>Recovery evidence</th></tr></thead>
+   <tbody>${rows||'<tr><td colspan="5">No active servers on this page.</td></tr>'}</tbody></table></div>
+   <p class="help">Recovery evidence earns 25 points per confirmed item. Expand each score for details. Previous snapshots may no longer exist. Controller recovery drill evidence ${data.drill_ready?'current':'incomplete or stale'}.</p>
+   ${offset?'<button data-prev>Previous servers</button>':''} ${data.more?'<button data-next>Next servers</button>':''}`;
+  root.querySelector('[data-refresh]').onclick=()=>patchReadiness(root,offset);
+  root.querySelector('[data-prev]')?.addEventListener('click',()=>patchReadiness(root,offset-50));
+  root.querySelector('[data-next]')?.addEventListener('click',()=>patchReadiness(root,offset+50));
+ }catch{
+  if(current()){
+   root.innerHTML='<p role="status">Patch readiness unavailable.</p><button>Retry readiness</button>';
+   root.querySelector('button').onclick=()=>patchReadiness(root,offset);
+  }
+ }finally{if(current())root.removeAttribute('aria-busy');}
 }

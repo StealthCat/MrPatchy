@@ -17,6 +17,35 @@ class Scan(Base):
     created:Mapped[float]=mapped_column(Double,default=time.time)
     report:Mapped[dict]=mapped_column(JSON)
 
+class ScanOriginal(Base):
+    """Lossless controller serialization when a report needs a portable JSON projection."""
+    from sqlalchemy.dialects.mysql import LONGTEXT
+    __tablename__='security_scan_originals'
+    scan_id:Mapped[str]=mapped_column(String(36),primary_key=True)
+    serialized:Mapped[str]=mapped_column(Text().with_variant(LONGTEXT(),'mysql','mariadb'))
+    sha256:Mapped[str]=mapped_column(String(64))
+
+
+def portable_report(s,job_id,report):
+    changed=False
+
+    def project(value):
+        nonlocal changed
+        if isinstance(value,dict):return {k:project(v) for k,v in value.items()}
+        if isinstance(value,list):return [project(v) for v in value]
+        if type(value) in (int,float) and not _coverage_number(value):
+            changed=True
+            return None
+        return value
+
+    projected=project(report)
+    if not changed:return report
+    serialized=json.dumps(report,ensure_ascii=True,separators=(',',':'))
+    s.add(ScanOriginal(scan_id=job_id,serialized=serialized,
+                       sha256=hashlib.sha256(serialized.encode()).hexdigest()))
+    return projected
+
+
 class Inspection(Base):
     __tablename__='security_inspections'
     id:Mapped[str]=mapped_column(String(36),primary_key=True)
@@ -136,6 +165,8 @@ def record(s,host_id,job_id,report,*,rules_provenance=None):
             raise ValueError('Invalid finding path')
         value=item.get('sha256','')
         if len(value)!=64 or any(c not in '0123456789abcdef' for c in value):raise ValueError('Invalid finding digest')
+    report=portable_report(s,job_id,report)
+    findings=report.get("findings",[])
     s.add(Scan(id=job_id,host_id=host_id,report=report))
     for finding in findings:
         # Keep the original scan immutable; bind a bounded coverage summary into
