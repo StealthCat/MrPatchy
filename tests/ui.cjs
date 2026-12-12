@@ -258,6 +258,7 @@ const assert=require('assert/strict');
     await require('./ui_workers.cjs')(page,capture);
     await require('./ui_known_good_links.cjs')(page,capture);
     await require('./ui_worker_ai_control_gates.cjs')(page,capture);
+    await require('./ui_worker_ai_start.cjs')(page,capture);
     await require('./ui_endpoint_agents.cjs')(page,capture);
     await require('./ui_deployment_health.cjs')(page,capture);
     await require('./ui_controller_eligibility.cjs')(page,capture);
