@@ -774,6 +774,12 @@ async function workerRegistrations(revision,offset=0){
  root.insertAdjacentHTML('beforeend','<section class="card" id="endpoint-agent-health"><h2>Endpoint agents</h2><p class="help">Loading endpoint agent health…</p></section>');loadEndpointAgentHealth(revision);
  root.querySelectorAll('.worker-registry-table tbody tr td:nth-child(4)>small').forEach((cell,index)=>{
   cell.append(document.createElement('br'));
+  const row=data.items[index];
+  const scoring=document.createElement('span');scoring.className='worker-scoring-capacity';
+  scoring.textContent=Number.isInteger(row.active_scoring_tasks)&&Number.isInteger(row.scoring_capacity)
+   ? 'Update scoring: '+row.active_scoring_tasks+' assigned / '+row.scoring_capacity+' configured'
+   : 'Update scoring: not reported';
+  cell.append(scoring,document.createElement('br'));
   const limit=document.createElement('span');limit.className='worker-http-capacity';
   limit.textContent='AI HTTP connections: '+(data.items[index].ai_http_capacity??'Not reported')+' process limit';cell.append(limit,document.createElement('br'),document.createTextNode('Transport ceiling, not provider or task capacity.'));
  });
