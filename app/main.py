@@ -80,7 +80,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.228.3"
+APP_VERSION = "1.228.4"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -3038,6 +3038,18 @@ def sbom(host_id:str,user=Depends(viewer_user)):
         packages=s.scalars(select(Package).where(Package.host_id==host_id).order_by(Package.name)).all()
         return {'bomFormat':'CycloneDX','specVersion':'1.5','version':1,'serialNumber':'urn:uuid:'+str(uuid.uuid4()),
             'components':sbom_components(h.inventory or {},packages)}
+
+@app.get('/api/hosts/{host_id}/firmware/rpi-eeprom')
+def rpi_eeprom_status(host_id:str,user=Depends(admin_user)):
+    """Live read-only Raspberry Pi boot-EEPROM status (#1964); nothing is stored, staged, applied or cancelled."""
+    from . import rpi_eeprom_collection
+    with Session() as s:
+        h=host_or_404(s,host_id)
+        if not host_lifecycle.active(h):raise HTTPException(409,'Server management is disabled or deleted')
+        try:report=ssh.call(h,dict(rpi_eeprom_collection.REQUEST),timeout=rpi_eeprom_collection.TIMEOUT,lifecycle_blocking=False)
+        except (host_lifecycle.Busy,host_lifecycle.Inactive):raise
+        except Exception as e:raise HTTPException(502,('Raspberry Pi EEPROM status collection failed: '+str(e))[:1000])
+    return rpi_eeprom_collection.summarize(report)
 
 @app.get('/api/audit/export')
 def export_audit(after:int=0,limit:int=1000,user=Depends(admin_user)):

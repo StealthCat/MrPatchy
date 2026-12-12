@@ -1,3 +1,9 @@
+## 1.228.4 — 2026-12-12
+
+1. [PR #2121](https://github.com/StealthCat/MrPatchy/pull/2121) — Collect Raspberry Pi boot-EEPROM status through a read-only bridge action.
+
+Integrated in [PR #2905](https://github.com/StealthCat/MrPatchy/pull/2905). Refresh managed bridges for read-only Raspberry Pi boot EEPROM status.
+
 ## 1.228.3 — 2026-12-12
 
 1. [PR #2085](https://github.com/StealthCat/MrPatchy/pull/2085) — Collect fwupd firmware inventory through a read-only bridge action.

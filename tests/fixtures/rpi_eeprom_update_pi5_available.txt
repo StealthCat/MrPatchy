@@ -1,0 +1,5 @@
+BOOTLOADER: update available
+   CURRENT: Mon 15 Jan 14:07:37 UTC 2024 (1705327657)
+    LATEST: Wed 11 Sep 17:58:45 UTC 2024 (1726077525)
+   RELEASE: default (/lib/firmware/raspberrypi/bootloader-2712/default)
+            Use raspi-config to change the release.
