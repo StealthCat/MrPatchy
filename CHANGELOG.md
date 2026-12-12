@@ -1,3 +1,9 @@
+## 1.227.1 — 2026-12-12
+
+1. [PR #2414](https://github.com/StealthCat/MrPatchy/pull/2414) — Show the update-scoring queue on each server.
+
+Integrated in [PR #2870](https://github.com/StealthCat/MrPatchy/pull/2870). Server AI Activity distinguishes excluded, paused, inactive and eligible work. Fleet summaries retain budget and pause details.
+
 ## 1.227.0 — 2026-12-12
 
 1. [PR #2123](https://github.com/StealthCat/MrPatchy/pull/2123) — Count distinct declared controller and worker hosts in HA readiness.
