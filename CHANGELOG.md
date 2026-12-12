@@ -1,3 +1,9 @@
+## 1.229.16 — 2026-12-12
+
+1. [PR #2095](https://github.com/StealthCat/MrPatchy/pull/2095) — Inventory startup side effects and detect bootstrap drift.
+
+Integrated in [PR #2965](https://github.com/StealthCat/MrPatchy/pull/2965). Document startup effects for SQLite and MySQL and detect drift in startup paths and schema registration.
+
 ## 1.229.15 — 2026-12-12
 
 1. [PR #2237](https://github.com/StealthCat/MrPatchy/pull/2237) — Bump actions/setup-node from 7.1.0 to 7.2.0.
