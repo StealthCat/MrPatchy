@@ -317,6 +317,41 @@ module.exports=async(page,capture)=>{
  await ownerForm.getByRole('button',{name:'Save owner'}).click();
  await ownerForm.locator('[role=status]').filter({hasText:'refresh before assigning'}).waitFor();
  assert.deepEqual(ownerBody,{owner:'admin',reason:'Taking this investigation',expected_revision:2});
+ // Ticket and recovery links: add, list as a safe external reference, remove with a reason.
+ const linksForm=page.locator('#incident-links-form');
+ await linksForm.getByText('No linked tickets or recovery procedures.').waitFor();
+ let linkBody=null,removeBody=null;
+ await page.route(caseUrl+'case/links',route=>{
+  linkBody=route.request().postDataJSON();
+  caseState={...caseState,revision:caseState.revision+1,links:[{id:'link-1',kind:linkBody.kind,label:linkBody.label,url:linkBody.url}]};
+  return route.fulfill({json:caseState});
+ });
+ await page.route(caseUrl+'case/links/link-1',route=>{
+  removeBody={method:route.request().method(),...route.request().postDataJSON()};
+  caseState={...caseState,revision:caseState.revision+1,links:[]};
+  return route.fulfill({json:caseState});
+ });
+ await linksForm.getByLabel('Type').selectOption('recovery');
+ await linksForm.getByLabel('Label').fill('Restore <web> tier');
+ await linksForm.getByLabel('URL').fill('https://wiki.example.test/runbooks/web');
+ await linksForm.getByLabel(/^Reason/).fill('Recovery runbook for this host');
+ await linksForm.getByRole('button',{name:'Add link'}).click();
+ const added=linksForm.getByRole('link',{name:'Restore <web> tier'});
+ await added.waitFor();
+ assert.deepEqual(linkBody,{kind:'recovery',label:'Restore <web> tier',url:'https://wiki.example.test/runbooks/web',reason:'Recovery runbook for this host',expected_revision:2});
+ assert.equal(await added.getAttribute('href'),'https://wiki.example.test/runbooks/web');
+ assert.equal(await added.getAttribute('rel'),'noopener noreferrer');
+ assert.equal(await added.getAttribute('target'),'_blank');
+ if(capture){await linksForm.scrollIntoViewIfNeeded();await capture('incident-case-links',false);}
+ assert.match(await linksForm.locator('#incident-links').textContent(),/Recovery procedure: Restore <web> tier/);
+ await linksForm.getByRole('button',{name:'Remove Restore <web> tier'}).click();
+ await linksForm.getByRole('status').filter({hasText:'at least 10 characters'}).waitFor();
+ assert.equal(removeBody,null,'removal without a reason is not sent');
+ await linksForm.getByLabel(/^Reason/).fill('Runbook moved to the new wiki');
+ await linksForm.getByRole('button',{name:'Remove Restore <web> tier'}).click();
+ await linksForm.getByText('No linked tickets or recovery procedures.').waitFor();
+ assert.deepEqual(removeBody,{method:'DELETE',reason:'Runbook moved to the new wiki',expected_revision:3});
+ await page.unroute(caseUrl+'case/links');await page.unroute(caseUrl+'case/links/link-1');
  const noteForm=page.locator('#incident-note-form');
  await noteForm.locator('[name=note]').fill('Hash matches a known test file.');
  await noteForm.getByRole('button',{name:'Add note'}).click();
