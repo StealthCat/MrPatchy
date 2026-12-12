@@ -241,11 +241,19 @@ def test_random_include_trees_match_the_full_texts(etc):
         assert view['complete'] == full['complete'], case
 
 
-def _valid_row(etc):
-    (etc / 'a').write_text(f'[include]\n\tpath = b\n{INCLUDED}')
-    (etc / 'b').write_text('[alias]\n\tb = !b\n')
-    main = f'[include]\n\tpath = {etc / "a"}\n[include]\n\tpath = {etc / "gone"}\n'
-    return _entry(main, _agent_includes(main))
+def _valid_row():
+    # Exercise the actual /etc boundary in controller tests, independently of the
+    # host running pytest. The collector tests above exercise real file reads.
+    files = {'/etc/a': f'[include]\n\tpath = b\n{INCLUDED}', '/etc/b': '[alias]\n\tb = !b\n'}
+
+    def read(path, deadline):
+        if path not in files:
+            return 'absent', None
+        return 'regular', agent.parse_git_system_config(files[path].encode())
+
+    main = '[include]\n\tpath = /etc/a\n[include]\n\tpath = /etc/gone\n'
+    report = agent.parse_git_system_config(main.encode())
+    return _entry(main, agent.git_config_includes(report, float('inf'), read=read))
 
 
 @pytest.mark.parametrize('mutate', [
@@ -263,8 +271,8 @@ def _valid_row(etc):
     lambda r: r['git_config_includes'][0]['git_config']['entries'][0].update(value='elsewhere'),
     lambda r: r['git_config_includes'].__setitem__(0, {**r['git_config_includes'][0], 'path': '/srv/a'}),
 ])
-def test_validator_rejects_reports_agents_never_send(etc, mutate):
-    row = _valid_row(etc)
+def test_validator_rejects_reports_agents_never_send(mutate):
+    row = _valid_row()
     assert [i['path'].rsplit('/', 1)[1] for i in row['git_config_includes']] == ['a', 'b', 'gone']
     _validated(copy.deepcopy(row))
     mutate(row)
@@ -281,8 +289,8 @@ def test_included_entries_validate_outside_scope_only_when_included(etc):
         persistence.validate_git_config(report, '/srv/x', included=True)
 
 
-def test_whole_inventory_validation_and_metadata(etc):
-    row = _valid_row(etc)
+def test_whole_inventory_validation_and_metadata():
+    row = _valid_row()
     inventory = {'scope': [CONF], 'entries': [row], 'entries_examined': 1, 'skipped': 0, 'gaps': [],
                  'missing_roots': [], 'state': 'collected'}
     persistence.validate(inventory)
