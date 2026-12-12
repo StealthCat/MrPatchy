@@ -58,7 +58,8 @@ def test_verified_report_is_stored_with_components_and_coverage(admin):
     assert [(c['name'],c['version'],c['purl']) for c in ev['components']]==[
         ('requests','2.31.0','pkg:pypi/requests@2.31.0'),('six','1.16.0','pkg:pypi/six@1.16.0')]
     assert [(e['path'],e['status'],e['components']) for e in ev['environments']]==[(SITE,'accessible',2)]
-    assert 'changes' not in ev
+    # #2608: the first verified report has no baseline, so no change set rather than "everything added".
+    assert ev['changes'] is None
 
 
 def test_no_reported_environment_is_unknown_not_absent(admin):
@@ -152,6 +153,59 @@ def test_older_and_failed_collections_never_replace_newer_good_evidence(admin):
     assert store(report(t+1,[env(SITE,[dist('newer','3.0')])]))['outcome']=='stored'
     body=admin.get(URL).json()
     assert body['state']=='current' and [c['name'] for c in body['evidence']['components']]==['newer']
+
+
+SITE_KEY='host:'+SITE.strip('/').replace('/','-')
+LOCAL_KEY='host:'+LOCAL.strip('/').replace('/','-')
+
+
+def test_newer_verified_report_stores_changes_against_the_previous_one(admin):
+    # #2608: added, removed and version-changed packages are recorded by component key.
+    add_host();t=now()
+    store(report(t-60,[env(SITE,[dist('Requests','2.31.0','pip'),dist('six','1.16.0'),dist('idna','3.6')])]))
+    store(report(t,[env(SITE,[dist('requests','2.32.3','pip'),dist('six','1.16.0'),dist('urllib3','2.2.1')])]))
+    changes=admin.get(URL).json()['evidence']['changes']
+    assert changes=={'added':[f'{SITE_KEY}|urllib3'],'removed':[f'{SITE_KEY}|idna'],
+                     'changed':[f'{SITE_KEY}|requests'],'unknown_environments':[]}
+
+
+def test_unreadable_or_incomplete_environments_are_unknown_not_removed(admin):
+    add_host();t=now()
+    store(report(t-90,[env(SITE,[dist('six','1.16.0')]),env(LOCAL,[dist('flask','3.0.0')])]))
+    # LOCAL became inaccessible: its package is unknown, not removed.
+    store(report(t-60,[env(SITE,[dist('six','1.16.0')]),env(LOCAL,accessible=False,reason='permission_denied')]))
+    changes=admin.get(URL).json()['evidence']['changes']
+    assert changes['removed']==[] and changes['added']==[] and changes['unknown_environments']==[LOCAL_KEY]
+    # LOCAL readable again but with a skipped record: still incomplete, so flask is not "added".
+    store(report(t-30,[env(SITE,[dist('six','1.16.0')]),env(LOCAL,[dist('flask','3.0.0'),{'name':'bad name','version':'1','format':'dist-info'}])]))
+    changes=admin.get(URL).json()['evidence']['changes']
+    assert changes['added']==[] and changes['unknown_environments']==[LOCAL_KEY]
+    # An environment missing from the newer report entirely is unknown too.
+    store(report(t,[env(SITE,[dist('six','1.16.0')])]))
+    changes=admin.get(URL).json()['evidence']['changes']
+    assert changes=={'added':[],'removed':[],'changed':[],'unknown_environments':[LOCAL_KEY]}
+
+
+def test_failed_and_older_reports_keep_the_last_verified_changes(admin):
+    add_host();t=now()
+    store(report(t-60,[env(SITE,[dist('six','1.16.0')])]))
+    store(report(t,[env(SITE,[dist('six','1.17.0')])]))
+    expected={'added':[],'removed':[],'changed':[f'{SITE_KEY}|six'],'unknown_environments':[]}
+    assert store({'probe_error':'timeout'})['outcome']=='failed'
+    body=admin.get(URL).json()
+    assert body['state']=='stale' and body['evidence']['changes']==expected
+    assert store(report(t-30,[env(SITE,[dist('other','1.0')])]))['outcome']=='ignored_older'
+    assert admin.get(URL).json()['evidence']['changes']==expected
+
+
+def test_evidence_stored_before_changes_still_reads_and_becomes_a_baseline(admin):
+    add_host();t=now()
+    store(report(t-60,[env(SITE,[dist('six','1.16.0')])]))
+    with Session() as s:
+        row=s.get(HostPythonDependencies,'py-host');legacy=dict(row.evidence);legacy.pop('changes');row.evidence=legacy;s.commit()
+    assert 'changes' not in admin.get(URL).json()['evidence']
+    store(report(t,[env(SITE,[dist('six','1.16.0'),dist('idna','3.6')])]))
+    assert admin.get(URL).json()['evidence']['changes']['added']==[f'{SITE_KEY}|idna']
 
 
 def test_unknown_probe_error_is_not_echoed(admin):
