@@ -13,27 +13,22 @@ import json
 from . import rollout_rings
 
 PREVIEW_VERSION = 1
-# The asset catalog records a site per server. No canonical per-server service
-# membership exists yet, so service limits can never be verified by this preview.
-MEMBERSHIP_SOURCES = {'site': 'asset_catalog', 'service': None}
-
-
-def _site(asset):
-    value = asset.get('site') if isinstance(asset, dict) else None
-    if not isinstance(value, str) or not value.strip():
-        return None, 'site_missing'
-    value = value.strip()
-    if not rollout_rings._NAME.fullmatch(value):
-        return None, 'site_name_unsupported'
-    return value, None
+MEMBERSHIP_SOURCES = {'site': 'asset_catalog', 'service': 'asset_catalog'}
 
 
 def _membership(server):
-    site, site_gap = _site(server.get('asset'))
-    gaps = {'service': 'service_membership_unavailable'}
-    if site_gap:
-        gaps['site'] = site_gap
-    return {'site': site, 'service': None}, gaps
+    asset = server.get('asset')
+    membership, gaps = {}, {}
+    for scope in MEMBERSHIP_SOURCES:
+        value = asset.get(scope) if isinstance(asset, dict) else None
+        membership[scope] = None
+        if not isinstance(value, str) or not value.strip():
+            gaps[scope] = scope + '_missing'
+        elif not rollout_rings._NAME.fullmatch(value.strip()):
+            gaps[scope] = scope + '_name_unsupported'
+        else:
+            membership[scope] = value.strip()
+    return membership, gaps
 
 
 def _resolve(entry, by_id, by_name):

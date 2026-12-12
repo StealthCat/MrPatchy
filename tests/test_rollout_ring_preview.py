@@ -76,7 +76,7 @@ def test_site_limit_is_satisfied_only_with_known_membership():
     assert spaced['limits'][0]['status'] == 'unverified'
 
 
-def test_zero_budget_and_service_limits_are_never_reported_satisfied():
+def test_zero_budget_and_missing_service_membership_block_planning():
     record = deepcopy(RECORD)
     record['definition']['rings'][1]['hosts'] = ['beta', 'gamma']
     record['definition']['limits'] = [{'scope': 'site', 'name': 'east', 'max_unavailable': 0},
@@ -84,7 +84,7 @@ def test_zero_budget_and_service_limits_are_never_reported_satisfied():
     site, service = rollout_ring_preview.preview(record, FLEET[:3])['limits']
     assert site['status'] == 'violation'
     assert [(v['ring'], v['servers']) for v in site['violations']] == [('canary', ['h-alpha']), ('stable', ['h-beta'])]
-    assert (service['status'], service['membership_source']) == ('unverified', None)
+    assert (service['status'], service['membership_source']) == ('unverified', 'asset_catalog')
     assert service['unknown_membership'] == ['h-alpha', 'h-beta', 'h-gamma']
 
 
@@ -147,3 +147,31 @@ def test_preview_endpoint_is_read_only_for_every_reader_role(admin, monkeypatch)
 
 def test_preview_requires_authentication(client):
     assert client.get(f'{API}/anything/preview').status_code == 401
+
+
+def test_service_limit_follows_explicit_assets_and_binds_digest(admin):
+    add_hosts([('s1', 'alpha', True, 0, 'east'), ('s2', 'beta', True, 0, 'east'),
+               ('s3', 'gamma', True, 0, 'west')])
+    definition = deepcopy(DEFINITION)
+    definition['rings'][1]['hosts'] = ['beta', 'gamma']
+    definition['limits'] = [{'scope': 'service', 'name': 'web', 'max_unavailable': 0}]
+    created = admin.post(API, json={'name': 'by-service', 'definition': definition})
+    url = f"{API}/{created.json()['id']}/preview"
+    def save(sid, value, revision=''):
+        return admin.put(f'/api/hosts/{sid}/asset', json={'asset': value, 'expected_revision': revision})
+    assert save('s1', {'service': 'bad name'}).status_code == 422
+    for sid in ('s1', 's2'):
+        assert save(sid, {'service': 'cache'}).status_code == 200
+    assert admin.get(url).json()['limits'][0]['unknown_membership'] == ['s3']
+    revision = save('s3', {'service': 'web'}).json()['asset_revision']
+    old_client = save('s3', {'site': 'west'}, revision).json()
+    assert old_client['asset']['service'] == 'web'
+    blocked = admin.get(url).json()
+    limit = blocked['limits'][0]
+    assert limit['status'] == 'violation' and limit['members'] == ['s3']
+    assert limit['violations'][0]['servers'] == ['s3']
+    revision = save('s3', {'service': 'cache'}, old_client['asset_revision']).json()['asset_revision']
+    allowed = admin.get(url).json()
+    assert allowed['plannable'] and allowed['digest'] != blocked['digest']
+    assert save('s3', {'service': ''}, revision).status_code == 200
+    assert admin.get(url).json()['limits'][0]['status'] == 'unverified'

@@ -19,6 +19,31 @@ const RolloutRings=(()=>{
  }
  const label=(byId,id)=>byId.has(id)?byId.get(id).name:'Unknown server '+id;
 
+ async function preview(row){
+  modal('Rollout preview · '+row.name,'<div class="ring-preview" role="status">Checking current targets…</div>');
+  const request=modalRequest(),box=document.querySelector('#modal .ring-preview');
+  try{
+   const plan=await api(BASE+'/'+encodeURIComponent(row.id)+'/preview');
+   if(!request.active()||!box.isConnected)return;
+   if(plan.definition_revision!==row.revision){
+    box.textContent='This definition changed. Reload saved rollout rings before previewing it.';
+    return;
+   }
+   const list=items=>'<ul>'+items.map(text=>'<li>'+esc(text)+'</li>').join('')+'</ul>';
+   const targets=plan.rings.map(r=>`<h3>${esc(r.name)} · ${esc(plural(r.targets.length,'target'))}</h3>`+
+    (r.targets.length?list(r.targets.map(t=>t.server_name+' ('+t.server_id+')')):'<p>No enabled targets.</p>')).join('');
+   box.innerHTML=`<p class="help">Revision ${esc(row.revision)} · Read only. No jobs will be queued.</p>
+    <strong>${plan.plannable?'No planning blockers':'Planning blocked'}</strong>
+    ${plan.blockers.length?list(plan.blockers):''}${targets}
+    ${plan.excluded.length?'<h3>Excluded entries</h3>'+list(plan.excluded.map(e=>e.ring+' · '+e.entry+' — '+e.reason.replaceAll('_',' '))):''}
+    <h3>Availability limits</h3>
+    ${plan.limits.length?list(plan.limits.map(l=>l.scope+' '+l.name+' — '+l.status+' · '+plural(l.members.length,'member')+
+     (l.unknown_membership.length?' · unknown membership for '+l.unknown_membership.join(', '):'')+
+     l.violations.map(v=>' · '+v.ring+' — '+v.reason).join(''))):'<p>None configured.</p>'}
+    <details><summary>Plan digest</summary><code>${esc(plan.digest)}</code></details>`;
+  }catch(error){if(request.active())box.textContent='Unable to preview this definition. '+error.message;}
+ }
+
  async function render(root){
   const admin=isAdmin();
   root.innerHTML=`<div class="card-head"><div><h2 id="rollout-rings-title">Saved rollout rings</h2><p class="help">Named canary-first ring plans with per-ring parallelism, soak time and failure thresholds, plus site and service availability limits.</p></div>${admin?'<button type="button" id="rollout-ring-new">+ New ring definition</button>':''}</div>
@@ -33,9 +58,10 @@ const RolloutRings=(()=>{
     const d=r.definition;
     const rings=d?`<ol class="rollout-ring-summary">${d.rings.map(ring=>`<li><strong>${esc(ring.name)}</strong>${ring.canary?' <span class="badge">canary</span>':''} · ${esc(plural(ring.hosts.length,'server'))}, ${esc(ring.max_parallel)} at a time, ${esc(soakText(ring.soak_seconds))}, ${esc(plural(ring.max_failures,'allowed failure'))}<br><small>${ring.hosts.map(id=>byId.has(id)?esc(label(byId,id)):`<span class="unknown-server">${esc(label(byId,id))}</span>`).join(', ')}</small></li>`).join('')}</ol>`:'<span class="help">Unable to load this definition.</span>';
     const limits=d?(d.limits.length?d.limits.map(l=>`${esc(l.scope)} ${esc(l.name)}: at most ${esc(l.max_unavailable)} unavailable`).join('<br>'):'None'):'';
-    return `<tr data-ring="${esc(r.id)}"><td><strong>${esc(r.name)}</strong><small>Revision ${esc(r.revision)}</small></td><td>${rings}</td><td>${limits}</td>${admin?`<td class="actions"><button type="button" data-ring-edit="${esc(r.id)}" ${d?'':'disabled'}>Edit</button><button type="button" class="danger" data-ring-delete="${esc(r.id)}">Delete</button></td>`:''}</tr>`;
+    return `<tr data-ring="${esc(r.id)}"><td><strong>${esc(r.name)}</strong><small>Revision ${esc(r.revision)}</small><button type="button" data-ring-preview="${esc(r.id)}">Preview</button></td><td>${rings}</td><td>${limits}</td>${admin?`<td class="actions"><button type="button" data-ring-edit="${esc(r.id)}" ${d?'':'disabled'}>Edit</button><button type="button" class="danger" data-ring-delete="${esc(r.id)}">Delete</button></td>`:''}</tr>`;
    }).join('')}</tbody></table></div>`:'';
    const byRing=new Map(rows.map(r=>[r.id,r]));
+   target.querySelectorAll('[data-ring-preview]').forEach(b=>b.onclick=()=>preview(byRing.get(b.dataset.ringPreview)));
    target.querySelectorAll('[data-ring-edit]').forEach(b=>b.onclick=()=>edit(byRing.get(b.dataset.ringEdit),hosts,reload));
    target.querySelectorAll('[data-ring-delete]').forEach(b=>b.onclick=()=>remove(byRing.get(b.dataset.ringDelete),reload));
   };
