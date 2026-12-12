@@ -1,3 +1,9 @@
+## 1.229.14 — 2026-12-12
+
+1. [PR #2236](https://github.com/StealthCat/MrPatchy/pull/2236) — Bump opentelemetry-api from 1.45.2 to 1.45.3.
+
+Integrated in [PR #2961](https://github.com/StealthCat/MrPatchy/pull/2961). Refresh the OpenTelemetry API and hashed runtime lock.
+
 ## 1.229.13 — 2026-12-12
 
 1. [PR #2235](https://github.com/StealthCat/MrPatchy/pull/2235) — Bump httpx from 0.28.1 to 0.29.0.
