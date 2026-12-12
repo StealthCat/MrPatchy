@@ -8,6 +8,7 @@ import json
 import math
 import random
 import time
+from datetime import datetime, timezone
 from sqlalchemy import String, Double, Integer, Text, and_, case, or_, delete, func, select
 from sqlalchemy.orm import Mapped, mapped_column
 from . import ai_provider_backoff
@@ -133,7 +134,7 @@ def failed(s,row,error,now):
             retry.reason='Waiting for shared provider backoff; no provider request was sent.'
         elif budget_reset is not None:
             retry.next_at=max(now,budget_reset)
-            retry.reason=FOLLOW_UP_BUDGET_WAIT_REASON if cause=='follow_up_budget' else BUDGET_WAIT_REASON
+            retry.reason=budget_wait_reason(error,follow_up=cause=='follow_up_budget')
         elif error.retry_after:
             retry.next_at=defer_until(error,now)
             # Only rate waiters share the pacing queue. Budget and provider
@@ -155,6 +156,36 @@ def failed(s,row,error,now):
             retry.reason='Transient failure; queued until retry eligibility. Existing hourly and AI policy limits still apply.'
         else:retry.reason='Automatic retry limit reached (5 attempts). Review the failure before explicitly retrying.'
     return retry
+
+
+def headroom_detail(error,*,follow_up=False):
+    """Explain a daily-cap headroom wait from the admission refusal, or return None (#2762).
+
+    Only a refusal whose quote fits the whole cap carries ``headroom_wait`` (#2733).
+    A missing or malformed detail keeps the generic reset wording.
+    """
+    from . import ai_budget
+    wait=getattr(error,'headroom_wait',None)
+    if not isinstance(wait,dict):return None
+    try:
+        reset=datetime.fromtimestamp(wait['reset'],timezone.utc).isoformat().replace('+00:00','Z')
+        money=ai_budget._money
+        call='The required follow-up' if follow_up else 'This investigation\'s call'
+        return (f'{call} needs a conservative reservation of ${money(wait["quote"])}, more than the '
+            f'${money(wait["remaining"])} that remained of the shared daily AI spend cap of ${money(wait["cap"])} '
+            f'({wait["timezone"]} day) when it was admitted. Nothing was reserved for it. The investigation stays '
+            f'queued, deferred and not discarded, until the reset at {reset}, until enough headroom is released, '
+            'or until an administrator raises the cap or changes the mode. Amounts are local estimates, not a '
+            'provider invoice.')
+    except (KeyError,TypeError,ValueError,OverflowError,OSError,ArithmeticError):
+        return None
+
+
+def budget_wait_reason(error,*,follow_up=False):
+    """Retry reason for a daily-cap wait: the existing wording plus headroom amounts when known."""
+    base=FOLLOW_UP_BUDGET_WAIT_REASON if follow_up else BUDGET_WAIT_REASON
+    detail=headroom_detail(error,follow_up=follow_up)
+    return base+' '+detail if detail else base
 
 
 def over_cap_reason(quote,cap,*,follow_up=False):

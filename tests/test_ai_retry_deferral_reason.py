@@ -102,7 +102,10 @@ def test_budget_retry_uses_its_reset_even_when_another_wait_runs_later(admin, mo
     add_waiter('rate-waiter', reset + 120, RATE_REASON)
     recorded_at = reset + 1 if after_reset else reset - 1
 
-    assert defer(refusal, recorded_at) == ('deferred', 0, max(reset, recorded_at), CAP_REASON)
+    state, attempts, next_at, reason = defer(refusal, recorded_at)
+    assert (state, attempts, next_at) == ('deferred', 0, max(reset, recorded_at))
+    # #2762 appends the headroom amounts observed at admission to the unchanged wording.
+    assert reason == ai_retry.budget_wait_reason(refusal) and reason.startswith(CAP_REASON + ' ')
 
 
 @pytest.mark.parametrize('existing_rate_waiter', [False, True])

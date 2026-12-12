@@ -149,14 +149,16 @@ def test_cap_deferred_followup_says_the_earlier_call_was_sent(admin,monkeypatch,
     assert [first for _,first,_ in provider.sent]==[True]
     with Session() as s:
         retry=s.get(ai_retry.TriageRetry,'subject-0')
-        assert retry.reason==ai_retry.FOLLOW_UP_BUDGET_WAIT_REASON and retry.state=='deferred' and retry.attempts==0
+        # #2762 appends the headroom amounts to the unchanged follow-up wording.
+        assert retry.reason.startswith(ai_retry.FOLLOW_UP_BUDGET_WAIT_REASON+' The required follow-up needs')
+        assert retry.state=='deferred' and retry.attempts==0
         analysis=s.get(Behavior,'subject-0').analysis
         run=s.scalars(select(ai_runs.AIRun)).one()
         failed=[e.message for e in s.scalars(select(ai_runs.AIEvent).where(ai_runs.AIEvent.run_id==run.id,ai_runs.AIEvent.stage=='failed'))]
     assert ai.FOLLOW_UP_BUDGET_DIAGNOSTIC in analysis and ai_retry.FOLLOW_UP_BUDGET_WAIT_REASON in analysis
     assert failed==[ai.FOLLOW_UP_BUDGET_DIAGNOSTIC]
     listed=[row for row in admin.get('/api/investigations').json() if row['id']=='subject-0'][0]
-    assert listed['retry']['reason']==ai_retry.FOLLOW_UP_BUDGET_WAIT_REASON
+    assert listed['retry']['reason']==retry.reason
     for text in (analysis,listed['retry']['reason'],failed[0]):
         assert 'no provider request was sent' not in text.lower()
         assert 'first-stage provider call was sent' in text
@@ -186,7 +188,8 @@ def test_cap_refusal_before_any_transmission_keeps_its_wording(admin,monkeypatch
     with Session() as s:
         sent_subject=s.get(ai_runs.AIRun,deferred).subject
         retry=s.get(ai_retry.TriageRetry,({'subject-0','subject-1'}-{sent_subject}).pop())
-        assert retry.reason==ai_retry.BUDGET_WAIT_REASON and retry.state=='deferred' and retry.attempts==0
+        assert retry.reason.startswith(ai_retry.BUDGET_WAIT_REASON+" This investigation's call needs")
+        assert retry.state=='deferred' and retry.attempts==0
         analysis=s.get(Behavior,retry.subject).analysis
     assert 'No provider request was sent' in analysis and ai.FOLLOW_UP_BUDGET_DIAGNOSTIC not in analysis
 
