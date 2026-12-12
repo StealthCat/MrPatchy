@@ -264,6 +264,8 @@ EXPECTED_ROLES = {
     ('GET','/api/firmware/policies'):'admin',
     ('PUT','/api/firmware/policies'):'admin',
     ('GET','/api/firmware/policies/preview'):'admin',
+    ('GET','/api/operations/freezes/holidays'):'admin',
+    ('PUT','/api/operations/freezes/holidays'):'admin',
     ('GET','/api/operations/{host_id}/probes'):'viewer',
     ('PUT','/api/operations/{host_id}/probes'):'admin',
     ('PUT','/api/operations/{host_id}/spool'):'admin',
