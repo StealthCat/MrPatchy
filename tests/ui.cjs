@@ -21,6 +21,7 @@ const assert=require('assert/strict');
     await page.getByRole('button',{name:'Open your workspace'}).waitFor();
     await capture('login');
     await require('./ui_login_feedback.cjs')(page);
+    await require('./ui_notification_read_sync.cjs')(page,data);
     await require('./ui_notifications.cjs')(page,capture);
     await require('./ui_notifications_read_shown.cjs')(page,capture);
     await require('./ui_notifications_restore.cjs')(page,capture);
