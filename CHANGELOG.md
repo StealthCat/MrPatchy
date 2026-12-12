@@ -1,3 +1,9 @@
+## 1.227.9 — 2026-12-12
+
+1. [PR #2178](https://github.com/StealthCat/MrPatchy/pull/2178) — Release and settle AI budget reservations downward without the fleet budget lock.
+
+Integrated in [PR #2887](https://github.com/StealthCat/MrPatchy/pull/2887). Downward reservation adjustments retain the reservation state checks.
+
 ## 1.227.8 — 2026-12-12
 
 1. [PR #2174](https://github.com/StealthCat/MrPatchy/pull/2174) — Mark budget reservations sent or uncertain without the fleet budget lock.
