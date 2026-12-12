@@ -441,7 +441,8 @@ def test_scoring_batch_links_and_persists_outcomes_with_bounded_reads(admin, mon
 
     assert linked_at_request == [('running', True, True, True)]
     # Admission reads the pair together. Provider policy still reloads configuration.
-    assert setting_reads == [{'config', 'openai_key'}, {'config'}]
+    # Confirm the admitted model against current settings before publishing the run.
+    assert setting_reads == [{'config', 'openai_key'}, {'config'}, {'config'}]
     # Read exact scores for candidate admission, plus evidence revalidation when a
     # result is persisted. Error outcomes are one attempt-fenced write (#2214).
     assert len(score_reads) == (2 if outcome in ('complete', 'superseded') else 1)
