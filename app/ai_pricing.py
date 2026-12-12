@@ -106,13 +106,18 @@ def stored_catalog(value):
             'rates': confirmed}
 
 
-def _stored_value():
-    """Read the confirmed catalog row in its own short read-only session.
+def _stored_value(session=None):
+    """Read the confirmed catalog row, in its own short read-only session by default.
 
+    Capped admission passes the session it already holds under the shared
+    budget lock, so its critical section opens no second connection (#2183).
     A failed read raises: it must not be mistaken for "no confirmation saved",
     because older bundled rates could then under-price a capped reservation.
     """
     from .db import Session, Setting
+    if session is not None:
+        row = session.get(Setting, STORED_KEY)
+        return row.value if row is not None else None
     with Session() as session:
         row = session.get(Setting, STORED_KEY)
         return row.value if row is not None else None
@@ -128,16 +133,17 @@ def unavailable_catalog():
             'origin': 'unavailable', 'confirmed_by': '', 'rates': {}}
 
 
-def active_catalog(stored=None):
+def active_catalog(stored=None, *, session=None):
     """Return whichever of the bundled and confirmed catalogs was verified last.
 
     A newer release supersedes an older confirmation, and an expired
     confirmation is never replaced by older bundled rates. An unreadable
     confirmation row yields an unavailable catalog that prices nothing.
+    ``session`` reads the row through a session the caller already holds.
     """
     bundled = bundled_catalog()
     if stored is None:
-        try:stored = _stored_value()
+        try:stored = _stored_value() if session is None else _stored_value(session)
         except Exception:  # noqa: BLE001 - an unreadable row must fail closed, not fall back
             return unavailable_catalog()
     confirmed = stored_catalog(stored)
@@ -169,12 +175,13 @@ def call_snapshot(*, eager=True):
         _call_catalog.reset(token)
 
 
-def pin_call_catalog():
+def pin_call_catalog(*, session=None):
     """Re-read the effective catalog at admission and pin it for the current call.
 
     Outside ``call_snapshot()`` this only returns the effective catalog.
+    Capped admission passes its locked ``session`` so the re-read shares it.
     """
-    catalog = active_catalog()
+    catalog = active_catalog(session=session)
     holder = _call_catalog.get()
     if holder is not None:holder[0] = catalog
     return catalog
@@ -381,12 +388,47 @@ def model_status(model, now=None):
     return {'ok': True, 'code': '', 'model': resolved, 'reason': '', 'version': version}
 
 
+UNBOUNDED = object()
+
+
+def input_ceiling(payload):
+    """Return the UTF-8 JSON byte count that bounds a request's input tokens.
+
+    It depends only on the payload, never on the catalog, cap or ledger, so
+    capped admission measures it before waiting for the shared budget lock
+    (#2183). Returns ``UNBOUNDED`` when the payload cannot be serialized.
+    """
+    excluded = {'model', 'store', 'max_output_tokens', 'service_tier', 'prompt_cache_options'}
+    tokenized = {key: value for key, value in payload.items() if key not in excluded}
+    try: return len(json.dumps(tokenized, sort_keys=True, separators=(',', ':')).encode('utf-8'))
+    except (TypeError, ValueError, UnicodeError):
+        return UNBOUNDED
+
+
+_measured_input = ContextVar('ai_price_measured_input', default=None)
+
+
+@contextmanager
+def measured_input(payload, ceiling):
+    """Let ``reservation(payload)`` reuse ``input_ceiling(payload)`` measured earlier.
+
+    Only the identical payload object uses it; any other request is measured.
+    """
+    token = _measured_input.set((payload, ceiling))
+    try:
+        yield
+    finally:
+        _measured_input.reset(token)
+
+
 def reservation(payload, now=None):
     """Return a conservative USD ceiling before a capped provider call.
 
     UTF-8 JSON bytes are a safe upper bound for token count for the bounded text
     requests Mr Patchy sends. Unknown models, tiers, output bounds, tool fees or
     long-context prices fail closed instead of becoming a zero-dollar estimate.
+    Inside ``measured_input(payload, ...)`` the earlier measurement of this
+    same payload is reused; the checks and their order are unchanged.
     """
     effective = call_catalog()
     catalog = catalog_status(now, effective)
@@ -406,12 +448,11 @@ def reservation(payload, now=None):
     multipliers = tier_multipliers(model)
     if tier not in multipliers:
         return {'ok': False, 'reason': 'The requested processing tier has no verified price for a safe reservation.'}
-    excluded = {'model', 'store', 'max_output_tokens', 'service_tier', 'prompt_cache_options'}
-    tokenized = {key: value for key, value in payload.items() if key not in excluded}
-    try: input_ceiling = len(json.dumps(tokenized, sort_keys=True, separators=(',', ':')).encode('utf-8'))
-    except (TypeError, ValueError, UnicodeError):
+    held = _measured_input.get()
+    measured = held[1] if held is not None and held[0] is payload else input_ceiling(payload)
+    if type(measured) is not int:
         return {'ok': False, 'reason': 'The request cannot be bounded for a safe reservation.'}
-    if input_ceiling > 1_000_000 or (modern and input_ceiling > 272000):
+    if measured > 1_000_000 or (modern and measured > 272000):
         return {'ok': False, 'reason': 'Long-context pricing is not available for a safe reservation.'}
     options = payload.get('prompt_cache_options') or {}
     ttl = options.get('ttl', '30m') if isinstance(options, dict) else ''
@@ -421,8 +462,8 @@ def reservation(payload, now=None):
     prices = [Decimal(value) * factor if value is not None else Decimal(0) for value in rates]
     if ttl == '12h' and modern: prices[3] *= 2
     input_rate = max(prices[0], prices[1], prices[3])
-    amount = (Decimal(input_ceiling) * input_rate + Decimal(output) * prices[2]) / Decimal(1_000_000)
+    amount = (Decimal(measured) * input_rate + Decimal(output) * prices[2]) / Decimal(1_000_000)
     amount = amount.quantize(Decimal('0.000001'), rounding=ROUND_CEILING)
     return {'ok': True, 'amount_usd': amount, 'model': model, 'service_tier': tier,
             'pricing_version': effective['version'], 'pricing_source': effective['source'],
-            'input_token_ceiling': input_ceiling, 'output_token_ceiling': output}
+            'input_token_ceiling': measured, 'output_token_ceiling': output}
