@@ -1,3 +1,9 @@
+## 1.227.10 — 2026-12-12
+
+1. [PR #2185](https://github.com/StealthCat/MrPatchy/pull/2185) — Shorten the capped AI reservation critical section under the fleet budget lock.
+
+Integrated in [PR #2889](https://github.com/StealthCat/MrPatchy/pull/2889). Preserves price confirmation and budget controls during reservation.
+
 ## 1.227.9 — 2026-12-12
 
 1. [PR #2178](https://github.com/StealthCat/MrPatchy/pull/2178) — Release and settle AI budget reservations downward without the fleet budget lock.
