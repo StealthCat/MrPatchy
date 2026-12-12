@@ -37,6 +37,7 @@ from .security import unseal
 from . import rollout_ring_store
 from . import firmware_policy_store
 from . import patch_deferral_store
+from . import rollout_ring_preview
 
 @asynccontextmanager
 async def lifespan(app):
@@ -2943,6 +2944,17 @@ def ring_definition_get(ring_id:str,user=Depends(viewer_user)):
         result=rollout_ring_store.get(s,ring_id)
         if result is None:raise HTTPException(404,'Ring definition not found')
         return result
+
+
+@app.get('/api/operations/rollout-ring-definitions/{ring_id}/preview')
+def ring_definition_preview(ring_id:str,user=Depends(viewer_user)):
+    """Read-only target and availability preview; never queues, schedules or approves work."""
+    with Session() as s:
+        record=rollout_ring_store.get(s,ring_id)
+        if record is None:raise HTTPException(404,'Ring definition not found')
+        servers=[{'id':row.id,'name':row.name,'enabled':bool(row.enabled),'deleted':bool(row.deleted_at),'asset':row.asset or {}}
+                 for row in s.execute(select(Host.id,Host.name,Host.enabled,Host.deleted_at,Host.asset))]
+        return rollout_ring_preview.preview(record,servers)
 
 
 @app.post('/api/operations/rollout-ring-definitions',status_code=201)
