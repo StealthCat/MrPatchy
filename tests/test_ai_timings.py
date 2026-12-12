@@ -253,4 +253,4 @@ def test_timing_summary_keeps_selected_runs_and_events_on_one_snapshot(admin, pu
 
 def test_timing_summary_rejects_unknown_purpose():
     with Session() as s, pytest.raises(ValueError):
-        ai_runs.triage_timing_summary(s, 1, 'security_plan')
+        ai_runs.triage_timing_summary(s, 1, 'connection_test')
