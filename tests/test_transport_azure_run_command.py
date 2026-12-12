@@ -261,7 +261,9 @@ def test_module_is_pure():
 
 
 def test_nothing_imports_the_module_yet():
+    # Only other pure transport contracts (#2539 VM Agent readiness) may build on it; no runtime wiring yet.
+    pure = {'transport_azure_run_command.py', 'transport_azure_vm_readiness.py'}
     root = pathlib.Path(az.__file__).resolve().parents[1]
     users = [path for path in (root / 'app').rglob('*.py')
-             if path.name != 'transport_azure_run_command.py' and 'transport_azure_run_command' in path.read_text()]
+             if path.name not in pure and 'transport_azure_run_command' in path.read_text()]
     assert users == []
