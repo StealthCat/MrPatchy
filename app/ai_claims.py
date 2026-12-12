@@ -24,6 +24,8 @@ LEASE_SECONDS=120
 RENEW_SECONDS=15
 # A live claim normally has more than LEASE_SECONDS-RENEW_SECONDS left.
 RELEASE_MARGIN_SECONDS=30
+# Administrator actions wait this long for a worker's short ai-triage section.
+ADMIN_LOCK_WAIT=5
 PROCESS_BOOT=uuid.uuid4().hex
 current=ContextVar('ai_triage_lease',default=None)
 
