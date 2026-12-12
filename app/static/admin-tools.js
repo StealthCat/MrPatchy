@@ -25,11 +25,12 @@ const AdminTools=(()=>{
   if(f.state)parts.push('state is '+f.state);if(f.enabled===true)parts.push('enabled only');if(f.enabled===false)parts.push('disabled only');
   if(f.overdue_only)parts.push('overdue updates');else if(f.updates_only)parts.push('pending updates');
   if(f.compliance)parts.push('compliance is '+f.compliance);if(f.overdue_age)parts.push('an update '+f.overdue_age+' days past its deadline');
+  if(f.owner)parts.push('owner is “'+f.owner+'”');if(f.site)parts.push('site is “'+f.site+'”');if(f.environment)parts.push('environment is '+f.environment);if(f.criticality)parts.push('criticality is '+f.criticality);
   return parts.join(' · ')||'All active servers';
  };
  async function savedFleetQueries(root){
   const admin=isAdmin();
-  root.innerHTML=`<div class="card-head"><div><h2>Saved queries</h2><p class="help">Reusable server filters by OS, package, state and pending or overdue updates. Results are evaluated when you run them, and servers without a fresh observation are flagged rather than counted as compliant.</p></div>${admin?'<button id="fleet-query-new">+ New saved query</button>':''}</div><div id="fleet-query-list" role="status"><p class="help">Loading saved queries…</p></div>`;
+  root.innerHTML=`<div class="card-head"><div><h2>Saved queries</h2><p class="help">Reusable server filters by OS, package, state, owner, site, environment, criticality and pending or overdue updates. Results are evaluated when you run them, and servers without a fresh observation are flagged rather than counted as compliant.</p></div>${admin?'<button id="fleet-query-new">+ New saved query</button>':''}</div><div id="fleet-query-list" role="status"><p class="help">Loading saved queries…</p></div>`;
   const target=root.querySelector('#fleet-query-list');
   let rows;
   try{rows=await api('/fleet/queries');}catch(error){if(target.isConnected)target.innerHTML=PatchyUI.error('Unable to load saved queries',esc(error.message));return;}
@@ -54,14 +55,18 @@ const AdminTools=(()=>{
    <label>Server state<input name="state" maxlength="40" value="${esc(f.state||'')}" list="fleet-query-states" placeholder="Any state"></label><label>Management<select name="enabled"><option value="">Enabled and disabled</option><option value="true">Enabled only</option><option value="false">Disabled only</option></select></label></div>
    <datalist id="fleet-query-states">${['online','offline','enrolling','error','unknown'].map(s=>`<option value="${s}">`).join('')}</datalist>
    <div class="form-grid"><label>Patch compliance<select name="compliance"><option value="">Any compliance</option><option value="compliant">Compliant</option><option value="overdue">Overdue</option><option value="unknown">Unknown (no fresh observation)</option></select></label><label>Update past its deadline by<select name="overdue_age"><option value="">Any time</option><option value="0-7">0–7 days</option><option value="8-30">8–30 days</option><option value="31+">Over 30 days</option></select></label></div>
+   <div class="form-grid"><label>Owner is<input name="owner" maxlength="64" value="${esc(f.owner||'')}" placeholder="Any owner"></label><label>Site is<input name="site" maxlength="64" value="${esc(f.site||'')}" placeholder="Any site"></label>
+   <label>Environment<select name="environment"><option value="">Any environment</option>${['production','staging','development','test'].map(v=>`<option value="${v}">${v[0].toUpperCase()+v.slice(1)}</option>`).join('')}</select></label><label>Criticality<select name="criticality"><option value="">Any criticality</option>${['low','medium','high','critical'].map(v=>`<option value="${v}">${v[0].toUpperCase()+v.slice(1)}</option>`).join('')}</select></label></div>
+   <p class="help">Owner and site match the server's asset details exactly, including letter case. Servers without that detail do not match.</p>
    <label class="check"><input type="checkbox" name="updates_only" ${f.updates_only?'checked':''}>Only servers with pending updates</label><label class="check"><input type="checkbox" name="overdue_only" ${f.overdue_only?'checked':''}>Only servers with updates past their priority deadline</label>
    <p class="help">Every field narrows the result. Leave a field empty to ignore it.</p><button class="primary">${query?'Save changes':'Create saved query'}</button><p class="help" role="status"></p></form>`);
-  const form=$('#fleet-query-form');form.elements.enabled.value=f.enabled===true?'true':f.enabled===false?'false':'';form.elements.compliance.value=f.compliance||'';form.elements.overdue_age.value=f.overdue_age||'';
+  const form=$('#fleet-query-form');form.elements.enabled.value=f.enabled===true?'true':f.enabled===false?'false':'';form.elements.compliance.value=f.compliance||'';form.elements.overdue_age.value=f.overdue_age||'';form.elements.environment.value=f.environment||'';form.elements.criticality.value=f.criticality||'';
   form.onsubmit=async event=>{
    event.preventDefault();const d=new FormData(form),revision=modalRevision;
    const body={name:d.get('name').trim(),filter:{os:d.get('os').trim(),package:d.get('package').trim(),state:d.get('state').trim(),enabled:d.get('enabled')===''?null:d.get('enabled')==='true',updates_only:d.has('updates_only'),overdue_only:d.has('overdue_only')}};
    // Optional criteria are sent only when set, so legacy definitions stay unchanged.
-   for(const key of ['compliance','overdue_age'])if(d.get(key))body.filter[key]=d.get(key);
+   for(const key of ['compliance','overdue_age','environment','criticality'])if(d.get(key))body.filter[key]=d.get(key);
+   for(const key of ['owner','site'])if(d.get(key).trim())body.filter[key]=d.get(key).trim();
    if(query)body.expected_version=query.version;
    const saved=await run(form.querySelector('button'),form.querySelector('[role=status]'),()=>api(query?'/fleet/queries/'+encodeURIComponent(query.id):'/fleet/queries',query?'PUT':'POST',body));
    if(saved&&revision===modalRevision){$('#modal').close();toast('Saved query stored');await reload();}
