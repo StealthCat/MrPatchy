@@ -6,13 +6,25 @@ module.exports=async(page,capture)=>{
  // #1180: the page reads every open undelivered alert from a paged server route; counts come from the server.
  let paged=false;const pendingOffsets=[];
  const row=(id,attempts,error,kind='stale')=>({id,host_id:'missing-host',kind,state:'open',created:now,notified:0,attempted:now,attempts,error});
+ const offer={status:'available',distribution:'Debian',from_version:'12',to_version:'13'};
+ const hostList=route=>route.fulfill({json:[
+  {id:'upgrade-host',name:'Upgrade host',address:'example.test',port:22,state:'online',os_upgrade:offer},
+  {id:'unknown-host',name:'Unknown host',address:'other.example.test',port:22,state:'online',os_upgrade:{...offer,status:'unknown'}}
+ ]});
+ const recorded=route=>route.fulfill({json:[
+  {...row('upgrade',1,''),host_id:'upgrade-host',message:'A recorded alert'},
+  {...row('unknown',1,''),host_id:'unknown-host',message:'Another recorded alert'},
+  {...row('missing',1,''),message:'A missing host alert'}
+ ]});
+ const label='Distribution upgrade available: Debian 12 to 13';
  let hold=null;const alerts=async route=>{if(hold&&new URL(route.request().url()).searchParams.get('offset'))await hold;reads.push('alerts');const offset=Number(new URL(route.request().url()).searchParams.get('offset')||0);pendingOffsets.push(offset);
-  const all=paged?Array.from({length:51},(_,i)=>row('p'+i,1,'',i===50?'oldest-row':'stale')):[row('a1',4,'ConnectError <svg onload=window.__deliveryInjected=true>','stale <img src=x onerror=window.__deliveryInjected=true>')];
+  const all=paged?Array.from({length:51},(_,i)=>row('p'+i,1,'',i===50?'oldest-row':'stale')):[{...row('a1',4,'ConnectError <svg onload=window.__deliveryInjected=true>','stale <img src=x onerror=window.__deliveryInjected=true>'),host_id:'upgrade-host'}];
   return route.fulfill({json:{items:all.slice(offset,offset+50),offset,limit:50,total:all.length,failing:paged?0:(4>=limit?1:0),failed_attempts:limit}});};
  const config=route=>{reads.push('config');return route.fulfill({json:unreadable?{channel:'webhook',password_configured:false,token_configured:false,unreadable:true}:{enabled:true,channel:'webhook',url:'https://hooks.example.test/secret-path',token_configured:true,password_configured:false,unreadable:false}});};
  // #1172: the threshold endpoint is the only write this page may make.
  const threshold=async route=>{if(route.request().method()==='PUT'){const body=route.request().postDataJSON();saves.push(body);if(body.expected_failed_attempts!==limit)return route.fulfill({status:409,json:{detail:'Alert delivery threshold changed; reload it before editing'}});limit=body.failed_attempts;}else reads.push('threshold');return route.fulfill({json:{failed_attempts:limit,default:3,minimum:1,maximum:20}});};
  const observe=r=>{const path=new URL(r.url()).pathname;if(path.startsWith('/api/')&&r.method()!=='GET'&&path!=='/api/operations/alert-delivery-threshold')writes++;};page.on('request',observe);
+ await page.route('**/api/hosts',hostList);await page.route('**/api/operations/alerts',recorded);
  await page.route('**/api/identity',identity);await page.route('**/api/operations/alert-delivery/pending**',alerts);await page.route('**/api/operations/notifications',config);await page.route('**/api/operations/alert-delivery-threshold',threshold);
  try{
   await page.goto(new URL('/#activity/delivery',page.url()).href);
@@ -22,6 +34,7 @@ module.exports=async(page,capture)=>{
   assert.match(await page.locator('#content').textContent(),/1 open alert has failed 3 or more delivery attempts/);
   assert.equal(await page.locator('#content tbody tr').count(),1);assert.equal(pendingOffsets.at(-1),0);
   assert.match(await page.locator('#pending-deliveries').textContent(),/Showing 1–1 of 1, newest first/);assert.equal(await page.locator('[data-delivery-offset]').count(),0);
+  assert.equal(await page.getByRole('cell',{name:new RegExp('Upgrade host')}).getByRole('img',{name:label}).count(),1);
   assert.doesNotMatch(await page.locator('#content').textContent(),/secret-path|hooks\.example/);
   assert.equal(await page.locator('#content img[src=x],#content svg[onload]').count(),0);
   const field=page.getByLabel('Notify administrators after this many failed attempts');
@@ -54,12 +67,23 @@ module.exports=async(page,capture)=>{
   assert.equal(pendingOffsets.at(-1),0);paged=false;limit=3;await page.reload();await page.getByRole('heading',{name:'Failure notification',exact:true}).waitFor();
   for(const width of [320,768,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await capture('alert-delivery-'+width);}
   await page.getByRole('button',{name:'Open delivery settings',exact:true}).click();
-  await page.locator('#notification-form').waitFor();await page.locator('#close-modal').click();
+  await page.locator('#notification-form').waitFor();
+  const modal=page.locator('#modal');
+  assert.equal(await modal.getByRole('img',{name:label}).count(),1);
+  assert.equal(await modal.locator('strong').filter({hasText:'Upgrade host'}).getByRole('img',{name:label}).count(),1);
+  assert.equal(await modal.locator('strong').filter({hasText:'Unknown host'}).locator('.upgrade-badge').count(),0);
+  assert.equal(await modal.locator('strong').filter({hasText:'missing-host'}).locator('.upgrade-badge').count(),0);
+  for(const width of [320,768,1440]){
+   await page.setViewportSize({width,height:1000});
+   assert.equal(await modal.evaluate(dialog=>dialog.scrollWidth>dialog.clientWidth),false);
+   await capture('operations-alerts-upgrade-'+width);
+  }
+  await page.locator('#close-modal').click();
   await page.getByRole('link',{name:'Workers',exact:true}).click();await page.getByRole('heading',{name:'Worker registrations.'}).waitFor();
   await page.goBack();await page.getByRole('heading',{name:'Undelivered open alerts',exact:true}).waitFor();
   unreadable=true;await page.reload();await page.getByText('Unreadable configuration',{exact:true}).waitFor();
   assert.match(await page.locator('#content [role=alert]').textContent(),/cannot be read/);
   role='viewer';await page.goto(new URL('/#activity',page.url()).href);await page.getByRole('heading',{name:'Operations',exact:true}).waitFor();const count=reads.length;await page.goto(new URL('/#activity/delivery',page.url()).href);await page.getByRole('heading',{name:'Administrator access required',exact:true}).waitFor();assert.equal(reads.length,count);
   assert.equal(writes,0);assert.equal(await page.evaluate(()=>window.__deliveryInjected),undefined);
- }finally{page.off('request',observe);await page.unroute('**/api/identity',identity);await page.unroute('**/api/operations/alert-delivery/pending**',alerts);await page.unroute('**/api/operations/notifications',config);await page.unroute('**/api/operations/alert-delivery-threshold',threshold);await page.setViewportSize({width:1440,height:1000});}
+ }finally{page.off('request',observe);await page.unroute('**/api/hosts',hostList);await page.unroute('**/api/operations/alerts',recorded);await page.unroute('**/api/identity',identity);await page.unroute('**/api/operations/alert-delivery/pending**',alerts);await page.unroute('**/api/operations/notifications',config);await page.unroute('**/api/operations/alert-delivery-threshold',threshold);await page.setViewportSize({width:1440,height:1000});}
 };
