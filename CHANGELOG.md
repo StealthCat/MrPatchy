@@ -1,3 +1,9 @@
+## 1.227.12 — 2026-12-12
+
+1. [PR #2496](https://github.com/StealthCat/MrPatchy/pull/2496) — Report /readyz not ready when the instance key is unusable or mismatched.
+
+Integrated in [PR #2893](https://github.com/StealthCat/MrPatchy/pull/2893). Readiness now checks the instance key and its receipt without changing either.
+
 ## 1.227.11 — 2026-12-12
 
 1. [PR #2508](https://github.com/StealthCat/MrPatchy/pull/2508) — Read versioned mp1 secret envelopes alongside legacy Fernet tokens.
