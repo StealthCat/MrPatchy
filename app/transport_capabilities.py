@@ -99,6 +99,7 @@ CAPABILITIES = MappingProxyType({
     'spool-config': Capability('agent maintenance', True, 'small', SSH_ONLY),
     'spool-config-status': Capability('agent maintenance', False, 'small', SSH_ONLY),
     'ssh-posture': Capability('inventory', False, 'small', SSH_ONLY),
+    'sudo-posture': Capability('inventory', False, 'small', SSH_ONLY),
     'upgrade-offer': Capability('release', False, 'small', SSH_ONLY),
     'vendor-inspect': Capability('evidence', False, 'large', SSH_ONLY),
     'verify': Capability('agent maintenance', False, 'medium', SSH_ONLY),
