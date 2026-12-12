@@ -1,3 +1,9 @@
+## 1.228.15 — 2026-12-12
+
+1. [PR #2260](https://github.com/StealthCat/MrPatchy/pull/2260) — Classify lighttpd configuration package provenance in Startup Files.
+
+Integrated in [PR #2927](https://github.com/StealthCat/MrPatchy/pull/2927). Show lighttpd configuration package provenance in Startup Files.
+
 ## 1.228.14 — 2026-12-12
 
 1. [PR #2160](https://github.com/StealthCat/MrPatchy/pull/2160) — Read rsnapshot include_conf files below /etc and evaluate them in Startup Files.
