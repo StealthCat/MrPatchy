@@ -12,7 +12,9 @@ from target import agent
 SQUID = '/etc/squid'
 CONF = '/etc/squid/squid.conf'
 DROPIN = '/etc/squid/conf.d/debian.conf'
-NEW = (SQUID,)
+SYSCONFIG_DIR = '/etc/sysconfig'
+SYSCONFIG = '/etc/sysconfig/squid'
+NEW = (SQUID, SYSCONFIG)
 EARLIER = ('/etc/cron.d', '/etc/crontab', '/etc/anacrontab', '/etc/kdump.conf', '/etc/auto.master')
 
 
@@ -26,11 +28,16 @@ def inventory(scope=EARLIER, entries=None, missing=()):
             'missing_roots': list(missing)}
 
 
-def test_agent_built_in_scope_holds_squid_directory():
+def test_agent_built_in_scope_holds_squid_directory_and_options_file():
     assert SQUID in agent.PERSISTENCE_ROOTS and SQUID in agent.PROMOTED_PERSISTENCE_ROOTS
     assert SQUID not in agent.PERSISTENCE_FILES and SQUID not in agent.NESTED_PERSISTENCE_FILES
     assert SQUID not in agent.SYMLINK_RECORDED_ROOTS
-    for neighbour in ('/usr/lib/squid', '/var/spool/squid', '/etc/sysconfig/squid', '/etc/default/squid'):
+    # The RPM-family unit environment file (#1519 increment 5) is one built-in file, not its directory.
+    assert SYSCONFIG in agent.PERSISTENCE_FILES and SYSCONFIG in agent.NESTED_PERSISTENCE_FILES
+    assert SYSCONFIG in agent.PROMOTED_PERSISTENCE_FILES and SYSCONFIG not in agent.PERSISTENCE_ROOTS
+    assert SYSCONFIG_DIR not in agent.PERSISTENCE_ROOTS and SYSCONFIG_DIR not in agent.PERSISTENCE_FILES
+    assert SYSCONFIG_DIR not in persistence.ADDITIVE_BUILTIN_SCOPE
+    for neighbour in ('/usr/lib/squid', '/var/spool/squid', '/etc/default/squid', '/etc/sysconfig/squid.rpmsave'):
         assert neighbour not in agent.PERSISTENCE_ROOTS and neighbour not in agent.PERSISTENCE_FILES
     assert set(NEW) <= set(agent.validate_custom_paths([]))
     assert set(NEW) <= set(persistence.ADDITIVE_BUILTIN_SCOPE)
@@ -87,11 +94,13 @@ def test_absent_squid_directory_is_missing_not_a_gap(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize('stored', [[SQUID], [CONF], [DROPIN], ['/etc/squid/conf.d'],
-                                    ['/etc/sysconfig/network', SQUID], [CONF, '/etc/squid/conf.d']])
+                                    ['/etc/sysconfig/network', SQUID], [CONF, '/etc/squid/conf.d'],
+                                    [SYSCONFIG], [SYSCONFIG_DIR], [SYSCONFIG_DIR, SQUID]])
 def test_stored_custom_squid_paths_stay_valid(stored):
     scope = agent.validate_custom_paths(list(stored))
     assert set(NEW) <= set(scope) and len(set(scope)) == len(scope)
     assert not any(path.startswith(SQUID + '/') for path in scope)
+    assert scope.count(SYSCONFIG) == 1
 
 
 @pytest.mark.parametrize('stored', [['/etc'], ['/'], ['/etc/squid/'], ['/etc/squid/../cron.d'], ['/etc/squid/./conf.d']])
@@ -114,12 +123,14 @@ def test_earlier_custom_squid_directory_is_promoted_and_keeps_comparing():
     before = inventory(scope=(*EARLIER, SQUID), entries=[entry('/etc/crontab'), entry(CONF, 'c')])
     after = inventory(scope=(*EARLIER, *NEW), entries=[entry('/etc/crontab'), entry(CONF, 'd')])
     comparison = persistence.compare(before, after)
-    assert comparison['state'] == 'compared' and 'newly_in_scope' not in comparison
+    # The earlier custom /etc/squid stays compared; only the new options file is newly covered.
+    assert comparison['state'] == 'compared' and comparison['newly_in_scope'] == [SYSCONFIG]
     assert [(c['path'], c['kind']) for c in comparison['changes']] == [(CONF, 'changed')]
 
 
 @pytest.mark.parametrize('extra', ['/etc/squid.bak', '/etc/squid3', '/usr/lib/squid', '/var/spool/squid',
-                                   '/var/log/squid', '/etc/sysconfig/squid', '/etc/default/squid', '/usr/share/squid'])
+                                   '/var/log/squid', SYSCONFIG_DIR, '/etc/sysconfig/squid.rpmsave',
+                                   '/etc/default/squid', '/usr/share/squid'])
 def test_neighbouring_paths_are_not_additive_built_in_scope(extra):
     assert persistence.compare(inventory(), inventory(scope=(*EARLIER, extra)))['note'].startswith('Inventory scope changed')
 
@@ -129,13 +140,19 @@ def test_catalogs_label_paths_and_state_the_gap():
     assert startup_inventory.mechanism(DROPIN) == ('squid', 'Squid configuration')
     assert startup_inventory.mechanism('/etc/squid.bak')[0] == 'additional'
     assert startup_inventory.mechanism('/etc/squid3/squid.conf')[0] == 'additional'
+    assert startup_inventory.mechanism(SYSCONFIG) == ('squid_sysconfig', 'Squid service options')
+    assert startup_inventory.mechanism('/etc/sysconfig/squid.rpmsave')[0] == 'additional'
+    assert startup_inventory.mechanism('/etc/sysconfig/network')[0] == 'additional'
     gap = next(g for g in startup_inventory.GAPS if g.startswith('Squid:'))
     assert 'resolved from a complete inventory' in gap and 'Included files are not yet collected' not in gap and 'cache_effective_user' in gap and 'not yet evaluated' not in gap
     for helper in ('url_rewrite_program', 'store_id_program', 'auth_param program', 'external_acl_type'):
         assert helper in gap
-    assert '/etc/sysconfig/squid' in gap and 'squid -f' in gap and 'unlinkd' in gap
+    assert 'squid -f' in gap and 'unlinkd' in gap
+    assert 'hash the RPM-family /etc/sysconfig/squid' in gap and 'cache_swap.sh' in gap and 'not yet parsed' in gap
+    assert 'leaves the options file to built-in scope' in gap
     mechanism = next(m for m in startup_catalog._MECHANISMS if m['id'] == 'squid')
     assert [loc['path'] for loc in mechanism['locations']] == list(NEW)
+    assert [loc.get('families') for loc in mechanism['locations']][1] == ('rpm',)
     assert mechanism['trigger'] == 'event' and mechanism['parse'] == 'metadata'
 
 
@@ -166,7 +183,7 @@ def test_startup_view_marks_new_files_and_keeps_custom_directory_compared(admin)
     before = inventory(scope=(*EARLIER, SQUID), entries=[entry('/etc/crontab'), entry(CONF, 'c')])
     after = inventory(scope=(*EARLIER, *NEW), entries=[entry('/etc/crontab'), entry(CONF, 'c'), entry(DROPIN, 'e')])
     status = store(before, after)
-    assert 'newly_in_scope' not in status['comparison']
+    assert status['comparison']['newly_in_scope'] == [SYSCONFIG]
     rows = {r['path']: r for r in admin.get('/api/hosts/one/security/startup-inventory').json()['items']}
     assert rows[CONF]['change'] == 'unchanged' and rows[CONF]['mechanism'] == 'squid'
     # The earlier custom /etc/squid observed the directory, so a new file in it was added on the host.
@@ -177,6 +194,43 @@ def test_startup_view_lists_squid_files_as_newly_covered_after_upgrade(admin):
     before = inventory(entries=[entry('/etc/crontab')])
     after = inventory(scope=(*EARLIER, *NEW), entries=[entry('/etc/crontab'), entry(CONF, 'c')])
     status = store(before, after)
-    assert status['comparison']['newly_in_scope'] == [SQUID]
+    assert status['comparison']['newly_in_scope'] == sorted(NEW)
     rows = {r['path']: r for r in admin.get('/api/hosts/one/security/startup-inventory').json()['items']}
     assert rows[CONF]['change'] == 'not_in_baseline' and rows[CONF]['mechanism'] == 'squid'
+
+
+def test_agent_hashes_squid_options_file_without_sourcing_it(tmp_path, monkeypatch):
+    marker = tmp_path / 'ran'
+    sysconfig = tmp_path / 'sysconfig'
+    sysconfig.mkdir()
+    (sysconfig / 'squid').write_text(f'SQUID_OPTS="$(/usr/bin/touch {marker})"\nSQUID_CONF="/etc/squid/other.conf"\n')
+    (sysconfig / 'network').write_text('NETWORKING=yes\n')
+    files = (str(sysconfig / 'squid'),)
+    monkeypatch.setattr(agent, 'PERSISTENCE_ROOTS', ())
+    monkeypatch.setattr(agent, 'PERSISTENCE_FILES', files)
+    result = agent.persistence_inventory(time.monotonic() + 5, cron_jobs=True)
+    rows = {r['path']: r for r in result['entries']}
+    assert result['state'] == 'collected' and set(rows) == set(files)
+    assert rows[files[0]]['sha256'] and 'other.conf' not in repr(result) and 'SQUID_OPTS' not in repr(result)
+    assert not marker.exists()
+
+
+def test_earlier_custom_sysconfig_directory_keeps_comparing_the_squid_options_file():
+    before = inventory(scope=(*EARLIER, SQUID, SYSCONFIG_DIR),
+                       entries=[entry('/etc/crontab'), entry(CONF, 'c'), entry(SYSCONFIG, 'd')])
+    after = inventory(scope=(*EARLIER, SYSCONFIG_DIR, *NEW),
+                      entries=[entry('/etc/crontab'), entry(CONF, 'c'), entry(SYSCONFIG, 'e')])
+    comparison = persistence.compare(before, after)
+    assert comparison['state'] == 'compared' and 'newly_in_scope' not in comparison
+    assert [(c['path'], c['kind']) for c in comparison['changes']] == [(SYSCONFIG, 'changed')]
+
+
+def test_startup_view_lists_squid_options_file_as_newly_covered_after_upgrade(admin):
+    before = inventory(scope=(*EARLIER, SQUID), entries=[entry('/etc/crontab'), entry(CONF, 'c')])
+    after = inventory(scope=(*EARLIER, *NEW), entries=[entry('/etc/crontab'), entry(CONF, 'c'), entry(SYSCONFIG, 'f')])
+    status = store(before, after)
+    assert status['comparison']['newly_in_scope'] == [SYSCONFIG]
+    rows = {r['path']: r for r in admin.get('/api/hosts/one/security/startup-inventory').json()['items']}
+    assert rows[CONF]['change'] == 'unchanged' and rows[CONF]['mechanism'] == 'squid'
+    # The options file was outside the earlier scope, so it is newly covered, not added on the host.
+    assert rows[SYSCONFIG]['change'] == 'not_in_baseline' and rows[SYSCONFIG]['mechanism'] == 'squid_sysconfig'
