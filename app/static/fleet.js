@@ -598,7 +598,7 @@ async function users(revision=renderRevision){
 
 async function fleetSecurityCoverage(revision){
  const root=$('#content');let offset=0,query='',ticket=0;
- root.innerHTML=heading('Security coverage','Recorded scanner coverage across your fleet. Each engine stands on its own.')+'<section class="card"><p class="notice">Recorded results describe bounded scans, not a clean server or complete protection. This page reads stored data and does not contact targets.</p><form id="coverage-search"><label>Server name<input name="q" maxlength="200" type="search" placeholder="Find a server"></label><button>Find servers</button></form><div id="coverage-results" aria-live="polite"></div><div class="actions"><button id="coverage-prev">Previous servers</button><button id="coverage-next">Next servers</button><button id="coverage-refresh">Refresh coverage</button></div></section><section class="card" id="fleet-exposure" aria-labelledby="fleet-exposure-title"><h2 id="fleet-exposure-title">Open CVE exposure across the fleet</h2><div class="fleet-exposure-body"></div></section>'+(isAdmin()?'<section class="card" id="fleet-auto-plans" aria-labelledby="fleet-auto-plans-title"><h2 id="fleet-auto-plans-title">Automatic AI plans across the fleet</h2><div class="fleet-auto-plans-body"></div><div class="fleet-auto-plan-retry" hidden></div></section>':'');
+ root.innerHTML=heading('Security coverage','Recorded scanner coverage across your fleet. Each engine stands on its own.')+'<section class="card"><p class="notice">Recorded results describe bounded scans, not a clean server or complete protection. This page reads stored data and does not contact targets.</p><form id="coverage-search"><label>Server name<input name="q" maxlength="200" type="search" placeholder="Find a server"></label><button>Find servers</button></form><div id="coverage-results" aria-live="polite"></div><div class="actions"><button id="coverage-prev">Previous servers</button><button id="coverage-next">Next servers</button><button id="coverage-refresh">Refresh coverage</button></div></section><section class="card" id="python-package-lookup" aria-labelledby="python-package-lookup-title"><h2 id="python-package-lookup-title">Find servers with a Python package</h2><p class="help">Searches stored Python dependency inventories only. Nothing is collected and no server is contacted.</p><form id="python-package-form" class="python-package-form"><label>Package name<input name="name" maxlength="200" required autocomplete="off" spellcheck="false" placeholder="requests"></label><label>Exact version (optional)<input name="version" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Any version"></label><button>Search Python packages</button></form><div class="python-package-results" aria-live="polite"></div></section><section class="card" id="fleet-exposure" aria-labelledby="fleet-exposure-title"><h2 id="fleet-exposure-title">Open CVE exposure across the fleet</h2><div class="fleet-exposure-body"></div></section>'+(isAdmin()?'<section class="card" id="fleet-auto-plans" aria-labelledby="fleet-auto-plans-title"><h2 id="fleet-auto-plans-title">Automatic AI plans across the fleet</h2><div class="fleet-auto-plans-body"></div><div class="fleet-auto-plan-retry" hidden></div></section>':'');
  const current=()=>currentView(revision,'security')&&root.isConnected;
  const load=async()=>{const turn=++ticket;try{
   const data=await api('/security/coverage?offset='+offset+'&q='+encodeURIComponent(query));if(!current()||turn!==ticket)return;
@@ -607,7 +607,56 @@ async function fleetSecurityCoverage(revision){
   root.querySelector('#coverage-results').innerHTML='<p>'+data.summary.servers+' servers on this page · '+data.summary.disabled+' disabled · '+data.summary.open_incidents+' open or acknowledged scanner incidents</p>'+data.items.map(h=>'<article class="card"><div class="card-head"><h2>'+esc(h.name)+'</h2><a class="button" href="'+serverLink(h.id,'security')+'">Review server security</a></div><p>'+badge(h.enabled?'enabled':'disabled')+' · Last contact '+date(h.last_seen)+' · '+h.open_incidents+' open incidents · ClamAV age limit '+h.expected_hours+' hours · YARA age limit 24 hours</p>'+(!h.enabled?'<p class="notice">Management is disabled. These results are historical; collection is suspended.</p>':'')+'<div class="server-grid">'+engine('ClamAV',h.engines.ClamAV)+engine('YARA',h.engines.YARA)+'</div></article>').join('')+(data.items.length?'':'<p>No matching managed servers.</p>');
   root.querySelector('#coverage-prev').disabled=!offset;root.querySelector('#coverage-next').disabled=!data.more;
  }catch(error){if(current()&&turn===ticket)root.querySelector('#coverage-results').innerHTML=PatchyUI.error('Unable to load coverage',esc(error.message));}};
- root.querySelector('#coverage-search').onsubmit=e=>{e.preventDefault();query=new FormData(e.currentTarget).get('q').trim();offset=0;load();};root.querySelector('#coverage-prev').onclick=()=>{offset=Math.max(0,offset-50);load();};root.querySelector('#coverage-next').onclick=()=>{offset+=50;load();};root.querySelector('#coverage-refresh').onclick=load;await Promise.all([load(),fleetExposure(revision,root),fleetAutoPlans(revision,root),fleetAutoPlanRetry(revision,root)]);
+ root.querySelector('#coverage-search').onsubmit=e=>{e.preventDefault();query=new FormData(e.currentTarget).get('q').trim();offset=0;load();};root.querySelector('#coverage-prev').onclick=()=>{offset=Math.max(0,offset-50);load();};root.querySelector('#coverage-next').onclick=()=>{offset+=50;load();};root.querySelector('#coverage-refresh').onclick=load;fleetPythonPackages(revision,root);await Promise.all([load(),fleetExposure(revision,root),fleetAutoPlans(revision,root),fleetAutoPlanRetry(revision,root)]);
+}
+
+// Stored Python dependency evidence only (#2702, API #2673). Viewer-readable; never collects, matches advisories or
+// authorizes an action. Unknown and stale evidence is never presented as the package being absent today.
+const PYTHON_LOOKUP_ROWS=200;
+function fleetPythonPackages(revision,root){
+ const card=root.querySelector('#python-package-lookup');if(!card)return;
+ const form=card.querySelector('#python-package-form'),body=card.querySelector('.python-package-results');let ticket=0;
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  const values=new FormData(form),name=String(values.get('name')||'').trim(),version=String(values.get('version')||'').trim();
+  if(!name)return;
+  const turn=++ticket,current=()=>turn===ticket&&body.isConnected&&currentView(revision,'security');
+  body.innerHTML='<p role="status">Searching stored inventories…</p>';
+  try{
+   const data=await api('/python-packages?name='+encodeURIComponent(name)+(version?'&version='+encodeURIComponent(version):''));
+   if(current())body.innerHTML=pythonPackageContent(data);
+  }catch(error){if(current())body.innerHTML='<div class="notice" role="alert"><p>'+esc(error.message||'The search failed.')+'</p></div>';}
+ };
+}
+function pythonPackageContent(data){
+ if(!data||typeof data!=='object'||!Array.isArray(data.servers))return '<div class="notice" role="status"><p>The search result is unavailable in this response.</p></div>';
+ const text=value=>typeof value==='string'&&value?esc(value):'Unknown';
+ const count=value=>Number.isSafeInteger(value)&&value>=0?value.toLocaleString():'Unknown';
+ const query=data.query&&typeof data.query==='object'?data.query:{},counts=data.counts&&typeof data.counts==='object'?data.counts:{};
+ const label=text(query.name)+(typeof query.version==='string'&&query.version?' '+esc(query.version):' (any version)');
+ const summary='<p class="python-package-query">Results for <strong>'+label+'</strong></p><div class="status-facts" role="status"><span><strong>'+count(counts.found)+'</strong>Found</span><span><strong>'+count(counts.unknown)+'</strong>Unknown</span><span><strong>'+count(counts.absent)+'</strong>Not present</span></div>';
+ const matches=new Map();for(const raw of Array.isArray(data.matches)?data.matches:[]){if(!raw||typeof raw!=='object'||typeof raw.server!=='string')continue;if(!matches.has(raw.server))matches.set(raw.server,[]);matches.get(raw.server).push(raw);}
+ const states={found:'Found',absent:'Not present',unknown:'Unknown'},order={found:0,unknown:1,absent:2};
+ const evidence=raw=>{const e=raw&&typeof raw==='object'?raw:{},at=typeof e.collected_at==='number'&&Number.isFinite(e.collected_at)&&e.collected_at>0?date(e.collected_at):'an unknown time';
+  if(e.state==='current')return 'Collected '+at;
+  if(e.state==='stale')return 'Stale · the latest collection failed; last verified report from '+at;
+  if(e.state==='unavailable')return 'No verified report is stored';
+  if(e.state==='not_collected')return 'Never collected';
+  return 'Evidence state unknown';};
+ const servers=data.servers.filter(s=>s&&typeof s==='object'&&typeof s.server==='string').slice().sort((a,b)=>(order[a.state]??1)-(order[b.state]??1)||hostName(a.server).localeCompare(hostName(b.server)));
+ const shown=servers.slice(0,PYTHON_LOOKUP_ROWS);
+ const rows=shown.map(s=>{
+  const state=Object.hasOwn(states,s.state)?s.state:'unknown',stale=s.evidence&&s.evidence.state==='stale';
+  const found=(matches.get(s.server)||[]).map(m=>'<li>Version '+text(m.version)+' · '+text(m.scope)+(typeof m.workload==='string'&&m.workload?' · workload '+esc(m.workload):'')+' · <code>'+text(m.path)+'</code></li>').join('');
+  const unknown=(Array.isArray(s.unknown)?s.unknown:[]).filter(u=>u&&typeof u==='object').map(u=>'<li>'+(typeof u.environment==='string'&&u.environment?'<code>'+esc(u.environment)+'</code> · ':'')+text(u.explanation)+'</li>').join('');
+  const note=state==='absent'&&stale?'<p class="help">Not present in the last verified report only. The latest collection failed, so this does not show the package is absent today.</p>':'';
+  return '<li class="python-package-server '+state+'"><div class="card-head"><a href="'+serverLink(s.server)+'">'+esc(hostName(s.server))+'</a><span class="badge '+state+'">'+states[state]+'</span></div><p class="help">'+evidence(s.evidence)+'</p>'+note+(found?'<ul class="python-package-matches">'+found+'</ul>':'')+(unknown?'<details><summary>Why some environments are unknown</summary><ul>'+unknown+'</ul></details>':'')+'</li>';
+ }).join('');
+ const more=servers.length>shown.length?'<div class="notice">Showing '+shown.length.toLocaleString()+' of '+servers.length.toLocaleString()+' servers. Found and unknown servers are listed first.</div>':'';
+ const gaps=Array.isArray(data.gaps)?data.gaps.filter(g=>typeof g==='string'):[];
+ const limits='<details class="python-package-gaps"><summary>Search limits</summary><ul>'+gaps.map(g=>'<li>'+esc(g)+'</li>').join('')+'</ul></details>';
+ if(!servers.length)return summary+'<p>No readable enabled servers to search.</p>'+limits;
+ return summary+more+'<ul class="python-package-servers">'+rows+'</ul>'+limits;
 }
 
 // Stored advisory-scan ledger only (#911): version applicability, never exploitation evidence, a clean-host verdict

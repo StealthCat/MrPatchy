@@ -73,7 +73,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = '1.202.0'
+APP_VERSION = "1.215.1"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -945,6 +945,25 @@ def fleet_spool_health(user=Depends(viewer_user)):
         rows=s.scalars(readable_host_records(query,Host.id,user)).all()
         return agent_spool_health.fleet(rows,limits=agent_spool_health.thresholds(config(s)))
 
+def workload_coverage_max_age(cfg):
+    """Container evidence freshness: collection runs with the repository check, so reuse its rule (#2669)."""
+    from . import workload_coverage
+    from .db import DEFAULTS
+    try:minutes=float(cfg.get('repo_minutes'))
+    except (TypeError,ValueError,OverflowError):minutes=float(DEFAULTS['repo_minutes'])
+    if not math.isfinite(minutes) or minutes<=0:minutes=float(DEFAULTS['repo_minutes'])
+    return min(minutes*120,workload_coverage.MAX_AGE_LIMIT)
+
+@app.get('/api/workload-coverage')
+def fleet_workload_coverage(user=Depends(viewer_user)):
+    """Read-only fleet container coverage over stored evidence; no probe or write (#2669)."""
+    from . import workload_coverage,workload_evidence
+    with Session() as s:
+        query=select(Host.id).where(Host.deleted_at==0,Host.enabled==True)  # noqa: E712
+        ids=s.scalars(readable_host_records(query,Host.id,user)).all()
+        reports=workload_evidence.reports(s,ids)
+        return workload_coverage.summarize(reports,time.time(),workload_coverage_max_age(config(s)))
+
 @app.get('/api/hosts/{host_id}/posture')
 def host_posture(host_id:str,user=Depends(viewer_user)):
     from . import posture_evidence
@@ -969,6 +988,37 @@ def host_python_dependencies(host_id:str,user=Depends(viewer_user)):
         host=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at)])
         require_host_read(s,host.id,user)
         return python_dependency_evidence.report(s,host.id)
+
+def python_dependency_coverage_max_age(cfg):
+    """Python evidence freshness: collection runs with the repository check, so reuse its rule (#2672)."""
+    from . import python_dependency_coverage
+    from .db import DEFAULTS
+    try:minutes=float(cfg.get('repo_minutes'))
+    except (TypeError,ValueError,OverflowError):minutes=float(DEFAULTS['repo_minutes'])
+    if not math.isfinite(minutes) or minutes<=0:minutes=float(DEFAULTS['repo_minutes'])
+    return min(minutes*120,python_dependency_coverage.MAX_AGE_LIMIT)
+
+@app.get('/api/python-dependency-coverage')
+def fleet_python_dependency_coverage(user=Depends(viewer_user)):
+    """Read-only fleet Python dependency coverage over stored evidence; no probe or write (#2672)."""
+    from . import python_dependency_coverage,python_dependency_evidence
+    with Session() as s:
+        query=select(Host.id).where(Host.deleted_at==0,Host.enabled==True)  # noqa: E712
+        ids=s.scalars(readable_host_records(query,Host.id,user)).all()
+        reports=python_dependency_evidence.reports(s,ids)
+        max_age=python_dependency_coverage_max_age(config(s))
+        return {**python_dependency_coverage.summarize(reports,time.time(),max_age),'max_age':max_age}
+
+@app.get('/api/python-packages')
+def python_package_servers(name:str='',version:str='',user=Depends(viewer_user)):
+    """Which readable servers have a Python package, from stored evidence only (#2673)."""
+    from . import python_dependency_lookup
+    with Session() as s:
+        try:
+            # An empty version matches any version; the rejected value is never echoed back.
+            return python_dependency_lookup.lookup(s,name,version or None,lambda query:readable_host_records(query,Host.id,user))
+        except python_dependency_lookup.QueryError as error:
+            raise HTTPException(400,str(error)) from None
 
 @app.get('/api/hosts/{host_id}/spool-health')
 def host_spool_health(host_id:str,user=Depends(viewer_user)):
@@ -2889,6 +2939,33 @@ def get_advisories(host_id:str,user=Depends(admin_user)):
         from .advisories import retained,history
         result=retained(row.value) if row else {'results':[],'coverage':'Not checked'}
         return {**result,'exposure_history':history(s,host_id,latest=result)}
+
+@app.post('/api/operations/{host_id}/python-advisories')
+def scan_python_advisories(host_id:str,user=Depends(admin_user)):
+    # Explicit administrator action like the OS package scan: PyPI names and versions go to
+    # OSV.dev; the server is not contacted. No session or host lock is held across the network calls.
+    from . import python_advisory_results as results
+    from .advisories import osv_querybatch,_fetch_records
+    with Session() as s:
+        h=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at)])
+        if not host_lifecycle.active(h):raise HTTPException(409,'Server management is disabled or deleted')
+        try:stored=results.evidence(s,h.id)
+        except results.NoEvidence:
+            raise HTTPException(409,'No verified Python dependency evidence is stored for this server yet') from None
+    result=results.run(stored,osv_querybatch,_fetch_records)
+    with Session() as s:
+        host_or_404(s,host_id,options=[load_only(Host.id)])
+        results.store(s,host_id,result)
+        audit(s,'scan python advisories',f"{user['username']} {host_id} complete={result['complete']} "
+              f"affected={(result['counts'] or {}).get('affected',0)}")
+        s.commit()
+        return results.report(s,host_id)
+@app.get('/api/operations/{host_id}/python-advisories')
+def get_python_advisories(host_id:str,user=Depends(admin_user)):
+    from . import python_advisory_results as results
+    with Session() as s:
+        host_or_404(s,host_id,options=[load_only(Host.id)])
+        return results.report(s,host_id)
 
 @app.get('/api/cve-exposure/fleet')
 def fleet_cve_exposure(user=Depends(admin_user)):

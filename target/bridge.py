@@ -3,6 +3,7 @@
 import base64
 import fcntl
 import hashlib
+import io
 import json
 import os
 from contextlib import ExitStack,contextmanager
@@ -13,6 +14,7 @@ import sys
 import stat
 import time
 import tempfile
+import zipfile
 
 ROOT = Path('/opt/drpatch')
 LIB='/usr/local/lib/mrpatchy'
@@ -643,6 +645,247 @@ def container_workloads():
     return report
 
 
+# Host npm lockfile metadata (#2684, part of #336). Only these fixed roots are
+# searched; container filesystems, home directories and other paths are not
+# covered. Application roots are walked for project directories; a global
+# prefix is only checked as one project directory. Lockfiles are read with
+# bounded bytes and parsed only as JSON. Nothing runs npm or node, and nothing
+# is resolved, installed or executed; package.json is never read. Bounds mirror
+# app/npm_dependency_inventory, which the controller uses to validate this
+# report; the collector never imports it.
+NPMDEP_APP_ROOTS=('/opt','/srv','/var/www')
+NPMDEP_GLOBAL_PREFIXES=('/usr/lib','/usr/local/lib')
+NPMDEP_HIDDEN='node_modules/.package-lock.json'
+# One source per project, in this order: the hidden lockfile records what is
+# installed, and npm prefers a shrinkwrap over package-lock.json.
+NPMDEP_SOURCES=(NPMDEP_HIDDEN,'npm-shrinkwrap.json','package-lock.json')
+NPMDEP_FIELDS=('version','name','integrity','link','dev','optional','devOptional','peer','inBundle')
+NPMDEP_MAX_PROJECTS=64
+NPMDEP_MAX_PACKAGES=8192
+NPMDEP_MAX_DEPTH=32
+NPMDEP_MAX_ROOT_ENTRIES=262144
+NPMDEP_MAX_VALUE=2048
+NPMDEP_LOCK_BYTES=16*1024*1024
+NPMDEP_READ_BUDGET=128*1024*1024
+NPMDEP_SECONDS=30
+# Mirrors app/npm_dependency_inventory.PATH_SEGMENT; it excludes ':', so no URL can pass.
+NPMDEP_PATH_SEGMENT=re.compile(r'[A-Za-z0-9_.+@~-]+')
+NPMDEP_PROJECT_ID=re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}')
+# Stands in for a value that is not a short JSON scalar. The controller rejects
+# it in every field (it is not a bool, version, name or integrity), so the
+# record is counted as malformed without the original value crossing the bridge.
+NPMDEP_INVALID='<invalid>'
+
+
+class _NpmdepDeadline(Exception):
+    pass
+
+
+class _NpmdepLimit(Exception):
+    def __init__(self,reason):
+        super().__init__(reason);self.reason=reason
+
+
+def _npmdep_value(value):
+    if value is None or isinstance(value,(bool,int)):return value
+    if isinstance(value,str) and len(value)<=NPMDEP_MAX_VALUE:return value
+    return NPMDEP_INVALID
+
+
+def _npmdep_relative(value):
+    """True only for a project-relative path the contract can accept: no absolute path, no empty, ``.`` or ``..`` segment, no URL."""
+    if not isinstance(value,str) or not value or len(value)>NPMDEP_MAX_VALUE or value.startswith('/'):return False
+    return all(part not in ('','.','..') and NPMDEP_PATH_SEGMENT.fullmatch(part) for part in value.split('/'))
+
+
+def _npmdep_entry(entry):
+    """Only the fields the contract reads. Registry ``resolved`` URLs never leave the host."""
+    if not isinstance(entry,dict):return NPMDEP_INVALID
+    out={field:_npmdep_value(entry[field]) for field in NPMDEP_FIELDS if field in entry}
+    if entry.get('link') is True:
+        # A link target is a local relative path. Anything URL-like is withheld,
+        # so the controller rejects the record instead of receiving the URL.
+        resolved=entry.get('resolved')
+        out['resolved']=resolved if _npmdep_relative(resolved) else None
+    return out
+
+
+def _npmdep_lockfile(data):
+    """(lockfileVersion, reduced packages map or None) from raw bytes, or None when not a JSON object."""
+    try:document=json.loads(data.decode('utf-8'))
+    except (UnicodeDecodeError,ValueError,RecursionError):return None
+    if not isinstance(document,dict):return None
+    version=_npmdep_value(document.get('lockfileVersion'))
+    packages=document.get('packages')
+    if not isinstance(packages,dict):return version,None
+    # One more than the controller bound lets it report truncation itself; the
+    # root entry ("") describes the project, not a dependency.
+    keys=sorted(key for key in packages if key!='')[:NPMDEP_MAX_PACKAGES+1]
+    return version,{key:_npmdep_entry(packages[key]) for key in keys}
+
+
+def _npmdep_probe(dir_fd,name):
+    """lstat-based state of one lockfile name: None when absent, else file/symlink/not_file/unreadable."""
+    try:mode=os.lstat(name,dir_fd=dir_fd).st_mode
+    except FileNotFoundError:return None
+    except OSError:return 'unreadable'
+    if stat.S_ISLNK(mode):return 'symlink'
+    return 'file' if stat.S_ISREG(mode) else 'not_file'
+
+
+def _npmdep_fill(dir_fd,name,status,state,record):
+    if status!='file':record['reason']=status;return record
+    if state['budget']<=0:record['reason']='read_budget';return record
+    limit=min(NPMDEP_LOCK_BYTES,state['budget'])
+    data=_pydep_read(dir_fd,name,limit+1)
+    if data is None:record['reason']='unreadable';return record
+    state['budget']-=len(data)
+    if len(data)>limit:
+        record['reason']='lockfile_limit' if limit==NPMDEP_LOCK_BYTES else 'read_budget';return record
+    if time.monotonic()>state['deadline']:raise _NpmdepDeadline()
+    parsed=_npmdep_lockfile(data)
+    if parsed is None:record['reason']='invalid_lockfile';return record
+    record['accessible']=True;record['lockfile_version']=parsed[0]
+    if parsed[1] is not None:record['packages']=parsed[1]
+    return record
+
+
+def _npmdep_project(dir_fd,path,has_node_modules,state,inside_project):
+    """The project record for one directory, or None when it is not a project.
+
+    The first present source wins, even if it cannot be read: falling back to a
+    different file would silently report other packages than are installed.
+    """
+    record={'scope':'host','path':path,'accessible':False}
+    if has_node_modules:
+        try:modules=os.open('node_modules',PYDEP_DIR_FLAGS,dir_fd=dir_fd)
+        except OSError:
+            record.update(source=NPMDEP_HIDDEN,reason='unreadable');return record
+        try:
+            status=_npmdep_probe(modules,'.package-lock.json')
+            if status is not None:
+                record['source']=NPMDEP_HIDDEN
+                return _npmdep_fill(modules,'.package-lock.json',status,state,record)
+        finally:os.close(modules)
+    for source in NPMDEP_SOURCES[1:]:
+        status=_npmdep_probe(dir_fd,source)
+        if status is not None:
+            record['source']=source
+            return _npmdep_fill(dir_fd,source,status,state,record)
+    if not has_node_modules or inside_project:return None
+    # Installed packages without any lockfile: present, but their versions are unknown.
+    record.update(source=NPMDEP_HIDDEN,reason='no_lockfile')
+    return record
+
+
+def _npmdep_add(record,state,out):
+    """Give the record a stable id from its path (a digest when not a valid, unused id) and keep it."""
+    path=record['path'];ident=path.strip('/').replace('/','-')
+    if not NPMDEP_PROJECT_ID.fullmatch(ident) or ident in state['ids']:
+        ident='npm-'+hashlib.sha256(path.encode('utf-8','surrogateescape')).hexdigest()[:32]
+    state['ids'].add(ident)
+    out.append({'id':ident,**record})
+    # One more than the controller bound lets it report truncation itself.
+    if len(out)>NPMDEP_MAX_PROJECTS:raise _NpmdepLimit('project_limit')
+
+
+def _npmdep_open_dir(path):
+    """A directory fd for an absolute path, refusing a symlink at every component."""
+    fd=None
+    try:
+        for part in path.strip('/').split('/'):
+            nxt=os.open(part if fd is not None else '/'+part,PYDEP_DIR_FLAGS,dir_fd=fd)
+            if fd is not None:os.close(fd)
+            fd=nxt
+        return fd
+    except BaseException:
+        if fd is not None:os.close(fd)
+        raise
+
+
+def _npmdep_walk(dir_fd,path,depth,state,out,inside_project):
+    entries=[]
+    with os.scandir(dir_fd) as listing:
+        for entry in listing:
+            if time.monotonic()>state['deadline']:raise _NpmdepDeadline()
+            state['entries']+=1
+            if state['entries']>NPMDEP_MAX_ROOT_ENTRIES:raise _NpmdepLimit('entry_limit')
+            if entry.is_dir(follow_symlinks=False):entries.append(entry.name)
+    record=_npmdep_project(dir_fd,path,'node_modules' in entries,state,inside_project)
+    if record is not None:
+        _npmdep_add(record,state,out)
+        inside_project=inside_project or record.get('reason')!='no_lockfile'
+    # node_modules belongs to the project above; dot-directories are caches and VCS state.
+    for name in sorted(entries):
+        if name=='node_modules' or name.startswith('.'):continue
+        if time.monotonic()>state['deadline']:raise _NpmdepDeadline()
+        if depth>=NPMDEP_MAX_DEPTH:raise _NpmdepLimit('depth_limit')
+        try:fd=os.open(name,PYDEP_DIR_FLAGS,dir_fd=dir_fd)
+        except OSError:raise _NpmdepLimit('unreadable') from None
+        try:_npmdep_walk(fd,f'{path}/{name}',depth+1,state,out,inside_project)
+        finally:os.close(fd)
+
+
+def _npmdep_root(path,walk,state,out):
+    """Collect one fixed root. A root that cannot be fully searched is a not-accessible record at its path."""
+    placeholder={'scope':'host','path':path,'source':NPMDEP_SOURCES[0] if not walk else NPMDEP_SOURCES[2],'accessible':False}
+    try:mode=os.lstat(path).st_mode
+    except FileNotFoundError:return
+    except OSError:reason='unreadable'
+    else:
+        if stat.S_ISLNK(mode):reason='symlink'
+        elif not stat.S_ISDIR(mode):reason='not_directory'
+        elif time.monotonic()>state['deadline']:reason='time_budget'
+        else:reason=None
+    if reason is None:
+        state['entries']=0
+        try:
+            fd=_npmdep_open_dir(path)
+            try:
+                if walk:_npmdep_walk(fd,path,0,state,out,False)
+                else:
+                    try:modules=os.lstat('node_modules',dir_fd=fd).st_mode
+                    except FileNotFoundError:return
+                    if stat.S_ISLNK(modules):raise _NpmdepLimit('symlink')
+                    if not stat.S_ISDIR(modules):return
+                    record=_npmdep_project(fd,path,True,state,False)
+                    if record is not None:_npmdep_add(record,state,out)
+            finally:os.close(fd)
+            return
+        except _NpmdepDeadline:reason='time_budget'
+        except _NpmdepLimit as limit:
+            if limit.reason=='project_limit':raise
+            # The controller contract has no partial state for an unfinished
+            # walk, so the root is reported as not accessible, never complete.
+            reason=limit.reason
+        except OSError:reason='unreadable'
+    placeholder['reason']=reason
+    _npmdep_add(placeholder,state,out)
+
+
+def npm_dependencies():
+    """Fixed read-only host npm lockfile listing for ``npm_dependency_inventory.normalize``.
+
+    Application roots are walked without following symlinks, never entering
+    ``node_modules`` or dot-directories, for directories holding a lockfile.
+    Global prefixes are checked as one project directory each. Only the fields
+    the contract reads cross the bridge. A root that is unreadable, or whose
+    walk passes the time, depth or entry bound, is listed as a not-accessible
+    project at the root path, so the controller reports it as a gap. Past the
+    project bound one extra record is listed, so ``normalize`` reports the
+    inventory as truncated.
+    """
+    state={'deadline':time.monotonic()+NPMDEP_SECONDS,'budget':NPMDEP_READ_BUDGET,'entries':0,'ids':set()}
+    projects=[]
+    try:
+        for path in NPMDEP_APP_ROOTS:_npmdep_root(path,True,state,projects)
+        for path in NPMDEP_GLOBAL_PREFIXES:_npmdep_root(path,False,state,projects)
+    except _NpmdepLimit:
+        pass
+    return {'version':1,'collected_at':int(time.time()),'projects':projects,
+            'truncated':len(projects)>NPMDEP_MAX_PROJECTS}
+
+
 # Host Python distribution metadata (#2572, part of #336). Only these fixed system
 # roots are searched; virtualenvs, user site-packages and container environments
 # are not covered. Bounds mirror app/python_dependency_inventory, which the
@@ -842,6 +1085,225 @@ def python_dependencies():
             except _PydepDeadline:env['reason']='time_budget'
         report['environments'].append(env)
     if overflow is not None:report['environments'].append(overflow)
+    return report
+# Host JAR (Maven) archive metadata (#2677, part of #336). Only these fixed roots
+# are walked; container filesystems and other paths are not covered. An archive
+# is only opened as a ZIP to read its central directory and the embedded
+# META-INF/maven/<groupId>/<artifactId>/pom.properties members. Nothing is
+# extracted to disk, loaded, executed or resolved. Bounds mirror
+# app/jar_dependency_inventory, which the controller uses to validate this
+# report; the collector never imports it.
+JARDEP_ROOTS=('/usr/share/java','/usr/local/share/java','/opt')
+JARDEP_EXTENSIONS=('.jar','.war','.ear')
+JARDEP_MAX_ROOTS=64
+JARDEP_MAX_ARCHIVES=4096
+JARDEP_MAX_POMS=512
+JARDEP_MAX_NESTING=2
+JARDEP_MAX_DEPTH=12
+JARDEP_MAX_ROOT_ENTRIES=262144
+JARDEP_MAX_ZIP_ENTRIES=65536
+JARDEP_MAX_CENTRAL_BYTES=16*1024*1024
+JARDEP_POM_BYTES=16384
+JARDEP_NESTED_BYTES=32*1024*1024
+JARDEP_INFLATE_BUDGET=256*1024*1024
+JARDEP_SECONDS=30
+JARDEP_POM_MEMBER=re.compile(r'META-INF/maven/[^/]+/[^/]+/pom\.properties')
+JARDEP_PROPERTY=re.compile(r'([^=:\s]+)\s*[=:\s]\s*(.*)')
+JARDEP_KEYS={'groupId':'group_id','artifactId':'artifact_id','version':'version'}
+
+
+class _JardepDeadline(Exception):
+    pass
+
+
+class _JardepLimit(Exception):
+    def __init__(self,reason):
+        super().__init__(reason);self.reason=reason
+
+
+def _jardep_properties(data):
+    """``groupId``/``artifactId``/``version`` of one pom.properties; the last value wins, as in Java.
+
+    Values are passed on unchanged, so a malformed one reaches the controller,
+    which rejects and counts it. Nothing is inferred from the member path.
+    """
+    found={field:None for field in JARDEP_KEYS.values()}
+    for line in data.decode('utf-8','replace').splitlines():
+        line=line.strip()
+        if not line or line[0] in '#!':continue
+        match=JARDEP_PROPERTY.fullmatch(line)
+        if match and match.group(1) in JARDEP_KEYS:found[JARDEP_KEYS[match.group(1)]]=match.group(2).strip()
+    return found
+
+
+def _jardep_entry_count(handle):
+    """Central-directory entry count from the end record, or None for a non-ZIP or ZIP64 archive.
+
+    It is read before ``zipfile`` builds its member list, so a huge central
+    directory is refused without parsing it.
+    """
+    size=handle.seek(0,2)
+    if size<22:return None
+    tail_size=min(size,22+65535)
+    handle.seek(size-tail_size);tail=handle.read(tail_size)
+    at=len(tail)-22 if tail[-22:-18]==b'PK\x05\x06' else tail.rfind(b'PK\x05\x06')
+    if at<0 or len(tail)-at<22:return None
+    entries=int.from_bytes(tail[at+10:at+12],'little');central=int.from_bytes(tail[at+12:at+16],'little')
+    if entries==0xFFFF or central==0xFFFFFFFF:return None
+    if entries>JARDEP_MAX_ZIP_ENTRIES or central>JARDEP_MAX_CENTRAL_BYTES:return -1
+    return entries
+
+
+def _jardep_archive(path,handle,depth,state,out):
+    """Append the record for one archive (and its nested archives) to ``out``.
+
+    A corrupt, over-large or unsupported archive is ``readable: false``. Nested
+    archives use the ``outer!/inner`` address and share one decompression budget.
+    """
+    record={'path':path,'readable':False}
+    out.append(record)
+    if len(out)>JARDEP_MAX_ARCHIVES:raise _JardepLimit('archive_limit')
+    try:
+        count=_jardep_entry_count(handle)
+        if count is None or count<0:return
+        handle.seek(0)
+        archive=zipfile.ZipFile(handle)
+        members=archive.infolist()
+    except (OSError,EOFError,ValueError,RuntimeError,NotImplementedError,zipfile.BadZipFile):
+        return
+    poms=[];nested=[]
+    for info in members:
+        if time.monotonic()>state['deadline']:raise _JardepDeadline()
+        name=info.filename
+        if info.is_dir():continue
+        if JARDEP_POM_MEMBER.fullmatch(name):
+            # One more than the controller bound lets it report truncation itself.
+            if len(poms)<=JARDEP_MAX_POMS:poms.append(info)
+        elif depth<JARDEP_MAX_NESTING and name.lower().endswith(JARDEP_EXTENSIONS):
+            nested.append(info)
+    found=[]
+    for info in poms:
+        # An unreadable or over-large member still counts, as a record the controller rejects.
+        unreadable={field:None for field in JARDEP_KEYS.values()}
+        if info.file_size>JARDEP_POM_BYTES or state['budget']<JARDEP_POM_BYTES:
+            found.append(unreadable);continue
+        try:
+            with archive.open(info) as member:data=member.read(JARDEP_POM_BYTES+1)
+        except Exception:  # zlib, CRC, encryption and format errors in untrusted data
+            found.append(unreadable);continue
+        state['budget']-=len(data)
+        found.append(unreadable if len(data)>JARDEP_POM_BYTES else _jardep_properties(data))
+    record['readable']=True;record['poms']=found
+    for info in sorted(nested,key=lambda item:item.filename):
+        if time.monotonic()>state['deadline']:raise _JardepDeadline()
+        inner=f'{path}!/{info.filename}'
+        if info.file_size>JARDEP_NESTED_BYTES or info.file_size>state['budget']:
+            out.append({'path':inner,'readable':False})
+            if len(out)>JARDEP_MAX_ARCHIVES:raise _JardepLimit('archive_limit')
+            continue
+        try:
+            with archive.open(info) as member:data=member.read(JARDEP_NESTED_BYTES+1)
+        except Exception:  # zlib, CRC, encryption and format errors in untrusted data
+            data=None
+        if data is None or len(data)>JARDEP_NESTED_BYTES:
+            out.append({'path':inner,'readable':False})
+            if len(out)>JARDEP_MAX_ARCHIVES:raise _JardepLimit('archive_limit')
+            continue
+        state['budget']-=len(data)
+        _jardep_archive(inner,io.BytesIO(data),depth+1,state,out)
+
+
+def _jardep_open_dir(path):
+    """A directory fd for an absolute path, refusing a symlink at every component."""
+    fd=None
+    try:
+        for part in path.strip('/').split('/'):
+            nxt=os.open(part if fd is not None else '/'+part,PYDEP_DIR_FLAGS,dir_fd=fd)
+            if fd is not None:os.close(fd)
+            fd=nxt
+        return fd
+    except BaseException:
+        if fd is not None:os.close(fd)
+        raise
+
+
+def _jardep_walk(dir_fd,path,depth,state,out):
+    with os.scandir(dir_fd) as listing:
+        entries=[]
+        for entry in listing:
+            if time.monotonic()>state['deadline']:raise _JardepDeadline()
+            state['entries']+=1
+            if state['entries']>JARDEP_MAX_ROOT_ENTRIES:raise _JardepLimit('entry_limit')
+            entries.append(entry)
+    for entry in sorted(entries,key=lambda item:item.name):
+        if time.monotonic()>state['deadline']:raise _JardepDeadline()
+        name=entry.name;child=f'{path}/{name}'
+        if entry.is_dir(follow_symlinks=False):
+            if depth>=JARDEP_MAX_DEPTH:raise _JardepLimit('depth_limit')
+            try:fd=os.open(name,PYDEP_DIR_FLAGS,dir_fd=dir_fd)
+            except OSError:raise _JardepLimit('unreadable')
+            try:_jardep_walk(fd,child,depth+1,state,out)
+            finally:os.close(fd)
+        elif entry.is_file(follow_symlinks=False) and name.lower().endswith(JARDEP_EXTENSIONS):
+            try:fd=os.open(name,PYDEP_FILE_FLAGS,dir_fd=dir_fd)
+            except OSError:
+                out.append({'path':child,'readable':False})
+                if len(out)>JARDEP_MAX_ARCHIVES:raise _JardepLimit('archive_limit')
+                continue
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    os.close(fd);fd=None
+                    out.append({'path':child,'readable':False})
+                    if len(out)>JARDEP_MAX_ARCHIVES:raise _JardepLimit('archive_limit')
+                    continue
+                handle=os.fdopen(fd,'rb');fd=None
+                with handle:_jardep_archive(child,handle,0,state,out)
+            finally:
+                if fd is not None:os.close(fd)
+
+
+def _jardep_root(path,state):
+    root={'id':path.strip('/').replace('/','-'),'scope':'host','path':path,'accessible':False}
+    try:mode=os.lstat(path).st_mode
+    except FileNotFoundError:return None
+    except OSError:root['reason']='unreadable';return root
+    if stat.S_ISLNK(mode):root['reason']='symlink';return root
+    if not stat.S_ISDIR(mode):root['reason']='not_directory';return root
+    if time.monotonic()>state['deadline']:root['reason']='time_budget';return root
+    archives=[];state['entries']=0
+    try:
+        fd=_jardep_open_dir(path)
+        try:_jardep_walk(fd,path,0,state,archives)
+        finally:os.close(fd)
+    except _JardepDeadline:
+        root['reason']='time_budget';return root
+    except _JardepLimit as limit:
+        if limit.reason!='archive_limit':
+            # The controller contract has no partial state for an unfinished walk,
+            # so the root is reported as not accessible rather than complete.
+            root['reason']=limit.reason;return root
+    except OSError:
+        root['reason']='unreadable';return root
+    root['accessible']=True;root['archives']=archives
+    return root
+
+
+def jar_dependencies():
+    """Fixed read-only host JAR listing for ``jar_dependency_inventory.normalize``.
+
+    Present fixed roots are walked without following symlinks. Each ``.jar``,
+    ``.war`` or ``.ear`` is read only as a ZIP, for its central directory and
+    embedded ``pom.properties`` members, with bounded bytes. A root whose walk
+    passes the time, depth or entry bound, or meets an unreadable directory, is
+    reported as not accessible with a reason rather than as complete. Past the
+    archive bound one extra record is listed, so ``normalize`` reports the root
+    as truncated.
+    """
+    state={'deadline':time.monotonic()+JARDEP_SECONDS,'budget':JARDEP_INFLATE_BUDGET,'entries':0}
+    report={'version':1,'collected_at':int(time.time()),'roots':[]}
+    for path in JARDEP_ROOTS[:JARDEP_MAX_ROOTS]:
+        root=_jardep_root(path,state)
+        if root is not None:report['roots'].append(root)
     return report
 def rpm_backend():
     return not Path('/var/lib/dpkg/status').exists()
@@ -1410,12 +1872,18 @@ def handle(req):
         agent=managed('agent')
         if action=='process-prepare':return agent.process_prepare(req.get('quarantine_id'),req.get('quarantine_plan'),req.get('expected'),req.get('boot_id'),req.get('pid_namespace'))
         return agent.process_response(req.get('id'),req.get('plan'),req.get('approval'),status_only=action=='process-status',resume=action=='process-resume')
+    if action=='npm-dependencies':
+        if set(req)!={'action'}:raise ValueError('npm dependency inventory accepts no arguments')
+        return npm_dependencies()
     if action=='container-workloads':
         if set(req)!={'action'}:raise ValueError('Container inventory accepts no arguments')
         return container_workloads()
     if action=='python-dependencies':
         if set(req)!={'action'}:raise ValueError('Python dependency inventory accepts no arguments')
         return python_dependencies()
+    if action=='jar-dependencies':
+        if set(req)!={'action'}:raise ValueError('JAR dependency inventory accepts no arguments')
+        return jar_dependencies()
     if action=='app-probe':return app_probe(req.get('probes'))
     if action=='response-service-health':
         return managed('agent').response_service_health(req.get('id'),req.get('plan_digest'),req.get('units'))
