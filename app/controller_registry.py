@@ -11,6 +11,7 @@ import time
 import uuid
 import hashlib
 from sqlalchemy import select
+from . import deployment_placement
 from .coordination import Lock
 from .db import Session, Setting, audit
 from .worker_registry import FRESH_SECONDS, source_version
@@ -48,6 +49,7 @@ class Presence:
         if self.deployment not in ('docker', 'process'):
             raise ValueError('Unsupported reported deployment type')
         self.scheduler = 'embedded' if scheduler else 'disabled'
+        self.host = deployment_placement.configured_host()
         self.boot = uuid.uuid4().hex
         self.started = time.time()
         self.monotonic = time.monotonic()
@@ -60,7 +62,7 @@ class Presence:
         value = {'id': self.id, 'boot_id': self.boot, 'role': 'controller', 'deployment_type': self.deployment,
                  'version': self.version, 'scheduler': self.scheduler, 'started': self.started,
                  'heartbeat': time.time(), 'uptime_seconds': max(0, time.monotonic() - self.monotonic),
-                 'state': state, 'readiness': 'not_assessed'}
+                 'state': state, 'readiness': 'not_assessed', 'host_identity': self.host}
         from .controller_eligibility import evidence  # membership protocol and schema fingerprint (#1972)
         value.update(evidence())
         with Session() as s:
@@ -246,6 +248,7 @@ def page(offset=0, now=None):
                 'version': data.get('version') if isinstance(data.get('version'), str) and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', data['version']) else None,
                 'started': _number(data.get('started')), 'heartbeat': _number(data.get('heartbeat')),
                 'uptime_seconds': _number(data.get('uptime_seconds')),
+                'host_identity': deployment_placement.clean_host(data.get('host_identity')),
             }
             state, reason, age = report_state(data, now)
             if identity is None or row.key != record_key(identity):

@@ -273,6 +273,7 @@ const assert=require('assert/strict');
     await require('./ui_endpoint_agents.cjs')(page,capture);
     await require('./ui_deployment_health.cjs')(page,capture);
     await require('./ui_controller_eligibility.cjs')(page,capture);
+    await require('./ui_ha_readiness.cjs')(page,capture);
     await require('./ui_activity_pages.cjs')(page,capture);
     await require('./ui_alert_delivery.cjs')(page,capture);
     await require('./ui_command_output.cjs')(page,capture);
