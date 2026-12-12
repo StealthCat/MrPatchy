@@ -1,3 +1,9 @@
+## 1.228.8 — 2026-12-12
+
+1. [PR #2187](https://github.com/StealthCat/MrPatchy/pull/2187) — Show runit.service boot-enablement evidence in Startup Files.
+
+Integrated in [PR #2913](https://github.com/StealthCat/MrPatchy/pull/2913). Show runit.service boot evidence in Startup Files.
+
 ## 1.228.7 — 2026-12-12
 
 1. [PR #2184](https://github.com/StealthCat/MrPatchy/pull/2184) — Hash the RPM-family /etc/sysconfig/squid as built-in startup scope.
