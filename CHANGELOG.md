@@ -1,3 +1,7 @@
+## 1.216.4 — 2026-12-12
+
+1. [PR #2751](https://github.com/StealthCat/MrPatchy/pull/2751): AI connection-test refusals now distinguish a quote above the entire daily cap (no window can admit it; reports cap and quote, with no reservation/provider request) from exhausted remaining headroom (retains its existing message and includes the reset time in the configured budget timezone). Compatibility: user-facing 502 detail text changes for these refusal cases; response shape/status, admission and saved settings are unchanged. Limits: no schema, role, scheduling or response-authorization change. (Fixes #2749.)
+
 ## 1.216.3 — 2026-12-12
 
 1. [PR #2741](https://github.com/StealthCat/MrPatchy/pull/2741): Triage investigations whose follow-up or actual first-stage reservation exceeds the whole daily cap now block immediately under the current signature instead of waiting for reset; the reason names cap and reservation, and distinguishes an already-sent first-stage call from a call not sent. Remaining-headroom refusals retain their reset wait. Compatibility: an already-deferred subject becomes blocked on its next retry, as the existing admission preflight does. Limits: no schema, role, scheduling, notification-producer or response-authorization change. (Fixes #2738.)
