@@ -1,3 +1,16 @@
+## 1.219.2 — 2026-12-12
+
+1. [PR #2518](https://github.com/StealthCat/MrPatchy/pull/2518) — Add a pure bounded resource-history contract for device-health signals.
+2. [PR #2358](https://github.com/StealthCat/MrPatchy/pull/2358) — Add a pure persistence and hysteresis contract for device-health alert state.
+3. [PR #2353](https://github.com/StealthCat/MrPatchy/pull/2353) — Add a pure SMART/NVMe disk health summary contract.
+4. [PR #2348](https://github.com/StealthCat/MrPatchy/pull/2348) — Add a pure kernel-error summary contract for device health.
+5. [PR #2491](https://github.com/StealthCat/MrPatchy/pull/2491) — Add a pure service dependency group contract for application health gates.
+6. [PR #2486](https://github.com/StealthCat/MrPatchy/pull/2486) — Add a pure replication-health adapter contract for reviewed application probes.
+7. [PR #2497](https://github.com/StealthCat/MrPatchy/pull/2497) — Add a pure drain/rejoin receipt contract for rollout rings.
+8. [PR #2463](https://github.com/StealthCat/MrPatchy/pull/2463) — Add a pure ticket/SIEM field-mapping contract with a stable event ID and origin marker.
+
+Integrated in [PR #2798](https://github.com/StealthCat/MrPatchy/pull/2798). These helpers evaluate supplied observations and policies. No collection, drain, notification delivery or runtime scheduling behavior changes.
+
 ## 1.219.1 — 2026-12-12
 
 1. [PR #2694](https://github.com/StealthCat/MrPatchy/pull/2694) — Add a pure CycloneDX export contract for JAR (Maven) dependencies.
