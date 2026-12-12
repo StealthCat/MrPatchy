@@ -1,3 +1,9 @@
+## 1.229.15 — 2026-12-12
+
+1. [PR #2237](https://github.com/StealthCat/MrPatchy/pull/2237) — Bump actions/setup-node from 7.1.0 to 7.2.0.
+
+Integrated in [PR #2963](https://github.com/StealthCat/MrPatchy/pull/2963). Update the pinned setup-node action in validation jobs.
+
 ## 1.229.14 — 2026-12-12
 
 1. [PR #2236](https://github.com/StealthCat/MrPatchy/pull/2236) — Bump opentelemetry-api from 1.45.2 to 1.45.3.
