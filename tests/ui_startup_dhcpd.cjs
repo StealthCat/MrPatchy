@@ -28,7 +28,7 @@ module.exports=async(page,capture)=>{
   await page.getByText('This list is incomplete (1 blocking gap) and is not a safety verdict.',{exact:false}).waitFor();
   await page.locator('.startup-dhcpd-gaps summary').click();
   const gaps=await page.locator('.startup-dhcpd-gaps').innerText();
-  assert.match(gaps,/dhcpd account assumed \(packaged unit\)/);assert.match(gaps,/Blocking: Included file not followed line 40 \/etc\/dhcp\/extra\.conf/);
+  assert.match(gaps,/dhcpd account assumed \(packaged unit\)/);assert.match(gaps,/Blocking: Included file not observed line 40 \/etc\/dhcp\/extra\.conf/);
   assert.equal(await page.locator('#content img[src=x]').count(),0);assert.equal(await page.evaluate(()=>window.__dhInjected),undefined);
   for(const width of [320,768,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await capture('startup-dhcpd-'+width);}
   await page.setViewportSize({width:1440,height:1000});
@@ -86,6 +86,25 @@ module.exports=async(page,capture)=>{
   await page.locator('.startup-dhcpd-command').getByText('could not be evaluated',{exact:false}).waitFor();
   assert.match(await page.locator('.startup-dhcpd-command').innerText(),/dhcpd command line: the one isc-dhcp-server\.service builds from \/etc\/default\/isc-dhcp-server could not be evaluated \(see the coverage gaps\), so the packaged unit's account is assumed\. Unit drop-ins/);
   assert.doesNotMatch(await page.locator('.startup-dhcpd-command').innerText(),/built by/);
+  // Included files the agent read (#1593 increment 8): programs, errors and gaps from them name their file, and the include states are listed.
+  body=respond([row('/etc/dhcp/dhcpd.conf',{dhcpd_state:'parsed',dhcpd:view({programs:[prog('/usr/local/sbin/included-hook',{file:'/etc/dhcp/dhcpd.d/<i id=dhIncl>leases</i>.conf',line:4})],root_programs:0,
+   config_errors:[{file:'/etc/dhcp/dhcpd.d/broken.conf',line:2,reason:'include_file_not_found',detail:'/etc/dhcp/missing.conf'}],
+   gaps:[{code:'include_cycle',file:'/etc/dhcp/dhcpd.d/loop.conf',line:1,detail:'/etc/dhcp/dhcpd.conf',blocking:true},{code:'include_relative_path',file:'/etc/dhcp/dhcpd.conf',line:9,detail:'local.conf',blocking:true}],
+   includes:[{path:'/etc/dhcp/dhcpd.d/<i id=dhIncl>leases</i>.conf',state:'regular',followed:true},{path:'/etc/dhcp/missing.conf',state:'absent',followed:true},{path:'/etc/dhcp/link.conf',state:'unknown',followed:false}]})})]);
+  await open();
+  await page.getByRole('heading',{name:'dhcpd execute() programs (1 configured · 0 run as root)',exact:true}).waitFor();
+  assert.match(await page.locator('.startup-dhcpd-programs').innerText(),/\/usr\/local\/sbin\/included-hook commit[\s\S]*\/etc\/dhcp\/dhcpd\.d\/<i id=dhIncl>leases<\/i>\.conf\s*4/);
+  await page.locator('.startup-dhcpd-includes summary').click();
+  const included=await page.locator('.startup-dhcpd-includes').innerText();
+  assert.match(included,/Included files reported by the agent \(3\)/);assert.match(included,/\/etc\/dhcp\/missing\.conf does not exist · evaluated/);
+  assert.match(included,/\/etc\/dhcp\/link\.conf not read \(symlink, changed while read or over the agent budget\) · not reached by an include dhcpd reads here/);
+  await page.locator('.startup-dhcpd-errors summary').click();assert.match(await page.locator('.startup-dhcpd-errors').innerText(),/include_file_not_found \/etc\/dhcp\/dhcpd\.d\/broken\.conf:2 \/etc\/dhcp\/missing\.conf/);
+  await page.locator('.startup-dhcpd-gaps summary').click();const inclGaps=await page.locator('.startup-dhcpd-gaps').innerText();
+  assert.match(inclGaps,/Blocking: Include cycle or nesting deeper than 8 \/etc\/dhcp\/dhcpd\.d\/loop\.conf:1 \/etc\/dhcp\/dhcpd\.conf/);
+  assert.match(inclGaps,/Blocking: Relative include target \(working directory not modelled\) line 9 local\.conf/);
+  assert.equal(await page.locator('#dhIncl').count(),0);
+  for(const width of [320,768,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await capture('startup-dhcpd-includes-'+width);}
+  await page.setViewportSize({width:1440,height:1000});
   body=respond([row('/etc/dhcp/dhcpd.conf',{dhcpd_state:'not_reported'})]);await open();
   await page.getByText('dhcpd execute() programs: not reported by this agent version.',{exact:false}).waitFor();
   body=respond([row('/etc/dhcp/dhcpd.conf',{dhcpd_state:'unparsed'})]);await open();
