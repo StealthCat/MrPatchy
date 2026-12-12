@@ -75,7 +75,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.224.10"
+APP_VERSION = "1.224.11"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -1793,6 +1793,14 @@ def ai_spend_history_csv(days:int=30,timezone:str|None=None,user=Depends(admin_u
 def ai_spend_by_purpose(user=Depends(admin_user)):
     from . import ai_budget
     with Session() as s:return ai_budget.by_purpose(s)
+
+@app.get('/api/settings/ai-spend-by-purpose.csv')
+def ai_spend_by_purpose_csv(user=Depends(admin_user)):
+    from . import ai_budget
+    with Session() as s:result=ai_budget.by_purpose(s)
+    return PlainTextResponse(ai_budget.by_purpose_csv(result),media_type='text/csv; charset=utf-8',headers={
+        'Content-Disposition':'attachment; filename="mrpatchy-ai-spend-by-activity.csv"',
+        'Cache-Control':'no-store','X-MrPatchy-Spend-Cap-Enabled':'true' if result['enabled'] else 'false'})
 
 @app.get('/api/settings/ai-control-status')
 def ai_control_status(user=Depends(admin_user)):

@@ -328,6 +328,7 @@ body:not([data-role="admin"]) [data-admin], body[data-role="viewer"] [data-opera
 
 /* Settings routes: one focused form per section, with reachable save controls. */
 .settings-section { max-width:980px; }
+#database-settings > p { overflow-wrap:anywhere; }
 .settings-search { display:block; margin:0 0 16px; max-width:480px; }
 .settings-section fieldset { border:0; padding:0; margin:0; min-width:0; }
 .settings-section [role=status] { white-space:pre-wrap; overflow-wrap:anywhere; }

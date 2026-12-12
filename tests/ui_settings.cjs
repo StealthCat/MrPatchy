@@ -95,6 +95,19 @@ module.exports=async(page,capture)=>{
  await page.locator('#ai-spend-history-download-status').filter({hasText:'Download failed: CSV fixture temporarily unavailable.'}).waitFor();
  assert.equal(await csvButton.isEnabled(),true);
  await page.unroute('**/api/settings/ai-spend-history.csv?*');
+ // Current-window spend by activity downloads separately and reports a cap-less header-only file honestly (#2724).
+ let purposeCsvCapped=true;
+ await page.route('**/api/settings/ai-spend-by-purpose.csv',route=>route.fulfill({status:200,headers:{'Content-Type':'text/csv; charset=utf-8','X-MrPatchy-Spend-Cap-Enabled':String(purposeCsvCapped)},
+  body:'purpose,calls,settled_usd,reserved_usd,sent_usd,uncertain_usd,counted_usd,window_start_utc,reset_at_utc,timezone,reset_authoritative\r\n'}));
+ const purposeCsvButton=page.getByRole('button',{name:'Download activity CSV'});
+ const [purposeDownload]=await Promise.all([page.waitForEvent('download'),purposeCsvButton.click()]);
+ assert.equal(purposeDownload.suggestedFilename(),'mrpatchy-ai-spend-by-activity.csv');
+ assert.match(fs.readFileSync(await purposeDownload.path(),'utf8'),/^purpose,calls,settled_usd/);
+ await page.locator('#ai-spend-purpose-download-status').filter({hasText:'not provider invoices'}).waitFor();
+ purposeCsvCapped=false;
+ await Promise.all([page.waitForEvent('download'),purposeCsvButton.click()]);
+ await page.locator('#ai-spend-purpose-download-status').filter({hasText:'column headings only'}).waitFor();
+ await page.unroute('**/api/settings/ai-spend-by-purpose.csv');
  await timezoneFilter.fill('America/New_York');
  await timezoneFilter.fill('');
  await page.getByRole('button',{name:'Apply timezone filter'}).click();
@@ -149,7 +162,11 @@ module.exports=async(page,capture)=>{
   for(const section of ['ai','patching','database','https','history']){
    await page.locator('[href="#settings/'+section+'"]').first().click();
    await page.waitForFunction(section=>document.querySelector('.settings-nav [aria-current=page]')?.getAttribute('href')==='#settings/'+section,section);
-   if(section==='database')await page.locator('#database-form').waitFor();
+   if(section==='database'){
+    await page.locator('#database-form').waitFor();
+    // A long database path must fit even when the test controller has a short name.
+    await page.locator('#database-settings > p').first().evaluate(p=>p.append('/'+'x'.repeat(100)+'.sqlite'));
+   }
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,section+' overflows at '+width);
   }
  }
