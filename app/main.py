@@ -27,7 +27,7 @@ from .db import Session, engine, Host, Package, Behavior, Job, Setting, Audit, I
 from .security import password_hash, verify, token_hash, seal, needs_rehash, derive_key
 from . import ssh, apt, worker, tls, scheduling, ai, ai_runs, update_scores, install_times, package_history, packages as package_backend
 from . import ai_connection_inventory as ai_connections
-from . import asset_groups, host_assets
+from . import asset_groups, host_assets, retriage_start
 from . import service_tokens
 from starlette.concurrency import run_in_threadpool
 from .http_security import RequestSizeLimit
@@ -1456,8 +1456,11 @@ def retriage_investigation(behavior_id:str,body:RetriageInput,user=Depends(admin
                 try:refresh=ai_assessments.queue(s,row,body.expected_revision,reason,user['username'],body.withdraw_approval)
                 except ValueError as error:raise HTTPException(409,str(error)) from None
                 s.commit()
-                return {'ok':True,'request_id':refresh.id,'detail':'Fresh triage queued. Prior assessment retained; AI pause, model settings and admission limits still apply.'}
     finally:lock.release()
+    # Read after commit: this report never refuses or rolls back the queued request (#2785).
+    start=retriage_start.read([host_id])
+    return {'ok':True,'request_id':refresh.id,'ai_start':start,
+        'detail':'Fresh triage queued. Prior assessment retained; AI pause, model settings and admission limits still apply.'+retriage_start.explain(start)}
 
 
 @app.post('/api/investigations/retriage')
@@ -1500,9 +1503,10 @@ def retriage_investigations(body:BulkRetriageInput,user=Depends(admin_user)):
                 requests=[ai_assessments.queue(s,rows[id],expected[id],reason,user['username'],body.withdraw_approval) for id in ids]
                 audit(s,'request bulk AI re-triage',f"{user['username']} {len(requests)} investigation(s) "+' '.join(request.id for request in requests))
                 s.commit()
-            return {'ok':True,'queued':len(requests),'request_ids':[request.id for request in requests],
-                'detail':f'Fresh triage queued for {len(requests)} investigation(s). Prior assessments retained; AI pause, model settings and admission limits still apply.'}
     finally:lock.release()
+    start=retriage_start.read(host_ids.values())
+    return {'ok':True,'queued':len(requests),'request_ids':[request.id for request in requests],'ai_start':start,
+        'detail':f'Fresh triage queued for {len(requests)} investigation(s). Prior assessments retained; AI pause, model settings and admission limits still apply.'+retriage_start.explain(start)}
 
 @app.get('/api/ai/known-good/summary')
 def known_good_summary(user=Depends(admin_user)):
