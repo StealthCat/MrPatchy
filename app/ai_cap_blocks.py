@@ -8,7 +8,9 @@ administrator still has to use Retry blocked investigations or Retry blocked sco
 The AI controls preview uses ``summary`` to say how much work the current cap blocks
 and how much of it would fit under a proposed cap. It only reads. It never retries,
 unblocks, reserves spend, writes audit records or contacts a provider. A fit means
-only that the recorded quote is no larger than the proposed whole cap. Admission
+only that the recorded quote is no larger than the proposed whole cap. The recorded
+quote is rounded for display, so a fit also requires the largest amount that could
+round to it to be within the cap. Admission
 still checks the remaining headroom, pause, lifecycle and data sharing at the time
 of the call.
 """
@@ -34,7 +36,10 @@ NOTE = ('Saving does not unblock this work. After saving, use Retry blocked inve
 
 
 def quote(text):
-    """Return the recorded reservation quote from an over-cap explanation, or ``None``."""
+    """Return the recorded reservation quote from an over-cap explanation, or ``None``.
+
+    The quote is the rounded display value. Use ``upper_bound`` before comparing it with a cap.
+    """
     match = _QUOTE.match(text or '')
     if not match:
         return None
@@ -42,6 +47,17 @@ def quote(text):
         return Decimal(match.group(1))
     except InvalidOperation:
         return None
+
+
+def upper_bound(value):
+    """Return the largest reservation that could display as the rounded ``value``.
+
+    Producers write the quote with a fixed number of decimal places, so the real
+    reservation can be up to half a unit of the last shown place larger. A real
+    $1.00004 is shown as $1.0000 and must not count as fitting a $1.00 cap.
+    """
+    exponent = value.as_tuple().exponent
+    return value + Decimal(5).scaleb(exponent - 1) if exponent < 0 else value + Decimal('0.5')
 
 
 def _proposed_cap(values):
@@ -61,7 +77,7 @@ def _tally(texts, cap, capped):
         value = quote(text)
         if value is None:
             unknown += 1
-        elif not capped or value <= cap:
+        elif not capped or upper_bound(value) <= cap:
             fit += 1
     return {'blocked': blocked, 'would_fit': fit, 'quote_unknown': unknown}
 

@@ -67,9 +67,12 @@ def test_preview_counts_blocked_investigations_against_the_proposed_cap(admin, c
 
     small = preview(admin, ai_control_mode='daily_cap', ai_daily_cap_usd=0.2)['cap_blocked']
     assert small['investigations'] == {'blocked': 1, 'would_fit': 0, 'quote_unknown': 0}
-    # Exactly the quote fits: admission refuses only a quote above the whole cap.
+    # The quote is rounded for display, so a cap equal to the shown $0.5000 does not prove a fit:
+    # the real reservation could have been up to $0.50005.
     exact = preview(admin, ai_control_mode='daily_cap', ai_daily_cap_usd=0.5)['cap_blocked']
-    assert exact['investigations']['would_fit'] == 1
+    assert exact['investigations'] == {'blocked': 1, 'would_fit': 0, 'quote_unknown': 0}
+    above = preview(admin, ai_control_mode='daily_cap', ai_daily_cap_usd=0.51)['cap_blocked']
+    assert above['investigations']['would_fit'] == 1
 
     # A mode with no daily cap fits everything; the rate mode is not capped.
     for mode in ('unthrottled', 'rate'):
@@ -78,6 +81,27 @@ def test_preview_counts_blocked_investigations_against_the_proposed_cap(admin, c
     # The stored cap is used when only the mode is posted.
     same = preview(admin, ai_control_mode='rate_and_daily')['cap_blocked']
     assert same['investigations']['would_fit'] == 0 and same['proposed_daily_cap_usd'] == '0.10'
+
+
+def test_rounded_quote_at_the_cap_boundary_never_counts_as_fitting(admin, clock):
+    """A real $1.00004 reservation is above a $1.00 cap but is recorded as $1.0000."""
+    configure(0.10)
+    block_investigation('cap-round', 1.00004, 0.10)
+    with Session() as session:
+        reason = session.scalars(select(ai_retry.TriageRetry.reason)).one()
+    assert '($1.0000)' in reason and ai_cap_blocks.quote(reason) == Decimal('1.0000')
+    assert ai_cap_blocks.upper_bound(Decimal('1.0000')) == Decimal('1.00005')
+    assert ai_cap_blocks._tally([reason], Decimal('1.00'), True) == {
+        'blocked': 1, 'would_fit': 0, 'quote_unknown': 0}
+    assert ai_cap_blocks._tally([reason], Decimal('1.00005'), True)['would_fit'] == 1
+    assert ai_cap_blocks._tally([reason], Decimal('1.00'), False)['would_fit'] == 1
+
+    at_cap = preview(admin, ai_control_mode='daily_cap', ai_daily_cap_usd=1.0)['cap_blocked']
+    assert at_cap['investigations'] == {'blocked': 1, 'would_fit': 0, 'quote_unknown': 0}
+    scoring = update_scores.over_cap_explanation(1.00004, 0.5)
+    assert ai_cap_blocks._tally([scoring], Decimal('1.00'), True)['would_fit'] == 0
+    raised = preview(admin, ai_control_mode='daily_cap', ai_daily_cap_usd=1.01)['cap_blocked']
+    assert raised['investigations'] == {'blocked': 1, 'would_fit': 1, 'quote_unknown': 0}
 
 
 def test_preview_counts_update_scores_blocked_by_the_real_scoring_path(admin, clock, monkeypatch):
