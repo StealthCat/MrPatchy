@@ -1,3 +1,16 @@
+## 1.219.4 — 2026-12-12
+
+1. [PR #2530](https://github.com/StealthCat/MrPatchy/pull/2530) — Add a pure Azure Blob transfer-object binding contract for Managed Run Command transport.
+2. [PR #2554](https://github.com/StealthCat/MrPatchy/pull/2554) — Add a pure Azure ARM error classification and retry-versus-reconcile contract.
+3. [PR #2521](https://github.com/StealthCat/MrPatchy/pull/2521) — Add a pure S3 transfer-object binding contract for AWS SSM transport.
+4. [PR #2526](https://github.com/StealthCat/MrPatchy/pull/2526) — Add a pure database-reference and artifact-store reconciliation contract for HA durable artifacts.
+5. [PR #2600](https://github.com/StealthCat/MrPatchy/pull/2600) — Attribute workload-scoped Python dependencies to container images by digest.
+6. [PR #2082](https://github.com/StealthCat/MrPatchy/pull/2082) — Document a Google Cloud native transport feasibility design.
+7. [PR #2758](https://github.com/StealthCat/MrPatchy/pull/2758) — Stop listing delivered known-good cache work as open in roadmap B tracking.
+8. [PR #2719](https://github.com/StealthCat/MrPatchy/pull/2719) — Stop listing delivered AI blocker notification producers as open.
+
+Integrated in [PR #2802](https://github.com/StealthCat/MrPatchy/pull/2802). The cloud and workload helpers process supplied metadata only. No provider calls, credential handling, artifact deletion or transport activation are added. Google Cloud remains a design proposal.
+
 ## 1.219.3 — 2026-12-12
 
 1. [PR #2489](https://github.com/StealthCat/MrPatchy/pull/2489) — Add a pure offline firmware bundle inspection contract.
