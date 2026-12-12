@@ -674,6 +674,12 @@ def host_asset_update(host_id:str,body:host_assets.AssetUpdate,user=Depends(admi
         return result
 
 
+@app.get('/api/os-lifecycle/catalog')
+def os_lifecycle_catalog_view(user=Depends(viewer_user)):
+    """Reviewed lifecycle catalog and its revision history; reads no inventory and changes nothing (#2502)."""
+    return os_lifecycle.catalog_report()
+
+
 @app.get('/api/os-lifecycle/migration-queue')
 def os_migration_queue_view(limit:int=Query(50,ge=1,le=200),offset:int=Query(0,ge=0,le=100000),
                             evidence_limit:int=Query(50,ge=1,le=200),evidence_offset:int=Query(0,ge=0,le=100000),

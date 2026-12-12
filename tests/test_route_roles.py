@@ -47,6 +47,7 @@ EXPECTED_ROLES = {
     ('GET','/api/dashboard'):'viewer',
     ('GET','/api/fleet/updates'):'viewer',
     ('GET','/api/hosts'):'viewer',
+    ('GET','/api/os-lifecycle/catalog'):'viewer',
     ('GET','/api/os-lifecycle/migration-queue'):'viewer',
     ('POST','/api/hosts'):'admin',
     ('DELETE','/api/hosts/{host_id}'):'admin',

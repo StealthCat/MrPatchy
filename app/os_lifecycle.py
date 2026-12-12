@@ -1,5 +1,7 @@
 """Conservative, read-only OS support lifecycle evaluation."""
 from datetime import datetime, timezone
+import hashlib
+import json
 import re
 import math
 from target import release as release_rules
@@ -31,12 +33,63 @@ CATALOG = {
 }
 
 
+# Append-only review history (#2502). Every change to CATALOG must append a new
+# revision with its review date, sources and the new entry fingerprint; a test
+# fails while the current catalog does not match the latest revision. Earlier
+# revisions are never edited, so their recorded fingerprint stays verifiable
+# against the repository history.
+CATALOG_HISTORY = (
+    {
+        'revision': 1, 'reviewed': '2026-11-04',
+        'sources': (UBUNTU_SOURCE['url'], DEBIAN_SOURCE['url'], DEBIAN_LTS_SOURCE),
+        'fingerprint': 'dd01a07bbd341a67099981f03c9110504ac86da7863cfcd5e8c96ce9b2c51007',
+        'summary': ('Initial reviewed catalog: Ubuntu 20.04, 22.04, 24.04, 26.04 and 26.10; '
+                    'Debian 12 and 13 with Debian LTS architecture coverage.'),
+    },
+)
+CATALOG_REVISION = CATALOG_HISTORY[-1]['revision']
+
+
+def catalog_fingerprint(catalog=None):
+    """Canonical SHA-256 of the catalog entries; key order and set order do not matter."""
+    rows = []
+    for (distro, release), record in sorted((catalog if catalog is not None else CATALOG).items()):
+        architectures = record.get('lts_architectures')
+        rows.append([distro, release, record['label'], record['standard'], record['extended'],
+                     sorted(architectures) if architectures is not None else None])
+    encoded = json.dumps(['os-lifecycle-catalog-v1', rows], separators=(',', ':')).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def catalog_report():
+    """Read-only current catalog and its review history; reads no inventory."""
+    entries = []
+    for (distro, release), record in sorted(CATALOG.items()):
+        architectures = record.get('lts_architectures')
+        source = UBUNTU_SOURCE if distro == 'ubuntu' else DEBIAN_SOURCE
+        entries.append({
+            'vendor': 'Ubuntu' if distro == 'ubuntu' else 'Debian', 'distribution': distro, 'release': release,
+            'label': record['label'], 'standard_until': record['standard'], 'extended_until': record['extended'],
+            'extended_coverage': ('ubuntu_pro_entitlement' if distro == 'ubuntu' and record['extended']
+                                  else 'debian_lts' if record['extended'] else None),
+            'lts_architectures': sorted(architectures) if architectures is not None else None,
+            'source': dict(source),
+        })
+    return {
+        'revision': CATALOG_REVISION, 'reviewed': CATALOG_REVIEWED, 'fingerprint': catalog_fingerprint(),
+        'entries': entries,
+        'history': [{**item, 'sources': list(item['sources'])} for item in reversed(CATALOG_HISTORY)],
+        'note': ('Reviewed vendor lifecycle data shipped with this Mr Patchy release. It is not fetched live; '
+                 'releases outside this catalog are reported as unknown.'),
+    }
+
+
 def _unknown(coverage, message, *, observed=None, vendor=None, release=None, source=None, gaps=()):
     return {
         'state': 'unknown', 'coverage': coverage, 'vendor': vendor, 'release': release,
         'label': None, 'standard_until': None, 'extended_until': None, 'source': source,
         'coverage_gaps': list(gaps), 'message': message, 'observed_at': observed,
-        'catalog_reviewed': CATALOG_REVIEWED,
+        'catalog_reviewed': CATALOG_REVIEWED, 'catalog_revision': CATALOG_REVISION,
     }
 
 
@@ -108,6 +161,7 @@ def evaluate(inventory, now, max_age_seconds):
         'vendor': vendor, 'release': release, 'label': record['label'],
         'standard_until': record['standard'], 'extended_until': record['extended'],
         'source': source, 'observed_at': observed, 'catalog_reviewed': CATALOG_REVIEWED,
+        'catalog_revision': CATALOG_REVISION,
     }
     if today <= standard_end:
         return {'state': 'standard', 'coverage': 'vendor_standard', **common, 'coverage_gaps': [], 'message': 'The vendor reports this release in standard support.'}
