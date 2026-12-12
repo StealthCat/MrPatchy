@@ -78,7 +78,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.226.3"
+APP_VERSION = "1.226.4"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -682,6 +682,12 @@ def asset_group_preview_view(body:asset_group_preview.PreviewInput,user=Depends(
     """Read-only draft group membership and effective-policy preview; persists and starts nothing (#2523)."""
     with Session() as s:
         return asset_group_preview.preview(s,body)
+
+
+@app.get('/api/os-lifecycle/catalog')
+def os_lifecycle_catalog_view(user=Depends(viewer_user)):
+    """Reviewed lifecycle catalog and its revision history; reads no inventory and changes nothing (#2502)."""
+    return os_lifecycle.catalog_report()
 
 
 @app.get('/api/os-lifecycle/migration-queue')

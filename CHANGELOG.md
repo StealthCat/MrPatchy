@@ -1,3 +1,9 @@
+## 1.226.4 — 2026-12-12
+
+1. [PR #2503](https://github.com/StealthCat/MrPatchy/pull/2503) — Retain versioned OS lifecycle catalog revisions with a drift guard.
+
+Integrated in [PR #2860](https://github.com/StealthCat/MrPatchy/pull/2860). Adds lifecycle catalog revision history. Existing migration queue grouping remains available.
+
 ## 1.226.3 — 2026-12-12
 
 1. [PR #2443](https://github.com/StealthCat/MrPatchy/pull/2443) — Store an administrator certificate watch list with a validated API.
