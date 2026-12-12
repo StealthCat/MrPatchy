@@ -127,7 +127,9 @@ def _alert_values(alert: Any) -> dict[str, Any] | None:
         return None
     if not math.isfinite(created_float) or not 0 <= created_float <= MAX_TIMESTAMP:
         return None
-    created_iso = datetime.datetime.fromtimestamp(created_float, datetime.timezone.utc).isoformat().replace('+00:00', 'Z')
+    # Platform time libraries can reject valid UTC timestamps near year 9999.
+    epoch = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+    created_iso = (epoch + datetime.timedelta(seconds=created_float)).isoformat().replace('+00:00', 'Z')
     return {
         # Delivery stores ``created`` as a float column, so hash its float form.
         'event_id': event_id(alert_id, created_float),
