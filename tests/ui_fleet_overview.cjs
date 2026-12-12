@@ -1,7 +1,7 @@
 const assert=require('assert/strict');
 module.exports=async(page,capture)=>{
  const now=Date.now()/1000;let role='admin',writes=0,failed=false;
- let rows=Array.from({length:27},(_,i)=>({id:'fleet-'+i,name:'Fleet '+String(i+1).padStart(2,'0'),address:'192.0.2.'+(i+1),architecture:'amd64',state:'online',enabled:true,last_seen:now-300,integrity:[],error:''}));
+ let rows=Array.from({length:27},(_,i)=>({id:'fleet-'+i,name:'Fleet '+String(i+1).padStart(2,'0'),address:'192.0.2.'+(i+1),port:22,architecture:'amd64',state:'online',enabled:true,last_seen:now-300,integrity:[],error:''}));
  Object.assign(rows[0],{name:'Atlas <img src=x onerror="window.__fleetInjected=true">',last_seen:0});
  Object.assign(rows[1],{name:'Borealis · Build',last_seen:now+300});
  Object.assign(rows[2],{name:'Cygnus · Database',last_seen:now,enabled:false});
@@ -25,6 +25,17 @@ module.exports=async(page,capture)=>{
   assert.equal(await page.locator('.stat').filter({hasText:'Servers to review'}).locator('strong').innerText(),'25');
   assert.equal(await page.locator('#content .upgrade-badge').count(),1);
   assert.equal(await page.locator('.attention-preview li').filter({hasText:'Delta · Services'}).locator('.upgrade-badge').getAttribute('aria-label'),upgradeLabel);
+  const originalSize=page.viewportSize();
+  for(const width of [320,390,600,768]){
+   await page.setViewportSize({width,height:844});
+   const nav=page.getByRole('navigation',{name:'Fleet overview pages'});
+   assert.equal(await nav.getByRole('link').count(),6);
+   assert.ok((await nav.boundingBox()).height<=190,'keep mobile overview navigation within three rows');
+   assert.ok(await nav.getByRole('link').evaluateAll(links=>links.every(a=>a.clientWidth>=a.scrollWidth&&a.offsetHeight>=44)));
+   if(width===768)assert.ok((await page.locator('.heading-overview').boundingBox()).height<190,'keep the mascot beside the heading');
+   if(width===390)assert.ok((await page.locator('.stats strong').first().boundingBox()).y<800);
+  }
+  await page.setViewportSize(originalSize);
   await page.getByRole('link',{name:'Server attention',exact:true}).click();await page.locator('[data-fleet-section=attention]').waitFor();
   assert.equal(await page.locator('.fleet-observation').count(),12);
   await page.getByText('No contact recorded',{exact:true}).waitFor();await page.getByText('Future contact timestamp',{exact:true}).waitFor();
@@ -37,6 +48,22 @@ module.exports=async(page,capture)=>{
   await page.locator('#fleet-review-search').fill('192.0.2.2');assert.equal(await page.locator('.fleet-observation').count(),1);
   await page.getByRole('link',{name:'Summary',exact:true}).click();await page.locator('[data-fleet-section=summary]').waitFor();await page.getByRole('link',{name:'Server attention',exact:true}).click();
   await page.locator('#fleet-review-search').waitFor();assert.equal(await page.locator('#fleet-review-search').inputValue(),'192.0.2.2');assert.equal(await page.locator('#fleet-review-filter').inputValue(),'unknown');
+  // A summary count opens its full group, even after a narrower search in the tab.
+  const openGroup=async(selector,group,total)=>{
+   await page.getByRole('link',{name:'Summary',exact:true}).click();
+   await page.locator('[data-fleet-section=summary]').waitFor();
+   await page.locator(selector).click();
+   await page.locator('#fleet-review-search').waitFor();
+   assert.equal(await page.locator('#fleet-review-filter').inputValue(),group);
+   assert.equal(await page.locator('#fleet-review-search').inputValue(),'');
+   assert.ok((await page.locator('#fleet-review-count').innerText()).startsWith(total+' matching'));
+  };
+  await openGroup('.attention-preview + a','attention',25);
+  await openGroup('.stat:has-text("Recent contact")','recent',1);
+  await openGroup('.fleet-review-facts a[aria-label*="disabled servers"]','disabled',1);
+  await openGroup('.stat:has-text("Servers to review")','attention',25);
+  await page.locator('#fleet-review-search').fill(' 192.0.2.2:22 ');
+  assert.equal(await page.locator('.fleet-observation').count(),1);
   await page.reload();await page.locator('#fleet-review-search').waitFor();assert.equal(await page.locator('#fleet-review-search').inputValue(),'');assert.equal(await page.locator('#fleet-review-filter').inputValue(),'attention');
   await page.locator('#fleet-review-filter').selectOption('disabled');await page.locator('.fleet-observation strong').filter({hasText:'Management disabled'}).waitFor();
   await page.locator('#fleet-review-filter').selectOption('recent');await page.getByRole('heading',{name:'Echo · Lab',exact:true}).waitFor();
