@@ -1075,6 +1075,10 @@ const AdminTools=(()=>{
    <p class="help" id="service-token-scope">Each token has viewer-level, read-only access: GET requests to an explicit allowlist (servers, their installed packages and agent spool health). Every change, approval and other route is refused. Clients send it as <code>Authorization: Bearer &lt;token&gt;</code>.</p>
    <form id="service-token-form"><fieldset><div class="form-grid"><label>Name<input name="name" required maxlength="80" autocomplete="off" placeholder="SIEM inventory reader"></label>
    <label>Expires after<select name="days">${tokenDays.map(d=>`<option value="${d}" ${d===30?'selected':''}>${d} day${d===1?'':'s'}</option>`).join('')}</select></label></div>
+   <label>Server access<select name="access"><option value="fleet">All current and future servers</option><option value="selected">Selected enabled servers only</option></select></label>
+   <div id="token-selection" hidden><label>Find a server<input type="search" name="filter" autocomplete="off"></label>
+    <div id="token-options" style="max-height:14rem;overflow:auto;overflow-wrap:anywhere"></div>
+    <p class="help" id="token-count" aria-live="polite"></p></div>
    <button class="primary" type="submit">Issue token</button></fieldset><p class="help" role="status" id="service-token-issue-status"></p></form>
    <div id="service-token-secret" hidden></div></section>
    <section class="card" aria-labelledby="service-token-list-title"><h2 id="service-token-list-title">Service tokens</h2><p class="help" role="status" id="service-token-list-status">Loading service tokens…</p>
@@ -1083,13 +1087,36 @@ const AdminTools=(()=>{
   const form=container.querySelector('#service-token-form'),issueStatus=container.querySelector('#service-token-issue-status');
   const secretBox=container.querySelector('#service-token-secret'),listStatus=container.querySelector('#service-token-list-status');
   const tableWrap=container.querySelector('.table-wrap'),rows=container.querySelector('#service-token-rows'),more=container.querySelector('#service-token-more');
+  const access=form.elements.access,selection=form.querySelector('#token-selection'),options=form.querySelector('#token-options');
+  let choices=null;
+  const count=()=>{
+   const n=options.querySelectorAll('input:checked').length;
+   form.querySelector('#token-count').textContent=n+' selected · choose 1–100 servers. Disabled and deleted servers are excluded. Rotation keeps this selection.';
+  };
+  const filter=()=>{
+   const q=form.elements.filter.value.toLowerCase().trim();
+   for(const label of options.querySelectorAll('label'))label.hidden=!label.textContent.toLowerCase().includes(q);
+  };
+  options.onchange=count;form.elements.filter.oninput=filter;
+  access.onchange=async()=>{
+   selection.hidden=access.value!=='selected';
+   if(selection.hidden||choices)return;
+   options.textContent='Loading enabled servers…';
+   try{
+    const list=await api('/hosts');
+    if(!alive())return;
+    choices=list.filter(h=>h.enabled!==false&&!h.deleted_at);
+    options.innerHTML=choices.map(h=>`<label class="check"><input type="checkbox" name="host_id" value="${esc(h.id)}">${esc(h.name)} · ${esc(h.id)}</label>`).join('')||'No enabled servers available.';
+    count();filter();
+   }catch(error){options.textContent=error.message;}
+  };
   let tokens=[],generation=0;
   const clearSecret=()=>{secretBox.replaceChildren();secretBox.hidden=true;};
   const draw=()=>{
    const now=Date.now()/1000;
    tableWrap.hidden=!tokens.length;
    listStatus.textContent=tokens.length?`${tokens.length} token${tokens.length===1?'':'s'} shown, newest first. Revoked and expired tokens are kept for the audit trail.`:'No service tokens have been issued.';
-   rows.innerHTML=tokens.map(t=>{const state=tokenState(t,now);return `<tr data-token="${esc(t.id)}"><td>${esc(t.name)}</td><td>${badge(state)}${t.revoked?`<br><small>${esc(when(t.revoked))}</small>`:''}</td><td>${esc(when(t.created))}</td><td>${esc(when(t.expires))}</td><td>${t.last_used?esc(when(t.last_used)):'Never used'}</td><td>${state==='active'?`<button type="button" data-revoke-token="${esc(t.id)}">Revoke</button>`:''}</td></tr>`;}).join('');
+   rows.innerHTML=tokens.map(t=>{const state=tokenState(t,now);return `<tr data-token="${esc(t.id)}"><td>${esc(t.name)}</td><td>${badge(state)}<small>${t.scope?.host_ids?(t.scope.host_ids.length?esc(t.scope.host_ids.join(', ')):'Scope unavailable'):'All servers'}</small>${t.revoked?`<br><small>${esc(when(t.revoked))}</small>`:''}</td><td>${esc(when(t.created))}</td><td>${esc(when(t.expires))}</td><td>${t.last_used?esc(when(t.last_used)):'Never used'}</td><td>${state==='active'?`<button type="button" data-revoke-token="${esc(t.id)}">Revoke</button>`:''}</td></tr>`;}).join('');
   };
   const load=async(append=false)=>{
    const ticket=++generation;more.disabled=true;
@@ -1104,10 +1131,14 @@ const AdminTools=(()=>{
   form.onsubmit=async event=>{
    event.preventDefault();clearSecret();
    const d=new FormData(form),body={name:String(d.get('name')).trim(),expires_in_seconds:Number(d.get('days'))*86400};
+   if(d.get('access')==='selected'){
+    body.host_ids=d.getAll('host_id');
+    if(!body.host_ids.length||body.host_ids.length>100){issueStatus.textContent='Select between 1 and 100 enabled servers.';return;}
+   }
    const result=await run(form.querySelector('button'),issueStatus,()=>api('/settings/service-tokens','POST',body));
    if(!result||!alive())return;
    issueStatus.textContent=`Token “${result.name}” issued. It expires ${when(result.expires)}.`;
-   form.reset();
+   form.reset();selection.hidden=true;count();filter();
    secretBox.hidden=false;
    secretBox.innerHTML=`<div class="notice service-token-secret" role="alert"><strong>Copy this token now. It cannot be shown again.</strong><p class="help">Mr Patchy stores only a hash. If you lose it, revoke the token and issue a new one.</p><label>Token for ${esc(result.name)}<input id="service-token-value" readonly autocomplete="off" spellcheck="false"></label><div class="actions"><button type="button" id="service-token-copy">Copy token</button><button type="button" id="service-token-done">I have stored it</button></div><p class="help" role="status" id="service-token-copy-status"></p></div>`;
    const field=secretBox.querySelector('#service-token-value');field.value=result.token;field.focus();field.select();

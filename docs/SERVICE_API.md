@@ -26,8 +26,13 @@ Send exactly one header: `Authorization: Bearer mpst_<id>.<secret>`. The token i
 when it is issued. A service token never combines with a browser session cookie, and a request
 with a Bearer header is judged only by its token.
 
-A token has viewer visibility. It can read enabled and disabled servers but not deleted server
-records. It cannot write, queue work, approve anything or use any route that is not listed below.
+A token has viewer visibility. By default it sees enabled and disabled servers except deleted records.
+Administrators can supply host_ids on issuance to restrict a token to 1–100 distinct enabled
+server IDs. The returned scope lists the selection. Disabled or deleted servers drop out of
+the list and their individual routes return 403. Re-enabling a selected server restores its
+visibility. Rotation copies the exact selection. Issue a new token to change it. Missing or
+inconsistent scope records deny access and rotation. Treat token IDs as opaque strings.
+Service tokens cannot write, queue work, approve changes or use routes outside the allowlist.
 Every accepted call records the public token ID and the route template in the audit log.
 
 ## Errors
@@ -39,6 +44,7 @@ Every error body is a JSON object with a string `detail`.
 | 401 | The token is malformed, unknown, expired or revoked, or more than one `Authorization` header was sent. | `Invalid service token` |
 | 403 | The method or path is outside the routes below. | `Service token cannot access that route` |
 | 403 | `GET /api/hosts?deleted=true` | `Administrator access required` |
+| 403 | A server is outside the token selection or unavailable for that selection. | `Server outside service token scope` |
 | 403 | The server record has been deleted. | `Deleted server records require administrator access` |
 | 404 | No server has that ID. | `Server not found` |
 | 422 | A query parameter has the wrong type. | Validation message |
@@ -121,5 +127,5 @@ Reports the endpoint agent's local event spool for one server. Returns a JSON ob
 
 - Writes, queued actions, approvals and idempotent submissions. Durable idempotency for host
   queue actions is tracked separately (#2478) and is not yet available to service tokens.
-- Host or group scoping of a token. Every token sees every non-deleted server.
+- Dynamic group membership and write access.
 - A response header that names the contract version.

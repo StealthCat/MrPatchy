@@ -1,4 +1,6 @@
 """Named service credentials restricted to an explicit viewer GET allowlist."""
+import hashlib
+import json
 import re
 import secrets
 import time
@@ -8,7 +10,7 @@ from sqlalchemy import Double, String, case, or_, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 from starlette.routing import compile_path
 
-from .db import Base, Session, audit
+from .db import Base, Host, Session, Setting, audit
 from .security import token_hash
 
 MAX_LIFETIME = 90 * 86400
@@ -19,8 +21,8 @@ READ_ROUTES = frozenset({
     '/api/hosts/{host_id}/spool-health',
 })
 READ_PATHS = tuple(compile_path(path)[0] for path in READ_ROUTES)
-_TOKEN = re.compile(r'mpst_([a-f0-9]{32})\.([A-Za-z0-9_-]{43})')
-_ID = re.compile(r'[a-f0-9]{32}')
+_TOKEN = re.compile(r'mpst_([sa-f0-9][a-f0-9]{31})\.([A-Za-z0-9_-]{43})')
+_ID = re.compile(r'[sa-f0-9][a-f0-9]{31}')
 _DUMMY_HASH = '0' * 64
 
 
@@ -37,6 +39,7 @@ class ServiceToken(Base):
 
 class IssueToken(BaseModel):
     model_config = {'extra': 'forbid', 'str_strip_whitespace': True}
+    host_ids: list[str] | None = Field(default=None, min_length=1, max_length=100)
     name: str = Field(min_length=1, max_length=80, pattern=r'^[^\x00-\x1f\x7f]+$')
     expires_in_seconds: int = Field(strict=True, ge=1, le=MAX_LIFETIME)
 
@@ -49,9 +52,39 @@ class RotateToken(BaseModel):
     overlap_seconds: int = Field(strict=True, ge=0, le=MAX_OVERLAP)
 
 
-def scope():
-    """The effective permissions of every service token, shown before issuance."""
-    return {'role': 'viewer', 'methods': ['GET'], 'routes': sorted(READ_ROUTES)}
+def scope(ids=None):
+    result = {'role': 'viewer', 'methods': ['GET'], 'routes': sorted(READ_ROUTES)}
+    if ids is not None:
+        result['host_ids'] = ids
+    return result
+
+
+_SCOPE = 'service-hosts:'
+
+
+def _scoped_id(digest, ids):
+    # Previous servers reject the non-hex prefix. Missing scope cannot become fleet access.
+    binding = json.dumps([digest, ids], separators=(',', ':')).encode()
+    return 's' + hashlib.sha256(binding).hexdigest()[:31]
+
+
+def _selection(row, saved):
+    if not row.id.startswith('s'):
+        return None
+    ids = saved.get('host_ids') if isinstance(saved, dict) else None
+    if (not isinstance(ids, list) or not 1 <= len(ids) <= 100
+            or any(not isinstance(i, str) or not 1 <= len(i) <= 36 for i in ids)
+            or ids != sorted(set(ids)) or _scoped_id(row.secret_hash, ids) != row.id):
+        return []
+    return ids
+
+
+def selection(session, token_id):
+    if not token_id.startswith('s'):
+        return None
+    row = session.get(ServiceToken, token_id)
+    saved = session.get(Setting, _SCOPE + token_id)
+    return _selection(row, saved.value) if row and saved else []
 
 
 def _usable(now):
@@ -73,17 +106,30 @@ def public(row):
             'state': _state(row, time.time())}
 
 
-def _create(session, name, lifetime, now):
+def _create(session, name, lifetime, now, ids=None):
     uid, secret = secrets.token_hex(16), secrets.token_urlsafe(32)
     row = ServiceToken(id=uid, name=name, secret_hash=token_hash(secret), created=now, expires=now + lifetime)
+    if ids is not None:
+        row.id = _scoped_id(row.secret_hash, ids)
+        session.add(Setting(key=_SCOPE + row.id, value={'host_ids': ids}))
     session.add(row)
-    return row, f'mpst_{uid}.{secret}'
+    return row, f'mpst_{row.id}.{secret}'
 
 
 def issue(session, body, actor):
-    row, token = _create(session, body.name, body.expires_in_seconds, time.time())
+    ids = body.host_ids
+    if ids is None and 'host_ids' in body.model_fields_set:
+        raise ValueError('Omit host_ids for fleet access or select enabled servers.')
+    if ids is not None:
+        if len(set(ids)) != len(ids) or any(not 1 <= len(i) <= 36 for i in ids):
+            raise ValueError('Select distinct server IDs.')
+        ids = sorted(ids)
+        found = session.scalars(select(Host.id).where(Host.id.in_(ids), Host.enabled.is_(True), Host.deleted_at == 0))
+        if sorted(found) != ids:
+            raise ValueError('Only enabled servers can be selected.')
+    row, token = _create(session, body.name, body.expires_in_seconds, time.time(), ids)
     audit(session, 'service token created', f'{row.id} by {actor}')
-    return {**public(row), 'token': token, 'scope': scope()}
+    return {**public(row), 'token': token, 'scope': scope(ids)}
 
 
 def rotate(session, token_id, body, actor):
@@ -105,15 +151,19 @@ def rotate(session, token_id, body, actor):
     if changed != 1:
         return (404 if old is None else 409), None
     session.refresh(old)
-    row, token = _create(session, old.name, body.expires_in_seconds, now)
+    ids = selection(session, token_id)
+    if ids == []:
+        return 409, None
+    row, token = _create(session, old.name, body.expires_in_seconds, now, ids)
     audit(session, 'service token rotated', f'{token_id} -> {row.id} by {actor}')
-    return 201, {**public(row), 'token': token, 'scope': scope(), 'replaces': public(old)}
+    return 201, {**public(row), 'token': token, 'scope': scope(ids), 'replaces': public(old)}
 
 
 def list_tokens(session, limit, offset):
-    rows = session.scalars(select(ServiceToken).order_by(
+    rows = session.execute(select(ServiceToken, Setting.value).outerjoin(
+        Setting, Setting.key == _SCOPE + ServiceToken.id).order_by(
         ServiceToken.created.desc(), ServiceToken.id).offset(offset).limit(limit))
-    return [public(row) for row in rows]
+    return [public(row) | {'scope': scope(_selection(row, ids))} for row, ids in rows]
 
 
 def revoke(session, token_id, actor):
