@@ -1,3 +1,7 @@
+## 1.290.0 — 2026-12-13
+
+1. [PR #3109](https://github.com/StealthCat/MrPatchy/pull/3109) — Add bounded dpkg and RPM attribution to /etc/gitconfig and count-only advisory features. Share the fixed-file package reader with rsnapshot. Keep program and include ownership unknown.
+
 ## 1.289.0 — 2026-12-13
 
 1. [PR #3107](https://github.com/StealthCat/MrPatchy/pull/3107) — Add an opt-in audited per-server policy for package jobs with final worker revalidation, including protected patches. Keep separate mounts and pressure advisory. No independent reboot, release upgrade or recovery behavior changes.

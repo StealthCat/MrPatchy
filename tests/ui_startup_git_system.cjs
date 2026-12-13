@@ -8,7 +8,7 @@ module.exports=async(page,capture)=>{
  const host=await page.evaluate(async()=>(await(await fetch('/api/hosts')).json())[0].id);
  const row=(path,extra)=>({path,mechanism:'git_system',mechanism_label:'System git configuration',kind:'regular',uid:0,gid:0,mode:420,sha256:'e'.repeat(64),change:'not_compared',jobs_state:'not_crontab',...extra});
  const handler=route=>route.fulfill({json:{inspection_id:'git-receipt',created:Date.now()/1000,state:'collected',baseline_state:'not_compared',digest:'git-digest',
-  items:[row('/etc/gitconfig',{git_system_state:'parsed',git_system:VIEWS.ok}),row('/etc/gitconfig.refused',{git_system_state:'parsed',git_system:VIEWS.bad}),row('/etc/gitconfig.old-agent',{git_system_state:'not_reported'}),row('/etc/gitconfig.binary',{git_system_state:'undecodable'}),row('/etc/gitconfig.large',{git_system_state:'over_limit'}),row('/etc/gitconfig.with-includes',{git_system_state:'parsed',git_system:VIEWS.inc})],
+  items:[row('/etc/gitconfig',{git_system_state:'parsed',git_system:VIEWS.ok,git_origin:'custom'}),row('/etc/gitconfig.refused',{git_system_state:'parsed',git_system:VIEWS.bad}),row('/etc/gitconfig.old-agent',{git_system_state:'not_reported'}),row('/etc/gitconfig.binary',{git_system_state:'undecodable'}),row('/etc/gitconfig.large',{git_system_state:'over_limit'}),row('/etc/gitconfig.with-includes',{git_system_state:'parsed',git_system:VIEWS.inc})],
   total:6,more:false,cron:{files:0,jobs:0,unparsed:0,truncated:false,not_reported:0},scope:['/etc/gitconfig'],
   catalog:[{id:'git_system',label:'System git configuration · 4 parsed commands',observed_files:1}],missing_roots:[],skipped:0,gaps:['git gap'],note:'Bounded stored metadata.'}});
  await page.route('**/api/hosts/*/security/startup-inventory?*',handler);
@@ -16,6 +16,7 @@ module.exports=async(page,capture)=>{
   await page.goto(new URL('/#servers/'+host+'/startup/files',page.url()).href);await page.locator('#startup-file-items').waitFor();
   await page.getByRole('heading',{name:'System git commands (4 commands · 1 other setting withheld)',exact:true}).waitFor();
   const table=await page.locator('.startup-git-commands').first().innerText();
+  await page.getByText(/Custom: no installed package owns this file .*system git configuration only/).first().waitFor();
   assert.match(table,/Pager\s+less -R\s+Through \/bin\/sh -c\s+GIT_PAGER overrides it\s+paged output of any command\s+core\.pager\s+2/);
   assert.match(table,/fsmonitor hook\s+\/usr\/local\/bin\/<img src=x onerror=window\.__gitInjected=true>/);
   assert.match(table,/Shell alias\s+git fetch --all && git status\s+Through \/bin\/sh -c\s+git up\s+alias\.up\s+5/);

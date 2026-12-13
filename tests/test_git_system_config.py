@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import pty
 import shutil
 import subprocess
 import tempfile
@@ -256,7 +255,10 @@ class NativeGitTests(unittest.TestCase):
         proc = subprocess.run(['git', 'config', '--system', '--includes', '--list', '-z'],
                               env=_git_env(system, self.tmp), cwd=self.tmp, capture_output=True, check=True)
         native = [tuple(item.split('\n', 1)) for item in proc.stdout.decode().split('\0')[:-1]]
-        result = gc.assess_system_gitconfig(files, path=system)
+        # The contract consumes Linux paths even when the comparison runs on Windows.
+        snapshot = {'/etc/' + os.path.relpath(name, etc).replace(os.sep, '/'): text
+                    for name, text in files.items()}
+        result = gc.assess_system_gitconfig(snapshot, path=SYS)
         self.assertTrue(result['complete'])
         self.assertEqual([(e['name'], e['value']) for e in result['entries']], native)
         self.assertEqual([e['command'] for e in result['executions'] if e['kind'] == 'pager'], ['from-a'])
@@ -275,7 +277,9 @@ class NativeGitTests(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertFalse(gc.assess_system_gitconfig(files, path=system)['complete'])
 
+    @unittest.skipUnless(os.name == 'posix', 'native pager test requires a POSIX terminal')
     def test_system_alias_pager_and_helper_actually_run(self):
+        import pty
         marks = os.path.join(self.tmp, 'marks')
         system = os.path.join(self.tmp, 'gitconfig')
         text = (f'[alias]\n\tprobe = "!echo alias >> {marks}"\n'
