@@ -18,7 +18,7 @@ fail-closed rules:
 The module performs no I/O and runs nothing. It never authenticates anything. A matching md5 comes
 from the target's own database, which the target could rewrite together with the file. So the best
 result is ``unverifiable`` with basis ``package_db_digest_match``; ``verified_default`` needs an
-authenticated vendor artifact, which these contracts do not supply. A complete query that finds no
+authenticated vendor artifact from controller-maintained pins. A complete query that finds no
 owner is ``custom``. Neither class says anything about safety (``safety`` stays ``not_assessed``), and
 ``authorizes_response`` is always false.
 
@@ -218,7 +218,8 @@ def parse_packages(stdout: Any, returncode: Any = 0) -> dict[str, Any]:
 def evaluate(files: Any, search: Any, packages: Any, *, schema: str, contract_version: int, max_files: int,
              accepts_path: Callable[[Any], bool], label: str, role_key: str,
              describe: Callable[[str], str],
-             generated: Callable[[str], bool] | None = None) -> dict[str, Any]:
+             generated: Callable[[str], bool] | None = None,
+             archive: dict[tuple[str, str, str, str], str] | None = None) -> dict[str, Any]:
     """Classify each observed file of one contract.
 
     ``files``: ``[{'path', 'sha256', 'md5'}]`` for the files the contract's program reads (the
@@ -292,6 +293,11 @@ def evaluate(files: Any, search: Any, packages: Any, *, schema: str, contract_ve
                     _gap(extra, 'not_a_conffile', 'The owner does not list this path as a conffile; package md5sums were not compared.')
             elif not names and not record['diverted'] and generated is not None and generated(item['path']):
                 evidence['source'] = 'generator'
+        database = evidence.get('package_db_digest')
+        if archive and database and not record['diverted']:
+            key = (database['package'], database['version'], item['path'], database['value'])
+            if key in archive:
+                evidence['authenticated_artifact'] = {'package': key[0], 'version': key[1], 'sha256': archive[key]}
         classified = startup_provenance.classify(evidence)
         classified[role_key] = describe(item['path'])
         classified['gaps'] = extra + classified['gaps']

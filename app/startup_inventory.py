@@ -338,20 +338,23 @@ REQUEST_KEY_PROVENANCE_GAPS=24
 
 
 def request_key_provenance_view(inventory):
-    """Package provenance of the parsed request-key files from agent dpkg-query evidence (#1632 increment 6).
+    """Package provenance from RPM or dpkg with controller-maintained archive pins (#1632).
 
     ``state`` is ``not_reported`` (older agent, or a host without a dpkg database), ``query_failed``,
     ``too_many_files`` or ``evaluated``. Records come from app/request_key_provenance: custom, modified,
-    unverifiable or unknown, never ``verified_default``; never a safety verdict."""
-    data=inventory.get('request_key_dpkg')
+    unverifiable, unknown or an authenticated default. Never a safety verdict."""
+    rpm='request_key_rpm' in inventory
+    data=inventory.get('request_key_rpm' if rpm else 'request_key_dpkg')
     base={'records':{},'complete':False,'gaps':[],'safety':'not_assessed','authorizes_response':False}
+    if rpm:base['backend']='rpm'
     if data is None:
-        return {**base,'state':'not_reported','gaps':[{'code':'provenance_not_reported','detail':'The agent did not report package-database evidence for request-key files (older agent or a host without dpkg).'}]}
+        return {**base,'state':'not_reported','gaps':[{'code':'provenance_not_reported','detail':'Package evidence for request-key files was not reported.'}]}
     if data['error'] is not None:
-        return {**base,'state':data['error'],'gaps':[{'code':data['error'],'detail':'dpkg-query evidence for request-key files was not collected.'}]}
+        return {**base,'state':data['error'],'gaps':[{'code':data['error'],'detail':('RPM' if rpm else 'dpkg-query')+' evidence for request-key files was not collected.'}]}
     sha={e['path']:e['sha256'] for e in inventory['entries'] if 'request_key' in e}
     files=[{'path':f['path'],'sha256':sha[f['path']],'md5':f['md5']} for f in data['files']]
-    result=request_key_provenance.evaluate(files,data['search'],data['packages'])
+    if rpm:result=request_key_provenance.evaluate_rpm(files,data['search'],data['packages'])
+    else:result=request_key_provenance.evaluate(files,data['search'],data['packages'],use_archive=True)
     records={r['path']:{k:r.get(k) for k in ('provenance','basis','verification','request_key_file')}|{'gaps':[{'code':g['code'],'detail':g['detail']} for g in r['gaps'][:8]]}
              for r in result['records']}
     return {**base,'state':'evaluated','records':records,'complete':result['complete'],
@@ -407,7 +410,8 @@ def request_key_view(entry,lookups):
 def request_key_file_provenance(path,view):
     """One file's provenance record, with the evaluation state and its shared gaps."""
     record=view['records'].get(path)
-    return {'state':view['state'],'provenance':record['provenance'] if record else 'unknown',
+    return {**({'backend':'rpm'} if view.get('backend')=='rpm' else {}),
+            'state':view['state'],'provenance':record['provenance'] if record else 'unknown',
             'basis':record['basis'] if record else None,'verification':record['verification'] if record else None,
             'gaps':(record['gaps'] if record else [])+view['gaps'],'complete':view['complete'],
             'safety':'not_assessed','authorizes_response':False}

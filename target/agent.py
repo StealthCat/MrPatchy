@@ -2417,9 +2417,75 @@ def startup_package_queries(groups, deadline):
 def trim_startup_packages(report):
     """Optional package observations must never displace the file inventory."""
     inventory = report['persistence']
-    for key in ('syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
+    for key in ('request_key_rpm', 'syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
         if key in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory[key]
+
+
+REQUEST_RPM_OWNER_FORMAT = '%{NAME}\\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\\n'
+REQUEST_RPM_PACKAGE_FORMAT = ('[%{=NAME}\\t%{=EPOCHNUM}:%{=VERSION}-%{=RELEASE}.%{=ARCH}\\t%{=FILEDIGESTALGO}\\t'
+                  '%{FILEDIGESTS}\\t%{FILESTATES:fstate}\\t%{FILEFLAGS:fflags}\\t%{FILENAMES}\\n]')
+
+_REQUEST_RPM_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9+._-]*\t[0-9]+:[A-Za-z0-9+._~]+-[A-Za-z0-9+._~]+\.[A-Za-z0-9_]+')
+
+
+def request_key_rpm(digests, deadline):
+    """Retain only RPM ownership and digest rows for the hashed request-key files."""
+    files = [{'path': path, 'md5': digests[path]} for path in sorted(digests)]
+    failure = {'files': files, 'search': None, 'packages': None, 'error': 'query_failed'}
+    if len(files) > REQUEST_KEY_DPKG_FILES:
+        return {**failure, 'error': 'too_many_files'}
+    stop = min(deadline, time.monotonic() + 3)
+
+    def query(mode, fmt, args):
+        remaining = stop - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        out, err, code = _bridge().bounded(
+            ['rpm', '--noplugins', mode, '--qf', fmt, '--', *args],
+            timeout=remaining, limit=262144 if mode == '-q' else 4096,
+            return_status=True, allowed_codes=(0, 1))
+        if err or type(code) is not int or code not in (0, 1) or not out.endswith('\n') or '\0' in out:
+            raise ValueError
+        return out, code
+
+    owners = set()
+    searches = []
+    packages = None
+    try:
+        for path in sorted(digests):
+            if not request_key_reads(path) or any(c in path for c in '\r\n\t'):
+                return failure
+            out, code = query('-qf', REQUEST_RPM_OWNER_FORMAT, [path])
+            if code:
+                if out != f'file {path} is not owned by any package\n':
+                    return failure
+            else:
+                lines = out[:-1].split('\n')
+                if len(lines) != len(set(lines)):
+                    return failure
+                for line in lines:
+                    if not _REQUEST_RPM_ID.fullmatch(line):
+                        return failure
+                    owners.add(line.replace('\t', '-'))
+            searches.append({'path': path, 'stdout': out, 'stderr': '', 'returncode': code})
+        if owners:
+            if len(owners) > 128:
+                return failure
+            out, code = query('-q', REQUEST_RPM_PACKAGE_FORMAT, sorted(owners))
+            if code:
+                return failure
+            kept = []
+            for row in out[:-1].split('\n'):
+                fields = row.split('\t')
+                if len(fields) != 7 or not fields[-1].startswith('/') or '-'.join(fields[:2]) not in owners:
+                    return failure
+                if fields[-1] in digests:
+                    kept.append(row + '\n')
+            packages = {'stdout': ''.join(kept), 'returncode': 0}
+        return {'files': files, 'search': searches, 'packages': packages, 'error': None}
+    except Exception:
+        return failure
 
 
 def request_key_dpkg(digests,deadline):
@@ -7486,8 +7552,11 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         if len(json.dumps(alternate))<=196608:report['fail2ban_alternate']=alternate
     if support_reports:report["fail2ban_support"]=support_reports
     if action_reports:report["fail2ban_actions"]=action_reports
-    if request_key_md5 and not _bridge().rpm_backend():
-        report['request_key_dpkg']=request_key_dpkg(request_key_md5,deadline)
+    if request_key_md5:
+        if _bridge().rpm_backend():
+            report['request_key_rpm']=request_key_rpm(request_key_md5,deadline)
+        else:
+            report['request_key_dpkg']=request_key_dpkg(request_key_md5,deadline)
     if lvm_md5 and not _bridge().rpm_backend():
         report['lvm_dpkg']=dpkg_evidence(lvm_md5,deadline,LVM_DPKG_FILES)
     if autofs_md5 and not _bridge().rpm_backend():
