@@ -1,3 +1,7 @@
+## 1.272.1 — 2026-12-13
+
+1. [PR #3072](https://github.com/StealthCat/MrPatchy/pull/3072) — Target helpers support Python 3.8 when reading Mercurial settings, identifying libwrap consumers and comparing package checksums. Protected file comparison still refuses changed contents.
+
 ## 1.272.0 — 2026-12-13
 
 1. [PR #3069](https://github.com/StealthCat/MrPatchy/pull/3069) — Startup Files resolves system Mercurial directives in effective order from reduced inspection evidence. It reports invocation assumptions, locations and package classifications. Advisory review receives execution categories without directive names or command values.
