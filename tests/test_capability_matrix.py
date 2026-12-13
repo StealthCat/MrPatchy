@@ -46,7 +46,7 @@ def test_every_issue_row_is_unique_across_the_matrix():
     assert not duplicates
 
 
-def test_startup_section_indexes_open_contract_issues_in_order():
+def test_startup_section_indexes_contract_issues_in_order():
     rows = startup_rows()
     numbers = [int(row[0][2:row[0].index(']')]) for row in rows]
     assert len(rows) == 30
@@ -54,7 +54,12 @@ def test_startup_section_indexes_open_contract_issues_in_order():
     assert all(1237 <= n <= 1932 for n in numbers)
     for row in rows:
         assert len(row) == 6, row[0]
-        assert row[2] in {'Partial', 'Partial (unwired)'}, row[0]
+        if row[0].startswith('[#1377]'):
+            assert row[2] == 'Delivered'
+            assert '2991' in {number for number, _, _ in PR.findall(row[3])}
+            assert 'checkpoints/1377.md' in row[5]
+        else:
+            assert row[2] in {'Partial', 'Partial (unwired)'}, row[0]
 
 
 def test_startup_merged_slices_are_released_changelog_items():

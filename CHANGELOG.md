@@ -1,3 +1,7 @@
+## 1.234.0 — 2026-12-13
+
+1. [PR #2991](https://github.com/StealthCat/MrPatchy/pull/2991) — Show ifplugd package origins, the udev helper digest and daemon visibility at inspection time. Updated agents collect bounded evidence. Explicit startup advisory requests use derived origin labels for reviewed files. Existing baselines and response permissions are unchanged.
+
 ## 1.233.0 — 2026-12-12
 
 1. [PR #2982](https://github.com/StealthCat/MrPatchy/pull/2982) — Let administrators review, create and revoke incident suppression records. The dialog targets one server and rejects a changed detection fingerprint. Notification delivery, attention counts and response permissions stay unchanged.

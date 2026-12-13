@@ -11,6 +11,9 @@ module.exports=async(page,capture)=>{
  const handler=route=>route.fulfill({json:{inspection_id:'ifplugd-receipt',created:Date.now()/1000,state:'collected',baseline_state:'not_compared',digest:'ifplugd-digest',
   items:[row('/etc/default/ifplugd',{ifplugd_defaults_state:'reduced',ifplugd_defaults:VIEWS.obs}),row('/etc/default/ifplugd.stock',{ifplugd_defaults_state:'reduced',ifplugd_defaults:VIEWS.old}),
    row('/etc/default/ifplugd.old',{ifplugd_defaults_state:'not_reported'}),row('/etc/default/ifplugd.binary',{ifplugd_defaults_state:'binary'})],
+  ifplugd_evidence:{package:'installed',process:'not_seen',udev:'observed',udev_sha256:'e'.repeat(64),state:'evaluated',
+   files:[{path:'/etc/ifplugd/action.d/<img src=x>',provenance:'modified',basis:'package_db_digest_differs',gaps:[]},
+          {path:'/etc/default/ifplugd',provenance:'unverifiable',basis:'maintainer_script_template',gaps:[]}]},
   total:4,more:false,cron:{files:0,jobs:0,unparsed:0,truncated:false,not_reported:0},scope:['/etc/ifplugd','/etc/default/ifplugd'],
   catalog:[{id:'ifplugd_defaults',label:'ifplugd defaults',observed_files:1}],missing_roots:[],skipped:0,gaps:['ifplugd gap'],note:'Bounded stored metadata.'}});
  await page.route('**/api/hosts/*/security/startup-inventory?*',handler);
@@ -18,6 +21,12 @@ module.exports=async(page,capture)=>{
   await page.goto(new URL('/#servers/'+host+'/startup/files',page.url()).href);await page.locator('#startup-file-items').waitFor();
   await page.getByRole('heading',{name:'ifplugd daemons (1 at boot · 2 on hotplug)',exact:true}).waitFor();
   await page.getByRole('heading',{name:'ifplugd daemons (0 at boot · 0 on hotplug)',exact:true}).waitFor();
+  const evidence=page.locator('.startup-ifplugd-evidence');
+  await evidence.locator('summary').click();
+  const report=await evidence.innerText();
+  assert.match(report,/Not seen in visible processes/);
+  assert.match(report,/Matches the installer template/);
+  assert.match(report,/differs from the packaged file/);
   const facts=page.locator('.startup-ifplugd-facts');
   assert.equal(await facts.count(),2);
   const obs=await facts.nth(0).innerText();

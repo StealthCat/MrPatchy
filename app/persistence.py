@@ -2298,6 +2298,30 @@ _IFPLUGD_IFNAME=re.compile(r'[^\x00-\x20/:\x7f]{1,15}')
 _IFPLUGD_TYPE=re.compile(r'[0-9]{1,6}\n?')
 
 
+def validate_ifplugd_evidence(inventory):
+    from . import ifplugd_provenance as origin
+    status = inventory.get('ifplugd_status')
+    if not isinstance(status, dict):
+        raise ValueError('Invalid ifplugd observation')
+    keys = {'package', 'process', 'udev'}
+    expected = {e['path'] for e in inventory['entries'] if e['kind'] == 'regular'
+                and e['path'] != origin.UDEV and origin.ifplugd_path(e['path'])}
+    if not expected and '/etc/ifplugd' not in inventory['scope']:
+        raise ValueError('Unexpected ifplugd observation')
+    if status.get('udev') == 'observed':
+        keys.add('udev_sha256')
+        expected.add(origin.UDEV)
+        sha = status.get('udev_sha256')
+        if not isinstance(sha, str) or not re.fullmatch('[0-9a-f]{64}', sha):
+            raise ValueError('Invalid ifplugd udev digest')
+    if (set(status) != keys or status['package'] not in ('installed', 'not_installed', 'unknown')
+            or status['process'] not in ('observed', 'not_seen', 'unknown')
+            or status['udev'] not in ('observed', 'not_found', 'unknown')):
+        raise ValueError('Invalid ifplugd observation')
+    if 'ifplugd_dpkg' in inventory:
+        _validate_dpkg(inventory['ifplugd_dpkg'], expected, origin.MAX_FILES, 'ifplugd')
+
+
 def validate_ifplugd_host(report,entries):
     """Strictly validate the ifplugd host observation and bind it to a reduced /etc/default/ifplugd."""
     if not any(isinstance(row,dict) and row.get('path')==IFPLUGD_DEFAULTS and 'ifplugd_defaults' in row for row in entries):
@@ -2488,6 +2512,7 @@ def validate(inventory,*,entry_limit=None):
 
 
     if 'syslog_ng_dpkg' in inventory:validate_syslog_ng_dpkg(inventory['syslog_ng_dpkg'],entries)
+    if 'ifplugd_status' in inventory or 'ifplugd_dpkg' in inventory:validate_ifplugd_evidence(inventory)
     if 'ifplugd_host' in inventory:validate_ifplugd_host(inventory['ifplugd_host'],entries)
 
 
