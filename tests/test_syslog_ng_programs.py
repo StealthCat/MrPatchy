@@ -7,6 +7,7 @@ and the tests run as root.
 """
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -288,6 +289,11 @@ def test_conf_d_drop_in_is_reported_with_its_location():
 LIVE = os.environ.get('MRPATCHY_SYSLOG_NG')
 PROBE = """#!/bin/sh
 printf '%s\\n' "$(tr '\\0' '|' </proc/$PPID/cmdline)" >> {out}
+# A program destination must keep reading. Exiting immediately makes
+# syslog-ng repeatedly respawn it while shutting down multiple writers.
+case "$1" in
+    one|unused|inline|inc-*) exec cat >/dev/null ;;
+esac
 """
 
 
@@ -325,10 +331,20 @@ def test_live_differential(body):
         expected = sp.resolve(files, {inc: os.listdir(inc), directory: os.listdir(directory)}, config=conf)
         proc = subprocess.Popen([LIVE, '-F', '-f', conf, '-R', os.path.join(directory, 'persist'),
                                  '-c', os.path.join(directory, 'ctl'), '-p', os.path.join(directory, 'pid'),
-                                 '--no-caps'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(1.5)
-        proc.send_signal(2)
-        proc.wait(timeout=10)
+                                 '--no-caps'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+        try:
+            time.sleep(1.5)
+            assert proc.poll() is None, 'syslog-ng exited before the shutdown check'
+            proc.send_signal(signal.SIGINT)
+            assert proc.wait(timeout=10) == 0
+        finally:
+            if proc.poll() is None:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                proc.wait(timeout=5)
         seen = set()
         if os.path.exists(out):
             with open(out) as handle:
