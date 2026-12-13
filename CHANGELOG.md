@@ -1,3 +1,7 @@
+## 1.292.0 — 2026-12-13
+
+1. [PR #3113](https://github.com/StealthCat/MrPatchy/pull/3113) — Require a usable second observation before treating an existing failure as unchanged. Bind sanitized samples to the host, job and reviewed definition digest. Cap collection at 200 seconds and baseline age at five minutes. Preserve ordinary patch completion and recovery holds.
+
 ## 1.291.0 — 2026-12-13
 
 1. [PR #3111](https://github.com/StealthCat/MrPatchy/pull/3111) — Track one Debian boot change interval per server with stable identity, unchanged package status, bounded times and a fresh source version match. Show observations separately from pending reboot state. Keep effective fix counts unchanged.
