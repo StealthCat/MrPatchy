@@ -322,6 +322,7 @@ const assert=require('assert/strict');
     await require('./ui_startup_fail2ban.cjs')(page,capture);
     await require('./ui_startup_cloud_init.cjs')(page,capture);
     await require('./ui_startup_tuned.cjs')(page,capture);
+    await require('./ui_startup_exim.cjs')(page,capture);
     await require('./ui_server_directory.cjs')(page,capture);
     await require('./ui_server_directory_ai.cjs')(page,capture);
     await require('./ui_servers.cjs')(page,capture);

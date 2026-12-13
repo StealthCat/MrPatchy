@@ -55,7 +55,7 @@ def test_startup_section_indexes_contract_issues_in_order():
     for row in rows:
         assert len(row) == 6, row[0]
         issue = row[0].split(']')[0][2:]
-        delivered = {'1237': '3080', '1263': '3001', '1271': '3003', '1377': '2991', '1390': '2997', '1405': '3013', '1551': '3011', '1624': '3005', '1874': '3009', '1532': '3015', '1603': '3017', '1632': '3021', '1932': '3069'}
+        delivered = {'1237': '3080', '1263': '3001', '1271': '3003', '1377': '2991', '1390': '2997', '1405': '3013', '1551': '3011', '1624': '3005', '1874': '3009', '1532': '3015', '1603': '3017', '1632': '3021', '1887': '3082', '1932': '3069'}
         if issue in delivered:
             assert row[2] == 'Delivered'
             assert delivered[issue] in {number for number, _, _ in PR.findall(row[3])}
@@ -79,17 +79,12 @@ def test_in_review_prs_are_not_presented_as_released():
         assert row[4] == 'None.' or row[4].startswith('[PR #'), row[0]
 
 
-def test_unwired_rows_name_contracts_with_no_startup_files_import():
+def test_remaining_contracts_have_startup_files_integration():
     evaluation = (ROOT / 'app' / 'startup_inventory.py').read_text(encoding='utf-8')
-    evaluation += (ROOT / 'app' / 'persistence.py').read_text(encoding='utf-8')
-    unwired = {
-        '1887': 'exim_commands',
-    }
-    status = {row[0][2:row[0].index(']')]: row[2] for row in startup_rows()}
-    assert {n for n, s in status.items() if s == 'Partial (unwired)'} == set(unwired)
-    for module in unwired.values():
-        imported = r'(from \. import[^\n]*\b{0}\b|from \.{0} import|\b{0}\.\w+\()'.format(module)
-        assert not re.search(imported, evaluation), module
+    assert all(row[2] != 'Partial (unwired)' for row in startup_rows())
+    for module in ('tuned_inventory', 'exim_inventory'):
+        assert module + '.view(inventory' in evaluation
+        assert 'contract.evaluate(' in (ROOT / 'app' / (module + '.py')).read_text(encoding='utf-8')
 
 
 def test_newly_connected_evaluators_have_runtime_calls_and_release_evidence():

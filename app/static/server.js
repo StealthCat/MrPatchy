@@ -1982,6 +1982,27 @@ function startupAutofsProvenance(record){
  const entries=review.entries&&review.entries.length?`<p class="help">Mount points defined in a file to review: ${review.entries.map(m=>`<code>${esc(m??'')}</code>`).join(', ')}.</p>`:'';
  return `<section class="startup-autofs-provenance"><h4>Package provenance${record.complete?'':' · incomplete'}${review.required?' · review required':''}</h4><p class="help">Where each file automount reads came from, from the target's own package database. This is not a safety verdict and never authorizes a response.</p>${decided}${table}${entries}${gapList}</section>`;
 }
+function startupExim(row){
+ const x=row.exim;
+ if(!x)return '';
+ const kinds={pipe_transport:'Pipe transport',queryprogram_router:'Query program router',run:'Run expansion',perl:'Perl expansion',perl_startup:'Perl startup',system_filter:'System filter'};
+ const runtime={not_seen:'Process not seen',unknown:'Process unknown',override:'Configuration override observed',observed:'Process observed'};
+ const sites=x.sites.map(s=>{
+  const command=s.executable|| (s.from_address?'Command supplied by address':s.routers?'Executable withheld or dynamic':'');
+  return `<li><strong>${esc(kinds[s.kind]||s.kind)} ${esc(s.name||'')}</strong>
+   <p><code>${esc(s.path)}:${esc(s.line)}</code> · ${esc(STARTUP_PROVENANCE[s.file_provenance]||'Unknown')}</p>
+   ${command?'<p>'+esc(command)+(s.shell?' · shell enabled':'')+'</p><p>Account · '+esc(s.account||'inherited or unknown')+
+    (s.account_source?' · '+esc(s.account_source.path)+':'+esc(s.account_source.line):'')+'</p>':''}
+   ${s.routers?.length?'<p>Referenced by '+esc(s.routers.join(', '))+'</p>':''}
+   ${s.transport?'<p>Pipe transport · '+esc(s.transport)+'</p>':''}</li>`;
+ }).join('');
+ return `<section class="startup-exim" style="overflow-wrap:anywhere"><h4>Exim command sites</h4>
+  <p>${esc(x.config||'Configuration unavailable')} · ${esc(runtime[x.runtime])}${x.split==null?'':x.split?' · split configuration':' · single template'}</p>
+  <p class="help">Configuration evidence only. Arguments and expansion bodies are withheld. The live configuration and effective account may differ.</p>
+  ${x.gaps.length?'<p>Coverage limits · '+esc(x.gaps.join(', ').replaceAll('_',' '))+'</p>':''}
+  ${sites?'<ol>'+sites+'</ol>':'<p>No sites identified in the available evidence.</p>'}</section>`;
+}
+
 function startupTuned(row){
  const t=row.tuned;
  if(!t)return row.mechanism?.startsWith('tuned')&&!row.tuned_origin?'<p class="help">No profile evaluation on this file.</p>':'';
@@ -2093,7 +2114,7 @@ async function startupFiles(revision,context){
     const cloudInit=startupCloudInit(data.cloud_init);
     const ifplugd=startupIfplugdEvidence(data.ifplugd_evidence);
     const dbusSystem=data.dbus_system?`<article class="card startup-file">${startupDbusSystem({dbus_system:data.dbus_system})}</article>`:'';
-    view.innerHTML=`<div id="startup-file-items">${cloudInit}${runit}${dbusSystem}${ifplugd}${data.items.map(row=>`<article class="card startup-file"><h3>${esc(row.path)}</h3><p>${esc(row.mechanism_label)} · ${badge(row.change)}</p><p>Origin: ${esc(startupRequestKeyOrigin(row))}</p><dl class="ai-run-facts"><div><dt>Kind</dt><dd>${esc(row.kind)}</dd></div><div><dt>Owner</dt><dd>UID ${esc(row.uid)} · GID ${esc(row.gid)}</dd></div><div><dt>Mode</dt><dd>${Number(row.mode).toString(8)}</dd></div></dl><p class="help">${row.sha256?'SHA-256':'Symlink target (not followed)'}</p><pre class="ai-run-message">${esc(row.sha256||row.target||'Not recorded')}</pre>${startupCronJobs(row)}${startupAtJob(row)}${startupAnacronJobs(row)}${startupTcpWrappers(row)}${startupKdump(row)}${startupTuned(row)}${startupMercurial(row)}${startupRequestKey(row)}${startupAutofs(row)}${startupClamav(row)}${startupLvm(row)}${startupDovecot(row)}${startupStrongswan(row)}${startupIpsecConf(row)}${startupRunit(row)}${startupPostgresql(row)}${startupDhcpd(row)}${startupDhcpdDefaults(row)}${startupIfplugd(row)}${startupSyslogNgService(row)}${startupSyslogNg(row)}${startupRsnapshot(row)}${startupRsnapshotInvocations(row)}${startupGitSystem(row)}${startupLighttpd(row)}${startupSamba(row)}${startupCollectd(row)}${startupCups(row)}${startupPamNamespace(row)}${startupSquid(row)}${startupHaproxy(row)}${startupDkms(row)}${startupFail2ban(row)}${startupDbusSystem(row)}${startupGdm(row)}</article>`).join('')||(cloudInit||ifplugd||runit||dbusSystem?'':empty('No matching stored files',data.inspection_id?'Change the search or review Coverage for collection limits.':'No startup metadata receipt is available.'))}</div><div class="actions"><button id="startup-file-prev" ${offset?'':'disabled'}>Previous files</button><span>Page ${Math.floor(offset/25)+1}</span><button id="startup-file-next" ${data.more?'':'disabled'}>Next files</button></div>`;
+    view.innerHTML=`<div id="startup-file-items">${cloudInit}${runit}${dbusSystem}${ifplugd}${data.items.map(row=>`<article class="card startup-file"><h3>${esc(row.path)}</h3><p>${esc(row.mechanism_label)} · ${badge(row.change)}</p><p>Origin: ${esc(startupRequestKeyOrigin(row))}</p><dl class="ai-run-facts"><div><dt>Kind</dt><dd>${esc(row.kind)}</dd></div><div><dt>Owner</dt><dd>UID ${esc(row.uid)} · GID ${esc(row.gid)}</dd></div><div><dt>Mode</dt><dd>${Number(row.mode).toString(8)}</dd></div></dl><p class="help">${row.sha256?'SHA-256':'Symlink target (not followed)'}</p><pre class="ai-run-message">${esc(row.sha256||row.target||'Not recorded')}</pre>${startupCronJobs(row)}${startupAtJob(row)}${startupAnacronJobs(row)}${startupTcpWrappers(row)}${startupKdump(row)}${startupExim(row)}${startupTuned(row)}${startupMercurial(row)}${startupRequestKey(row)}${startupAutofs(row)}${startupClamav(row)}${startupLvm(row)}${startupDovecot(row)}${startupStrongswan(row)}${startupIpsecConf(row)}${startupRunit(row)}${startupPostgresql(row)}${startupDhcpd(row)}${startupDhcpdDefaults(row)}${startupIfplugd(row)}${startupSyslogNgService(row)}${startupSyslogNg(row)}${startupRsnapshot(row)}${startupRsnapshotInvocations(row)}${startupGitSystem(row)}${startupLighttpd(row)}${startupSamba(row)}${startupCollectd(row)}${startupCups(row)}${startupPamNamespace(row)}${startupSquid(row)}${startupHaproxy(row)}${startupDkms(row)}${startupFail2ban(row)}${startupDbusSystem(row)}${startupGdm(row)}</article>`).join('')||(cloudInit||ifplugd||runit||dbusSystem?'':empty('No matching stored files',data.inspection_id?'Change the search or review Coverage for collection limits.':'No startup metadata receipt is available.'))}</div><div class="actions"><button id="startup-file-prev" ${offset?'':'disabled'}>Previous files</button><span>Page ${Math.floor(offset/25)+1}</span><button id="startup-file-next" ${data.more?'':'disabled'}>Next files</button></div>`;
     for(const [id,next] of [['#startup-file-prev',Math.max(0,offset-25)],['#startup-file-next',offset+25]])view.querySelector(id).onclick=()=>{offset=next;load();};
    }
   }catch(error){if(pager.live(turn)){status.textContent=error.message;view.innerHTML=PatchyUI.error('Unable to load startup inventory','If the receipt or baseline changed, refresh latest inventory to review the new snapshot.');}}

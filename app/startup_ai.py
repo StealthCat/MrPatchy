@@ -48,7 +48,7 @@ def file_review(s, host_id, inventory):
         from .startup_inventory import ifplugd_evidence_view
         origins = {f['path']: f for f in ifplugd_evidence_view(inventory)['files']}
     packages = {}
-    if reviewed['coverage'] != 'unavailable' and ('rpm' in inventory.get('cups_host', {}) or 'rpm' in inventory.get('gdm_host', {}) or 'rpm' in inventory.get('collectd_host', {}) or 'dbus_host' in inventory or 'startup_dpkg' in inventory or 'rpm' in inventory.get('fail2ban_host', {}) or 'rpm' in inventory.get('cloud_init_host', {}) or 'rpm' in inventory.get('ipsec_host', {})):
+    if reviewed['coverage'] != 'unavailable' and ('exim_host' in inventory or 'rpm' in inventory.get('cups_host', {}) or 'rpm' in inventory.get('gdm_host', {}) or 'rpm' in inventory.get('collectd_host', {}) or 'dbus_host' in inventory or 'startup_dpkg' in inventory or 'rpm' in inventory.get('fail2ban_host', {}) or 'rpm' in inventory.get('cloud_init_host', {}) or 'rpm' in inventory.get('ipsec_host', {})):
         from . import startup_packages
         packages, _ = startup_packages.evaluate(inventory)
     tables = {}
@@ -167,6 +167,10 @@ def file_review(s, host_id, inventory):
                                 'root': service.get('run_as') in ('root','0') if service.get('run_as') not in
                                 (None,'per_unit') and service['runs'] is True else None,
                                 'assumes_default_configuration': True}
+    exim_review = {}
+    if reviewed['coverage'] != 'unavailable' and 'exim_host' in inventory:
+        from . import exim_inventory
+        exim_review = exim_inventory.review(exim_inventory.view(inventory,packages))
     tuned_review = {}
     if reviewed['coverage'] != 'unavailable' and 'tuned' in inventory:
         from . import tuned_inventory
@@ -207,6 +211,8 @@ def file_review(s, host_id, inventory):
             compact['collectd_programs'] = collectd[item['path']]
         if cups and item['path'] in ('/etc/cups/printers.conf','/etc/cups/cups-files.conf'):
             compact['cups_backends'] = cups
+        if item['path'] in exim_review:
+            compact['exim'] = exim_review[item['path']]
         if item['path'] in tuned_review:
             compact['tuned'] = tuned_review[item['path']]
         if item['path'] in hg_review and len(item['path'])<=512:
