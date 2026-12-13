@@ -687,6 +687,8 @@ On **System & collector**, SSH configuration shows six read-only checks against 
 
 ### Worker registrations and cooperative drain (v0.9.0)
 
+**MySQL upgrade from before v1.232.0** — [Drain and stop all scheduling processes](docs/checkpoints/1969.md) before preparing the schema and restarting matching versions. Scheduler job commits now require a current ownership epoch on the writable primary.
+
 Administrators can open **Activity → Workers** (`#activity/workers`) for registered
 scheduler runtime self-reports: identity/boot ID, source version, configured runtime
 type, heartbeat, uptime, coordinator flag and actual executor capacity/active work
