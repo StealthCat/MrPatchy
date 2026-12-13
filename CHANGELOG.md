@@ -1,3 +1,7 @@
+## 1.252.0 — 2026-12-13
+
+1. [PR #3029](https://github.com/StealthCat/MrPatchy/pull/3029) — Add an audited request, independent review and removal workflow for one server and failing rule. Renewed evidence or expiration reopens the finding. Original compliance states remain visible.
+
 ## 1.251.0 — 2026-12-13
 
 1. [PR #3027](https://github.com/StealthCat/MrPatchy/pull/3027) — Add private read-only account, sudo and audit findings on the System tab. Show failures, evidence time and guidance. Expire evidence after 24 hours and strip raw inputs from inventory history.
