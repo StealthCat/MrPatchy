@@ -1,3 +1,7 @@
+## 1.240.0 — 2026-12-13
+
+1. [PR #3005](https://github.com/StealthCat/MrPatchy/pull/3005) — Use observed charon UIDs and local matches for existing IPsec configuration literals. Flag conflicting implementations, show package evidence and include hook categories in manual advisory plans.
+
 ## 1.239.0 — 2026-12-13
 
 1. [PR #3003](https://github.com/StealthCat/MrPatchy/pull/3003) — Show cloud-init script eligibility, skipped entries and reasons by frequency. Add local package labels, bounded boot markers and advisory classification without uploading script contents.
