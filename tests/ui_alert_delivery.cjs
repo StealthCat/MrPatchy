@@ -69,6 +69,17 @@ module.exports=async(page,capture)=>{
   await page.getByRole('button',{name:'Open delivery settings',exact:true}).click();
   await page.locator('#notification-form').waitFor();
   const modal=page.locator('#modal');
+  await modal.locator('#alert-map summary').click();
+  for(const kind of ['ticket','siem']){
+   await modal.locator('[data-map="'+kind+'"]').click();
+   const fields=JSON.parse(await modal.locator('#alert-map textarea').inputValue());
+   assert.ok(fields.some(f=>f.source==='event_id'));
+  }
+  await modal.locator('#alert-map textarea').fill('invalid');
+  await modal.getByRole('button',{name:'Save webhook configuration'}).click();
+  await modal.getByText(/Enter a JSON array/).waitFor();
+  await modal.locator('[data-map="standard"]').click();
+  assert.equal(await modal.locator('#alert-map textarea').inputValue(),'');
   assert.equal(await modal.getByRole('img',{name:label}).count(),1);
   assert.equal(await modal.locator('strong').filter({hasText:'Upgrade host'}).getByRole('img',{name:label}).count(),1);
   assert.equal(await modal.locator('strong').filter({hasText:'Unknown host'}).locator('.upgrade-badge').count(),0);

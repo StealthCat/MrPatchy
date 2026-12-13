@@ -1,3 +1,7 @@
+## 1.294.0 — 2026-12-13
+
+1. [PR #3117](https://github.com/StealthCat/MrPatchy/pull/3117) — Configure optional webhook fields with ticket and SIEM examples. Send stable idempotency keys and an origin marker for mapped alerts. Claim each attempt conditionally and ignore stale outcomes after reopening. Receivers must deduplicate by event ID.
+
 ## 1.293.0 — 2026-12-13
 
 1. [PR #3115](https://github.com/StealthCat/MrPatchy/pull/3115) — Show configuration package evidence in Startup Files and include only classification and basis in advisory review. Reject mismatched paths and mixed backends. Preserve unknown results on timeout.

@@ -130,3 +130,27 @@ Redeploy target helpers through **Finish / verify installation** after updating 
 Administrators can review loopback application probes per server (`GET`/`PUT /api/operations/{host_id}/probes`, audited). A probe is data, never a command: the target bridge runs a fixed adapter that opens a TCP connection or sends one `GET` to `127.0.0.1:<port><path>` with a 1–10 s timeout, follows no redirects, reads no response body and reports only `ok` plus a short status such as `status 503` or `timeout`. Each probe records a name, port, optional path and expected status, whether it is required, and why. At most 16 probes per server.
 
 For ordinary patch jobs that belong to a rollout (`_depends_on`), the worker collects a probe baseline before any package change and again afterwards, next to the failed-unit comparison. A baseline that cannot be collected stops the job before packages change. Afterwards, a required probe that was healthy and is not now stops the rollout; probes that were already failing are reported as pre-existing and do not. A missing, duplicated, malformed or timed-out required result stops advancement even when that probe was already failing. A known continuing failure requires a usable second observation. The controller discards a sample taking over 200 seconds and refuses to start installation more than five minutes after starting baseline collection. Job evidence binds each result to the job, server, controller receipt time and digest of the reviewed definitions. The controller stores only reviewed probe names, boolean outcomes and a fixed diagnostic vocabulary. Ordinary patches flag unavailable required observations for review. A failing probe never starts a rollback or reboot, and recovery-required holds and approvals are unchanged. Servers with no probes behave exactly as before; targets whose helpers predate this action fail the baseline and need the helper upgrade first.
+
+## Ticket and SIEM delivery
+
+Administrators can open **Operations → Ticket and SIEM fields**, choose an
+example and edit the field list. Review the webhook destination and save
+to apply it to future sends, including retries of pending alerts. Use an
+empty editor to restore the standard payload. SMTP is separate.
+
+The existing PUT /api/operations/notifications accepts an optional mapping.
+Omission preserves a saved mapping for the same destination. Explicit null
+restores the standard payload. A custom list contains 1–32 entries such as
+`{"target":"external_id","source":"event_id"}` and
+`{"target":"queue","literal":"operations"}`. Every mapping must include
+event_id. Sources are event_id, alert_id, host_id, kind, message (up to 4000
+characters), created (Unix seconds) and created_iso (UTC). Administrators can
+read literals. Keep credentials exclusively in the bearer token field.
+
+Use the event ID as the unique key at the receiver. Mapped delivery sends
+the same ID in Idempotency-Key. Upsert by this ID before acknowledging a
+retry. An HTTP timeout can follow a successful write. Receivers forwarding
+events back must discard records with x_mr_patchy_origin equal to
+mr-patchy-alert-outbox. Delivery remains at least once while open and
+enabled, with retry delays capped at one hour. The in-app pending view
+reports failures. A stale acknowledgement cannot complete a reopened alert.
