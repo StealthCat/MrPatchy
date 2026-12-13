@@ -14,7 +14,7 @@ from sqlalchemy import String, JSON, Double, Integer, select, update, func, case
 from sqlalchemy.orm import Mapped, mapped_column, load_only, aliased
 from .db import Base, Session, Host, Package, Job, audit
 from .coordination import Lock
-from . import operations, freezes
+from . import operations, freezes, patch_deferral_store
 
 UTC = dt.timezone.utc
 PRIORITIES = ('critical', 'high', 'normal', 'low')
@@ -176,14 +176,22 @@ def cancel_pending(s, schedule_id, reason):
             run.state = 'cancelled'; run.detail = reason
 
 
-def candidates(s, host_id, policy, trigger, now, preloaded=None):
+def candidates(s, host_id, policy, trigger, now, preloaded=None, *, deferrals=...):
     priorities = policy['priorities'] if trigger == 'regular' else [trigger]
     if preloaded is not None: rows = [p for p in preloaded if p.priority in priorities]
     else:
         rows = s.scalars(select(Package).where(Package.host_id == host_id, Package.candidate != '',
                                              Package.held == False, Package.priority.in_(priorities)).order_by(Package.name))
-    return [p for p in rows if p.dpkg_state.endswith(' installed') and (trigger == 'regular' or
+    selected = [p for p in rows if p.dpkg_state.endswith(' installed') and (trigger == 'regular' or
             p.available_since > 0 and now >= p.available_since + policy[trigger]['after_minutes']*60)]
+    if not selected:
+        return []
+    if deferrals is ...:
+        deferrals = patch_deferral_store.policy(s)
+    if deferrals is None:
+        return []
+    blocked = patch_deferral_store.blocked(deferrals, selected, host_id, now)
+    return [p for p in selected if p.name not in blocked]
 
 
 def window_settings(s, host_ids):
@@ -369,6 +377,7 @@ def tick(now=None):
                 targets = tick_hosts(s, policy)
                 ids = [h.id for h in targets]
                 pending = candidate_packages(s, ids, policy)
+                deferrals = patch_deferral_store.policy(s)
                 windows = window_settings(s, ids)
                 plans = []
                 for host in targets:
@@ -376,7 +385,7 @@ def tick(now=None):
                         plans.append((host, 'regular', due, str(int(due)), False))
                     for priority in ('critical', 'high'):
                         if not policy[priority]['enabled']: continue
-                        packages = candidates(s, host.id, policy, priority, now, pending[host.id])
+                        packages = candidates(s, host.id, policy, priority, now, pending[host.id], deferrals=deferrals)
                         if packages:
                             key = json.dumps([(p.name, p.candidate, p.available_since) for p in packages])
                             ready = (host.state == 'online' and now-host.last_seen <= 120 and not host.integrity and

@@ -7,8 +7,8 @@ hold, window or approval, and never authorizes dispatch. When a deferral
 expires, the package re-enters normal scheduling and review.
 
 Read-only helpers: no database, network, route, UI, scheduling or
-response-authorization effects. Persisting deferrals and consulting them from
-``scheduling.due`` is a later slice.
+response-authorization effects. The store adapts these rules for the scheduler
+and worker when enforcement is enabled.
 """
 from __future__ import annotations
 

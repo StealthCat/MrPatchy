@@ -976,11 +976,18 @@ def validate_patch(s,h,specs,cfg=None):
     cfg=cfg or config(s)
     if h.repo_error or not h.last_repo or time.time()-h.last_repo>cfg['repo_minutes']*120:
         raise ValueError('Refresh repositories before patching; metadata is stale, changed, or the latest check failed')
+    selected=[]
     for spec in specs:
         name,version=spec.rsplit('=',1)
         p=s.get(Package,h.id+':'+name)
+        selected.append(p)
         if not p or p.held or p.dpkg_state.split()[-1]!='installed' or not p.candidate or p.candidate!=version:
             raise ValueError('Queued patch is no longer valid; review package '+name)
+    if selected:
+        from . import patch_deferral_store as store
+        deferred=store.blocked(store.policy(s),selected,h.id,time.time())
+        if deferred:
+            raise ValueError('Active package deferral for '+min(deferred)+'; review Patch schedules before resubmitting')
 
 
 def prune_history(s,cutoff):

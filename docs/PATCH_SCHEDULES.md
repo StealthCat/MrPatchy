@@ -1,5 +1,13 @@
 # Patch schedules
 
+## Package deferrals
+
+Under **Patch schedules → Package deferrals**, administrators can record a reason, package name, optional exact candidate version, servers and expiry. Leaving the server selection empty covers the fleet. Existing installations start in recording mode. Review saved records before choosing **Enable enforcement**. Both enabling and disabling require confirmation and a current revision, and record the administrator in the audit log.
+
+When enabled, regular and urgent selections omit active matches. Critical updates require another administrator to review the deferral first. Extending an expiry clears that review. A revoked, expired, invalid or superseded record has no effect. At the expiry instant normal rules resume, including holds, approvals, incident restrictions, freezes and windows.
+
+Manual requests and queued patches are checked as whole selections. If a deferral applies at worker validation after the inventory refresh, review the rejected selection and submit again. Disabling enforcement preserves saved records. No setting recalls work already dispatched. The rule covers explicit patch selections only. Package managers may still change dependencies, and repair and release upgrades are separate operations. Use a native package hold when a version must remain installed throughout those operations.
+
 ## Configure a schedule
 
 Administrators use the dedicated **Patch schedules** menu. New schedules are paused by default. Choose a name, all configured servers or selected servers, daily/weekly/monthly recurrence, IANA timezone, local start time, start-window length (15–1,440 minutes), and regular patch priorities. All-server scope explicitly includes future enrollments. Selected-server scope stays fixed.

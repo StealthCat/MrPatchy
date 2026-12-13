@@ -2843,6 +2843,10 @@ class DeferralCreateInput(BaseModel):
     reason:str=Field(max_length=200)
     expires_at:str=Field(max_length=40)
     expected_revision:str=Field(default='',pattern=r'^(?:[a-f0-9]{64})?$')
+class DeferralModeInput(BaseModel):
+    model_config={'extra':'forbid'}
+    enabled:bool=Field(strict=True)
+    expected_revision:str=Field(pattern=r'^(?:[a-f0-9]{64})?$')
 class DeferralReviseInput(BaseModel):
     model_config={'extra':'forbid'}
     action:str=Field(pattern=r'^(extended|reviewed|revoked)$')
@@ -2850,11 +2854,13 @@ class DeferralReviseInput(BaseModel):
     expected_revision:str=Field(default='',pattern=r'^(?:[a-f0-9]{64})?$')
 DEFERRAL_MALFORMED='Saved package deferrals are malformed; an administrator must repair them before they can change.'
 def deferral_view(s):
-    """Stored package deferrals with state; storage only, never consulted at dispatch (#2457)."""
     now=time.time()
     base={'revision':patch_deferral_store.revision(s),'authorizes_dispatch':False,'applied_by_scheduler':False,
-          'note':'Deferrals are recorded for review only. Scheduling does not consult them yet, so they do not change what is dispatched.'}
-    try: rows=patch_deferral_store.load(s)
+          'note':'Deferrals are recorded for review only. Enforcement is disabled, so they do not change what is dispatched.'}
+    try:
+        if patch_deferral_store.enabled(s):
+            base.update(applied_by_scheduler=True,note='Active matching deferrals exclude explicit package selections from scheduled and manual patches. Critical updates require independent review to defer. Dependencies may still change.')
+        rows=patch_deferral_store.load(s)
     except ValueError: return {**base,'deferrals':[],'servers':{},'policy_valid':False,'error':DEFERRAL_MALFORMED}
     ids={item for row in rows for item in (row['deferral'].get('server_ids') if isinstance(row['deferral'].get('server_ids'),list) else []) if isinstance(item,str)}
     servers=freeze_live_servers(s,ids)
@@ -2862,7 +2868,9 @@ def deferral_view(s):
 def deferral_write(s,expected):
     """Current rows under the deferral lock, refusing stale or malformed state."""
     if expected!=patch_deferral_store.revision(s):raise HTTPException(409,'Package deferrals changed; reload them before editing')
-    try: return patch_deferral_store.load(s)
+    try:
+        patch_deferral_store.enabled(s)
+        return patch_deferral_store.load(s)
     except ValueError: raise HTTPException(409,DEFERRAL_MALFORMED) from None
 def deferral_commit(s,action,user,rows,before,changed,expected):
     patch_deferral_store.save(s,rows)
@@ -2872,6 +2880,16 @@ def deferral_commit(s,action,user,rows,before,changed,expected):
 @app.get('/api/operations/deferrals')
 def get_deferrals(user=Depends(admin_user)):
     with Session() as s: return deferral_view(s)
+@app.put('/api/operations/deferrals/enforcement')
+def set_deferral_mode(body:DeferralModeInput,user=Depends(admin_user)):
+    with worker.Lock('patch-deferral-config'),Session() as s:
+        rows=deferral_write(s,body.expected_revision)
+        before=patch_deferral_store.enabled(s)
+        patch_deferral_store.save(s,rows,body.enabled)
+        audit(s,'package deferral enforcement',json.dumps({'actor':user['username'],'before':before,
+              'after':body.enabled,'previous_revision':body.expected_revision},sort_keys=True))
+        s.commit()
+        return deferral_view(s)
 @app.post('/api/operations/deferrals')
 def create_deferral(body:DeferralCreateInput,user=Depends(admin_user)):
     try: expires=freezes.parse_instant(body.expires_at)
