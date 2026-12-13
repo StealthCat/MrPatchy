@@ -887,3 +887,5 @@ tbody tr:hover { background-color: #a2c8d309; }
 #lifecycle-catalog .catalog-history { overflow-wrap:anywhere; padding-left:22px; }
 #lifecycle-catalog .catalog-history li { margin:6px 0; }
 .os-migration-group td:last-child { min-width:200px; white-space:normal; }
+
+.fleet-query-summary, .fleet-query-table td, #fleet-query-results code { overflow-wrap:anywhere; }

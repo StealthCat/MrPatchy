@@ -13,3 +13,12 @@ Choose **Preview changes**, inspect the membership totals and select a server to
 These groups describe the fleet. They grant no access and do not change the targets or approvals of queued operations. Existing global roles and execution rules continue to apply. There is no database migration. An installation without stored groups starts with an empty list.
 
 The administrator API reads the current list with `GET /api/asset-groups`. Send the replacement list as `groups`, the current `expected_revision` and an optional `host_id` to `POST /api/asset-groups/review`. Submit the same body plus the returned `review` digest to `PUT /api/asset-groups`. An empty list removes all definitions. The list is limited to 50 groups and 24,000 bytes of canonical JSON. A static group accepts at most 500 IDs. A rule group accepts at most 20 conditions. Member samples show the first 200 per group by server ID. A malformed saved configuration blocks replacement.
+
+
+## Saved fleet queries
+
+In **Servers → Saved queries**, administrators can filter by the ID of a saved group and an exact 64-digit hexadecimal SHA-256. These filters combine with each other and the existing criteria by logical AND. Queries containing either filter are visible and runnable only to administrators. The group is resolved at execution time against active servers. Removing the group prevents execution until the query is edited. The group revision appears in the result.
+
+The checksum searches historical incident indicators and file trust observations. A matching server may have multiple records for one path. Each result includes the total record count and up to 20 newest matches, ordered by time, source kind and record ID. The incident timestamp is the last update. The query neither scans the fleet nor confirms the file still exists.
+
+**Export current page as JSON** checks access again and reruns the selected page. A changed query or group revision requires a new run. Exports contain the evaluation timestamp, filter definition, version, offset, counts and bounded evidence. Inventory and membership can change between page requests. Each download describes its own evaluation.
