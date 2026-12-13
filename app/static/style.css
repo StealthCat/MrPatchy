@@ -812,6 +812,10 @@ tbody tr:hover { background-color: #a2c8d309; }
 .settings-row-name::after { content:" →"; color:var(--mint); }
 .settings-row-detail { color:var(--muted); font-size:13px; }
 .settings-layout { display:grid; grid-template-columns:230px minmax(0,1fr); gap:24px; align-items:start; }
+.settings-section form p.help[role=status]:not(:empty) { padding:10px 12px; border-left:3px solid var(--line); background:var(--glass); color:var(--text); }
+#patch-settings-form fieldset h2 { margin:20px 0 10px; border-top:1px solid var(--line); padding-top:18px; }
+.policy-help summary { color:var(--mint); font-size:13px; padding:10px 0; cursor:pointer; }
+.policy-help summary:focus-visible { outline:2px solid var(--mint); outline-offset:3px; }
 .settings-layout .settings-section { min-width:0; }
 .settings-nav { position:sticky; top:16px; display:flex; flex-direction:column; gap:2px; padding:16px 12px; border:1px solid var(--line); border-radius:var(--radius); background:var(--glass); max-height:calc(100vh - 32px); overflow:auto; }
 .settings-nav h2 { margin:14px 10px 4px; color:var(--muted); font-size:10px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; }

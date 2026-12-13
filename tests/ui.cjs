@@ -58,6 +58,7 @@ const assert=require('assert/strict');
     await page.route('**/api/settings/ai-models',route=>route.fulfill({json:{models:['new-model','other-model']}}));
     await require('./ui_settings.cjs')(page,capture);
     await require('./ui_settings_navigation.cjs')(page,capture);
+    await require('./ui_settings_isolation.cjs')(page,capture);
     await require('./ui_settings_service_tokens.cjs')(page,capture);
     await require('./ui_settings_ai_attention.cjs')(page,capture);
     await require('./ui_settings_telemetry.cjs')(page,capture);

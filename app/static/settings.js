@@ -61,18 +61,30 @@ function settingsNav(section,page=''){
   <label class="settings-nav-filter"><span class="sr-only">Filter settings sections</span><input type="search" id="settings-nav-filter" placeholder="Filter sections…" autocomplete="off"></label>
   ${SETTINGS_GROUPS.map(group=>`<section class="settings-nav-group" data-group><h2>${esc(group.title)}</h2>${group.ids.map(link).join('')}</section>`).join('')}
   <section class="settings-nav-group settings-nav-related" data-group><h2>Elsewhere</h2>${SETTINGS_RELATED.map(item=>settingsRelatedLink(item,false)).join('')}</section>
-  <p class="help settings-nav-empty" hidden>No sections match.</p></nav>`;
+  <p class="help settings-nav-empty" role="status" hidden>No sections match.</p></nav>`;
 }
 function bindSettingsNav(nav,section){
  const filter=nav.querySelector('#settings-nav-filter'),empty=nav.querySelector('.settings-nav-empty');
  filter.oninput=()=>{
   const keys=new Set(settingsMatches(filter.value)),related=new Set(settingsRelatedMatches(filter.value).map(item=>item[1]));let shown=0;
-  nav.querySelectorAll('[data-group] a[href^="#settings/"]').forEach(a=>{const visible=keys.has(a.getAttribute('href').split('/')[1]);a.hidden=!visible;shown+=visible;});
+  const query=filter.value.trim(),pages=new Set(aiSettingsPageMatches(query));
+  let results=nav.querySelector('.settings-ai-results');
+  if(section!=='ai'&&query&&!results){
+   results=document.createElement('div');results.className='settings-subnav settings-ai-results';
+   results.innerHTML=Object.entries(AI_SETTINGS_PAGES).filter(([id])=>id).map(([id,[name]])=>`<a href="#settings/ai/${id}">AI &amp; models › ${esc(name)}</a>`).join('');
+   nav.querySelector('a[href="#settings/ai"]').after(results);
+  }
+  if(!query)results?.remove();
+  nav.querySelectorAll('[data-group] a[href^="#settings/"]').forEach(a=>{
+   const [,key,id]=a.getAttribute('href').split('/');
+   const visible=id?pages.has(id):a.hasAttribute('data-section-home')?!query:keys.has(key)||(key==='ai'&&pages.has(''));
+   a.hidden=!visible;shown+=visible;
+  });
   nav.querySelectorAll('.settings-nav-related .settings-row').forEach(item=>{const visible=related.has(item.textContent.trim());item.hidden=!visible;shown+=visible;});
   nav.querySelectorAll('[data-group]').forEach(group=>{group.hidden=![...group.querySelectorAll('a,button')].some(item=>!item.hidden);});
   empty.hidden=shown>0;
  };
- filter.onkeydown=event=>{if(event.key!=='Enter')return;const first=[...nav.querySelectorAll('[data-group] a,[data-group] button')].find(item=>!item.hidden);if(first){event.preventDefault();first.click();}};
+ filter.onkeydown=event=>{if(event.key!=='Enter'||event.isComposing)return;const first=[...nav.querySelectorAll('[data-group] a,[data-group] button')].find(item=>!item.hidden);if(first){event.preventDefault();first.click();}};
  // On narrow screens the navigation is one scrolling row: keep the current section in view without moving the page.
  const current=nav.querySelector('[aria-current=page]');
  if(current&&nav.scrollWidth>nav.clientWidth)nav.scrollLeft=Math.max(0,current.offsetLeft-nav.clientWidth/2+current.offsetWidth/2);
@@ -201,12 +213,11 @@ document.addEventListener('click',event=>{
 },true);
 window.addEventListener('beforeunload',event=>{if(unsavedSettingsPending()){event.preventDefault();event.returnValue='';}});
 async function settings(revision=renderRevision){
- const data=await api('/settings');
  if(!currentView(revision,'settings'))return;
  const parts=location.hash.slice(1).split('/');
  let section=parts[1]||'',aiPage=section==='ai'?parts[2]||'':'';
- if(!SETTINGS_SECTIONS[section])section='';
- if(section==='ai'&&!AI_SETTINGS_PAGES[aiPage]){aiPage='';history.replaceState(null,'','#settings/ai');}
+ if(section&&!Object.hasOwn(SETTINGS_SECTIONS,section)){section='';history.replaceState(null,'','#settings');}
+ if(section==='ai'&&!Object.hasOwn(AI_SETTINGS_PAGES,aiPage)){aiPage='';history.replaceState(null,'','#settings/ai');}
  const label=section?SETTINGS_SECTIONS[section][0]:'',pageLabel=aiPage?AI_SETTINGS_PAGES[aiPage][0]:'';
  const title=pageLabel||label||'Workspace settings',subtitle=aiPage?AI_SETTINGS_PAGES[aiPage][1]:section?SETTINGS_SECTIONS[section][1]:'Find a setting by name, or browse by task. Each section saves on its own.';
  $('#breadcrumb').textContent='Workspace / Settings'+(label?' / '+label:'')+(pageLabel?' / '+pageLabel:'');document.title=[pageLabel,label,'Settings','Mr Patchy'].filter(Boolean).join(' · ');
@@ -217,25 +228,58 @@ async function settings(revision=renderRevision){
   container.innerHTML='<label class="settings-search">Find a setting<input type="search" id="settings-search" placeholder="API key, certificate, MySQL, retention, password…" autocomplete="off"></label><div class="settings-hub" id="settings-hub" role="region" aria-label="Settings sections" aria-live="polite"></div>';
   const hub=$('#settings-hub'),input=$('#settings-search');
   const draw=()=>{hub.innerHTML=settingsHubCards(input.value);};
-  input.oninput=draw;draw();return;
+  input.oninput=draw;
+  input.onkeydown=event=>{
+   if(event.key==='Enter'&&!event.isComposing){
+    event.preventDefault();hub.querySelector('.settings-row')?.click();
+   }
+  };
+  draw();return;
  }
- if(section==='ai'){renderAISettings(data,revision,container,aiPage);return;}
+
  if(section==='recovery'){await AdminTools.recoveryReadiness(container,revision);return;}
  if(section==='integrations'){AdminTools.integrations(container);return;}
  if(section==='tokens'){await AdminTools.serviceTokens(container,revision);return;}
  if(section==='agents'){container.innerHTML='<div class="card" id="agent-defaults"><p class="help">Loading agent maintenance defaults…</p></div>';await agentMaintenanceDefaults(revision);return;}
  if(section==='malware'){container.innerHTML='<div class="card" id="malware-policy"><p class="help">Loading malware response policy…</p></div>';await malwarePolicySettings(revision);return;}
  if(section==='database'){container.innerHTML='<div class="card" id="database-settings"><p class="help">Loading database settings…</p></div>';await databaseSettings(revision);return;}
+ // Keep navigation and sections with their own endpoints usable during a settings outage.
+ let data;
+ if(section!=='ai'||!['spend','usage'].includes(aiPage)){
+  container.innerHTML='<p role="status" class="card">Loading settings…</p>';
+  try{data=await api('/settings');}
+  catch(error){
+   if(!currentView(revision,'settings')||!container.isConnected)return;
+   container.innerHTML=PatchyUI.error('Could not load '+esc(label),esc(error.message),'<button id="retry-settings-section">Retry this section</button>');
+   container.querySelector('button').onclick=()=>settings(revision);
+   return;
+  }
+  if(!currentView(revision,'settings')||!container.isConnected)return;
+ }
+ if(section==='ai'){renderAISettings(data,revision,container,aiPage);return;}
  if(section==='https'){
   container.innerHTML=`<div class="card"><h2>HTTPS profiles</h2><p>Configure independent internal and external profiles with uploaded certificates, ACME, or the built-in local CA.</p><p>${Object.entries(data.tls.profiles||{}).filter(([,p])=>p.enabled).map(([name,p])=>esc(name+': '+p.domain+' · browser port '+p.effective_https_port)+' · '+badge(p.mode)).join('<br>')||'Initial HTTPS configured by deployment'}</p><button type="button" id="tls-button">Configure HTTPS →</button></div>`;
   $('#tls-button').onclick=tlsModal;return;
  }
- if(section==='patching')container.innerHTML=`<form id="patch-settings-form" class="card"><h2>Patch policy</h2><p class="help">Deadlines begin when a candidate is discovered. They flag overdue work; they do not authorize unattended installation or represent CVSS scores.</p><fieldset><div class="form-grid">${['critical','high','normal','low'].map(k=>`<label>${k[0].toUpperCase()+k.slice(1)} · hours<input name="${k}" type="number" min="1" max="8760" value="${data.deadlines[k]}" required></label>`).join('')}</div><label>Repository check interval · minutes<input name="repo_minutes" type="number" min="5" max="10080" value="${data.repo_minutes}" required></label><p class="help">Target process sampling: 30 seconds. Full managed-file and executable hash refresh: 5 minutes.</p><label>OS support-end advance warning · days<input name="os_lifecycle_warning_days" type="number" min="0" max="730" value="${esc(data.os_lifecycle_warning_days??90)}" required></label><p class="help">Administrators get an in-app notice this many days before a server's verified release leaves standard support or verified Debian LTS coverage. 0 turns the advance notice off; notices after support ends are unchanged.</p><label>Telemetry-loss notice after · minutes<input name="telemetry_lost_minutes" type="number" min="5" max="1440" step="1" value="${esc(data.telemetry_lost_minutes??15)}" required></label><p class="help">Administrators get an in-app notice when an enabled server sends no telemetry for this long. Shorter values report outages sooner but can flag brief network interruptions. The two-minute stale alert and email or webhook delivery are unchanged.</p><label>Low-resource notice at · % available<input name="resource_attention_percent" type="number" min="1" max="50" step="1" value="${esc(data.resource_attention_percent??10)}" required></label><p class="help">Administrators get an in-app notice when an agent reports this share or less of free disk space, free inodes or available memory. The notice clears once the value rises 5 points above it. Higher values warn earlier. The endpoint-agent view, health classification and email or webhook delivery are unchanged.</p><label>Hash-sweep stall notice after · minutes<input name="integrity_sweep_stalled_minutes" type="number" min="10" max="1440" step="1" value="${esc(data.integrity_sweep_stalled_minutes??30)}" required></label><p class="help">Administrators get an in-app notice when a server keeps sending telemetry but its file-integrity hash sweep has not completed for this long. The integrity finding and its patching hold still start after about six minutes; this only sets when the notice appears.</p><div class="form-grid"><label>Agent spool warning · % used<input name="spool_warning_percent" type="number" min="1" max="99" step="1" value="${esc(data.spool_warning_percent??70)}" required></label><label>Agent spool critical · % used<input name="spool_critical_percent" type="number" min="2" max="100" step="1" value="${esc(data.spool_critical_percent??90)}" required></label></div><p class="help">The critical threshold opens an in-app notice. The notice clears after a fresh reading below the warning threshold with no new event loss. Choose a warning threshold lower than the critical threshold.</p><button type="submit" class="primary">Save patch policy</button></fieldset><p class="help" role="status" id="section-save-result"></p></form>`;
+ if(section==='patching')container.innerHTML=`<form id="patch-settings-form" class="card"><h2>Update deadlines</h2><p class="help">Deadlines begin when a candidate is discovered. They flag overdue work; they do not authorize unattended installation or represent CVSS scores.</p><fieldset><div class="form-grid">${['critical','high','normal','low'].map(k=>`<label>${k[0].toUpperCase()+k.slice(1)} · hours<input name="${k}" type="number" min="1" max="8760" value="${data.deadlines[k]}" required></label>`).join('')}</div><label>Repository check interval · minutes<input name="repo_minutes" type="number" min="5" max="10080" value="${data.repo_minutes}" required></label><p class="help">Target process sampling: 30 seconds. Full managed-file and executable hash refresh: 5 minutes.</p>
+  <h2>Support and health notices</h2>
+  <p class="help">These thresholds control in-app notices for administrators. Set the support warning to 0 to turn off advance notices.</p>
+  <div class="form-grid"><label>OS support-end advance warning · days<input name="os_lifecycle_warning_days" type="number" min="0" max="730" value="${esc(data.os_lifecycle_warning_days??90)}" required></label>
+  <label>Telemetry-loss notice after · minutes<input name="telemetry_lost_minutes" type="number" min="5" max="1440" step="1" value="${esc(data.telemetry_lost_minutes??15)}" required></label>
+  <label>Low-resource notice at · % available<input name="resource_attention_percent" type="number" min="1" max="50" step="1" value="${esc(data.resource_attention_percent??10)}" required></label>
+  <label>Hash-sweep stall notice after · minutes<input name="integrity_sweep_stalled_minutes" type="number" min="10" max="1440" step="1" value="${esc(data.integrity_sweep_stalled_minutes??30)}" required></label></div>
+  <details class="policy-help"><summary>How these notices work</summary>
+  <p class="help">Administrators get an in-app notice this many days before a server's verified release leaves standard support or verified Debian LTS coverage. 0 turns the advance notice off; notices after support ends are unchanged.</p>
+  <p class="help">Administrators get an in-app notice when an enabled server sends no telemetry for this long. Shorter values report outages sooner but can flag brief network interruptions. The two-minute stale alert and email or webhook delivery are unchanged.</p>
+  <p class="help">Administrators get an in-app notice when an agent reports this share or less of free disk space, free inodes or available memory. The notice clears once the value rises 5 points above it. Higher values warn earlier. The endpoint-agent view, health classification and email or webhook delivery are unchanged.</p>
+  <p class="help">Administrators get an in-app notice when a server keeps sending telemetry but its file-integrity hash sweep has not completed for this long. The integrity finding and its patching hold still start after about six minutes; this only sets when the notice appears.</p></details>
+  <h2>Agent event spool</h2><div class="form-grid"><label>Agent spool warning · % used<input name="spool_warning_percent" type="number" min="1" max="99" step="1" value="${esc(data.spool_warning_percent??70)}" required></label><label>Agent spool critical · % used<input name="spool_critical_percent" type="number" min="2" max="100" step="1" value="${esc(data.spool_critical_percent??90)}" required></label></div><p class="help">The critical threshold opens an in-app notice. The notice clears after a fresh reading below the warning threshold with no new event loss. Choose a warning threshold lower than the critical threshold.</p><button type="submit" class="primary">Save patch policy</button></fieldset><p class="help" role="status" id="section-save-result"></p></form>`;
  if(section==='history')container.innerHTML=`<form id="history-settings-form" class="card"><h2>History retention</h2><fieldset><label>Days to retain observations and inventory revisions<input name="history_days" type="number" min="1" max="3650" value="${data.history_days}" required></label><p class="help">The worker uses this period for observation, inventory revision and completed AI log cleanup. Package change history is retained separately.</p><button type="submit" class="primary">Save history retention</button></fieldset><p class="help" role="status" id="section-save-result"></p></form>`;
  const form=container.querySelector('form'),result=$('#section-save-result');
  trackSettingsForm(form);
  form.onsubmit=async event=>{
   event.preventDefault();const f=new FormData(form),fieldset=form.querySelector('fieldset');
+  if(fieldset.disabled)return;
   const body=section==='patching'?{repo_minutes:+f.get('repo_minutes'),os_lifecycle_warning_days:+f.get('os_lifecycle_warning_days'),telemetry_lost_minutes:+f.get('telemetry_lost_minutes'),resource_attention_percent:+f.get('resource_attention_percent'),integrity_sweep_stalled_minutes:+f.get('integrity_sweep_stalled_minutes'),spool_warning_percent:+f.get('spool_warning_percent'),spool_critical_percent:+f.get('spool_critical_percent'),deadlines:Object.fromEntries(['critical','high','normal','low'].map(k=>[k,+f.get(k)]))}:{history_days:+f.get('history_days')};
   fieldset.disabled=true;result.textContent='Saving…';
   try{await api('/settings/'+section,'PUT',body);settingsFormSaved(form);if(currentView(revision,'settings')&&result.isConnected)result.textContent=section==='patching'?'Patch policy saved.':'History retention saved.';}
@@ -609,7 +653,7 @@ async function databaseSettings(revision){
   const state=await api('/settings/database');
   if(!currentView(revision,'settings')||!container.isConnected)return;
   const active=state.active,target=state.target||{backend:active.backend==='sqlite'?'mysql':'sqlite',host:'',port:3306,database:'mrpatchy',username:'',tls:true,ca_file:'',sqlite_file:'mrpatchy-migrated.db'};
-  container.innerHTML=`<h2>Database &amp; offline migration</h2><p><strong>Active: ${esc(active.backend==='sqlite'?'SQLite':'MySQL')}</strong> · ${esc(active.database)}${active.host?' on '+esc(active.host):''}</p><p class="help">Configuration source: ${esc(state.source)}. Destination settings are staged separately; saving does not switch databases.</p><form id="database-form"><label>Migration destination<select name="backend"><option value="mysql" ${target.backend==='mysql'?'selected':''}>MySQL</option><option value="sqlite" ${target.backend==='sqlite'?'selected':''}>SQLite</option></select></label><div id="database-mysql"><div class="form-grid"><label>MySQL host<input name="host" maxlength="253" value="${esc(target.host)}"></label><label>Port<input name="port" type="number" min="1" max="65535" value="${target.port}"></label><label>Database name<input name="database" value="${esc(target.database)}" pattern="[A-Za-z0-9_]{1,64}"></label><label>Username<input name="username" autocomplete="off" value="${esc(target.username)}"></label></div><label>Password ${target.password_configured?'· saved':''}<input name="password" type="password" autocomplete="new-password" placeholder="Blank keeps the staged password for an unchanged destination"></label><label class="check"><input type="checkbox" name="clear_password">Explicitly use no password</label><label class="check"><input type="checkbox" name="tls" ${target.tls?'checked':''}>Verify database TLS certificate and hostname</label><label>CA certificate file · optional<input name="ca_file" value="${esc(target.ca_file)}" placeholder="/data/mysql-ca.pem"></label><p class="help">Create an empty MySQL 8+ database first. The account needs schema creation and data permissions. A CA file must be mounted at this path in both app and worker containers; leave blank to use system trust.</p></div><div id="database-sqlite"><label>New SQLite filename in the app data volume<input name="sqlite_file" value="${esc(target.sqlite_file)}" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\\.db"></label><p class="help">Choose a new filename. Existing data is never overwritten.</p></div><button class="primary" type="submit">Save migration destination</button><p id="database-result" class="help" role="status"></p><div id="database-test-group"><button type="button" id="database-test" aria-describedby="database-test-help">Test connection</button><p id="database-test-result" class="help" role="status" aria-live="polite"></p><p id="database-test-help" class="help">Tests the values entered above without saving. Success only shows this controller can connect and run a read-only query.</p></div></form><details id="database-migration-steps"><summary>Run an offline migration</summary><p>Finish running jobs, back up the database and persistent volumes, and stop <strong>every app and worker replica</strong>, including any on other hosts. Keep the same app data volume and secret.key. The following commands run from your deployment directory:</p><pre>docker compose stop app worker
+  container.innerHTML=`<h2>Database &amp; offline migration</h2><p><strong>Active: ${esc(active.backend==='sqlite'?'SQLite':'MySQL')}</strong> · ${esc(active.database)}${active.host?' on '+esc(active.host):''}</p><p class="help">Configuration source: ${esc(state.source)}. Destination settings are staged separately; saving does not switch databases.</p><form id="database-form"><fieldset><label>Migration destination<select name="backend"><option value="mysql" ${target.backend==='mysql'?'selected':''}>MySQL</option><option value="sqlite" ${target.backend==='sqlite'?'selected':''}>SQLite</option></select></label><div id="database-mysql"><div class="form-grid"><label>MySQL host<input name="host" maxlength="253" value="${esc(target.host)}"></label><label>Port<input name="port" type="number" min="1" max="65535" value="${target.port}"></label><label>Database name<input name="database" value="${esc(target.database)}" pattern="[A-Za-z0-9_]{1,64}"></label><label>Username<input name="username" autocomplete="off" value="${esc(target.username)}"></label></div><label>Password ${target.password_configured?'· saved':''}<input name="password" type="password" autocomplete="new-password" placeholder="Blank keeps the staged password for an unchanged destination"></label><label class="check"><input type="checkbox" name="clear_password">Explicitly use no password</label><label class="check"><input type="checkbox" name="tls" ${target.tls?'checked':''}>Verify database TLS certificate and hostname</label><label>CA certificate file · optional<input name="ca_file" value="${esc(target.ca_file)}" placeholder="/data/mysql-ca.pem"></label><p class="help">Create an empty MySQL 8+ database first. The account needs schema creation and data permissions. A CA file must be mounted at this path in both app and worker containers; leave blank to use system trust.</p></div><div id="database-sqlite"><label>New SQLite filename in the app data volume<input name="sqlite_file" value="${esc(target.sqlite_file)}" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\\.db"></label><p class="help">Choose a new filename. Existing data is never overwritten.</p></div><button class="primary" type="submit">Save migration destination</button></fieldset><p id="database-result" class="help" role="status"></p><div id="database-test-group"><button type="button" id="database-test" aria-describedby="database-test-help">Test connection</button><p id="database-test-result" class="help" role="status" aria-live="polite"></p><p id="database-test-help" class="help">Tests the values entered above without saving. Success only shows this controller can connect and run a read-only query.</p></div></form><details id="database-migration-steps"><summary>Run an offline migration</summary><p>Finish running jobs, back up the database and persistent volumes, and stop <strong>every app and worker replica</strong>, including any on other hosts. Keep the same app data volume and secret.key. The following commands run from your deployment directory:</p><pre>docker compose stop app worker
 # Validate source and destination without copying or switching:
 docker compose run --rm --no-deps app python -m app.database_migrate --confirm-offline --dry-run
 # Only after a successful dry run, copy, verify and activate:
@@ -624,7 +668,7 @@ docker compose up -d app worker</pre><p class="help">The offline command copies 
   const syncTest=()=>{testRevision++;$('#database-test-group').hidden=form.elements.backend.value!=='mysql';testResult.textContent='';};
   form.addEventListener('input',syncTest);form.addEventListener('change',syncTest);syncTest();
   testButton.onclick=async()=>{
-   if(testing||form.elements.backend.value!=='mysql'||!form.reportValidity())return;
+   if(testing||form.querySelector('fieldset').disabled||form.elements.backend.value!=='mysql'||!form.reportValidity())return;
    const f=new FormData(form),body={backend:'mysql',host:f.get('host').trim(),port:+f.get('port'),database:f.get('database'),username:f.get('username'),password:f.get('password'),clear_password:f.has('clear_password'),tls:f.has('tls'),ca_file:f.get('ca_file').trim()};
    const testedRevision=testRevision;
    const stillCurrent=()=>testedRevision===testRevision&&currentView(revision,'settings')&&testResult.isConnected;
@@ -637,10 +681,12 @@ docker compose up -d app worker</pre><p class="help">The offline command copies 
   };
   form.onsubmit=async event=>{
    event.preventDefault();const f=new FormData(form),button=form.querySelector('[type=submit]');
+   const inputs=form.querySelector('fieldset');
+   if(inputs.disabled)return;
    const body={backend:f.get('backend')};
    if(body.backend==='mysql')Object.assign(body,{host:f.get('host').trim(),port:+f.get('port'),database:f.get('database'),username:f.get('username'),password:f.get('password'),clear_password:f.has('clear_password'),tls:f.has('tls'),ca_file:f.get('ca_file').trim()});
    else body.sqlite_file=f.get('sqlite_file');
-   button.disabled=true;result.textContent='Saving destination…';
+   inputs.disabled=true;testButton.disabled=true;syncTest();result.textContent='Saving destination…';
    try{
     await api('/settings/database','PUT',body);
     if(!currentView(revision,'settings')||!result.isConnected)return;
@@ -650,7 +696,7 @@ docker compose up -d app worker</pre><p class="help">The offline command copies 
     result.textContent='Destination saved. Active database unchanged. Follow the offline migration steps below.';
     $('#database-migration-steps').open=true;
    }catch(error){if(currentView(revision,'settings')&&result.isConnected)result.textContent=error.message;}
-   finally{if(button.isConnected)button.disabled=false;}
+   finally{if(button.isConnected){inputs.disabled=false;testButton.disabled=false;}}
   };
  }catch(error){if(currentView(revision,'settings')&&container.isConnected)container.innerHTML=PatchyUI.error('Could not load database settings',esc(error.message));}
 }
