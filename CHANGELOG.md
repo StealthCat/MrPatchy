@@ -1,3 +1,7 @@
+## 1.263.0 — 2026-12-13
+
+1. [PR #3051](https://github.com/StealthCat/MrPatchy/pull/3051) — Sample the database and three named SQLite companions, show fresh coverage and flag exhausted reserves even with an empty queue. Transient and compaction files remain outside the sample.
+
 ## 1.262.0 — 2026-12-13
 
 1. [PR #3049](https://github.com/StealthCat/MrPatchy/pull/3049) — SQLite spool appends reserve a writer before reading capacity and counters. Every connection uses full synchronization. The controller refuses conflicting retries and mismatched acknowledgement IDs. Process-exit fixtures verify recovery across append, dequeue and WAL checkpoint boundaries.
