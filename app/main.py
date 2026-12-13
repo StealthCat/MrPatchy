@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.285.0"
+APP_VERSION = "1.286.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -3349,9 +3349,10 @@ def fleet_python_advisories(user=Depends(admin_user)):
 @app.get('/api/cve-exposure/timing')
 def cve_timing(days:int=Query(30,ge=1,le=365),bucket:str='',offset:int=Query(0,ge=0,le=50000),
                limit:int=Query(50,ge=1,le=100),as_of:float|None=None,
-               revision:str=Query('',pattern='^(?:[a-f0-9]{64})?$'),user=Depends(admin_user)):
+               revision:str=Query('',pattern='^(?:[a-f0-9]{64})?$'),
+               inspect_id:str=Query('',max_length=64),user=Depends(admin_user)):
     from .exposure_timing import report
-    with Session() as s:return report(s,days,bucket,offset,limit,as_of,revision)
+    with Session() as s:return report(s,days,bucket,offset,limit,as_of,revision,inspect_id)
 
 @app.get('/api/cve-exposure/fleet')
 def fleet_cve_exposure(user=Depends(admin_user)):

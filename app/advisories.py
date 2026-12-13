@@ -46,6 +46,13 @@ def ecosystem(os_release,inventory=None):
         return 'Ubuntu:'+version+(':LTS' if version.endswith('.04') and int(version[:2])%2==0 else '')
     raise ValueError('No verified advisory ecosystem mapping for this OS; derivative distributions are not silently treated as Debian')
 
+def source_identity(package):
+    source=package.get('Source',package['Package'])
+    match=re.fullmatch(r'([a-z0-9+.-]+)(?: \(([^)]+)\))?',source)
+    if not match:raise ValueError('Invalid source package metadata')
+    return match[1],match[2] or package['Version']
+
+
 def scan(inventory,names):
     if inventory.get('package_manager')=='rpm':raise ValueError('RPM priority comes from repository updateinfo; Debian/Ubuntu OSV matching is not applicable')
     eco=ecosystem(inventory.get('os',''),inventory);queries=[];mapped=[]
@@ -53,10 +60,8 @@ def scan(inventory,names):
     for name in names:
         package=packages.get(name)
         if not package:raise ValueError('Unknown installed package: '+name)
-        source=package.get('Source',package['Package'])
-        match=re.fullmatch(r'([a-z0-9+.-]+)(?: \(([^)]+)\))?',source)
-        if not match:raise ValueError('Invalid source package metadata')
-        query={'package':{'ecosystem':eco,'name':match[1]},'version':match[2] or package['Version']}
+        source,version=source_identity(package)
+        query={'package':{'ecosystem':eco,'name':source},'version':version}
         queries.append(query);mapped.append({'binary':name,**query})
     results=[[] for _ in queries];pending=list(range(len(queries)))
     for page in range(10):

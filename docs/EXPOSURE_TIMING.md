@@ -12,4 +12,22 @@ The reboot signal describes the whole server at inventory check time. Stale inve
 
 The administrator endpoint `GET /api/cve-exposure/timing` defaults to 30 days. Use `days`, `bucket`, `offset` and `limit` to select up to 100 rows per request. The UI shows 25 per page. The server refuses windows containing more than 50,000 rows to avoid publishing a partial denominator.
 
-The first response supplies an `as_of` instant and a `revision` of the classification inputs. Supply both when paging within an hour. A changed cohort or classification history requires a refresh. Inventory signals are checked anew. **Export summary and this page** rechecks administrator access, includes the definition version, full cohort counts, page selection and evaluation times, and downloads JSON.
+The first response supplies an `as_of` instant and a `revision` of the classification inputs. Supply both when paging within an hour. A changed cohort or classification history requires a refresh. Version 2 also binds advisory identity, ecosystem, package and the affected and resolved versions to the revision. A change during page assembly rejects the result. Inventory signals are checked anew. **Export summary and this page** rechecks administrator access, includes the definition version, full cohort counts, page selection and evaluation times, and downloads JSON.
+
+## Checking installed source versions
+
+Choose **Check installed source** on an explicitly resolved row. The server reads
+one selected inventory, subject to the existing contact and collection freshness
+window and a 16 MiB inventory length limit. It uses the scanner's Debian or Ubuntu
+source mapping. A binary rebuild can have a different version from its source.
+Every observed installed binary for that source must agree on one version.
+Missing, mixed, incomplete, stale, incompatible or pre-resolution data cannot
+establish a match. A changed source version is a comparison result only. It
+does not classify the new version as vulnerable.
+
+The optional inspect_id must select a resolved row on the requested page.
+The selected row in the JSON download includes installed_source with a state
+and, when available, the source version and binary count. Rechecking or
+exporting evaluates current inventory again. The response excludes raw status
+and repository data. Matching versions and a clear reboot flag cannot
+demonstrate that a running process loaded the updated code.
