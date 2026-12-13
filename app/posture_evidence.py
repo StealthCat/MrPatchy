@@ -199,10 +199,13 @@ def store_mac(session,host_id,raw):
 
 
 def report_mac(session,host_id):
-    row=session.get(HostPostureFamily,(host_id,MAC))
+    return _mac_report(session.get(HostPostureFamily,(host_id,MAC)), time.time())
+
+
+def _mac_report(row, now):
     evidence=row.evidence if row else None
     if row and row.rule_version!=posture_mac.RULESET_VERSION:evidence={'error':'Rule version changed; refresh inventory'}
-    result=posture_mac.evaluate_mac(evidence,time.time())
+    result=posture_mac.evaluate_mac(evidence,now)
     result['evidence_collected_at']=row.evidence.get('collected_at') if row and isinstance(row.evidence,dict) else None
     result['collection_rule_version']=row.rule_version if row else None
     result['coverage']=('Runtime SELinux mode, configured boot mode and loaded AppArmor profile counts. '
@@ -266,10 +269,15 @@ def store_checks(session, host_id, checks):
 
 
 def report_checks(session, host_id):
-    now = time.time()
+    rows = session.scalars(select(HostPostureFamily).where(
+        HostPostureFamily.host_id == host_id, HostPostureFamily.family.in_(list(CHECKS))))
+    return _check_reports({row.family:row for row in rows}, time.time())
+
+
+def _check_reports(rows, now):
     reports = []
     for family, (version, evaluate, coverage) in CHECKS.items():
-        row = session.get(HostPostureFamily, (host_id, family))
+        row = rows.get(family)
         value = row.evidence if row and isinstance(row.evidence, dict) else {}
         at = value.get('collected_at')
         result = value.get('report')
@@ -282,3 +290,32 @@ def report_checks(session, host_id):
             result = evaluate({'error': error or 'No evidence collected'}, now)
         reports.append({**result, 'coverage': coverage, 'evidence_collected_at': at})
     return {'checks': reports}
+
+
+def fleet_checks(session, hosts, now=None):
+    """Summarize every eligible host in bounded queries without loading inventory or review text."""
+    hosts = [host for host in hosts if host.enabled and not host.deleted_at]
+    now = time.time() if now is None else now
+    totals = {family:dict.fromkeys(posture.STATES, 0) for family in ('ssh', MAC, *CHECKS)}
+    affected = []
+    for start in range(0,len(hosts),_CHUNK):
+        chunk = hosts[start:start+_CHUNK]
+        ids = [host.id for host in chunk]
+        ssh = {r.host_id:r for r in session.scalars(select(HostPosture).where(HostPosture.host_id.in_(ids)))}
+        families = {(r.host_id,r.family):r for r in session.scalars(select(HostPostureFamily).where(
+            HostPostureFamily.host_id.in_(ids), HostPostureFamily.family.in_([MAC,*CHECKS])))}
+        for host in chunk:
+            reports = [_evaluate(ssh.get(host.id), now), _mac_report(families.get((host.id,MAC)), now),
+                       *_check_reports({name:families.get((host.id,name)) for name in CHECKS}, now)['checks']]
+            failed, unknown = [], []
+            for report in reports:
+                family, state = report['ruleset'], report['state']
+                totals[family][state] += 1
+                if state == 'fail':
+                    failed.append(family)
+                elif state == 'unknown':
+                    unknown.append(family)
+            if failed or unknown:
+                affected.append({'host_id':host.id, 'name':host.name, 'failed':failed, 'unknown':unknown})
+    affected.sort(key=lambda row:(-len(row['failed']),-len(row['unknown']),row['name'] or '',row['host_id']))
+    return {'total':len(hosts), 'families':totals, 'affected':len(affected), 'servers':affected[:FLEET_LIMIT]}
