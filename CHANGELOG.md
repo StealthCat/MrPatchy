@@ -1,3 +1,7 @@
+## 1.299.0 — 2026-12-13
+
+1. [PR #3133](https://github.com/StealthCat/MrPatchy/pull/3133) — Show verified components, key verification and stage deadlines and the earliest required recovery expiry. Expire the indicator while preserving draft entries. Align the scheduled recovery guide with the 48-hour window and bound chain.
+
 ## 1.298.1 — 2026-12-13
 
 1. [PR #3131](https://github.com/StealthCat/MrPatchy/pull/3131) — Prioritize failed or incomplete recovery receipts at equal completion times. A required stage with gaps blocks readiness. Show receipt age, result, environment, adapter and escaped gaps in Settings. Boot evidence remains optional.
