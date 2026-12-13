@@ -32,6 +32,7 @@ follow [CONTRIBUTING.md](CONTRIBUTING.md).
 | Area | Capabilities |
 |---|---|
 | Workspace | Dedicated server pages with tabbed overview, packages, patching timeline, investigations, AI activity, history, repositories and maintenance; glass panels, mascot-guided onboarding, modular UI components, responsive desktop/mobile layouts, keyboard focus and reduced-motion support |
+| [Asset groups](docs/ASSET_GROUPS.md) | Administrators can review and save static and rule groups and inspect inherited policies and conflicts. Existing role grants and queued jobs stay unchanged. |
 | Server asset details | Overview shows validated tags, site, owner, environment and criticality to existing roles; administrators edit active-server metadata in an audited, conflict-aware dialog with keyboard-focus restoration; descriptive only |
 | SSH configuration posture | System & collector shows six read-only global SSH daemon checks with measured and expected values, freshness and guidance; scans the standard sshd config and includes for checked Match overrides, failing on unsafe overrides and withholding passing rules when coverage is incomplete; Match criteria and alternate sshd config paths are not evaluated; refresh does not change target settings |
 | Enrollment | Three-step endpoint → offline preparation → SSH completion; downloadable per-server Bash installer; expiring curl links; independent installation verification |
