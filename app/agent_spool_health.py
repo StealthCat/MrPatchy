@@ -191,6 +191,14 @@ def flow_view(monitor, spool, stale):
     return result
 
 
+def storage_sample(value):
+    if not isinstance(value,dict):return None
+    fields=('database_bytes','wal_bytes','shared_memory_bytes','journal_bytes')
+    parts={key:count(value.get(key)) for key in fields}
+    if None in parts.values() or count(sum(parts.values())) is None:return None
+    return {**parts,'allocated_bytes':sum(parts.values()),'reusable_bytes':count(value.get('reusable_bytes'))}
+
+
 def health(host,now=None,*,limits=DEFAULT_THRESHOLDS):
     now=time.time() if now is None else now
     telemetry=host.telemetry if isinstance(host.telemetry,dict) else {}
@@ -238,7 +246,12 @@ def health(host,now=None,*,limits=DEFAULT_THRESHOLDS):
     age=backlog_age(spool,pending,stale)
     if age['oldest_age_status'] in ('available','empty'):
         result['unavailable_metrics'].remove('oldest_observation_age')
+    disk=reserve(spool.get('reserve')) or {}
+    exhausted=None
+    if not stale and disk.get('reserve_bytes') and disk.get('free_bytes') is not None:
+        exhausted=disk['free_bytes']<=disk['reserve_bytes']
     return {**result,**age,'delivery':delivery,
+            'storage':storage_sample(spool.get('storage')),'reserve_exhausted':exhausted,
             'status':'stale' if stale else 'fresh','pressure':pressure(utilization,limits),
             'thresholds':{'warning_percent':limits[0],'critical_percent':limits[1]},
             'queue':{'pending_batches':pending,'queued_bytes':queued,'capacity_bytes':capacity,'utilization_percent':utilization,
@@ -267,6 +280,7 @@ def fleet(hosts,now=None,*,limits=DEFAULT_THRESHOLDS):
     summary={'reporting':0,'pending_servers':0,'pending_observations':0,'retry_batches':0,
              'failed_drains':0,'observed_lost_observations':0,'max_delay_ms':None,
              'ingest_servers':0,'flush_servers':0,'ingest_per_second':0,'flush_per_second':0}
+    storage={'reporting':0,'allocated_bytes':0,'reserve_measured':0,'reserve_exhausted':0}
     def rank(row):
         return (_RANK.get(row['pressure'],2),row['status']!='stale',-row['lost_observations'],
                 -row['dropped_batches'],row['name'] or '',row['host_id'])
@@ -275,6 +289,13 @@ def fleet(hosts,now=None,*,limits=DEFAULT_THRESHOLDS):
         item=health(host,now,limits=limits);counts['total']+=1
         age_coverage[item['oldest_age_status']]+=1
         delivery_coverage[item['delivery']['status']]+=1
+        if item['status']=='fresh':
+            if item['storage']:
+                storage['reporting']+=1
+                storage['allocated_bytes']+=item['storage']['allocated_bytes']
+            if item['reserve_exhausted'] is not None:
+                storage['reserve_measured']+=1
+                storage['reserve_exhausted']+=int(item['reserve_exhausted'])
         flow=item.get('flow')
         if flow:
             summary['reporting']+=1
@@ -300,13 +321,13 @@ def fleet(hosts,now=None,*,limits=DEFAULT_THRESHOLDS):
         if item['pressure'] in ('warning','critical') and item['status']!='stale':counts[item['pressure']]+=1
         loss=item['loss'];lost_b,lost_o=loss['dropped_batches'] or 0,loss['lost_observations'] or 0
         batches+=lost_b;observations+=lost_o;with_loss+=bool(lost_b or lost_o)
-        if item['pressure'] in _RANK or item['status']=='stale' or lost_b or lost_o:
-            listed.append({'host_id':host.id,'name':host.name,'status':item['status'],'pressure':item['pressure'],
+        if item['reserve_exhausted'] or item['pressure'] in _RANK or item['status']=='stale' or lost_b or lost_o:
+            listed.append({'host_id':host.id,**({'reserve_exhausted':True} if item['reserve_exhausted'] else {}),'name':host.name,'status':item['status'],'pressure':item['pressure'],
                            'utilization_percent':item['queue']['utilization_percent'],'dropped_batches':lost_b,'lost_observations':lost_o})
             listed_count+=1
             listed.sort(key=rank)
             del listed[FLEET_LIMIT:]
-    return {'counts':counts,
+    return {'counts':counts,'storage':storage,
             'thresholds':{'warning_percent':limits[0],'critical_percent':limits[1]},
             'delivery_coverage':delivery_coverage,
             'oldest_age_seconds':maximum_age,'oldest_age_coverage':age_coverage,'loss':{'dropped_batches':batches,'lost_observations':observations,'servers_with_loss':with_loss},

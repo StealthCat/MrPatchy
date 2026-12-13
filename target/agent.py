@@ -663,6 +663,24 @@ def spool_reusable_bytes(db):
         return 0
     return pages*size if type(pages) is int and type(size) is int and pages>0 and size>0 else 0
 
+def spool_storage(db):
+    """Sample allocated blocks while the connection still holds its WAL snapshot."""
+    result={}
+    for suffix,key in (('', 'database'),('-wal','wal'),('-shm','shared_memory'),('-journal','journal')):
+        try:
+            info=(ROOT/('events.db'+suffix)).lstat()
+        except FileNotFoundError:
+            if not suffix:return None
+            result[key+'_bytes']=0
+            continue
+        except OSError:
+            return None
+        blocks=getattr(info,'st_blocks',None)
+        if not stat.S_ISREG(info.st_mode) or type(blocks) is not int or blocks<0:return None
+        result[key+'_bytes']=blocks*512
+    result['reusable_bytes']=spool_reusable_bytes(db)
+    return result
+
 def spool_evict_oldest(db,cause):
     """Drop the oldest queued batch; return its bytes, or None when the queue is empty.
 
@@ -741,6 +759,7 @@ def pending_events():
         # Keep rows, counters and backlog age in one WAL read snapshot while ACKs proceed.
         db.execute('BEGIN')
         rows=db.execute('SELECT id,observed,payload FROM events ORDER BY rowid LIMIT 8').fetchall()
+        storage=spool_storage(db)
         oldest=db.execute('SELECT MIN(observed) FROM events').fetchone()[0]
         counter_epoch = db.execute('SELECT epoch FROM spool_identity WHERE singleton=1').fetchone()[0]
         counters=dict(db.execute('SELECT name,value FROM counters').fetchall())
@@ -749,7 +768,7 @@ def pending_events():
     dropped=counters.get('dropped',0)
     report = {'events':[],
             'spool':{'response_bytes':0,'response_budget_bytes':EVENT_RESPONSE_BUDGET_BYTES,
-                     'oldest_observed':oldest,'reported_at':time.time(),
+                     'storage':storage,'oldest_observed':oldest,'reported_at':time.time(),
                      'acknowledged_batches':counters.get('acknowledged_batches',0),
                      'enqueued_observations':counters.get('enqueued_observations',0),
                      'acknowledged_observations':counters.get('acknowledged_observations',0),
