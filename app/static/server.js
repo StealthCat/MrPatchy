@@ -563,10 +563,12 @@ async function serverMaintenance(revision,{root,hostId}){
  <section class="card"><h3>Maintenance windows (UTC)</h3><div id="server-window-summary">${serverWindowText(window.windows)}</div><form id="server-window-form"><label>Windows as JSON<textarea name="windows" required>${esc(JSON.stringify(window.windows,null,2))}</textarea></label><p class="help">Each window: {"days":[0,1,2,3,4],"start":120,"end":240}. Days 0–6 are Monday–Sunday; start/end are UTC minutes after midnight. An empty list removes this host restriction.</p><button>Save maintenance windows</button><p class="help" role="status"></p></form></section></div>
  <section class="card" id="server-freeze"></section>
  <section class="card" id="server-app-probes"></section>
+ <section class="card" id="server-cert-watch"></section>
  <section class="card"><h3>Current recorded data</h3><p class="help">Latest stored inventory, process telemetry, managed-file hashes and enrollment baseline. Collection timestamps describe freshness; this does not contact the target.</p><button id="server-snapshot-load">Load current snapshot</button><div id="server-snapshot"></div></section>`;
  $('#server-manage').onclick=()=>inspect(hostId);$('#server-release').onclick=()=>releasePanel(hostId);
  AdminTools.serverFreeze(root.querySelector('#server-freeze'),hostId);
  AdminTools.applicationProbes(root.querySelector('#server-app-probes'),hostId);
+ AdminTools.certificateWatch(root.querySelector('#server-cert-watch'),hostId);
  for(const [selector,path,body] of [['#server-recovery-form','/operations/'+hostId+'/recovery',f=>({reboot:f.has('reboot'),rollback:f.has('rollback')})],['#server-window-form','/operations/'+hostId+'/window',f=>({windows:JSON.parse(f.get('windows'))})]]){
   const form=$(selector);form.onsubmit=async event=>{event.preventDefault();const button=form.querySelector('button'),status=form.querySelector('[role=status]');button.disabled=true;try{const value=body(new FormData(form));await api(path,'PUT',value);if(root.isConnected){status.textContent='Saved for '+h.name+'.';if(value.windows)root.querySelector('#server-window-summary').innerHTML=serverWindowText(value.windows);}}catch(error){if(root.isConnected)status.textContent=error.message;}finally{if(root.isConnected)button.disabled=false;}};
  }

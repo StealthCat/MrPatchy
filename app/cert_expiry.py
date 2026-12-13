@@ -193,6 +193,11 @@ def classify(
         fingerprint = hashlib.sha256(cert.public_bytes(Encoding.DER)).hexdigest()
     except Exception:  # noqa: BLE001 - any parse failure is unknown, never valid
         return _result(path, 'unknown', 'unparseable', collected_at)
+    return validity(path, collected_at, current_time, not_before, not_after, fingerprint, warn_days, critical_days)
+
+
+def validity(path, collected_at, current_time, not_before, not_after, fingerprint, warn_days, critical_days):
+    """Apply the same thresholds to parsed certificates and retained validity dates."""
     # The accepted range extends through year 9999, beyond Windows gmtime.
     current = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=current_time)
     remaining = (not_after - current).total_seconds()
@@ -299,7 +304,7 @@ def classify_bridge(
     if not watch['ok']:
         return []
     thresholds = {'warn_days': warn_days, 'critical_days': critical_days, 'max_age': max_age}
-    items = payload.get('certificates') if isinstance(payload, dict) and payload.get('version') == 1 else None
+    items = payload.get('certificates') if isinstance(payload, dict) and type(payload.get('version')) is int and payload.get('version') == 1 else None
     if not isinstance(items, list) or len(items) > MAX_PATHS:
         return [_result(path, 'unknown', 'malformed_collection') for path in watch['paths']]
     by_path: dict[str, list[Any]] = {}
