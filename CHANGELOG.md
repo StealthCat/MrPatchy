@@ -1,3 +1,7 @@
+## 1.244.0 — 2026-12-13
+
+1. [PR #3013](https://github.com/StealthCat/MrPatchy/pull/3013) — Show reduced GDM display options and runtime precedence with explicit unknowns for build-dependent behavior. Compare local RPM records and add conditional phase and login impact to manual reviews.
+
 ## 1.243.0 — 2026-12-13
 
 1. [PR #3011](https://github.com/StealthCat/MrPatchy/pull/3011) — Show whether collectd selected a captured configuration, resolve directly included files under separately selected collectd paths, and add local RPM comparisons and bounded program categories for manual review.
