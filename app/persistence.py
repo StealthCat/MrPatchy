@@ -1892,6 +1892,13 @@ COLLECTD_NUMBER=re.compile(r'[+-]?[0-9]*\.[0-9]+(?:[eE][+-][0-9]+)?|0[xX][0-9a-f
 COLLECTD_KEY=re.compile(r'[0-9A-Za-z_]+')
 
 
+def collectd_extra(path, scope):
+    """Recognize separately selected collectd configuration without following an Include."""
+    parts = path.split('/')
+    return (path.endswith('.conf') and ('collectd' in parts or 'collectd.d' in parts
+            or parts[-1]=='collectd.conf') and any(path==root or path.startswith(root+'/') for root in scope))
+
+
 def collectd_reads(path):
     return path==COLLECTD_FILE or any(path.startswith(d+'/') for d in COLLECTD_DIRS)
 
@@ -1922,9 +1929,9 @@ def _collectd_item(item,kept):
 COLLECTD_OPTION_BLOCKS=('loadplugin','autoloadplugin','plugindir')
 
 
-def validate_collectd(report,path):
+def validate_collectd(report,path,scope=()):
     """Strictly validate the collectd configuration items reported by newer agents (#1551)."""
-    if not collectd_reads(path):raise ValueError('collectd items outside the collectd configuration')
+    if not collectd_reads(path) and not collectd_extra(path,scope):raise ValueError('collectd items outside the collectd configuration')
     # Agents from increment 4 also report the NSS lookups of the Exec account names; older agents do not.
     if not isinstance(report,dict) or set(report)-{'accounts'}!=COLLECTD_KEYS:raise ValueError('Invalid collectd items')
     for key in ('parsed','truncated','redacted'):
@@ -2617,7 +2624,7 @@ def validate(inventory,*,entry_limit=None):
             validate_git_config_includes(row['git_config_includes'],row['git_config'],path)
         if 'collectd' in row:
             if row['kind']!='regular':raise ValueError('collectd items require a regular file')
-            validate_collectd(row['collectd'],path)
+            validate_collectd(row['collectd'],path,scope)
         if 'cups' in row:
             if row['kind']!='regular':raise ValueError('CUPS rows require a regular file')
             validate_cups(row['cups'],path)
@@ -2667,6 +2674,19 @@ def validate(inventory,*,entry_limit=None):
 
 
     if 'lighttpd_dpkg' in inventory:validate_lighttpd_dpkg(inventory['lighttpd_dpkg'],entries)
+    if 'collectd_host' in inventory:
+        host=inventory['collectd_host']
+        configs={e['path'] for e in entries if 'collectd' in e}
+        if (not configs or not isinstance(host,dict) or set(host)-{'rpm'}!={'config','selection'}
+                or host['selection'] not in ('not_seen','unknown','multiple','default','explicit','uncaptured')
+                or (host['selection']=='explicit' and (not isinstance(host['config'],str) or host['config'] not in configs))
+                or (host['selection']!='explicit' and host['config'] is not None)):
+            raise ValueError('Invalid collectd selection')
+        records=host.get('rpm')
+        if ('rpm' in host and 'startup_dpkg' in inventory) or (records is not None and (
+                not isinstance(records,dict) or len(records)>512 or set(records)-configs or any(
+                    v is not None and (not isinstance(v,str) or not re.fullmatch('[a-f0-9]{64}',v)) for v in records.values()))):
+            raise ValueError('Invalid collectd package evidence')
     if 'dbus_host' in inventory:
         from .dbus_provenance import service_path
         host=inventory['dbus_host']

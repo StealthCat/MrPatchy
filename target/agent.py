@@ -2415,7 +2415,7 @@ def startup_package_queries(groups, deadline):
 def trim_startup_packages(report):
     """Optional package observations must never displace the file inventory."""
     inventory = report['persistence']
-    for key in ('dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
+    for key in ('collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
         if key in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory[key]
 
@@ -5218,6 +5218,79 @@ _CD_BOOLS = (('true',True),('yes',True),('on',True),('false',False),('no',False)
 _CD_BLANK = ' \t\b'
 
 
+def collectd_extra(path, scope):
+    """Recognize separately selected collectd configuration without following an Include."""
+    parts = path.split('/')
+    return (path.endswith('.conf') and ('collectd' in parts or 'collectd.d' in parts
+            or parts[-1]=='collectd.conf') and any(path==root or path.startswith(root+'/') for root in scope))
+
+
+def collectd_command(args):
+    """Read only an absolute -C argument, never transmit command lines."""
+    config = None
+    i = 1
+    while i < len(args):
+        word = args[i]
+        if word.startswith(b'-C'):
+            if config is not None:
+                return 'unknown', None
+            if word == b'-C':
+                i += 1
+                if i >= len(args):
+                    return 'unknown', None
+                word = args[i]
+            else:
+                word = word[2:]
+            try:
+                config = word.decode('utf8')
+            except UnicodeError:
+                return 'unknown', None
+            if (not config.startswith('/') or len(config)>4096 or any(
+                    p in ('','.','..') for p in config.split('/')[1:])):
+                return 'unknown', None
+        elif word == b'-P':
+            i += 1
+            if i >= len(args):
+                return 'unknown', None
+        elif word not in (b'-B',b'-f') and not word.startswith(b'-P'):
+            return 'unknown', None
+        i += 1
+    return ('explicit',config) if config else ('default',None)
+
+
+def collectd_process(paths, deadline):
+    stop = min(deadline,time.monotonic()+.25)
+    observed = set()
+    unknown = {'selection':'unknown','config':None}
+    try:
+        with os.scandir('/proc') as entries:
+            for index, item in enumerate(entries):
+                if index>=2048 or time.monotonic()>=stop:
+                    return unknown
+                if not item.name.isdecimal():
+                    continue
+                root='/proc/'+item.name
+                try:
+                    with open(root+'/comm','rb') as stream:
+                        if stream.read(32).strip()!=b'collectd':
+                            continue
+                    with open(root+'/cmdline','rb') as stream:
+                        data=stream.read(8193)
+                    if not data.endswith(b'\0') or len(data)>8192:
+                        return unknown
+                    observed.add(collectd_command(data[:-1].split(b'\0')))
+                except FileNotFoundError:
+                    continue
+    except OSError:
+        return unknown
+    if len(observed)>1:
+        return {'selection':'multiple','config':None}
+    selection, config = next(iter(observed),('not_seen',None))
+    if config and config not in paths:
+        return {'selection':'uncaptured','config':None}
+    return {'selection':selection,'config':config}
+
+
 def collectd_reads(path):
     return path==COLLECTD_FILE or any(path.startswith(d+'/') for d in COLLECTD_DIRS)
 
@@ -6741,7 +6814,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         if lighttpd and content is None:content=bytearray()
         postgresql=cron_jobs and postgresql_reads(str(path))
         if postgresql and content is None:content=bytearray()
-        collectd=cron_jobs and collectd_reads(str(path))
+        collectd=cron_jobs and (collectd_reads(str(path)) or collectd_extra(str(path),paths))
         if collectd and content is None:content=bytearray()
         dhcpd=cron_jobs and str(path) in (DHCPD_CONF,DHCPD_LTSP['4'])
         if dhcpd and content is None:content=bytearray()
@@ -7040,6 +7113,13 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
     if cron_jobs and CLOUD_INIT_SCRIPTS_ROOT in scope:report['cloud_init_scripts']=cloud_init_script_listing(deadline)
     if 'cloud_init_scripts' in report:
         report['cloud_init_host']=cloud_init_context(deadline,_bridge().rpm_backend(),startup_md5.get('cloud_init'))
+    if cron_jobs:
+        configs={e['path'] for e in report['entries'] if 'collectd' in e}
+        if configs:
+            host=collectd_process(configs, deadline)
+            if _bridge().rpm_backend():
+                host['rpm']=startup_rpm_package('collectd',configs,deadline)
+            report['collectd_host']=host
     if startup_md5:
         rpm = _bridge().rpm_backend()
         if not rpm:
