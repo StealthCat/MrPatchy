@@ -2369,7 +2369,7 @@ def startup_package_queries(groups, deadline):
 def trim_startup_packages(report):
     """Optional package observations must never displace the file inventory."""
     inventory = report['persistence']
-    for key in ('tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
+    for key in ('fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
         if key in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory[key]
 
@@ -2962,6 +2962,35 @@ def parse_fail2ban_ini(data):
         if any(not isinstance(v, str) or len(v) > FAIL2BAN_VALUE_LIMIT for v in keys.values()):return failed('too_large')
     return {'parsed': True, 'error': None, 'sections': [[name, [[k, v] for k, v in keys.items()]] for name, keys in sections],
             'withheld': 0}
+
+
+def fail2ban_action_path(path):
+    return bool(re.fullmatch(r'/etc/fail2ban/action\.d/(?:[^/]+\.d/)?[^/]+\.(?:conf|local)', path))
+
+
+def reduce_fail2ban_action(data):
+    """Keep action configuration only. Refuse a sensitive definition as a unit."""
+    report = parse_fail2ban_ini(data)
+    if not report['parsed']:
+        return report
+    def refuse(error):
+        return {'parsed': False, 'error': error, 'sections': [], 'withheld': 0}
+    count = 0
+    for name, keys in report['sections']:
+        if name not in ('Definition', 'Init', 'INCLUDES', 'DEFAULT', 'ipt_oneport', 'ipt_multiport',
+                         'ipt_allports', 'ipstype_ipset', 'ipstype_firewalld') and not re.fullmatch(
+                r'(?:Definition|Init)\?family=inet6?', name):
+            return refuse('unsupported_section')
+        for k, value in keys:
+            count += 1
+            if count > 256:
+                return refuse('too_large')
+            if not FAIL2BAN_KEY.fullmatch(k):
+                return refuse('unsupported_key')
+            if (FAIL2BAN_SECRET.search(k) or redact_cron_command(value)[1]
+                    or re.search(r'(?i)(?:password|token|secret|api[_.-]?key|authorization)\s*[:=]|://[^/\s]*@', value)):
+                return refuse('value_redacted')
+    return report
 
 
 def fail2ban_references(value):
@@ -6370,6 +6399,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
     ifplugd_md5={}
     request_key_md5={};lvm_md5={};autofs_md5={};lighttpd_md5={};syslog_ng_md5={}
     fail2ban_reports=[]
+    action_reports={}
+    action_bytes=[0]
     # Each fully listed D-Bus service directory's captured *.service names, in readdir() order (#1874 increment 3).
     if cron_jobs:report['dbus_service_order']={}
     def gap(path,reason):
@@ -6427,7 +6458,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         dbus=cron_jobs and dbus_service_file(str(path))
         if dbus and content is None:content=bytearray()
         fail2ban=cron_jobs and fail2ban_reads(str(path))
-        if fail2ban and content is None:content=bytearray()
+        action_file=cron_jobs and fail2ban_action_path(str(path))
+        if (fail2ban or action_file) and content is None:content=bytearray()
         syslog_ng_options=cron_jobs and str(path) in SYSLOG_NG_OPTION_FILES
         if syslog_ng_options and content is None:content=bytearray()
         syslog_ng=cron_jobs and syslog_ng_reads(str(path))
@@ -6536,6 +6568,10 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
             entry_bytes+=encoded_size
             report['entries'].append(row)
             if fail2ban and row['kind']=='regular':fail2ban_reports.append(row['fail2ban'])
+            if action_file and row['kind']=='regular' and action_bytes[0] < 196608:
+                reduced=reduce_fail2ban_action(bytes(content))
+                action_bytes[0]+=len(json.dumps({str(path):reduced}).encode())+2
+                if action_bytes[0]<=196608:action_reports[str(path)]=reduced
             if request_key and row['kind']=='regular' and str(directory)==REQUEST_KEY_DIR:
                 report['request_key_order'].append(str(path))
             if request_key and row['kind']=='regular':
@@ -6659,6 +6695,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         if marker not in report['gaps']:report['gaps'][-1]=marker
         gap(current_root or 'Inventory','This root may be partial; later scope was not walked')
     fail2ban_finalize(fail2ban_reports)
+    if action_reports:report["fail2ban_actions"]=action_reports
     if request_key_md5 and not _bridge().rpm_backend():
         report['request_key_dpkg']=request_key_dpkg(request_key_md5,deadline)
     if lvm_md5 and not _bridge().rpm_backend():

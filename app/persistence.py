@@ -2139,15 +2139,36 @@ def fail2ban_value_ok(value):
     return not any(line.startswith(('#',';')) for line in lines[1:])
 
 
-def validate_fail2ban(report,path):
+def validate_fail2ban_actions(inventory):
+    import json
+    reports = inventory['fail2ban_actions']
+    paths = {e['path'] for e in inventory['entries'] if e['kind'] == 'regular'}
+    if not isinstance(reports, dict) or not reports or len(reports) > len(paths) or len(json.dumps(reports)) > 196608:
+        raise ValueError('Invalid fail2ban actions')
+    for path, report in reports.items():
+        if path not in paths or not re.fullmatch(r'/etc/fail2ban/action\.d/(?:[^/]+\.d/)?[^/]+\.(?:conf|local)', path):
+            raise ValueError('Unexpected fail2ban action path')
+        count = validate_fail2ban(report, path, action=True)
+        if report['withheld'] or (count or 0) > 256:
+            raise ValueError('Invalid fail2ban action size')
+        for section, keys in report['sections']:
+            if section not in ('Definition', 'Init', 'INCLUDES', 'DEFAULT', 'ipt_oneport', 'ipt_multiport',
+                         'ipt_allports', 'ipstype_ipset', 'ipstype_firewalld') and not re.fullmatch(
+                    r'(?:Definition|Init)\?family=inet6?', section):
+                raise ValueError('Unexpected fail2ban action section')
+            if any(v is None for k, v in keys):
+                raise ValueError('Partial fail2ban action')
+
+
+def validate_fail2ban(report,path,*,action=False):
     """Strictly validate the fail2ban jail-family reduction reported by newer agents (#1263)."""
-    if not fail2ban_reads(path):raise ValueError('fail2ban keys outside the jail-family files')
+    if not action and not fail2ban_reads(path):raise ValueError('fail2ban keys outside the jail-family files')
     if not isinstance(report,dict) or set(report)!=FAIL2BAN_KEYS or type(report['parsed']) is not bool:raise ValueError('Invalid fail2ban report')
     sections,withheld=report['sections'],report['withheld']
     if not isinstance(sections,list) or len(sections)>FAIL2BAN_SECTION_LIMIT or type(withheld) is not int or not 0<=withheld<=10**6:
         raise ValueError('Invalid fail2ban report')
     if not report['parsed']:
-        if report['error'] not in FAIL2BAN_ERRORS or sections or withheld:raise ValueError('Invalid fail2ban error')
+        if (report['error'] not in FAIL2BAN_ERRORS and not (action and report['error']=='value_redacted')) or sections or withheld:raise ValueError('Invalid fail2ban error')
         return 0
     if report['error'] is not None:raise ValueError('Invalid fail2ban error')
     names=set();count=0
@@ -2526,6 +2547,7 @@ def validate(inventory,*,entry_limit=None):
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
     if 'dkms_tree' in inventory:validate_dkms_tree(inventory['dkms_tree'],scope)
     if 'request_key_order' in inventory:validate_request_key_order(inventory['request_key_order'],entries)
+    if 'fail2ban_actions' in inventory:validate_fail2ban_actions(inventory)
     if 'tcp_wrapper_host' in inventory:validate_tcp_wrapper_host(inventory)
     if 'startup_dpkg' in inventory:
         from . import startup_packages
