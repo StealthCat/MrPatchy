@@ -4,7 +4,7 @@ No collection, rule parsing, storage, API, UI or remediation happens here. Each 
 one of pass/fail/not_applicable/unknown, and missing, failed, stale, future-dated, malformed or
 incomplete evidence is never reported as compliant.
 
-Evidence shape (bounded, produced by a future collector):
+Evidence shape (bounded, with native nftables observations from the bridge):
     {'collected_at': epoch seconds, 'source': str, 'error': optional str,
      'applicable': False only when the target has no host network stack of its own to filter,
      'complete': True only when every supported backend was queried with sufficient privilege,

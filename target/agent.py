@@ -243,7 +243,7 @@ def inventory_mac_posture(bridge):
 def inventory_posture_checks(bridge):
     """Keep local names, principals, paths and error text off the wire."""
     checks = {}
-    for family, helper in (('accounts', 'account_posture'), ('sudo', 'sudo_posture'), ('audit', 'audit_posture')):
+    for family, helper in (('accounts', 'account_posture'), ('sudo', 'sudo_posture'), ('audit', 'audit_posture'), ('firewall', 'firewall_posture')):
         try:
             raw = getattr(bridge, helper)()
             if 'error' in raw:
