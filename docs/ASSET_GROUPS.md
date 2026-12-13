@@ -22,3 +22,19 @@ In **Servers → Saved queries**, administrators can filter by the ID of a saved
 The checksum searches historical incident indicators and file trust observations. A matching server may have multiple records for one path. Each result includes the total record count and up to 20 newest matches, ordered by time, source kind and record ID. The incident timestamp is the last update. The query neither scans the fleet nor confirms the file still exists.
 
 **Export current page as JSON** checks access again and reruns the selected page. A changed query or group revision requires a new run. Exports contain the evaluation timestamp, filter definition, version, offset, counts and bounded evidence. Inventory and membership can change between page requests. Each download describes its own evaluation.
+
+
+## Queued service refresh
+
+At submission the controller records a digest binding one service token to
+one server, its connection and lifecycle, the server asset revision, saved
+group revision and effective policy including unresolved conflicts. A new
+group save invalidates pending service refreshes even if their selected
+servers remain members. The worker checks this binding and current access
+after claiming the job. Missing or unverifiable bindings, including queued
+requests from an earlier controller, cancel the job before remote work.
+
+Activity and the audit trail explain the cancellation. Review the current
+selection and submit with a new idempotency key. Reusing a key can return
+the cancelled receipt. This check grants no new permissions, interprets no
+free-form policy value as authorization and does not stop running work.

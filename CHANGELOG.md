@@ -1,3 +1,7 @@
+## 1.298.0 — 2026-12-13
+
+1. [PR #3128](https://github.com/StealthCat/MrPatchy/pull/3128) — Bind queued service refreshes to server identity, lifecycle and asset and group policy revisions. Recheck access and binding after claim. Missing bindings from older controllers cancel safely without a schema change.
+
 ## 1.297.0 — 2026-12-13
 
 1. [PR #3126](https://github.com/StealthCat/MrPatchy/pull/3126) — Require live group membership within the approved server list for scoped reads, refresh requests, replay and dispatch. Cap mapped webhook attempts at 20 per open alert and keep exhausted deliveries visible.
