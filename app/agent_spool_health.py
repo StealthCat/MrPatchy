@@ -246,6 +246,12 @@ def health(host,now=None,*,limits=DEFAULT_THRESHOLDS):
     age=backlog_age(spool,pending,stale)
     if age['oldest_age_status'] in ('available','empty'):
         result['unavailable_metrics'].remove('oldest_observation_age')
+    evictions=spool.get('evictions')
+    if isinstance(evictions,dict):
+        totals={key:count(evictions.get(key)) for key in ('exec','snapshot','invalid')}
+        capacity_loss=loss['capacity']['batches']
+        if None not in totals.values() and capacity_loss is not None and sum(totals.values())<=capacity_loss:
+            result['evictions']=totals
     invalid=count(spool.get('invalid_batches'))
     if invalid is not None and invalid>min(pending,64):invalid=None
     disk=reserve(spool.get('reserve')) or {}
