@@ -1770,6 +1770,24 @@ def rsnapshot_include_path(value):
     return value
 
 
+def rsnapshot_alternate_paths(entries):
+    """Only direct absolute invocations using conventional rsnapshot configuration names."""
+    found=set()
+    pattern=re.compile(r'(?:/usr/bin/rsnapshot|/usr/local/bin/rsnapshot)[ \t]+'
+                       r'-[vtxqVD]*c[ \t]*(/etc/(?:rsnapshot(?:[.-][A-Za-z0-9_-]+)?|'
+                       r'rsnapshot(?:\.d)?/[A-Za-z0-9_-]+)\.conf)'
+                       r'[ \t]+[A-Za-z0-9_]+[ \t]*')
+    for entry in entries:
+        for kind in ('cron','anacron'):
+            for job in (entry.get(kind) or {}).get('jobs',()):
+                if kind=='cron' and job.get('account')!='root':continue
+                if job.get('redacted') or job.get('command_truncated') or job.get('shell_truncated'):continue
+                if job.get('shell') not in (None,'/bin/sh','/bin/bash','/bin/dash'):continue
+                match=pattern.fullmatch(job['command']) if isinstance(job.get('command'),str) else None
+                if match and match[1]!=RSNAPSHOT_CONF:found.add(match[1])
+    return sorted(found)[:4]
+
+
 def rsnapshot_include_paths(report,*,bounded=True):
     """The include_conf paths agents open for a parsed main report, in first-use order and bounded."""
     out=[]
@@ -2791,6 +2809,12 @@ def validate(inventory,*,entry_limit=None):
         validate_cloud_init_scripts(inventory['cloud_init_scripts'], scope)
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
     if 'dkms_tree' in inventory:validate_dkms_tree(inventory['dkms_tree'],scope)
+    if 'rsnapshot_alternates' in inventory:
+        alternates=inventory['rsnapshot_alternates']
+        if (not isinstance(alternates,list) or not 1<=len(alternates)<=4
+                or [a.get('path') if isinstance(a,dict) else None for a in alternates]!=rsnapshot_alternate_paths(inventory['entries'])):
+            raise ValueError('Unbound rsnapshot alternate configuration')
+        _validate_rsnapshot_files(alternates)
     if 'rsnapshot_package' in inventory:
         from . import rsnapshot_review
         rsnapshot_review.validate(inventory)

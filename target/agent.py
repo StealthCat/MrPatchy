@@ -2581,7 +2581,7 @@ def trim_startup_packages(report):
     for entry in inventory.get('entries',()):
         if 'rsnapshot_nested' in entry and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del entry['rsnapshot_nested']
-    for key in ('rsnapshot_package', 'pam_stack', 'haproxy_host', 'exim_host', 'tuned', 'mercurial', 'lvm_rpm', 'request_key_rpm', 'syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
+    for key in ('rsnapshot_alternates', 'rsnapshot_package', 'pam_stack', 'haproxy_host', 'exim_host', 'tuned', 'mercurial', 'lvm_rpm', 'request_key_rpm', 'syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
         if key in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory[key]
 
@@ -3463,6 +3463,32 @@ RSNAPSHOT_KNOWN = RSNAPSHOT_KEPT|frozenset(('config_version','no_create_root','l
                                             'linux_lvm_snapshotsize','linux_lvm_snapshotname','linux_lvm_vgpath',
                                             'linux_lvm_mountpath'))
 RSNAPSHOT_INCLUDE_STATES = ('regular','absent','not_regular','unknown')
+
+
+def rsnapshot_alternate_paths(entries):
+    """Only direct absolute invocations using conventional rsnapshot configuration names."""
+    found=set()
+    pattern=re.compile(r'(?:/usr/bin/rsnapshot|/usr/local/bin/rsnapshot)[ \t]+'
+                       r'-[vtxqVD]*c[ \t]*(/etc/(?:rsnapshot(?:[.-][A-Za-z0-9_-]+)?|'
+                       r'rsnapshot(?:\.d)?/[A-Za-z0-9_-]+)\.conf)'
+                       r'[ \t]+[A-Za-z0-9_]+[ \t]*')
+    for entry in entries:
+        for kind in ('cron','anacron'):
+            for job in (entry.get(kind) or {}).get('jobs',()):
+                if kind=='cron' and job.get('account')!='root':continue
+                if job.get('redacted') or job.get('command_truncated') or job.get('shell_truncated'):continue
+                if job.get('shell') not in (None,'/bin/sh','/bin/bash','/bin/dash'):continue
+                match=pattern.fullmatch(job['command']) if isinstance(job.get('command'),str) else None
+                if match and match[1]!=RSNAPSHOT_CONF:found.add(match[1])
+    return sorted(found)[:4]
+
+
+def rsnapshot_alternates(report,deadline):
+    observed=[]
+    for path in rsnapshot_alternate_paths(report['entries']):
+        state,parsed=read_rsnapshot_include(path,deadline)
+        observed.append({'path':path,'state':state,'rsnapshot':parsed})
+    if observed:report['rsnapshot_alternates']=observed
 
 
 def rsnapshot_package(report,digest,deadline):
@@ -8240,6 +8266,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         if len(json.dumps(alternate))<=196608:report['fail2ban_alternate']=alternate
     if support_reports:report["fail2ban_support"]=support_reports
     if action_reports:report["fail2ban_actions"]=action_reports
+    if cron_jobs:rsnapshot_alternates(report,deadline)
     if rsnapshot_digests:rsnapshot_package(report,rsnapshot_digests[RSNAPSHOT_CONF],deadline)
     if pam_md5:pam_stack_capture(report,pam_stacks,pam_md5,deadline)
     if haproxy_md5:haproxy_capture(report,haproxy_env,haproxy_md5,deadline)

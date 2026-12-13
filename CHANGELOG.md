@@ -1,3 +1,7 @@
+## 1.284.0 — 2026-12-13
+
+1. [PR #3096](https://github.com/StealthCat/MrPatchy/pull/3096) — Evaluate levels from up to four conventional alternate rsnapshot configurations bound to explicit root cron or anacron commands. Unobserved files never inherit default levels.
+
 ## 1.283.0 — 2026-12-13
 
 1. [PR #3094](https://github.com/StealthCat/MrPatchy/pull/3094) — Follow exact nested rsnapshot include paths below /etc within the existing 16-file budget. Validate reachability and order and keep missing observations visible.
