@@ -1,3 +1,7 @@
+## 1.279.0 — 2026-12-13
+
+1. [PR #3086](https://github.com/StealthCat/MrPatchy/pull/3086) — Review namespace session references, including vendor stacks, local precedence, includes and fallback. Show the effect of module flags on initialization and keep authentication settings out of reports.
+
 ## 1.278.0 — 2026-12-13
 
 1. [PR #3084](https://github.com/StealthCat/MrPatchy/pull/3084) — Review the HAProxy service command, manager drop-ins, configured account, environment file order and local package evidence. Distinguish packaged assumptions and check-only mode. Include counts and gaps in advisory review.
