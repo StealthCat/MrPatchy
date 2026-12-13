@@ -702,24 +702,38 @@ def stored_processes(payload):
         raise ValueError('Invalid stored event payload') from None
 
 
-def spool_evict_oldest(db,cause):
-    """Drop the oldest queued batch; return its bytes, or None when the queue is empty.
+def spool_victim(db):
+    # Bound lookahead independently of backlog. Keep only metadata between rows.
+    window=[]
+    for identifier,payload in db.execute('SELECT id,CAST(payload AS BLOB) FROM events ORDER BY rowid LIMIT 4'):
+        try:
+            items=stored_processes(payload)
+        except ValueError:
+            return identifier,len(payload or b''),'invalid',None
+        kind='exec' if items and all(p.get('capture')=='ebpf' for p in items) else 'snapshot'
+        window.append((identifier,len(payload),kind,len(items)))
+    if not window:return None
+    # Preserve one snapshot alongside transient execs when at least two slots survive.
+    snapshots=sum(row[2]=='snapshot' for row in window)
+    if snapshots in (0,len(window)):return window[0]
+    victim='exec' if snapshots==1 and len(window)>=3 else 'snapshot'
+    return next(row for row in window if row[2]==victim)
 
-    Reserve evictions are also counted separately; every eviction stays under the
-    capacity drop reason so existing counters keep their meaning (#1937)."""
-    row=db.execute('SELECT id,CAST(payload AS BLOB),COALESCE(length(CAST(payload AS BLOB)),0) FROM events ORDER BY rowid LIMIT 1').fetchone()
+
+def spool_evict(db,cause):
+    row=spool_victim(db)
     if row is None:return None
-    db.execute('DELETE FROM events WHERE id=?',(row[0],))
+    identifier,size,kind,lost=row
+    db.execute('DELETE FROM events WHERE id=?',(identifier,))
+    spool_counter(db,'evicted_'+kind)
     if cause=='reserve':spool_counter(db,'dropped_reserve_batches')
-    try:
-        lost=len(stored_processes(row[1]))
-    except (KeyError,TypeError,ValueError):
+    if lost is None:
         lost=0
         db.execute("DELETE FROM counters WHERE name='pending_observations'")
     spool_drop(db,'capacity',1,lost)
     if cause=='reserve':spool_counter(db,'dropped_reserve_observations',lost)
     db.execute("UPDATE counters SET value=MAX(0,value-?) WHERE name='pending_observations'",(lost,))
-    return row[2]
+    return size
 
 def spool(processes, observed):
     # Bounded durable batches. Individual records stay atomic; overflow is explicit.
@@ -737,7 +751,7 @@ def spool(processes, observed):
         # Never scan an old queue to backfill the observation count. Start at an empty boundary.
         if count==0:
             db.execute("INSERT OR REPLACE INTO counters VALUES ('pending_observations',0)")
-        # Free-space reserve (#1937): evict oldest-first only to stop the spool's own
+        # Free-space reserve (#1937): evict only to stop the spool's own
         # growth into the reserve. SQLite keeps deleted rows' pages in its freelist
         # rather than returning them to the filesystem, so the append's projected
         # growth is what the free pages cannot absorb. Evicting before the append
@@ -753,7 +767,7 @@ def spool(processes, observed):
                     return min(growth,max(0,reserve-(free-growth)))
                 shortfall=reserve_shortfall()
                 while shortfall>0:
-                    evicted=spool_evict_oldest(db,'reserve')
+                    evicted=spool_evict(db,'reserve')
                     if evicted is None:break
                     size-=evicted;count-=1
                     shortfall=reserve_shortfall()
@@ -765,7 +779,7 @@ def spool(processes, observed):
         # Capacity, and a reserve shortfall left when no older batch remained: the
         # new batches themselves are dropped, counted and never silent.
         while size>capacity or shortfall>0:
-            evicted=spool_evict_oldest(db,'capacity' if size>capacity else 'reserve')
+            evicted=spool_evict(db,'capacity' if size>capacity else 'reserve')
             if evicted is None:break
             size-=evicted;count-=1;shortfall-=evicted
         db.executemany('INSERT INTO counters VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',
@@ -800,6 +814,7 @@ def pending_events():
     dropped=counters.get('dropped',0)
     report = {'events':[],
             'spool':{'response_bytes':0,'response_budget_bytes':EVENT_RESPONSE_BUDGET_BYTES,
+                     'evictions':{k:counters.get('evicted_'+k,0) for k in ('exec','snapshot','invalid')},
                      'invalid_batches':invalid,'storage':storage,'oldest_observed':oldest,'reported_at':time.time(),
                      'acknowledged_batches':counters.get('acknowledged_batches',0),
                      'enqueued_observations':counters.get('enqueued_observations',0),

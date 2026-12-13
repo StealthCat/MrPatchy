@@ -1,3 +1,7 @@
+## 1.271.0 — 2026-12-13
+
+1. [PR #3067](https://github.com/StealthCat/MrPatchy/pull/3067) — Under disk reserve or capacity pressure the agent examines four batches at a time, favors transient eBPF activity while retaining a snapshot when space permits, and reports the evicted batch counts by source on Server Overview.
+
 ## 1.270.0 — 2026-12-13
 
 1. [PR #3065](https://github.com/StealthCat/MrPatchy/pull/3065) — Bound the scan around malformed payloads, preserve them under the existing capacity policy, reject mixed acknowledgments atomically and keep visible admin warnings through incomplete scans.
