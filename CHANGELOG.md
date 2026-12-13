@@ -1,3 +1,7 @@
+## 1.287.0 — 2026-12-13
+
+1. [PR #3103](https://github.com/StealthCat/MrPatchy/pull/3103) — Let administrators edit the fleet certificate watch list and check one server explicitly. Retain reduced dates and fingerprints, eight check summaries and an audit record. No automatic checks, renewals or restarts.
+
 ## 1.286.0 — 2026-12-13
 
 1. [PR #3101](https://github.com/StealthCat/MrPatchy/pull/3101) — Compare one selected resolution with fresh Debian or Ubuntu source versions across installed architectures. Pin identity and version evidence during paging and recheck inventory on export. Restore the two missing incident-case administrator role expectations (#3100).
