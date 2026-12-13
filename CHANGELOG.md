@@ -1,3 +1,7 @@
+## 1.256.0 — 2026-12-13
+
+1. [PR #3037](https://github.com/StealthCat/MrPatchy/pull/3037) — Check eligibility on a saved schedule shows server rules in order, urgency bypass, held and deferred package counts, and the next regular window with server rules clear within 62 days. Conflict previews include holiday calendars. This read-only snapshot never approves a patch.
+
 ## 1.255.0 — 2026-12-13
 
 1. [PR #3035](https://github.com/StealthCat/MrPatchy/pull/3035) — Administrators can enable audited package deferrals on Patch schedules. Existing installations keep recording mode. Active matches leave regular and urgent selections, critical deferrals need independent review, and queued or manual selections are rejected if a match applies at validation. Package manager dependencies may still change.
