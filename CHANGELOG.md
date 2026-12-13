@@ -1,3 +1,7 @@
+## 1.230.2 — 2026-12-12
+
+1. [PR #2972](https://github.com/StealthCat/MrPatchy/pull/2972) — Keep the existing HIGH and CRITICAL build gate for fixable OS findings. Show nonblocking MEDIUM and LOW counts separately for each image. No change to exception or coverage validation.
+
 ## 1.230.1 — 2026-12-12
 
 1. [PR #2969](https://github.com/StealthCat/MrPatchy/pull/2969) — Reconcile the capability matrix with main and index roadmap history.
