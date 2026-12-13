@@ -1,3 +1,7 @@
+## 1.239.0 — 2026-12-13
+
+1. [PR #3003](https://github.com/StealthCat/MrPatchy/pull/3003) — Show cloud-init script eligibility, skipped entries and reasons by frequency. Add local package labels, bounded boot markers and advisory classification without uploading script contents.
+
 ## 1.238.0 — 2026-12-13
 
 1. [PR #3001](https://github.com/StealthCat/MrPatchy/pull/3001) — Show filter and journal coverage, server settings, local RPM comparisons and synthetic fail2ban ticket examples. Keep observed alternate configurations separate and require a matching inspection scope.
