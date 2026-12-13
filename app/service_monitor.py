@@ -184,7 +184,8 @@ def schedule_tick(now=None):
                 watch=min(candidates,key=lambda value:(value.last_attempt,value.created,value.id))
                 payload={'quarantine_id':watch.id,**watch.binding,'units':watch.units,'baseline_id':watch.baseline_id,'baseline_digest':watch.baseline_digest,
                          '_service_watch':True,'_service_scheduled_at':now,'service_watch_revision':watch.revision,'_actor':'system','reason':'Scheduled read-only service watch approved by '+watch.actor}
-                try:enqueue(s,host_id,response_health.ACTION,payload)
+                def mark_attempt(session, result, watch=watch):
+                    watch.last_attempt=now
+                try:enqueue(s,host_id,response_health.ACTION,payload,before_commit=mark_attempt)
                 except ValueError:continue
-                watch.last_attempt=now;s.commit()
             finally:lock.release()

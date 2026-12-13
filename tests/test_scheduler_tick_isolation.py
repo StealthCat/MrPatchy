@@ -116,7 +116,7 @@ def test_notification_retention_runs_only_in_hourly_leader_cleanup(
         if failed_pruner == kind:
             raise RuntimeError('Fixture notification cleanup failure')
 
-    lock = SimpleNamespace(acquire=lambda _: leader, owned=lambda: leader, release=lambda: None)
+    lock = SimpleNamespace(scheduler_token=None, acquire=lambda _: leader, owned=lambda: leader, release=lambda: None)
     monkeypatch.setattr(worker, 'Lock', lambda _: lock)
     monkeypatch.setattr(worker.concurrent.futures, 'ThreadPoolExecutor', Pool)
     monkeypatch.setattr(worker.stop, 'wait', wait)

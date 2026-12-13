@@ -41,6 +41,7 @@ def test_poll_and_notification_failures_are_logged_once_before_shutdown(admin,mo
                     future.done=race
             return tick[0]>=3
     class Leader:
+        scheduler_token=None
         def __init__(self,*args):pass
         def acquire(self,*args):return True
         def owned(self):return True

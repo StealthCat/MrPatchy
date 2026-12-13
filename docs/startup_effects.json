@@ -8,7 +8,7 @@
   "scopes": [
     {
       "location": "app/db.py:<module>",
-      "sha256": "e015536525707e55890076b2f22f2afbcce5fd42757cb5cf18ee31707480b246",
+      "sha256": "6f4784c410ce6333de691a3a89719a15006b7f3f0f0c0330fb1f7a95c2664698",
       "roles": [
         "controller",
         "worker"
@@ -44,7 +44,7 @@
     },
     {
       "location": "app/db.py:init",
-      "sha256": "308bdc1b7f4b96333d27c6e3b4488b4637c620b6279b81dd5c27dfe51eaf9e54",
+      "sha256": "f5c96f3563862540839aa76da214dd5caace5e4b888b3584ca6f9cf3bf829546",
       "roles": [
         "controller",
         "worker"
@@ -53,82 +53,83 @@
         "sqlite",
         "mysql"
       ],
-      "purpose": "Import creates DATA, configures engine and registers ORM tables; init creates missing tables/indexes, adds legacy columns, widens MySQL FLOAT and backfills OS history.",
+      "purpose": "Create missing tables and indexes, seed the MySQL scheduler row without replacing existing authority, add legacy columns, widen FLOAT and backfill OS history.",
       "race": "Both roles call init. Catalog checks and checkfirst are not an atomic replica claim; parallel CREATE/ALTER/index replacement or backfill can fail or duplicate. MySQL DDL commits implicitly.",
       "effects": [
         {
-          "line": 205,
+          "line": 211,
           "call": "connection.execute(text('SELECT name FROM sqlite_master LIMIT 1'))",
           "kind": "read_only"
         },
         {
-          "line": 206,
+          "line": 212,
           "call": "Base.metadata.create_all(connection)",
           "kind": "additive_ddl"
         },
         {
-          "line": 210,
+          "line": 217,
+          "call": "connection.execute(seed.on_duplicate_key_update(role=SchedulerOwnership.role))",
+          "kind": "data_write"
+        },
+        {
+          "line": 221,
           "call": "connection.execute(text('ALTER TABLE hosts ADD COLUMN ' + name + ' ' + definition))",
           "kind": "additive_ddl"
         },
         {
-          "line": 215,
+          "line": 226,
           "call": "connection.execute(text(\"ALTER TABLE packages ADD COLUMN dpkg_state VARCHAR(80) NOT NULL DEFAULT 'install ok installed'\"))",
           "kind": "additive_ddl"
         },
         {
-          "line": 217,
+          "line": 228,
           "call": "connection.execute(text(\"ALTER TABLE packages ADD COLUMN repository_priority VARCHAR(20) NOT NULL DEFAULT ''\"))",
           "kind": "additive_ddl"
         },
         {
-          "line": 220,
+          "line": 231,
           "call": "connection.execute(text('ALTER TABLE update_scores ADD COLUMN next_at DOUBLE NOT NULL DEFAULT 0'))",
           "kind": "additive_ddl"
         },
         {
-          "line": 222,
+          "line": 233,
           "call": "connection.execute(text(\"ALTER TABLE update_scores ADD COLUMN configuration VARCHAR(64) NOT NULL DEFAULT ''\"))",
           "kind": "additive_ddl"
         },
         {
-          "line": 225,
+          "line": 236,
           "call": "connection.execute(text('ALTER TABLE jobs ADD COLUMN next_at DOUBLE NOT NULL DEFAULT 0'))",
           "kind": "additive_ddl"
         },
         {
-          "line": 229,
+          "line": 240,
           "call": "index.create(connection, checkfirst=True)",
           "kind": "additive_ddl"
         },
         {
-          "line": 230,
+          "line": 241,
           "call": "ACTIVE_RUN_INDEX.create(connection, checkfirst=True)",
           "kind": "additive_ddl"
         },
         {
-          "line": 231,
+          "line": 242,
           "call": "RECENT_RUN_INDEX.create(connection, checkfirst=True)",
           "kind": "additive_ddl"
         },
         {
-          "line": 233,
+          "line": 244,
           "call": "SCORE_HISTORY_INDEX.create(connection, checkfirst=True)",
           "kind": "additive_ddl"
         },
         {
-          "line": 234,
+          "line": 245,
           "call": "SCORE_RUN_HOST_INDEX.create(connection, checkfirst=True)",
           "kind": "additive_ddl"
         },
         {
-          "line": 247,
+          "line": 258,
           "call": "connection.execute(text(f'ALTER TABLE `{table_name}` MODIFY COLUMN `{column_name}` DOUBLE NOT NULL'))",
-          "kind": "destructive_ddl",
-          "backends": [
-            "mysql"
-          ],
-          "note": "Non-additive type widening, not a table/data drop; categorized destructive_ddl to require migration review."
+          "kind": "destructive_ddl"
         }
       ]
     },
@@ -960,7 +961,7 @@
     },
     {
       "location": "app/coordination.py:Lock.acquire",
-      "sha256": "a9db88915397d915e0a6f7ae9e97e328801f6f97f5825e5fc598ee8cfac64b84",
+      "sha256": "553141ed62ac9a725033087e4444a268d04aa810a5627abd63fc6677a9665c42",
       "roles": [
         "controller",
         "worker"
@@ -969,7 +970,7 @@
         "sqlite",
         "mysql"
       ],
-      "purpose": "Acquire SQLite flock file or MySQL GET_LOCK for maintenance-independent settings/registry/scheduler coordination.",
+      "purpose": "Acquire local or MySQL named locks. Only the recurring scheduler election also acquires a persisted epoch. Bootstrap lock names never enter that path.",
       "race": "SQLite locks require the same shared filesystem; MySQL locks are connection-scoped and released on disconnect. These named locks cover their callers only, not all startup DDL.",
       "effects": [
         {
@@ -1145,7 +1146,7 @@
     },
     {
       "location": "app/worker.py:_loop@bootstrap",
-      "sha256": "da47aca8e3ba4ee1265709c169944b834b8cff0aec14f53b7ff39534714b2425",
+      "sha256": "7a22a2e64c4f273cb0ca4be88c74b06266e697d1174229e69cd8f2f9d505335c",
       "roles": [
         "controller",
         "worker"
@@ -1312,7 +1313,8 @@
       "Index:Index('ix_jobs_host_action_created', 'host_id', 'action', 'created')": "cffdca80077a66d1330d2cb4d21fc0c5b9cf0ae5abf4bd18dbec5c7956d60131",
       "Index:Index('ix_jobs_host_history', host_id, created.desc(), id.asc())": "6e18b55c4280097df223342d57d6aa2d26caafe7b87f1f48a68abbe913906d00",
       "Index:Index('ix_jobs_history', created.desc(), id.asc())": "931b10763d6854a01a95d7db3e249c26f43ef0ebdbe87a487d7d1c75aedd31aa",
-      "Index:Index('ix_jobs_state_created', 'state', 'created')": "1ab8f5b8d857bb43437c4e8b80f31fc43e2370dd93e5e60bd4bfdcdb29c5b77c"
+      "Index:Index('ix_jobs_state_created', 'state', 'created')": "1ab8f5b8d857bb43437c4e8b80f31fc43e2370dd93e5e60bd4bfdcdb29c5b77c",
+      "SchedulerOwnership": "913b1c490c87aaffc24c6ddce64cf1516f422733fdb8bbf29f8c161585a18826"
     },
     "app/evidence_vault.py": {
       "EvidenceCopy": "3744e111e153cee60928ed81ee07803d65d70a1f91b761ec9aaa77df674f079e",
@@ -1439,9 +1441,9 @@
   "support_modules": {
     "app/ai_control_migration.py": "42db37fa9cdfa783f32a2871712e34adff2f7d66f832914b96ce59dabf3d7f02",
     "app/controller_registry.py": "2833597ac952fcb67166d63623c26995f78079477a847f613995de1a46ecc840",
-    "app/coordination.py": "822b7db4624d99bc2524c863412bfda0611c4d9d661a900565be66f65babdeb4",
+    "app/coordination.py": "092c74f7ac944e9a6d5389ca567bc9156f123fdecd8b6f6a679cd7dd89a2e9ab",
     "app/database_config.py": "036f7dbe6aef40708a73965f1459eeddcf5c991029b5abc4cc76bc44d4eb1c21",
-    "app/db.py": "6f4c495d002c99b9a6fb4b28122fe33c6cfed26e931d892c8848c132aa113640",
+    "app/db.py": "b41e5c5838478db27fc85d3b749c7f267f22b20562e21a3a734f4f6904a8f8fd",
     "app/host_assets.py": "c3e8d645b435d35b16a7cf0925fe30f8ef876aa3ed7345acb0f5926e04baa96a",
     "app/notifications.py": "7bbfc070a44077c3ef36eb0d2b0ce60592fc8e81d728ae71796b4a2e86b07ea6",
     "app/os_upgrade.py": "1e8b05d9167cb4701f5dd5e7015beaebeb0a627ec6a6548ead5180d3e3eeb338",

@@ -1,3 +1,7 @@
+## 1.232.0 — 2026-12-12
+
+1. [PR #2978](https://github.com/StealthCat/MrPatchy/pull/2978) — Fence scheduler job and bookkeeping commits with persisted MySQL ownership epochs. Drain and stop all scheduling processes before upgrading, prepare the schema and restart only matched versions. See [upgrade instructions](docs/checkpoints/1969.md). Running jobs and SQLite election are unchanged.
+
 ## 1.231.0 — 2026-12-12
 
 1. [PR #2976](https://github.com/StealthCat/MrPatchy/pull/2976) — Plan migrations using verified coverage dates, show per-server prerequisites and expose catalog review history. Add Debian 11 and AlmaLinux 8.10 security maintenance for reviewed architectures. Upgrade offers and execution are unchanged. Ubuntu Pro coverage requires independent confirmation.
