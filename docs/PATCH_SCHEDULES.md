@@ -1,5 +1,11 @@
 # Patch schedules
 
+## Check eligibility
+
+On a saved schedule, choose **Check eligibility** and select a server. The preview follows management status, response holds, change freezes including holidays, and the server maintenance window in that order. Urgent bypass applies only to the last rule. Times use your browser timezone. Recurrences use the schedule timezone and server maintenance windows use UTC. A host timezone is unnecessary.
+
+The regular opening is the first instant in the next 62 days when a recurring start window and the server rules overlap, including a window already in progress. For paused schedules it assumes activation. A response hold or disabled server has no predictable clearing time. Each trigger also shows its server rules right now, independent of the recurrence. Matching updates reflect the current inventory, priority, urgent delay, package holds and enforced deferrals. The preview cannot guarantee that a job will start or issue an approval. Repository freshness, actual queued work, prior runs, telemetry and recovery checks still govern execution.
+
 ## Package deferrals
 
 Under **Patch schedules → Package deferrals**, administrators can record a reason, package name, optional exact candidate version, servers and expiry. Leaving the server selection empty covers the fleet. Existing installations start in recording mode. Review saved records before choosing **Enable enforcement**. Both enabling and disabling require confirmation and a current revision, and record the administrator in the audit log.

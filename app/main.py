@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.255.0"
+APP_VERSION = "1.256.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -3613,6 +3613,18 @@ def patch_schedules(user=Depends(admin_user)):
         return {'host_policies':operations.recovery_policies(s,[h.id for h in s.scalars(select(Host).where(Host.deleted_at==0))]),
                 'schedules':[scheduling.serialize(row) for row in s.scalars(select(scheduling.PatchSchedule).order_by(scheduling.PatchSchedule.updated.desc()))],
                 'runs':scheduling.recent_results(s)}
+
+@app.get('/api/schedules/{schedule_id}/eligibility')
+def schedule_eligibility(schedule_id:str,host_id:str,revision:int=Query(ge=1),user=Depends(admin_user)):
+    from .patch_insights import gate_preview
+    with Session() as s:
+        schedule=s.get(scheduling.PatchSchedule,schedule_id)
+        if not schedule:raise HTTPException(404,'Schedule no longer exists')
+        if schedule.revision!=revision:raise HTTPException(409,'Schedule changed. Reload Patch schedules.')
+        host=host_or_404(s,host_id)
+        if host.deleted_at or not (schedule.policy['all_hosts'] or host_id in schedule.policy['host_ids']):
+            raise HTTPException(404,'Server outside schedule scope')
+        return gate_preview(s,schedule,host,time.time())
 
 @app.get('/api/schedules/calendar')
 def patch_calendar(start:float,end:float,user=Depends(admin_user)):

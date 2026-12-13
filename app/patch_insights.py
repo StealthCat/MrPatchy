@@ -26,6 +26,60 @@ def missed(s, run):
         log.exception('Missed-window notification failed for %s', run.id)
 
 
+def gate_preview(s, schedule, host, now):
+    """Evaluate the same stored windows and gates for one server without planning jobs."""
+    from . import host_lifecycle, patch_deferral_store, schedule_precedence
+    policy = schedule.policy
+    horizon = now + 62 * DAY
+    duration = policy['window_minutes'] * 60
+    try:
+        rows = freezes.effective(s, now)
+    except ValueError:
+        rows = None
+    options = dict(host_id=host.id, host_active=host_lifecycle.active(host),
+                   response_hold=operations.host_quarantined(s, host.id), freeze_rows=rows,
+                   windows=scheduling.window_settings(s, [host.id])[host.id])
+
+    def gates(trigger, at):
+        bypass = trigger != 'regular' and policy[trigger]['bypass_window']
+        result = schedule_precedence.evaluate(now=at, trigger=trigger, bypass_window=bypass, **options)
+        if (result['next_eligible_at'] or 0) >= horizon:
+            result.update(next_eligible_known=False, next_eligible_at=None)
+        return result
+
+    packages = list(s.scalars(select(Package).where(Package.host_id == host.id, Package.candidate != '')
+                            .order_by(Package.name)))
+    installed = [p for p in packages if p.dpkg_state.endswith(' installed')]
+    unlocked = [p for p in installed if not p.held]
+    records = patch_deferral_store.policy(s)
+    deferred = patch_deferral_store.blocked(records, unlocked, host.id, now) if records is not None else set()
+    triggers = []
+    for trigger in schedule_precedence.TRIGGERS:
+        if trigger != 'regular' and not policy[trigger]['enabled']:
+            continue
+        current = gates(trigger, now)
+        selected = scheduling.candidates(s, host.id, policy, trigger, now, unlocked, deferrals=records)
+        current['selected_count'] = len(selected)
+        triggers.append(current)
+
+    # A clear server gate between recurring windows is not a regular start.
+    regular = None
+    for due in scheduling.occurrences(policy, max(schedule.updated, now-duration), horizon):
+        at = max(now, due)
+        if at >= due+duration:
+            continue
+        opening = gates('regular', at)['next_eligible_at']
+        if opening is None:
+            break
+        if opening < due+duration:
+            regular = opening
+            break
+    return {'enabled': policy['enabled'], 'revision': schedule.revision, 'evaluated_at': now,
+            'next_regular_window': regular, 'triggers': triggers, 'authorizes_dispatch': False,
+            'held_count': len(installed)-len(unlocked), 'deferred_count': len(deferred),
+            'deferrals_valid': records is not None}
+
+
 def conflicts(s, policy, exclude='', now=None):
     now = time.time() if now is None else now
     end = now + 62*DAY
@@ -47,7 +101,12 @@ def conflicts(s, policy, exclude='', now=None):
         if shared and any(a < t+p['window_minutes']*60 and t < b
                           for t in scheduling.occurrences(p, now-DAY, end+DAY) for a,b in intervals):
             warnings.append(f"Overlaps {p['name']} on {len(shared)} server(s).")
-    for freeze in freezes.load(s):
+    try:
+        rows = freezes.effective(s, now)
+    except ValueError:
+        rows = []
+        warnings.append('Invalid freeze or holiday policy blocks dispatch.')
+    for freeze in rows:
         shared = targets if freezes.fleet_wide(freeze) else targets.intersection(freeze['server_ids'])
         if shared and any(a < freeze['end'] and freeze['start'] < b for a,b in intervals):
             warnings.append(f"Change freeze on {len(shared)} server(s): {freeze['reason']}")
