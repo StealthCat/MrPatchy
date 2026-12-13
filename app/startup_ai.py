@@ -48,7 +48,7 @@ def file_review(s, host_id, inventory):
         from .startup_inventory import ifplugd_evidence_view
         origins = {f['path']: f for f in ifplugd_evidence_view(inventory)['files']}
     packages = {}
-    if reviewed['coverage'] != 'unavailable' and ('dbus_host' in inventory or 'startup_dpkg' in inventory or 'rpm' in inventory.get('fail2ban_host', {}) or 'rpm' in inventory.get('cloud_init_host', {}) or 'rpm' in inventory.get('ipsec_host', {})):
+    if reviewed['coverage'] != 'unavailable' and ('rpm' in inventory.get('collectd_host', {}) or 'dbus_host' in inventory or 'startup_dpkg' in inventory or 'rpm' in inventory.get('fail2ban_host', {}) or 'rpm' in inventory.get('cloud_init_host', {}) or 'rpm' in inventory.get('ipsec_host', {})):
         from . import startup_packages
         packages, _ = startup_packages.evaluate(inventory)
     tables = {}
@@ -70,6 +70,25 @@ def file_review(s, host_id, inventory):
     if reviewed['coverage'] != 'unavailable' and 'cloud_init_scripts' in inventory:
         from .startup_inventory import cloud_init_view
         cloud = {r['path']:r for r in cloud_init_view(inventory)['scripts']}
+    collectd = {}
+    if reviewed['coverage'] != 'unavailable' and 'collectd_host' in inventory:
+        from .startup_inventory import COLLECTD_CONFIGS, collectd_view
+        host = inventory['collectd_host']
+        configs = (host['config'],) if host['config'] else COLLECTD_CONFIGS
+        captured = {e['path'] for e in inventory['entries'] if 'collectd' in e}
+        for config in configs:
+            if config not in captured:
+                continue
+            view = collectd_view(inventory, config)
+            for program in view['programs']:
+                path = program['file']
+                if len(path)>=300:
+                    continue
+                programs = collectd.setdefault(path, [])
+                if len(programs)<16:
+                    programs.append({'kind':program['kind'],'line':program['line'],
+                                  'selection':view['selection'],'configured_start':program['starts'],
+                                  'root_group':program.get('runs_with_root_group')})
     activation = {}
     if reviewed['coverage'] != 'unavailable' and 'dbus_service_order' in inventory:
         from .startup_inventory import dbus_system_view
@@ -98,6 +117,8 @@ def file_review(s, host_id, inventory):
             if jail_view is None:
                 jail_view = fail2ban_view(inventory)
             compact['fail2ban'] = action_review(jail_view, item['path'])
+        if item['path'] in collectd:
+            compact['collectd_programs'] = collectd[item['path']]
         if item['path'] in activation and len(item['path']) <= 512:
             compact['dbus_system'] = activation[item['path']]
         if item['path'] in hooks and len(item['path']) <= 512:

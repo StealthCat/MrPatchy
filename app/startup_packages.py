@@ -28,7 +28,9 @@ def evaluate(inventory):
     groups = inventory.get('startup_dpkg')
     if not groups:
         records = {}
-        for key, accepts in (('dbus_host', dbus_provenance.service_path),
+        configs = {e['path'] for e in inventory['entries'] if 'collectd' in e}
+        for key, accepts in (('collectd_host', configs.__contains__),
+                             ('dbus_host', dbus_provenance.service_path),
                              ('fail2ban_host', fail2ban_provenance.fail2ban_path),
                              ('ipsec_host', strongswan_provenance.config_path),
                              ('cloud_init_host', cloud_init_provenance.script_path)):
