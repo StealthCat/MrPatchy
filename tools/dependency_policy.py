@@ -176,7 +176,10 @@ def _trivy_findings(report):
             severity = str(vuln.get("Severity") or "UNKNOWN").upper()
             finding = (f"{artifact}: {vuln.get('PkgName')} {vuln.get('InstalledVersion')} (OS, {severity.lower()})",
                        ident, [ident, *vendor_ids], fixed or "none published")
-            (gated if fixed and severity in OS_GATED_SEVERITIES else ungated).append(finding)
+            if fixed and severity in OS_GATED_SEVERITIES:
+                gated.append(finding)
+            else:
+                ungated.append((finding, severity))
     if not os_results:
         problems.append(f"Trivy report for {artifact} has no OS-package result; "
                         "run trivy image with --pkg-types os")
@@ -241,14 +244,18 @@ def evaluate(reports, exceptions, today):
                 problems.append(f"{name}: {primary} is unresolved (fixed in: {fixes})")
         # Ungated OS findings never fail, but an exception naming one is still in use.
         unfixed = 0
-        for _name, _primary, ids, fixes in ungated:
+        fixable = {"MEDIUM": 0, "LOW": 0, "other": 0}
+        for (_, _, ids, fixes), severity in ungated:
             used.update((scope, i) for i in ids if i in active)
-            unfixed += fixes == "none published"
+            if fixes == "none published":
+                unfixed += 1
+            else:
+                fixable[severity if severity in fixable else "other"] += 1
         if ungated:
+            breakdown = ", ".join(f"{level} {count}" for level, count in fixable.items())
             accepted.append(f"not gated: {len(ungated)} OS-package findings in "
                             f"{report.get('ArtifactName') or 'image'} ({unfixed} with no published fix, "
-                            f"{len(ungated) - unfixed} fixed at a severity below "
-                            f"{'/'.join(sorted(OS_GATED_SEVERITIES))})")
+                            f"fix available: {breakdown})")
     for scope, ident in sorted(set(valid) - used):
         if scope in evaluated:
             problems.append(f"exception {ident} matches no finding; remove it")
