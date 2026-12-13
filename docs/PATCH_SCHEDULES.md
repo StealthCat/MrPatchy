@@ -1,5 +1,11 @@
 # Patch schedules
 
+## Change freezes and annual holidays
+
+Use **Change freezes** for an absolute interval and **Annual holiday calendar** for recurring local dates. Add entries to the appropriate list, review the affected servers, then save that list. The two lists use separate revisions. Reload after a concurrent edit. Each freeze includes its start and excludes its end. Holidays begin at the first instant of the local date in the chosen IANA timezone and end at the first instant after the last day. A repeated midnight starts at its first occurrence. A missing midnight moves to the first available time that day. February 29 cannot be an annual start.
+
+Select individual servers or use a tag, site, environment or owner group to populate a fixed selection of up to 500 servers. Group choices use the metadata loaded with the page. Review the names before saving. Retagging and new enrollment do not automatically change that selection. Removing the last server ends the scoped entry. To cover the fleet including future enrollments, leave the UI selection empty. For the holiday API omit `server_ids` for fleet scope. An explicit empty holiday list of server IDs is rejected.
+
 ## Emergency exceptions
 
 Under **Change freezes → Emergency exceptions**, select one active freeze, one managed server, and one operation. Give a reason and duration in minutes. The deadline starts at request time and is capped at the earlier of 24 hours and the freeze end. A different administrator must approve with a review note. Refresh reviews to see changes by another administrator. Administrators can revoke pending or approved requests. Changing the freeze list or holiday calendar invalidates all exceptions.

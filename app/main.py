@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.257.0"
+APP_VERSION = "1.258.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -2719,9 +2719,11 @@ def freeze_view(s):
     except (ValueError,TypeError,OverflowError):
         return {**base,'freezes':[],'ended_by_scope':[],'active':[],'servers':{},'clear_at':None,'blocked':True,'scoped_active':0,'policy_valid':False,
                 'error':'Saved change freeze policy or holiday calendar is malformed; dispatch remains blocked until an administrator repairs it.'}
-    servers=freeze_live_servers(s,{value for row in stored for value in row.get('server_ids',[])})
+    holiday_rows=freezes.holiday_rows(freezes.load_holidays(s),now)
+    servers=freeze_live_servers(s,freezes.named_ids(stored+holiday_rows))
+    holiday_rows,_=freezes.resolve(holiday_rows,servers)
     rows,ended=freezes.resolve(stored,servers)
-    active=[row for row in rows+freezes.holiday_rows(freezes.load_holidays(s),now) if row['start']<=now<row['end']]
+    active=[row for row in rows+holiday_rows if row['start']<=now<row['end']]
     return {**base,'freezes':rows,'ended_by_scope':ended,'active':active,'servers':servers,'clear_at':clear_at,
             'blocked':any(freezes.fleet_wide(row) for row in active),'scoped_active':sum(not freezes.fleet_wide(row) for row in active),'policy_valid':True}
 @app.get('/api/operations/freezes')
@@ -2798,16 +2800,18 @@ class HolidayInput(BaseModel):
 def holiday_view(s):
     now=time.time()
     base={'revision':freezes.holiday_revision(s),
-          'precedence':'Each holiday recurs every year from local midnight on its start date to local midnight after its last day, in its own timezone. While an occurrence is in force it blocks scheduled, manual and urgent patch/repair/release-upgrade dispatch across the whole fleet, like a fleet-wide change freeze.'}
+          'precedence':'Each holiday recurs every year from local midnight on its start date to local midnight after its last day, in its own timezone. While an occurrence is in force it blocks scheduled, manual and urgent patch/repair/release-upgrade dispatch for its selected servers or the whole fleet unless covered by an approved exception.'}
     try: rows=freezes.load_holidays(s)
     except (ValueError,TypeError,OverflowError):
         return {**base,'holidays':[],'active':False,'policy_valid':False,
                 'error':'Saved holiday freeze calendar is malformed; dispatch remains blocked until an administrator repairs it.'}
     items=[]
+    servers=freeze_live_servers(s,freezes.named_ids(rows))
+    rows,ended=freezes.resolve(rows,servers)
     for row in rows:
         start,end=freezes.next_occurrence(row,now)
         items.append({**row,'next_start':start,'next_end':end,'active':start<=now<end})
-    return {**base,'holidays':items,'active':any(item['active'] for item in items),'policy_valid':True}
+    return {**base,'holidays':items,'ended_by_scope':ended,'active':any(item['active'] for item in items),'policy_valid':True}
 @app.get('/api/operations/freezes/holidays')
 def get_freeze_holidays(user=Depends(admin_user)):
     with Session() as s: return holiday_view(s)
@@ -2817,6 +2821,8 @@ def save_freeze_holidays(body:HolidayInput,user=Depends(admin_user)):
     except ValueError as error: raise HTTPException(400,str(error))
     with worker.Lock('change-freeze-config'),Session() as s:
         if body.expected_revision!=freezes.holiday_revision(s):raise HTTPException(409,'Holiday freeze calendar changed; reload it before editing')
+        ids=freezes.named_ids(rows)
+        if ids-set(freeze_live_servers(s,ids)):raise HTTPException(400,'Unknown or deleted server in holiday scope')
         old=s.get(Setting,freezes.HOLIDAY_KEY)
         before=old.value.get('holidays',[]) if old and isinstance(old.value,dict) else []
         if before!=rows:freeze_reviews.invalidate(s,user['username'])
