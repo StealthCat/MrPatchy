@@ -240,11 +240,40 @@ def inventory_mac_posture(bridge):
     except Exception:return {'version':1,'collected_at':time.time(),'error':'collection_failed'}
 
 
+def inventory_posture_checks(bridge):
+    """Keep local names, principals, paths and error text off the wire."""
+    checks = {}
+    for family, helper in (('accounts', 'account_posture'), ('sudo', 'sudo_posture'), ('audit', 'audit_posture')):
+        try:
+            raw = getattr(bridge, helper)()
+            if 'error' in raw:
+                raise ValueError
+            raw.pop('source', None)
+            if family == 'accounts':
+                raw.pop('key_files_checked', None)
+                raw.pop('key_settings_scope', None)
+                aliases = {'root': 'root'}
+                for rows, key in (('accounts', 'name'), ('key_files', 'account')):
+                    for row in raw[rows]:
+                        row[key] = aliases.setdefault(row[key], 'local-' + str(len(aliases)))
+            elif family == 'sudo':
+                for rule in raw['rules']:
+                    rule['principal'] = 'local'
+                for default in raw['defaults']:
+                    default['value'] = 'configured' if (default.get('value') or '').strip() else None
+            if len(json.dumps(raw)) > 512 * 1024:
+                raise ValueError
+            checks[family] = raw
+        except Exception:
+            checks[family] = {'version': 1, 'collected_at': time.time(), 'error': 'collection_failed'}
+    return checks
+
+
 def inventory():
     # The bridge holds the one rpm/dpkg detection and rpm_support loader (#190).
     bridge=_bridge()
     if bridge.rpm_backend():
-        return {**bridge.rpm_module().local_inventory(),'reboot':reboot_state(),'ssh_posture':inventory_posture(bridge),'mac_posture':inventory_mac_posture(bridge)}
+        return {**bridge.rpm_module().local_inventory(),'reboot':reboot_state(),'ssh_posture':inventory_posture(bridge),'mac_posture':inventory_mac_posture(bridge),'posture_checks':inventory_posture_checks(bridge)}
     files = {}
     for pattern in ['/etc/apt/sources.list', '/etc/apt/sources.list.d/*', '/etc/apt/preferences', '/etc/apt/preferences.d/*']:
         for name in glob.glob(pattern):
@@ -264,7 +293,7 @@ def inventory():
                 keys[name]=base64.b64encode(p.read_bytes()).decode()
     arch = subprocess.check_output(['dpkg', '--print-architecture'], text=True).strip()
     foreign = subprocess.check_output(['dpkg', '--print-foreign-architectures'], text=True).split()
-    return {'os': read('/etc/os-release'), 'architecture': arch, 'foreign_architectures': foreign, 'status': read('/var/lib/dpkg/status'), 'files': files, 'keys': keys, 'machine_id': read('/etc/machine-id').strip(), 'reboot': reboot_state(), 'collected': time.time(), 'ssh_posture':inventory_posture(bridge), 'mac_posture':inventory_mac_posture(bridge)}
+    return {'os': read('/etc/os-release'), 'architecture': arch, 'foreign_architectures': foreign, 'status': read('/var/lib/dpkg/status'), 'files': files, 'keys': keys, 'machine_id': read('/etc/machine-id').strip(), 'reboot': reboot_state(), 'collected': time.time(), 'ssh_posture':inventory_posture(bridge), 'mac_posture':inventory_mac_posture(bridge),'posture_checks':inventory_posture_checks(bridge)}
 def address(value, ipv6):
     ip, port = value.split(':')
     raw = bytes.fromhex(ip)

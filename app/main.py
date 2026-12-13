@@ -1097,6 +1097,15 @@ def fleet_ssh_posture(user=Depends(viewer_user)):
         return posture_evidence.fleet(s,s.scalars(readable_host_records(query,Host.id,user)).all())
 
 
+@app.get('/api/hosts/{host_id}/posture/checks')
+def host_posture_checks(host_id:str,user=Depends(viewer_user)):
+    from . import posture_evidence
+    with Session() as s:
+        host=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at)])
+        require_host_read(s,host.id,user)
+        return posture_evidence.report_checks(s,host.id)
+
+
 @app.get('/api/hosts/{host_id}/posture/mac')
 def host_mac_posture(host_id:str,user=Depends(viewer_user)):
     from . import posture_evidence
