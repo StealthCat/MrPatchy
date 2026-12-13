@@ -2578,6 +2578,9 @@ def startup_package_queries(groups, deadline):
 def trim_startup_packages(report):
     """Optional package observations must never displace the file inventory."""
     inventory = report['persistence']
+    for entry in inventory.get('entries',()):
+        if 'rsnapshot_nested' in entry and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
+            del entry['rsnapshot_nested']
     for key in ('rsnapshot_package', 'pam_stack', 'haproxy_host', 'exim_host', 'tuned', 'mercurial', 'lvm_rpm', 'request_key_rpm', 'syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
         if key in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory[key]
@@ -3517,6 +3520,25 @@ def rsnapshot_includes(report,deadline):
         state,included=read_rsnapshot_include(path,deadline)
         out.append({'path':path,'state':state,'rsnapshot':included})
     return out
+
+def rsnapshot_nested(direct,deadline):
+    """Collect only exact references, breadth first, within the original shared file budget."""
+    queue=list(direct)
+    seen={RSNAPSHOT_CONF,*(item['path'] for item in direct)}
+    for item in queue:
+        report=item['rsnapshot']
+        if not report:continue
+        inexact=set(report['inexact'])
+        for statement in report['statements']:
+            if len(queue)>=RSNAPSHOT_INCLUDES:return queue[len(direct):]
+            if statement['directive']!='include_conf' or statement['line'] in inexact or not statement['values']:continue
+            path=rsnapshot_include_path(statement['values'][0])
+            if path is None or path in seen:continue
+            seen.add(path)
+            state,child=read_rsnapshot_include(path,deadline)
+            queue.append({'path':path,'state':state,'rsnapshot':child})
+    return queue[len(direct):]
+
 
 # System git configuration (#1535): /etc/gitconfig is parsed, from the hashed bytes, with a copy of the git 2.43
 # config.c rules app/git_system_config.parse_config follows. Nothing is run, no include is opened and no command
@@ -8007,6 +8029,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
             if rsnapshot and row['kind']=='regular':
                 row['rsnapshot']=parse_rsnapshot_conf(bytes(content))
                 row['rsnapshot_includes']=rsnapshot_includes(row['rsnapshot'],deadline)
+                nested=rsnapshot_nested(row['rsnapshot_includes'],deadline)
+                if nested:row['rsnapshot_nested']=nested
             if git_system and row['kind']=='regular':
                 row['git_config']=parse_git_system_config(bytes(content))
                 row['git_config_includes']=git_config_includes(row['git_config'],deadline)
