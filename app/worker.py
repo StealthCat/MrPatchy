@@ -268,11 +268,15 @@ def ingest_events(s,h,snapshot):
         eid=str(uuid.UUID(event['id']));observed=event['observed']
         if not collector_time(observed) or observed>time.time()+120: raise ValueError('Invalid event time')
         key=hashlib.sha256((h.id+eid).encode()).hexdigest()
-        if not s.get(Observation,key):
+        existing=s.get(Observation,key)
+        if existing is None:
             for process in event.get('processes',[]): record_behavior(s,h,process,observed)
             s.add(Observation(id=key,host_id=h.id,observed=observed,evidence=event))
             execution_scans.observe(s,h,key,event.get('processes',[]),observed,execution_policy)
             s.flush()
+        elif existing.host_id!=h.id or existing.evidence!=event:
+            # A reused UUID with different evidence is not a successful retry.
+            raise ValueError('Observation identity conflict. Retain the pending batch for reconciliation.')
         elif eid not in ids:
             retries+=1
         ids.append(eid)
@@ -479,7 +483,10 @@ def drain_events(s,h,snapshot,max_batches=32,budget=10,ingested_ids=None):
     for index in range(max_batches):
         events=snapshot.get('events',[])
         if not events:return 'caught_up'
-        if index==0 and ingested_ids is not None:ids=ingested_ids
+        if index==0 and ingested_ids is not None:
+            ids=ingested_ids
+            if ids!=[str(uuid.UUID(event['id'])) for event in events]:
+                raise ValueError('Committed observation IDs differ from the pending batch')
         else:ids=ingest_events(s,h,snapshot);s.commit()
         ssh.call(h,{'action':'ack','ids':ids},timeout=max(1,deadline-time.monotonic()))
         if snapshot.get('spool',{}).get('pending',len(events))<=len(events):return 'caught_up'

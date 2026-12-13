@@ -1,3 +1,7 @@
+## 1.262.0 — 2026-12-13
+
+1. [PR #3049](https://github.com/StealthCat/MrPatchy/pull/3049) — SQLite spool appends reserve a writer before reading capacity and counters. Every connection uses full synchronization. The controller refuses conflicting retries and mismatched acknowledgement IDs. Process-exit fixtures verify recovery across append, dequeue and WAL checkpoint boundaries.
+
 ## 1.261.0 — 2026-12-13
 
 1. [PR #3047](https://github.com/StealthCat/MrPatchy/pull/3047) — Administrators can inspect exposure resolution times, drill down by outcome and export the summary and current page. The report distinguishes version evidence, unknown or stale observations and last reported reboot requirements. Service restart effectiveness remains unverified.

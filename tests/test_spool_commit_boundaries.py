@@ -1,0 +1,133 @@
+"""Kill isolated producer and acknowledgement processes across real WAL commits."""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import time
+from types import SimpleNamespace
+import uuid
+
+import pytest
+
+from app import worker
+from app.db import Observation, Session
+from target import agent
+
+
+CHILD = """
+from contextlib import contextmanager
+import os, sys
+from pathlib import Path
+if not hasattr(os, 'statvfs'):
+    def unsupported(*args):
+        raise OSError('statvfs unavailable')
+    os.statvfs = unsupported
+from target import agent
+agent.ROOT = Path(sys.argv[1])
+action, phase, event_id = sys.argv[2:]
+original = agent.spool_db
+@contextmanager
+def interrupted():
+    with original() as db:
+        yield db
+        if phase == 'before':
+            os._exit(73)
+        db.commit()
+        if phase == 'checkpoint':
+            db.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
+        os._exit(73)
+agent.spool_db = interrupted
+if action == 'append':
+    agent.spool([{'capture':'sample'}], 50)
+else:
+    agent.acknowledge([event_id])
+"""
+
+
+@pytest.mark.parametrize('action', ['append', 'ack'])
+@pytest.mark.parametrize('phase', ['before', 'after', 'checkpoint'])
+def test_torn_writer_recovers_payload_counters_and_epoch(tmp_path, monkeypatch, action, phase):
+    monkeypatch.setattr(agent, 'ROOT', tmp_path)
+    agent.spool([{'capture':'sample'}], 40)
+    initial = agent.pending_events()
+    event_id = initial['events'][0]['id']
+    child = subprocess.run([sys.executable, '-c', CHILD, str(tmp_path), action, phase, event_id],
+                           cwd=Path(__file__).resolve().parents[1], timeout=20)
+    assert child.returncode == 73
+    agent.SPOOL_READY.discard(str(tmp_path/'events.db'))
+    current = agent.pending_events()
+    counters = current['spool']
+    appended = int(action == 'append' and phase != 'before')
+    removed = int(action == 'ack' and phase != 'before')
+    assert counters['counter_epoch'] == initial['spool']['counter_epoch']
+    assert counters['pending'] == counters['pending_observations'] == len(current['events']) == 1+appended-removed
+    assert counters['acknowledged_batches'] == counters['acknowledged_observations'] == removed
+    assert counters['queued_bytes'] == initial['spool']['queued_bytes']*(1+appended-removed)
+    if not removed:
+        assert current['events'][0]['id'] == event_id
+    with agent.spool_db() as db:
+        assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+        assert db.execute('PRAGMA synchronous').fetchone()[0] == 2
+
+
+def test_append_owns_write_snapshot_before_reading_capacity(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent, 'ROOT', tmp_path)
+    agent.spool([], 1)
+    real = agent.spool_total
+    def guarded(db, name):
+        if name == 'queued_bytes':
+            competing = sqlite3.connect(tmp_path/'events.db', timeout=0)
+            try:
+                with pytest.raises(sqlite3.OperationalError, match='locked'):
+                    competing.execute('BEGIN IMMEDIATE')
+            finally:
+                competing.close()
+        return real(db, name)
+    with monkeypatch.context() as patch:
+        patch.setattr(agent, 'spool_total', guarded)
+        agent.spool([], 2)
+    def producer(kind):
+        for i in range(25):
+            agent.spool([{'capture':kind}], 10+i)
+    def consumer():
+        for _ in range(12):
+            agent.acknowledge([row['id'] for row in agent.pending_events()['events']])
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        jobs = [pool.submit(producer, kind) for kind in ('ebpf','sample')]+[pool.submit(consumer)]
+        for job in jobs:
+            job.result()
+    stats = agent.pending_events()['spool']
+    with agent.spool_db() as db:
+        count, size = db.execute('SELECT COUNT(*), COALESCE(SUM(length(CAST(payload AS BLOB))),0) FROM events').fetchone()
+    assert stats['queued_bytes'] == size and stats['pending'] == count
+    assert stats['pending']+stats['acknowledged_batches'] == 52
+    assert stats['pending_observations']+stats['acknowledged_observations'] == 50
+
+
+def test_no_ack_for_failed_commit_mismatched_identity_or_stale_receipt(admin, monkeypatch):
+    snapshot = {'events':[{'id':str(uuid.uuid4()), 'observed':time.time(), 'processes':[]}]}
+    host = SimpleNamespace(id='replay')
+    calls = []
+    def ack(h, req, **kwargs):
+        with Session() as reader:
+            assert reader.query(Observation).count() == 1
+        calls.append(req)
+    monkeypatch.setattr(worker.ssh, 'call', ack)
+    with Session() as s:
+        with monkeypatch.context() as patch:
+            def fail():
+                raise RuntimeError('commit refused')
+            patch.setattr(s, 'commit', fail)
+            with pytest.raises(RuntimeError, match='commit refused'):
+                worker.drain_events(s, host, snapshot)
+    assert not calls
+    with Session() as s:
+        worker.drain_events(s, host, snapshot)
+    with Session() as s:
+        worker.drain_events(s, host, snapshot)
+        with pytest.raises(ValueError, match='Committed observation IDs'):
+            worker.drain_events(s, host, snapshot, ingested_ids=[str(uuid.uuid4())])
+        with pytest.raises(ValueError, match='identity conflict'):
+            worker.drain_events(s, host, {'events':[dict(snapshot['events'][0], observed=1.0)]})
+    assert len(calls) == 2 and calls[0] == calls[1]
