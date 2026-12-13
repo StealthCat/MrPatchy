@@ -1,3 +1,7 @@
+## 1.258.0 — 2026-12-13
+
+1. [PR #3041](https://github.com/StealthCat/MrPatchy/pull/3041) — Administrators can manage annual holidays on Patch schedules and choose a fixed group snapshot by tag, environment, site or owner for holidays and one-time freezes. Deleted servers drop out without widening scope. Missing local times are rejected and repeated times use the first occurrence.
+
 ## 1.257.0 — 2026-12-13
 
 1. [PR #3039](https://github.com/StealthCat/MrPatchy/pull/3039) — An administrator may request an exception for one server, operation and active freeze. A second administrator must approve. Exceptions expire within 24 hours or at freeze end and are invalidated by calendar changes. The worker rechecks before the first change, retains recovery and audits decisions and job use. All overlapping freezes require coverage.
