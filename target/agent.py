@@ -2267,7 +2267,7 @@ def request_key_owners(stdout):
     return sorted(owners)
 
 
-STARTUP_DPKG_LIMITS = {'fail2ban': 512, 'tcp_wrappers': 2, 'gdm': 256, 'collectd': 514, 'exim': 512}
+STARTUP_DPKG_LIMITS = {'cloud_init': 512, 'fail2ban': 512, 'tcp_wrappers': 2, 'gdm': 256, 'collectd': 514, 'exim': 512}
 
 
 def tcp_wrapper_consumers(deadline):
@@ -2336,6 +2336,8 @@ def startup_package_group(path):
         return None
     if any(part in ('', '.', '..') for part in path.split('/')[1:]):
         return None
+    if re.fullmatch(r'/var/lib/cloud/scripts/(?:per-boot|per-instance|per-once|vendor)/[^/]{1,255}', path):
+        return 'cloud_init'
     if path.startswith('/etc/fail2ban/'):
         return 'fail2ban'
     if path in ('/etc/hosts.allow', '/etc/hosts.deny'):
@@ -2369,7 +2371,7 @@ def startup_package_queries(groups, deadline):
 def trim_startup_packages(report):
     """Optional package observations must never displace the file inventory."""
     inventory = report['persistence']
-    for key in ('fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
+    for key in ('cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
         if key in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory[key]
 
@@ -3029,6 +3031,10 @@ def fail2ban_process(deadline, roots=None):
 
 
 def fail2ban_rpm(paths, deadline):
+    return startup_rpm_package('fail2ban-server', paths, deadline)
+
+
+def startup_rpm_package(name, paths, deadline):
     """Only return local package evidence for already hashed configuration files."""
     remaining = deadline-time.monotonic()
     if remaining < 1 or len(paths) > 512:
@@ -3036,13 +3042,13 @@ def fail2ban_rpm(paths, deadline):
     try:
         out, err, code = _bridge().bounded(
             ['rpm', '--noplugins', '-q', '--qf', '%{NAME}\t%{FILEDIGESTALGO}\n[%{FILENAMES}\t%{FILEDIGESTS}\n]',
-             '--', 'fail2ban-server'], timeout=min(3, remaining), limit=262144,
+             '--', name], timeout=min(3, remaining), limit=262144,
             allowed_codes=(0, 1), return_status=True)
         lines = out.splitlines()
         if code or err or not lines or not out.endswith('\n'):
             return None
         package, sep, algo = lines[0].partition('\t')
-        if package != 'fail2ban-server' or not sep:
+        if package != name or not sep:
             return None
         records = {}
         for line in lines[1:]:
@@ -4153,6 +4159,47 @@ def _cloud_init_followed(path):
         return None if error.errno==errno.ELOOP else False
     kind='file' if stat.S_ISREG(info.st_mode) else 'directory' if stat.S_ISDIR(info.st_mode) else 'other'
     return {'type':kind,'mode':stat.S_IMODE(info.st_mode),'noexec':_cloud_init_noexec(path)}
+
+
+def cloud_init_context(deadline, rpm, paths):
+    """Report fixed marker observations and local package state without reading cloud data."""
+    result = {'package': 'unknown'}
+    for key, path in (
+            ('disabled', '/etc/cloud/cloud-init.disabled'),
+            ('finished', '/var/lib/cloud/instance/boot-finished'),
+            ('once', '/var/lib/cloud/sem/config_scripts_per_once.once'),
+            ('instance', '/var/lib/cloud/instance/sem/config_scripts_per_instance')):
+        try:
+            result[key] = 'unknown'
+            if time.monotonic() < deadline and stat.S_ISREG(os.lstat(path).st_mode):
+                result[key] = 'present'
+        except (FileNotFoundError, NotADirectoryError):
+            result[key] = 'absent'
+        except OSError:
+            pass
+    stop = min(deadline, time.monotonic()+3)
+    if rpm:
+        if paths:
+            result['rpm'] = startup_rpm_package('cloud-init', paths, stop)
+            if result['rpm'] is not None:
+                result['package'] = 'installed'
+                return result
+        args = ['rpm', '--noplugins', '-q', '--qf', '%{NAME}\n', '--', 'cloud-init']
+    else:
+        args = ['dpkg-query', '-W', '-f=${Status}\n', '--', 'cloud-init']
+    try:
+        remaining = stop-time.monotonic()
+        if remaining >= 1:
+            out, err, code = _bridge().bounded(args, timeout=remaining, limit=2048,
+                                                allowed_codes=(0,1), return_status=True)
+            if not code and not err and out.strip() == ('cloud-init' if rpm else 'install ok installed'):
+                result['package'] = 'installed'
+            elif code == 1 and (out.strip() == 'package cloud-init is not installed' if rpm else
+                                err.strip() == 'dpkg-query: no packages found matching cloud-init'):
+                result['package'] = 'not_installed'
+    except Exception:
+        pass
+    return result
 
 
 def cloud_init_script_listing(deadline):
@@ -6839,6 +6886,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         ifplugd_evidence(report,ifplugd_md5,deadline)
     # The cloud-init script directories as runparts() sees them (#1271 increment 3); metadata only.
     if cron_jobs and CLOUD_INIT_SCRIPTS_ROOT in scope:report['cloud_init_scripts']=cloud_init_script_listing(deadline)
+    if 'cloud_init_scripts' in report:
+        report['cloud_init_host']=cloud_init_context(deadline,_bridge().rpm_backend(),startup_md5.get('cloud_init'))
     if startup_md5:
         rpm = _bridge().rpm_backend()
         if not rpm:

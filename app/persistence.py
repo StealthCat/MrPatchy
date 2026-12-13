@@ -2326,6 +2326,27 @@ def _cloud_init_text(value, limit):
             and len(value.encode('utf-8', 'surrogatepass')) <= limit)
 
 
+def validate_cloud_init_host(inventory):
+    from .cloud_init_provenance import script_path
+    data = inventory['cloud_init_host']
+    keys = {'disabled', 'finished', 'instance', 'once'}
+    required = keys | {'package'}
+    if (CLOUD_INIT_SCRIPTS_ROOT not in inventory['scope'] or not isinstance(data, dict)
+            or set(data) not in (required, required | {'rpm'})
+            or data['package'] not in ('installed', 'not_installed', 'unknown')
+            or any(data[k] not in ('present', 'absent', 'unknown') for k in keys)):
+        raise ValueError('Invalid cloud-init context')
+    if 'rpm' in data and 'startup_dpkg' in inventory:
+        raise ValueError('Contradictory cloud-init package evidence')
+    owners = data.get('rpm')
+    if owners is None:
+        return
+    paths = {e['path'] for e in inventory['entries'] if e['kind']=='regular' and script_path(e['path'])}
+    if (not isinstance(owners, dict) or data['package']!='installed' or len(owners)>512 or set(owners)-paths
+            or any(v is not None and (not isinstance(v,str) or not re.fullmatch('[a-f0-9]{64}',v)) for v in owners.values())):
+        raise ValueError('Invalid cloud-init RPM evidence')
+
+
 def validate_cloud_init_scripts(report, scope):
     """The agent's metadata-only listing of the cloud-init script directories (#1271 increment 3).
 
@@ -2585,6 +2606,7 @@ def validate(inventory,*,entry_limit=None):
             validate_dbus_service(row['dbus_service'],path)
     if 'runit_directories' in inventory:
         validate_runit_directories(inventory['runit_directories'], scope, missing, seen)
+    if 'cloud_init_host' in inventory:validate_cloud_init_host(inventory)
     if 'cloud_init_scripts' in inventory:
         validate_cloud_init_scripts(inventory['cloud_init_scripts'], scope)
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
