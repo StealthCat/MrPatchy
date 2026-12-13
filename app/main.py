@@ -3341,6 +3341,13 @@ def fleet_python_advisories(user=Depends(admin_user)):
         entries=results.fleet_entries(s,ids,time.time(),max_age)
         return {**python_advisory_fleet.summarize(entries),'max_age':max_age,'coverage':results.COVERAGE}
 
+@app.get('/api/cve-exposure/timing')
+def cve_timing(days:int=Query(30,ge=1,le=365),bucket:str='',offset:int=Query(0,ge=0,le=50000),
+               limit:int=Query(50,ge=1,le=100),as_of:float|None=None,
+               revision:str=Query('',pattern='^(?:[a-f0-9]{64})?$'),user=Depends(admin_user)):
+    from .exposure_timing import report
+    with Session() as s:return report(s,days,bucket,offset,limit,as_of,revision)
+
 @app.get('/api/cve-exposure/fleet')
 def fleet_cve_exposure(user=Depends(admin_user)):
     from .advisories import fleet_open
