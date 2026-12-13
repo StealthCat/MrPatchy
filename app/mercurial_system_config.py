@@ -120,6 +120,8 @@ class _FS:
         self.bad: dict[str, str] = {}
         self.dirs = {posixpath.normpath(d) for d in listed_dirs}
         self.total = 0
+        self.reads = 0
+        self.missing = set()
         for path, raw in files.items():
             key = posixpath.normpath(path)
             if isinstance(raw, str):
@@ -145,6 +147,8 @@ class _FS:
 
     def _observed_absent(self, key: str) -> bool:
         """True when a listed ancestor shows ``key`` (or its parent) missing."""
+        if any(key == root or key.startswith(root + '/') for root in self.missing):
+            return True
         prefix = key + '/'
         if any(p.startswith(prefix) for p in (*self.files, *self.bad, *self.dirs)):
             return False
@@ -170,6 +174,9 @@ class _FS:
 
     def read(self, path: str) -> bytes | None:
         """Return file bytes, ``None`` when observed absent, else a gap."""
+        self.reads += 1
+        if self.reads > 4096:
+            raise _Unresolved('include_limit', path)
         key = self._key(path)
         if key in self.bad:
             raise _Unresolved(self.bad[key], path)
@@ -386,7 +393,7 @@ def _digest(obj: Any) -> str:
 
 
 def assess(files: Mapping[str, Any] | None, listed_dirs: Iterable[str] | None,
-           hg_executable: str = DEFAULT_HG) -> dict[str, Any]:
+           hg_executable: str = DEFAULT_HG, *, missing_roots: Iterable[str] = ()) -> dict[str, Any]:
     """Resolve the system Mercurial configuration's hooks, extensions and aliases.
 
     ``files`` maps absolute paths to captured text (``str`` or ``bytes``).
@@ -413,6 +420,7 @@ def assess(files: Mapping[str, Any] | None, listed_dirs: Iterable[str] | None,
         result['gaps'].append({'code': 'file_not_observed', 'detail': 'hg_executable', 'blocking': True})
         return result
     fs = _FS(files, listed_dirs)
+    fs.missing = set(missing_roots)
     merged = _Config()
     try:
         rc_files = system_rc_paths(fs, hg_executable)

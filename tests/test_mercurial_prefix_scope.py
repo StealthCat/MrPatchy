@@ -133,4 +133,4 @@ def test_startup_files_label_the_directories_and_state_the_gap():
     for family in ('debian', 'rpm'):
         assert set(PREFIXES) <= set(startup_catalog._all_locations(family))
     gap = next(g for g in startup_inventory.GAPS if g.startswith('System Mercurial configuration'))
-    assert LOCAL in gap and USR in gap and 'PATH' in gap and 'not yet parsed' in gap
+    assert LOCAL in gap and USR in gap and 'PATH' in gap and 'collector PATH' in gap
