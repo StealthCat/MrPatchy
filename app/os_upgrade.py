@@ -45,6 +45,14 @@ LEAPP_PATHS={'rhel':{'8.10':'9.8','9.8':'10.2'},'almalinux':{'8.10':'9','9.8':'1
 # variants are never asserted to have that path.
 FEDORA_DNF_VARIANTS=frozenset({'','server','workstation','cloud','kde','xfce','lxqt','cinnamon','i3','budgie','sway','matecompiz','soas','lxde'})
 OFFERED_VERSION=re.compile(r"^New release '(\d{2}\.\d{2}(?:\.\d{1,3})?)(?: LTS)?' available\.$",re.M)
+# ubuntu-release-upgrader-core 1:26.04.27 emits this even without -d
+# when Prompt=lts and no new distribution is selected.
+LTS_NO_OFFER=(
+    'Checking for a new Ubuntu release',
+    'There is no development version of an LTS available.',
+    'To upgrade to the latest non-LTS development release',
+    'set Prompt=normal in /etc/update-manager/release-upgrades.',
+)
 NOT_OFFERED=re.compile(r'^No new release found\.?$',re.M)
 
 
@@ -138,7 +146,13 @@ def classify_offer(raw,now=None):
     if result!='completed' or type(code) is not int or not isinstance(output,str) or len(output)>OFFER_OUTPUT_LIMIT:
         return unknown('malformed_output')
     # Keep every match: duplicate identical lines are malformed, not one offer (#1940).
+    if LTS_NO_OFFER[1] in output:
+        if code==1 and tuple(line.rstrip(' ') for line in output.splitlines())==LTS_NO_OFFER:
+            return {'state':'not_offered','probed_at':now}
+        return unknown('malformed_output')
     offered=OFFERED_VERSION.findall(output)
+    if offered and NOT_OFFERED.search(output):
+        return unknown('malformed_output')
     if code==0:
         return {'state':'available','version':offered[0],'probed_at':now} if len(offered)==1 else unknown('malformed_output')
     if code==1:
