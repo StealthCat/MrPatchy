@@ -580,6 +580,8 @@ def spool_db():
     fresh=str(path) not in SPOOL_READY or not path.exists()
     db=sqlite3.connect(path,timeout=5)
     try:
+        # FULL is connection-local. Do not depend on the distribution's WAL defaults.
+        db.execute('PRAGMA synchronous=FULL')
         # WAL mode is persistent; schema and the running totals are prepared once per process.
         if fresh:
             with SPOOL_READY_LOCK:
@@ -688,6 +690,9 @@ def spool(processes, observed):
     capacity,reserve=settings['capacity_bytes'],settings['reserve_bytes']
     with spool_db() as db:
         payloads,oversize=spool_payloads(processes,settings['batch_limit_bytes'])
+        # Both producers and the ACK bridge share this database. Reserve the writer
+        # before reading totals, otherwise a concurrent ACK can be overwritten.
+        db.execute('BEGIN IMMEDIATE')
         if oversize:spool_drop(db,'oversize',oversize,oversize)
         incoming=sum(len(x.encode()) for x in payloads)
         size=spool_total(db,'queued_bytes')
