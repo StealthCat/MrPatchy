@@ -8,6 +8,7 @@ VIEWS.many={...VIEWS.known,invocations:[{...VIEWS.known.invocations[1],command:'
 Object.assign(VIEWS.many.invocations[0],{config:'/etc/rsnapshot.d/db.conf',config_from_option:true,
  config_state:'alternate_config_observed',command_text:'/usr/bin/rsnapshot -c /etc/rsnapshot.d/db.conf level65'});
 VIEWS.many.levels.levels[0].file='/etc/<img src=x onerror=window.__rsInjected=true>.conf';
+VIEWS.known.timers=[{timer:'nightly.timer',service:'rsnapshot@beta.service',active:true,account:'root',level:'beta',runs:'rotation_only',level_check:'higher_level',state:'backup_run'}];
 module.exports=async(page,capture)=>{
  const host=await page.evaluate(async()=>(await(await fetch('/api/hosts')).json())[0].id);
  const row=(path,extra)=>({path,mechanism:'rsnapshot',mechanism_label:'rsnapshot configuration',kind:'regular',uid:0,gid:0,mode:420,sha256:'e'.repeat(64),change:'not_compared',jobs_state:'not_crontab',...extra});
@@ -18,6 +19,8 @@ module.exports=async(page,capture)=>{
  await page.route('**/api/hosts/*/security/startup-inventory?*',handler);
  try{
   await page.goto(new URL('/#servers/'+host+'/startup/files',page.url()).href);await page.locator('#startup-file-items').waitFor();
+  const timers=await page.locator('.startup-rsnapshot-timers').innerText();
+  for(const term of ['nightly.timer','Active','rsnapshot@beta.service','root','Rotation only'])assert.ok(timers.includes(term));
   const levels=page.locator('.startup-rsnapshot-levels');await levels.first().waitFor();
   assert.match(await levels.first().innerText(),/^Levels in \/etc\/rsnapshot\.conf: alpha keeps 6 \(lowest\) line 6, beta keeps 7 line 7\. sync_first is off\.$/);
   const jobs=await page.locator('.startup-rsnapshot-invocations').first().innerText();

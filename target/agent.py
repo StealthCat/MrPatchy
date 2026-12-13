@@ -2581,7 +2581,7 @@ def trim_startup_packages(report):
     for entry in inventory.get('entries',()):
         if 'rsnapshot_nested' in entry and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del entry['rsnapshot_nested']
-    for key in ('rsnapshot_alternates', 'rsnapshot_package', 'pam_stack', 'haproxy_host', 'exim_host', 'tuned', 'mercurial', 'lvm_rpm', 'request_key_rpm', 'syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
+    for key in ('rsnapshot_timers', 'rsnapshot_alternates', 'rsnapshot_package', 'pam_stack', 'haproxy_host', 'exim_host', 'tuned', 'mercurial', 'lvm_rpm', 'request_key_rpm', 'syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
         if key in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory[key]
 
@@ -3463,6 +3463,50 @@ RSNAPSHOT_KNOWN = RSNAPSHOT_KEPT|frozenset(('config_version','no_create_root','l
                                             'linux_lvm_snapshotsize','linux_lvm_snapshotname','linux_lvm_vgpath',
                                             'linux_lvm_mountpath'))
 RSNAPSHOT_INCLUDE_STATES = ('regular','absent','not_regular','unknown')
+
+
+def rsnapshot_timers(deadline):
+    """Only loaded timers and rsnapshot-named services. No raw property values in failures."""
+    left=deadline-time.monotonic()
+    if left<1:return None
+    keys='Id,Triggers,ActiveState,LoadState,ExecStart,User,RootDirectory,RootImage,DynamicUser'
+    try:
+        out,err,code=_bridge().bounded(['/usr/bin/systemctl','show','--no-pager','--all',
+            '--property='+keys,'--','*.timer','rsnapshot*.service'],timeout=min(2,left),limit=65536,
+            stdin=subprocess.DEVNULL,return_status=True,env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'})
+        if code or err or not out.strip() or len(out)>65536:return None
+    except (OSError,RuntimeError,ValueError,subprocess.TimeoutExpired):return None
+    units={}
+    for block in out.strip().split('\n\n'):
+        props={}
+        for line in block.splitlines():
+            key,sep,value=line.partition('=')
+            if not sep or key not in keys.split(',') or key in props:return None
+            props[key]=value
+        name=props.get('Id')
+        if not name or name in units:return None
+        units[name]=props
+    rows=[]
+    for name,timer in sorted(units.items()):
+        if not re.fullmatch(r'[a-zA-Z0-9_@.:-][a-zA-Z0-9_@.:-]{0,180}\.timer',name):continue
+        service=timer.get('Triggers','')
+        if not re.fullmatch(r'rsnapshot[A-Za-z0-9_@.:-]{0,180}\.service',service):continue
+        if len(rows)>=16:return None
+        target=units.get(service,{})
+        row={'timer':name,'service':service,'active':None,'level':None,'account':None}
+        rows.append(row)
+        if timer.get('LoadState')!='loaded':continue
+        row['active']={'active':True,'inactive':False,'failed':False}.get(timer.get('ActiveState'))
+        if (target.get('LoadState')!='loaded' or target.get('RootDirectory') not in ('','/')
+                or target.get('RootImage')!='' or target.get('DynamicUser')!='no'):continue
+        command=re.fullmatch(r'\{ path=(/usr/(?:local/)?bin/rsnapshot) ; argv\[\]=\1 ([A-Za-z0-9_]{1,32}) ; '
+                             r'ignore_errors=no ; [^{}]+\}',target.get('ExecStart',''))
+        if not command:continue
+        row['level']=command[2]
+        user=target.get('User')
+        if user in ('','root','0'):row['account']='root'
+        elif user and re.fullmatch(r'[a-zA-Z_][a-zA-Z0-9_-]{0,31}',user):row['account']=user
+    return rows
 
 
 def rsnapshot_alternate_paths(entries):
@@ -8267,7 +8311,10 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
     if support_reports:report["fail2ban_support"]=support_reports
     if action_reports:report["fail2ban_actions"]=action_reports
     if cron_jobs:rsnapshot_alternates(report,deadline)
-    if rsnapshot_digests:rsnapshot_package(report,rsnapshot_digests[RSNAPSHOT_CONF],deadline)
+    if rsnapshot_digests:
+        rsnapshot_package(report,rsnapshot_digests[RSNAPSHOT_CONF],deadline)
+        timers=rsnapshot_timers(deadline)
+        if timers is not None:report['rsnapshot_timers']=timers
     if pam_md5:pam_stack_capture(report,pam_stacks,pam_md5,deadline)
     if haproxy_md5:haproxy_capture(report,haproxy_env,haproxy_md5,deadline)
     if exim_data:exim_capture(report,exim_data,deadline)
