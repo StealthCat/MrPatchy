@@ -18,7 +18,7 @@ module.exports=async(page,capture)=>{
  const refused={parsed:true,starts:false,hooks:[],extra_bins:0,truncated:true,redacted:false,refusals:[{line:2,option:'<b>bogus</b>',code:'unknown_option'},{line:4,option:'kdump_pre',code:'duplicate_option'}]};
  const row=(path,extra)=>({path,mechanism:'kdump',mechanism_label:'kdump crash-capture configuration',kind:'regular',uid:0,gid:0,mode:420,sha256:'d'.repeat(64),change:'not_compared',jobs_state:'not_crontab',...extra});
  const handler=route=>route.fulfill({json:{inspection_id:'kdump-receipt',created:Date.now()/1000,state:'collected',baseline_state:'not_compared',digest:'kdump-digest',
-  items:[row('/etc/kdump.conf',{kdump_state:'parsed',kdump:parsed}),row('/etc/kdump.conf.run',{kdump_state:'parsed',kdump:parsed,kdump_run:run}),row('/etc/kdump.conf.refused',{kdump_state:'parsed',kdump:refused}),row('/etc/kdump.conf.older',{kdump_state:'not_reported'}),
+  items:[row('/etc/kdump.conf',{package_origin:{provenance:'modified',basis:'local_digest'},kdump_state:'parsed',kdump:parsed}),row('/etc/kdump.conf.run',{kdump_state:'parsed',kdump:parsed,kdump_run:run}),row('/etc/kdump.conf.refused',{kdump_state:'parsed',kdump:refused}),row('/etc/kdump.conf.older',{kdump_state:'not_reported'}),
    row('/etc/kdump.conf.binary',{kdump_state:'parsed',kdump:{parsed:false,starts:null,refusals:[],hooks:[],extra_bins:0,truncated:false,redacted:false}})],
   total:5,more:false,cron:{files:0,jobs:0,unparsed:0,truncated:false,not_reported:0},scope:['/etc/kdump.conf'],catalog:[{id:'kdump',label:'kdump crash-capture configuration · 4 parsed hooks',observed_files:1}],missing_roots:[],skipped:0,gaps:['kdump gap'],note:'Bounded stored metadata.'}});
  await page.route('**/api/hosts/*/security/startup-inventory?*',handler);
@@ -26,6 +26,7 @@ module.exports=async(page,capture)=>{
   await page.goto(new URL('/#servers/'+host+'/startup/files',page.url()).href);await page.locator('#startup-file-items').waitFor();
   await page.getByRole('heading',{name:'kdump crash-capture hooks (4)',exact:true}).waitFor();
   const text=await page.locator('.startup-kdump-hooks').first().innerText();
+  await page.getByText(/Modified: differs from the packaged file .*local records cannot establish safety/).first().waitFor();
   assert.match(text,/Before the dump\s+kdump_pre\s+\/opt\/has space\/pre/);assert.match(text,/Runs as one word: a path containing whitespace, with no arguments, so the call fails/);
   assert.match(text,/Skips the dump and runs the final action/);assert.match(text,/makedumpfile -l --message-level 7 -d 31/);
   assert.match(text,/kdump default \(not set in this file\) · The capture script rewrites -F and appends --num-threads/);

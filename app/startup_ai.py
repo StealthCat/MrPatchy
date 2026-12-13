@@ -48,7 +48,7 @@ def file_review(s, host_id, inventory):
         from .startup_inventory import ifplugd_evidence_view
         origins = {f['path']: f for f in ifplugd_evidence_view(inventory)['files']}
     packages = {}
-    if reviewed['coverage'] != 'unavailable' and ('exim_host' in inventory or 'rpm' in inventory.get('cups_host', {}) or 'rpm' in inventory.get('gdm_host', {}) or 'rpm' in inventory.get('collectd_host', {}) or 'dbus_host' in inventory or 'startup_dpkg' in inventory or 'rpm' in inventory.get('fail2ban_host', {}) or 'rpm' in inventory.get('cloud_init_host', {}) or 'rpm' in inventory.get('ipsec_host', {})):
+    if reviewed['coverage'] != 'unavailable' and ('exim_host' in inventory or 'rpm' in inventory.get('cups_host', {}) or 'rpm' in inventory.get('gdm_host', {}) or 'rpm' in inventory.get('collectd_host', {}) or 'dbus_host' in inventory or 'startup_dpkg' in inventory or 'daemon_rpm' in inventory or 'rpm' in inventory.get('fail2ban_host', {}) or 'rpm' in inventory.get('cloud_init_host', {}) or 'rpm' in inventory.get('ipsec_host', {})):
         from . import startup_packages
         packages, _ = startup_packages.evaluate(inventory)
     tables = {}

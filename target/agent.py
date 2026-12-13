@@ -2467,7 +2467,12 @@ def request_key_owners(stdout):
     return sorted(owners)
 
 
-STARTUP_DPKG_LIMITS = {'strongswan': 512, 'cloud_init': 512, 'fail2ban': 512, 'tcp_wrappers': 2, 'dbus': 384, 'cups': 2, 'gdm': 256, 'collectd': 514, 'exim': 512}
+DAEMON_CONFIGS = (
+    '/etc/kdump.conf', '/etc/squid/squid.conf', '/etc/samba/smb.conf',
+    '/etc/dhcp/dhcpd.conf', '/etc/ltsp/dhcpd.conf', '/etc/dovecot/dovecot.conf',
+    '/etc/clamav/clamd.conf', '/etc/clamav/freshclam.conf', '/etc/freshclam.conf',
+)
+STARTUP_DPKG_LIMITS = {'daemon': len(DAEMON_CONFIGS), 'strongswan': 512, 'cloud_init': 512, 'fail2ban': 512, 'tcp_wrappers': 2, 'dbus': 384, 'cups': 2, 'gdm': 256, 'collectd': 514, 'exim': 512}
 
 
 def package_md5(data=b''):
@@ -2555,6 +2560,7 @@ def startup_package_group(path):
         return 'dbus'
     if path.startswith('/etc/fail2ban/'):
         return 'fail2ban'
+    if path in DAEMON_CONFIGS:return 'daemon'
     if path in ('/etc/cups/cups-files.conf','/etc/cups/cupsd.conf'):
         return 'cups'
     if path in ('/etc/hosts.allow', '/etc/hosts.deny'):
@@ -2591,7 +2597,7 @@ def trim_startup_packages(report):
     for entry in inventory.get('entries',()):
         if 'rsnapshot_nested' in entry and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del entry['rsnapshot_nested']
-    for key in ('rsnapshot_timers', 'rsnapshot_alternates', 'git_package', 'rsnapshot_package', 'pam_stack', 'haproxy_host', 'exim_host', 'tuned', 'mercurial', 'lvm_rpm', 'request_key_rpm', 'syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
+    for key in ('rsnapshot_timers', 'rsnapshot_alternates', 'daemon_rpm', 'git_package', 'rsnapshot_package', 'pam_stack', 'haproxy_host', 'exim_host', 'tuned', 'mercurial', 'lvm_rpm', 'request_key_rpm', 'syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
         if key in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory[key]
 
@@ -8384,6 +8390,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         rpm = _bridge().rpm_backend()
         if not rpm:
             report['startup_dpkg']=startup_package_queries(startup_md5,deadline)
+        elif 'daemon' in startup_md5:
+            report['daemon_rpm']=startup_file_rpm(startup_md5['daemon'],deadline,DAEMON_CONFIGS.__contains__,len(DAEMON_CONFIGS))
         if 'cups' in startup_md5 and rpm:
             report.setdefault('cups_host',{'state':'unknown','uid':None})['rpm']=startup_rpm_package('cups',startup_md5['cups'],deadline)
         if 'fail2ban' in startup_md5:
