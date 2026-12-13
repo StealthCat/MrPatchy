@@ -1,3 +1,7 @@
+## 1.230.3 — 2026-12-12
+
+1. [PR #2974](https://github.com/StealthCat/MrPatchy/pull/2974) — Keep Settings navigation available while individual sections load or retry. Find AI subpages from the keyboard, group patch notice controls and protect database edits during staging. Existing links, permissions and save endpoints are unchanged.
+
 ## 1.230.2 — 2026-12-12
 
 1. [PR #2972](https://github.com/StealthCat/MrPatchy/pull/2972) — Keep the existing HIGH and CRITICAL build gate for fixable OS findings. Show nonblocking MEDIUM and LOW counts separately for each image. No change to exception or coverage validation.
