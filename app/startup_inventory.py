@@ -1990,7 +1990,7 @@ def fail2ban_text(report):
     return '\n'.join(out)+'\n'
 
 
-def fail2ban_view(inventory):
+def fail2ban_view(inventory,package_evidence=None):
     """Evaluate app/fail2ban_jails over the agents' jail-family reductions (#1263 increment 3). Filter and action
     files only need to exist; any file whose text the contract needs but the agent did not reduce (an older agent,
     a symlink, a parser refusal or a file outside the jail family) is a blocking gap. A directory listing counts as
@@ -2014,6 +2014,9 @@ def fail2ban_view(inventory):
     # directories; the contract still stops at a symlink, which the agent records without following.
     complete=missing or (root in inventory['scope'] and not walk_gaps)
     result=fail2ban_jails.assess(files,[],uncaptured,[root] if complete else [])
+    from .startup_packages import jail_review
+    review = jail_review(result, package_evidence)
+    if review and redacted:review['complete']=False
     if redacted:view_gaps.append({'code':'value_redacted','blocking':True,'detail':', '.join(sorted({r['key'] for r in redacted}))[:300]})
     gaps_out=[{'code':g['code'],'detail':str(g.get('detail',''))[:300],'blocking':g['blocking']} for g in result['gaps']]+view_gaps
     gaps_out.append({'code':'server_not_observed','blocking':False,'detail':'whether fail2ban is installed and fail2ban-server runs, an alternate -c directory and the log files jails watch are not observed'})
@@ -2024,6 +2027,7 @@ def fail2ban_view(inventory):
     return {'state':'absent' if missing else 'evaluated','contract_version':result['contract_version'],'source_versions':result['source_versions'],
             'loaded_files':result['loaded_files'],'reader_ok':result['reader_ok'],'jails':jails,
             'enabled_jails':sum(j['enabled'] for j in jails),'starting_jails':sum(j['status']=='starts' for j in jails),
+            **({'provenance': review} if review else {}),
             'withheld_keys':withheld,'redacted':redacted[:64],
             'complete':result['complete'] and not any(g['blocking'] for g in view_gaps),'gaps':gaps_out[:100],
             'origin':'not_assessed','authorizes_response':False}
@@ -3668,6 +3672,8 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
     changes={r['path']:r['kind'] for r in assessment['comparison']['changes']} if assessment['comparison']['state']=='compared' else None
     host=s.get(Host,host_id);family=cron_loading.family_of(host.inventory if host else None)
     loading={e['path']:cron_loading.assess(e,family) for e in inventory['entries'] if cron_loading.applies(e['path'])}
+    from . import startup_packages
+    package_files,fail2ban_packages=startup_packages.evaluate(inventory)
     ifplugd=ifplugd_evidence_view(inventory)
     origins={item['path']:item for item in ifplugd['files']} if ifplugd else {}
     rows=[];lookups=request_key_lookups(inventory);dovecot=None;lvm=None
@@ -3677,6 +3683,7 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         key,label=mechanism(entry['path'])
         row={k:entry[k] for k in ('path','kind','uid','gid','mode','size','sha256','target') if k in entry}
         row.update(mechanism=key,mechanism_label=label,change=changes.get(entry['path'],'unchanged') if changes is not None else 'not_compared',origin='not_assessed',jobs_state=jobs_state(entry))
+        if entry['path'] in package_files:row['package_origin']=package_files[entry['path']]
         if entry['path'] in origins:row['ifplugd_origin']=origins[entry['path']]
         if 'cron' in entry:row['cron']=entry['cron']
         state=anacron_state(entry)
@@ -3825,7 +3832,7 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
     # One fail2ban evaluation (#1263 increment 3), on jail.conf when it is listed, otherwise the first /etc/fail2ban row.
     if persistence.FAIL2BAN_DIR in inventory['scope']:
         holder=next((r for r in rows if r['path']==FAIL2BAN_JAIL_CONF),None) or next((r for r in rows if r['mechanism']=='fail2ban'),None)
-        if holder is not None:holder['fail2ban']=fail2ban_view(inventory)
+        if holder is not None:holder['fail2ban']=fail2ban_view(inventory,fail2ban_packages)
     catalog=catalog_rows(inventory,family)
     parsed=[e for e in inventory['entries'] if 'cron' in e]
     cron={'files':len(parsed),'jobs':sum(len(e['cron']['jobs']) for e in parsed),'unparsed':sum(e['cron']['unparsed'] for e in parsed),

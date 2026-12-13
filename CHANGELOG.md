@@ -1,3 +1,7 @@
+## 1.235.0 — 2026-12-13
+
+1. [PR #2995](https://github.com/StealthCat/MrPatchy/pull/2995) — Show local package comparisons for fail2ban, TCP wrappers, GDM, collectd and Exim files. List jail dependencies for review and distinguish diverted destinations. Manual plans include only derived origin labels for files already in scope.
+
 ## 1.234.1 — 2026-12-13
 
 1. [PR #2984](https://github.com/StealthCat/MrPatchy/pull/2984) — Bump python from `498829c` to `703fe65`.

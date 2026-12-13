@@ -4,18 +4,23 @@ module.exports=async(page,capture)=>{
  const host=await page.evaluate(async()=>(await(await fetch('/api/hosts')).json())[0].id);
  const payload='<img src=x onerror=window.__f2bInjected=true>';
  const tab={complete:false,reader_ok:true,starting_jails:1,withheld_keys:2,loaded_files:['/etc/fail2ban/jail.conf','/etc/fail2ban/jail.d/<b>evil</b>.local'],
+  provenance:{complete:false,total:1,review:[{path:payload,file_provenance:'custom',file_basis:'unowned',used_by:[payload],users_total:2}]},
   jails:[{jail:'sshd<script>window.__f2bInjected=true</script>',enabled:true,status:'starts',config_error:null,filter:{name:'sshd<i>f</i>',files:['/etc/fail2ban/filter.d/<u>sshd</u>.conf']},
    actions:[{name:'iptables-multiport',kind:'command',options:{port:payload,'"><svg onload=window.__f2bInjected=true>':'ssh'},files:['/etc/fail2ban/action.d/iptables-multiport.conf']},
     {name:'<em>notify</em>',kind:'python',options:{},path:'/etc/fail2ban/action.d/<s>notify</s>.py'}]},
    {jail:'apache',enabled:false,status:'not_started',config_error:null,filter:null,actions:[]}],
   gaps:[{code:'value_redacted',blocking:false,detail:'<marquee>x</marquee>'},{code:'<blink>custom_gap</blink>',blocking:true}]};
- const row={path:'/etc/fail2ban/jail.local',mechanism:'fail2ban_jail',mechanism_label:'fail2ban jails',kind:'regular',uid:0,gid:0,mode:420,sha256:'d'.repeat(64),change:'not_compared',jobs_state:'not_crontab',fail2ban_state:'parsed',fail2ban:tab};
+ const row={path:'/etc/fail2ban/jail.local',mechanism:'fail2ban_jail',mechanism_label:'fail2ban jails',kind:'regular',uid:0,gid:0,mode:420,sha256:'d'.repeat(64),change:'not_compared',jobs_state:'not_crontab',fail2ban_state:'parsed',package_origin:{provenance:"modified"},fail2ban:tab};
  const handler=route=>route.fulfill({json:{inspection_id:'f2b-receipt',created:Date.now()/1000,state:'collected',baseline_state:'not_compared',digest:'f2b-digest',items:[row],total:1,more:false,
   cron:{files:0,jobs:0,unparsed:0,truncated:false,not_reported:0},scope:['/etc/fail2ban/jail.local'],catalog:[],missing_roots:[],skipped:0,gaps:[],note:'Bounded stored metadata.'}});
  await page.route('**/api/hosts/*/security/startup-inventory?*',handler);
  try{
   await page.goto(new URL('/#servers/'+host+'/startup/files',page.url()).href);await page.locator('#startup-file-items').waitFor();
   const table=page.locator('table.startup-fail2ban-jails');await table.waitFor();
+  const review=page.locator('.startup-fail2ban-origins');
+  await review.locator('summary').click();
+  assert.ok((await review.innerText()).includes('Used by '+payload+' and 1 more'));
+  assert.ok((await page.locator('#startup-file-items').innerText()).includes('Modified: differs from the packaged file'));
   const text=await table.innerText();
   assert.ok(text.includes('port='+payload),text);
   assert.ok(text.includes('"><svg onload=window.__f2bInjected=true>=ssh'),text);
