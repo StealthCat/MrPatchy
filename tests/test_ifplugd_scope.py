@@ -224,7 +224,7 @@ def test_catalogs_label_paths_and_state_the_gap():
     assert ROOT not in startup_catalog._all_locations('rpm') and DEFAULTS not in startup_catalog._all_locations('rpm')
     gap = next(g for g in startup_inventory.GAPS if g.startswith('ifplugd:'))
     assert 'metadata and SHA-256 only' in gap and 'run-parts' in gap and 'as root' in gap
-    assert 'not yet parsed' in gap and '/lib/udev/ifplugd.agent' in gap and DEFAULTS in gap
+    assert 'daemon-specific ARGS overrides' in gap and '/lib/udev/ifplugd.agent' in gap and DEFAULTS in gap
 
 
 def test_saved_monitor_policy_with_promoted_and_default_paths_is_accepted(admin):

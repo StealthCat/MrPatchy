@@ -37,7 +37,7 @@ module.exports=async(page,capture)=>{
   assert.match(skipped,/<img src=x onerror=window\.__ifpActInjected=true>: skipped, name is outside the run-parts form/);
   assert.match(skipped,/off: skipped, not executable/);assert.match(skipped,/sub: skipped, a directory/);
   await stock.locator('.startup-ifplugd-actions-gaps summary').click();
-  assert.match(await stock.locator('.startup-ifplugd-actions-gaps').innerText(),/^Coverage gaps \(1\)\s+Daemon ARGS not joined \(ARGS can name another -r program/);
+  assert.match(await stock.locator('.startup-ifplugd-actions-gaps').innerText(),/^Coverage gaps \(1\)\s+Default program only \(ARGS can name another -r program/);
   const custom=cards.nth(1);
   await custom.getByRole('heading',{name:'ifplugd action programs',exact:true}).waitFor();
   assert.match(await custom.locator('.startup-ifplugd-actions-facts').innerText(),/State\s+A changed or custom program[\s\S]*Evaluation\s+Incomplete/);
