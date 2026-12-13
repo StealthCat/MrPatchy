@@ -1,3 +1,7 @@
+## 1.297.0 — 2026-12-13
+
+1. [PR #3126](https://github.com/StealthCat/MrPatchy/pull/3126) — Require live group membership within the approved server list for scoped reads, refresh requests, replay and dispatch. Cap mapped webhook attempts at 20 per open alert and keep exhausted deliveries visible.
+
 ## 1.296.0 — 2026-12-13
 
 1. [PR #3124](https://github.com/StealthCat/MrPatchy/pull/3124) — Offer a separate repository refresh grant only with selected servers. Require one Idempotency-Key, recheck the grant before dispatch, and keep all patch and approval routes inaccessible to bearer credentials.
