@@ -217,17 +217,18 @@ def test_startup_plans_resolve_stale_when_approval_would_refuse(admin, fake_star
         s.get(PersistenceIncident, s.get(Plan, 'closed').incident_id).state = 'false_positive'
         reinspected = s.get(PersistenceIncident, s.get(Plan, 'reinspected').incident_id)
         reinspected.evidence = {**reinspected.evidence, 'fixture_digest': 'e' * 64}
-        # Security plans on closed incidents stay approvable today (#103).
+        # A closed scanner incident now supersedes the review request too (#103).
         s.get(Incident, s.get(Plan, 'security').incident_id).state = 'resolved'
         s.commit()
-        assert sync(s, NOW + 60) == (0, 2)
+        assert sync(s, NOW + 60) == (0, 3)
         for plan_id in ('closed', 'reinspected'):
             _, rows = revisions(s, plan_id)
             assert [r.lifecycle for r in rows] == ['active', 'resolved']
             assert rows[-1].reason == plan_notifications.RESOLVED_REASON['stale']
             assert rows[-1].severity == 'info'
-        for plan_id in ('current', 'security'):
-            assert [r.lifecycle for r in revisions(s, plan_id)[1]] == ['active']
+        assert [r.lifecycle for r in revisions(s, 'current')[1]] == ['active']
+        assert [r.lifecycle for r in revisions(s, 'security')[1]] == ['active','resolved']
+        assert revisions(s,'security')[1][-1].reason==plan_notifications.RESOLVED_REASON['superseded']
         assert sync(s, NOW + 120) == (0, 0)
         # The notifier changes no plan or incident state.
         assert {p.state for p in s.scalars(select(Plan))} == {'draft'}
@@ -308,3 +309,16 @@ def test_stale_evidence_startup_drafts_cannot_hold_the_pending_page(admin, fake_
         assert sum(resolved for _, resolved in results) == 0
         assert [r.lifecycle for r in revisions(s, 'fresh')[1]] == ['active']
         assert revisions(s, 'born-stale') == (None, [])
+
+
+def test_closed_scanner_incident_suppresses_old_draft_notice(admin):
+    with Session() as s:
+        seed(s)
+        assert sync(s)==(1,0)
+        row=s.get(Incident,s.get(Plan,'plan-1').incident_id)
+        row.state='false_positive'
+        s.commit()
+        assert sync(s)==(0,1)
+        assert sync(s)==(0,0)
+        assert revisions(s)[1][-1].reason==plan_notifications.RESOLVED_REASON['superseded']
+        assert s.get(Plan,'plan-1').state=='draft'

@@ -13,7 +13,8 @@ def capture(s,incident,as_of=None):
 
 
 def evidence(s,incident,scope=None):
-    result={'incident_id':incident.id,'scan_id':incident.scan_id,'finding':incident.evidence}
+    result={'incident_id':incident.id,'scan_id':incident.scan_id,'finding':incident.evidence,
+            'incident_state':incident.state,'incident_updated':incident.updated}
     if scope is not None:
         if scope.get('version') not in (1,2) or scope.get('host_id')!=incident.host_id:
             raise ValueError('Unsupported related AI evidence scope')
@@ -24,6 +25,6 @@ def evidence(s,incident,scope=None):
             try:boundary=float.fromhex(exact)
             except OverflowError:raise ValueError('Invalid exact evidence boundary') from None
             if boundary.hex()!=exact:raise ValueError('Invalid exact evidence boundary')
-        result.update(host_id=incident.host_id,incident_updated=incident.updated,incident_state=incident.state,
+        result.update(host_id=incident.host_id,
             related=capture(s,incident,boundary))
     return result

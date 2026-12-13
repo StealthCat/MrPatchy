@@ -1,3 +1,7 @@
+## 1.273.0 — 2026-12-13
+
+1. [PR #3074](https://github.com/StealthCat/MrPatchy/pull/3074) — A review transition cancels pending manual incident plans. Reopening requires a new request. Dispatch, provider return and manual approval check the reviewed evidence. Older unbound requests must be resubmitted.
+
 ## 1.272.1 — 2026-12-13
 
 1. [PR #3072](https://github.com/StealthCat/MrPatchy/pull/3072) — Target helpers support Python 3.8 when reading Mercurial settings, identifying libwrap consumers and comparing package checksums. Protected file comparison still refuses changed contents.

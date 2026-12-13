@@ -157,6 +157,8 @@ module.exports=async(page,capture)=>{
   await page.getByRole('button',{name:'Save incident review',exact:true}).click();
   await page.locator('#security-incidents .badge').filter({hasText:'false_positive'}).waitFor();
   assert.equal(writes.at(-1),prefix+'/incidents/incident-fixture');
+  assert.equal(await page.locator('#security-incidents [data-plan-incident],#security-incidents [data-review-plan]').count(),0);
+  await page.getByText(/Reopen it in Review incident/).waitFor();
   await page.locator('#yara-scan-form [name=bundle_id]').fill('rules-fixture');
   await page.getByRole('button',{name:'Queue YARA scan',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('YARA scan queued'));
