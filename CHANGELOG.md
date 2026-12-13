@@ -1,3 +1,7 @@
+## 1.233.0 — 2026-12-12
+
+1. [PR #2982](https://github.com/StealthCat/MrPatchy/pull/2982) — Let administrators review, create and revoke incident suppression records. The dialog targets one server and rejects a changed detection fingerprint. Notification delivery, attention counts and response permissions stay unchanged.
+
 ## 1.232.1 — 2026-12-12
 
 1. [PR #2980](https://github.com/StealthCat/MrPatchy/pull/2980) — Show which link-change action each listed boot or hotplug entry selects, including interface overrides, additional arguments and failure behavior. Distinguish custom programs and unverified targets from the stock action list. Use stored inspection data only.
