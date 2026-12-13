@@ -1524,9 +1524,10 @@ def validate_dbus_service_order(order,entries,missing,scope):
 
     A listed directory must name every captured top-level *.service entry under it exactly once, and nothing else;
     a missing directory has an empty listing, and every captured regular file in a listed directory is reduced.
-    Agents list only directories that are roots of the inventory scope, so an order for any other directory (which
-    would read as observed, possibly empty) is rejected and that directory stays unobserved."""
-    if not isinstance(order,dict) or any(d not in DBUS_SERVICE_DIRS or d not in scope for d in order):raise ValueError('Invalid D-Bus service order')
+    Only complete directory walks can report order, including a walk from a saved ancestor."""
+    if not isinstance(order,dict) or any(d not in DBUS_SERVICE_DIRS or not any(
+            d==root or d.startswith(root+'/') for root in scope) for d in order):
+        raise ValueError('Invalid D-Bus service order')
     for directory,names in order.items():
         if not isinstance(names,list) or len(names)>DBUS_LISTING_LIMIT or not all(isinstance(n,str) for n in names) or len(set(names))!=len(names):
             raise ValueError('Invalid D-Bus service order')
@@ -2666,6 +2667,15 @@ def validate(inventory,*,entry_limit=None):
 
 
     if 'lighttpd_dpkg' in inventory:validate_lighttpd_dpkg(inventory['lighttpd_dpkg'],entries)
+    if 'dbus_host' in inventory:
+        from .dbus_provenance import service_path
+        host=inventory['dbus_host']
+        records=host.get('rpm') if isinstance(host,dict) else None
+        paths={e['path'] for e in entries if e['kind']=='regular' and service_path(e['path'])}
+        if ('startup_dpkg' in inventory or not paths or not isinstance(records,dict)
+                or set(host)!={'rpm'} or len(records)>32 or set(records)-paths or any(
+                    v is not None and (not isinstance(v,str) or not re.fullmatch('[a-f0-9]{64}',v)) for v in records.values())):
+            raise ValueError('Invalid D-Bus package evidence')
     if 'dbus_service_order' in inventory:validate_dbus_service_order(inventory['dbus_service_order'],entries,missing,scope)
     if inventory['state']=='collected' and (gaps or inventory['skipped']):raise ValueError('Persistence coverage contradicts collected state')
 

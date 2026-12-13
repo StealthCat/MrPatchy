@@ -1,8 +1,9 @@
 """Bind optional package reports to the files hashed in one startup receipt."""
-from . import (strongswan_provenance, cloud_init_provenance, collectd_provenance, exim_provenance, fail2ban_provenance,
+from . import (dbus_provenance, strongswan_provenance, cloud_init_provenance, collectd_provenance, exim_provenance, fail2ban_provenance,
                gdm_provenance, tcp_wrappers_provenance)
 
 GROUPS = {
+    'dbus': (dbus_provenance, dbus_provenance.service_path),
     'strongswan': (strongswan_provenance, strongswan_provenance.config_path),
     'cloud_init': (cloud_init_provenance, cloud_init_provenance.script_path),
     'collectd': (collectd_provenance, collectd_provenance.collectd_path),
@@ -27,7 +28,8 @@ def evaluate(inventory):
     groups = inventory.get('startup_dpkg')
     if not groups:
         records = {}
-        for key, accepts in (('fail2ban_host', fail2ban_provenance.fail2ban_path),
+        for key, accepts in (('dbus_host', dbus_provenance.service_path),
+                             ('fail2ban_host', fail2ban_provenance.fail2ban_path),
                              ('ipsec_host', strongswan_provenance.config_path),
                              ('cloud_init_host', cloud_init_provenance.script_path)):
             host = inventory.get(key, {})
@@ -39,7 +41,7 @@ def evaluate(inventory):
                 if entry['kind'] != 'regular' or not accepts(path):
                     continue
                 status = 'unknown'
-                basis = 'rpm_unavailable' if owners is None else 'rpm_unlisted'
+                basis = 'rpm_unavailable' if owners is None or key=='dbus_host' else 'rpm_unlisted'
                 if owners and path in owners:
                     status, basis = 'unverifiable', 'rpm_owned'
                     if owners[path]:
