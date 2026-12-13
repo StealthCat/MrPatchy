@@ -2581,7 +2581,7 @@ def trim_startup_packages(report):
     for entry in inventory.get('entries',()):
         if 'rsnapshot_nested' in entry and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del entry['rsnapshot_nested']
-    for key in ('rsnapshot_timers', 'rsnapshot_alternates', 'rsnapshot_package', 'pam_stack', 'haproxy_host', 'exim_host', 'tuned', 'mercurial', 'lvm_rpm', 'request_key_rpm', 'syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
+    for key in ('rsnapshot_timers', 'rsnapshot_alternates', 'git_package', 'rsnapshot_package', 'pam_stack', 'haproxy_host', 'exim_host', 'tuned', 'mercurial', 'lvm_rpm', 'request_key_rpm', 'syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
         if key in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory[key]
 
@@ -3536,11 +3536,15 @@ def rsnapshot_alternates(report,deadline):
 
 
 def rsnapshot_package(report,digest,deadline):
+    startup_config_package(report,'rsnapshot',RSNAPSHOT_CONF,digest,deadline)
+
+
+def startup_config_package(report,name,path,digest,deadline):
     if not digest or time.monotonic()>=deadline:return
     rpm=_bridge().rpm_backend()
-    files={RSNAPSHOT_CONF:digest}
+    files={path:digest}
     evidence=startup_file_rpm(files,deadline,files.__contains__,1) if rpm else dpkg_evidence(files,deadline,1)
-    report['rsnapshot_package']={'backend':'rpm' if rpm else 'dpkg','packages':evidence}
+    report[name+'_package']={'backend':'rpm' if rpm else 'dpkg','packages':evidence}
 
 
 def rsnapshot_include_path(value):
@@ -7936,6 +7940,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
     startup_md5={}
     ifplugd_md5={}
     hg_data={};hg_dirs=set();hg_size=0
+    git_digests={}
     rsnapshot_digests={}
     pam_stacks={};pam_md5={}
     haproxy_env={};haproxy_md5={}
@@ -8156,6 +8161,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 raise TimeoutError('Persistence inventory byte budget exhausted')
             entry_bytes+=encoded_size
             report['entries'].append(row)
+            if 'git_config' in row:git_digests[str(path)]=package_md5(bytes(content)).hexdigest()
             if 'rsnapshot' in row:rsnapshot_digests[str(path)]=package_md5(bytes(content)).hexdigest()
             if fail2ban and row['kind']=='regular':fail2ban_reports.append(row['fail2ban'])
             if alt_kind and row['kind']=='regular':
@@ -8311,6 +8317,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
     if support_reports:report["fail2ban_support"]=support_reports
     if action_reports:report["fail2ban_actions"]=action_reports
     if cron_jobs:rsnapshot_alternates(report,deadline)
+    if git_digests:startup_config_package(report,'git',GIT_SYSTEM_CONFIG,git_digests[GIT_SYSTEM_CONFIG],deadline)
     if rsnapshot_digests:
         rsnapshot_package(report,rsnapshot_digests[RSNAPSHOT_CONF],deadline)
         timers=rsnapshot_timers(deadline)

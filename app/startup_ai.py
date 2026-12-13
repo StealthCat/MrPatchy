@@ -231,6 +231,21 @@ def file_review(s, host_id, inventory):
         if item['path'] == persistence.RSNAPSHOT_CONF and 'rsnapshot_package' in inventory:
             from . import rsnapshot_review
             compact['rsnapshot'] = rsnapshot_review.advisory(inventory)
+        if item['path'] == persistence.GIT_SYSTEM_CONFIG and 'git_package' in inventory:
+            from . import config_origin
+            from .startup_inventory import git_system_state, git_system_view
+            entry = next(e for e in inventory['entries'] if e['path'] == item['path'])
+            features = {'configuration_origin': config_origin.origin(inventory, entry, 'git', item['path']),
+                        'program_origin': 'not_assessed', 'authorizes_response': False, 'complete': False}
+            if git_system_state(entry) == 'parsed':
+                view = git_system_view(entry)
+                commands = view['executions']
+                features.update(complete=view['complete'], possible_commands=len(commands),
+                                shell_commands=sum(bool(c['via_shell']) for c in commands),
+                                conditional=sum(bool(c['conditional']) for c in commands),
+                                from_includes=sum(c['file'] != item['path'] for c in commands),
+                                transport_risks=len(view['transport_risks']))
+            compact['git_system'] = features
         if item['path'] in pam_review:
             compact['pam_session'] = pam_review[item['path']]
         if item['path'] in ha_review:

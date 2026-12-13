@@ -3961,6 +3961,9 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         if state:row['rsnapshot_state']=state
         if state=='parsed':row['rsnapshot']=rsnapshot_view(entry)
         state=git_system_state(entry)
+        if state and 'git_package' in inventory:
+            from . import config_origin
+            row['git_origin']=config_origin.origin(inventory,entry,'git',persistence.GIT_SYSTEM_CONFIG)
         if state:row['git_system_state']=state
         if state=='parsed':row['git_system']=git_system_view(entry)
         state=haproxy_state(entry)

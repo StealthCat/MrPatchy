@@ -2838,6 +2838,9 @@ def validate(inventory,*,entry_limit=None):
     if 'rsnapshot_package' in inventory:
         from . import rsnapshot_review
         rsnapshot_review.validate(inventory)
+    if 'git_package' in inventory:
+        from . import config_origin
+        config_origin.validate(inventory,'git',GIT_SYSTEM_CONFIG,'git_config')
     if 'pam_stack' in inventory:
         from . import pam_inventory
         pam_inventory.validate(inventory)
