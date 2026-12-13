@@ -1,3 +1,7 @@
+## 1.286.0 — 2026-12-13
+
+1. [PR #3101](https://github.com/StealthCat/MrPatchy/pull/3101) — Compare one selected resolution with fresh Debian or Ubuntu source versions across installed architectures. Pin identity and version evidence during paging and recheck inventory on export. Restore the two missing incident-case administrator role expectations (#3100).
+
 ## 1.285.0 — 2026-12-13
 
 1. [PR #3098](https://github.com/StealthCat/MrPatchy/pull/3098) — Show loaded systemd timer relationships for rsnapshot-named services and eligible direct level checks. Keep command arguments out of timer evidence and distinguish active timers from execution history.
