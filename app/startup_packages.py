@@ -1,8 +1,9 @@
 """Bind optional package reports to the files hashed in one startup receipt."""
-from . import (collectd_provenance, exim_provenance, fail2ban_provenance,
+from . import (cloud_init_provenance, collectd_provenance, exim_provenance, fail2ban_provenance,
                gdm_provenance, tcp_wrappers_provenance)
 
 GROUPS = {
+    'cloud_init': (cloud_init_provenance, cloud_init_provenance.script_path),
     'collectd': (collectd_provenance, collectd_provenance.collectd_path),
     'exim': (exim_provenance, exim_provenance.exim_path),
     'fail2ban': (fail2ban_provenance, fail2ban_provenance.fail2ban_path),
@@ -25,12 +26,15 @@ def evaluate(inventory):
     groups = inventory.get('startup_dpkg')
     if not groups:
         records = {}
-        host = inventory.get('fail2ban_host', {})
-        if 'rpm' in host:
+        for key, accepts in (('fail2ban_host', fail2ban_provenance.fail2ban_path),
+                             ('cloud_init_host', cloud_init_provenance.script_path)):
+            host = inventory.get(key, {})
+            if 'rpm' not in host:
+                continue
             owners = host['rpm']
             for entry in inventory['entries']:
                 path = entry['path']
-                if entry['kind'] != 'regular' or not fail2ban_provenance.fail2ban_path(path):
+                if entry['kind'] != 'regular' or not accepts(path):
                     continue
                 status = 'unknown'
                 basis = 'rpm_unavailable' if owners is None else 'rpm_unlisted'
