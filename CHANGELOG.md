@@ -1,3 +1,7 @@
+## 1.246.0 — 2026-12-13
+
+1. [PR #3017](https://github.com/StealthCat/MrPatchy/pull/3017) — Trace lighttpd commands through configuration links to their defining files, show dpkg and RPM evidence, and limit manual advisory context to categories.
+
 ## 1.245.0 — 2026-12-13
 
 1. [PR #3015](https://github.com/StealthCat/MrPatchy/pull/3015) — Use the observed CUPS scheduler UID to evaluate backend accounts. Show class counts, scoped alternate backend evidence and package comparisons. Keep queue names and device URIs out of advisory summaries.

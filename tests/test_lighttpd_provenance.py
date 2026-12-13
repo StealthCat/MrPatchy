@@ -241,7 +241,9 @@ def test_agent_reports_a_failed_query_without_output(tmp_path, monkeypatch, erro
 
 def test_agent_does_not_query_dpkg_on_rpm_hosts(tmp_path, monkeypatch):
     _, calls, report = walk(tmp_path, monkeypatch, rpm=True)
-    assert calls == [] and 'lighttpd_dpkg' not in report
+    assert len(calls)==1 and calls[0][0][:3]==['rpm','--noplugins','-q']
+    assert calls[0][0][-2:]==['--','lighttpd']
+    assert 'lighttpd_dpkg' not in report and report['lighttpd_rpm'] is None
 
 
 def test_agent_refuses_more_files_than_the_contract_accepts(monkeypatch):
@@ -371,3 +373,35 @@ def test_startup_files_api_shows_the_provenance_on_the_lighttpd_row(admin):
     assert provenance['state'] == 'evaluated'
     assert provenance['records'][FCGI]['provenance'] == 'modified'
     assert provenance['authorizes_response'] is False
+
+
+def test_rpm_origins_follow_only_observed_links():
+    value = inventory()
+    value['lighttpd_rpm'] = {FCGI:'a'*64,CONF:sha(MAIN_TEXT)}
+    result = view_of(value)['provenance']
+    assert result['records'][CONF]['basis']=='rpm_local_match'
+    assert result['records'][CUSTOM]['provenance']=='unknown'
+    command = next(c for c in result['commands'] if c['source']==FCGI_LINK)
+    assert command['defined_in']==FCGI and command['file_basis']=='rpm_local_mismatch'
+    for bad in ({FCGI_LINK:'a'*64},{CONF:'private'}, {'/etc/shadow':None}):
+        with pytest.raises(ValueError):
+            persistence.validate({**value,'lighttpd_rpm':bad})
+    with pytest.raises(ValueError):
+        persistence.validate({**value,'lighttpd_dpkg':evidence()})
+
+
+def test_explicit_lighttpd_review_uses_only_categories(admin):
+    import time
+    from app import startup_ai
+    from app.db import Host, Session
+    from app.incidents import Inspection
+    value = inventory(evidence())
+    with Session() as session:
+        session.add(Host(id='light',name='light',address='192.0.2.1',fingerprint='test'))
+        session.add(Inspection(id='light-report',host_id='light',created=time.time()-1,report={'persistence':value}))
+        session.commit()
+        plan = startup_ai.file_review(session,'light',value)
+    items = {row['path']:row for row in plan['items']}
+    assert items[CUSTOM]['package_origin']['provenance']=='custom'
+    assert items[CUSTOM]['lighttpd_commands'][0]['kind']=='piped_logger'
+    assert 'logship' not in repr(plan) and 'php-cgi' not in repr(plan)
