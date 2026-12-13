@@ -10,7 +10,7 @@ Choose **Preview changes**, inspect the membership totals and select a server to
 
 ## Scope and limits
 
-These groups describe the fleet. They grant no access and do not change the targets or approvals of queued operations. Existing global roles and execution rules continue to apply. There is no database migration. An installation without stored groups starts with an empty list.
+Groups grant no access on their own. Administrators can require continued membership when issuing a server-scoped service token. A server leaving that group loses visibility and any pending refresh from that token is cancelled at dispatch. Joining a group cannot extend a token beyond the servers selected at issuance. Existing global roles and execution rules continue to apply. There is no database migration. An installation without stored groups starts with an empty list.
 
 The administrator API reads the current list with `GET /api/asset-groups`. Send the replacement list as `groups`, the current `expected_revision` and an optional `host_id` to `POST /api/asset-groups/review`. Submit the same body plus the returned `review` digest to `PUT /api/asset-groups`. An empty list removes all definitions. The list is limited to 50 groups and 24,000 bytes of canonical JSON. A static group accepts at most 500 IDs. A rule group accepts at most 20 conditions. Member samples show the first 200 per group by server ID. A malformed saved configuration blocks replacement.
 

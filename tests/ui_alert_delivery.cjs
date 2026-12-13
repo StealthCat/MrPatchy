@@ -18,8 +18,8 @@ module.exports=async(page,capture)=>{
  ]});
  const label='Distribution upgrade available: Debian 12 to 13';
  let hold=null;const alerts=async route=>{if(hold&&new URL(route.request().url()).searchParams.get('offset'))await hold;reads.push('alerts');const offset=Number(new URL(route.request().url()).searchParams.get('offset')||0);pendingOffsets.push(offset);
-  const all=paged?Array.from({length:51},(_,i)=>row('p'+i,1,'',i===50?'oldest-row':'stale')):[{...row('a1',4,'ConnectError <svg onload=window.__deliveryInjected=true>','stale <img src=x onerror=window.__deliveryInjected=true>'),host_id:'upgrade-host'}];
-  return route.fulfill({json:{items:all.slice(offset,offset+50),offset,limit:50,total:all.length,failing:paged?0:(4>=limit?1:0),failed_attempts:limit}});};
+  const all=paged?Array.from({length:51},(_,i)=>row('p'+i,i===50?20:1,'',i===50?'oldest-row':'stale')):[{...row('a1',4,'ConnectError <svg onload=window.__deliveryInjected=true>','stale <img src=x onerror=window.__deliveryInjected=true>'),host_id:'upgrade-host'}];
+  return route.fulfill({json:{items:all.slice(offset,offset+50),mapped_attempt_limit:paged?20:null,offset,limit:50,total:all.length,failing:paged?0:(4>=limit?1:0),failed_attempts:limit}});};
  const config=route=>{reads.push('config');return route.fulfill({json:unreadable?{channel:'webhook',password_configured:false,token_configured:false,unreadable:true}:{enabled:true,channel:'webhook',url:'https://hooks.example.test/secret-path',token_configured:true,password_configured:false,unreadable:false}});};
  // #1172: the threshold endpoint is the only write this page may make.
  const threshold=async route=>{if(route.request().method()==='PUT'){const body=route.request().postDataJSON();saves.push(body);if(body.expected_failed_attempts!==limit)return route.fulfill({status:409,json:{detail:'Alert delivery threshold changed; reload it before editing'}});limit=body.failed_attempts;}else reads.push('threshold');return route.fulfill({json:{failed_attempts:limit,default:3,minimum:1,maximum:20}});};
@@ -51,6 +51,7 @@ module.exports=async(page,capture)=>{
   await field.fill('9'); // paging replaces only the alert list, so unsaved form input survives
   await page.getByRole('button',{name:'Next alerts',exact:true}).click();await page.getByText('Showing 51–51 of 51, newest first. Acknowledge alerts from the Operations panel.',{exact:true}).waitFor();
   assert.equal(pendingOffsets.at(-1),50);assert.equal(await page.locator('#pending-deliveries tbody tr').count(),1);assert.match(await page.locator('#pending-deliveries tbody').textContent(),/oldest-row/);
+  await page.getByText('Retry limit reached',{exact:true}).waitFor();
   assert.equal(await field.inputValue(),'9');assert.equal(await page.evaluate(()=>document.activeElement?.textContent),'Undelivered open alerts');
   for(const width of [320,768,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await capture('alert-delivery-paged-'+width);}
   // Review of #1181: a page response still in flight when a threshold save re-renders the page must not

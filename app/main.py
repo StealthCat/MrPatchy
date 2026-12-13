@@ -3189,6 +3189,7 @@ def pending_alert_deliveries(offset:int=Query(0,ge=0,le=1_000_000),user=Depends(
         query=select(operations.Alert).where(operations.Alert.state=='open',operations.Alert.notified==0)
         rows=s.scalars(query.order_by(operations.Alert.created.desc(),operations.Alert.id).offset(offset).limit(limit)).all()
         return {'items':[object_dict(a,('message',)) for a in rows],'offset':offset,'limit':limit,
+                'mapped_attempt_limit':operations.mapping_limit(notification_config(s)),
                 'total':delivery.undelivered_count(s),'failing':delivery.failing_count(s,attempts),'failed_attempts':attempts}
 @app.post('/api/operations/alerts/{alert_id}/ack')
 def acknowledge_alert(alert_id:str,user=Depends(admin_user)):

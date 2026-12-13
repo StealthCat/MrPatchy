@@ -5,6 +5,7 @@ import re
 import secrets
 import time
 
+from fastapi import HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import Double, String, case, or_, select, update
 from sqlalchemy.orm import Mapped, mapped_column
@@ -41,6 +42,7 @@ class ServiceToken(Base):
 
 class IssueToken(BaseModel):
     model_config = {'extra': 'forbid', 'str_strip_whitespace': True}
+    group_id: str | None = Field(default=None, pattern=r'^[a-z0-9][a-z0-9._:-]{0,31}$')
     allow_refresh: bool = Field(default=False, strict=True)
     host_ids: list[str] | None = Field(default=None, min_length=1, max_length=100)
     name: str = Field(min_length=1, max_length=80, pattern=r'^[^\x00-\x1f\x7f]+$')
@@ -55,10 +57,12 @@ class RotateToken(BaseModel):
     overlap_seconds: int = Field(strict=True, ge=0, le=MAX_OVERLAP)
 
 
-def scope(ids=None, refresh=False):
+def scope(ids=None, refresh=False, group=None):
     result = {'role': 'viewer', 'methods': ['GET'], 'routes': sorted(READ_ROUTES)}
     if ids is not None:
         result['host_ids'] = ids
+    if group and ids:
+        result['group_id'] = group
     if refresh and ids:
         result['post_routes'] = [REFRESH_ROUTE]
         result['methods'].append('POST')
@@ -68,9 +72,9 @@ def scope(ids=None, refresh=False):
 _SCOPE = 'service-hosts:'
 
 
-def _scoped_id(digest, ids, refresh=False):
+def _scoped_id(digest, ids, refresh=False, group=None):
     # Previous servers reject the non-hex prefix. Missing scope cannot become fleet access.
-    binding = json.dumps([digest, ids], separators=(',', ':')).encode()
+    binding = json.dumps([digest, ids] if group is None else [digest, ids, group], separators=(',', ':')).encode()
     return ('r' if refresh else 's') + hashlib.sha256(binding).hexdigest()[:31]
 
 
@@ -78,11 +82,28 @@ def _selection(row, saved):
     if not row.id.startswith(('s','r')):
         return None
     ids = saved.get('host_ids') if isinstance(saved, dict) else None
+    group = saved.get('group_id') if isinstance(saved, dict) else None
+    if group is not None and (not isinstance(group, str) or not re.fullmatch('[a-z0-9][a-z0-9._:-]{0,31}', group)):
+        return []
     if (not isinstance(ids, list) or not 1 <= len(ids) <= 100
             or any(not isinstance(i, str) or not 1 <= len(i) <= 36 for i in ids)
-            or ids != sorted(set(ids)) or _scoped_id(row.secret_hash, ids, row.id.startswith('r')) != row.id):
+            or ids != sorted(set(ids)) or _scoped_id(row.secret_hash, ids, row.id.startswith('r'), group) != row.id):
         return []
     return ids
+
+
+def _members(session, ids, group):
+    from . import asset_groups, asset_group_store
+
+    # Evaluate only approved candidates, even when the live rule matches the entire fleet.
+    try:
+        groups, _ = asset_group_store.load(session)
+        assets = dict(session.execute(select(Host.id, Host.asset).where(
+            Host.id.in_(ids), Host.enabled.is_(True), Host.deleted_at == 0)).all())
+        matches = asset_groups.membership(groups, {k: v or {} for k, v in assets.items()}).get(group, [])
+        return sorted(set(ids).intersection(matches))
+    except (HTTPException, ValueError, TypeError, AttributeError, KeyError):
+        return []
 
 
 def selection(session, token_id):
@@ -90,7 +111,10 @@ def selection(session, token_id):
         return None
     row = session.get(ServiceToken, token_id)
     saved = session.get(Setting, _SCOPE + token_id)
-    return _selection(row, saved.value) if row and saved else []
+    ids = _selection(row, saved.value) if row and saved else []
+    if ids and saved.value.get('group_id'):
+        return _members(session, ids, saved.value['group_id'])
+    return ids
 
 
 def _usable(now):
@@ -112,12 +136,15 @@ def public(row):
             'state': _state(row, time.time())}
 
 
-def _create(session, name, lifetime, now, ids=None, refresh=False):
+def _create(session, name, lifetime, now, ids=None, refresh=False, group=None):
     uid, secret = secrets.token_hex(16), secrets.token_urlsafe(32)
     row = ServiceToken(id=uid, name=name, secret_hash=token_hash(secret), created=now, expires=now + lifetime)
     if ids is not None:
-        row.id = _scoped_id(row.secret_hash, ids, refresh)
-        session.add(Setting(key=_SCOPE + row.id, value={'host_ids': ids}))
+        row.id = _scoped_id(row.secret_hash, ids, refresh, group)
+        saved = {'host_ids': ids}
+        if group:
+            saved['group_id'] = group
+        session.add(Setting(key=_SCOPE + row.id, value=saved))
     session.add(row)
     return row, f'mpst_{row.id}.{secret}'
 
@@ -133,11 +160,13 @@ def issue(session, body, actor):
         found = session.scalars(select(Host.id).where(Host.id.in_(ids), Host.enabled.is_(True), Host.deleted_at == 0))
         if sorted(found) != ids:
             raise ValueError('Only enabled servers can be selected.')
+    if 'group_id' in body.model_fields_set and (not body.group_id or not ids or _members(session, ids, body.group_id) != ids):
+        raise ValueError('Select enabled servers that currently belong to the chosen asset group.')
     if body.allow_refresh and ids is None:
         raise ValueError('Refresh requires an explicit server selection.')
-    row, token = _create(session, body.name, body.expires_in_seconds, time.time(), ids, body.allow_refresh)
+    row, token = _create(session, body.name, body.expires_in_seconds, time.time(), ids, body.allow_refresh, body.group_id)
     audit(session, 'service token created', f'{row.id} by {actor}')
-    return {**public(row), 'token': token, 'scope': scope(ids, body.allow_refresh)}
+    return {**public(row), 'token': token, 'scope': scope(ids, body.allow_refresh, body.group_id)}
 
 
 def rotate(session, token_id, body, actor):
@@ -162,16 +191,22 @@ def rotate(session, token_id, body, actor):
     ids = selection(session, token_id)
     if ids == []:
         return 409, None
-    row, token = _create(session, old.name, body.expires_in_seconds, now, ids, old.id.startswith('r'))
+    group = None
+    if ids:
+        saved = session.get(Setting, _SCOPE + token_id).value
+        ids = _selection(old, saved)
+        group = saved.get('group_id')
+    row, token = _create(session, old.name, body.expires_in_seconds, now, ids, old.id.startswith('r'), group)
     audit(session, 'service token rotated', f'{token_id} -> {row.id} by {actor}')
-    return 201, {**public(row), 'token': token, 'scope': scope(ids, old.id.startswith('r')), 'replaces': public(old)}
+    return 201, {**public(row), 'token': token, 'scope': scope(ids, old.id.startswith('r'), group), 'replaces': public(old)}
 
 
 def list_tokens(session, limit, offset):
     rows = session.execute(select(ServiceToken, Setting.value).outerjoin(
         Setting, Setting.key == _SCOPE + ServiceToken.id).order_by(
         ServiceToken.created.desc(), ServiceToken.id).offset(offset).limit(limit))
-    return [public(row) | {'scope': scope(_selection(row, ids), row.id.startswith('r'))} for row, ids in rows]
+    return [public(row) | {'scope': scope(_selection(row, ids), row.id.startswith('r'),
+                                         ids.get('group_id') if isinstance(ids, dict) else None)} for row, ids in rows]
 
 
 def revoke(session, token_id, actor):

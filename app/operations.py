@@ -460,6 +460,15 @@ def delivery_error(error):
     if isinstance(code,int):reason+=' (SMTP %d)'%code
     return reason[:120]
 
+MAPPED_ATTEMPT_LIMIT = 20
+
+
+def mapping_limit(cfg):
+    if cfg and cfg.get('channel', 'webhook') == 'webhook' and 'mapping' in cfg:
+        return MAPPED_ATTEMPT_LIMIT
+    return None
+
+
 def deliver_one():
     # Administrators explicitly configure/enable delivery. Never send in tests.
     with Session() as s:
@@ -470,7 +479,12 @@ def deliver_one():
         try:cfg=json.loads(unseal(setting.value['encrypted']))
         except Exception:return
         if not isinstance(cfg,dict) or not cfg.get('enabled'):return
-        alert=next((row for row in s.scalars(select(Alert).where(Alert.state=='open',Alert.notified==0).order_by(Alert.attempted).limit(200)) if time.time()-row.attempted>=min(3600,30*2**min(row.attempts,7))),None)
+        pending_alerts=select(Alert).where(Alert.state=='open',Alert.notified==0)
+        limit=mapping_limit(cfg)
+        if limit is not None:
+            pending_alerts=pending_alerts.where(Alert.attempts < limit)
+        alert=next((row for row in s.scalars(pending_alerts.order_by(Alert.attempted).limit(200))
+                    if time.time()-row.attempted>=min(3600,30*2**min(row.attempts,7))),None)
         if not alert:return
         from . import alert_mappings
         # Snapshot before releasing the transaction. A reopened alert reuses the same row.
