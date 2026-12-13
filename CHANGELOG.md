@@ -1,3 +1,7 @@
+## 1.301.2 — 2026-12-13
+
+1. [PR #3142](https://github.com/StealthCat/MrPatchy/pull/3142) — Disable Git newline conversion for three pinned Ubuntu autofs fixtures. Preserve the original byte streams and digest checks.
+
 ## 1.301.1 — 2026-12-13
 
 1. [PR #3139](https://github.com/StealthCat/MrPatchy/pull/3139) — Compare real argv, backup copies and pre-hook failures for supplied relative and absolute rsnapshot includes. Record native Linux file and systemd acceptance.

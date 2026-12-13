@@ -1,0 +1,4 @@
+# SHA-256 comparisons require the original Ubuntu maintainer template bytes.
+autofs_5.1.9-1ubuntu4.1/auto.master -text
+autofs_5.1.9-1ubuntu4.1/autofs.conf -text
+autofs_5.1.9-1ubuntu4.1/default_autofs -text
