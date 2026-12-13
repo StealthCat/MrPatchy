@@ -692,22 +692,25 @@ LVM_PROVENANCE_GAPS=24
 
 
 def lvm_provenance_view(inventory,assessment):
-    """Package provenance of the LVM cascade files from agent dpkg-query evidence (#1599 increment 7).
+    """Package provenance of the LVM cascade files from agent dpkg-query or RPM evidence (#1599).
 
-    ``state`` is ``not_reported`` (older agent, or a host without a dpkg database), ``query_failed``,
-    ``too_many_files`` or ``evaluated``. ``records`` come from app/lvm_provenance: custom, modified,
+    ``state`` is ``not_reported``, ``query_failed``, ``too_many_files`` or ``evaluated``.
+    ``records`` come from app/lvm_provenance: custom, modified,
     unverifiable or unknown, never ``verified_default``. ``settings`` says which file and class each
     program or library setting comes from, and ``review`` lists the settings named in a file whose bytes
     are not shown to match the package. Never a safety verdict and never authorizes a response."""
-    data=inventory.get('lvm_dpkg')
+    rpm='lvm_rpm' in inventory
+    data=inventory.get('lvm_rpm' if rpm else 'lvm_dpkg')
     base={'records':{},'settings':[],'review':[],'complete':False,'gaps':[],'safety':'not_assessed','authorizes_response':False}
+    if rpm:base['backend']='rpm'
     if data is None:
-        return {**base,'state':'not_reported','gaps':[{'code':'provenance_not_reported','detail':'The agent did not report package-database evidence for LVM configuration files (older agent or a host without dpkg).'}]}
+        return {**base,'state':'not_reported','gaps':[{'code':'provenance_not_reported','detail':'The agent did not report package-database evidence for LVM configuration files.'}]}
     if data['error'] is not None:
-        return {**base,'state':data['error'],'gaps':[{'code':data['error'],'detail':'dpkg-query evidence for LVM configuration files was not collected.'}]}
+        return {**base,'state':data['error'],'gaps':[{'code':data['error'],'detail':('RPM' if rpm else 'dpkg-query')+' evidence for LVM configuration files was not collected.'}]}
     sha={e['path']:e['sha256'] for e in inventory['entries'] if 'lvm' in e}
     files=[{'path':f['path'],'sha256':sha[f['path']],'md5':f['md5']} for f in data['files']]
-    result=lvm_provenance.evaluate(files,data['search'],data['packages'])
+    evaluate=lvm_provenance.evaluate_rpm if rpm else lvm_provenance.evaluate
+    result=evaluate(files,data['search'],data['packages'])
     origins=lvm_provenance.setting_origins(assessment,result)
     records={r['path']:{k:r.get(k) for k in ('provenance','basis','verification','lvm_file')}|{'gaps':[{'code':g['code'],'detail':g['detail']} for g in r['gaps'][:8]]}
              for r in result['records']}

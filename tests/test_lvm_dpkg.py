@@ -141,7 +141,8 @@ def test_agent_reports_a_failed_query_without_output(tmp_path, monkeypatch, erro
 
 def test_agent_does_not_query_dpkg_on_rpm_hosts(tmp_path, monkeypatch):
     _, calls, report = walk(tmp_path, monkeypatch, rpm=True)
-    assert calls == [] and 'lvm_dpkg' not in report
+    assert calls and all(args[:3]==['rpm','--noplugins','-qf'] for args,_ in calls)
+    assert 'lvm_dpkg' not in report and report['lvm_rpm']['error']=='query_failed'
 
 
 def test_agent_refuses_more_files_than_the_contract_accepts(monkeypatch):

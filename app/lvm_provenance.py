@@ -75,6 +75,14 @@ def _describe(path: str) -> str:
     return 'host_tag'
 
 
+def evaluate_rpm(files, searches, packages):
+    """Classify the same cascade using local RPM ownership and digest evidence."""
+    from app import rpm_provenance
+    return rpm_provenance.evaluate(
+        files, searches, packages, schema=SCHEMA, contract_version=CONTRACT_VERSION, max_files=MAX_FILES,
+        accepts_path=lvm_path, label='LVM configuration', role_key='lvm_file', describe=_describe)
+
+
 def evaluate(files: Any, search: Any, packages: Any) -> dict[str, Any]:
     """Classify each observed LVM cascade file.
 

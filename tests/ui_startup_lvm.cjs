@@ -52,11 +52,14 @@ module.exports=async(page,capture)=>{
   assert.match(files,/\/etc\/lvm\/lvmlocal\.conf\s+lvmlocal\.conf\s+Package-owned, not verified/);
   assert.match(await tagged.locator('.startup-lvm-review').innerText(),/Review 1 setting named in a file that is not a verified package default: global\/thin_check_executable\. These programs and libraries run as root\./);
   assert.match(await tagged.locator('.startup-lvm-provenance').innerText(),/The package evidence for the LVM files is incomplete.*not whether its settings are safe, and it never authorizes a response/s);
+  const rpm=await page.evaluate(record=>startupLvmProvenance({...record,backend:'rpm'}),TAGGED.provenance);
+  assert.match(rpm,/RPM reports no package/);assert.match(rpm,/digest matches the local RPM database/);
+  assert.doesNotMatch(rpm,/dpkg|md5/);
   await tagged.locator('.startup-lvm-provenance-gaps summary').click();
   assert.match(await tagged.locator('.startup-lvm-provenance-gaps').innerText(),/<img src=x onerror=window\.__lvmInjected=true> gap \/etc\/lvm\/<b>lvm_x<\/b>\.conf/);
   assert.equal(await page.locator('.startup-lvm-provenance b').count(),0);
   const bad=page.locator('article.startup-file').filter({has:page.getByRole('heading',{name:'/etc/lvm/lvm.conf.rejected',exact:true})});
-  assert.match(await bad.locator('.startup-lvm-provenance').innerText(),/Package provenance: not reported\. This agent version or host did not report dpkg evidence for LVM configuration files.*The program settings above are evaluated either way\./s);
+  assert.match(await bad.locator('.startup-lvm-provenance').innerText(),/Package provenance: not reported\. This agent did not report dpkg or RPM evidence for LVM configuration files.*The program settings above are evaluated either way\./s);
   assert.equal(await bad.locator('.startup-lvm-provenance-files').count(),0);
   const first=page.locator('article.startup-file').filter({has:page.getByRole('heading',{name:'/etc/lvm/lvm.conf',exact:true})});
   assert.match(await first.innerText(),/Origin: not assessed/);assert.equal(await first.locator('.startup-lvm-provenance').count(),0);
