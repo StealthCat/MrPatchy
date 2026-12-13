@@ -18,6 +18,12 @@ if URL.startswith('sqlite'):
         conn.execute('PRAGMA foreign_keys=ON')
 Session = sessionmaker(engine, expire_on_commit=False)
 class Base(DeclarativeBase): pass
+class SchedulerOwnership(Base):
+    __tablename__ = 'scheduler_ownership'
+    role: Mapped[str] = mapped_column(String(32), primary_key=True)
+    record: Mapped[dict] = mapped_column(JSON)
+
+
 class Setting(Base):
     __tablename__ = 'settings'
     key: Mapped[str] = mapped_column(String(80), primary_key=True)
@@ -204,6 +210,11 @@ def init():
         if connection.dialect.name=='sqlite':
             connection.execute(text('SELECT name FROM sqlite_master LIMIT 1')).all()
         Base.metadata.create_all(connection)
+        if connection.dialect.name in ('mysql', 'mariadb'):
+            from sqlalchemy.dialects.mysql import insert
+            from .ha_ownership import new_record
+            seed = insert(SchedulerOwnership.__table__).values(role='scheduler', record=new_record())
+            connection.execute(seed.on_duplicate_key_update(role=SchedulerOwnership.role))
         host_columns={column['name'] for column in inspect(connection).get_columns('hosts')}
         for name,definition in (('enabled','BOOLEAN NOT NULL DEFAULT 1'),('deleted_at','DOUBLE NOT NULL DEFAULT 0'),('lifecycle_revision',"VARCHAR(36) NOT NULL DEFAULT ''")):
             if name not in host_columns:

@@ -11,6 +11,8 @@ class Lock:
     def __init__(self,name):
         self.name='mrpatchy:'+hashlib.sha256((str(lock_engine.url.database)+':'+name).encode()).hexdigest()[:48]
         self.local=threading.Lock();self.resource=None
+        self.scheduler = name == 'scheduler'
+        self.scheduler_token = None
     def acquire(self,blocking=True,wait=None):
         """Acquire the lock; `wait` (seconds) bounds a blocking acquisition."""
         deadline=None if wait is None else time.monotonic()+max(0,wait)
@@ -23,6 +25,10 @@ class Lock:
                 connection=resource=lock_engine.connect()
                 if connection.execute(text('SELECT GET_LOCK(:name,:wait)'),{'name':self.name,'wait':(3600 if deadline is None else min(3600,max(0,int(deadline-time.monotonic())))) if blocking else 0}).scalar()!=1:
                     connection.close();self.local.release();return False
+                if self.scheduler:
+                    from .scheduler_fence import elect
+                    self.scheduler_token = elect(connection, self.name)
+                    self.renew_at = time.monotonic() + 15
                 self.resource=connection
             else:
                 directory=DATA/'locks';directory.mkdir(exist_ok=True)
@@ -46,6 +52,12 @@ class Lock:
     def owned(self):
         if self.resource is None:return False
         if lock_engine.dialect.name in ('mysql','mariadb'):
+            if self.scheduler and self.scheduler_token is None:return False
+            if self.scheduler and time.monotonic() >= self.renew_at:
+                from .scheduler_fence import elect
+                self.scheduler_token = elect(self.resource, self.name, self.scheduler_token)
+                self.renew_at = time.monotonic() + 15
+                return True
             return self.resource.execute(text('SELECT IS_USED_LOCK(:name)=CONNECTION_ID()'),{'name':self.name}).scalar()==1
         return True
     def release(self):
@@ -56,7 +68,9 @@ class Lock:
             else:
                 try:fcntl.flock(self.resource,fcntl.LOCK_UN)
                 finally:self.resource.close()
-        finally:self.resource=None;self.local.release()
+        finally:
+            self.scheduler_token = None
+            self.resource=None;self.local.release()
     def __enter__(self):
         if not self.acquire():raise RuntimeError('Could not acquire worker lock')
         return self

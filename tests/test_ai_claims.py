@@ -862,6 +862,7 @@ def test_scheduler_reserves_capacity_for_newly_eligible_scoring(admin, monkeypat
             return future
 
     class SchedulerLock:
+        scheduler_token=None
         def __init__(self, name):
             assert name == 'scheduler'
 

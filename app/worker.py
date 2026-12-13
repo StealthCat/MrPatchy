@@ -1120,6 +1120,7 @@ def loop(role="embedded"):
 def periodic_ticks(now,state):
     """Isolate independent leader producers; retry failures without a hot loop."""
     from .worker_registry import IdentityLost
+    from . import scheduler_fence
     callbacks=(('patch schedules','scheduling','tick'),('scanner schedules','incidents','schedule_tick'),
                ('startup schedules','persistence','schedule_tick'),('incident AI plans','incidents','auto_plan_tick'),
                ('response monitoring','response_monitor','schedule_tick'),('service monitoring','service_monitor','schedule_tick'),
@@ -1133,14 +1134,18 @@ def periodic_ticks(now,state):
         try:
             callback=getattr(importlib.import_module('.'+module,__package__),attribute)
             began=time.perf_counter()
-            callback(now)
+            if module in ('repository_verification','plan_notifications','release_notifications'):
+                with scheduler_fence.independent():
+                    callback(now)
+            else:
+                callback(now)
             if name=='patch schedules' and now>=state.get('next_metrics',0):
                 state['next_metrics']=now+300
                 try:
                     from .patch_insights import sample
                     sample(now,time.perf_counter()-began)
                 except Exception:log.exception('Patch metrics sampling failed')
-        except IdentityLost:raise  # Control-plane identity loss must still stop admission.
+        except (IdentityLost, scheduler_fence.LeadershipLost):raise  # Control-plane identity loss must still stop admission.
         except Exception:
             failures=min(failures+1,5)
             delay=min(300,30*2**(failures-1))
@@ -1151,6 +1156,7 @@ def periodic_ticks(now,state):
 
 def _loop(reporter):
     from .worker_registry import IdentityLost,capacities
+    from . import scheduler_fence
     capacity=getattr(reporter,'capacity',None) or capacities()
     reserve_scoring_slot=getattr(reporter,'reserve_scoring',False)
     scoring_concurrency = getattr(reporter, 'scoring_concurrency', 1)
@@ -1185,6 +1191,9 @@ def _loop(reporter):
                 now=time.time()
                 if is_leader:
                     try:valid=leader.owned()
+                    except scheduler_fence.LeadershipLost as error:
+                        log.warning('Scheduler renewal stopped: %s', error)
+                        valid=False
                     except Exception:valid=False
                     if not valid:
                         try:leader.release()
@@ -1225,7 +1234,9 @@ def _loop(reporter):
                     ai_transport.close(wait=False)
                     continue
                 busy_hosts={host_id for _,host_id in active_jobs.values()}
-                if is_leader:periodic_ticks(now,tick_state)
+                if is_leader:
+                    with scheduler_fence.producing(leader.scheduler_token):
+                        periodic_ticks(now,tick_state)
                 with Session() as s:
                     busy_hosts.update(s.scalars(select(Job.host_id).where(Job.state.in_(operations.QUARANTINE_STATES))))
                     if is_leader and now-last_poll>=30:
@@ -1237,7 +1248,9 @@ def _loop(reporter):
                                 latest=s.scalar(select(Job).where(Job.host_id==h.id,Job.action=='refresh').order_by(Job.created.desc()))
                                 if not existing and (not latest or now-latest.created>300):
                                     # A full per-server queue must not abort the fleet-wide tick.
-                                    try:enqueue(s,h.id,'refresh')
+                                    try:
+                                        with scheduler_fence.producing(leader.scheduler_token):
+                                            enqueue(s,h.id,'refresh')
                                     except host_lifecycle.QueueFull:log.warning('Refresh not queued for host %s: server queue is full',h.id)
                         last_poll=now
                         operations.collect_alerts(observing_since=leader_since)
@@ -1330,6 +1343,12 @@ def _loop(reporter):
                         else:
                             ai_tasks[ai.submit(investigate_one,owner)]='triage';next_ai='scoring'
                     last_ai=now
+            except scheduler_fence.LeadershipLost as error:
+                log.warning('Stopping scheduler admission: %s', error)
+                if is_leader:
+                    is_leader=False
+                    try:leader.release()
+                    except Exception:log.exception('Scheduler release failed')
             except IdentityLost:
                 if is_leader:leader.release();is_leader=False
                 if hasattr(reporter,'id'):
