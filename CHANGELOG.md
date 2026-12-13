@@ -1,3 +1,7 @@
+## 1.301.3 — 2026-12-13
+
+1. [PR #3145](https://github.com/StealthCat/MrPatchy/pull/3145) — Drain destination input in the syslog-ng differential test and check clean shutdown. Use a private process group for bounded cleanup on failure.
+
 ## 1.301.2 — 2026-12-13
 
 1. [PR #3142](https://github.com/StealthCat/MrPatchy/pull/3142) — Disable Git newline conversion for three pinned Ubuntu autofs fixtures. Preserve the original byte streams and digest checks.
