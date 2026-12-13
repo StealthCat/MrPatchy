@@ -1,3 +1,7 @@
+## 1.295.0 — 2026-12-13
+
+1. [PR #3122](https://github.com/StealthCat/MrPatchy/pull/3122) — Offer a fixed selection of 1–100 enabled servers when issuing a viewer service token. Validate scope at use and rotation. Missing or changed scope cannot grant fleet access. Existing fleet readers are unchanged.
+
 ## 1.294.1 — 2026-12-13
 
 1. [PR #3120](https://github.com/StealthCat/MrPatchy/pull/3120) — Close SQLite source, snapshot and restore connections deterministically in the offline archive and recovery utilities. Verify cleanup with retained handles and injected inspection failures.
