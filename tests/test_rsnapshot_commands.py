@@ -238,3 +238,19 @@ def test_contract_is_pure_and_never_authorizes_response():
     assert not calls & {'open', 'exec', 'eval', '__import__'}
     result = assess(BASE)
     assert 'authorized' not in str(result).lower()
+
+
+def test_wide_repeated_includes_stop_before_claiming_a_complete_result(monkeypatch):
+    include = 'include_conf\t/etc/repeated.conf\n'
+    record = {'path': '/etc/repeated.conf', 'state': 'regular', 'text': 'retain\talpha\t6\n'}
+    for setting, limit, reason in [
+        ('MAX_FILE_VISITS', 3, 'file_visit_limit'),
+        ('MAX_EXPANDED_BYTES', len(BASE + include * 6), 'expanded_byte_limit'),
+        ('MAX_EXPANDED_STATEMENTS', 2, 'expanded_statement_limit'),
+    ]:
+        with monkeypatch.context() as patch:
+            patch.setattr(rc, setting, limit)
+            result = assess(BASE + include * 6, record)
+            assert result['complete'] is False
+            assert result['backup_commands_run'] == 'unknown'
+            assert result['gaps'][-1]['reason'] == reason
