@@ -5,6 +5,7 @@ import hashlib
 import importlib
 import json
 import logging
+import random
 import threading
 import time
 import uuid
@@ -432,11 +433,21 @@ class EventPollSchedule:
         self.due = {}
         self.waiting = set()
         self.following = set()
+        self.failures = {}
         self.cursor = None
 
     def completed(self, host_id, outcome, now):
         self.following.discard(host_id)
-        # Only a successful snapshot or drain opts a host into additional work.
+        self.due.pop(host_id, None)
+        if outcome == 'transport_failure':
+            # A full poll can supersede this retry. Keep the exponent until
+            # successful delivery, a guard refusal or removal from the fleet.
+            attempt = min(5, self.failures.get(host_id, 0) + 1)
+            self.failures[host_id] = attempt
+            ceiling = min(30, 2 ** attempt)
+            self.due[host_id] = now + random.uniform(ceiling / 2, ceiling)
+            return
+        self.failures.pop(host_id, None)
         if outcome == 'backlog':
             self.due[host_id] = now + 1
         elif outcome == 'caught_up' and self.interval < 30:
@@ -445,6 +456,8 @@ class EventPollSchedule:
     def full(self, hosts, active, pool):
         self.due.clear()
         self.waiting.clear()
+        hosts = tuple(hosts)
+        self.failures = {key:self.failures[key] for key in hosts if key in self.failures}
         for host_id in hosts:
             if host_id in active:
                 if host_id in self.following:
@@ -474,6 +487,15 @@ class EventPollSchedule:
                 break
 
 
+def event_transport(host,request,timeout):
+    # A lost acknowledgment is recovered by fetching current events, never
+    # by resending an ID list or repeating a control operation.
+    try:
+        return ssh.call(host,request,timeout=timeout)
+    except (ConnectionError,TimeoutError,EOFError) as error:
+        raise ssh.TransportUnavailable(str(error)) from error
+
+
 def drain_events(s,h,snapshot,max_batches=32,budget=10,ingested_ids=None):
     """Commit before acknowledgement; bounded catch-up without full inventories.
 
@@ -488,10 +510,10 @@ def drain_events(s,h,snapshot,max_batches=32,budget=10,ingested_ids=None):
             if ids!=[str(uuid.UUID(event['id'])) for event in events]:
                 raise ValueError('Committed observation IDs differ from the pending batch')
         else:ids=ingest_events(s,h,snapshot);s.commit()
-        ssh.call(h,{'action':'ack','ids':ids},timeout=max(1,deadline-time.monotonic()))
+        event_transport(h,{'action':'ack','ids':ids},timeout=max(1,deadline-time.monotonic()))
         if snapshot.get('spool',{}).get('pending',len(events))<=len(events):return 'caught_up'
         if index+1==max_batches or time.monotonic()>=deadline:return 'backlog'
-        snapshot=ssh.call(h,{'action':'events'},timeout=max(1,deadline-time.monotonic()))
+        snapshot=event_transport(h,{'action':'events'},timeout=max(1,deadline-time.monotonic()))
 
 
 def poll_host(host_id,events_only=False):
@@ -525,7 +547,7 @@ def _poll_active_host(host_id,events_only=False):
             try:
                 if events_only:
                     draining=True
-                    snapshot=ssh.call(h,{'action':'events'},timeout=4)
+                    snapshot=event_transport(h,{'action':'events'},timeout=4)
                     return drain_events(s,h,snapshot,max_batches=8,budget=4)
                 snapshot=ssh.call(h,{'action':'snapshot'})
                 ids=ingest(s,h,snapshot,include_inventory=locked)
@@ -538,10 +560,11 @@ def _poll_active_host(host_id,events_only=False):
                     if draining:
                         from .agent_spool_health import delivery_count
                         delivery_count(h,'failed_drains')
+                        if isinstance(e,ssh.TransportUnavailable):outcome='transport_failure'
                         if events_only:
                             # Do not replace the full snapshot's health on an auxiliary failure.
                             s.commit()
-                            return
+                            return outcome
                     from . import agent_spool_health
                     if agent_spool_health.health(h)['status']=='stale':
                         agent_spool_health.publish_notification(s,h,False)
