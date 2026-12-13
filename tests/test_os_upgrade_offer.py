@@ -41,7 +41,7 @@ def test_bridge_runs_only_the_check_mode_with_bounds(monkeypatch):
         return OFFERED, '', 0
     monkeypatch.setattr(bridge, 'bounded', fake)
     monkeypatch.setattr(bridge, 'rpm_backend', lambda: False)
-    monkeypatch.setattr(Path, 'is_file', lambda self: str(self) == '/usr/bin/do-release-upgrade')
+    monkeypatch.setattr(Path, 'is_file', lambda self: self.as_posix() == '/usr/bin/do-release-upgrade')
     assert bridge.handle({'action': 'upgrade-offer'}) == {'result': 'completed', 'exit': 0, 'output': OFFERED}
     [(args, kwargs)] = calls
     assert args == ['do-release-upgrade', '-c']

@@ -162,7 +162,7 @@ async function patchReadiness(root,offset=0){
    const evidence=Object.entries(row.evidence).map(([name,ok])=>`<div>${ok?'✓':'—'} ${esc(name)}</div>`).join('');
    const duration=row.samples?`${age(row.seconds)} · ${row.samples} runs`:'No history';
    const windowText=row.minutes_left===null?'Unrestricted':row.minutes_left===0?'Closed':Math.ceil(row.minutes_left)+' min left';
-   return `<tr><td><a class="mint" href="${serverLink(row.id,'patching')}">${esc(row.name)}</a></td>
+   return `<tr><td><a class="mint" href="${serverLink(row.id,'patching')}">${esc(row.name)}${hostUpgradeBadge(row.id)}</a></td>
     <td>${row.blockers.length?row.blockers.map(esc).join('<br>'):'No observed blockers'}</td>
     <td>${row.critical} critical · ${row.high} high${row.unknown?' · '+row.unknown+' unknown age':''}</td>
     <td>${duration}<br>${windowText}${row.overrun?'<br><strong>May exceed window</strong>':''}</td>

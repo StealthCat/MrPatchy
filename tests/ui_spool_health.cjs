@@ -2,6 +2,8 @@ const assert=require('assert/strict');
 module.exports=async(page,capture)=>{
  const id='spool-ui-host',now=Date.now()/1000,acknowledgedAt=Math.floor(now)-95;let mode='warning';
  const host={id,name:'Spool UI server',address:'192.0.2.77',port:22,state:'online',enabled:true,deleted_at:0,integrity:[],last_seen:now,error:'',repo_error:'',package_manager:'apt',architecture:'amd64'};
+ host.os_upgrade={status:'available',distribution:'ubuntu',from_version:'22.04',to_version:'24.04',
+  offered_version:'24.04.3',checked:now-600,offer_checked:now-60,message:'<img src=x onerror=alert(1)> release'};
  const health=()=>{
   if(mode==='fail')return null;
   if(mode==='unavailable')return {host_id:id,status:'unavailable',pressure:'unavailable',reason:'No spool counters have been collected from this server.',collected:null};
@@ -28,6 +30,11 @@ module.exports=async(page,capture)=>{
  try{
   const open=async()=>{await page.goto(new URL('/#servers',page.url()).href);await page.goto(new URL('/#servers/'+id+'/overview',page.url()).href);await page.reload();};
   await open();
+  const notice=page.locator('.upgrade-notice');
+  await notice.locator('summary').click();
+  assert.match(await notice.innerText(),/Inventory collected[\s\S]*Offer checked[\s\S]*Offered release\s*24\.04\.3/);
+  assert.equal(await notice.locator('img').count(),0);
+  host.os_upgrade.status='supported';
   const card=page.locator('[data-spool-health]');
   await card.waitFor();
   assert.equal(await card.getAttribute('data-spool-health'),'fresh');

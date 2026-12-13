@@ -753,7 +753,7 @@ const malwarePlural=(n,one,many)=>`${n} ${n===1?one:many}`;
 function malwareOverrideRows(data){
  if(!data.servers.length)return `<p class="help" id="malware-overrides-empty">No server restricts the fleet policy. Every server follows it${data.inheriting_rows?` (${esc(malwarePlural(data.inheriting_rows,'saved override','saved overrides'))} set back to follow the fleet policy)`:''}.</p>`;
  const row=r=>{
-  const name=r.server_exists?`<a href="${serverLink(r.server_id,'security')}">${esc(r.server_name||r.server_id)}</a>`:`<span>${esc(r.server_id)}</span><small>Server no longer exists · override retained</small>`;
+  const name=r.server_exists?`<a href="${serverLink(r.server_id,'security')}">${esc(r.server_name||r.server_id)}${hostUpgradeBadge(r.server_id)}</a>`:`<span>${esc(r.server_id)}</span><small>Server no longer exists · override retained</small>`;
   const state=r.stored_invalid?`<strong>Invalid, treated as Disabled</strong><small>${esc(r.stored_invalid_reason||'')}</small>`:r.effective_invalid_reason?`<strong>Treated as Disabled</strong><small>${esc(r.effective_invalid_reason)}</small>`:'';
   return `<tr><td data-label="Server">${name}</td><td data-label="Mode cap">${esc(MALWARE_CAP_LABELS[r.mode_cap]||r.mode_cap)}</td><td data-label="Effective mode">${state||esc(MALWARE_MODE_LABELS[r.effective_mode]||r.effective_mode)}</td><td data-label="Extra exclusions">${esc(malwarePlural(r.excluded_paths,'path','paths'))}<small>${esc(malwarePlural(r.excluded_sha256,'hash','hashes'))}</small></td></tr>`;
  };
