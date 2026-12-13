@@ -2634,6 +2634,14 @@ def validate(inventory,*,entry_limit=None):
         if 'git_config_includes' in row:
             if 'git_config' not in row:raise ValueError('git configuration includes require parsed git configuration entries')
             validate_git_config_includes(row['git_config_includes'],row['git_config'],path)
+        if 'cups_classes' in row:
+            data=row['cups_classes']
+            if path!='/etc/cups/classes.conf' or row['kind']!='regular' or (data is not None and (
+                    not isinstance(data,dict) or set(data)!={'classes','memberships'}
+                    or type(data['classes']) is not int or not 0<=data['classes']<=256
+                    or type(data['memberships']) is not int or not 0<=data['memberships']<=4096
+                    or (not data['classes'] and data['memberships']))):
+                raise ValueError('Invalid CUPS classes')
         if 'gdm_settings' in row:
             if row['kind']!='regular' or path not in ('/etc/gdm/custom.conf','/etc/gdm3/custom.conf','/etc/gdm3/daemon.conf'):
                 raise ValueError('Unbound GDM settings')
@@ -2690,6 +2698,21 @@ def validate(inventory,*,entry_limit=None):
 
 
     if 'lighttpd_dpkg' in inventory:validate_lighttpd_dpkg(inventory['lighttpd_dpkg'],entries)
+    if 'cups_host' in inventory:
+        from .cups_provenance import config_path
+        host=inventory['cups_host']
+        paths={e['path'] for e in entries if e['kind']=='regular' and config_path(e['path'])}
+        if (not isinstance(host,dict) or set(host)-{'rpm'}!={'state','uid'}
+                or not (paths or any('cups' in e for e in entries))
+                or host['state'] not in ('observed','not_seen','unknown','multiple')
+                or (host['state']=='observed' and (type(host['uid']) is not int or not 0<=host['uid']<=0xffffffff))
+                or (host['state']!='observed' and host['uid'] is not None)):
+            raise ValueError('Invalid CUPS scheduler evidence')
+        records=host.get('rpm')
+        if ('rpm' in host and ('startup_dpkg' in inventory or not paths)) or (records is not None and (
+                not isinstance(records,dict) or set(records)-paths or any(
+                    v is not None and (not isinstance(v,str) or not re.fullmatch('[a-f0-9]{64}',v)) for v in records.values()))):
+            raise ValueError('Invalid CUPS package evidence')
     if 'gdm_host' in inventory:
         host=inventory['gdm_host']
         paths={e['path'] for e in entries if e['kind']=='regular' and e['path'].startswith(('/etc/gdm/','/etc/gdm3/'))}

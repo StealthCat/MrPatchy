@@ -6,13 +6,15 @@ module.exports=async(page,capture)=>{
  const host=await page.evaluate(async()=>(await(await fetch('/api/hosts')).json())[0].id);
  const row=(path,extra)=>({path,mechanism:'cups',mechanism_label:'CUPS configuration',kind:'regular',uid:0,gid:7,mode:416,sha256:'e'.repeat(64),change:'not_compared',jobs_state:'not_crontab',...extra});
  const handler=route=>route.fulfill({json:{inspection_id:'cups-receipt',created:Date.now()/1000,state:'collected',baseline_state:'not_compared',digest:'cups-digest',
-  items:[row('/etc/cups/printers.conf',{cups_state:'parsed',cups:VIEWS.ok}),row('/etc/cups/printers.conf.other',{cups_state:'parsed',cups:VIEWS.bad}),row('/etc/cups/cups-files.conf',{cups_state:'not_reported'}),row('/etc/cups/printers.conf.O',{cups_state:'unparsed'})],
+  items:[row('/etc/cups/printers.conf',{cups_state:'parsed',cups:{...VIEWS.ok,scheduler:{state:'observed',uid:0},classes:{classes:2,memberships:3}}}),row('/etc/cups/printers.conf.other',{cups_state:'parsed',cups:VIEWS.bad}),row('/etc/cups/cups-files.conf',{cups_state:'not_reported'}),row('/etc/cups/printers.conf.O',{cups_state:'unparsed'})],
   total:4,more:false,cron:{files:0,jobs:0,unparsed:0,truncated:false,not_reported:0},scope:['/etc/cups'],
   catalog:[{id:'cups',label:'CUPS configuration',observed_files:4}],missing_roots:[],skipped:0,gaps:['CUPS gap'],note:'Bounded stored metadata.'}});
  await page.route('**/api/hosts/*/security/startup-inventory?*',handler);
  try{
   await page.goto(new URL('/#servers/'+host+'/startup/files',page.url()).href);await page.locator('#startup-file-items').waitFor();
   await page.getByRole('heading',{name:'CUPS backends (3 queues · 1 run as root)',exact:true}).waitFor();
+  await page.getByText('Observed cupsd UID 0.',{exact:false}).waitFor();
+  await page.getByText('2 printer classes · 3 membership declarations.',{exact:false}).waitFor();
   const table=await page.locator('.startup-cups-backends').first().innerText();
   assert.match(table,/office\s+\(default\)\s+\/usr\/lib\/cups\/backend\/probe\s+probe:\/\/host\/q\s+Credentials removed\s+root\s+group lp\s+Passes cupsd file check\s+2/);
   assert.match(table,/<img src=x onerror=window\.__cupsInjected=true>\s+\/usr\/lib\/cups\/backend\/lpd\s+lpd:\/\/h\/q\s+lp\s+group lp\s+Passes cupsd file check/);

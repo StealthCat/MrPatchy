@@ -2305,7 +2305,7 @@ def request_key_owners(stdout):
     return sorted(owners)
 
 
-STARTUP_DPKG_LIMITS = {'strongswan': 512, 'cloud_init': 512, 'fail2ban': 512, 'tcp_wrappers': 2, 'dbus': 384, 'gdm': 256, 'collectd': 514, 'exim': 512}
+STARTUP_DPKG_LIMITS = {'strongswan': 512, 'cloud_init': 512, 'fail2ban': 512, 'tcp_wrappers': 2, 'dbus': 384, 'cups': 2, 'gdm': 256, 'collectd': 514, 'exim': 512}
 
 
 def tcp_wrapper_consumers(deadline):
@@ -2384,6 +2384,8 @@ def startup_package_group(path):
         return 'dbus'
     if path.startswith('/etc/fail2ban/'):
         return 'fail2ban'
+    if path in ('/etc/cups/cups-files.conf','/etc/cups/cupsd.conf'):
+        return 'cups'
     if path in ('/etc/hosts.allow', '/etc/hosts.deny'):
         return 'tcp_wrappers'
     if path == '/etc/gdm3/custom.conf' or re.fullmatch(
@@ -2415,7 +2417,7 @@ def startup_package_queries(groups, deadline):
 def trim_startup_packages(report):
     """Optional package observations must never displace the file inventory."""
     inventory = report['persistence']
-    for key in ('gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
+    for key in ('cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
         if key in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory[key]
 
@@ -4801,6 +4803,97 @@ def cups_withheld_scheme(uri):
     return scheme+':' if _cups_stat(CUPS_SERVER_BIN+'/backend/'+scheme) is not None else None
 
 
+def cups_scheduler(deadline):
+    """Read real UID only from a stable packaged cupsd executable."""
+    stop=min(deadline,time.monotonic()+.3)
+    unknown={'state':'unknown','uid':None}
+    seen=[]
+    try:
+        with os.scandir('/proc') as items:
+            for i,item in enumerate(items):
+                if i>=2048 or time.monotonic()>=stop:return unknown
+                if not item.name.isdecimal():continue
+                root='/proc/'+item.name
+                try:
+                    exe=os.readlink(root+'/exe')
+                    if exe not in ('/usr/sbin/cupsd','/usr/bin/cupsd'):continue
+                    with open(root+'/status','rb') as f:
+                        uid=re.search(rb'^Uid:\s*([0-9]{1,10})\s',f.read(8192),re.M)
+                    if not uid or int(uid[1])>0xffffffff or os.readlink(root+'/exe')!=exe:return unknown
+                    seen.append(int(uid[1]))
+                except FileNotFoundError:
+                    continue
+    except OSError:
+        return unknown
+    if len(seen)>1:return {'state':'multiple','uid':None}
+    return {'state':'observed','uid':seen[0]} if seen else {'state':'not_seen','uid':None}
+
+
+def cups_classes(data):
+    """Count class membership declarations without collecting names, URIs or access rules."""
+    if b'\0' in data or len(data)>262144:return None
+    try:lines=data.decode('utf8').splitlines()
+    except UnicodeError:return None
+    classes=set()
+    members=0
+    current=None
+    for raw in lines:
+        if len(raw.encode())>1023:return None
+        parsed=_cups_line(raw)
+        if not parsed:continue
+        key,value=parsed
+        key=key.lower()
+        if key in ('<class','<defaultclass'):
+            if current is not None or not value or value.lower() in classes or len(classes)>=256:return None
+            classes.add(value.lower())
+            current=set()
+        elif key=='</class>':
+            if current is None or value is not None:return None
+            current=None
+        elif key=='printer':
+            if current is None or not value or value.lower() in current or members>=4096:return None
+            current.add(value.lower())
+            members+=1
+        elif key.startswith('<') or current is None:return None
+    return {'classes':len(classes),'memberships':members} if current is None else None
+
+
+def cups_alternate(entries, paths, deadline):
+    """Observe backend metadata only under a selected custom root or a standard RPM location."""
+    reports={e['path']:e['cups'] for e in entries if 'cups' in e}
+    printers=reports.get('/etc/cups/printers.conf')
+    settings=reports.get('/etc/cups/cups-files.conf')
+    if not printers or not settings:return
+    bins=[i['value'] for i in settings['lines'] if i['directive'].lower()=='serverbin' and i['value']]
+    if not bins:return
+    root=bins[-1]
+    if not root.startswith('/'):root=CUPS_DIR+'/'+root
+    if (root==CUPS_SERVER_BIN or root not in settings['observed'] or not settings['observed'][root]
+            or len(root)>3800 or not (root=='/usr/libexec/cups' or any(
+                root==p or root.startswith(p+'/') or p==root+'/backend' for p in paths))):
+        return
+    backend=root+'/backend'
+    observed=printers['observed']
+    schemes={i['value'].partition(':')[0] for i in printers['lines']
+             if i['directive'].lower()=='deviceuri' and i['value'] and ':' in i['value']}
+    try:
+        with scan_root(Path(backend)) as fd:
+            info=os.fstat(fd)
+            if len(observed)>=CUPS_OBSERVED_LIMIT:return
+            observed[backend]={'mode':info.st_mode,'uid':info.st_uid}
+            for scheme in sorted(schemes):
+                if len(observed)>=CUPS_OBSERVED_LIMIT or time.monotonic()>=deadline:return
+                if not CUPS_SCHEME.fullmatch(scheme) or scheme.lower()=='file':continue
+                try:
+                    info=os.stat(scheme,dir_fd=fd,follow_symlinks=False)
+                    if not stat.S_ISLNK(info.st_mode):
+                        observed[backend+'/'+scheme]={'mode':info.st_mode,'uid':info.st_uid}
+                except FileNotFoundError:
+                    observed[backend+'/'+scheme]=None
+    except OSError:
+        return
+
+
 def _cups_stat(path):
     try:info=os.stat(path)
     except FileNotFoundError:return None
@@ -6898,6 +6991,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         if dhcpd_defaults and content is None:content=bytearray()
         samba=cron_jobs and samba_reads(str(path))
         if samba and content is None:content=bytearray()
+        classes=cron_jobs and str(path)=='/etc/cups/classes.conf'
+        if classes and content is None:content=bytearray()
         cups=CUPS_FILES.get(str(path)) if cron_jobs else None
         if cups and content is None:content=bytearray()
         pam_namespace=cron_jobs and pam_namespace_reads(str(path))
@@ -7010,6 +7105,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 row['samba']=parse_smb_conf(bytes(content))
             if cups and row['kind']=='regular':
                 row['cups']=parse_cups_conf(bytes(content),cups)
+            if classes and row['kind']=='regular':
+                row['cups_classes']=cups_classes(bytes(content))
             if pam_namespace and row['kind']=='regular':
                 row['pam_namespace']=parse_pam_namespace(bytes(content))
             if squid and row['kind']=='regular':
@@ -7192,6 +7289,9 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
     if 'cloud_init_scripts' in report:
         report['cloud_init_host']=cloud_init_context(deadline,_bridge().rpm_backend(),startup_md5.get('cloud_init'))
     if cron_jobs:
+        if any('cups' in e for e in report['entries']):
+            cups_alternate(report['entries'],paths,deadline)
+            report['cups_host']=cups_scheduler(deadline)
         gdm={e['path'] for e in report['entries'] if e['kind']=='regular'
              and e['path'].startswith(('/etc/gdm/','/etc/gdm3/'))}
         if gdm:
@@ -7209,6 +7309,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         rpm = _bridge().rpm_backend()
         if not rpm:
             report['startup_dpkg']=startup_package_queries(startup_md5,deadline)
+        if 'cups' in startup_md5 and rpm:
+            report.setdefault('cups_host',{'state':'unknown','uid':None})['rpm']=startup_rpm_package('cups',startup_md5['cups'],deadline)
         if 'fail2ban' in startup_md5:
             host={'process':f2b_mode or fail2ban_process(deadline)}
             if rpm:host['rpm']=fail2ban_rpm(startup_md5['fail2ban'],deadline)

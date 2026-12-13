@@ -1,3 +1,7 @@
+## 1.245.0 — 2026-12-13
+
+1. [PR #3015](https://github.com/StealthCat/MrPatchy/pull/3015) — Use the observed CUPS scheduler UID to evaluate backend accounts. Show class counts, scoped alternate backend evidence and package comparisons. Keep queue names and device URIs out of advisory summaries.
+
 ## 1.244.0 — 2026-12-13
 
 1. [PR #3013](https://github.com/StealthCat/MrPatchy/pull/3013) — Show reduced GDM display options and runtime precedence with explicit unknowns for build-dependent behavior. Compare local RPM records and add conditional phase and login impact to manual reviews.
