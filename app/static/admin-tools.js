@@ -522,6 +522,31 @@ const AdminTools=(()=>{
  }
 
  /* ---------- Application probes (server Maintenance tab) ---------- */
+ async function healthGate(root,hostId){
+  if(!root||!isAdmin())return;
+  const path='/hosts/'+encodeURIComponent(hostId)+'/patch-preflight';
+  root.innerHTML='<h3>Patch health policy</h3><p>Checking agent evidence…</p>';
+  function display({gate,threshold_percent},saved=false){
+   if(!root.isConnected)return;
+   const state=gate.enabled?(gate.reasons.length?'Patches blocked':'Health requirements met'):'Advisory only';
+   root.innerHTML=`<h3>Patch health policy</h3><p><strong>${state}</strong></p>
+    <p>Require fresh agent evidence of clock synchronization and more than ${esc(threshold_percent)}% available root space, root inodes and memory. This covers manual, scheduled and staged package patches, including their automatic reboots.</p>
+    ${gate.reasons.length?`<p>${gate.enabled?'Blocking reasons':'Would block if enabled'}</p><ul>${gate.reasons.map(r=>`<li>${esc(r)}</li>`).join('')}</ul>`:''}
+    <form><label><input type="checkbox" name="enabled" ${gate.enabled?'checked':''}> Require health checks before patching</label>
+    <label>Reason for change<input name="reason" required maxlength="240"></label>
+    <button type="submit">Save patch policy</button><p role="status">${saved?'Patch policy saved.':''}</p></form>`;
+   const form=root.querySelector('form'),button=form.querySelector('button');
+   form.onsubmit=async event=>{
+    event.preventDefault();
+    const data=new FormData(form);
+    button.disabled=true;
+    try{display(await api(path,'PUT',{enabled:data.has('enabled'),expected_revision:gate.revision,reason:data.get('reason')}),true);}
+    catch(error){form.querySelector('[role=status]').textContent=error.message;button.disabled=false;}
+   };
+  }
+  try{display(await api(path));}
+  catch(error){if(root.isConnected)root.innerHTML='<h3>Patch health policy</h3>'+PatchyUI.error('Unable to load patch policy',error.message);}
+ }
  async function resourceTrends(root,hostId){
   if(!root||!isAdmin())return;
   root.innerHTML='<h3>Resource history</h3><p>Reading recent observations…</p>';
@@ -1119,5 +1144,5 @@ const AdminTools=(()=>{
   RolloutRings.render(container.querySelector('#rollout-rings'));
  }
 
- return {savedFleetQueries,patchCompliance,changeFreezes,packageDeferrals,serverFreeze,resourceTrends,certificateWatch,applicationProbes,spoolBatchLimit,ssoBindings,recoveryReadiness,aiConnections,incidentCase,integrations,serviceTokens,toLocalInput,toIsoInstant};
+ return {savedFleetQueries,patchCompliance,changeFreezes,packageDeferrals,serverFreeze,healthGate,resourceTrends,certificateWatch,applicationProbes,spoolBatchLimit,ssoBindings,recoveryReadiness,aiConnections,incidentCase,integrations,serviceTokens,toLocalInput,toIsoInstant};
 })();

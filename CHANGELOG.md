@@ -1,3 +1,7 @@
+## 1.289.0 — 2026-12-13
+
+1. [PR #3107](https://github.com/StealthCat/MrPatchy/pull/3107) — Add an opt-in audited per-server policy for package jobs with final worker revalidation, including protected patches. Keep separate mounts and pressure advisory. No independent reboot, release upgrade or recovery behavior changes.
+
 ## 1.288.0 — 2026-12-13
 
 1. [PR #3105](https://github.com/StealthCat/MrPatchy/pull/3105) — Show 24 hourly intervals of disk, inode, memory and pressure evidence on Maintenance. Persist advisory alerts for capacity, pressure and clock synchronization across fresh samples. No new target requests or automatic remediation.
