@@ -4709,9 +4709,18 @@ def _incident_or_404(s,host_id,incident_id):
     return row
 
 @app.get('/api/hosts/{host_id}/security/incidents/{incident_id}/suppressions')
-def security_incident_suppressions(host_id:str,incident_id:str,user=Depends(admin_user)):
+def security_incident_suppressions(host_id:str,incident_id:str,user=Depends(admin_user),include_evidence:bool=False):
     with Session() as s:
-        return {'items':incident_suppression_store.listing(s,_incident_or_404(s,host_id,incident_id))}
+        row=_incident_or_404(s,host_id,incident_id)
+        result={'items':incident_suppression_store.listing(s,row)}
+        if include_evidence:
+            result['as_of']=int(time.time())
+            try:
+                result['finding']=incident_suppression.fingerprint(row.evidence)
+                result['fingerprint_digest']=incident_suppression.fingerprint_digest(row.evidence)
+            except incident_suppression.SuppressionRefused:
+                result['finding']=None
+        return result
 
 @app.post('/api/hosts/{host_id}/security/incidents/{incident_id}/suppressions')
 def security_incident_suppression_create(host_id:str,incident_id:str,body:incident_suppression_store.SuppressionInput,user=Depends(admin_user)):
