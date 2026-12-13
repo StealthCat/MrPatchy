@@ -1626,6 +1626,7 @@ def parse_dbus_service(data):
 # give /usr/local (hg in /usr/local/bin or /usr/local/sbin) and /usr (hg in /usr/bin or /usr/sbin); /bin
 # and /sbin give / and are skipped. Metadata and SHA-256 only. Built-in only while no saved custom path
 # overlaps them, so a saved custom /usr, /usr/local or /usr/local/etc keeps its own walk.
+PAM_VENDOR_ROOTS=('/usr/lib/pam.d',)
 TUNED_ROOTS=('/etc/tuned','/usr/lib/tuned')
 MERCURIAL_PREFIX_ROOTS = ('/usr/local/etc/mercurial','/usr/etc/mercurial')
 # Explicit scope only: this inventory is not a complete enumeration of persistence.
@@ -1651,7 +1652,7 @@ PERSISTENCE_ROOTS = ('/etc/systemd/system','/etc/cron.d','/etc/cron.daily',
                      '/etc/exim4','/var/lib/exim4','/etc/exim',
                      '/etc/gdm3','/etc/gdm',
                      '/etc/pam.d',
-                     '/etc/security/namespace.d')+DBUS_SERVICE_DIRS+TUNED_ROOTS
+                     '/etc/security/namespace.d')+DBUS_SERVICE_DIRS+TUNED_ROOTS+PAM_VENDOR_ROOTS
 PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/anacrontab',
                      '/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
                      '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/freshclam.conf',
@@ -1792,7 +1793,7 @@ def validate_custom_paths(paths):
     step_aside+=(DOVECOT_PROTOCOLS_DIR,)
     # The Mercurial prefix directories (#1932 increment 3) step aside the same way, so a saved custom
     # /usr, /usr/local or /usr/local/etc keeps its own walk.
-    step_aside+=MERCURIAL_PREFIX_ROOTS+TUNED_ROOTS
+    step_aside+=MERCURIAL_PREFIX_ROOTS+TUNED_ROOTS+PAM_VENDOR_ROOTS
     selected=[p for p in PERSISTENCE_ROOTS if p not in step_aside]+list(PERSISTENCE_FILES)
     for value in paths:
         if promoted_custom_path(value):
@@ -2577,7 +2578,7 @@ def startup_package_queries(groups, deadline):
 def trim_startup_packages(report):
     """Optional package observations must never displace the file inventory."""
     inventory = report['persistence']
-    for key in ('haproxy_host', 'exim_host', 'tuned', 'mercurial', 'lvm_rpm', 'request_key_rpm', 'syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
+    for key in ('pam_stack', 'haproxy_host', 'exim_host', 'tuned', 'mercurial', 'lvm_rpm', 'request_key_rpm', 'syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
         if key in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory[key]
 
@@ -4819,6 +4820,71 @@ PAM_NAMESPACE_D = '/etc/security/namespace.d'
 PAM_NAMESPACE_LINE_LIMIT = 1024
 PAM_NAMESPACE_TEXT_LIMIT = 8192
 PAM_NAMESPACE_SPACE = ' \t\n\v\f\r'
+
+
+PAM_STACK_ROOTS=('/etc/pam.d','/usr/lib/pam.d')
+PAM_STACK_FLAGS=('debug','unmnt_remnt','unmnt_only','require_selinux','use_current_context',
+                 'use_default_context','mount_private','ignore_config_error','ignore_instance_parent_mode',
+                 'iscript','no_unmount_on_close','unmount_on_close','use_cwd')
+
+
+def pam_stack_path(path):
+    return path.rpartition('/')[0] in PAM_STACK_ROOTS
+
+
+def pam_evidence_path(path):
+    return pam_stack_path(path) or path in (PAM_NAMESPACE_CONF,'/etc/security/namespace.init') or path.startswith(PAM_NAMESPACE_D+'/')
+
+
+def pam_session_projection(data):
+    """Keep session dispatch and namespace flags. No authentication options or other module arguments."""
+    if len(data)>262144 or re.search(rb'[\x00-\x08\x0b-\x1f\x7f]',data):return None
+    try:lines=data.decode('utf8').split('\n')
+    except UnicodeError:return None
+    if len(lines)>4096:return None
+    reduced=['']*len(lines)
+    first=None;pending=''
+    for number,raw in enumerate(lines):
+        if len(raw.encode())>1000:return None
+        stripped=raw.lstrip(' \t')
+        if not stripped or stripped.startswith('#'):continue
+        if first is None:first=number
+        if '#' not in raw and raw.rstrip(' \t').endswith('\\'):
+            pending+=raw.rstrip(' \t')[:-1]+' '
+            if len(pending.encode())>1000:return None
+            continue
+        line=pending+raw.partition('#')[0]
+        start=first;first=None;pending=''
+        if len(line.encode())>999:return None
+        line=line.strip(' \t')
+        if re.match(r'-?(?:auth|account|password)[ \t]',line,re.I):
+            continue
+        include=re.fullmatch(r'@include[ \t]+([A-Za-z0-9_./+-]{1,240})',line,re.I)
+        if include:
+            reduced[start]='@include '+include[1]
+            continue
+        parsed=re.fullmatch(r'(-?session)[ \t]+(\[[a-zA-Z0-9_= \t-]+\]|[A-Za-z]+)[ \t]+([A-Za-z0-9_./+-]{1,240})(?:[ \t]+(.*))?',line,re.I)
+        if not parsed:return None
+        kind,control,module,args=parsed.groups()
+        prefix=kind.lower()+' '+control.lower()+' '
+        if control.lower() in ('include','substack'):
+            reduced[start]=prefix+module
+        elif module.rsplit('/',1)[-1]=='pam_namespace.so':
+            flags=(args or '').split()
+            if len(flags)>32 or any(flag not in PAM_STACK_FLAGS for flag in flags):return None
+            reduced[start]=prefix+module+(' '+' '.join(flags) if flags else '')
+        else:
+            reduced[start]='session optional other.so'
+    return None if first is not None else '\n'.join(reduced)
+
+
+def pam_stack_capture(report,stacks,md5,deadline):
+    if not md5 or len(md5)>128 or len(json.dumps(stacks))>196608 or time.monotonic()>deadline:return
+    rpm=_bridge().rpm_backend()
+    packages=None
+    if all(re.fullmatch(r'/[A-Za-z0-9_./+-]+',p) for p in md5):
+        packages=startup_file_rpm(md5,deadline,md5.__contains__,128) if rpm else dpkg_evidence(md5,deadline,128)
+    report['pam_stack']={'stacks':stacks,'backend':'rpm' if rpm else 'dpkg','packages':packages}
 
 
 def pam_namespace_reads(path):
@@ -7770,6 +7836,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
     startup_md5={}
     ifplugd_md5={}
     hg_data={};hg_dirs=set();hg_size=0
+    pam_stacks={};pam_md5={}
     haproxy_env={};haproxy_md5={}
     exim_data={};exim_size=0
     tuned_data={};tuned_size=0
@@ -7851,7 +7918,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         ha_env=cron_jobs and str(path) in HAPROXY_ENV
         if (haproxy or ha_env) and content is None:content=bytearray()
         if squid and content is None:content=bytearray()
-        if pam_namespace and content is None:content=bytearray()
+        pam_file=cron_jobs and pam_evidence_path(str(path)) and len(pam_md5)<=128
+        if (pam_namespace or pam_file) and content is None:content=bytearray()
         git_system=cron_jobs and str(path)==GIT_SYSTEM_CONFIG
         if git_system and content is None:content=bytearray()
         dkms=cron_jobs and dkms_reads(str(path))
@@ -7958,6 +8026,9 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 row['cups']=parse_cups_conf(bytes(content),cups)
             if classes and row['kind']=='regular':
                 row['cups_classes']=cups_classes(bytes(content))
+            if pam_file and row['kind']=='regular':
+                pam_md5[str(path)]=package_md5(bytes(content)).hexdigest()
+                if pam_stack_path(str(path)):pam_stacks[str(path)]=pam_session_projection(bytes(content))
             if pam_namespace and row['kind']=='regular':
                 row['pam_namespace']=parse_pam_namespace(bytes(content))
             if squid and row['kind']=='regular':
@@ -8048,7 +8119,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 if value in scope and value not in paths:dbus_service_files(report,deadline,gap,capture,value,cron_jobs)
                 continue
             # A saved custom path at, inside or above it walks the Mercurial prefix directory instead.
-            if value in MERCURIAL_PREFIX_ROOTS+TUNED_ROOTS and (value not in scope or value in paths):continue
+            if value in MERCURIAL_PREFIX_ROOTS+TUNED_ROOTS+PAM_VENDOR_ROOTS and (value not in scope or value in paths):continue
             # A saved custom path at, inside or above it walks the generated Exim directory instead.
             if value==EXIM_GENERATED_ROOT and (value not in scope or value in paths):continue
             # Saved custom paths this root now covers keep their own traversal depth.
@@ -8135,6 +8206,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         if len(json.dumps(alternate))<=196608:report['fail2ban_alternate']=alternate
     if support_reports:report["fail2ban_support"]=support_reports
     if action_reports:report["fail2ban_actions"]=action_reports
+    if pam_md5:pam_stack_capture(report,pam_stacks,pam_md5,deadline)
     if haproxy_md5:haproxy_capture(report,haproxy_env,haproxy_md5,deadline)
     if exim_data:exim_capture(report,exim_data,deadline)
     if tuned_data:tuned_capture(report,tuned_data,deadline)

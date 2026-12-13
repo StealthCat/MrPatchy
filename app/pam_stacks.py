@@ -275,6 +275,7 @@ class _Resolver:
     def __init__(self, records: dict[str, dict[str, Any]], family: str, dirs: tuple[str, ...]):
         self.records, self.family, self.dirs = records, family, dirs
         self.parsed: dict[str, Any] = {}
+        self.remaining = 32768
 
     def lines(self, path: str) -> list[tuple[int, list[str]]]:
         if path not in self.parsed:
@@ -307,6 +308,11 @@ class _Resolver:
             _gap(gaps, error.code, path, error.line)
             return
         for number, tokens in lines:
+            # Even an include of an empty stack can fan out repeatedly.
+            if self.remaining <= 0:
+                _gap(gaps, 'stack_visit_limit', path, number)
+                return
+            self.remaining -= 1
             if len(entries) >= MAX_ENTRIES:
                 _gap(gaps, 'too_many_entries', path, number)
                 return

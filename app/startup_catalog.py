@@ -132,7 +132,7 @@ _MECHANISMS: tuple[dict[str, Any], ...] = (
      'scope': 'per_user', 'parse': 'metadata', 'locations': (_loc('~/.ssh/authorized_keys'),)},
     {'id': 'login_hooks', 'label': 'PAM, MOTD and X session login hooks', 'trigger': 'login', 'scope': 'system',
      'parse': 'metadata',
-     'locations': (_loc('/etc/pam.d'), _loc('/etc/update-motd.d', ('debian',)), _loc('/etc/X11/Xsession.d'))},
+     'locations': (_loc('/etc/pam.d'), _loc('/usr/lib/pam.d'), _loc('/etc/update-motd.d', ('debian',)), _loc('/etc/X11/Xsession.d'))},
     {'id': 'event_hooks', 'label': 'Network dispatcher and log rotation hooks', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata',
      'locations': (_loc('/etc/NetworkManager/dispatcher.d'), _loc('/etc/network/if-up.d', ('debian',)),
