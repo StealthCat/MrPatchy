@@ -1,3 +1,7 @@
+## 1.298.1 — 2026-12-13
+
+1. [PR #3131](https://github.com/StealthCat/MrPatchy/pull/3131) — Prioritize failed or incomplete recovery receipts at equal completion times. A required stage with gaps blocks readiness. Show receipt age, result, environment, adapter and escaped gaps in Settings. Boot evidence remains optional.
+
 ## 1.298.0 — 2026-12-13
 
 1. [PR #3128](https://github.com/StealthCat/MrPatchy/pull/3128) — Bind queued service refreshes to server identity, lifecycle and asset and group policy revisions. Recheck access and binding after claim. Missing bindings from older controllers cancel safely without a schema change.
