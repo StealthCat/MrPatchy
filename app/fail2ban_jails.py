@@ -124,7 +124,10 @@ class _FS:
     """Observed files and complete directory listings."""
 
     def __init__(self, files: Mapping[str, Any], listed_dirs: Iterable[str],
-                 uncaptured: Mapping[str, str] | None = None, observed_trees: Iterable[str] = ()):
+                 uncaptured: Mapping[str, str] | None = None, observed_trees: Iterable[str] = (), *, basedir=BASEDIR):
+        if not isinstance(basedir, str) or not basedir.startswith('/') or basedir.startswith('//') or basedir == '/' or posixpath.normpath(basedir) != basedir:
+            raise ValueError('Expected a normalized absolute fail2ban directory')
+        self.basedir = basedir
         self.files: dict[str, str] = {}
         self.bad: dict[str, str] = {}
         self.dirs = {posixpath.normpath(d) for d in listed_dirs}
@@ -340,7 +343,7 @@ class _Ctx:
 
 
 def _config_files(fs: _FS, name: str) -> list[str]:
-    base = posixpath.join(BASEDIR, name)
+    base = posixpath.join(fs.basedir, name)
     candidates = [base + '.conf'] + fs.glob(base + '.d', '.conf') + [base + '.local'] + fs.glob(base + '.d', '.local')
     return [c for c in candidates if fs.exists(c)]
 
@@ -531,7 +534,75 @@ def _definition_files(fs: _FS, kind: str, name: str) -> list[str]:
     return _config_files(fs, posixpath.join(kind, name))
 
 
-def _jail(cfg: _Parser, fs: _FS, name: str, any_filter: list[bool], resolve_action=None) -> dict[str, Any]:
+def server_settings(files, uncaptured, observed_trees, *, basedir=BASEDIR):
+    """Resolve the configured server settings independently of jail evaluation."""
+    fs = _FS(files, [], uncaptured, observed_trees, basedir=basedir)
+    try:
+        paths = _config_files(fs, 'fail2ban')
+        if not paths:
+            return {'state': 'absent'}
+        cfg, loaded = read_files(_Ctx(fs), paths)
+        if not cfg.has_section('Definition'):
+            return {'state': 'unavailable', 'reason': 'missing_definition'}
+        defaults = {'socket': '/var/run/fail2ban/fail2ban.sock', 'pidfile': '/var/run/fail2ban/fail2ban.pid',
+                    'loglevel': 'INFO', 'logtarget': 'STDERR', 'syslogsocket': 'auto', 'allowipv6': 'auto',
+                    'dbfile': '/var/lib/fail2ban/fail2ban.sqlite3', 'dbpurgeage': '1d'}
+        settings = {k: cfg.get('Definition', k, fallback=v) for k, v in defaults.items()}
+        for section, option in (('Definition', 'dbmaxmatches'), ('Thread', 'stacksize')):
+            if cfg.has_option(section, option):
+                settings[option] = cfg.getint(section, option)
+        if any(len(str(v)) > 1024 for v in settings.values()):
+            return {'state': 'unavailable', 'reason': 'too_large'}
+        return {'state': 'configured', 'files': loaded, 'settings': settings}
+    except _Unresolved as exc:
+        return {'state': 'unavailable', 'reason': exc.code}
+    except (ValueError, RecursionError, configparser.Error):
+        return {'state': 'unavailable', 'reason': 'invalid_setting'}
+
+
+def filter_options(fs, paths, first, options):
+    """Read filter defaults and interpolated properties as data, without compiling patterns."""
+    from . import fail2ban_actions as actions
+    cfg, loaded = read_files(_Ctx(fs), paths)
+    init = dict(options)
+    if not init.get('logtype') and 'logtype' not in cfg._sections.get('Definition', {}):
+        init['logtype'] = 'journal' if first.get('backend', '').startswith('systemd') else 'file'
+    params = {**first, **init}
+    values = {}
+    for key in ('usedns', 'prefregex', 'ignoreregex', 'failregex', 'maxlines', 'datepattern', 'journalmatch'):
+        if key not in params:
+            try:
+                values[key] = actions._get(cfg, 'Definition', key, params)
+            except configparser.NoSectionError:
+                values[key] = None
+            except configparser.NoOptionError:
+                pass
+    for key in cfg._sections.get('Definition', {}):
+        if key not in values:
+            values[key] = actions._get(cfg, 'Definition', key)
+    for key in cfg._sections.get('Init', {}):
+        value = actions._get(cfg, 'Init', key)
+        if not key.startswith('known/'):
+            init['known/' + key] = value
+        init.setdefault(key, value)
+    def lookup(ref):
+        try:
+            return actions._get_ex(cfg, 'Definition', ref, params)
+        except (configparser.NoSectionError, configparser.NoOptionError):
+            return None
+    try:
+        combined = actions.substitute_recursive_tags({**values, **init}, addrepl=lookup)
+    except actions._RecursiveTags as exc:
+        raise _Unresolved('recursive_tags', 'filter') from exc
+    if combined.get('maxlines') is not None:
+        try:
+            combined['maxlines'] = int(combined['maxlines'])
+        except (TypeError, ValueError) as exc:
+            raise _Unresolved('invalid_maxlines', 'filter') from exc
+    return loaded, combined
+
+
+def _jail(cfg: _Parser, fs: _FS, name: str, any_filter: list[bool], resolve_action=None, resolve_filter=None) -> dict[str, Any]:
     first = _get_options(cfg, name, _OPTS_FIRST)
     out: dict[str, Any] = {'jail': name, 'enabled': bool(first.get('enabled')),
                            'filter': None, 'actions': [], 'status': 'not_started',
@@ -551,7 +622,18 @@ def _jail(cfg: _Parser, fs: _FS, name: str, any_filter: list[bool], resolve_acti
                 raise _JailDefError('filter_not_found')
             out['definition_files'] += files
             any_filter[0] = True
-        cfg.track_known = bool(flt)
+            if resolve_filter:
+                try:
+                    loaded, properties = resolve_filter(files, first, fopts)
+                    cfg.merge_section(name, properties, 'known/')
+                    out['definition_files'].extend(p for p in loaded if p not in out['definition_files'])
+                    out['filter'].update(files=loaded, resolved=True,
+                                         patterns=len(str(properties.get('failregex') or '').splitlines()),
+                                         ignored=len(str(properties.get('ignoreregex') or '').splitlines()),
+                                         journal=bool(properties.get('journalmatch')))
+                except _Unresolved as exc:
+                    out['filter'].update(resolved=False, reason=exc.code)
+        cfg.track_known = bool(flt) and not out['filter'].get('resolved')
         cfg.known_refs = []
         try:
             second = _get_options(cfg, name, _OPTS_SECOND)
@@ -579,7 +661,7 @@ def _jail(cfg: _Parser, fs: _FS, name: str, any_filter: list[bool], resolve_acti
                 actname = aopts.pop('actname', posixpath.splitext(aname)[0])
                 out['actions'].append({'kind': 'python', 'name': aname, 'actname': actname,
                                        'options': aopts,
-                                       'path': posixpath.join(BASEDIR, 'action.d', aname),
+                                       'path': posixpath.join(fs.basedir, 'action.d', aname),
                                        'runs_as': 'root'})
                 continue
             n = aopts.get('name', name)
@@ -615,7 +697,7 @@ def _digest(obj: Any) -> str:
 
 
 def assess(files: Mapping[str, Any] | None, listed_dirs: Iterable[str] | None,
-           uncaptured: Mapping[str, str] | None = None, observed_trees: Iterable[str] = (), *, resolve_actions=False) -> dict[str, Any]:
+           uncaptured: Mapping[str, str] | None = None, observed_trees: Iterable[str] = (), *, resolve_actions=False, resolve_filters=False, basedir=BASEDIR) -> dict[str, Any]:
     """Resolve enabled fail2ban jails and their action specs.
 
     ``files`` maps absolute paths under ``/etc/fail2ban`` to captured text
@@ -640,8 +722,17 @@ def assess(files: Mapping[str, Any] | None, listed_dirs: Iterable[str] | None,
         result['gaps'].append({'code': 'too_large', 'detail': 'files', 'blocking': True})
         return result
     listed_dirs, observed_trees = tuple(listed_dirs), tuple(observed_trees)
-    fs = _FS(files, listed_dirs, uncaptured, observed_trees)
+    fs = _FS(files, listed_dirs, uncaptured, observed_trees, basedir=basedir)
     remaining_actions, remaining_bytes = 64, 131072
+    remaining_filters = 64
+
+    def resolve_filter(paths, first, options):
+        nonlocal remaining_filters
+        if remaining_filters == 0:
+            raise _Unresolved('filter_review_limit')
+        remaining_filters -= 1
+        return filter_options(fs, paths, first, options)
+
 
     def resolve_one(jail, spec, options):
         from . import fail2ban_actions
@@ -649,7 +740,7 @@ def assess(files: Mapping[str, Any] | None, listed_dirs: Iterable[str] | None,
         code = 'action_review_limit'
         if remaining_actions and remaining_bytes > 0:
             remaining_actions -= 1
-            action = fail2ban_actions.resolve(files, listed_dirs, jail, spec, options, uncaptured, observed_trees)
+            action = fail2ban_actions.resolve(files, listed_dirs, jail, spec, options, uncaptured, observed_trees, basedir=basedir)
             if action['complete'] and action['status'] == 'starts':
                 summary = {k: action[k] for k in ('complete', 'files', 'commands', 'flags', 'runtime_tags')}
                 variants = fail2ban_actions.family_templates(action)
@@ -657,6 +748,16 @@ def assess(files: Mapping[str, Any] | None, listed_dirs: Iterable[str] | None,
                     return {'complete': False, 'reason': 'family_substitution_failed'}
                 if any(v != action['commands'] for v in variants.values()):
                     summary['families'] = variants
+                ban = variants['inet4'].get('actionban')
+                if ban and '<' in ban:
+                    try:
+                        example = fail2ban_actions.ticket_preview(ban, {
+                            'ip':'192.0.2.1', 'family':'inet4', 'failures':'3', 'time':'1700000000',
+                            'fq-hostname':'host.example', 'sh-hostname':'host'}, {'fport':'22','fid':'sample'})
+                        if example != ban:
+                            summary['example'] = example
+                    except ValueError:
+                        pass
                 remaining_bytes -= len(json.dumps(summary))
                 if remaining_bytes >= 0:
                     return summary
@@ -671,12 +772,13 @@ def assess(files: Mapping[str, Any] | None, listed_dirs: Iterable[str] | None,
     try:
         cfg, loaded = _read_main(ctx)
         result['loaded_files'] = loaded
-        cfg._defaults.update({'fail2ban_version': FAIL2BAN_VERSION, 'fail2ban_confpath': BASEDIR})
+        cfg._defaults.update({'fail2ban_version': FAIL2BAN_VERSION, 'fail2ban_confpath': basedir})
         status = 0
         for sec in [s for s in cfg.sections() if not s.startswith('KNOWN/')]:
             if sec == 'INCLUDES':
                 continue
-            jail = _jail(cfg, fs, sec, any_filter, resolve_one if resolve_actions else None)
+            jail = _jail(cfg, fs, sec, any_filter, resolve_one if resolve_actions else None,
+                         resolve_filter if resolve_filters else None)
             result['jails'].append(jail)
             if jail['status'] == 'starts':
                 status |= 1
@@ -689,8 +791,15 @@ def assess(files: Mapping[str, Any] | None, listed_dirs: Iterable[str] | None,
         result['reader_ok'] = None
         return result
     pending = sorted({f for j in result['jails'] if j['status'] == 'starts' for f in j['definition_files']})
+    if resolve_filters:
+        pending = sorted({p for j in result['jails'] for a in j['actions'] for p in (a.get('files') or [a['path']])})
+        for j in result['jails']:
+            f = j['filter']
+            if f and not f.get('resolved') and len(result['gaps']) < 96:
+                result['gaps'].append({'code': f.get('reason', 'filter_not_resolved'),
+                                       'detail': j['jail'] + ' / ' + f['name'], 'blocking': True})
     if resolve_actions:
-        pending = sorted({p for j in result['jails'] for p in (j['filter'] or {}).get('files', [])})
+        pending = [] if resolve_filters else sorted({p for j in result['jails'] for p in (j['filter'] or {}).get('files', [])})
         for j in result['jails']:
             for a in j['actions']:
                 if not a.get('resolution', {}).get('complete') and len(result['gaps']) < 96:

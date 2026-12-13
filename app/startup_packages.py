@@ -24,7 +24,25 @@ def evaluate(inventory):
     """Return compact, derived labels only. Raw dpkg output stays in the receipt."""
     groups = inventory.get('startup_dpkg')
     if not groups:
-        return {}, None
+        records = {}
+        host = inventory.get('fail2ban_host', {})
+        if 'rpm' in host:
+            owners = host['rpm']
+            for entry in inventory['entries']:
+                path = entry['path']
+                if entry['kind'] != 'regular' or not fail2ban_provenance.fail2ban_path(path):
+                    continue
+                status = 'unknown'
+                basis = 'rpm_unavailable' if owners is None else 'rpm_unlisted'
+                if owners and path in owners:
+                    status, basis = 'unverifiable', 'rpm_owned'
+                    if owners[path]:
+                        if owners[path] == entry['sha256']:
+                            basis = 'rpm_local_match'
+                        else:
+                            status, basis = 'modified', 'rpm_local_mismatch'
+                records[path] = {'provenance': status, 'basis': basis, 'verification': 'none'}
+        return records, None
     hashes = {e['path']: e['sha256'] for e in inventory['entries'] if e['kind'] == 'regular'}
     records = {}
     fail2ban = None

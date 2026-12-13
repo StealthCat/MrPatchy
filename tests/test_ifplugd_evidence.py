@@ -138,7 +138,13 @@ def test_inventory_pairs_real_digests_and_rejects_changed_udev(tmp_path, monkeyp
     helper.write_bytes(b'fixture udev bytes')
     table = tmp_path / 'hosts.allow'
     table.write_bytes(b'ALL: LOCAL\n')
-    files = {p.name: p for p in (action, helper, table)}
+    definition = tmp_path / 'sample.conf'
+    definition.write_bytes(b'[Definition]\nactionban = example <ip>\n')
+    rule = tmp_path / 'demo.conf'
+    rule.write_bytes(b'[Definition]\nfailregex = example <HOST>\n')
+    prefix = '/etc/fail2ban/'
+    inputs = (origin.ACTION, '/etc/hosts.allow', prefix+'action.d/sample.conf', prefix+'filter.d/demo.conf')
+    files = {p.name: p for p in (action, helper, table, definition, rule)}
     class FixtureOS:
         def __getattr__(self, name):
             return getattr(os, name)
@@ -162,15 +168,19 @@ def test_inventory_pairs_real_digests_and_rejects_changed_udev(tmp_path, monkeyp
     monkeypatch.setattr(agent, 'Path', PurePosixPath)
     monkeypatch.setattr(agent, 'scan_root', lambda p: nullcontext(-1))
     monkeypatch.setattr(agent, 'PERSISTENCE_ROOTS', ())
-    monkeypatch.setattr(agent, 'PERSISTENCE_FILES', (origin.ACTION, '/etc/hosts.allow'))
-    monkeypatch.setattr(agent, 'validate_custom_paths', lambda paths: [origin.ACTION, '/etc/hosts.allow'])
+    monkeypatch.setattr(agent, 'PERSISTENCE_FILES', inputs)
+    monkeypatch.setattr(agent, 'validate_custom_paths', lambda paths: list(inputs))
     monkeypatch.setattr(agent, 'lvm_tag_listing', lambda paths: False)
     monkeypatch.setattr(agent, 'ifplugd_running', lambda deadline: 'not_seen')
+    monkeypatch.setattr(agent, 'fail2ban_process', lambda deadline: 'not_seen')
     monkeypatch.setattr(agent, 'tcp_wrapper_consumers', lambda deadline: {'executables': [], 'limited': True})
     bridge = agent._bridge()
     monkeypatch.setattr(bridge, 'rpm_backend', lambda: False)
     monkeypatch.setattr(bridge, 'bounded', lambda *a, **kw: ('', '', 1))
     result = agent.persistence_inventory(time.monotonic()+5, cron_jobs=True)
+    assert result['fail2ban_actions'][inputs[2]] == agent.reduce_fail2ban_action(definition.read_bytes())
+    assert result['fail2ban_support'][inputs[3]] == agent.reduce_fail2ban_action(rule.read_bytes(), support=True)
+    assert result['fail2ban_host'] == {'process':'not_seen'}
     assert result['startup_dpkg']['tcp_wrappers']['files'] == [
         {'path': '/etc/hosts.allow', 'md5': hashlib.md5(table.read_bytes(), usedforsecurity=False).hexdigest()}]
     assert next(e for e in result['entries'] if e['path'] == origin.ACTION)['sha256'] == hashlib.sha256(action.read_bytes()).hexdigest()

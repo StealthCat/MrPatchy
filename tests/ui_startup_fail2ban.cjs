@@ -4,9 +4,10 @@ module.exports=async(page,capture)=>{
  const host=await page.evaluate(async()=>(await(await fetch('/api/hosts')).json())[0].id);
  const payload='<img src=x onerror=window.__f2bInjected=true>';
  const tab={complete:false,reader_ok:true,starting_jails:1,withheld_keys:2,loaded_files:['/etc/fail2ban/jail.conf','/etc/fail2ban/jail.d/<b>evil</b>.local'],
+  process:'alternate',server:{state:'configured',files:['/etc/fail2ban/fail2ban.conf'],settings:{socket:payload,dbmaxmatches:10}},
   provenance:{complete:false,total:1,review:[{path:payload,file_provenance:'custom',file_basis:'unowned',used_by:[payload],users_total:2}]},
-  jails:[{jail:'sshd<script>window.__f2bInjected=true</script>',enabled:true,status:'starts',config_error:null,filter:{name:'sshd<i>f</i>',files:['/etc/fail2ban/filter.d/<u>sshd</u>.conf']},
-   actions:[{name:'iptables-multiport',kind:'command',resolution:{complete:true,commands:{actionban:payload},families:{inet6:{actionban:'IPv6 '+payload}},flags:{actionstart_on_demand:true},runtime_tags:{actionban:['ip','<img src=x>']}},options:{port:payload,'"><svg onload=window.__f2bInjected=true>':'ssh'},files:['/etc/fail2ban/action.d/iptables-multiport.conf']},
+  jails:[{jail:'sshd<script>window.__f2bInjected=true</script>',enabled:true,status:'starts',config_error:null,filter:{resolved:true,patterns:4,ignored:1,journal:true,name:'sshd<i>f</i>',files:['/etc/fail2ban/filter.d/<u>sshd</u>.conf']},
+   actions:[{name:'iptables-multiport',kind:'command',resolution:{complete:true,commands:{actionban:payload},example:'Sample '+payload,families:{inet6:{actionban:'IPv6 '+payload}},flags:{actionstart_on_demand:true},runtime_tags:{actionban:['ip','<img src=x>']}},options:{port:payload,'"><svg onload=window.__f2bInjected=true>':'ssh'},files:['/etc/fail2ban/action.d/iptables-multiport.conf']},
     {name:'<em>notify</em>',kind:'python',options:{},path:'/etc/fail2ban/action.d/<s>notify</s>.py'}]},
    {jail:'apache',enabled:false,status:'not_started',config_error:null,filter:null,actions:[]}],
   gaps:[{code:'value_redacted',blocking:false,detail:'<marquee>x</marquee>'},{code:'<blink>custom_gap</blink>',blocking:true}]};
@@ -17,6 +18,10 @@ module.exports=async(page,capture)=>{
  try{
   await page.goto(new URL('/#servers/'+host+'/startup/files',page.url()).href);await page.locator('#startup-file-items').waitFor();
   const table=page.locator('table.startup-fail2ban-jails');await table.waitFor();
+  await page.getByText('Alternate directory observed',{exact:false}).waitFor();
+  await page.locator('.startup-fail2ban-server summary').click();
+  assert.ok((await page.locator('.startup-fail2ban-server').innerText()).includes(payload));
+  assert.ok((await table.innerText()).includes('4 failure patterns'));
   const review=page.locator('.startup-fail2ban-origins');
   await review.locator('summary').click();
   assert.ok((await review.innerText()).includes('Used by '+payload+' and 1 more'));
@@ -24,8 +29,10 @@ module.exports=async(page,capture)=>{
   await page.locator('.startup-action-templates > summary').click();
   assert.equal(await page.locator('.startup-action-templates pre').first().innerText(),payload);
   await page.getByText('IPv6 templates',{exact:true}).click();
-  assert.equal(await page.locator('.startup-action-templates pre').last().innerText(),'IPv6 '+payload);
+  assert.equal(await page.locator('.startup-action-templates pre').nth(1).innerText(),'IPv6 '+payload);
   assert.ok((await table.innerText()).includes('Runtime tags · ip, <img src=x>'));
+  await page.getByText('Example with a synthetic ticket',{exact:true}).click();
+  assert.ok((await table.innerText()).includes('Sample '+payload));
   const text=await table.innerText();
   assert.ok(text.includes('port='+payload),text);
   assert.ok(text.includes('"><svg onload=window.__f2bInjected=true>=ssh'),text);

@@ -1,3 +1,7 @@
+## 1.238.0 — 2026-12-13
+
+1. [PR #3001](https://github.com/StealthCat/MrPatchy/pull/3001) — Show filter and journal coverage, server settings, local RPM comparisons and synthetic fail2ban ticket examples. Keep observed alternate configurations separate and require a matching inspection scope.
+
 ## 1.237.0 — 2026-12-13
 
 1. [PR #2999](https://github.com/StealthCat/MrPatchy/pull/2999) — Display fail2ban command templates and IPv4 and IPv6 variants for enabled jails. Refuse suspected secrets, bound the optional evidence and keep command text out of advisory requests.

@@ -254,7 +254,7 @@ def _evaluate(cfg: fj._Parser, jail: str, aname: str, init: dict[str, str],
 def resolve(files: Mapping[str, Any] | None, listed_dirs: Iterable[str] | None, jail: str,
             action: str, jail_options: Mapping[str, Any] | None = None,
             uncaptured: Mapping[str, str] | None = None,
-            observed_trees: Iterable[str] = ()) -> dict[str, Any]:
+            observed_trees: Iterable[str] = (), *, basedir=fj.BASEDIR) -> dict[str, Any]:
     """Resolve one jail ``action`` spec (``name[k=v,...]``) to what the server runs.
 
     ``files``, ``listed_dirs``, ``uncaptured`` and ``observed_trees`` have
@@ -291,12 +291,12 @@ def resolve(files: Mapping[str, Any] | None, listed_dirs: Iterable[str] | None, 
         result['actname'] = aopts.pop('actname', posixpath.splitext(aname)[0])
         result['properties'] = aopts
         result['status'] = 'starts'
-        result['files'] = [posixpath.join(fj.BASEDIR, 'action.d', aname)]
+        result['files'] = [posixpath.join(basedir, 'action.d', aname)]
         return fail('python_action_code', result['files'][0])
     result['kind'] = 'command'
     jail_options = dict(jail_options or {})
     try:
-        fs = fj._FS(files, listed_dirs, uncaptured, observed_trees)
+        fs = fj._FS(files, listed_dirs, uncaptured, observed_trees, basedir=basedir)
         ctx = fj._Ctx(fs)
         config_files = fj._definition_files(fs, 'action.d', aname)
         if not config_files:
@@ -340,3 +340,19 @@ def family_templates(action):
             commands[key] = value
         variants[family] = commands
     return variants
+
+
+def ticket_preview(template, values, captures):
+    """Substitute simple ticket values once. Never construct shell assignments for unsafe text."""
+    def safe(value):
+        text = str(value)
+        if not re.fullmatch(r'[a-zA-Z0-9_.:@/+%-]{0,128}', text):
+            raise ValueError('Ticket value requires runtime escaping')
+        return text
+    if len(template) > MAX_OPTION_TEXT or template.count('<') > 512:
+        raise ValueError('Template exceeds preview limits')
+    text = _TAG_CRE.sub(lambda m: safe(values[m[1]]) if m[1] in values else m[0], template)
+    def capture(match):
+        key = match[1].lower()
+        return safe(captures.get({'port': 'fport', 'id': 'fid'}.get(key, key), ''))
+    return re.sub(r'<F-([A-Z0-9_-]+)>', capture, text)
