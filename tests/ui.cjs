@@ -357,6 +357,7 @@ const assert=require('assert/strict');
     await require('./ui_package_deferrals.cjs')(page,capture);
     await require('./ui_freeze_reviews.cjs')(page);
     await require('./ui_freeze_calendar.cjs')(page);
+    await require('./ui_asset_groups.cjs')(page);
     await require('./ui_fleet_query_cve.cjs')(page,capture);
     await require('./ui_design.cjs')(page,capture);
     assert.deepEqual(errors,[]);

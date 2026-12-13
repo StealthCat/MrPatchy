@@ -29,7 +29,7 @@ from .security import password_hash, verify, token_hash, seal, needs_rehash, der
 from . import ssh, apt, worker, tls, scheduling, ai, ai_runs, update_scores, install_times, package_history, packages as package_backend
 from . import ai_connection_inventory as ai_connections
 from . import asset_groups, host_assets, retriage_start
-from . import asset_group_preview
+from . import asset_group_preview, asset_group_store
 from . import cert_watch
 from . import service_tokens
 from starlette.concurrency import run_in_threadpool
@@ -674,11 +674,24 @@ def notification_restore(event_id:str,body:NotificationStateInput,user=Depends(s
 
 @app.put('/api/hosts/{host_id}/asset')
 def host_asset_update(host_id:str,body:host_assets.AssetUpdate,user=Depends(admin_user)):
-    with Session() as s:
+    with worker.Lock('asset-group-config'),Session() as s:
         result=host_assets.replace(s,host_id,body.expected_revision,body.asset.model_dump(),user['username'])
         s.commit()
         return result
 
+
+@app.get('/api/asset-groups')
+def saved_asset_groups(user=Depends(admin_user)):
+    with Session() as s:return asset_group_store.describe(s)
+
+@app.post('/api/asset-groups/review')
+def review_asset_groups(body:asset_group_store.Draft,user=Depends(admin_user)):
+    with Session() as s:return asset_group_store.describe(s,body)
+
+@app.put('/api/asset-groups')
+def save_asset_groups(body:asset_group_store.Save,user=Depends(admin_user)):
+    with worker.Lock('asset-group-config'),Session() as s:
+        return asset_group_store.describe(s,body,user['username'])
 
 @app.post('/api/asset-groups/preview')
 def asset_group_preview_view(body:asset_group_preview.PreviewInput,user=Depends(admin_user)):
