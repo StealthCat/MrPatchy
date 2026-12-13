@@ -357,7 +357,46 @@ def test_startup_files_api_resolves_interfaces_from_the_observation(admin):
     body = admin.get('/api/hosts/one/security/startup-inventory').json()
     item = next(r for r in body['items'] if r['path'] == DEFAULTS)['ifplugd_defaults']
     assert item['interfaces_state'] == 'observed' and item['daemon_executable'] is True
+    action = item['boot']['starts'][0].pop('action')
+    assert action['state'] == 'unobserved' and action['run'] == '/etc/ifplugd/ifplugd.action'
     assert item['boot']['starts'] == [{'interface': 'eth0', 'args': '-q', 'args_source': 'ARGS',
                                        'daemon': '/usr/sbin/ifplugd'}]
     assert item['boot']['complete'] is True and item['authorizes_response'] is False
     assert SECRET not in repr(body)
+
+
+def test_interface_actions_use_effective_arguments_and_stored_metadata():
+    from app import ifplugd_actions as actions
+
+    row = _row(reduce('INTERFACES="eth0"\nHOTPLUG_INTERFACES="wlan0"\n'
+                      'ARGS="-I -x link"\nARGS_eth0="-r /custom -i eth1 -x boot"\n'))
+    stock = {'path': actions.DEFAULT_RUN, 'kind': 'regular', 'mode': 0o755,
+             'sha256': actions.SHIPPED_SHA256[actions.DEFAULT_RUN]}
+    custom = {**stock, 'path': '/custom'}
+    view = startup_inventory.ifplugd_defaults_view(row, HOST, [stock, custom])
+    boot = view['boot']['starts'][0]['action']
+    assert boot['run'] == '/custom' and boot['state'] == 'custom_program'
+    assert boot['interface'] == 'eth1' and boot['extra_arg'] == 'boot'
+    assert boot['failed_action_stops_daemon']
+    hot = view['hotplug']['hotplug'][0]['action']
+    assert hot['state'] == 'stock_action' and hot['extra_arg'] == 'link'
+    assert not hot['failed_action_stops_daemon']
+    assert 'events' not in hot and not view['authorizes_response']
+
+
+def test_action_selection_does_not_infer_missing_targets_or_follow_links():
+    project = startup_inventory._ifplugd_action
+    assert project('eth0', '-r /custom', {})['state'] == 'unobserved'
+    assert project('eth0', '-r /custom', {'/custom': {'kind': 'symlink'}})['state'] == 'unobserved'
+    assert project('eth0', '-r /custom', {'/custom': {'kind': 'regular', 'mode': 420, 'sha256': 'a'*64}})['state'] == 'exec_fails'
+    assert project('eth0', '-r /*', {})['state'] == 'unresolved'
+    assert project('eth0', '-x ' + 'x' * 4096, {})['state'] == 'unresolved'
+    assert project('eth0', '--invalid-option', {})['state'] == 'no_start'
+    assert project('eth0', '-I -I', {})['failed_action_stops_daemon']
+
+
+def test_custom_daemon_does_not_inherit_ifplugd_action_semantics():
+    row = _row(reduce('INTERFACES="eth0"\nIFPLUGD=/opt/other\n'))
+    boot = startup_inventory.ifplugd_defaults_view(row, HOST)['boot']
+    assert not boot['complete']
+    assert all(start['action']['state'] == 'unresolved' for start in boot['starts'])
