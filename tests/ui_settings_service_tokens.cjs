@@ -82,6 +82,21 @@ module.exports=async(page,capture=async()=>{})=>{
  const revoked=await page.evaluate(async token=>(await fetch('/api/hosts',{headers:{Authorization:'Bearer '+token},credentials:'omit'})).status,secret);
  assert.equal(revoked,401);
  await capture('settings-service-tokens-revoked');
+ const form=page.locator('#service-token-form');
+ await form.locator('[name=access]').selectOption('selected');
+ await form.locator('[name=name]').fill('Scoped inventory');
+ await form.getByRole('button',{name:'Issue token'}).click();
+ await page.getByText('Select between 1 and 100 enabled servers.').waitFor();
+ const choice=form.locator('[name=host_id]').first();
+ await choice.check();
+ const host=await choice.inputValue();
+ const scopedResponse=page.waitForResponse(r=>r.url().endsWith('/api/settings/service-tokens')&&r.request().method()==='POST');
+ await form.getByRole('button',{name:'Issue token'}).click();
+ const scoped=await (await scopedResponse).json();
+ assert.deepEqual(scoped.scope.host_ids,[host]);
+ const hosts=await page.evaluate(async token=>(await (await fetch('/api/hosts',{headers:{Authorization:'Bearer '+token},credentials:'omit'})).json()).map(h=>h.id),scoped.token);
+ assert.deepEqual(hosts,[host]);
+ await page.locator('#service-token-done').click();
  // Paging: a full page offers Show more and appends the next offset.
  const many=Array.from({length:50},(_,n)=>({id:n.toString(16).padStart(32,'0'),name:'bulk '+n,created:1e9+n,expires:4e9,last_used:null,revoked:null}));
  const pages=route=>{const url=new URL(route.request().url());if(route.request().method()!=='GET')return route.continue();return route.fulfill({json:url.searchParams.get('offset')==='0'?many:[{...many[0],id:'f'.repeat(32),name:'last page'}]});};

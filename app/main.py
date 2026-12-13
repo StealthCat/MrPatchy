@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.294.1"
+APP_VERSION = "1.295.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -172,15 +172,24 @@ def authenticate_service(request, minimum):
         if token_id is None:
             raise HTTPException(401,'Invalid service token')
         host_id=request.path_params.get('host_id')
+        allowed=service_tokens.selection(s,token_id)
+        if allowed is not None and (not allowed or (host_id and host_id not in allowed)):
+            audit(s,'service token denied',f'{token_id} server outside scope')
+            s.commit()
+            raise HTTPException(403,'Server outside service token scope')
         if host_id:
-            host=s.get(Host,host_id,options=[load_only(Host.id,Host.deleted_at)])
+            host=s.get(Host,host_id,options=[load_only(Host.id,Host.deleted_at,Host.enabled)])
+            if allowed is not None and (not host_lifecycle.active(host) or host.id!=host_id):
+                audit(s,'service token denied',f'{token_id} unavailable server')
+                s.commit()
+                raise HTTPException(403,'Server outside service token scope')
             if host and host.deleted_at:
                 audit(s,'service token denied',f'{token_id} deleted server access')
                 s.commit()
                 raise HTTPException(403,'Deleted server records require administrator access')
         if not service_tokens.record_use(s,token_id,route_path):
             raise HTTPException(401,'Invalid service token')
-        return {'username':f'service-token:{token_id}','role':'viewer','mfa':False}
+        return {'username':f'service-token:{token_id}','role':'viewer','mfa':False,'service_hosts':allowed}
 
 
 def authenticate(request:Request,minimum):
@@ -723,7 +732,8 @@ def os_migration_queue_view(limit:int=Query(50,ge=1,le=200),offset:int=Query(0,g
 @app.post('/api/settings/service-tokens',status_code=201)
 def issue_service_token(body:service_tokens.IssueToken,user=Depends(admin_user)):
     with Session() as s:
-        result=service_tokens.issue(s,body,user['username'])
+        try:result=service_tokens.issue(s,body,user['username'])
+        except ValueError as e:raise HTTPException(400,str(e))
         s.commit()
         return result
 
@@ -776,6 +786,8 @@ def hosts(deleted:bool=False,user=Depends(viewer_user)):
         extra=(ai.key,ai.value) if admin else ()
         query=select(Host,*cols,Setting.value,*extra).outerjoin(Setting,Setting.key==os_upgrade.PREFIX+Host.id)
         if admin:query=query.outerjoin(ai,ai.key==ai_policy.PREFIX+Host.id)
+        allowed=user.get('service_hosts')
+        if allowed is not None:query=query.where(Host.id.in_(allowed),Host.enabled.is_(True))
         rows=s.execute(query
             .options(defer(Host.inventory),defer(Host.telemetry),defer(Host.baseline))
             .where(Host.deleted_at>0 if deleted else Host.deleted_at==0).order_by(Host.name)).all()
@@ -785,7 +797,7 @@ def hosts(deleted:bool=False,user=Depends(viewer_user)):
         return [object_dict(h,('inventory','telemetry','baseline'))|{'architecture':meta(a,ak,''),
             'os':meta(o,ok,''),'package_manager':meta(m,mk,'apt'),'os_upgrade':os_upgrade.status(h,saved=saved)}
             |({'ai_paused':ai_policy.stored_paused(policy[1],policy[0] is not None)} if admin else {})
-            for h,a,ak,o,ok,m,mk,saved,*policy in rows]
+            for h,a,ak,o,ok,m,mk,saved,*policy in rows if allowed is None or h.id in allowed]
 
 def saved_query_or_404(s,query_id):
     row=s.get(fleet_queries.SavedFleetQuery,query_id)
