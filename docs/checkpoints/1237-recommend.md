@@ -25,9 +25,11 @@ pure `app/tuned_recommend.py` models that recommender from TuneD 2.21.0
   `recommender_error_conditional` when reaching it depends on the host.
 - **Boundaries:** pure, no I/O, no runtime, schema, API, auth, scheduling or
   response-authorization change. `authorizes_response` is always false.
-- **Remaining for #1237:** feed the recommendation into `tuned_profiles`
+- **Remaining at that checkpoint** — feed the recommendation into `tuned_profiles`
   automatic mode, agent collection of the recommender inputs, catalog and
   provenance, UI and AI wiring.
 
 This file is named `1237-recommend.md` so it does not collide with the
 checkpoint that the open #2103 differential slice may add as `1237.md`.
+
+The [Startup Files integration](1237.md) now covers this handoff. Host-dependent rules retain explicit gaps.

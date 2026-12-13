@@ -1982,6 +1982,26 @@ function startupAutofsProvenance(record){
  const entries=review.entries&&review.entries.length?`<p class="help">Mount points defined in a file to review: ${review.entries.map(m=>`<code>${esc(m??'')}</code>`).join(', ')}.</p>`:'';
  return `<section class="startup-autofs-provenance"><h4>Package provenance${record.complete?'':' · incomplete'}${review.required?' · review required':''}</h4><p class="help">Where each file automount reads came from, from the target's own package database. This is not a safety verdict and never authorizes a response.</p>${decided}${table}${entries}${gapList}</section>`;
 }
+function startupTuned(row){
+ const t=row.tuned;
+ if(!t)return row.mechanism?.startsWith('tuned')&&!row.tuned_origin?'<p class="help">No profile evaluation on this file.</p>':'';
+ const labels={resolved:'Profile resolved',incomplete:'Incomplete coverage',load_refused:'Profile load refused',no_profile:'No profile selected'};
+ const actions=t.items.map(item=>{
+  const args=Object.entries(item.arguments).map(([event,argv])=>esc(event)+' → '+esc(argv.join(' '))).join(' · ');
+  return `<li><strong>${esc(item.unit)} · ${esc(item.kind)}</strong> · priority ${esc(item.priority)}
+   <p><code>${esc(item.path)}</code></p><p>${args}</p>
+   ${!item.runs?'<p>Relative device script cannot run.</p>':item.conditions.length?'<p>Conditional · '+esc(item.conditions.join(' and '))+'</p>':''}</li>`;
+ }).join('');
+ return `<section class="startup-tuned" style="overflow-wrap:anywhere"><h4>TuneD profile scripts</h4>
+  <p><strong>${esc(labels[t.status]||t.status)}</strong> ${esc(t.mode||'')}</p>
+  <p class="help">Modeled root activity for TuneD 2.21 at startup and profile changes. Service activity is unverified.</p>
+  ${t.recommendation?'<p>Recommendation · '+esc(t.recommendation.status)+' · possible profiles '+esc(t.recommendation.possible.join(', '))+'</p>'+
+    (t.recommendation.programs.length?'<p>Potential checks by TuneD · '+esc([...new Set(t.recommendation.programs.map(argv=>argv.join(' ')))].join(', '))+'</p>':''):''}
+  ${t.gaps.length?'<p class="help">'+esc(t.gaps.join(', ').replaceAll('_',' '))+'</p>':''}
+  ${actions?'<ol>'+actions+'</ol>':t.status==='resolved'?'<p>No script invocations in this profile.</p>':''}
+  ${t.loaded.length?'<details><summary>Profile files visited</summary>'+t.loaded.map(p=>'<p>'+esc(p)+'</p>').join('')+'</details>':''}</section>`;
+}
+
 function startupMercurial(row){
  const hg=row.mercurial;
  if(!hg)return row.mechanism?.startsWith('mercurial_system')&&!row.hg_origin?'<p class="help">No Mercurial directives reported for this file.</p>':'';
@@ -1997,6 +2017,7 @@ function startupMercurial(row){
  <p class="help">Commands run as the invoking user. Account paths and repository settings can differ. Command bodies are omitted. Local package records cannot establish safety.</p></section>`;
 }
 function startupRequestKeyOrigin(row){
+ if(row.tuned_origin)return (STARTUP_PROVENANCE[row.tuned_origin]||'Unknown')+' · local package evidence';
  if(row.hg_origin)return (STARTUP_PROVENANCE[row.hg_origin]||'Unknown')+' · local package evidence';
  if(row.tcp_wrappers?.rpm_setup)return ({owned:'Listed by the local setup RPM · bytes unverified',not_listed:'Absent from the setup RPM list · other owners unknown',unknown:'Unknown · setup RPM query unavailable'})[row.tcp_wrappers.rpm_setup]||'Unknown';
  if(row.package_origin)return startupPackageOrigin(row.package_origin)+' · local records cannot establish safety';
@@ -2072,7 +2093,7 @@ async function startupFiles(revision,context){
     const cloudInit=startupCloudInit(data.cloud_init);
     const ifplugd=startupIfplugdEvidence(data.ifplugd_evidence);
     const dbusSystem=data.dbus_system?`<article class="card startup-file">${startupDbusSystem({dbus_system:data.dbus_system})}</article>`:'';
-    view.innerHTML=`<div id="startup-file-items">${cloudInit}${runit}${dbusSystem}${ifplugd}${data.items.map(row=>`<article class="card startup-file"><h3>${esc(row.path)}</h3><p>${esc(row.mechanism_label)} · ${badge(row.change)}</p><p>Origin: ${esc(startupRequestKeyOrigin(row))}</p><dl class="ai-run-facts"><div><dt>Kind</dt><dd>${esc(row.kind)}</dd></div><div><dt>Owner</dt><dd>UID ${esc(row.uid)} · GID ${esc(row.gid)}</dd></div><div><dt>Mode</dt><dd>${Number(row.mode).toString(8)}</dd></div></dl><p class="help">${row.sha256?'SHA-256':'Symlink target (not followed)'}</p><pre class="ai-run-message">${esc(row.sha256||row.target||'Not recorded')}</pre>${startupCronJobs(row)}${startupAtJob(row)}${startupAnacronJobs(row)}${startupTcpWrappers(row)}${startupKdump(row)}${startupMercurial(row)}${startupRequestKey(row)}${startupAutofs(row)}${startupClamav(row)}${startupLvm(row)}${startupDovecot(row)}${startupStrongswan(row)}${startupIpsecConf(row)}${startupRunit(row)}${startupPostgresql(row)}${startupDhcpd(row)}${startupDhcpdDefaults(row)}${startupIfplugd(row)}${startupSyslogNgService(row)}${startupSyslogNg(row)}${startupRsnapshot(row)}${startupRsnapshotInvocations(row)}${startupGitSystem(row)}${startupLighttpd(row)}${startupSamba(row)}${startupCollectd(row)}${startupCups(row)}${startupPamNamespace(row)}${startupSquid(row)}${startupHaproxy(row)}${startupDkms(row)}${startupFail2ban(row)}${startupDbusSystem(row)}${startupGdm(row)}</article>`).join('')||(cloudInit||ifplugd||runit||dbusSystem?'':empty('No matching stored files',data.inspection_id?'Change the search or review Coverage for collection limits.':'No startup metadata receipt is available.'))}</div><div class="actions"><button id="startup-file-prev" ${offset?'':'disabled'}>Previous files</button><span>Page ${Math.floor(offset/25)+1}</span><button id="startup-file-next" ${data.more?'':'disabled'}>Next files</button></div>`;
+    view.innerHTML=`<div id="startup-file-items">${cloudInit}${runit}${dbusSystem}${ifplugd}${data.items.map(row=>`<article class="card startup-file"><h3>${esc(row.path)}</h3><p>${esc(row.mechanism_label)} · ${badge(row.change)}</p><p>Origin: ${esc(startupRequestKeyOrigin(row))}</p><dl class="ai-run-facts"><div><dt>Kind</dt><dd>${esc(row.kind)}</dd></div><div><dt>Owner</dt><dd>UID ${esc(row.uid)} · GID ${esc(row.gid)}</dd></div><div><dt>Mode</dt><dd>${Number(row.mode).toString(8)}</dd></div></dl><p class="help">${row.sha256?'SHA-256':'Symlink target (not followed)'}</p><pre class="ai-run-message">${esc(row.sha256||row.target||'Not recorded')}</pre>${startupCronJobs(row)}${startupAtJob(row)}${startupAnacronJobs(row)}${startupTcpWrappers(row)}${startupKdump(row)}${startupTuned(row)}${startupMercurial(row)}${startupRequestKey(row)}${startupAutofs(row)}${startupClamav(row)}${startupLvm(row)}${startupDovecot(row)}${startupStrongswan(row)}${startupIpsecConf(row)}${startupRunit(row)}${startupPostgresql(row)}${startupDhcpd(row)}${startupDhcpdDefaults(row)}${startupIfplugd(row)}${startupSyslogNgService(row)}${startupSyslogNg(row)}${startupRsnapshot(row)}${startupRsnapshotInvocations(row)}${startupGitSystem(row)}${startupLighttpd(row)}${startupSamba(row)}${startupCollectd(row)}${startupCups(row)}${startupPamNamespace(row)}${startupSquid(row)}${startupHaproxy(row)}${startupDkms(row)}${startupFail2ban(row)}${startupDbusSystem(row)}${startupGdm(row)}</article>`).join('')||(cloudInit||ifplugd||runit||dbusSystem?'':empty('No matching stored files',data.inspection_id?'Change the search or review Coverage for collection limits.':'No startup metadata receipt is available.'))}</div><div class="actions"><button id="startup-file-prev" ${offset?'':'disabled'}>Previous files</button><span>Page ${Math.floor(offset/25)+1}</span><button id="startup-file-next" ${data.more?'':'disabled'}>Next files</button></div>`;
     for(const [id,next] of [['#startup-file-prev',Math.max(0,offset-25)],['#startup-file-next',offset+25]])view.querySelector(id).onclick=()=>{offset=next;load();};
    }
   }catch(error){if(pager.live(turn)){status.textContent=error.message;view.innerHTML=PatchyUI.error('Unable to load startup inventory','If the receipt or baseline changed, refresh latest inventory to review the new snapshot.');}}

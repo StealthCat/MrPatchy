@@ -28,6 +28,8 @@ CATALOG=(
     ('tcp_wrappers_deny','TCP wrappers deny rules','/etc/hosts.deny'),
     ('rsnapshot','rsnapshot configuration','/etc/rsnapshot.conf'),
     ('git_system','System git configuration','/etc/gitconfig'),
+    ('tuned','TuneD local profiles','/etc/tuned'),
+    ('tuned_vendor','TuneD vendor profiles','/usr/lib/tuned'),
     ('mercurial_system','System Mercurial configuration','/etc/mercurial'),
     ('mercurial_system_local','System Mercurial configuration (/usr/local prefix)','/usr/local/etc/mercurial'),
     ('mercurial_system_usr','System Mercurial configuration (/usr prefix)','/usr/etc/mercurial'),
@@ -3822,6 +3824,9 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
     host=s.get(Host,host_id);family=cron_loading.family_of(host.inventory if host else None)
     loading={e['path']:cron_loading.assess(e,family) for e in inventory['entries'] if cron_loading.applies(e['path'])}
     from . import startup_packages
+    from . import tuned_inventory
+    tuned=tuned_inventory.view(inventory)
+    tuned_search=' '.join(i['path']+' '+i['unit'] for i in tuned['items']) if tuned else ''
     from . import mercurial_inventory
     hg=mercurial_inventory.view(inventory)
     hg_names={}
@@ -3838,6 +3843,7 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         key,label=mechanism(entry['path'])
         row={k:entry[k] for k in ('path','kind','uid','gid','mode','size','sha256','target') if k in entry}
         row.update(mechanism=key,mechanism_label=label,change=changes.get(entry['path'],'unchanged') if changes is not None else 'not_compared',origin='not_assessed',jobs_state=jobs_state(entry))
+        if tuned and entry['path'] in tuned['files']:row['tuned_origin']=tuned['files'][entry['path']]
         if hg and entry['path'] in hg['files']:row['hg_origin']=hg['files'][entry['path']]
         if entry['path'] in package_files:row['package_origin']=package_files[entry['path']]
         if entry['path'] in origins:row['ifplugd_origin']=origins[entry['path']]
@@ -3945,9 +3951,12 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         jobs=' '.join(str(j['account'] or '')+' '+j['command'] for j in entry.get('cron',{}).get('jobs',()))
         # Built-in paths added after the baseline was collected were never compared, so they are not "unchanged".
         if changes is not None and within(entry['path'],newly) and not within(entry['path'],earlier):row['change']='not_in_baseline'
-        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry,inventory,family)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+ipsec_conf_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+git_system_text_search(entry)+' '+samba_text_search(entry)+' '+collectd_text_search(entry)+' '+cups_text_search(entry)+' '+pam_namespace_text_search(entry)+' '+squid_text_search(entry)+' '+haproxy_text_search(entry)+' '+dkms_text_search(entry)+' '+fail2ban_text_search(entry)+' '+dbus_text_search(entry)+' '+' '.join(hg_names.get(entry['path'],[]))).casefold():rows.append(row)
+        if q.casefold() in (entry['path']+' '+label+' '+jobs+' '+anacron_text(entry)+' '+tcp_wrappers_text(entry)+' '+kdump_text(entry)+' '+request_key_text(entry)+' '+autofs_text(entry,inventory,family)+' '+clamav_text(entry)+' '+dovecot_text_search(entry)+' '+strongswan_text_search(entry)+' '+ipsec_conf_text_search(entry)+' '+lighttpd_text_search(entry)+' '+lvm_text_search(entry)+' '+postgresql_text_search(entry)+' '+dhcpd_text_search(entry)+' '+rsnapshot_text_search(entry)+' '+git_system_text_search(entry)+' '+samba_text_search(entry)+' '+collectd_text_search(entry)+' '+cups_text_search(entry)+' '+pam_namespace_text_search(entry)+' '+squid_text_search(entry)+' '+haproxy_text_search(entry)+' '+dkms_text_search(entry)+' '+fail2ban_text_search(entry)+' '+dbus_text_search(entry)+' '+(tuned_search if 'tuned_origin' in row else '')+' '+' '.join(hg_names.get(entry['path'],[]))).casefold():rows.append(row)
     rows.sort(key=lambda r:r['path'])
     rows=with_at_jobs(rows,inventory,q,changes)
+    if tuned:
+        holder=next((r for r in rows if 'tuned_origin' in r),None)
+        if holder:holder['tuned']=tuned
     if hg:
         holder=next((r for r in rows if 'hg_origin' in r),None)
         if holder:holder['mercurial']=hg

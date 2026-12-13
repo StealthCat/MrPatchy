@@ -204,6 +204,8 @@ def _merge(a: _Profile, b: _Profile) -> _Profile:
         if name == 'script' and target.options.get('script') is not None:
             scripts = target.options['script']
             target.options.update(unit.options)
+            if len(scripts)+len(target.options['script'])>MAX_FILES:
+                raise _Incomplete(('input_over_limit', 'merged scripts'))
             target.options['script'] = scripts + target.options['script']
         else:
             target.options.update(unit.options)
