@@ -1,8 +1,9 @@
 """Bind optional package reports to the files hashed in one startup receipt."""
-from . import (cloud_init_provenance, collectd_provenance, exim_provenance, fail2ban_provenance,
+from . import (strongswan_provenance, cloud_init_provenance, collectd_provenance, exim_provenance, fail2ban_provenance,
                gdm_provenance, tcp_wrappers_provenance)
 
 GROUPS = {
+    'strongswan': (strongswan_provenance, strongswan_provenance.config_path),
     'cloud_init': (cloud_init_provenance, cloud_init_provenance.script_path),
     'collectd': (collectd_provenance, collectd_provenance.collectd_path),
     'exim': (exim_provenance, exim_provenance.exim_path),
@@ -27,6 +28,7 @@ def evaluate(inventory):
     if not groups:
         records = {}
         for key, accepts in (('fail2ban_host', fail2ban_provenance.fail2ban_path),
+                             ('ipsec_host', strongswan_provenance.config_path),
                              ('cloud_init_host', cloud_init_provenance.script_path)):
             host = inventory.get(key, {})
             if 'rpm' not in host:

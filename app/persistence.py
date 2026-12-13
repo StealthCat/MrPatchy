@@ -664,6 +664,40 @@ def ipsec_conf_reads(path):
     return any(path.startswith(d+'/') and path.endswith('.conf') and not path.startswith(d+'/private/') for d in IPSEC_CONF_DIRS)
 
 
+def validate_ipsec_host(inventory):
+    import ipaddress
+    from .strongswan_provenance import config_path
+    host = inventory['ipsec_host']
+    paths = {e['path'] for e in inventory['entries'] if e['kind']=='regular' and config_path(e['path'])}
+    required = {'daemons','uid','limited','local'}
+    if not paths or not isinstance(host, dict) or set(host) not in (required, required | {'rpm'}):
+        raise ValueError('Invalid IPsec host evidence')
+    daemons, uid, local = host['daemons'], host['uid'], host['local']
+    if (type(host['limited']) is not bool or not isinstance(daemons,list) or len(daemons)>4
+            or any(name not in ('charon','charon-systemd','starter','pluto') for name in daemons)
+            or daemons!=sorted(set(daemons)) or (uid is not None and (type(uid) is not int
+            or not 0<=uid<=0xffffffff or not {'charon','charon-systemd'}.intersection(daemons)))):
+        raise ValueError('Invalid IPsec daemon evidence')
+    if local is not None:
+        candidates = set()
+        for row in inventory['entries']:
+            for item in row.get('ipsec_conf',{}).get('statements',[]):
+                if item.get('op')=='set' and item.get('key') in ('left','right'):
+                    for address in (item.get('value') or '').split(','):
+                        try:
+                            candidates.add(str(ipaddress.ip_address(address.strip())))
+                        except ValueError:
+                            continue
+        if (not candidates or len(candidates)>256 or not isinstance(local,list) or len(local)>len(candidates)
+                or any(not isinstance(x,str) or x not in candidates for x in local) or local!=sorted(set(local))):
+            raise ValueError('Unexpected local address evidence')
+    records = host.get('rpm')
+    if ('rpm' in host and 'startup_dpkg' in inventory) or (records is not None and (
+            not isinstance(records,dict) or len(records)>512 or set(records)-paths or any(
+                v is not None and (not isinstance(v,str) or not re.fullmatch('[a-f0-9]{64}',v)) for v in records.values()))):
+        raise ValueError('Invalid IPsec RPM ownership')
+
+
 def validate_ipsec_conf(report,path):
     """Strictly validate one legacy ipsec.conf file's statement stream."""
     if not ipsec_conf_reads(path):raise ValueError('ipsec.conf statements outside the legacy IPsec configuration')
@@ -2606,6 +2640,7 @@ def validate(inventory,*,entry_limit=None):
             validate_dbus_service(row['dbus_service'],path)
     if 'runit_directories' in inventory:
         validate_runit_directories(inventory['runit_directories'], scope, missing, seen)
+    if 'ipsec_host' in inventory:validate_ipsec_host(inventory)
     if 'cloud_init_host' in inventory:validate_cloud_init_host(inventory)
     if 'cloud_init_scripts' in inventory:
         validate_cloud_init_scripts(inventory['cloud_init_scripts'], scope)

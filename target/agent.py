@@ -2267,7 +2267,7 @@ def request_key_owners(stdout):
     return sorted(owners)
 
 
-STARTUP_DPKG_LIMITS = {'cloud_init': 512, 'fail2ban': 512, 'tcp_wrappers': 2, 'gdm': 256, 'collectd': 514, 'exim': 512}
+STARTUP_DPKG_LIMITS = {'strongswan': 512, 'cloud_init': 512, 'fail2ban': 512, 'tcp_wrappers': 2, 'gdm': 256, 'collectd': 514, 'exim': 512}
 
 
 def tcp_wrapper_consumers(deadline):
@@ -2338,6 +2338,8 @@ def startup_package_group(path):
         return None
     if re.fullmatch(r'/var/lib/cloud/scripts/(?:per-boot|per-instance|per-once|vendor)/[^/]{1,255}', path):
         return 'cloud_init'
+    if '/private/' not in path and (swanctl_reads(path) or ipsec_conf_reads(path)):
+        return 'strongswan'
     if path.startswith('/etc/fail2ban/'):
         return 'fail2ban'
     if path in ('/etc/hosts.allow', '/etc/hosts.deny'):
@@ -2371,7 +2373,7 @@ def startup_package_queries(groups, deadline):
 def trim_startup_packages(report):
     """Optional package observations must never displace the file inventory."""
     inventory = report['persistence']
-    for key in ('cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
+    for key in ('ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
         if key in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory[key]
 
@@ -4946,6 +4948,88 @@ IPSEC_CONF_SPACE = ' \t\r'
 IPSEC_CONF_ESCAPES = {'n':'\n','t':'\t'}
 
 
+def ipsec_literals(entries):
+    import ipaddress
+    addresses = set()
+    for row in entries:
+        for item in row.get('ipsec_conf', {}).get('statements', []):
+            if item.get('op') != 'set' or item.get('key') not in ('left', 'right'):
+                continue
+            for word in (item.get('value') or '').split(','):
+                try:
+                    addresses.add(str(ipaddress.ip_address(word.strip())))
+                except ValueError:
+                    continue
+    return addresses
+
+
+def ipsec_local_matches(entries, deadline):
+    """Only disclose which IP literals already in the receipt are present locally."""
+    import ipaddress
+    candidates = ipsec_literals(entries)
+    if not candidates or len(candidates) > 256 or deadline-time.monotonic() < 1:
+        return None
+    try:
+        text, err, status = _bridge().bounded(['ip', '-j', 'address', 'show'],
+            timeout=min(2, deadline-time.monotonic()), limit=262144, return_status=True)
+        if status or err:
+            return None
+        devices = json.loads(text)
+        if not isinstance(devices, list) or not devices:
+            return None
+        local = set()
+        for device in devices:
+            if not isinstance(device['addr_info'], list):
+                return None
+            for info in device['addr_info']:
+                local.add(str(ipaddress.ip_address(info['local'])))
+        return sorted(candidates & local) if local else None
+    except Exception:
+        return None
+
+
+def ipsec_daemons(deadline):
+    """Observe packaged executables and effective user IDs, without reading arguments."""
+    stop = min(deadline, time.monotonic()+.3)
+    uids, daemons = set(), set()
+    limited = False
+    try:
+        with os.scandir('/proc') as items:
+            for index, item in enumerate(items):
+                if index >= 2048 or time.monotonic() >= stop:
+                    limited = True
+                    break
+                if not item.name.isdecimal():
+                    continue
+                root = '/proc/'+item.name
+                try:
+                    exe = os.readlink(root+'/exe')
+                    match = re.fullmatch(r'/usr/(?:lib(?:64|exec)?/(?:ipsec|strongswan)|sbin)/(charon|charon-systemd|starter|pluto)', exe)
+                    if not match:
+                        continue
+                    name = match[1]
+                    if name.startswith('charon'):
+                        with open(root+'/status','rb') as stream:
+                            uid = re.search(rb'^Uid:\s*[0-9]+\s+([0-9]{1,10})\s', stream.read(8192), re.M)
+                        if not uid or int(uid[1]) > 0xffffffff:
+                            limited = True
+                            continue
+                    if os.readlink(root+'/exe') != exe:
+                        limited = True
+                        continue
+                    daemons.add(name)
+                    if name.startswith('charon'):
+                        uids.add(int(uid[1]))
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    limited = True
+    except OSError:
+        limited = True
+    return {'daemons':sorted(daemons), 'limited':limited,
+            'uid':next(iter(uids)) if len(uids)==1 else None}
+
+
 def ipsec_conf_reads(path):
     if path in IPSEC_CONF_FILES:return True
     for d in IPSEC_CONF_DIRS:
@@ -6896,6 +6980,12 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
             host={'process':f2b_mode or fail2ban_process(deadline)}
             if rpm:host['rpm']=fail2ban_rpm(startup_md5['fail2ban'],deadline)
             report['fail2ban_host']=host
+        if 'strongswan' in startup_md5:
+            stop=min(deadline,time.monotonic()+4)
+            host=ipsec_daemons(stop)
+            host['local']=ipsec_local_matches(report['entries'],stop)
+            if rpm:host['rpm']=startup_rpm_package('strongswan',startup_md5['strongswan'],stop)
+            report['ipsec_host']=host
         if 'tcp_wrappers' in startup_md5:
             report['tcp_wrapper_host']=tcp_wrapper_host(startup_md5['tcp_wrappers'],deadline,rpm)
     report['state']='incomplete' if report['gaps'] else 'collected'
