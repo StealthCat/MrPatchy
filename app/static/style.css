@@ -876,3 +876,9 @@ tbody tr:hover { background-color: #a2c8d309; }
 .ha-readiness { margin-top:12px;padding-top:12px;border-top:1px solid var(--line); }
 .ha-readiness h3 { margin:0 0 6px; }
 .ha-readiness ul { padding-left:20px; }
+
+#lifecycle-catalog { margin:16px 0; min-width:0; }
+#lifecycle-catalog summary { color:var(--mint); cursor:pointer; padding:10px 0; }
+#lifecycle-catalog .catalog-history { overflow-wrap:anywhere; padding-left:22px; }
+#lifecycle-catalog .catalog-history li { margin:6px 0; }
+.os-migration-group td:last-child { min-width:200px; white-space:normal; }

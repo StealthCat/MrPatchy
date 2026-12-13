@@ -59,6 +59,7 @@ PHASE_LABELS = {
     'subscription_required': 'Standard support ended; Ubuntu Pro entitlement not observed',
     'debian_lts': 'Standard support ended; Debian LTS',
     'architecture_unverified': 'Standard support ended; Debian LTS eligibility unverified',
+    'maintenance_ending': 'Security maintenance ending soon',
     'ending_soon': 'Standard support ending soon',
     'lts_ending_soon': 'Debian LTS ending soon',
 }
@@ -93,13 +94,17 @@ def _summary_derivative(summary, collected):
     return False
 
 
-def _candidate(distro, version):
+def _candidate(distro, version, today):
     pair = release_rules.TRANSITIONS.get(distro, {}).get(version)
     if not pair:
         return None
-    label = os_lifecycle.CATALOG.get((distro, pair[0]), {}).get('label')
+    # The planner's adjacency table cannot establish ongoing target support.
+    target = os_lifecycle.CATALOG.get((distro, pair[0]))
+    if not target or today > date.fromisoformat(target['extended'] or target['standard']):
+        return None
     return {'distribution': distro, 'version': pair[0], 'suite': pair[2],
-            'label': label or (distro.capitalize() + ' ' + pair[0]), 'method': 'reviewed release plan'}
+            'label': target['label'], 'method': 'reviewed release plan',
+            'conditional': today > date.fromisoformat(target['standard'])}
 
 
 def classify(inventory, summary, now, max_age_seconds, warning_days):
@@ -107,7 +112,7 @@ def classify(inventory, summary, now, max_age_seconds, warning_days):
     collected = inventory.get('collected')
     derivative = _summary_derivative(summary, collected)
     distro = os_lifecycle._parse_os_release(inventory.get('os')).get('ID', '')
-    if derivative:
+    if derivative and distro in ('ubuntu', 'debian'):
         # Raspberry Pi OS reports ID=debian/ubuntu; vendor lifecycle never applies to it.
         return 'evidence', {'coverage': 'unsupported_distribution', 'vendor': None, 'release': None,
                             'observed_at': os_upgrade._timestamp(collected),
@@ -128,7 +133,9 @@ def classify(inventory, summary, now, max_age_seconds, warning_days):
     if state == 'ended':
         phase, deadline = 'ended', assessment['extended_until'] or assessment['standard_until']
     elif state == 'extended':
-        phase, deadline = coverage, assessment['extended_until']
+        # A conditional subscription date is not a verified support deadline.
+        phase = coverage
+        deadline = assessment['standard_until'] if coverage == 'subscription_required' else assessment['extended_until']
         if coverage == 'debian_lts' and os_lifecycle_notifications._upcoming(assessment, now, warning_days):
             phase = 'lts_ending_soon'
     elif coverage == 'architecture_unverified':
@@ -138,14 +145,22 @@ def classify(inventory, summary, now, max_age_seconds, warning_days):
         boundary = os_lifecycle_notifications._upcoming(assessment, now, warning_days)
         if not boundary:
             return None, None
-        phase, deadline = 'ending_soon', boundary
-    distro_key = 'ubuntu' if assessment['vendor'] == 'Ubuntu' else 'debian'
+        phase = 'maintenance_ending' if state == 'maintenance' else 'ending_soon'
+        deadline = boundary
+    candidate = _candidate(distro, assessment['release'], today)
+    prerequisites = ['offer', 'review'] if candidate else ['no_path']
+    if candidate and candidate['conditional']:
+        prerequisites.insert(0, 'target_coverage')
+    if coverage == 'subscription_required':
+        prerequisites.insert(0, 'entitlement')
+    if coverage == 'architecture_unverified':
+        prerequisites.insert(0, 'architecture')
     return 'queue', {
         'vendor': assessment['vendor'], 'release': assessment['release'], 'label': assessment['label'],
         'phase': phase, 'phase_label': PHASE_LABELS[phase], 'state': state, 'coverage': coverage,
         'standard_until': assessment['standard_until'], 'extended_until': assessment['extended_until'],
         'deadline': deadline, 'days_remaining': (date.fromisoformat(deadline) - today).days,
-        'candidate': _candidate(distro_key, assessment['release']),
+        'candidate': candidate, 'prerequisites': prerequisites,
         'coverage_gaps': assessment.get('coverage_gaps', []), 'observed_at': assessment.get('observed_at'),
         'source': assessment.get('source'),
     }
@@ -212,6 +227,8 @@ def build(session, now, max_age_seconds, warning_days, *, limit=DEFAULT_LIMIT, o
         kind, item = classify(inventory, summary, now, max_age_seconds, days)
         if not kind:
             continue
+        if kind == 'queue' and host.state != 'online':
+            item['prerequisites'].insert(0, 'contact')
         item = {'host_id': host.id, 'name': host.name, 'state_seen': host.state, 'last_seen': host.last_seen,
                 **item, **_asset(host.asset)}
         (queue if kind == 'queue' else evidence).append(item)

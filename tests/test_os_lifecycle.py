@@ -19,7 +19,7 @@ def test_exact_vendor_release_phases_and_provenance():
     assert ubuntu['release'] == '24.04'
     assert ubuntu['standard_until'] == '2029-05-31'
     assert ubuntu['source']['url'] == 'https://ubuntu.com/about/release-cycle'
-    assert ubuntu['source']['reviewed'] == '2026-11-04'
+    assert ubuntu['source']['reviewed'] == os_lifecycle.CATALOG_REVIEWED
 
     debian = os_lifecycle.evaluate(inventory('ID=debian\nVERSION_ID="12"'), now, 7200)
     assert debian['state'] == 'extended'
@@ -88,3 +88,11 @@ def test_ambiguous_or_oversized_vendor_identity_is_not_asserted():
         report=os_lifecycle.evaluate(inventory(os),now,7200)
         assert report['state']=='unknown'
         assert len(report['vendor'] or '')<=80 and len(report['release'] or '')<=80
+
+
+def test_unreviewed_edition_does_not_inherit_server_coverage():
+    now = ts('2026-11-04T13:00:00')
+    os_text = 'ID=ubuntu\nVERSION_ID=24.04\nVARIANT_ID='
+    assert os_lifecycle.evaluate(inventory(os_text + 'server'), now, 7200)['state'] == 'standard'
+    gap = os_lifecycle.evaluate(inventory(os_text + 'appliance'), now, 7200)
+    assert gap['coverage'] == 'unsupported_edition' and gap['state'] == 'unknown'

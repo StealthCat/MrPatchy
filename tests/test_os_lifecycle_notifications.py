@@ -258,3 +258,16 @@ def test_patch_settings_save_window_audits_and_keeps_it_when_omitted(admin):
     for bad in (-1, 731, 'x'):
         assert admin.put('/api/settings/patching', json={'repo_minutes': 60, 'deadlines': deadlines,
                                                           'os_lifecycle_warning_days': bad}).status_code == 422
+
+
+def test_alma_security_maintenance_warning_deduplicates_then_expires(admin):
+    release = 'ID=almalinux\nVERSION_ID=8.10'
+    now = seed(release, architecture='x86_64', now=ts('2029-05-01T00:00:00'))
+    collect(now)
+    collect(now + 60)
+    [item] = items(admin)
+    assert 'security maintenance ends on 2029-05-31' in item['reason']
+    assert revisions() == 1
+    collect(seed(release, architecture='x86_64', now=ts('2029-06-01T00:00:00')))
+    [item] = items(admin)
+    assert item['severity'] == 'high' and revisions() == 2

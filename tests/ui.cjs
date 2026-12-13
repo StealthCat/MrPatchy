@@ -51,6 +51,7 @@ const assert=require('assert/strict');
     await page.locator('#close-modal').click();
     await require('./ui_schedules.cjs')(page,capture);
     await require('./ui_schedule_results.cjs')(page,capture);
+    await require('./ui_lifecycle_catalog.cjs')(page,capture);
     await require('./ui_settings_malware.cjs')(page,capture);
     await page.locator('[data-nav=settings]').click();
     await page.getByRole('heading',{name:'Workspace settings'}).waitFor();

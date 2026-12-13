@@ -133,3 +133,11 @@ def test_migration_queue_reports_the_catalog_revision(client):
     assert r.status_code == 200
     assert r.json()['catalog_revision'] == os_lifecycle.CATALOG_REVISION
     assert r.json()['catalog_reviewed'] == os_lifecycle.CATALOG_REVIEWED
+
+
+def test_security_scope_and_architectures_are_covered_by_revision():
+    base = os_lifecycle.catalog_fingerprint()
+    for field, value in [('channel', 'standard'), ('architectures', frozenset({'s390x'}))]:
+        catalog = copy.deepcopy(os_lifecycle.CATALOG)
+        catalog['almalinux', '8.10'][field] = value
+        assert os_lifecycle.catalog_fingerprint(catalog) != base

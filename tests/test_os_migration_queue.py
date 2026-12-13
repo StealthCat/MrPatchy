@@ -77,7 +77,8 @@ def classify(os_text, now=NOW, architecture='amd64', warning=90, summary=None, c
 
 def test_lts_and_interim_phases_deadlines_and_candidate_paths():
     kind, row = classify(UBUNTU_2004)
-    assert kind == 'queue' and row['phase'] == 'subscription_required' and row['deadline'] == '2030-05-31'
+    assert kind == 'queue' and row['phase'] == 'subscription_required' and row['deadline'] == '2025-05-31'
+    assert row['days_remaining'] < 0 and row['extended_until'] == '2030-05-31'
     assert row['candidate'] is None  # no reviewed adjacent path from 20.04: "none known"
     kind, row = classify(DEBIAN_12)
     assert kind == 'queue' and row['phase'] == 'debian_lts' and row['deadline'] == '2028-06-30'
@@ -111,7 +112,7 @@ def test_debian_lts_end_inside_window_is_flagged():
 
 
 @pytest.mark.parametrize('os_text,expected', [
-    (DEBIAN_11, 'unknown_release'),
+    (DEBIAN_11.replace('11', '99'), 'unknown_release'),
     ('ID=fedora\nVERSION_ID=41\n', 'unsupported_distribution'),
     ('ID=linuxmint\nVERSION_ID="22"\n', 'unsupported_distribution'),
     ('ID=raspbian\nVERSION_ID="12"\n', 'unsupported_distribution'),
@@ -153,7 +154,7 @@ def test_api_groups_sorts_paginates_and_separates_evidence(admin):
     add('u20-b', UBUNTU_2004, name='beta')
     add('u20-a', UBUNTU_2004, name='alpha')
     add('d12', DEBIAN_12, name='debian twelve')
-    add('d11', DEBIAN_11, name='old debian')
+    add('unmapped', DEBIAN_11.replace('11', '99'), name='unmapped debian')
     add('stale', UBUNTU_2004, name='stale one', age=10 * 86400)
     add('legacy', UBUNTU_2004, name='no summary', summary=False)
     add('pi', DEBIAN_12, name='pi', status=PI_STATUS)
@@ -167,19 +168,20 @@ def test_api_groups_sorts_paginates_and_separates_evidence(admin):
     result = r.json()
     assert result['report_only'] is True and result['total'] == 4
     rows = queue_rows(result)
-    # Sorted by deadline: Debian 12 LTS (2028-06-30) before Ubuntu 20.04 Pro (2030-05-31); names break ties.
-    assert [row['host_id'] for row in rows] == ['d12', 'u20-a', 'u20-b', 'offline']
-    assert [(g['vendor'], g['release'], len(g['servers'])) for g in result['groups']] == [('Debian', '12', 1), ('Ubuntu', '20.04', 3)]
-    assert result['groups'][1]['candidate'] is None and result['groups'][0]['candidate']['version'] == '13'
+    # Unverified Pro coverage must not move Ubuntu behind Debian LTS.
+    assert [row['host_id'] for row in rows] == ['u20-a', 'u20-b', 'offline', 'd12']
+    assert rows[2]['prerequisites'] == ['contact', 'entitlement', 'no_path']
+    assert [(g['vendor'], g['release'], len(g['servers'])) for g in result['groups']] == [('Ubuntu', '20.04', 3), ('Debian', '12', 1)]
+    assert result['groups'][0]['candidate'] is None and result['groups'][1]['candidate']['version'] == '13'
     found = evidence(result)
-    assert set(found) == {'d11', 'stale', 'legacy', 'pi'}
+    assert set(found) == {'unmapped', 'stale', 'legacy', 'pi'}
     assert found['legacy']['coverage'] == 'derivative_unverified' and found['stale']['coverage'] == 'stale_inventory'
     assert 'fresh' not in by_id(result) and 'fresh' not in found
     for hidden in ('off', 'gone', 'enrolling'):
         assert hidden not in by_id(result) and hidden not in found
     assert all('private' not in str(row) and 'inventory' not in row for row in rows + list(found.values()))
     page = admin.get(URL, params={'limit': 2, 'offset': 2, 'evidence_limit': 1, 'evidence_offset': 3}).json()
-    assert [row['host_id'] for row in queue_rows(page)] == ['u20-b', 'offline'] and page['total'] == 4
+    assert [row['host_id'] for row in queue_rows(page)] == ['offline', 'd12'] and page['total'] == 4
     assert len(page['needs_evidence']['items']) == 1 and page['needs_evidence']['total'] == 4
     for bad in ({'limit': 0}, {'limit': 201}, {'offset': -1}, {'evidence_limit': 500}):
         assert admin.get(URL, params=bad).status_code == 422
@@ -255,7 +257,7 @@ def test_default_release_grouping_is_unchanged_and_rows_carry_asset(admin):
     seed_assets()
     result = admin.get(URL).json()
     assert result['group_by'] == 'release' and result['total'] == 5
-    assert [(g['vendor'], g['release']) for g in result['groups']] == [('Debian', '12'), ('Ubuntu', '20.04')]
+    assert [(g['vendor'], g['release']) for g in result['groups']] == [('Ubuntu', '20.04'), ('Debian', '12')]
     assert all('group_by' not in g and 'releases' not in g for g in result['groups'])
     rows = by_id(result)
     assert {k: rows['u20-ops'][k] for k in ('owner', 'site', 'criticality', 'environment', 'asset_valid')} == {
@@ -270,11 +272,11 @@ def test_group_by_owner_site_and_criticality(admin):
     assert owner['group_by'] == 'owner' and owner['total'] == 5
     assert [(g['label'], g['value'], g['assigned'], [r['host_id'] for r in g['servers']]) for g in owner['groups']] == [
         ('Dev', 'Dev', True, ['u20-dev']),
-        ('ops', 'ops', True, ['d12-ops', 'u20-ops']),
-        ('No owner assigned', None, False, ['d12-none', 'u20-bad'])]
+        ('ops', 'ops', True, ['u20-ops', 'd12-ops']),
+        ('No owner assigned', None, False, ['u20-bad', 'd12-none'])]
     ops = owner['groups'][1]
-    assert ops['deadline'] == '2028-06-30' and ops['releases'] == ['Debian 12 (bookworm)', 'Ubuntu 20.04 LTS']
-    assert ops['servers'][0]['candidate']['version'] == '13' and ops['servers'][1]['candidate'] is None
+    assert ops['deadline'] == '2025-05-31' and ops['releases'] == ['Ubuntu 20.04 LTS', 'Debian 12 (bookworm)']
+    assert ops['servers'][1]['candidate']['version'] == '13' and ops['servers'][0]['candidate'] is None
     site = admin.get(URL, params={'group_by': 'site'}).json()
     assert [(g['label'], len(g['servers'])) for g in site['groups']] == [
         ('lon', 2), ('nyc', 1), ('No site assigned', 2)]
@@ -309,3 +311,22 @@ def test_queue_ui_offers_group_by_and_stays_report_only():
     assert 'os-migration-group-by' in app_js and 'group_by:state.group' in app_js
     assert "OS_MIGRATION_GROUPS={release:'Release',owner:'Owner',site:'Site',criticality:'Criticality'}" in app_js
     assert 'It never starts, schedules or approves an upgrade' in app_js
+
+
+def test_vendor_deadlines_are_distinct_from_upgrade_offers():
+    kind, row = classify(DEBIAN_11)
+    assert kind == 'queue' and row['deadline'] == '2026-08-31'
+    assert row['phase'] == 'ended' and row['candidate']['version'] == '12'
+    assert 'review' in row['prerequisites']
+    assert 'offer' in row['prerequisites']
+    assert 'target_coverage' in row['prerequisites']
+    assert classify(DEBIAN_11, now=ts('2028-07-01T00:00:00'))[1]['candidate'] is None
+    alma = 'ID=almalinux\nVERSION_ID=8.10'
+    kind, row = classify(alma, now=ts('2029-05-20T00:00:00'), architecture='x86_64')
+    assert kind == 'queue' and row['deadline'] == '2029-05-31'
+    assert row['candidate'] is None and 'no_path' in row['prerequisites']
+    assert classify(alma, architecture='unknown')[0] == 'evidence'
+    assert classify(alma.replace('8.10', '8.9'))[0] == 'evidence'
+    assert classify(alma.replace('almalinux', 'rocky'))[0] == 'evidence'
+    assert classify(alma, architecture='x86_64')[0] is None
+    assert classify(alma, now=ts('2029-06-01T00:00:00'), architecture='x86_64')[1]['phase'] == 'ended'
