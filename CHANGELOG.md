@@ -1,3 +1,7 @@
+## 1.270.0 — 2026-12-13
+
+1. [PR #3065](https://github.com/StealthCat/MrPatchy/pull/3065) — Bound the scan around malformed payloads, preserve them under the existing capacity policy, reject mixed acknowledgments atomically and keep visible admin warnings through incomplete scans.
+
 ## 1.269.0 — 2026-12-13
 
 1. [PR #3063](https://github.com/StealthCat/MrPatchy/pull/3063) — Count active holds and stale or offline members once per site and service, including outside the rings. Show remaining capacity or unknown membership, and include relevant outages in the preview digest.
