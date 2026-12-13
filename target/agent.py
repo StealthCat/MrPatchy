@@ -1098,6 +1098,10 @@ def scan_entries(fd,path,report,deadline,gap,depth=0,anchors=(),skip=(),record_d
     if limited and not any(anchor.startswith(str(path)+'/') for anchor in anchors):
         gap(path,'Directory depth limit reached');return
     skipped=False
+    # A saved parent directory can replace a built-in listing. Preserve the order
+    # from that same walk without reopening the directory or extending its scope.
+    ordered = ('dbus_service_order' in report and str(path) in DBUS_SERVICE_DIRS and not limited)
+    names = []
     try:
         if record_directory is not None:
             record_directory(path, fd)
@@ -1107,11 +1111,16 @@ def scan_entries(fd,path,report,deadline,gap,depth=0,anchors=(),skip=(),record_d
                 if report['entries_examined']>SCAN_MAX_ENTRIES or time.monotonic()>deadline:
                     raise TimeoutError('Traversal budget exhausted')
                 child=path/entry.name
+                candidate=ordered and dbus_service_file(str(child))
+                if candidate and len(names)<=DBUS_SERVICE_LIMIT:names.append(entry.name)
+                elif candidate:candidate=False
                 if str(child) in skip:continue
                 if scan_excluded(child):
                     gap(child,'Directory excluded from scan');continue
                 try:
                     info=entry.stat(follow_symlinks=False)
+                    if candidate and not (stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)):
+                        names.pop()
                     if limited and str(child) not in anchors and not any(anchor.startswith(str(child)+'/') for anchor in anchors):
                         skipped=True;continue
                     if stat.S_ISDIR(info.st_mode):
@@ -1126,6 +1135,10 @@ def scan_entries(fd,path,report,deadline,gap,depth=0,anchors=(),skip=(),record_d
                     else:yield fd,path,entry.name
                 except TimeoutError:raise
                 except OSError:gap(child,'Entry inaccessible or changed during traversal')
+        if ordered and len(names)<=DBUS_SERVICE_LIMIT:
+            captured={row['path'] for row in report['entries'] if row['kind']=='symlink' or 'dbus_service' in row}
+            if all(str(path/name) in captured for name in names):
+                report['dbus_service_order'][str(path)]=names
     except TimeoutError:raise
     except OSError:gap(path,'Directory inaccessible')
     if skipped:gap(path,'Directory depth limit reached')
@@ -2292,7 +2305,7 @@ def request_key_owners(stdout):
     return sorted(owners)
 
 
-STARTUP_DPKG_LIMITS = {'strongswan': 512, 'cloud_init': 512, 'fail2ban': 512, 'tcp_wrappers': 2, 'gdm': 256, 'collectd': 514, 'exim': 512}
+STARTUP_DPKG_LIMITS = {'strongswan': 512, 'cloud_init': 512, 'fail2ban': 512, 'tcp_wrappers': 2, 'dbus': 384, 'gdm': 256, 'collectd': 514, 'exim': 512}
 
 
 def tcp_wrapper_consumers(deadline):
@@ -2365,6 +2378,10 @@ def startup_package_group(path):
         return 'cloud_init'
     if '/private/' not in path and (swanctl_reads(path) or ipsec_conf_reads(path)):
         return 'strongswan'
+    if (path.rpartition('/')[0] in ('/usr/local/share/dbus-1/system-services',
+            '/usr/share/dbus-1/system-services','/lib/dbus-1/system-services')
+            and dbus_service_file(path) and len(path.rpartition('/')[2])<=255):
+        return 'dbus'
     if path.startswith('/etc/fail2ban/'):
         return 'fail2ban'
     if path in ('/etc/hosts.allow', '/etc/hosts.deny'):
@@ -2398,7 +2415,7 @@ def startup_package_queries(groups, deadline):
 def trim_startup_packages(report):
     """Optional package observations must never displace the file inventory."""
     inventory = report['persistence']
-    for key in ('ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
+    for key in ('dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
         if key in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory[key]
 
@@ -3055,6 +3072,32 @@ def fail2ban_process(deadline, roots=None):
     if 'unknown' in modes or limited:
         return 'unknown'
     return 'standard' if modes else 'not_seen'
+
+
+def dbus_rpm(paths, deadline):
+    # Restrict RPM file selection to simple, captured service paths. Never forward
+    # glob expressions, macro syntax, arbitrary query formats or package scripts.
+    stop = min(deadline,time.monotonic()+4)
+    owners = {}
+    for path in sorted(paths)[:32]:
+        if stop-time.monotonic()<1:
+            break
+        if startup_package_group(path)!='dbus' or not re.fullmatch(r'[a-zA-Z0-9_./+-]+',path):
+            continue
+        try:
+            out, err, code = _bridge().bounded(
+                ['rpm','--noplugins','-qf','--qf','[%{FILENAMES}\t%{=FILEDIGESTALGO}\t%{FILEDIGESTS}\n]',
+                 '--',path], timeout=min(2,stop-time.monotonic()),limit=131072,
+                allowed_codes=(0,1),return_status=True)
+            if err or code or not out.endswith('\n'):
+                continue
+            matches = [line.split('\t') for line in out.splitlines() if line.startswith(path+'\t')]
+            if len(matches)==1 and len(matches[0])==3:
+                _, algo, digest = matches[0]
+                owners[path]=digest if algo=='8' and re.fullmatch('[0-9a-f]{64}',digest) else None
+        except Exception:
+            break
+    return owners
 
 
 def fail2ban_rpm(paths, deadline):
@@ -7011,6 +7054,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
             host['local']=ipsec_local_matches(report['entries'],stop)
             if rpm:host['rpm']=startup_rpm_package('strongswan',startup_md5['strongswan'],stop)
             report['ipsec_host']=host
+        if rpm and 'dbus' in startup_md5:
+            report['dbus_host']={'rpm':dbus_rpm(startup_md5['dbus'],deadline)}
         if 'tcp_wrappers' in startup_md5:
             report['tcp_wrapper_host']=tcp_wrapper_host(startup_md5['tcp_wrappers'],deadline,rpm)
     report['state']='incomplete' if report['gaps'] else 'collected'

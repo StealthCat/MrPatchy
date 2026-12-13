@@ -1,3 +1,7 @@
+## 1.242.0 — 2026-12-13
+
+1. [PR #3009](https://github.com/StealthCat/MrPatchy/pull/3009) — Preserve D-Bus system service precedence during saved directory walks. Show local package comparisons in Startup Files and give manual reviews the activation route without passing service commands.
+
 ## 1.241.0 — 2026-12-13
 
 1. [PR #3007](https://github.com/StealthCat/MrPatchy/pull/3007) — Show pending observations, rates, retries, drain failures, acknowledgment delay and cumulative losses on server and fleet dashboards. Bound fleet memory and flag stale or inconsistent clocks through the existing in-app notification lifecycle.

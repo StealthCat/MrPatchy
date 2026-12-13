@@ -48,7 +48,7 @@ def file_review(s, host_id, inventory):
         from .startup_inventory import ifplugd_evidence_view
         origins = {f['path']: f for f in ifplugd_evidence_view(inventory)['files']}
     packages = {}
-    if reviewed['coverage'] != 'unavailable' and ('startup_dpkg' in inventory or 'rpm' in inventory.get('fail2ban_host', {}) or 'rpm' in inventory.get('cloud_init_host', {}) or 'rpm' in inventory.get('ipsec_host', {})):
+    if reviewed['coverage'] != 'unavailable' and ('dbus_host' in inventory or 'startup_dpkg' in inventory or 'rpm' in inventory.get('fail2ban_host', {}) or 'rpm' in inventory.get('cloud_init_host', {}) or 'rpm' in inventory.get('ipsec_host', {})):
         from . import startup_packages
         packages, _ = startup_packages.evaluate(inventory)
     tables = {}
@@ -70,6 +70,15 @@ def file_review(s, host_id, inventory):
     if reviewed['coverage'] != 'unavailable' and 'cloud_init_scripts' in inventory:
         from .startup_inventory import cloud_init_view
         cloud = {r['path']:r for r in cloud_init_view(inventory)['scripts']}
+    activation = {}
+    if reviewed['coverage'] != 'unavailable' and 'dbus_service_order' in inventory:
+        from .startup_inventory import dbus_system_view
+        for service in dbus_system_view(inventory)['services']:
+            path = service['daemon_entry']['path']
+            activation[path] = {'route': service['route'], 'runs': service['runs'],
+                                'root': service.get('run_as') in ('root','0') if service.get('run_as') not in
+                                (None,'per_unit') and service['runs'] is True else None,
+                                'assumes_default_configuration': True}
     jail_view = alternate_view = None
     alternate = (inventory or {}).get("fail2ban_alternate", {}).get("root") if reviewed["coverage"] != "unavailable" else None
     for item in reviewed['items'][:20]:
@@ -89,6 +98,8 @@ def file_review(s, host_id, inventory):
             if jail_view is None:
                 jail_view = fail2ban_view(inventory)
             compact['fail2ban'] = action_review(jail_view, item['path'])
+        if item['path'] in activation and len(item['path']) <= 512:
+            compact['dbus_system'] = activation[item['path']]
         if item['path'] in hooks and len(item['path']) <= 512:
             compact['ipsec_hooks'] = hooks[item['path']]
         if item['path'] in cloud and len(item['path']) <= 512:

@@ -21,7 +21,7 @@ module.exports=async(page,capture)=>{
    {code:'exec_redacted',blocking:false,path:USR+'/evil.service',detail:'The Exec line was redacted.'}]};
  const row=(path,extra)=>({path,mechanism:'dbus_system',mechanism_label:'D-Bus system services',kind:'regular',uid:0,gid:0,mode:420,sha256:'a'.repeat(64),change:'not_compared',jobs_state:'not_crontab',...extra});
  const body={inspection_id:'db-receipt',created:Date.now()/1000,state:'collected',baseline_state:'not_compared',digest:'db-digest',total:1,more:false,cron:{files:0,jobs:0,unparsed:0,truncated:false,not_reported:0},scope:[LOCAL,USR,LIB],
-  catalog:[{id:'dbus_system',label:'D-Bus system services',observed_files:1}],missing_roots:[],skipped:0,gaps:['D-Bus gap'],note:'Bounded stored metadata.',items:[row(LOCAL+'/org.example.Planted.service',{dbus_system:view})]};
+  catalog:[{id:'dbus_system',label:'D-Bus system services',observed_files:1}],missing_roots:[],skipped:0,gaps:['D-Bus gap'],note:'Bounded stored metadata.',items:[row(LOCAL+'/org.example.Planted.service',{dbus_system:view,package_origin:{basis:'rpm_local_mismatch',provenance:'modified'}})]};
  const handler=route=>route.fulfill({json:body});
  await page.route('**/api/hosts/*/security/startup-inventory?*',handler);
  try{
@@ -30,6 +30,7 @@ module.exports=async(page,capture)=>{
   await page.getByText('This list is incomplete (2 blocking gaps) and is not a safety verdict.',{exact:false}).waitFor();
   const text=await page.locator('.startup-dbus-services').innerText();
   assert.match(text,/org\.example\.Planted\s+\/usr\/local\/share\/dbus-1\/system-services\/org\.example\.Planted\.service\s+Runs \/bin\/sh -c touch \/tmp\/x as root/);
+  assert.match(await page.locator('#content').innerText(),/differs from local RPM digest/);
   assert.match(text,/Hands off to systemd unit dbus-org\.freedesktop\.hostname1\.service/);
   assert.match(text,/Waits for systemd/);
   assert.match(text,/file name differs from Name=[\s\S]*Does not run: No User= in the loaded file/);
