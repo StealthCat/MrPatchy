@@ -58,6 +58,9 @@ class Pinned(paramiko.MissingHostKeyPolicy):
     def __init__(self, expected): self.expected = expected
     def missing_host_key(self, client, hostname, key):
         if fingerprint(key)!=self.expected: raise paramiko.SSHException('SSH host fingerprint mismatch; verify on target console')
+class TransportUnavailable(RuntimeError):
+    """Transport failed. The remote operation may already have run."""
+
 class RemoteProtocolError(RuntimeError):
     """A reply cannot be trusted as a complete remote operation receipt."""
 class RemoteFailure(RuntimeError):
@@ -205,10 +208,10 @@ def _call(host, payload, timeout=60, key_file=None, stage=None, deadline=None):
     except (socket.timeout, paramiko.ssh_exception.NoValidConnectionsError, socket.gaierror) as error:
         if stage.get('started') and isinstance(error,TimeoutError):
             # The command was already requested: this is a deadline/idle timeout, not a connection failure.
-            raise RuntimeError('SSH '+str(payload.get('action','request'))+' exceeded its '+str(int(timeout))+' s deadline; the remote outcome is unknown. Verify target state before retrying.') from error
+            raise TransportUnavailable('SSH '+str(payload.get('action','request'))+' exceeded its '+str(int(timeout))+' s deadline; the remote outcome is unknown. Verify target state before retrying.') from error
         hint=('Check the runtime gcloud identity, IAP tunnel permissions, VM state and IAP firewall rule.'
               if route.transport=='gcp_iap' else 'Check the saved address/port, VM state, routing and SSH firewall. GCP ephemeral external IPs can change after stop/start.')
-        raise RuntimeError('SSH connection unavailable. '+hint+' Verify target operation state before retrying a patch.') from error
+        raise TransportUnavailable('SSH connection unavailable. '+hint+' Verify target operation state before retrying a patch.') from error
     except paramiko.SSHException as error:
         if route.transport=='gcp_iap' and 'fingerprint mismatch' not in str(error):
             raise RuntimeError('SSH over Google IAP failed. Check runtime gcloud authentication, IAP permissions, VM state, firewall and sshd. Verify target operation state before retrying.') from error
