@@ -63,6 +63,10 @@ class Incident(Base):
     scan_id:Mapped[str]=mapped_column(String(36))
     evidence:Mapped[dict]=mapped_column(JSON)
 
+def indicator_condition(checksum):
+    return Incident.evidence['sha256'].as_string() == checksum
+
+
 class Plan(Base):
     __tablename__='security_plans'
     id:Mapped[str]=mapped_column(String(36),primary_key=True)

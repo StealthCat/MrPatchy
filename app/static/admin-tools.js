@@ -26,6 +26,8 @@ const AdminTools=(()=>{
   if(f.overdue_only)parts.push('overdue updates');else if(f.updates_only)parts.push('pending updates');
   if(f.compliance)parts.push('compliance is '+f.compliance);if(f.overdue_age)parts.push('an update '+f.overdue_age+' days past its deadline');
   if(f.owner)parts.push('owner is “'+f.owner+'”');if(f.site)parts.push('site is “'+f.site+'”');if(f.environment)parts.push('environment is '+f.environment);if(f.criticality)parts.push('criticality is '+f.criticality);
+  if(f.group_id)parts.push('group '+f.group_id);
+  if(f.sha256)parts.push('retained SHA-256 '+f.sha256);
   if(f.cve)parts.push('open exposure to '+f.cve);
   return parts.join(' · ')||'All active servers';
  };
@@ -59,17 +61,22 @@ const AdminTools=(()=>{
    <div class="form-grid"><label>Owner is<input name="owner" maxlength="64" value="${esc(f.owner||'')}" placeholder="Any owner"></label><label>Site is<input name="site" maxlength="64" value="${esc(f.site||'')}" placeholder="Any site"></label>
    <label>Environment<select name="environment"><option value="">Any environment</option>${['production','staging','development','test'].map(v=>`<option value="${v}">${v[0].toUpperCase()+v.slice(1)}</option>`).join('')}</select></label><label>Criticality<select name="criticality"><option value="">Any criticality</option>${['low','medium','high','critical'].map(v=>`<option value="${v}">${v[0].toUpperCase()+v.slice(1)}</option>`).join('')}</select></label></div>
    <p class="help">Owner and site match the server's asset details exactly, including letter case. Servers without that detail do not match.</p>
+   <div class="form-grid"><label>Asset group ID<input name="group_id" list="query-group-ids" maxlength="32" placeholder="Any group" value="${esc(f.group_id||'')}"><datalist id="query-group-ids"></datalist></label>
+   <label>Recorded file SHA-256<input name="sha256" maxlength="64" pattern="[A-Fa-f0-9]{64}" value="${esc(f.sha256||'')}" placeholder="64 hex characters"></label></div>
+   <p class="help">Group membership is evaluated when run. File matches come from retained trust observations and incidents and may be historical. Only administrators can see and run group or file hash queries.</p>
    <label>Open exposure to CVE<input name="cve" maxlength="40" value="${esc(f.cve||'')}" placeholder="CVE-2024-3094" pattern="\\s*[Cc][Vv][Ee]-[0-9]{4}-[0-9]{4,19}\\s*" aria-describedby="fleet-query-cve-help"></label>
    <p class="help" id="fleet-query-cve-help">Matches servers whose latest advisory scan of a package still classifies this CVE as affecting it. Servers that were never scanned do not match. Only administrators can run CVE queries.</p>
    <label class="check"><input type="checkbox" name="updates_only" ${f.updates_only?'checked':''}>Only servers with pending updates</label><label class="check"><input type="checkbox" name="overdue_only" ${f.overdue_only?'checked':''}>Only servers with updates past their priority deadline</label>
    <p class="help">Every field narrows the result. Leave a field empty to ignore it.</p><button class="primary">${query?'Save changes':'Create saved query'}</button><p class="help" role="status"></p></form>`);
+  const ids=$('#query-group-ids');
+  api('/asset-groups').then(data=>{if(ids.isConnected)ids.innerHTML=data.groups.map(g=>`<option value="${esc(g.id)}"></option>`).join('');}).catch(()=>{});
   const form=$('#fleet-query-form');form.elements.enabled.value=f.enabled===true?'true':f.enabled===false?'false':'';form.elements.compliance.value=f.compliance||'';form.elements.overdue_age.value=f.overdue_age||'';form.elements.environment.value=f.environment||'';form.elements.criticality.value=f.criticality||'';
   form.onsubmit=async event=>{
    event.preventDefault();const d=new FormData(form),revision=modalRevision;
    const body={name:d.get('name').trim(),filter:{os:d.get('os').trim(),package:d.get('package').trim(),state:d.get('state').trim(),enabled:d.get('enabled')===''?null:d.get('enabled')==='true',updates_only:d.has('updates_only'),overdue_only:d.has('overdue_only')}};
    // Optional criteria are sent only when set, so legacy definitions stay unchanged.
    for(const key of ['compliance','overdue_age','environment','criticality'])if(d.get(key))body.filter[key]=d.get(key);
-   for(const key of ['owner','site','cve'])if(d.get(key).trim())body.filter[key]=d.get(key).trim();
+   for(const key of ['owner','site','cve','group_id','sha256'])if(d.get(key).trim())body.filter[key]=d.get(key).trim();
    if(query)body.expected_version=query.version;
    const saved=await run(form.querySelector('button'),form.querySelector('[role=status]'),()=>api(query?'/fleet/queries/'+encodeURIComponent(query.id):'/fleet/queries',query?'PUT':'POST',body));
    if(saved&&revision===modalRevision){$('#modal').close();toast('Saved query stored');await reload();}
@@ -80,7 +87,7 @@ const AdminTools=(()=>{
  }
  // One bounded, paginated results modal shared by saved queries and compliance drill-downs.
  function fleetResults(title,summary,url){
-  modal(title,`<p class="help">${esc(summary)}</p><div id="fleet-query-results" role="status"><p class="help">Evaluating…</p></div><div class="actions"><button id="fleet-query-prev" disabled>Previous</button><button id="fleet-query-next" disabled>Next</button></div>`);
+  modal(title,`<p class="help fleet-query-summary">${esc(summary)}</p><div id="fleet-query-results" role="status"><p class="help">Evaluating…</p></div><div class="actions"><button id="fleet-query-prev" disabled>Previous</button><button id="fleet-query-next" disabled>Next</button></div>`);
   const target=$('#fleet-query-results'),prev=$('#fleet-query-prev'),next=$('#fleet-query-next'),revision=modalRevision,size=50;let offset=0;
   const load=async()=>{
    prev.disabled=next.disabled=true;
@@ -88,9 +95,24 @@ const AdminTools=(()=>{
     const data=await api(url(offset,size));
     if(revision!==modalRevision)return;
     const packages=h=>h.matching_packages.length?`<ul class="compact-list">${h.matching_packages.map(p=>`<li><code>${esc(p.name)}</code> ${esc(p.installed||'')}${p.candidate?' → '+esc(p.candidate):''} ${p.priority?badge(p.priority):''}${p.overdue?' <strong>overdue</strong>':''}</li>`).join('')}</ul>${h.matching_package_count>h.matching_packages.length?`<small>${h.matching_package_count-h.matching_packages.length} more matching packages</small>`:''}`:'<span class="help">No package criteria</span>';
-    const cve=Boolean(data.cve_coverage);
+    const cve=Boolean(data.cve_coverage),files=Boolean(data.file_coverage);
+    const paths=h=>`<strong>${h.matching_file_count} observations</strong><ul class="compact-list">${h.matching_files.map(f=>`<li><code>${esc(f.path)}</code><small>${esc(f.kind)} · ${esc(f.source)} · ${esc(when(f.observed))}</small></li>`).join('')}</ul>`;
     const exposures=h=>`<ul class="compact-list">${h.matching_exposures.map(e=>`<li><code>${esc(e.package)}</code> ${esc(e.last_affected_version||'')} · ${esc(e.advisory_id)}${e.fixed_version?' · fixed in '+esc(e.fixed_version):''}<small>Affected in scans ${esc(when(e.first_affected_at))} to ${esc(when(e.last_affected_at))} · latest scan ${esc(when(e.last_observed_at))}${e.last_status&&e.last_status!=='affected'?' was '+esc(e.last_status)+', so this exposure is unresolved, not confirmed':''}</small></li>`).join('')}</ul>${h.matching_exposure_count>h.matching_exposures.length?`<small>${h.matching_exposure_count-h.matching_exposures.length} more open exposures</small>`:''}`;
-    target.innerHTML=`<p><strong>${data.matched_hosts}</strong> matching servers · <strong>${data.stale_hosts}</strong> without a fresh observation · evaluated ${esc(when(data.as_of))}</p>${cve?`<p class="help">${esc(data.cve_coverage)}</p>`:''}${data.hosts.length?`<div class="table-wrap"><table><thead><tr><th>Server</th><th>State</th><th>Freshness</th>${cve?'<th>Open exposures</th>':''}<th>Matching packages</th></tr></thead><tbody>${data.hosts.map(h=>`<tr><td><a href="${serverLink(h.id)}">${esc(h.name)}</a>${h.enabled?'':'<small>Disabled</small>'}</td><td>${badge(h.state)}</td><td>${h.fresh?'Fresh':'<strong>Stale or missing</strong>'}<small>Last contact ${esc(when(h.last_seen))}</small></td>${cve?`<td>${exposures(h)}</td>`:''}<td>${packages(h)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="help">No servers match this query.</p>'}`;
+    target.innerHTML=`<p><strong>${data.matched_hosts}</strong> matching servers · <strong>${data.stale_hosts}</strong> without a fresh observation · evaluated ${esc(when(data.as_of))}</p>${cve?`<p class="help">${esc(data.cve_coverage)}</p>`:''}${files?`<p class="help">${esc(data.file_coverage)}</p>`:''}${data.query?'<button id="export-query-page">Export current page as JSON</button><p class="help">Rechecks access and evaluates this page again at download time.</p>':''}${data.hosts.length?`<div class="table-wrap"><table><thead><tr><th>Server</th><th>State</th><th>Freshness</th>${files?'<th>File evidence</th>':''}${cve?'<th>Open exposures</th>':''}<th>Matching packages</th></tr></thead><tbody>${data.hosts.map(h=>`<tr><td><a href="${serverLink(h.id)}">${esc(h.name)}</a>${h.enabled?'':'<small>Disabled</small>'}</td><td>${badge(h.state)}</td><td>${h.fresh?'Fresh':'<strong>Stale or missing</strong>'}<small>Last contact ${esc(when(h.last_seen))}</small></td>${files?`<td>${paths(h)}</td>`:''}${cve?`<td>${exposures(h)}</td>`:''}<td>${packages(h)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="help">No servers match this query.</p>'}`;
+    const download=target.querySelector('#export-query-page');
+    if(download)download.onclick=async()=>{
+     download.disabled=true;
+     try{
+      const report=await api(url(data.offset,size));
+      if(revision!==modalRevision||!download.isConnected)return;
+      if(report.query.version!==data.query.version||report.group_revision!==data.group_revision)throw Error('Query or group changed. Run it again before exporting.');
+      const href=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
+      const link=document.createElement('a');link.href=href;
+      link.download='mrpatchy-query-v'+report.query.version+'-offset-'+report.offset+'-'+Math.floor(report.as_of)+'.json';
+      document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(href),1000);
+     }catch(error){if(revision===modalRevision)toast(error.message);}
+     finally{download.disabled=false;}
+    };
     prev.disabled=offset===0;next.disabled=offset+size>=data.matched_hosts;
    }catch(error){if(revision===modalRevision){target.innerHTML=PatchyUI.error('Unable to run this query',esc(error.message));prev.disabled=offset===0;}}
   };

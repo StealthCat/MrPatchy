@@ -13,7 +13,10 @@ from typing import Literal
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 from sqlalchemy import String, JSON, Double, Integer, select, func, or_, and_, case, not_, exists, false, literal
 from sqlalchemy.orm import Mapped, mapped_column
-from . import asset_groups
+from . import asset_groups, asset_group_store
+from .file_trust import Trust
+from .incidents import Incident, indicator_condition
+from fastapi import HTTPException
 from .db import Base, Host, Package, config
 from .advisories import ExposureHistory
 
@@ -62,6 +65,13 @@ class FleetFilter(BaseModel):
     environment:Literal['',*asset_groups.ENVIRONMENTS]=''
     criticality:Literal['',*asset_groups.CRITICALITIES]=''
     cve:str=Field(default='',max_length=40)
+    group_id:str=Field(default='',pattern=r'^(?:[a-z0-9][a-z0-9._:-]{0,31})?$')
+    sha256:str=Field(default='',pattern=r'^(?:[A-Fa-f0-9]{64})?$')
+
+    @field_validator('sha256')
+    @classmethod
+    def normalize_sha256(cls,value):
+        return value.lower()
 
     @field_validator('cve')
     @classmethod
@@ -79,11 +89,11 @@ class FleetFilter(BaseModel):
 ASSET_FIELDS=('owner','site','environment','criticality')
 # Filter fields added after saved queries first shipped. They are stored only when set, so a
 # definition saved without them stays readable by a release that predates them.
-OPTIONAL_FIELDS=('compliance','overdue_age',*ASSET_FIELDS,'cve')
+OPTIONAL_FIELDS=('compliance','overdue_age',*ASSET_FIELDS,'cve','group_id','sha256')
 
 # Filter fields whose results reveal administrator-only data. Evaluating a definition that uses one
 # requires the administrator role; the definition itself names no server or exposure.
-ADMIN_ONLY_FIELDS=('cve',)
+ADMIN_ONLY_FIELDS=('cve','group_id','sha256')
 
 def requires_admin(definition):
     return any((definition or {}).get(key) for key in ADMIN_ONLY_FIELDS)
@@ -151,6 +161,51 @@ def compliance_condition(group,fresh,overdue_host):
     if group=='overdue':return and_(fresh,overdue_host)
     return and_(fresh,not_(overdue_host))
 
+def group_filter(s, group_id):
+    """Translate the validated direct membership rule into bounded SQL over stored metadata."""
+    groups, revision = asset_group_store.load(s)
+    group = next((g for g in groups if g['id'] == group_id), None)
+    if not group:
+        raise HTTPException(409, 'Asset group no longer exists. Edit the saved query.')
+    if group['kind'] == 'static':
+        return Host.id.in_(group['hosts']), revision
+
+    def condition(c):
+        field, op, value = c['field'], c['op'], c['value']
+        choices = value if op == 'in' else [value]
+        if field == 'tag':
+            if s.bind.dialect.name == 'sqlite':
+                tags = func.json_each(Host.asset, '$.tags').table_valued('value')
+                return exists(select(1).select_from(tags).where(tags.c.value.in_(choices)).correlate(Host))
+            return or_(*(func.json_contains(Host.asset, func.json_quote(tag), '$.tags') == 1 for tag in choices))
+        if op == 'min':
+            choices = asset_groups.CRITICALITIES[asset_groups.CRITICALITIES.index(value):]
+        return Host.asset[field].as_string().in_(choices)
+
+    combine = and_ if group['match'] == 'all' else or_
+    return combine(*(condition(c) for c in group['conditions'])), revision
+
+
+def hash_evidence(s, checksum, ids):
+    counts = {i: 0 for i in ids}
+    samples = {i: [] for i in ids}
+    if not checksum or not ids:
+        return counts, samples
+    files = select(Trust.host_id, Trust.created, Trust.source, Trust.path, Trust.id,
+                   literal('trust').label('kind')).where(Trust.host_id.in_(ids), Trust.sha256 == checksum)
+    incidents = select(Incident.host_id, Incident.updated, Incident.state, Incident.evidence['path'].as_string(),
+                       Incident.id, literal('incident')).where(Incident.host_id.in_(ids), indicator_condition(checksum))
+    matches = files.union_all(incidents).subquery()
+    ranked = select(matches, func.count().over(partition_by=matches.c.host_id).label('total'),
+                    func.row_number().over(partition_by=matches.c.host_id,
+                      order_by=(matches.c.created.desc(), matches.c.kind, matches.c.id)).label('position')).subquery()
+    for row in s.execute(select(ranked).where(ranked.c.position <= 20)
+                         .order_by(ranked.c.host_id, ranked.c.position)):
+        counts[row.host_id] = row.total
+        samples[row.host_id].append({'kind': row.kind, 'id': row.id, 'path': row.path, 'source': row.source, 'observed': row.created})
+    return counts, samples
+
+
 def evaluate(s,f,offset=0,limit=50,now=None):
     """Return one bounded page of matching active servers and their matching packages."""
     now=time.time() if now is None else now
@@ -158,6 +213,12 @@ def evaluate(s,f,offset=0,limit=50,now=None):
     fresh_after=now-freshness_window(cfg)
     is_fresh=fresh_condition(s,now,fresh_after)
     host_filter=[Host.deleted_at==0]
+    if f.group_id:
+        matches, group_revision = group_filter(s, f.group_id)
+        host_filter.extend([Host.enabled.is_(True), matches])
+    if f.sha256:
+        host_filter.append(Host.id.in_(select(Trust.host_id).where(Trust.sha256==f.sha256).union_all(
+            select(Incident.host_id).where(indicator_condition(f.sha256)))))
     if f.os:host_filter.append(Host.inventory['os'].as_string().contains(f.os,autoescape=True))
     if f.state:host_filter.append(Host.state==f.state)
     if f.enabled is not None:host_filter.append(Host.enabled==f.enabled)
@@ -187,10 +248,14 @@ def evaluate(s,f,offset=0,limit=50,now=None):
             evidence[p.host_id].append({'name':p.name,'installed':p.installed,'candidate':p.candidate,'priority':p.priority,
                 'available_since':p.available_since,'due':due,'overdue':False if not p.candidate else bool(now>due) if due is not None else None})
     exposure_counts,exposures=cve_evidence(s,f.cve,ids)
+    file_counts,files=hash_evidence(s,f.sha256,ids)
     result={'as_of':now,'offset':offset,'limit':limit,'matched_hosts':matched,'stale_hosts':stale,'fresh_after':fresh_after,
             'hosts':[{'id':r.id,'name':r.name,'state':r.state,'enabled':r.enabled,'last_seen':r.last_seen,'fresh':bool(r.fresh),
                       'matching_package_count':counts[r.id],'matching_packages':evidence[r.id],
+                      **({'matching_file_count':file_counts[r.id],'matching_files':files[r.id]} if f.sha256 else {}),
                       **({'matching_exposure_count':exposure_counts[r.id],'matching_exposures':exposures[r.id]} if f.cve else {})} for r in rows]}
+    if f.group_id:result['group_revision']=group_revision
+    if f.sha256:result['file_coverage']='Exact SHA-256 from retained file trust observations and incident records. Incident times reflect the last update. Historical matches do not establish current presence or behavior. Up to 20 newest observations per server.'
     if f.cve:result['cve_coverage']=CVE_COVERAGE
     return result
 

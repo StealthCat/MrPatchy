@@ -1,3 +1,7 @@
+## 1.260.0 — 2026-12-13
+
+1. [PR #3045](https://github.com/StealthCat/MrPatchy/pull/3045) — Administrators can query active group membership and exact SHA-256 evidence in retained incidents and file trust observations. Results include bounded historical samples. Exporting a page as JSON rechecks access and records filter version and evaluation time.
+
 ## 1.259.0 — 2026-12-13
 
 1. [PR #3043](https://github.com/StealthCat/MrPatchy/pull/3043) — Administrators can create static and rule groups from Server inventory, inspect membership and inherited policy conflicts and save a revision after review. A changed membership invalidates a stale preview even outside the visible sample. Groups remain descriptive and do not grant access or change queued jobs.

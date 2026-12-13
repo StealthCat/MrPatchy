@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.259.0"
+APP_VERSION = "1.260.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -794,12 +794,19 @@ def saved_query_or_404(s,query_id):
 
 @app.get('/api/fleet/queries')
 def fleet_query_list(user=Depends(viewer_user)):
-    with Session() as s:return [fleet_queries.public(r) for r in s.scalars(select(fleet_queries.SavedFleetQuery).order_by(fleet_queries.SavedFleetQuery.name).limit(500))]
+    with Session() as s:
+        model=fleet_queries.SavedFleetQuery
+        query=select(model)
+        if user['role']!='admin':
+            for key in ('group_id','sha256'):
+                query=query.where(func.coalesce(model.definition[key].as_string(),'')=='')
+        return [fleet_queries.public(r) for r in s.scalars(query.order_by(model.name).limit(500))]
 
 @app.post('/api/fleet/queries')
 def fleet_query_create(body:fleet_queries.SavedQueryInput,user=Depends(admin_user)):
     with worker.Lock('fleet-query-config'),Session() as s:
         if s.scalar(select(func.count()).select_from(fleet_queries.SavedFleetQuery).where(fleet_queries.SavedFleetQuery.name==body.name)):raise HTTPException(409,'A saved fleet query with this name already exists')
+        if body.filter.group_id:fleet_queries.group_filter(s,body.filter.group_id)
         row=fleet_queries.SavedFleetQuery(id=fleet_queries.new_id(),name=body.name,definition=fleet_queries.definition(body.filter),created_by=user['username'])
         s.add(row);audit(s,'fleet-query-create',row.id+' '+row.name);s.commit()
         return fleet_queries.public(row)
@@ -810,6 +817,7 @@ def fleet_query_update(query_id:str,body:fleet_queries.SavedQueryInput,user=Depe
         row=saved_query_or_404(s,query_id)
         if body.expected_version!=row.version:raise HTTPException(409,'Saved fleet query changed; reload it before editing')
         if s.scalar(select(func.count()).select_from(fleet_queries.SavedFleetQuery).where(fleet_queries.SavedFleetQuery.name==body.name,fleet_queries.SavedFleetQuery.id!=query_id)):raise HTTPException(409,'A saved fleet query with this name already exists')
+        if body.filter.group_id:fleet_queries.group_filter(s,body.filter.group_id)
         row.name=body.name;row.definition=fleet_queries.definition(body.filter);row.version+=1;row.updated=time.time()
         audit(s,'fleet-query-update',row.id+' v'+str(row.version)+' '+row.name);s.commit()
         return fleet_queries.public(row)
@@ -828,7 +836,7 @@ def fleet_query_results(query_id:str,offset:int=0,limit:int=50,user=Depends(view
         row=saved_query_or_404(s,query_id)
         # CVE exposure is administrator data (as /api/cve-exposure/fleet): refuse before evaluating, so no count leaks.
         if fleet_queries.requires_admin(row.definition) and user['role']!='admin':
-            raise HTTPException(403,'Administrator access required to run a saved query that filters by CVE exposure')
+            raise HTTPException(403,'Administrator access required to run a saved query that filters by CVE exposure, asset group or file hash')
         return fleet_queries.evaluate(s,fleet_queries.FleetFilter(**row.definition),offset,limit)|{'query':{'id':row.id,'name':row.name,'version':row.version,'filter':row.definition}}
 
 @app.get('/api/fleet/patch-compliance')
@@ -4891,7 +4899,7 @@ def security_incident_timeline(host_id:str,incident_id:str,offset:int=0,user=Dep
 def security_indicator_matches(sha256:str,offset:int=0,user=Depends(admin_user)):
     if not re.fullmatch('[a-f0-9]{64}',sha256) or offset<0:raise ValueError('Invalid hash or offset')
     with Session() as s:
-        rows=list(s.scalars(select(incidents.Incident).where(incidents.Incident.evidence['sha256'].as_string()==sha256).order_by(incidents.Incident.updated.desc(),incidents.Incident.id).offset(offset).limit(51)))
+        rows=list(s.scalars(select(incidents.Incident).where(incidents.indicator_condition(sha256)).order_by(incidents.Incident.updated.desc(),incidents.Incident.id).offset(offset).limit(51)))
         return {'items':[{'id':r.id,'host_id':r.host_id,'state':r.state,'path':r.evidence['path'],'updated':r.updated,'scan_id':r.scan_id} for r in rows[:50]],'more':len(rows)>50,'scope':'Recorded detections only; this does not perform a fleet scan.'}
 
 
