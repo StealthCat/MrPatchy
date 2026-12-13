@@ -143,6 +143,15 @@ def inspection():
     except (OSError,ValueError) as error:files={};blockers.append('Unable to bind release helpers: '+str(error)[:300])
     return {'inventory':inv,'fingerprint':fingerprint(inv),'target':destination,'blockers':blockers,'custom_validator':custom_validator(),'services':services,'execution_files':files,'boot_id':b.boot_id(),'runner_sha256':digest(Path(__file__).read_bytes())}
 
+def package_md5(data=b''):
+    # Local package format only. Try the explicit flag first on vendor backports.
+    try:
+        return hashlib.md5(data,usedforsecurity=False)
+    except TypeError:
+        if sys.version_info >= (3,9):raise
+        return hashlib.md5(data)  # nosec B324 - Python 3.8 dpkg compatibility
+
+
 def configurations(names):
     known=conffiles(Path('/var/lib/dpkg/status').read_text());result={}
     if not isinstance(names,list) or len(names)>256:raise ValueError('Configuration review limit is 256 files')
@@ -152,7 +161,7 @@ def configurations(names):
             path,info=safe_file(name)
             raw=path.read_bytes()
             if not allowed_config(name):
-                if hashlib.md5(raw,usedforsecurity=False).hexdigest()!=known[name]['md5']:raise ValueError('Locally modified protected configuration requires manual migration')
+                if package_md5(raw).hexdigest()!=known[name]['md5']:raise ValueError('Locally modified protected configuration requires manual migration')
                 result[name]={'vendor_managed':True,'sha256':digest(raw),'mode':stat.S_IMODE(info.st_mode),'uid':info.st_uid,'gid':info.st_gid,**known[name]}
                 continue
             content=raw.decode()

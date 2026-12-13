@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import sys
 import stat
 import subprocess
 import time
@@ -2457,6 +2458,15 @@ def request_key_owners(stdout):
 STARTUP_DPKG_LIMITS = {'strongswan': 512, 'cloud_init': 512, 'fail2ban': 512, 'tcp_wrappers': 2, 'dbus': 384, 'cups': 2, 'gdm': 256, 'collectd': 514, 'exim': 512}
 
 
+def package_md5(data=b''):
+    # Local package format only. Try the explicit flag first on vendor backports.
+    try:
+        return hashlib.md5(data,usedforsecurity=False)
+    except TypeError:
+        if sys.version_info >= (3,9):raise
+        return hashlib.md5(data)  # nosec B324 - Python 3.8 dpkg compatibility
+
+
 def tcp_wrapper_consumers(deadline):
     """Report only basenames of visible processes mapping libwrap, never memory maps."""
     stop = min(deadline, time.monotonic() + .3)
@@ -2482,7 +2492,7 @@ def tcp_wrapper_consumers(deadline):
                         limited = True
                     if not re.search(rb'/libwrap\.so(?:\.[0-9]+)*(?: \(deleted\))?\n', data):
                         continue
-                    name = exe.removesuffix(' (deleted)').rsplit('/', 1)[-1]
+                    name = (exe[:-10] if exe.endswith(' (deleted)') else exe).rsplit('/', 1)[-1]
                     if os.readlink(root + '/exe') == exe and re.fullmatch(r'[A-Za-z0-9_.+@-]{1,80}', name):
                         names.add(name)
                     else:
@@ -4189,7 +4199,7 @@ def ifplugd_udev(deadline):
             fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
             if evidence_identity(os.fstat(fd)) != evidence_identity(before):
                 return {'state': 'unknown'}
-            md5 = hashlib.md5(usedforsecurity=False)
+            md5 = package_md5()
             sha, _ = bounded_fd_sha256(fd, 1024*1024, TimeoutError, 'udev budget',
                                        deadline=deadline, sink=md5.update)
             if any(evidence_identity(check) != evidence_identity(before) for check in (
@@ -7372,7 +7382,7 @@ def hg_reduce(data):
     section=b'';continuation=False;lines=[]
     for n,line in enumerate(data.splitlines(True)):
         if n>=2048 or len(line)>2048:return None
-        if not n:line=line.removeprefix(b'\xef\xbb\xbf')
+        if not n and line.startswith(b'\xef\xbb\xbf'):line=line[3:]
         lines.append('')
         if line.startswith((b';',b'#')):continue
         if continuation and re.match(rb'\s+(\S|\S.*\S)\s*$',line):
@@ -7434,7 +7444,7 @@ def hg_capture(report, captured, directories, deadline):
         if path not in captured or len(md5)>=64 or time.monotonic()>deadline:return
         data=captured[path]
         reduced=hg_reduce(data)
-        md5[path]=hashlib.md5(data,usedforsecurity=False).hexdigest()
+        md5[path]=package_md5(data).hexdigest()
         info['files'][path]=reduced
         size+=len(json.dumps(reduced))
         if size>131072:return
@@ -7685,22 +7695,22 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
             if request_key and row['kind']=='regular' and str(directory)==REQUEST_KEY_DIR:
                 report['request_key_order'].append(str(path))
             if request_key and row['kind']=='regular':
-                request_key_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
+                request_key_md5[str(path)]=package_md5(bytes(content)).hexdigest()
             if hg and row['kind']=='regular' and len(content)<=65536:
                 hg_data[str(path)]=bytes(content)
                 hg_size+=len(content)
             if lvm and row['kind']=='regular':
-                lvm_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
+                lvm_md5[str(path)]=package_md5(bytes(content)).hexdigest()
             if package_group and row['kind']=='regular':
-                startup_md5.setdefault(package_group,{})[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
+                startup_md5.setdefault(package_group,{})[str(path)]=package_md5(bytes(content)).hexdigest()
             if ifplugd_file and row['kind']=='regular':
-                ifplugd_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
+                ifplugd_md5[str(path)]=package_md5(bytes(content)).hexdigest()
             if 'lighttpd' in row:
-                lighttpd_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
+                lighttpd_md5[str(path)]=package_md5(bytes(content)).hexdigest()
             if (autofs or autofs_config) and row['kind']=='regular' and str(path) in AUTOFS_DPKG_PATHS:
-                autofs_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
+                autofs_md5[str(path)]=package_md5(bytes(content)).hexdigest()
             if (syslog_ng or syslog_ng_options) and row['kind']=='regular':
-                syslog_ng_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
+                syslog_ng_md5[str(path)]=package_md5(bytes(content)).hexdigest()
         except TimeoutError:raise
         except (OSError,ValueError) as error:gap(path,type(error).__name__)
         finally:
