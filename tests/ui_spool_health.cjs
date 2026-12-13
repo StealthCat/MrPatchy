@@ -34,7 +34,8 @@ module.exports=async(page,capture)=>{
   await notice.locator('summary').click();
   assert.match(await notice.innerText(),/Inventory collected[\s\S]*Offer checked[\s\S]*Offered release\s*24\.04\.3/);
   assert.equal(await notice.locator('img').count(),0);
-  host.os_upgrade.status='supported';
+  host.os_upgrade={status:'supported',distribution:'rhel',from_version:'9.8',to_version:'10.2',
+   message:'Leapp <img src=x> path',checked:now-300};
   const card=page.locator('[data-spool-health]');
   await card.waitFor();
   assert.equal(await card.getAttribute('data-spool-health'),'fresh');
@@ -63,6 +64,9 @@ module.exports=async(page,capture)=>{
   }
   await capture('spool-health-critical');
   mode='ok';await page.reload();await card.waitFor();
+  await page.locator('.upgrade-path summary').click();
+  assert.match(await page.locator('.upgrade-path').innerText(),/offer unverified/);
+  assert.equal(await page.locator('.upgrade-path img,.upgrade-notice,.upgrade-badge').count(),0);
   assert.equal(await card.getAttribute('data-spool-pressure'),'ok');
   assert.equal(await card.locator('[role=alert],[role=status].notice').count(),0);
   mode='stale';await page.reload();await card.waitFor();

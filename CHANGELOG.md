@@ -1,3 +1,7 @@
+## 1.268.0 — 2026-12-13
+
+1. [PR #3061](https://github.com/StealthCat/MrPatchy/pull/3061) — Use the same persisted offer in list and summary. Show documented RHEL and AlmaLinux paths separately from verified offers. No Leapp execution, automatic upgrade or availability alert for these paths.
+
 ## 1.267.0 — 2026-12-13
 
 1. [PR #3059](https://github.com/StealthCat/MrPatchy/pull/3059) — Reuse loaded host offers across fleet references and notification entries. Show inventory and offer checks separately on the server dashboard. Withhold the badge for supported-only and unknown paths.

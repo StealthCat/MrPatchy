@@ -230,6 +230,9 @@ def test_refresh_probe_records_offer_and_agent_inventory_keeps_it(admin, monkeyp
     assert value['offer']['state'] == 'available' and value['offer']['version'] == '24.04.1'
     row = next(h for h in admin.get('/api/hosts').json() if h['id'] == 'jammy1')
     assert row['os_upgrade']['status'] == 'available' and row['os_upgrade']['offered_version'] == '24.04.1'
+    summary = admin.get('/api/hosts/jammy1/summary').json()['host']
+    assert summary['os_upgrade'] == row['os_upgrade']
+    assert len(calls) == 1
     # A later agent-sourced inventory (no probe) keeps the last offer for the same path.
     with Session() as s:
         h = s.get(Host, 'jammy1')
@@ -242,6 +245,9 @@ def test_refresh_probe_records_offer_and_agent_inventory_keeps_it(admin, monkeyp
         worker.save_inventory(s, h, {**inventory('ID=ubuntu\nVERSION_ID="24.04"\n'), 'collected': time.time() + 10})
         s.commit()
     assert 'offer' not in stored('jammy1')
+    summary = admin.get('/api/hosts/jammy1/summary').json()['host']
+    assert summary['os_upgrade']['status'] != 'available'
+    assert 'offer_checked' not in summary['os_upgrade']
 
 
 def test_refresh_probe_skips_debian_and_records_transport_failures(admin, monkeypatch):

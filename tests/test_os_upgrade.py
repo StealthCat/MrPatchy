@@ -216,3 +216,26 @@ def test_fedora_snapshot_is_stored_through_ingestion(client):
                inventory={'os':'ID=fedora\nVERSION_ID=43\n','status':'','files':{},'collected':time.time()})
         s.add(h);os_upgrade.store(s,h,h.inventory);s.commit()
         assert s.get(Setting,os_upgrade.PREFIX+'fed1').value['detected']['to_version']=='44'
+
+
+@pytest.mark.parametrize('kind,source,target',[
+    ('rhel','8.10','9.8'),('rhel','9.8','10.2'),('almalinux','8.10','9'),('almalinux','9.8','10')])
+def test_leapp_path_is_never_an_offer(kind,source,target):
+    from app import os_upgrade_notifications
+    h=host(f'ID={kind}\nVERSION_ID="{source}"\n')
+    saved=os_upgrade.snapshot(h.inventory)
+    assert not os_upgrade.probe_applicable(h.inventory)
+    saved['offer']={'state':'available','from_version':source,'to_version':target,'probed_at':NOW}
+    result=os_upgrade.status(h,NOW,saved=saved)
+    assert (result['status'],result['distribution'],result['from_version'],result['to_version'])==(
+        'supported',kind,source,target)
+    assert os_upgrade_notifications.classify(h,saved,NOW) is None
+    assert os_upgrade.status(h,NOW+8*86400,saved=saved)['status']=='stale'
+    for mutation in ({'status':'available'},{'to_version':'11'}):
+        assert os_upgrade.status(h,NOW,saved=_saved({**saved['detected'],**mutation}))['status']=='unknown'
+
+
+@pytest.mark.parametrize('extra',['VARIANT_ID=container','OSTREE_VERSION=8','IMAGE_ID=cloud','ID=rocky',
+                                  'VERSION_ID=9.7','VERSION_ID=9.8-beta','VERSION_ID=10.2'])
+def test_leapp_rejects_unreviewed_sources(extra):
+    assert os_upgrade.status(host('ID=rhel\nVERSION_ID=9.8\n'+extra),NOW)['status']=='unsupported'
