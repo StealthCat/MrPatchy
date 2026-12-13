@@ -34,7 +34,7 @@ def test_default_is_empty_with_contract_thresholds(admin):
     assert (body['warn_days'], body['critical_days']) == (cert_expiry.DEFAULT_WARN_DAYS, cert_expiry.DEFAULT_CRITICAL_DAYS)
     assert body['limits']['max_paths'] == cert_expiry.MAX_PATHS
     assert body['limits']['roots'] == ['/etc/']
-    assert body['collection'] == 'not_implemented' and body['authorizes_change'] is False
+    assert body['collection'] == 'on_demand' and body['authorizes_change'] is False
     assert len(body['revision']) == 64
 
 

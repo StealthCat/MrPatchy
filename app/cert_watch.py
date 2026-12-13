@@ -2,12 +2,11 @@
 
 Stores which certificate paths an administrator wants watched, and the warning
 and critical thresholds, in one ``Setting`` row. Validation reuses the pure
-``cert_expiry`` contract so the stored list is exactly what a future collector
+``cert_expiry`` contract so the stored list is exactly what the collector
 may read: absolute, normalized paths below ``/etc/`` with no parent references
 or control characters, at most ``cert_expiry.MAX_PATHS`` entries.
 
-This module only stores the list. It reads no server, collects nothing,
-raises no alert and never authorizes a change.
+Saving is independent of on-demand checks. It never contacts a server.
 """
 from __future__ import annotations
 
@@ -64,7 +63,7 @@ def view(value: dict[str, Any]) -> dict[str, Any]:
         'contract_version': cert_expiry.CONTRACT_VERSION,
         'limits': {'max_paths': cert_expiry.MAX_PATHS, 'max_path_length': cert_expiry.MAX_PATH_LENGTH,
                    'roots': list(cert_expiry.DEFAULT_ROOTS), 'max_threshold_days': cert_expiry.MAX_THRESHOLD_DAYS},
-        'collection': 'not_implemented',
+        'collection': 'on_demand',
         'authorizes_change': False,
     }
 

@@ -30,7 +30,7 @@ from . import ssh, apt, worker, tls, scheduling, ai, ai_runs, update_scores, ins
 from . import ai_connection_inventory as ai_connections
 from . import asset_groups, host_assets, retriage_start
 from . import asset_group_preview, asset_group_store
-from . import cert_watch
+from . import cert_watch, cert_observation
 from . import service_tokens
 from starlette.concurrency import run_in_threadpool
 from .http_security import RequestSizeLimit
@@ -2207,7 +2207,7 @@ def history_settings_save(body:HistorySettingsInput,user=Depends(admin_user)):
 
 @app.get('/api/settings/certificate-watch')
 def certificate_watch_view(user=Depends(admin_user)):
-    """Stored certificate watch list (#2439); nothing is collected from servers yet."""
+    """Stored fleet certificate watch list. Reading it never contacts a server."""
     with Session() as s:return cert_watch.current(s)
 
 @app.put('/api/settings/certificate-watch')
@@ -2215,6 +2215,41 @@ def certificate_watch_save(body:cert_watch.WatchInput,user=Depends(admin_user)):
     with worker.Lock('settings-cert-watch'):
         with Session() as s:
             result=cert_watch.save(s,body,user['username']);s.commit();return result
+
+@app.get('/api/hosts/{host_id}/certificate-watch')
+def host_certificate_view(host_id:str,user=Depends(admin_user)):
+    with Session() as s:
+        h=host_or_404(s,host_id)
+        if not host_lifecycle.active(h):raise HTTPException(409,'Server management is disabled or deleted')
+        watch=cert_watch.current(s)
+        return {'watch':watch,'observations':cert_observation.read(s,h,watch)}
+
+
+@app.post('/api/hosts/{host_id}/certificate-watch/check')
+def host_certificate_check(host_id:str,body:cert_observation.Check,user=Depends(admin_user)):
+    with host_change(host_id):
+        with Session() as s:
+            h=host_or_404(s,host_id)
+            watch=cert_observation.require_watch(s,body.expected_revision)
+            binding=cert_observation.binding(h,watch)
+            s.expunge(h)
+        try:
+            payload=ssh.call(h,{'action':'cert-read','paths':watch['paths']},timeout=15,lifecycle_blocking=False)
+        except (host_lifecycle.Busy,host_lifecycle.Inactive):
+            raise
+        except Exception:
+            # Never log or return transport text. A failed read supersedes prior good health.
+            payload={'version':1,'certificates':[{'path':p,'status':'collection_failed','collected_at':time.time()}
+                                                  for p in watch['paths']]}
+        with worker.Lock('settings-cert-watch'),Session() as s:
+            h=host_or_404(s,host_id)
+            watch=cert_observation.require_watch(s,body.expected_revision)
+            if not host_lifecycle.active(h) or binding!=cert_observation.binding(h,watch):
+                raise HTTPException(409,'Server changed. Reload before checking again.')
+            result=cert_observation.record(s,h,watch,payload,user['username'])
+            s.commit()
+            return result
+
 
 class ProviderBackoffClearInput(BaseModel):
     model_config={'extra':'forbid','str_strip_whitespace':True}

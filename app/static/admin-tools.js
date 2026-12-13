@@ -522,6 +522,62 @@ const AdminTools=(()=>{
  }
 
  /* ---------- Application probes (server Maintenance tab) ---------- */
+ async function certificateWatch(root,hostId,notice=''){
+  if(!root||!isAdmin())return;
+  const path='/hosts/'+encodeURIComponent(hostId)+'/certificate-watch';
+  root.innerHTML='<h3>Certificate expiry</h3><p>Loading saved checks…</p>';
+  let data;
+  try{data=await api(path);}catch(error){
+   if(root.isConnected)root.innerHTML='<h3>Certificate expiry</h3>'+PatchyUI.error('Unable to load certificate watch',error.message);
+   return;
+  }
+  if(!root.isConnected)return;
+  const w=data.watch,limit=w.limits.max_threshold_days;
+  root.innerHTML=`<h3>Certificate expiry</h3>
+   <p class="help">Checks read certificate files on this server only when requested. Dates cannot establish trust or confirm what a service presents.</p>
+   <div data-results></div>
+   <div class="actions"><button type="button" data-check ${w.paths.length?'':'disabled'}>Check this server</button></div>
+   <p role="status">${esc(notice)}</p>
+   <details ${w.paths.length?'':'open'}><summary>Fleet watch list · ${w.paths.length} of ${w.limits.max_paths} paths</summary>
+    <form><p class="help">Saving changes the list and thresholds for every server. It starts no checks. Changes hide previous results until you check each server again.</p>
+    <label>Certificate paths under /etc/ · one per line<textarea name="paths" rows="4" spellcheck="false" placeholder="/etc/ssl/certs/site.pem"></textarea></label>
+    <div class="form-grid"><label>Warning days<input name="warn_days" type="number" required min="1" max="${limit}" value="${w.warn_days}"></label>
+    <label>Critical days<input name="critical_days" type="number" required min="0" max="${limit-1}" value="${w.critical_days}"></label></div>
+    <div class="actions"><button class="primary">Save fleet watch list</button><button type="button" data-reset>Discard edits</button></div></form></details>`;
+  const output=root.querySelector('[data-results]'),status=root.querySelector('[role=status]'),form=root.querySelector('form'),check=root.querySelector('[data-check]');
+  const render=d=>{
+   output.innerHTML=`<p>Last check · ${esc(when(d.checked_at))}</p>${d.items.map(i=>`<div class="notice"><code style="overflow-wrap:anywhere">${esc(i.path)}</code>
+    <p><strong>${esc(i.state.replaceAll('_',' '))}</strong> · ${esc(i.reason.replaceAll('_',' '))}${i.change==='rotated'?' · Certificate rotated':''}</p>
+    ${i.not_after?`<p>Expires ${esc(when(Date.parse(i.not_after)/1000))} · ${esc(i.days_remaining)} days remaining</p>`:''}
+    <small>Observed ${esc(when(i.collected_at))}</small></div>`).join('')}
+    ${d.history.length?`<details><summary>Recent checks (${d.history.length})</summary><ul>${d.history.map(h=>`<li>${esc(when(h.checked_at))} · ${Object.entries(h.counts).map(([k,v])=>esc(v+' '+k.replaceAll('_',' '))).join(', ')} · ${esc(h.rotations)} rotations</li>`).join('')}</ul></details>`:''}`;
+  };
+  render(data.observations);
+  form.elements.paths.value=w.paths.join('\n');
+  form.oninput=()=>{check.disabled=true;status.textContent='Save or discard edits before checking.';};
+  form.querySelector('[data-reset]').onclick=()=>certificateWatch(root,hostId);
+  const busy=state=>{for(const el of form.elements)el.disabled=state;check.disabled=state||!w.paths.length;};
+  form.onsubmit=async event=>{
+   event.preventDefault();
+   const paths=form.elements.paths.value.split(/\r?\n/).filter(v=>v.length);
+   const warn_days=Number(form.elements.warn_days.value),critical_days=Number(form.elements.critical_days.value);
+   if(critical_days>=warn_days){status.textContent='Critical days must be less than warning days.';return;}
+   busy(true);status.textContent='Saving…';
+   try{
+    await api('/settings/certificate-watch','PUT',{paths,warn_days,critical_days,expected_revision:w.revision});
+    if(root.isConnected)await certificateWatch(root,hostId,'Fleet watch list saved.');
+   }catch(error){busy(false);check.disabled=true;status.textContent=error.message;}
+  };
+  check.onclick=async()=>{
+   busy(true);status.textContent='Checking certificate dates…';
+   try{
+    const result=await api(path+'/check','POST',{expected_revision:w.revision});
+    if(root.isConnected){render(result);status.textContent='Check recorded. Review unknown results separately.';}
+   }catch(error){status.textContent=error.message;}
+   finally{busy(false);}
+  };
+ }
+
  async function applicationProbes(root,hostId){
   root.innerHTML='<h3>Application probes</h3><p class="help">Loading probes…</p>';
   let data;
@@ -1042,5 +1098,5 @@ const AdminTools=(()=>{
   RolloutRings.render(container.querySelector('#rollout-rings'));
  }
 
- return {savedFleetQueries,patchCompliance,changeFreezes,packageDeferrals,serverFreeze,applicationProbes,spoolBatchLimit,ssoBindings,recoveryReadiness,aiConnections,incidentCase,integrations,serviceTokens,toLocalInput,toIsoInstant};
+ return {savedFleetQueries,patchCompliance,changeFreezes,packageDeferrals,serverFreeze,certificateWatch,applicationProbes,spoolBatchLimit,ssoBindings,recoveryReadiness,aiConnections,incidentCase,integrations,serviceTokens,toLocalInput,toIsoInstant};
 })();
