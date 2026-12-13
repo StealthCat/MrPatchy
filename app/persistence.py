@@ -2139,20 +2139,63 @@ def fail2ban_value_ok(value):
     return not any(line.startswith(('#',';')) for line in lines[1:])
 
 
-def validate_fail2ban_actions(inventory):
+def validate_alternate_fail2ban(inventory):
     import json
-    reports = inventory['fail2ban_actions']
+    group = inventory['fail2ban_alternate']
+    if not isinstance(group, dict) or set(group) != {'root','jails','actions','support'} or len(json.dumps(group)) > 196608:
+        raise ValueError('Invalid alternate fail2ban configuration')
+    root = group['root']
+    if not path_ok(root) or root not in inventory['scope'] or root == FAIL2BAN_DIR or not group['jails']:
+        raise ValueError('Alternate fail2ban directory outside scope')
+    regular = {e['path'] for e in inventory['entries'] if e['kind']=='regular' and e['path'].startswith(root+'/')}
+    for key in ('jails','actions','support'):
+        items = group[key]
+        if not isinstance(items, dict) or set(items)-regular:
+            raise ValueError('Unbound alternate fail2ban files')
+        projected = {FAIL2BAN_DIR+p[len(root):]:v for p,v in items.items()}
+        if key == 'jails':
+            for path, report in projected.items():
+                validate_fail2ban(report, path)
+        elif projected:
+            name = 'fail2ban_'+key
+            validate_fail2ban_actions({name:projected, 'entries':[{'path':p,'kind':'regular'} for p in projected]},
+                                      support=key=='support')
+    if set(group['jails']) & set(group['support']):
+        raise ValueError('Duplicate alternate fail2ban configuration')
+
+
+def validate_fail2ban_host(inventory):
+    from .fail2ban_provenance import fail2ban_path
+    paths = {e['path'] for e in inventory['entries'] if e['kind'] == 'regular' and fail2ban_path(e['path'])}
+    data = inventory['fail2ban_host']
+    if (not paths or not isinstance(data, dict) or set(data) not in ({'process'}, {'process', 'rpm'})
+            or data['process'] not in ('standard', 'alternate', 'mixed', 'not_seen', 'unknown')):
+        raise ValueError('Invalid fail2ban process observation')
+    if 'rpm' in data and 'startup_dpkg' in inventory:
+        raise ValueError('Contradictory package evidence')
+    records = data.get('rpm')
+    if records is not None and (not isinstance(records, dict) or len(records)>512 or set(records)-paths or any(
+            v is not None and (not isinstance(v, str) or not re.fullmatch('[a-f0-9]{64}', v)) for v in records.values())):
+        raise ValueError('Invalid fail2ban RPM ownership')
+
+
+def validate_fail2ban_actions(inventory, *, support=False):
+    import json
+    reports = inventory['fail2ban_support' if support else 'fail2ban_actions']
+    pattern = (r'/etc/fail2ban/(?:filter\.d/(?:[^/]+\.d/)?[^/]+|fail2ban(?:\.d/[^/]+)?)\.(?:conf|local)'
+               if support else r'/etc/fail2ban/action\.d/(?:[^/]+\.d/)?[^/]+\.(?:conf|local)')
+    extra = ('Thread', 'lt_journal', 'lt_file', 'lt_short', 'lt_rfc5424', 'L_catalina', 'L_webapp') if support else ()
     paths = {e['path'] for e in inventory['entries'] if e['kind'] == 'regular'}
     if not isinstance(reports, dict) or not reports or len(reports) > len(paths) or len(json.dumps(reports)) > 196608:
         raise ValueError('Invalid fail2ban actions')
     for path, report in reports.items():
-        if path not in paths or not re.fullmatch(r'/etc/fail2ban/action\.d/(?:[^/]+\.d/)?[^/]+\.(?:conf|local)', path):
+        if path not in paths or not re.fullmatch(pattern, path):
             raise ValueError('Unexpected fail2ban action path')
         count = validate_fail2ban(report, path, action=True)
         if report['withheld'] or (count or 0) > 256:
             raise ValueError('Invalid fail2ban action size')
         for section, keys in report['sections']:
-            if section not in ('Definition', 'Init', 'INCLUDES', 'DEFAULT', 'ipt_oneport', 'ipt_multiport',
+            if section not in extra and section not in ('Definition', 'Init', 'INCLUDES', 'DEFAULT', 'ipt_oneport', 'ipt_multiport',
                          'ipt_allports', 'ipstype_ipset', 'ipstype_firewalld') and not re.fullmatch(
                     r'(?:Definition|Init)\?family=inet6?', section):
                 raise ValueError('Unexpected fail2ban action section')
@@ -2548,6 +2591,9 @@ def validate(inventory,*,entry_limit=None):
     if 'dkms_tree' in inventory:validate_dkms_tree(inventory['dkms_tree'],scope)
     if 'request_key_order' in inventory:validate_request_key_order(inventory['request_key_order'],entries)
     if 'fail2ban_actions' in inventory:validate_fail2ban_actions(inventory)
+    if 'fail2ban_host' in inventory:validate_fail2ban_host(inventory)
+    if 'fail2ban_alternate' in inventory:validate_alternate_fail2ban(inventory)
+    if 'fail2ban_support' in inventory:validate_fail2ban_actions(inventory,support=True)
     if 'tcp_wrapper_host' in inventory:validate_tcp_wrapper_host(inventory)
     if 'startup_dpkg' in inventory:
         from . import startup_packages

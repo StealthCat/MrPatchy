@@ -2369,7 +2369,7 @@ def startup_package_queries(groups, deadline):
 def trim_startup_packages(report):
     """Optional package observations must never displace the file inventory."""
     inventory = report['persistence']
-    for key in ('fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
+    for key in ('fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
         if key in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory[key]
 
@@ -2964,11 +2964,107 @@ def parse_fail2ban_ini(data):
             'withheld': 0}
 
 
+def fail2ban_config_mode(argv, roots=None):
+    """Never expose command lines or trust them to add filesystem roots."""
+    for index in (0, 1):
+        if index < len(argv) and argv[index] in (b'/usr/bin/fail2ban-server', b'/usr/local/bin/fail2ban-server',
+                                                 b'/usr/sbin/fail2ban-server', b'fail2ban-server'):
+            args = argv[index+1:]
+            break
+    else:
+        return 'unknown'
+    options = []
+    for i, arg in enumerate(args):
+        if arg == b'-c':
+            if i+1 >= len(args) or not args[i+1] or args[i+1].startswith(b'-'):
+                return 'unknown'
+            options.append(args[i+1])
+        elif arg.startswith(b'-c'):
+            options.append(arg[2:])
+        elif arg.startswith(b'--conf') or re.match(rb'^-[a-zA-Z]+c', arg):
+            return 'unknown'
+    if len(options) > 1:
+        return 'unknown'
+    if options and options[0].rstrip(b'/') != b'/etc/fail2ban':
+        if roots is not None:
+            roots.add(os.fsdecode(options[0].rstrip(b'/')))
+        return 'alternate'
+    return 'standard'
+
+
+def fail2ban_process(deadline, roots=None):
+    stop = min(deadline, time.monotonic() + .25)
+    modes = set()
+    limited = False
+    try:
+        with os.scandir('/proc') as entries:
+            for index, item in enumerate(entries):
+                if index >= 2048 or time.monotonic() >= stop:
+                    limited = True
+                    break
+                if not item.name.isdecimal():
+                    continue
+                root = '/proc/' + item.name
+                try:
+                    with open(root + '/comm', 'rb') as stream:
+                        if stream.read(32).rstrip(b'\n') != b'fail2ban-server':
+                            continue
+                    with open(root + '/cmdline', 'rb') as stream:
+                        data = stream.read(8193)
+                    if len(data) > 8192 or not data.endswith(b'\0'):
+                        limited = True
+                        continue
+                    modes.add(fail2ban_config_mode(data[:-1].split(b'\0'), roots))
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    limited = True
+    except OSError:
+        limited = True
+    if 'alternate' in modes:
+        return 'mixed' if 'standard' in modes else 'alternate'
+    if 'unknown' in modes or limited:
+        return 'unknown'
+    return 'standard' if modes else 'not_seen'
+
+
+def fail2ban_rpm(paths, deadline):
+    """Only return local package evidence for already hashed configuration files."""
+    remaining = deadline-time.monotonic()
+    if remaining < 1 or len(paths) > 512:
+        return None
+    try:
+        out, err, code = _bridge().bounded(
+            ['rpm', '--noplugins', '-q', '--qf', '%{NAME}\t%{FILEDIGESTALGO}\n[%{FILENAMES}\t%{FILEDIGESTS}\n]',
+             '--', 'fail2ban-server'], timeout=min(3, remaining), limit=262144,
+            allowed_codes=(0, 1), return_status=True)
+        lines = out.splitlines()
+        if code or err or not lines or not out.endswith('\n'):
+            return None
+        package, sep, algo = lines[0].partition('\t')
+        if package != 'fail2ban-server' or not sep:
+            return None
+        records = {}
+        for line in lines[1:]:
+            path, sep, digest = line.partition('\t')
+            if not sep or not path.startswith('/') or path in records:
+                return None
+            if path in paths:
+                records[path] = digest if algo == '8' and re.fullmatch('[0-9a-f]{64}', digest) else None
+        return records
+    except Exception:
+        return None
+
+
 def fail2ban_action_path(path):
     return bool(re.fullmatch(r'/etc/fail2ban/action\.d/(?:[^/]+\.d/)?[^/]+\.(?:conf|local)', path))
 
 
-def reduce_fail2ban_action(data):
+def fail2ban_support_path(path):
+    return bool(re.fullmatch(r'/etc/fail2ban/(?:filter\.d/(?:[^/]+\.d/)?[^/]+|fail2ban(?:\.d/[^/]+)?)\.(?:conf|local)', path))
+
+
+def reduce_fail2ban_action(data, *, support=False):
     """Keep action configuration only. Refuse a sensitive definition as a unit."""
     report = parse_fail2ban_ini(data)
     if not report['parsed']:
@@ -2976,8 +3072,9 @@ def reduce_fail2ban_action(data):
     def refuse(error):
         return {'parsed': False, 'error': error, 'sections': [], 'withheld': 0}
     count = 0
+    extra = ('Thread', 'lt_journal', 'lt_file', 'lt_short', 'lt_rfc5424', 'L_catalina', 'L_webapp') if support else ()
     for name, keys in report['sections']:
-        if name not in ('Definition', 'Init', 'INCLUDES', 'DEFAULT', 'ipt_oneport', 'ipt_multiport',
+        if name not in extra and name not in ('Definition', 'Init', 'INCLUDES', 'DEFAULT', 'ipt_oneport', 'ipt_multiport',
                          'ipt_allports', 'ipstype_ipset', 'ipstype_firewalld') and not re.fullmatch(
                 r'(?:Definition|Init)\?family=inet6?', name):
             return refuse('unsupported_section')
@@ -6399,7 +6496,17 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
     ifplugd_md5={}
     request_key_md5={};lvm_md5={};autofs_md5={};lighttpd_md5={};syslog_ng_md5={}
     fail2ban_reports=[]
+    # An observed -c path never expands scope. Only a separately selected directory is eligible.
+    observed_roots=set()
+    f2b_mode=fail2ban_process(deadline,observed_roots) if cron_jobs and paths else None
+    alt_root=next(iter(observed_roots)) if len(observed_roots)==1 else None
+    if not alt_root or alt_root not in paths or alt_root not in scope or alt_root in PERSISTENCE_ROOTS:
+        alt_root=None
+    alternate={'root':alt_root,'jails':{},'actions':{},'support':{}}
+    alt_size=[0]
     action_reports={}
+    support_reports={}
+    support_bytes=[0]
     action_bytes=[0]
     # Each fully listed D-Bus service directory's captured *.service names, in readdir() order (#1874 increment 3).
     if cron_jobs:report['dbus_service_order']={}
@@ -6459,7 +6566,14 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         if dbus and content is None:content=bytearray()
         fail2ban=cron_jobs and fail2ban_reads(str(path))
         action_file=cron_jobs and fail2ban_action_path(str(path))
-        if (fail2ban or action_file) and content is None:content=bytearray()
+        support_file=cron_jobs and fail2ban_support_path(str(path))
+        alt_kind=None
+        if alt_root and str(path).startswith(alt_root+'/') and alt_size[0] < 196608:
+            logical=FAIL2BAN_DIR+str(path)[len(alt_root):]
+            if fail2ban_action_path(logical):alt_kind='actions'
+            elif fail2ban_support_path(logical):alt_kind='support'
+            elif fail2ban_reads(logical):alt_kind='jails'
+        if (fail2ban or action_file or support_file or alt_kind) and content is None:content=bytearray()
         syslog_ng_options=cron_jobs and str(path) in SYSLOG_NG_OPTION_FILES
         if syslog_ng_options and content is None:content=bytearray()
         syslog_ng=cron_jobs and syslog_ng_reads(str(path))
@@ -6568,6 +6682,15 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
             entry_bytes+=encoded_size
             report['entries'].append(row)
             if fail2ban and row['kind']=='regular':fail2ban_reports.append(row['fail2ban'])
+            if alt_kind and row['kind']=='regular':
+                alt_size[0]+=len(content)+len(str(path))
+                if alt_size[0]<=196608:
+                    alternate[alt_kind][str(path)]=(parse_fail2ban_ini(bytes(content)) if alt_kind=='jails'
+                                                    else reduce_fail2ban_action(bytes(content),support=alt_kind=='support'))
+            if support_file and row['kind']=='regular' and support_bytes[0] < 196608:
+                reduced=reduce_fail2ban_action(bytes(content),support=True)
+                support_bytes[0]+=len(json.dumps({str(path):reduced}).encode())+2
+                if support_bytes[0]<=196608:support_reports[str(path)]=reduced
             if action_file and row['kind']=='regular' and action_bytes[0] < 196608:
                 reduced=reduce_fail2ban_action(bytes(content))
                 action_bytes[0]+=len(json.dumps({str(path):reduced}).encode())+2
@@ -6695,6 +6818,10 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         if marker not in report['gaps']:report['gaps'][-1]=marker
         gap(current_root or 'Inventory','This root may be partial; later scope was not walked')
     fail2ban_finalize(fail2ban_reports)
+    if alt_root and alternate['jails']:
+        fail2ban_finalize(list(alternate['jails'].values()))
+        if len(json.dumps(alternate))<=196608:report['fail2ban_alternate']=alternate
+    if support_reports:report["fail2ban_support"]=support_reports
     if action_reports:report["fail2ban_actions"]=action_reports
     if request_key_md5 and not _bridge().rpm_backend():
         report['request_key_dpkg']=request_key_dpkg(request_key_md5,deadline)
@@ -6716,6 +6843,10 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         rpm = _bridge().rpm_backend()
         if not rpm:
             report['startup_dpkg']=startup_package_queries(startup_md5,deadline)
+        if 'fail2ban' in startup_md5:
+            host={'process':f2b_mode or fail2ban_process(deadline)}
+            if rpm:host['rpm']=fail2ban_rpm(startup_md5['fail2ban'],deadline)
+            report['fail2ban_host']=host
         if 'tcp_wrappers' in startup_md5:
             report['tcp_wrapper_host']=tcp_wrapper_host(startup_md5['tcp_wrappers'],deadline,rpm)
     report['state']='incomplete' if report['gaps'] else 'collected'

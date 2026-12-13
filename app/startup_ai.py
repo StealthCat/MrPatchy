@@ -48,13 +48,14 @@ def file_review(s, host_id, inventory):
         from .startup_inventory import ifplugd_evidence_view
         origins = {f['path']: f for f in ifplugd_evidence_view(inventory)['files']}
     packages = {}
-    if reviewed['coverage'] != 'unavailable' and 'startup_dpkg' in inventory:
+    if reviewed['coverage'] != 'unavailable' and ('startup_dpkg' in inventory or 'rpm' in inventory.get('fail2ban_host', {})):
         from . import startup_packages
         packages, _ = startup_packages.evaluate(inventory)
     tables = {}
     if reviewed['coverage'] != 'unavailable':
         tables = {e['path']: e for e in inventory['entries'] if 'tcp_wrappers' in e}
-    jail_view = None
+    jail_view = alternate_view = None
+    alternate = (inventory or {}).get("fail2ban_alternate", {}).get("root") if reviewed["coverage"] != "unavailable" else None
     for item in reviewed['items'][:20]:
         compact = {key: item[key] for key in ('sha256', 'status', 'method', 'known_good', 'behavior_status')}
         compact['path'] = item['path'][:512]
@@ -62,7 +63,12 @@ def file_review(s, host_id, inventory):
             compact['ifplugd_origin'] = {k: origins[item['path']][k] for k in ('provenance', 'basis')}
         if item['path'] in packages and len(item['path']) <= 512:
             compact['package_origin'] = {k: packages[item['path']][k] for k in ('provenance', 'basis')}
-        if item['path'].startswith('/etc/fail2ban/') and 'fail2ban_actions' in inventory:
+        if alternate and item['path'].startswith(alternate+'/') and len(item['path']) <= 512:
+            from .startup_inventory import alternate_fail2ban_view
+            if alternate_view is None:
+                alternate_view = alternate_fail2ban_view(inventory)
+            compact['fail2ban'] = action_review(alternate_view, item['path'])
+        if item['path'].startswith('/etc/fail2ban/') and len(item['path']) <= 512 and 'fail2ban_actions' in inventory:
             from .startup_inventory import fail2ban_view
             if jail_view is None:
                 jail_view = fail2ban_view(inventory)
