@@ -187,9 +187,15 @@ const AdminTools=(()=>{
   const elapsed=seconds=>seconds==null?'Unknown':seconds<3600?Math.round(seconds/60)+' min':Math.round(seconds/360)/10+' h';
   const path='/cve-exposure/timing?';
   let ticket=0,days=30;
-  async function load(bucket='',offset=0,previous=null){
+  const evidenceLabels={matches_resolution:'Installed source matches the resolved version',different_version:'Different source version installed',
+   mixed_versions:'Multiple source versions installed',source_not_observed:'Source absent from installed records',inventory_unavailable:'Inventory unavailable or incomplete',
+   package_unverified:'Incomplete package state',ecosystem_unverified:'Distribution mapping unavailable or changed',stale_inventory:'Inventory is stale or missing',
+   inventory_predates_resolution:'Inventory predates resolution',no_explicit_resolution:'No explicit version resolution'};
+  const sourceDetail=s=>s?`<small class="installed-source">${esc(evidenceLabels[s.state]||'Unverified')}${s.version?' · '+esc(s.version):''}${s.binary_count?' · '+esc(s.binary_count)+' binary records':''}</small>`:'';
+  async function load(bucket='',offset=0,previous=null,inspect=''){
    const current=++ticket;
    const params=new URLSearchParams({days,bucket,offset,limit:25});
+   if(inspect)params.set('inspect_id',inspect);
    if(previous){params.set('revision',previous.revision);params.set('as_of',previous.as_of);}
    root.textContent='Calculating from advisory scans…';
    try{
@@ -208,16 +214,18 @@ const AdminTools=(()=>{
       <tbody>${data.items.map(i=>`<tr><td><a href="${serverLink(i.host_id)}">${esc(i.name)}${hostUpgradeBadge(i.host_id)}</a><small>${esc(i.advisory_id)} · ${esc(i.package)}</small></td>
       <td>${labels[i.category]}<small>${esc(i.first_affected_version||'Unknown')} · ${esc(when(i.first_affected_at))}</small>
       ${i.resolved_at?`<small>${esc(i.resolved_version||'Unknown')} · ${esc(when(i.resolved_at))}</small>`:''}
-      ${i.category==='fixed'?elapsed(i.duration_seconds):''}</td>
+      ${i.category==='fixed'?elapsed(i.duration_seconds):''}
+      ${['fixed','resolved_after_reopen'].includes(i.category)?`<div><button data-installed="${esc(i.id)}" aria-pressed="${!!i.installed_source}">${i.installed_source?'Recheck':'Check'} installed source</button></div>${sourceDetail(i.installed_source)}`:''}</td>
       <td>${esc(when(i.last_observed_at))}</td><td>${esc(i.reboot_state.replaceAll('_',' '))}<small>${esc(when(i.reboot_observed))}</small></td></tr>`).join('')}</tbody></table></div>`:'<p>No matching exposure records.</p>'}
      <div class="actions"><button id="timing-prev" ${offset?'':'disabled'}>Previous</button><button id="timing-next" ${offset+data.limit>=data.matching_rows?'disabled':''}>Next</button>
      <button id="timing-download">Export summary and this page</button></div>
-     <p class="help">Version 1 · Inventory checked ${esc(when(data.inventory_checked_at))}. Downloads recheck access and current reboot flags.</p>`;
+     <p class="help">Version 2 · Inventory checked ${esc(when(data.inventory_checked_at))}. Check one source at a time. Exports recheck access, current reboot flags and the selected source.</p>`;
     root.querySelectorAll('[data-timing]').forEach(b=>b.onclick=()=>load(b.dataset.timing,0,data));
     root.querySelectorAll('a').forEach(a=>a.onclick=()=>$('#modal').close());
     $('#timing-prev').onclick=()=>load(bucket,offset-data.limit,data);
     $('#timing-next').onclick=()=>load(bucket,offset+data.limit,data);
-    if(previous)root.querySelector('[tabindex]').focus();
+    root.querySelectorAll('[data-installed]').forEach(b=>b.onclick=()=>load(bucket,offset,data,b.dataset.installed));
+    if(previous)(root.querySelector('[data-installed][aria-pressed=true]')||root.querySelector('[tabindex]')).focus();
     $('#timing-download').onclick=async event=>{
      const button=event.currentTarget;button.disabled=true;
      params.set('as_of',data.as_of);params.set('revision',data.revision);

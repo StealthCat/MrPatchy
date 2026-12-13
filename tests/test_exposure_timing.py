@@ -1,10 +1,11 @@
 import time
+
 import pytest
 from sqlalchemy import event
 
 from app import exposure_timing
 from app.advisories import ExposureHistory
-from app.db import Session, Host
+from app.db import Host, Session
 from tests.test_route_roles import session_for
 
 URL = '/api/cve-exposure/timing'
@@ -98,3 +99,62 @@ def test_scale_projection_is_bounded_and_never_loads_inventory_blobs(admin):
     assert len(data['items']) == 100 and len(statements) <= 5
     assert all('hosts.telemetry' not in query and 'hosts.baseline' not in query for query in statements)
     assert 'hosts.inventory' not in statements[0]
+
+
+STATUS = ('Package: libc-bin\nArchitecture: amd64\nVersion: 2+b1\n'
+          'Source: libc (2)\nStatus: install ok installed\n')
+
+
+def test_check_selected_source_and_pin_evidence(admin):
+    seed()
+    with Session() as s:
+        h = s.get(Host, '0')
+        h.inventory = {**h.inventory, 'os':'ID=debian\nVERSION_ID=12', 'status':STATUS, 'private':'SECRET'}
+        s.get(ExposureHistory, '0').ecosystem = 'Debian:12'
+        s.commit()
+    first = admin.get(URL).json()
+    assert all('installed_source' not in item for item in first['items'])
+    params = dict(as_of=first['as_of'], revision=first['revision'], inspect_id='0')
+    response = admin.get(URL, params=params)
+    assert response.status_code == 200
+    assert 'SECRET' not in response.text and 'libc-bin' not in response.text
+    checked = response.json()
+    assert checked['items'][0]['installed_source'] == {
+        'state': 'matches_resolution', 'version': '2', 'binary_count': 1}
+    assert checked['items'][0]['reboot_state'] == 'required'
+    assert checked['effective_fix_verified'] == 0
+    assert admin.get(URL, params={**params, 'offset':1}).status_code == 409
+    with Session() as s:
+        s.get(ExposureHistory, '0').resolved_version = '3'
+        s.commit()
+    assert admin.get(URL, params=params).status_code == 409
+
+
+@pytest.mark.parametrize('status, expected', [
+    (STATUS.replace('libc (2)', 'libc (3)'), 'different_version'),
+    (STATUS + '\n' + STATUS.replace('amd64','arm64').replace('libc (2)','libc (3)'), 'mixed_versions'),
+    (STATUS + '\n' + STATUS, 'package_unverified'),
+    (STATUS.replace('ok installed','ok unpacked'), 'package_unverified'),
+    (STATUS.replace('libc (2)','another (2)'), 'source_not_observed'),
+    (STATUS.replace('Source:', 'Source: fake\nSource:'), 'inventory_unavailable'),
+])
+def test_installed_source_limits(status, expected):
+    item = dict(package='libc', resolved_version='2', resolved_status='fixed',
+                ecosystem='Debian:12', resolved_at=9, reboot_observed=10)
+    inv = {'os':'ID=debian\nVERSION_ID=12', 'status':status}
+    check = exposure_timing.installed_source
+    assert check(item, inv, True)['state'] == expected
+    assert check(item, inv, False)['state'] == 'stale_inventory'
+    assert check({**item, 'resolved_status':'not-listed'}, inv, True)['state'] == 'no_explicit_resolution'
+    assert check({**item, 'resolved_at':11}, inv, True)['state'] == 'inventory_predates_resolution'
+    assert check(item, {**inv, 'package_manager':'rpm'}, True)['state'] == 'ecosystem_unverified'
+
+
+def test_missing_or_ineligible_evidence_is_never_a_match(admin):
+    seed()
+    assert admin.get(URL, params={'inspect_id':'3'}).status_code == 409
+    assert admin.get(URL, params={'inspect_id':'2'}).status_code == 409
+    result = admin.get(URL, params={'inspect_id':'0'}).json()
+    assert result['items'][0]['installed_source']['state'] == 'inventory_unavailable'
+    assert result['effective_fix_verified'] == 0
+    assert session_for(admin, 'viewer').get(URL, params={'inspect_id':'0'}).status_code == 403
