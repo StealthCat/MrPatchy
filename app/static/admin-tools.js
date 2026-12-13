@@ -8,7 +8,7 @@ const AdminTools=(()=>{
  const when=t=>t?new Date(t*1000).toLocaleString():'Not recorded';
  // datetime-local values are browser-local; the API requires an explicit UTC offset.
  const toLocalInput=epoch=>{if(!epoch)return '';const d=new Date(epoch*1000),pad=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;};
- const toIsoInstant=value=>{const d=new Date(value);if(!value||Number.isNaN(d.getTime()))throw Error('Enter a complete date and time');return d.toISOString().replace('Z','+00:00');};
+ const toIsoInstant=value=>{const d=new Date(value);if(!value||Number.isNaN(d.getTime()))throw Error('Enter a complete date and time');if(toLocalInput(d.getTime()/1000)!==value.slice(0,16))throw Error('This local time does not exist. Choose another time.');return d.toISOString().replace('Z','+00:00');};
  const epochToIso=epoch=>new Date(epoch*1000).toISOString().replace('Z','+00:00');
  const list=value=>String(value||'').split(/[\n,]/).map(item=>item.trim()).filter(Boolean);
  // Disable a button while one request runs; report the outcome in the given status node.
@@ -179,6 +179,79 @@ const AdminTools=(()=>{
  }
 
  /* ---------- Change freezes (Patch schedules page) ---------- */
+ function groupPicker(select,choices){
+  const groups=new Map();
+  for(const h of choices){
+   const asset=h.asset||{};
+   for(const [field,list] of [['Tag',asset.tags||[]],['Site',[asset.site]],['Environment',[asset.environment]],['Owner',[asset.owner]]]){
+    for(const value of list.filter(Boolean)){
+     const key=field+' · '+value;
+     if(!groups.has(key))groups.set(key,new Set());
+     groups.get(key).add(h.id);
+    }
+   }
+  }
+  if(!groups.size)return;
+  const label=document.createElement('label');
+  label.innerHTML=`Select a group snapshot<select><option value="">Choose a group</option>${[...groups].sort(([a],[b])=>a.localeCompare(b)).map(([key,ids])=>`<option value="${esc(key)}">${esc(key)} (${ids.size})</option>`).join('')}</select><small>Replaces the selection below. Later membership changes do not change the saved list.</small>`;
+  select.closest('label').before(label);
+  const picker=label.querySelector('select');
+  picker.onchange=()=>{
+   const ids=groups.get(picker.value);
+   if(ids)for(const option of select.options)option.selected=ids.has(option.value);
+   picker.value='';
+  };
+ }
+
+ async function holidayCalendar(root,choices){
+  const path='/operations/freezes/holidays',heading='<h3>Annual holiday calendar</h3>';
+  let view;
+  try{view=await api(path);}catch(error){if(root.isConnected)root.innerHTML=heading+PatchyUI.error('Cannot load holidays',esc(error.message));return;}
+  if(!root.isConnected)return;
+  const names=new Map(choices.map(h=>[h.id,h.name]));
+  const draft=view.holidays||[];
+  root.innerHTML=heading+`<p class="help">${esc(view.precedence)} Calendar edits invalidate emergency exceptions. Refresh Patch schedules after saving to update other panels.</p>
+   ${view.policy_valid?'':`<p role="alert">${esc(view.error)} Saving replaces this invalid calendar.</p>`}
+   ${view.ended_by_scope?.length?`<p>${view.ended_by_scope.length} holidays ended because all selected servers were deleted. Saving removes those entries.</p>`:''}
+   <div id="holiday-list"></div>
+   <form id="holiday-form"><fieldset><legend>Add a holiday</legend>
+   <div class="form-grid"><label>Month<select name="month">${Array.from({length:12},(_,i)=>`<option value="${i+1}">${esc(new Date(2001,i,1).toLocaleString(undefined,{month:'long'}))}</option>`).join('')}</select></label>
+   <label>Day of month<input type="number" name="day" min="1" max="31" required value="1"></label>
+   <label>Duration in days<input type="number" name="days" min="1" max="31" required value="1"></label>
+   <label>IANA timezone<input name="zone" required maxlength="64" value="${esc(Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC')}"></label></div>
+   <label>Reason<input name="holidayReason" required maxlength="200"></label>
+   <label>Servers<select name="targets" multiple size="4">${choices.map(h=>`<option value="${esc(h.id)}">${esc(h.name)}</option>`).join('')}</select></label>
+   <p class="help">An empty selection covers the entire fleet. Check the scope in the list before saving.</p>
+   <button>Add holiday to list</button></fieldset></form>
+   <button class="primary" id="save-holidays">Save holiday calendar</button><p id="holiday-status" role="status"></p>`;
+  const list=root.querySelector('#holiday-list'),status=root.querySelector('#holiday-status'),form=root.querySelector('form'),fields=form.elements;
+  groupPicker(fields.targets,choices);
+  const draw=()=>{
+   list.innerHTML=draft.length?draft.map((r,i)=>`<article class="notice"><strong>${esc(r.reason)}</strong> · ${r.month}/${r.day} · ${r.days} day(s) · ${esc(r.timezone)}
+    <p>${r.server_ids?esc(r.server_ids.map(id=>names.get(id)||id).join(', ')):'Entire fleet'}</p>
+    ${r.next_start?`<p>${r.active?'Active':'Next'} · ${esc(when(r.next_start))} – ${esc(when(r.next_end))} (your time) · ${esc(r.owner)}</p>`:'<p>Unsaved</p>'}
+    <button data-remove-holiday="${i}">Remove holiday</button></article>`).join(''):'<p>No holidays listed.</p>';
+   list.querySelectorAll('[data-remove-holiday]').forEach(b=>b.onclick=()=>{draft.splice(Number(b.dataset.removeHoliday),1);draw();status.textContent='Removed from list. Save to apply.';});
+  };
+  draw();
+  form.onsubmit=e=>{
+   e.preventDefault();
+   const month=+fields.month.value,day=+fields.day.value,days=+fields.days.value,timezone=fields.zone.value.trim(),reason=fields.holidayReason.value.trim();
+   const ids=[...fields.targets.selectedOptions].map(o=>o.value);
+   if(!reason||!timezone||new Date(2001,month-1,day).getMonth()!==month-1){status.textContent='Choose a date that occurs every year, a timezone and a reason.';return;}
+   draft.push({month,day,days,timezone,reason,...(ids.length?{server_ids:ids}:{})});
+   draw();form.reset();status.textContent='Added to list. Save to apply.';
+  };
+  root.querySelector('#save-holidays').onclick=async e=>{
+   const holidays=draft.map(({month,day,days,timezone,reason,server_ids})=>({month,day,days,timezone,reason,server_ids}));
+   const saved=await run(e.currentTarget,status,()=>api(path,'PUT',{holidays,expected_revision:view.revision}));
+   if(saved&&root.isConnected){
+    toast('Holiday calendar saved');await holidayCalendar(root,choices);
+    const reviews=document.querySelector('#freeze-reviews');
+    if(reviews)await freezeReviews(reviews,choices);
+   }
+  };
+ }
  async function freezeReviews(root,choices){
   const url='/operations/freezes/reviews';
   const title='<h3>Emergency exceptions</h3>';
@@ -254,9 +327,12 @@ const AdminTools=(()=>{
   root.innerHTML=`<h2>Change freezes</h2><p class="help">${esc(view.precedence)}</p>${status}${ended}
    <form id="freeze-form"><div class="table-wrap"><table class="freeze-table"><thead><tr><th>Starts</th><th>Ends</th><th>Applies to</th><th>Reason</th><th>Owner</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody id="freeze-rows"></tbody></table></div>
    <fieldset class="freeze-add"><legend>Add a freeze</legend><div class="form-grid"><label>Starts (local time)<input type="datetime-local" name="start"></label><label>Ends (local time)<input type="datetime-local" name="end"></label></div><label>Reason<input name="reason" maxlength="200" placeholder="Quarter-end trading window"></label><label>Servers<select name="servers" multiple size="${Math.min(6,Math.max(2,choices.length))}">${choices.map(h=>`<option value="${esc(h.id)}">${esc(h.name)}</option>`).join('')}</select></label><p class="help">Select no servers to freeze the whole fleet. Selected servers are the only ones the freeze blocks.</p><button type="button" id="freeze-add">Add to list</button></fieldset>
-   <p class="help">Freezes are saved as one list. Times are shown in ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)} and stored in UTC. A freeze ends on its own at its end time. A deleted server drops out of a freeze's server list.</p><button class="primary" id="freeze-save">Save change freezes</button><p class="help" role="status" id="freeze-status"></p></form>`;
+   <p class="help">Freezes are saved as one list. Times are shown in ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)} and stored in UTC. A repeated local time uses the first occurrence. A freeze ends on its own at its end time. A deleted server drops out of a freeze's server list.</p><button class="primary" id="freeze-save">Save change freezes</button><p class="help" role="status" id="freeze-status"></p></form>`;
   const draft=rows.map(r=>({start:epochToIso(r.start),end:epochToIso(r.end),reason:r.reason,owner:r.owner,startEpoch:r.start,endEpoch:r.end,server_ids:r.server_ids||[],removed:r.removed_servers||0}));
   const body=root.querySelector('#freeze-rows'),form=root.querySelector('#freeze-form'),statusNode=root.querySelector('#freeze-status');
+  groupPicker(form.elements.servers,choices);
+  const calendar=document.querySelector('#annual-holidays');
+  if(calendar&&!calendar.dataset.loaded){calendar.dataset.loaded='true';holidayCalendar(calendar,choices);}
   const reviews=document.createElement('div');
   reviews.id='freeze-reviews';root.append(reviews);freezeReviews(reviews,choices);
   const draw=()=>{body.innerHTML=draft.length?draft.map((r,i)=>`<tr><td>${esc(when(r.startEpoch))}</td><td>${esc(when(r.endEpoch))}${r.endEpoch<=now?' <small>ended</small>':r.startEpoch<=now?' <small>active</small>':''}</td><td>${esc(scopeText(r.server_ids))}${r.removed?` <small>${r.removed} deleted server${r.removed===1?'':'s'} removed</small>`:''}</td><td>${esc(r.reason)}</td><td>${esc(r.owner||'You, when saved')}</td><td><button type="button" data-freeze-remove="${i}">Remove</button></td></tr>`).join(''):'<tr><td colspan="6" class="help">No change freezes are saved.</td></tr>';

@@ -11,10 +11,10 @@ keep their meaning. A scoped freeze applies only to the listed servers. A
 deleted server drops out of the scope, and a scoped freeze whose servers are
 all deleted ends: it never widens to the whole fleet.
 
-A separate holiday calendar (``HOLIDAY_KEY``) holds fleet-wide freezes that
+A separate holiday calendar (``HOLIDAY_KEY``) holds fleet or server freezes that
 recur every year on a month/day in an explicit IANA timezone. Each occurrence
 runs from local midnight on its first day to local midnight after its last day
-and blocks dispatch exactly like a fleet-wide absolute freeze. A malformed
+and blocks dispatch exactly like a scoped absolute freeze. A malformed
 calendar blocks dispatch, like a malformed freeze policy.
 """
 import datetime
@@ -196,10 +196,15 @@ def clean_holidays(items, owner):
     if not isinstance(items, list) or len(items) > MAX_HOLIDAYS: raise ValueError(f'At most {MAX_HOLIDAYS} holidays are allowed')
     rows = []
     for item in items:
-        if not isinstance(item, dict) or set(item) - {'month', 'day', 'days', 'timezone', 'reason'} or not {'month', 'day', 'timezone', 'reason'} <= set(item):
+        if not isinstance(item, dict) or set(item) - {'month', 'day', 'days', 'timezone', 'reason', 'server_ids'} or not {'month', 'day', 'timezone', 'reason'} <= set(item):
             raise ValueError('Each holiday requires month, day, timezone and reason')
         reason, month, day, days, zone = _holiday_fields({'days': 1, **item})
-        rows.append({'month': month, 'day': day, 'days': days, 'timezone': zone, 'reason': reason, 'owner': owner})
+        row = {'month': month, 'day': day, 'days': days, 'timezone': zone, 'reason': reason, 'owner': owner}
+        if 'server_ids' in item:
+            ids = _scope(item['server_ids'])
+            if not ids: raise ValueError('Choose at least one server or omit server_ids for the fleet')
+            row['server_ids'] = ids
+        rows.append(row)
     return sorted(rows, key=lambda row: (row['month'], row['day'], row['timezone'], row['reason']))
 
 
@@ -209,10 +214,13 @@ def load_holidays(s):
     rows = row.value.get('holidays') if isinstance(row.value, dict) else None
     if not isinstance(rows, list) or len(rows) > MAX_HOLIDAYS: raise ValueError(HOLIDAY_MALFORMED)
     for item in rows:
-        if (not isinstance(item, dict) or set(item) != {'month', 'day', 'days', 'timezone', 'reason', 'owner'}
+        if (not isinstance(item, dict) or set(item) - {'server_ids'} != {'month', 'day', 'days', 'timezone', 'reason', 'owner'}
                 or not isinstance(item['owner'], str) or len(item['owner']) > 80):
             raise ValueError(HOLIDAY_MALFORMED)
-        try: _holiday_fields(item)
+        try:
+            _holiday_fields(item)
+            if 'server_ids' in item and (not item['server_ids'] or _scope(item['server_ids']) != item['server_ids']):
+                raise ValueError(HOLIDAY_MALFORMED)
         except ValueError: raise ValueError(HOLIDAY_MALFORMED) from None
     return rows
 
@@ -239,14 +247,14 @@ def occurrence(row, year):
 
 
 def holiday_rows(rows, now):
-    """Fleet-wide freeze rows for every occurrence that can be in force or chained near ``now``."""
+    """Scoped freeze rows for every occurrence that can be in force or chained near ``now``."""
     year = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).year
     found = []
     for row in rows:
         for offset in (-1, 0, 1, 2):
             start, end = occurrence(row, year+offset)
             found.append({'start': start, 'end': end, 'reason': row['reason'], 'owner': row['owner'], 'holiday': True,
-                          'timezone': row['timezone']})
+                          'timezone': row['timezone'], **({'server_ids': row['server_ids']} if 'server_ids' in row else {})})
     return sorted(found, key=lambda item: (item['start'], item['end']))
 
 

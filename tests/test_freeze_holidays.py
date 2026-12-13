@@ -143,3 +143,34 @@ def test_holiday_calendar_requires_administrator(admin,role):
     assert admin.post('/api/login',json={'username':'holiday-user','password':'holiday-test-password-long'}).status_code==200
     assert admin.get('/api/operations/freezes/holidays').status_code==403
     assert admin.put('/api/operations/freezes/holidays',json={'holidays':[]}).status_code==403
+
+
+def test_scoped_holiday_cannot_expand_when_members_leave(admin):
+    from app.db import Host
+    from test_patch_deferral_store import add_hosts
+    add_hosts('one', 'two', 'other')
+    path = '/api/operations/freezes/holidays'
+    today = dt.datetime.now(dt.timezone.utc)
+    row = dict(month=today.month, day=min(today.day, 28), days=31, timezone='UTC', reason='Close')
+    for invalid in ([], ['missing'], None, [1], ['one']*501):
+        assert admin.put(path, json={'holidays':[dict(row, server_ids=invalid)]}).status_code == 400
+    body = admin.put(path, json={'holidays':[dict(row, server_ids=['two','one'])]}).json()
+    assert body['holidays'][0]['server_ids'] == ['one','two']
+    view = admin.get('/api/operations/freezes').json()
+    assert not view['blocked'] and view['scoped_active'] == 1
+    with Session() as s:
+        assert freezes.blocked(s, host_id='one') and not freezes.blocked(s, host_id='other')
+        s.get(Host,'one').deleted_at = 1
+        s.commit()
+    assert admin.get(path).json()['holidays'][0]['server_ids'] == ['two']
+    with Session() as s:
+        s.get(Host,'two').deleted_at = 1
+        s.commit()
+    ended = admin.get(path).json()
+    assert ended['holidays'] == [] and len(ended['ended_by_scope']) == 1
+    assert not admin.get('/api/operations/freezes').json()['active']
+    with Session() as s:
+        assert not freezes.blocked(s, host_id='other')
+        s.merge(Setting(key=freezes.HOLIDAY_KEY, value={'holidays':[holiday(server_ids=[])]}))
+        s.commit()
+        assert freezes.in_force(s) is None

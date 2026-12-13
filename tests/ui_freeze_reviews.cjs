@@ -11,7 +11,7 @@ module.exports=async(page)=>{
  const previous=(await read('operations/freezes')).freezes.map(r=>({start:iso(r.start*1000),end:iso(r.end*1000),reason:r.reason,server_ids:r.server_ids||[]}));
  const username='freeze-checker',password='freeze-checker-password';
  assert.equal((await page.request.put(url('users'),{headers,data:{username,password,role:'admin',enabled:true,create:true}})).status(),200);
- const context=await page.context().browser().newContext({viewport:{width:390,height:844}});
+ const context=await page.context().browser().newContext({viewport:{width:390,height:844},timezoneId:'America/New_York'});
  try{
   await save([{start:iso(Date.now()-60000),end:iso(Date.now()+3600000),reason:'Review fixture'}]);
   await page.goto(new URL('/#schedules',page.url()).href);await page.reload();
@@ -26,6 +26,12 @@ module.exports=async(page)=>{
   assert.equal((await context.request.post(url('login'),{data:{username,password}})).status(),200);
   const reviewer=await context.newPage();
   await reviewer.goto(new URL('/#schedules',page.url()).href);
+  const interval=reviewer.locator('#freeze-form');
+  await interval.locator('[name=start]').fill('2027-03-14T02:30');
+  await interval.locator('[name=end]').fill('2027-03-14T05:30');
+  await interval.locator('[name=reason]').fill('DST gap');
+  await interval.locator('#freeze-add').click();
+  await interval.locator('#freeze-status').filter({hasText:'does not exist'}).waitFor();
   for(const action of ['approve','revoke']){
    await reviewer.locator('[data-decision='+action+']').click();
    await reviewer.locator('#freeze-decision input').fill('Fixture '+action);
