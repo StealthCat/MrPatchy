@@ -2417,7 +2417,7 @@ def startup_package_queries(groups, deadline):
 def trim_startup_packages(report):
     """Optional package observations must never displace the file inventory."""
     inventory = report['persistence']
-    for key in ('cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
+    for key in ('lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
         if key in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory[key]
 
@@ -7280,8 +7280,12 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         report['syslog_ng_dpkg']=dpkg_evidence(syslog_ng_md5,deadline,SYSLOG_NG_DPKG_FILES)
     if cron_jobs and any(row['path']==IFPLUGD_DEFAULTS and 'ifplugd_defaults' in row for row in report['entries']):
         report['ifplugd_host']=ifplugd_host_observation(deadline)
-    if lighttpd_md5 and not _bridge().rpm_backend():
-        report['lighttpd_dpkg']=dpkg_evidence(lighttpd_md5,deadline,LIGHTTPD_DPKG_FILES)
+    if lighttpd_md5:
+        if _bridge().rpm_backend():
+            report['lighttpd_rpm']=(startup_rpm_package('lighttpd',lighttpd_md5,deadline)
+                                    if len(lighttpd_md5)<=LIGHTTPD_DPKG_FILES else None)
+        else:
+            report['lighttpd_dpkg']=dpkg_evidence(lighttpd_md5,deadline,LIGHTTPD_DPKG_FILES)
     if cron_jobs and ('/etc/ifplugd' in scope or ifplugd_md5):
         ifplugd_evidence(report,ifplugd_md5,deadline)
     # The cloud-init script directories as runparts() sees them (#1271 increment 3); metadata only.

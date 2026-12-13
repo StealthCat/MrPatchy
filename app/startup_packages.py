@@ -24,6 +24,20 @@ def validate(groups, entries, check):
         check(data, paths, module.MAX_FILES, name)
 
 
+def rpm_origin(entry, owners, *, per_file=False):
+    path = entry['path']
+    status = 'unknown'
+    basis = 'rpm_unavailable' if owners is None or per_file else 'rpm_unlisted'
+    if owners and path in owners:
+        status, basis = 'unverifiable', 'rpm_owned'
+        if owners[path]:
+            if owners[path] == entry['sha256']:
+                basis = 'rpm_local_match'
+            else:
+                status, basis = 'modified', 'rpm_local_mismatch'
+    return {'provenance': status, 'basis': basis, 'verification': 'none'}
+
+
 def evaluate(inventory):
     """Return compact, derived labels only. Raw dpkg output stays in the receipt."""
     groups = inventory.get('startup_dpkg')
@@ -45,16 +59,7 @@ def evaluate(inventory):
                 path = entry['path']
                 if entry['kind'] != 'regular' or not accepts(path):
                     continue
-                status = 'unknown'
-                basis = 'rpm_unavailable' if owners is None or key=='dbus_host' else 'rpm_unlisted'
-                if owners and path in owners:
-                    status, basis = 'unverifiable', 'rpm_owned'
-                    if owners[path]:
-                        if owners[path] == entry['sha256']:
-                            basis = 'rpm_local_match'
-                        else:
-                            status, basis = 'modified', 'rpm_local_mismatch'
-                records[path] = {'provenance': status, 'basis': basis, 'verification': 'none'}
+                records[path] = rpm_origin(entry, owners, per_file=key=='dbus_host')
         return records, None
     hashes = {e['path']: e['sha256'] for e in inventory['entries'] if e['kind'] == 'regular'}
     records = {}

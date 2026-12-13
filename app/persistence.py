@@ -2697,6 +2697,13 @@ def validate(inventory,*,entry_limit=None):
     if 'ifplugd_host' in inventory:validate_ifplugd_host(inventory['ifplugd_host'],entries)
 
 
+    if 'lighttpd_rpm' in inventory:
+        owners=inventory['lighttpd_rpm']
+        paths={e['path'] for e in entries if 'lighttpd' in e}
+        if not paths or 'lighttpd_dpkg' in inventory or (owners is not None and (
+                not isinstance(owners,dict) or len(owners)>LIGHTTPD_DPKG_FILES or set(owners)-paths or any(
+                    v is not None and (not isinstance(v,str) or not re.fullmatch('[a-f0-9]{64}',v)) for v in owners.values()))):
+            raise ValueError('Invalid lighttpd package evidence')
     if 'lighttpd_dpkg' in inventory:validate_lighttpd_dpkg(inventory['lighttpd_dpkg'],entries)
     if 'cups_host' in inventory:
         from .cups_provenance import config_path

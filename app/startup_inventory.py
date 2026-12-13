@@ -3580,6 +3580,17 @@ def lighttpd_provenance_view(inventory,commands,links):
     authorizes a response. Missing provenance never makes the command evaluation incomplete."""
     data=inventory.get('lighttpd_dpkg')
     base={'records':{},'commands':[],'review':[],'complete':False,'gaps':[],'safety':'not_assessed','authorizes_response':False}
+    if 'lighttpd_rpm' in inventory:
+        from .startup_packages import rpm_origin
+        owners=inventory['lighttpd_rpm']
+        records={e['path']:rpm_origin(e,owners) for e in inventory['entries'] if 'lighttpd' in e}
+        evidence={'schema':lighttpd_provenance.SCHEMA,
+                  'complete':all(r['provenance']!='unknown' for r in records.values()),
+                  'records':[dict(path=p,**row) for p,row in records.items()]}
+        origins=lighttpd_provenance.command_origins(commands,evidence,links)
+        return {**base,'state':'evaluated' if owners is not None else 'query_failed',
+                'records':records,'commands':origins['commands'],'review':origins['review'],
+                'complete':origins['complete'],'gaps':origins['gaps'][:LIGHTTPD_PROVENANCE_GAPS]}
     if data is None:
         return {**base,'state':'not_reported','gaps':[{'code':'provenance_not_reported','detail':'The agent did not report package-database evidence for lighttpd configuration files (older agent or a host without dpkg).'}]}
     if data['error'] is not None:

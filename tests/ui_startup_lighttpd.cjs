@@ -6,7 +6,8 @@ module.exports=async(page,capture)=>{
  const commands=[cmd('include_shell','/usr/share/lighttpd/use-ipv6.pl 80',{account:'invoking_user',runs:'config_parse',line:2}),
   cmd('piped_logger','/usr/bin/logger --password [REDACTED] ; echo $HOME',{key:'accesslog.filename',condition:'$HTTP["host"] == "<img src=x onerror=window.__ltInjected=true>"',line:9}),
   cmd('fastcgi','/usr/bin/php-cgi',{key:'fastcgi.server',extension:'.php',argv:['/usr/bin/php-cgi'],source:'/etc/lighttpd/conf-enabled/15-fastcgi-php.conf',uid:33,gid:33,privileged_at_service_start:false,line:4})];
- const view={commands,root_commands:[0,1],files:[{path:'/etc/lighttpd/lighttpd.conf'},{path:'/etc/lighttpd/conf-enabled/15-fastcgi-php.conf'}],config_path:'/etc/lighttpd/lighttpd.conf',config_accepted:true,server_user:'www-data',server_uid:null,config_complete:false,complete:false,
+ const provenance={state:'evaluated',commands:commands.map((c,index)=>({index,source:c.source,line:c.line,defined_in:c.source.replace('conf-enabled','conf-available'),file_provenance:'modified',file_basis:'rpm_local_mismatch'}))};
+ const view={provenance,commands,root_commands:[0,1],files:[{path:'/etc/lighttpd/lighttpd.conf'},{path:'/etc/lighttpd/conf-enabled/15-fastcgi-php.conf'}],config_path:'/etc/lighttpd/lighttpd.conf',config_accepted:true,server_user:'www-data',server_uid:null,config_complete:false,complete:false,
   gaps:[{code:'environment_assumed',blocking:false,detail:'lighttpd is assumed to start as root from its packaged service, with SHELL unset (so /bin/sh) in /; its environment is not observed.'},{code:'include_shell_output_not_captured',blocking:true,source:'/etc/lighttpd/lighttpd.conf',line:2,command:'/usr/share/lighttpd/use-ipv6.pl 80'},{code:'account_not_reported',blocking:true,detail:'This agent version does not look up server.username through NSS.'}],
   notes:[],origin:'not_assessed',authorizes_response:false,contract_version:1};
  const row=(path,extra)=>({path,mechanism:'lighttpd',mechanism_label:'lighttpd configuration',kind:'regular',uid:0,gid:0,mode:420,sha256:'f'.repeat(64),change:'not_compared',jobs_state:'not_crontab',...extra});
@@ -20,6 +21,8 @@ module.exports=async(page,capture)=>{
   await page.goto(new URL('/#servers/'+host+'/startup/files',page.url()).href);await page.locator('#startup-file-items').waitFor();
   await page.getByRole('heading',{name:'lighttpd commands (3 found · 2 may run as root)',exact:true}).waitFor();
   const text=await page.locator('.startup-lighttpd-commands').innerText();
+  assert.match(text,/differs from local RPM digest/);
+  assert.match(text,/Defined in .*conf-available/);
   assert.match(text,/While parsing the configuration, before the privilege drop/);assert.match(text,/Invoking account \(root at service start\)/);
   assert.match(text,/\/usr\/bin\/logger --password \[REDACTED\] ; echo \$HOME/);assert.match(text,/argv: \/bin\/sh · -c · /);
   assert.match(text,/At daemon start \(conditional block\)/);assert.match(text,/<img src=x onerror=window\.__ltInjected=true>/);assert.match(text,/www-data \(UID not observed\)/);

@@ -96,6 +96,20 @@ def file_review(s, host_id, inventory):
         cups = {'scheduler_seen':inventory['cups_host']['state']=='observed',
                 'root_candidates':len(result['root_backends']), 'complete':result['complete'],
                 'queues_shown':len(result['backends'])}
+    web_commands = {}
+    if reviewed['coverage'] != 'unavailable' and any(
+            e['path']=='/etc/lighttpd/lighttpd.conf' and 'lighttpd' in e for e in inventory['entries']):
+        from .startup_inventory import lighttpd_view
+        view = lighttpd_view(inventory)
+        sources = {r['index']:r['defined_in'] for r in view['provenance']['commands']}
+        packages.update(view['provenance']['records'])
+        for index,command in enumerate(view['commands']):
+            path = sources.get(index, command['source'])
+            summaries = web_commands.setdefault(path, [])
+            if len(summaries)<16:
+                summaries.append({'kind':command['kind'],'line':command['line'],
+                                  'root_candidate':index in view['root_commands'],
+                                  'conditional':bool(command.get('condition'))})
     login_scripts = {}
     if reviewed['coverage'] != 'unavailable' and 'gdm_host' in inventory:
         from .startup_inventory import GDM_CONFDIRS, gdm_view
@@ -140,6 +154,8 @@ def file_review(s, host_id, inventory):
             compact['collectd_programs'] = collectd[item['path']]
         if cups and item['path'] in ('/etc/cups/printers.conf','/etc/cups/cups-files.conf'):
             compact['cups_backends'] = cups
+        if item['path'] in web_commands and len(item['path'])<=512:
+            compact['lighttpd_commands'] = web_commands[item['path']]
         if item['path'] in login_scripts and len(item['path']) <= 512:
             compact['gdm_script'] = login_scripts[item['path']]
         if item['path'] in activation and len(item['path']) <= 512:
