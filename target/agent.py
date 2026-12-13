@@ -2577,7 +2577,7 @@ def startup_package_queries(groups, deadline):
 def trim_startup_packages(report):
     """Optional package observations must never displace the file inventory."""
     inventory = report['persistence']
-    for key in ('exim_host', 'tuned', 'mercurial', 'lvm_rpm', 'request_key_rpm', 'syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
+    for key in ('haproxy_host', 'exim_host', 'tuned', 'mercurial', 'lvm_rpm', 'request_key_rpm', 'syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
         if key in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory[key]
 
@@ -3864,6 +3864,90 @@ _HAPROXY_PLAIN = re.compile(r'[A-Za-z0-9_./:@%+=,-]+')
 
 class HaproxyTokenError(Exception):
     pass
+
+
+HAPROXY_ENV=('/etc/default/haproxy','/etc/sysconfig/haproxy')
+HAPROXY_VARIABLES=('CONFIG','PIDFILE','EXTRAOPTS','OPTIONS','CFGDIR')
+
+
+def haproxy_setting(key,value):
+    if key not in HAPROXY_VARIABLES or not re.fullmatch(r'[A-Za-z0-9_./ +:@,-]{0,1024}',value):
+        return False
+    return all(re.fullmatch(r'(?:/[A-Za-z0-9_./+:@,-]*|-[a-zA-Z]+|[0-9]+)',word)
+               for word in value.split())
+
+
+def haproxy_environment(data):
+    """Only plain, fixed-name HAProxy service settings. Never source these files."""
+    if len(data)>65536 or b'\0' in data:return None
+    try:text=data.decode('utf8')
+    except UnicodeError:return None
+    values={}
+    for line in text.split('\n'):
+        line=line.strip()
+        if not line or line.startswith(('#',';')):continue
+        key,sep,value=line.partition('=')
+        if not sep:return None
+        value=value.strip()
+        if len(value)>=2 and value[0]==value[-1] and value[0] in ('"',"'"):value=value[1:-1]
+        if not haproxy_setting(key,value):return None
+        values[key]=value
+    return values
+
+
+def haproxy_manager(deadline):
+    """Read merged manager properties. Never load a config or run HAProxy."""
+    import shlex
+    left=deadline-time.monotonic()
+    if left<1:return None
+    keys='LoadState,DropInPaths,ExecStart,Environment,EnvironmentFiles,User,Group,WorkingDirectory,RootDirectory,UnsetEnvironment,PassEnvironment'
+    try:
+        out,err,code=_bridge().bounded(['/usr/bin/systemctl','show','--no-pager','--all',
+            '--property='+keys,'haproxy.service'],timeout=min(2,left),limit=32768,
+            stdin=subprocess.DEVNULL,return_status=True,env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'})
+        if code or err:return None
+        fields={};files=[]
+        for line in out.splitlines():
+            key,sep,value=line.partition('=')
+            if not sep or key not in keys.split(','):return None
+            if key=='EnvironmentFiles':
+                if value:
+                    path,sep,mode=value.partition(' ')
+                    if path not in HAPROXY_ENV or mode!='(ignore_errors=yes)' or path in files:return None
+                    files.append(path)
+            elif key in fields:return None
+            fields[key]=value
+        if set(fields)!=set(keys.split(',')) or fields['LoadState']!='loaded':return None
+        if any(fields[k] for k in ('UnsetEnvironment','PassEnvironment')):return None
+        if any(fields[k] not in ('','/') for k in ('WorkingDirectory','RootDirectory')):return None
+        drops=fields['DropInPaths'].split()
+        if len(drops)>32 or any(not re.fullmatch(r'/[a-zA-Z0-9._/@+-]{1,255}\.conf',p) for p in drops):return None
+        env={}
+        if '\\' in fields['Environment']:return None
+        for item in shlex.split(fields['Environment']):
+            name,sep,value=item.partition('=')
+            if not sep or not haproxy_setting(name,value):return None
+            env[name]=value
+        command=fields['ExecStart']
+        match=re.fullmatch(r'\{ path=/usr/sbin/haproxy ; argv\[\]=(/usr/sbin/haproxy [^;]+) ; ignore_errors=no ; [^{}]+\}',command)
+        if not match:return None
+        argv=match[1].split()
+        if len(argv)>64 or any(len(a)>1024 or not (a.startswith('$') and a[1:] in HAPROXY_VARIABLES)
+                                and not haproxy_setting('OPTIONS',a) for a in argv):return None
+        if any(not re.fullmatch('[A-Za-z0-9_.-]{0,64}',fields[k]) for k in ('User','Group')):return None
+        return {'argv':argv,'environment':env,'files':files,'dropins':drops,
+                'user':fields['User'] or 'root','group':fields['Group'] or None}
+    except (OSError,RuntimeError,ValueError,subprocess.SubprocessError):return None
+
+
+def haproxy_capture(report,env,md5,deadline):
+    if not md5 or len(md5)>64 or time.monotonic()>deadline:return
+    rpm=_bridge().rpm_backend()
+    packages=None
+    if all(re.fullmatch(r'/[A-Za-z0-9_./+-]+',p) for p in md5):
+        packages=startup_file_rpm(md5,deadline,md5.__contains__,64) if rpm else dpkg_evidence(md5,deadline,64)
+    report['haproxy_host']={'environment':env,'unit':haproxy_manager(deadline),
+                            'backend':'rpm' if rpm else 'dpkg','packages':packages}
 
 
 def haproxy_reads(path):
@@ -7686,6 +7770,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
     startup_md5={}
     ifplugd_md5={}
     hg_data={};hg_dirs=set();hg_size=0
+    haproxy_env={};haproxy_md5={}
     exim_data={};exim_size=0
     tuned_data={};tuned_size=0
 
@@ -7763,7 +7848,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         pam_namespace=cron_jobs and pam_namespace_reads(str(path))
         squid=cron_jobs and str(path).startswith(SQUID_DIR+'/')
         haproxy=cron_jobs and haproxy_reads(str(path))
-        if haproxy and content is None:content=bytearray()
+        ha_env=cron_jobs and str(path) in HAPROXY_ENV
+        if (haproxy or ha_env) and content is None:content=bytearray()
         if squid and content is None:content=bytearray()
         if pam_namespace and content is None:content=bytearray()
         git_system=cron_jobs and str(path)==GIT_SYSTEM_CONFIG
@@ -7876,6 +7962,9 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 row['pam_namespace']=parse_pam_namespace(bytes(content))
             if squid and row['kind']=='regular':
                 row['squid']=parse_squid_conf(bytes(content))
+            if (haproxy or ha_env) and row['kind']=='regular':
+                haproxy_md5[str(path)]=package_md5(bytes(content)).hexdigest()
+                if ha_env:haproxy_env[str(path)]=haproxy_environment(bytes(content))
             if haproxy and row['kind']=='regular':
                 row['haproxy']=parse_haproxy_conf(bytes(content),str(path))
             if dkms and row['kind']=='regular':
@@ -8046,6 +8135,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         if len(json.dumps(alternate))<=196608:report['fail2ban_alternate']=alternate
     if support_reports:report["fail2ban_support"]=support_reports
     if action_reports:report["fail2ban_actions"]=action_reports
+    if haproxy_md5:haproxy_capture(report,haproxy_env,haproxy_md5,deadline)
     if exim_data:exim_capture(report,exim_data,deadline)
     if tuned_data:tuned_capture(report,tuned_data,deadline)
     if hg_data:hg_capture(report,hg_data,hg_dirs,deadline)

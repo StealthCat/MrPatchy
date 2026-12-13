@@ -132,17 +132,17 @@ def parse_environment_file(text: str) -> dict[str, str] | None:
     return values
 
 
-def environment(family: str, files: dict[str, dict[str, Any] | None]) -> tuple[dict[str, str], list[str],
+def environment(family: str, files: dict[str, dict[str, Any] | None], unit=None) -> tuple[dict[str, str], list[str],
                                                                               list[dict[str, Any]]]:
     """Apply ``Environment=`` and then each ``EnvironmentFile=`` in unit order.
 
     ``files`` maps each path in ``ENVIRONMENT_FILES[family]`` to ``{'state': ..., 'text': ...}`` or ``None``
     (not observed). Returns the effective variables, the files that set any, and gaps.
     """
-    values = dict(UNIT_ENVIRONMENT[family])
+    values = dict(unit['environment'] if unit else UNIT_ENVIRONMENT[family])
     gaps: list[dict[str, Any]] = []
     applied: list[str] = []
-    for path in ENVIRONMENT_FILES[family]:
+    for path in (unit['files'] if unit else ENVIRONMENT_FILES[family]):
         observed = files.get(path)
         state = observed.get('state') if isinstance(observed, dict) else None
         if state == 'absent':
@@ -221,7 +221,7 @@ def _resolve(path: str, change_dir: str | None) -> str:
     return posixpath.normpath(posixpath.join(base, path)) if not path.startswith('/') else path
 
 
-def assess(family: str | None, files: dict[str, dict[str, Any] | None]) -> dict[str, Any]:
+def assess(family: str | None, files: dict[str, dict[str, Any] | None], *, unit=None) -> dict[str, Any]:
     """Return the packaged unit's haproxy command line for ``family`` and what it changes."""
     gaps: list[dict[str, Any]] = []
     result: dict[str, Any] = {
@@ -233,9 +233,18 @@ def assess(family: str | None, files: dict[str, dict[str, Any] | None]) -> dict[
     if family not in FAMILIES:
         _gap(gaps, 'family_unknown', 'The packaged unit differs by distribution family, which is not known.')
         return result
-    values, applied, env_gaps = environment(family, files)
+    values, applied, env_gaps = environment(family, files, unit)
     gaps.extend(env_gaps)
-    argv = expand(family, values)
+    if unit:
+        argv = []
+        for token in unit['argv']:
+            if token.startswith('$'):
+                argv.extend(values.get(token[1:], '').split())
+            else:
+                argv.append(token)
+        result['not_modelled'] = list(NOT_MODELLED[1:])
+    else:
+        argv = expand(family, values)
     result.update(argv=argv[:MAX_WORDS], environment_files=applied,
                   evaluated_config=list(EVALUATED_CONFIG[family]))
     if len(argv) > MAX_WORDS:

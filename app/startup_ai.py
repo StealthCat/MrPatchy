@@ -167,6 +167,19 @@ def file_review(s, host_id, inventory):
                                 'root': service.get('run_as') in ('root','0') if service.get('run_as') not in
                                 (None,'per_unit') and service['runs'] is True else None,
                                 'assumes_default_configuration': True}
+    ha_review = {}
+    if reviewed['coverage'] != 'unavailable' and 'haproxy_host' in inventory:
+        from . import haproxy_inventory
+        from .startup_inventory import haproxy_view, haproxy_state
+        main=next((e for e in inventory['entries'] if e['path']=='/etc/haproxy/haproxy.cfg'),None)
+        view=haproxy_view(main,inventory) if main and haproxy_state(main)=='parsed' else None
+        for path,origin in haproxy_inventory.origins(inventory).items():
+            item={'provenance':origin,'authorizes_response':False}
+            if view and path==main['path']:
+                item.update(programs=view['program_count'],checks=view['external_check_count'],
+                            lua=view['lua_load_count'],gaps=[g['code'] for g in view['gaps'][:10]],
+                            matches_evaluated=view['selection']['matches_evaluated'])
+            ha_review[path]=item
     exim_review = {}
     if reviewed['coverage'] != 'unavailable' and 'exim_host' in inventory:
         from . import exim_inventory
@@ -211,6 +224,8 @@ def file_review(s, host_id, inventory):
             compact['collectd_programs'] = collectd[item['path']]
         if cups and item['path'] in ('/etc/cups/printers.conf','/etc/cups/cups-files.conf'):
             compact['cups_backends'] = cups
+        if item['path'] in ha_review:
+            compact['haproxy'] = ha_review[item['path']]
         if item['path'] in exim_review:
             compact['exim'] = exim_review[item['path']]
         if item['path'] in tuned_review:
