@@ -1,0 +1,52 @@
+"""Bind optional package reports to the files hashed in one startup receipt."""
+from . import (collectd_provenance, exim_provenance, fail2ban_provenance,
+               gdm_provenance, tcp_wrappers_provenance)
+
+GROUPS = {
+    'collectd': (collectd_provenance, collectd_provenance.collectd_path),
+    'exim': (exim_provenance, exim_provenance.exim_path),
+    'fail2ban': (fail2ban_provenance, fail2ban_provenance.fail2ban_path),
+    'gdm': (gdm_provenance, gdm_provenance.gdm_path),
+    'tcp_wrappers': (tcp_wrappers_provenance, tcp_wrappers_provenance.table_path),
+}
+
+
+def validate(groups, entries, check):
+    if not isinstance(groups, dict) or not groups or set(groups) - GROUPS.keys():
+        raise ValueError('Invalid startup package groups')
+    for name, data in groups.items():
+        module, accepts = GROUPS[name]
+        paths = {e['path'] for e in entries if e['kind'] == 'regular' and accepts(e['path'])}
+        check(data, paths, module.MAX_FILES, name)
+
+
+def evaluate(inventory):
+    """Return compact, derived labels only. Raw dpkg output stays in the receipt."""
+    groups = inventory.get('startup_dpkg')
+    if not groups:
+        return {}, None
+    hashes = {e['path']: e['sha256'] for e in inventory['entries'] if e['kind'] == 'regular'}
+    records = {}
+    fail2ban = None
+    for name, data in groups.items():
+        if data['error']:
+            for f in data['files']:
+                records[f['path']] = {'provenance': 'unknown', 'basis': data['error']}
+            continue
+        files = [{**f, 'sha256': hashes[f['path']]} for f in data['files']]
+        result = GROUPS[name][0].evaluate(files, data['search'], data['packages'])
+        if name == 'fail2ban':
+            fail2ban = result
+        for r in result['records']:
+            records[r['path']] = {k: r[k] for k in ('provenance', 'basis', 'verification')}
+    return records, fail2ban
+
+
+def jail_review(assessment, evidence):
+    if evidence is None:
+        return None
+    result = fail2ban_provenance.jail_origins(assessment, evidence)
+    rows = result['review']
+    return {'complete': result['complete'], 'total': len(rows),
+            'review': [{**r, 'used_by': r['used_by'][:16], 'users_total': len(r['used_by'])}
+                       for r in rows[:64]]}

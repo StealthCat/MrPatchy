@@ -136,7 +136,9 @@ def test_inventory_pairs_real_digests_and_rejects_changed_udev(tmp_path, monkeyp
     helper = tmp_path / 'ifplugd.agent'
     action.write_bytes(b'fixture action bytes')
     helper.write_bytes(b'fixture udev bytes')
-    files = {p.name: p for p in (action, helper)}
+    table = tmp_path / 'hosts.allow'
+    table.write_bytes(b'ALL: LOCAL\n')
+    files = {p.name: p for p in (action, helper, table)}
     class FixtureOS:
         def __getattr__(self, name):
             return getattr(os, name)
@@ -160,15 +162,17 @@ def test_inventory_pairs_real_digests_and_rejects_changed_udev(tmp_path, monkeyp
     monkeypatch.setattr(agent, 'Path', PurePosixPath)
     monkeypatch.setattr(agent, 'scan_root', lambda p: nullcontext(-1))
     monkeypatch.setattr(agent, 'PERSISTENCE_ROOTS', ())
-    monkeypatch.setattr(agent, 'PERSISTENCE_FILES', (origin.ACTION,))
-    monkeypatch.setattr(agent, 'validate_custom_paths', lambda paths: [origin.ACTION])
+    monkeypatch.setattr(agent, 'PERSISTENCE_FILES', (origin.ACTION, '/etc/hosts.allow'))
+    monkeypatch.setattr(agent, 'validate_custom_paths', lambda paths: [origin.ACTION, '/etc/hosts.allow'])
     monkeypatch.setattr(agent, 'lvm_tag_listing', lambda paths: False)
     monkeypatch.setattr(agent, 'ifplugd_running', lambda deadline: 'not_seen')
     bridge = agent._bridge()
     monkeypatch.setattr(bridge, 'rpm_backend', lambda: False)
     monkeypatch.setattr(bridge, 'bounded', lambda *a, **kw: ('', '', 1))
     result = agent.persistence_inventory(time.monotonic()+5, cron_jobs=True)
-    assert result['entries'][0]['sha256'] == hashlib.sha256(action.read_bytes()).hexdigest()
+    assert result['startup_dpkg']['tcp_wrappers']['files'] == [
+        {'path': '/etc/hosts.allow', 'md5': hashlib.md5(table.read_bytes(), usedforsecurity=False).hexdigest()}]
+    assert next(e for e in result['entries'] if e['path'] == origin.ACTION)['sha256'] == hashlib.sha256(action.read_bytes()).hexdigest()
     digests = {f['path']: f['md5'] for f in result['ifplugd_dpkg']['files']}
     assert digests[origin.ACTION] == hashlib.md5(action.read_bytes(), usedforsecurity=False).hexdigest()
     if replaced:
@@ -177,3 +181,5 @@ def test_inventory_pairs_real_digests_and_rejects_changed_udev(tmp_path, monkeyp
         assert result['ifplugd_status']['udev_sha256'] == hashlib.sha256(helper.read_bytes()).hexdigest()
         assert digests[origin.UDEV] == hashlib.md5(helper.read_bytes(), usedforsecurity=False).hexdigest()
     assert 'ifplugd_status' not in agent.persistence_inventory(time.monotonic()+5)
+    monkeypatch.setattr(bridge, 'rpm_backend', lambda: True)
+    assert 'startup_dpkg' not in agent.persistence_inventory(time.monotonic()+5, cron_jobs=True)

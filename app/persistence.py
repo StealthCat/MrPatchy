@@ -2506,6 +2506,9 @@ def validate(inventory,*,entry_limit=None):
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
     if 'dkms_tree' in inventory:validate_dkms_tree(inventory['dkms_tree'],scope)
     if 'request_key_order' in inventory:validate_request_key_order(inventory['request_key_order'],entries)
+    if 'startup_dpkg' in inventory:
+        from . import startup_packages
+        startup_packages.validate(inventory['startup_dpkg'],entries,_validate_dpkg)
     if 'request_key_dpkg' in inventory:validate_request_key_dpkg(inventory['request_key_dpkg'],entries)
     if 'lvm_dpkg' in inventory:validate_lvm_dpkg(inventory['lvm_dpkg'],entries)
     if 'autofs_dpkg' in inventory:validate_autofs_dpkg(inventory['autofs_dpkg'],entries)

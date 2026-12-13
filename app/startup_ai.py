@@ -31,11 +31,17 @@ def file_review(s, host_id, inventory):
     if reviewed['coverage'] != 'unavailable' and 'ifplugd_status' in inventory:
         from .startup_inventory import ifplugd_evidence_view
         origins = {f['path']: f for f in ifplugd_evidence_view(inventory)['files']}
+    packages = {}
+    if reviewed['coverage'] != 'unavailable' and 'startup_dpkg' in inventory:
+        from . import startup_packages
+        packages, _ = startup_packages.evaluate(inventory)
     for item in reviewed['items'][:20]:
         compact = {key: item[key] for key in ('sha256', 'status', 'method', 'known_good', 'behavior_status')}
         compact['path'] = item['path'][:512]
         if item['path'] in origins and len(item['path']) <= 512:
             compact['ifplugd_origin'] = {k: origins[item['path']][k] for k in ('provenance', 'basis')}
+        if item['path'] in packages and len(item['path']) <= 512:
+            compact['package_origin'] = {k: packages[item['path']][k] for k in ('provenance', 'basis')}
         if item.get('reference'):
             compact['reference'] = {key: item['reference'][key] for key in (
                 'inspection_id', 'expected_sha256', 'proof_sha256')}

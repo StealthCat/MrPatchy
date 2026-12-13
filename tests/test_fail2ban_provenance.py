@@ -141,16 +141,18 @@ def test_a_local_diversion_is_unknown_and_keeps_the_result_incomplete():
     assert review[NGINX_FILTER]['file_provenance'] == 'unknown' and review[NGINX_FILTER]['used_by'] == ['nginx-http-auth']
 
 
-def test_a_renamed_distrib_file_fails_the_whole_evaluation_closed():
+def test_a_renamed_distrib_file_keeps_both_paths_unknown_without_losing_other_files():
     # dpkg-query -S prints only the diversion lines for the .distrib path, with no owner and no error.
     files, search, packages = scenario('distrib_rename')
     assert NGINX_FILTER + '.distrib' in [item['path'] for item in files] and search['returncode'] == 1
     result = fp.evaluate(files, search, packages)
-    assert result['complete'] is False and 'path_not_reported' in [gap['code'] for gap in result['gaps']]
-    assert {record['provenance'] for record in result['records']} == {'unknown'}
+    assert not result['complete']
+    records = by_path(result)
+    assert records[NGINX_FILTER]['provenance'] == records[NGINX_FILTER + '.distrib']['provenance'] == 'unknown'
+    assert records[JAIL_CONF]['provenance'] == 'unverifiable'
     origins = fp.jail_origins(assessment('distrib_rename'), result)
-    assert origins['complete'] is False
-    assert JAIL_CONF in [entry['path'] for entry in origins['review']]
+    assert not origins['complete']
+    assert JAIL_CONF not in [entry['path'] for entry in origins['review']]
 
 
 def test_an_attributed_file_without_a_record_is_unknown():

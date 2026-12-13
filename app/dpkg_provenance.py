@@ -113,10 +113,22 @@ def parse_search(paths: list[str], stdout: Any, stderr: Any, returncode: Any) ->
         return failed
     wanted = set(paths)
     found: dict[str, dict[str, Any]] = {}
+    pending = None
     for line in out:
         diversion = re.fullmatch(r'(?:local diversion|diversion by ([a-z0-9][a-z0-9+.-]+)) (from|to): (/.*)', line)
+        if pending is not None and (not diversion or diversion.group(2) != 'to' or diversion.group(1) != pending[0]):
+            _gap(gaps, 'unexpected_search_line', 'A diversion has no matching destination.')
+            return failed
         if diversion:
+            if diversion.group(2) == 'to' and pending is None:
+                _gap(gaps, 'unexpected_search_line', 'A diversion has no matching source.')
+                return failed
+            pending = (diversion.group(1),) if diversion.group(2) == 'from' else None
             target = diversion.group(3)
+            # A queried diversion destination can be reported only on the
+            # 'to' line. It remains diverted, never an unowned custom file.
+            if diversion.group(2) == 'to' and target in wanted:
+                found.setdefault(target, {'owners': [], 'diverted': False})['diverted'] = True
             if diversion.group(2) == 'from':
                 if target not in wanted:
                     _gap(gaps, 'unexpected_search_line', 'A diversion line names a path that was not queried.')
@@ -136,6 +148,9 @@ def parse_search(paths: list[str], stdout: Any, stderr: Any, returncode: Any) ->
             _gap(gaps, 'duplicate_search_line', 'A queried path was reported twice.')
             return failed
         record['owners'] = sorted(set(names))
+    if pending is not None:
+        _gap(gaps, 'unexpected_search_line', 'A diversion has no matching destination.')
+        return failed
     missing = set()
     for line in err:
         if not line.startswith(_NO_PATH) or line[len(_NO_PATH):] not in wanted:
