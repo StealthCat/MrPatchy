@@ -1,3 +1,7 @@
+## 1.280.0 — 2026-12-13
+
+1. [PR #3088](https://github.com/StealthCat/MrPatchy/pull/3088) — Add an opt-in MySQL 8.4 writer diagnostic and recovery runbook for single-primary InnoDB Cluster with Router, then RDS Multi-AZ DB instances. Two matching observations never authorize production HA or restore ownership.
+
 ## 1.279.0 — 2026-12-13
 
 1. [PR #3086](https://github.com/StealthCat/MrPatchy/pull/3086) — Review namespace session references, including vendor stacks, local precedence, includes and fallback. Show the effect of module flags on initialization and keep authentication settings out of reports.
