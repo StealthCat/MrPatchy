@@ -39,7 +39,7 @@ from .identity import User,consume_otp,new_secret
 from .security import unseal
 from . import rollout_ring_store
 from . import firmware_policy_store
-from . import patch_deferral_store
+from . import patch_deferral_store, freeze_reviews
 from . import rollout_ring_preview
 from . import incident_suppression, incident_suppression_store
 from . import idempotency_store
@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.256.0"
+APP_VERSION = "1.257.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -2738,6 +2738,7 @@ def save_freezes(body:FreezeInput,user=Depends(admin_user)):
         except ValueError as error: raise HTTPException(400,str(error))
         old=s.get(Setting,freezes.KEY)
         before=old.value.get('freezes',[]) if old and isinstance(old.value,dict) else []
+        if before!=rows:freeze_reviews.invalidate(s,user['username'])
         s.merge(Setting(key=freezes.KEY,value={'freezes':rows}))
         audit(s,'change freezes',json.dumps({'actor':user['username'],'before':before,'after':rows,'previous_revision':body.expected_revision},sort_keys=True))
         s.commit()
@@ -2818,6 +2819,7 @@ def save_freeze_holidays(body:HolidayInput,user=Depends(admin_user)):
         if body.expected_revision!=freezes.holiday_revision(s):raise HTTPException(409,'Holiday freeze calendar changed; reload it before editing')
         old=s.get(Setting,freezes.HOLIDAY_KEY)
         before=old.value.get('holidays',[]) if old and isinstance(old.value,dict) else []
+        if before!=rows:freeze_reviews.invalidate(s,user['username'])
         s.merge(Setting(key=freezes.HOLIDAY_KEY,value={'holidays':rows}))
         audit(s,'change freeze holidays',json.dumps({'actor':user['username'],'before':before,'after':rows,'previous_revision':body.expected_revision},sort_keys=True))
         s.commit()
@@ -2834,6 +2836,35 @@ def get_host_freeze(host_id:str,user=Depends(admin_user)):
         return {'host_id':host_id,'frozen':bool(active),'policy_valid':True,'clear_at':clear_at,
                 'active':[{'start':row['start'],'end':row['end'],'reason':row['reason'],'owner':row['owner'],
                            'scope':'holiday' if row.get('holiday') else 'fleet' if freezes.fleet_wide(row) else 'server'} for row in active]}
+
+class FreezeReviewInput(BaseModel):
+    model_config={'extra':'forbid'}
+    action:str=Field(pattern='^(request|approve|reject|revoke)$')
+    digest:str=Field(pattern='^[0-9a-f]{64}$')
+    note:str=Field(min_length=1,max_length=500)
+    host_id:str|None=Field(default=None,min_length=1,max_length=36)
+    operation:str|None=Field(default=None,pattern='^(patch|repair|release_upgrade)$')
+    minutes:int|None=Field(default=None,ge=1,le=1440,strict=True)
+
+@app.get('/api/operations/freezes/reviews')
+def freeze_requests(user=Depends(admin_user)):
+    with Session() as s:return freeze_reviews.snapshot(s,time.time())
+
+@app.post('/api/operations/freezes/reviews')
+def edit_freeze_request(body:FreezeReviewInput,user=Depends(admin_user)):
+    from .freeze_exceptions import StaleRecord, ExceptionRefused
+    with worker.Lock('change-freeze-config'),Session() as s:
+        if body.action=='request':
+            if not body.host_id or not body.minutes or not body.operation:
+                raise HTTPException(400,'Choose one server, operation and duration')
+            if not host_lifecycle.active(host_or_404(s,body.host_id)):
+                raise HTTPException(409,'Server management is disabled')
+        elif any(v is not None for v in (body.host_id,body.operation,body.minutes)):
+            raise HTTPException(400,'Scope cannot change during review')
+        try:freeze_reviews.change(s,user['username'],body)
+        except StaleRecord as error:raise HTTPException(409,str(error)) from None
+        except ExceptionRefused as error:raise HTTPException(400,str(error)) from None
+        return freeze_reviews.snapshot(s,time.time())
 
 class DeferralCreateInput(BaseModel):
     model_config={'extra':'forbid'}

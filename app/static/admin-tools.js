@@ -179,6 +179,65 @@ const AdminTools=(()=>{
  }
 
  /* ---------- Change freezes (Patch schedules page) ---------- */
+ async function freezeReviews(root,choices){
+  const url='/operations/freezes/reviews';
+  const title='<h3>Emergency exceptions</h3>';
+  root.innerHTML=title+'<p>Checking exceptions…</p>';
+  let view;
+  try{view=await api(url);}catch(error){if(root.isConnected)root.innerHTML=title+PatchyUI.error('Cannot load reviews',esc(error.message));return;}
+  if(!root.isConnected)return;
+  if(!view.valid){root.innerHTML=title+'<p role="alert">Cannot verify freeze policy or reviews. No exceptions will apply.</p>';return;}
+  const me=String(currentUser?.username||'').toLowerCase();
+  const name=id=>choices.find(h=>h.id===id)?.name||id;
+  const freezeName=f=>f.reason+' · ends '+when(f.end)+' · '+f.owner;
+  const describe=r=>esc(r.operations.join(', ').replaceAll('_',' ')+' on '+r.server_ids.map(name).join(', ')+' until '+when(r.expires_at));
+  const record=r=>{
+   const pending=r.status==='pending',review=pending&&r.requested_by.toLowerCase()!==me;
+   const freeze=view.active.find(f=>f.digest===r.freeze_digest);
+   const button=(action,label)=>`<button data-decision="${action}" data-review="${esc(r.digest)}">${label}</button>`;
+   return `<article class="notice"><strong>${esc(r.status)} · ${describe(r)}</strong><p>${freeze?esc(freezeName(freeze)):'Freeze ended'}</p>
+    ${r.history.map(e=>`<p>${esc(e.actor)} · ${esc(e.action)} · ${esc(when(e.at))}<br>${esc(e.note)}</p>`).join('')}
+    <div class="actions">${review&&freeze?button('approve','Approve')+button('reject','Reject'):''}${pending||r.status==='approved'?button('revoke','Revoke'):''}</div></article>`;
+  };
+  root.innerHTML=title+`<p class="help">Only a second administrator can approve an exception. It applies to all matching work, including queued and scheduled jobs. Each overlapping freeze needs separate approval. Other checks stay in force. Changing either freeze calendar clears all exceptions.</p>
+   <button type="button" id="reload-reviews">Refresh reviews</button>
+   <p role="status" id="review-status"></p>${view.records.map(record).join('')}
+   ${view.active.length?`<form id="freeze-request"><fieldset><legend>Request an exception</legend>
+    <label>Active freeze<select name="freeze" required>${view.active.map(f=>`<option value="${esc(f.digest)}">${esc(freezeName(f))}</option>`).join('')}</select></label>
+    <div class="form-grid"><label>Server<select name="server" required></select></label>
+    <label>Operation<select name="operation" required><option value="">Choose operation</option><option value="patch">Patch</option><option value="repair">Repair</option><option value="release_upgrade">Release upgrade</option></select></label>
+    <label>Minutes from request, up to freeze end<input type="number" name="minutes" min="1" max="1440" value="30" required></label></div>
+    <label>Reason<input name="reason" required maxlength="500"></label><button>Request review</button></fieldset></form>`:'<p>No active freezes to request an exception for.</p>'}`;
+  const reload=()=>freezeReviews(root,choices);
+  root.querySelector('#reload-reviews').onclick=reload;
+  const form=root.querySelector('form');
+  if(form){
+   const fields=form.elements;
+   fields.freeze.onchange=()=>{
+    const ids=view.active.find(f=>f.digest===fields.freeze.value).server_ids;
+    fields.server.innerHTML='<option value="">Choose server</option>'+choices.filter(h=>h.enabled!==false&&(!ids||ids.includes(h.id))).map(h=>`<option value="${esc(h.id)}">${esc(h.name)}</option>`).join('');
+   };
+   fields.freeze.onchange();
+   form.onsubmit=async e=>{
+    e.preventDefault();
+    const body={action:'request',digest:fields.freeze.value,host_id:fields.server.value,operation:fields.operation.value,minutes:Number(fields.minutes.value),note:fields.reason.value};
+    if(await run(form.querySelector('button'),root.querySelector('#review-status'),()=>api(url,'POST',body)))await reload();
+   };
+  }
+  root.querySelectorAll('[data-decision]').forEach(button=>button.onclick=()=>{
+   const {decision:action,review:digest}=button.dataset;
+   const row=view.records.find(r=>r.digest===digest);
+   modal(button.textContent+' exception',`<p>${describe(row)}</p><p>${esc(row.requested_by)} · ${esc(row.reason)}</p><form id="freeze-decision"><label>Review note<input name="note" required maxlength="500"></label><p role="status"></p><button class="primary">Confirm ${esc(action)}</button></form>`);
+   const request=modalRequest(),decision=$('#freeze-decision');
+   decision.onsubmit=async e=>{
+    e.preventDefault();
+    if(await run(decision.querySelector('button'),decision.querySelector('[role=status]'),()=>api(url,'POST',{digest,action,note:decision.elements.note.value}))){
+     request.close('Review recorded');
+     if(root.isConnected)await reload();
+    }
+   };
+  });
+ }
  async function changeFreezes(root){
   root.innerHTML='<h2>Change freezes</h2><p class="help">Loading change freezes…</p>';
   let view,hostList;
@@ -189,7 +248,7 @@ const AdminTools=(()=>{
   choices.forEach(h=>{names[h.id]=h.name;});
   const scopeText=ids=>ids&&ids.length?ids.map(id=>names[id]||id).join(', '):'All servers';
   const scoped=view.scoped_active?` ${view.scoped_active===1?'One server-scoped freeze is':view.scoped_active+' server-scoped freezes are'} active; only the servers it lists are blocked.`:'';
-  const status=!view.policy_valid?`<div class="notice" role="alert">${esc(view.error)} Save a corrected list below to repair it.</div>`:view.blocked?`<div class="notice" role="status"><strong>A fleet-wide change freeze is active.</strong> Patch, repair and release-upgrade dispatch is blocked for every server${view.clear_at?' until '+esc(when(view.clear_at)):''}.${esc(scoped)}</div>`:view.scoped_active?`<div class="notice" role="status"><strong>${esc(scoped.trim())}</strong></div>`:'<p>'+badge('clear')+' No freeze is active now.</p>';
+  const status=!view.policy_valid?`<div class="notice" role="alert">${esc(view.error)} Save a corrected list below to repair it.</div>`:view.blocked?`<div class="notice" role="status"><strong>A fleet-wide change freeze is active.</strong> Patch, repair and release-upgrade dispatch is blocked for every server unless covered by an approved emergency exception${view.clear_at?' until '+esc(when(view.clear_at)):''}.${esc(scoped)}</div>`:view.scoped_active?`<div class="notice" role="status"><strong>${esc(scoped.trim())}</strong></div>`:'<p>'+badge('clear')+' No freeze is active now.</p>';
   const ended=(view.ended_by_scope||[]).length?`<p class="help" role="status">${view.ended_by_scope.length===1?'One server-scoped freeze has':view.ended_by_scope.length+' server-scoped freezes have'} ended because every listed server was deleted (${view.ended_by_scope.map(r=>esc(r.reason)).join(', ')}). ${view.ended_by_scope.length===1?'It is':'They are'} not applied to other servers and will be removed the next time you save.</p>`:'';
   const rows=view.freezes||[];
   root.innerHTML=`<h2>Change freezes</h2><p class="help">${esc(view.precedence)}</p>${status}${ended}
@@ -198,6 +257,8 @@ const AdminTools=(()=>{
    <p class="help">Freezes are saved as one list. Times are shown in ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)} and stored in UTC. A freeze ends on its own at its end time. A deleted server drops out of a freeze's server list.</p><button class="primary" id="freeze-save">Save change freezes</button><p class="help" role="status" id="freeze-status"></p></form>`;
   const draft=rows.map(r=>({start:epochToIso(r.start),end:epochToIso(r.end),reason:r.reason,owner:r.owner,startEpoch:r.start,endEpoch:r.end,server_ids:r.server_ids||[],removed:r.removed_servers||0}));
   const body=root.querySelector('#freeze-rows'),form=root.querySelector('#freeze-form'),statusNode=root.querySelector('#freeze-status');
+  const reviews=document.createElement('div');
+  reviews.id='freeze-reviews';root.append(reviews);freezeReviews(reviews,choices);
   const draw=()=>{body.innerHTML=draft.length?draft.map((r,i)=>`<tr><td>${esc(when(r.startEpoch))}</td><td>${esc(when(r.endEpoch))}${r.endEpoch<=now?' <small>ended</small>':r.startEpoch<=now?' <small>active</small>':''}</td><td>${esc(scopeText(r.server_ids))}${r.removed?` <small>${r.removed} deleted server${r.removed===1?'':'s'} removed</small>`:''}</td><td>${esc(r.reason)}</td><td>${esc(r.owner||'You, when saved')}</td><td><button type="button" data-freeze-remove="${i}">Remove</button></td></tr>`).join(''):'<tr><td colspan="6" class="help">No change freezes are saved.</td></tr>';
    body.querySelectorAll('[data-freeze-remove]').forEach(b=>b.onclick=()=>{draft.splice(+b.dataset.freezeRemove,1);draw();statusNode.textContent='Removed from the list. Save to apply.';});};
   draw();
@@ -290,7 +351,7 @@ const AdminTools=(()=>{
   try{data=await api('/operations/'+encodeURIComponent(hostId)+'/freeze');}catch(error){if(root.isConnected)root.innerHTML='<h3>Change freeze</h3>'+PatchyUI.error('Unable to load change freeze state',esc(error.message));return;}
   if(!root.isConnected)return;
   const list=data.active.map(r=>`<li>${esc(r.reason)} · ${r.scope==='fleet'?'whole fleet':'this server'} · ends ${esc(when(r.end))} · ${esc(r.owner)}</li>`).join('');
-  root.innerHTML='<h3>Change freeze</h3>'+(!data.policy_valid?`<div class="notice" role="alert">${esc(data.error)}</div>`:data.frozen?`<div class="notice" role="status"><strong>This server is frozen${data.clear_at?' until '+esc(when(data.clear_at)):''}.</strong> Patch, repair and release-upgrade dispatch waits until then; queued jobs are re-checked at dispatch.</div><ul>${list}</ul>`:'<p>'+badge('clear')+' No change freeze applies to this server now.</p>')+'<p class="help">Edit freezes under Patch schedules → Change freezes.</p>';
+  root.innerHTML='<h3>Change freeze</h3>'+(!data.policy_valid?`<div class="notice" role="alert">${esc(data.error)}</div>`:data.frozen?`<div class="notice" role="status"><strong>This server is frozen${data.clear_at?' until '+esc(when(data.clear_at)):''}.</strong> Patch, repair and release-upgrade dispatch waits until then unless an approved exception applies; queued jobs are re-checked at dispatch.</div><ul>${list}</ul>`:'<p>'+badge('clear')+' No change freeze applies to this server now.</p>')+'<p class="help">Edit freezes under Patch schedules → Change freezes.</p>';
  }
 
  /* ---------- Application probes (server Maintenance tab) ---------- */

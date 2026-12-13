@@ -1,5 +1,11 @@
 # Patch schedules
 
+## Emergency exceptions
+
+Under **Change freezes → Emergency exceptions**, select one active freeze, one managed server, and one operation. Give a reason and duration in minutes. The deadline starts at request time and is capped at the earlier of 24 hours and the freeze end. A different administrator must approve with a review note. Refresh reviews to see changes by another administrator. Administrators can revoke pending or approved requests. Changing the freeze list or holiday calendar invalidates all exceptions.
+
+Approval removes only the named freeze for all matching work, including queued, scheduled and urgent jobs. Overlapping freezes require separate approvals. Maintenance windows and other approvals still apply. The worker checks before claiming work and again before submitting the first change. Revocation cannot recall submitted work or interrupt recovery. Audit history retains requests, decisions, revocations, calendar invalidations and job references after ended reviews leave the panel.
+
 ## Check eligibility
 
 On a saved schedule, choose **Check eligibility** and select a server. The preview follows management status, response holds, change freezes including holidays, and the server maintenance window in that order. Urgent bypass applies only to the last rule. Times use your browser timezone. Recurrences use the schedule timezone and server maintenance windows use UTC. A host timezone is unnecessary.

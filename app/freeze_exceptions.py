@@ -23,7 +23,7 @@ The contract is deliberately narrow:
   It never authorizes dispatch: maintenance windows, holds, lifecycle state and
   approvals still decide. A malformed freeze policy stays blocked.
 
-Nothing here reads or writes the database, and nothing calls it yet.
+The freeze_reviews module handles storage and dispatch integration.
 """
 import copy
 import hashlib

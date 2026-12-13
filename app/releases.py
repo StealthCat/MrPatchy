@@ -375,6 +375,9 @@ def execute(s,host,job):
             if submitted:raise RuntimeError('Target receipt disappeared after submission; refusing to replay release upgrade')
             # Approved plans can wait in the queue past their expiry; the target would refuse.
             if plan.get('expires',0)<time.time():raise Refused('Release plan expired before it could be started; create and approve a new plan')
+            from . import freeze_reviews
+            try:freeze_reviews.before_change(s,job)
+            except ValueError as error:raise Refused(str(error)) from error
             job.payload={**job.payload,'_release_submitted':True};s.commit();submitted=True
             try:state=ssh.call(host,{'action':'release-start','job_id':job.id,'plan':plan,'digest':row.digest},timeout=180)
             except ssh.RemoteFailure as refusal:

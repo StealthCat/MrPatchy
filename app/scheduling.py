@@ -14,7 +14,7 @@ from sqlalchemy import String, JSON, Double, Integer, select, update, func, case
 from sqlalchemy.orm import Mapped, mapped_column, load_only, aliased
 from .db import Base, Session, Host, Package, Job, audit
 from .coordination import Lock
-from . import operations, freezes, patch_deferral_store
+from . import operations, patch_deferral_store
 
 UTC = dt.timezone.utc
 PRIORITIES = ('critical', 'high', 'normal', 'low')
@@ -207,10 +207,8 @@ def window_settings(s, host_ids):
 def allow_window(s, host_id, policy, trigger, now, windows=None):
     # A change freeze outranks maintenance windows and urgent/bypass triggers.
     # A server-scoped freeze blocks only the servers it lists.
-    if windows is None: frozen = freezes.blocked(s, now, host_id)
-    else:  # one policy read per tick: the shared windows dict doubles as the cache
-        if '*freeze' not in windows: windows['*freeze'] = freezes.in_force(s, now)
-        frozen = freezes.host_blocked(windows['*freeze'], host_id)
+    from . import freeze_reviews
+    frozen, _ = freeze_reviews.dispatch(s, host_id, 'patch', now, windows)
     if frozen: return False
     if trigger != 'regular' and policy[trigger]['bypass_window']: return True
     if windows is not None and host_id in windows: return operations.in_window(windows[host_id], now)
