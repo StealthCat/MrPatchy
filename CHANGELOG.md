@@ -1,3 +1,7 @@
+## 1.282.0 — 2026-12-13
+
+1. [PR #3092](https://github.com/StealthCat/MrPatchy/pull/3092) — Show local package ownership for rsnapshot.conf separately from hook executables. Summarize hook categories and counts for advisory review without arguments or package output.
+
 ## 1.281.0 — 2026-12-13
 
 1. [PR #3090](https://github.com/StealthCat/MrPatchy/pull/3090) — Follow reported rsnapshot includes in order for scheduled backup levels, show file and line in Startup Files and bound repeated expansion. Missing evidence leaves job checks unresolved.
