@@ -5,7 +5,7 @@ import json
 import logging
 import time
 import httpx
-from sqlalchemy import String,Text,Double,select,func,or_
+from sqlalchemy import String,Text,Double,select,func,or_,update
 from sqlalchemy.orm import Mapped,mapped_column
 from . import ai_policy_repair_notifications
 from . import ai_budget,ai_control_migration,ai_credential_notifications,ai_pricing,budget_deferral_notifications,budget_headroom_notifications,host_lifecycle,notifications,os_upgrade,scoring_block_notifications,triage_block_notifications
@@ -472,18 +472,43 @@ def deliver_one():
         if not isinstance(cfg,dict) or not cfg.get('enabled'):return
         alert=next((row for row in s.scalars(select(Alert).where(Alert.state=='open',Alert.notified==0).order_by(Alert.attempted).limit(200)) if time.time()-row.attempted>=min(3600,30*2**min(row.attempts,7))),None)
         if not alert:return
-        alert.attempted=time.time();alert.attempts+=1;s.commit()
+        from . import alert_mappings
+        # Snapshot before releasing the transaction. A reopened alert reuses the same row.
+        snapshot={field:getattr(alert,field) for field in ('id','host_id','kind','message','created')}
+        pending=update(Alert).where(Alert.id==alert.id,Alert.created==alert.created,
+            Alert.state=='open',Alert.notified==0).execution_options(synchronize_session=False)
+        started=time.time()
+        attempt=alert.attempts+1
+        claim=pending.where(Alert.attempts==alert.attempts,Alert.attempted==alert.attempted)
+        if s.execute(claim.values(attempted=started,attempts=attempt)).rowcount!=1:
+            return
+        s.commit()
         try:
             if cfg.get('channel')=='smtp':
+                from types import SimpleNamespace
                 from .mail import send
-                send(cfg,alert)
+                send(cfg,SimpleNamespace(**snapshot))
             else:
-                response=httpx.post(cfg['url'],headers={'Authorization':'Bearer '+cfg['token']} if cfg.get('token') else {},
-                json={'id':alert.id,'event_id':hashlib.sha256((alert.id+str(alert.created)).encode()).hexdigest(),'host_id':alert.host_id,'kind':alert.kind,'message':alert.message,'created':alert.created},timeout=10,follow_redirects=False)
+                event=alert_mappings.event_id(snapshot['id'],snapshot['created'])
+                headers={'Authorization':'Bearer '+cfg['token']} if cfg.get('token') else {}
+                payload={**snapshot,'event_id':event}
+                if 'mapping' in cfg:
+                    mapped=alert_mappings.render(cfg['mapping'],snapshot)
+                    if not mapped['ok']:
+                        raise InvalidWebhookMapping()
+                    payload=mapped['payload']
+                    headers['Idempotency-Key']=event
+                response=httpx.post(cfg['url'],headers=headers,json=payload,timeout=10,follow_redirects=False)
                 response.raise_for_status()
-            alert.notified=time.time();alert.error=''
-        except Exception as e:alert.error=delivery_error(e)
+            changes={'notified':time.time(),'error':''}
+        except Exception as e:
+            changes={'error':delivery_error(e)}
+        s.execute(pending.where(Alert.attempts==attempt,Alert.attempted==started).values(**changes))
         s.commit()
+
+
+class InvalidWebhookMapping(ValueError):
+    pass
 
 
 def failed_unit_names(health):

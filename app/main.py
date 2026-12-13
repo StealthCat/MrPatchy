@@ -3056,6 +3056,7 @@ class NotificationInput(BaseModel):
     url:str=Field(default='',max_length=2000)
     token:str=Field(default='',max_length=2000)
     clear_token:bool=False
+    mapping:list|None=Field(default=None,max_length=32)
 
 def notification_config(s):
     """Saved alert-delivery settings; ``None`` when a saved value cannot be decrypted or parsed.
@@ -3093,7 +3094,18 @@ def notifications(body:NotificationInput,user=Depends(admin_user)):
     if any(c in body.token for c in '\r\n'):raise HTTPException(400,'Invalid token')
     with Session() as s:
         previous=notification_config(s) or {}
-        value=body.model_dump(exclude={'clear_token'});value['channel']='webhook'
+        from . import alert_mappings
+        value=body.model_dump(exclude={'clear_token','mapping'});value['channel']='webhook'
+        mapping=body.mapping if 'mapping' in body.model_fields_set else previous.get('mapping')
+        if mapping is not None:
+            checked=alert_mappings.validate_mapping(mapping)
+            if not checked['ok']:
+                raise HTTPException(400,'Invalid webhook mapping. '+', '.join(checked['reasons']))
+            if 'mapping' not in body.model_fields_set and previous.get('url')!=body.url:
+                raise HTTPException(409,'Review the webhook mapping before changing the destination.')
+            value['mapping']=checked['fields']
+        if previous.get('mapping')!=mapping:
+            audit(s,'webhook mapping changed',user['username']+' fields='+str(len(mapping or [])))
         retain_notification_secret(previous if previous.get('channel','webhook')=='webhook' else {},value,'token',body.clear_token,('url',))
         s.merge(Setting(key='notifications',value={'encrypted':seal(json.dumps(value))}));s.commit()
     return {'ok':True}
