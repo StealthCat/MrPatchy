@@ -42,12 +42,13 @@ async function schedules(revision=renderRevision){
  <section class="card" id="patch-readiness">Loading readiness…</section>
  <section class="card" id="change-freezes"></section>
  <section class="card" id="package-deferrals"></section>
- <section class="card"><h2>Your schedules</h2>${data.schedules.length?`<div class="schedule-list">${data.schedules.map(p=>`<article class="schedule-item"><div><h3>${esc(p.name)} ${badge(p.enabled?'enabled':'paused')}</h3><p>${esc(scheduleDescription(p))}</p><p class="help">${p.all_hosts?'All configured servers, including future enrollments':p.host_ids.length+' selected servers'} · ${p.window_minutes} minute start window · ${esc(p.priorities.join(', '))}</p><p class="help">${['critical','high'].map(level=>`${level}: ${p[level].enabled?'after '+p[level].after_minutes+' min'+(p[level].bypass_window?' · bypasses maintenance windows':' · respects maintenance windows'):'off'}`).map(esc).join('<br>')}</p></div><div class="actions"><button data-edit-schedule="${p.id}">Edit</button>${p.enabled?`<button data-pause-schedule="${p.id}">Pause</button>`:''}<button data-delete-schedule="${p.id}">Delete</button></div></article>`).join('')}</div>`:empty('A predictable patching rhythm','Create a schedule for all servers or a selected group. Automatic installation stays off until you approve it.')}</section>
+ <section class="card"><h2>Your schedules</h2>${data.schedules.length?`<div class="schedule-list">${data.schedules.map(p=>`<article class="schedule-item"><div><h3>${esc(p.name)} ${badge(p.enabled?'enabled':'paused')}</h3><p>${esc(scheduleDescription(p))}</p><p class="help">${p.all_hosts?'All configured servers, including future enrollments':p.host_ids.length+' selected servers'} · ${p.window_minutes} minute start window · ${esc(p.priorities.join(', '))}</p><p class="help">${['critical','high'].map(level=>`${level}: ${p[level].enabled?'after '+p[level].after_minutes+' min'+(p[level].bypass_window?' · bypasses maintenance windows':' · respects maintenance windows'):'off'}`).map(esc).join('<br>')}</p></div><div class="actions"><button data-gates="${p.id}">Check eligibility</button><button data-edit-schedule="${p.id}">Edit</button>${p.enabled?`<button data-pause-schedule="${p.id}">Pause</button>`:''}<button data-delete-schedule="${p.id}">Delete</button></div></article>`).join('')}</div>`:empty('A predictable patching rhythm','Create a schedule for all servers or a selected group. Automatic installation stays off until you approve it.')}</section>
  <section class="card"><div class="card-head"><h2>Recent scheduled runs</h2><a href="#activity" class="mint">Full job output ↗</a></div>${data.runs.length?`<div class="table-wrap"><table><thead><tr><th>Start</th><th>Server</th><th>Trigger</th><th>State</th><th>Details</th></tr></thead><tbody>${data.runs.map(r=>`<tr><td>${date(r.due)}</td><td>${esc(hostName(r.host_id))}</td><td>${badge(r.trigger)}</td><td>${badge(r.state)}</td><td><p class="schedule-reason">${esc(r.detail)}</p>${scheduleResultLink(r)}</td></tr>`).join('')}</tbody></table></div>`:empty('No scheduled runs yet','Future recurring windows appear above. Run history records queued, skipped, failed and completed work.')}</section>`;
  patchReadiness($('#patch-readiness'));
  AdminTools.changeFreezes($('#change-freezes'));
  AdminTools.packageDeferrals($('#package-deferrals'));
  $('#new-schedule').onclick=()=>scheduleEditor();
+ document.querySelectorAll('[data-gates]').forEach(b=>b.onclick=()=>scheduleGates(data.schedules.find(p=>p.id===b.dataset.gates)));
  document.querySelectorAll('[data-edit-schedule]').forEach(b=>b.onclick=()=>scheduleEditor(data.schedules.find(p=>p.id===b.dataset.editSchedule)));
  document.querySelectorAll('[data-pause-schedule]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{const p=data.schedules.find(p=>p.id===b.dataset.pauseSchedule);await api('/schedules/'+p.id,'PUT',{...p,enabled:false,approved:false});await schedules(revision);toast('Schedule paused; queued work cancelled. Running patches may finish.');}catch(e){toast(e.message);b.disabled=false;}});
  document.querySelectorAll('[data-delete-schedule]').forEach(b=>b.onclick=()=>{const p=data.schedules.find(p=>p.id===b.dataset.deleteSchedule);modal('Delete schedule',`<p>Delete <strong>${esc(p.name)}</strong> and cancel its queued work? Running patches may finish. Run history stays available.</p><button class="primary" id="confirm-delete-schedule">Delete schedule</button>`);const request=modalRequest();$('#confirm-delete-schedule').onclick=async event=>{const button=event.currentTarget;if(button.disabled)return;button.disabled=true;try{await api('/schedules/'+p.id,'DELETE',{revision:p.revision});request.close('Schedule deleted');if(request.sameSession()&&currentView(revision,'schedules'))await schedules(revision);}catch(error){request.error(error);if(request.active())button.disabled=false;}};});
@@ -87,6 +88,32 @@ async function schedules(revision=renderRevision){
  view.onchange=()=>{scheduleView=view.value;load();};picker.onchange=()=>{if(picker.value){scheduleDate=new Date(picker.value+'T12:00:00');load();}};
  for(const [id,direction] of [['calendar-prev',-1],['calendar-next',1]])$('#'+id).onclick=()=>{if(scheduleView==='month'){scheduleDate.setDate(1);scheduleDate.setMonth(scheduleDate.getMonth()+direction);}else scheduleDate.setDate(scheduleDate.getDate()+direction);picker.value=localDay(scheduleDate);load();};
  $('#calendar-today').onclick=()=>{scheduleDate=new Date();picker.value=localDay(scheduleDate);load();};await load();
+}
+function scheduleGates(p){
+ const choices=hosts.filter(h=>p.all_hosts||p.host_ids.includes(h.id));
+ modal('Check eligibility',`<h3>${esc(p.name)}</h3>${choices.length?`<label>Server<select id="gate-host">${choices.map(h=>`<option value="${esc(h.id)}">${esc(h.name)}</option>`).join('')}</select></label><div id="gate-result" aria-live="polite"></div>`:'<p>No servers in scope.</p>'}`);
+ if(!choices.length)return;
+ const select=$('#gate-host'),root=$('#gate-result');
+ const instant=value=>value==null?'Unknown':new Date(value*1000).toLocaleString();
+ let ticket=0;
+ select.onchange=async()=>{
+  const current=++ticket;
+  root.textContent='Checking eligibility…';
+  try{
+   const data=await api('/schedules/'+encodeURIComponent(p.id)+'/eligibility?'+new URLSearchParams({host_id:select.value,revision:p.revision}));
+   if(!root.isConnected||ticket!==current)return;
+   const next=data.next_regular_window==null?'No predictable opening in the next 62 days':instant(data.next_regular_window);
+   root.innerHTML=`${data.enabled?'':'<p class="notice">Paused. Times assume the schedule is enabled.</p>'}
+    <p>Next regular window with server rules clear<br><strong>${esc(next)}</strong></p>
+    <p>Installed updates · ${data.held_count} held · ${data.deferred_count} deferred</p>
+    ${data.deferrals_valid?'':'<p role="alert">Invalid deferral policy blocks package selection.</p>'}
+    ${data.triggers.map(t=>`<h3>${esc(t.trigger)} · ${t.selected_count} matching updates</h3>
+     <p>${t.eligible?'Server rules clear now':'Blocked by '+esc(t.blocking_rule.replaceAll('_',' '))+' · next opening '+esc(instant(t.next_eligible_at))}</p>
+     <ol>${t.rules.map(rule=>`<li><strong>${esc(rule.status)}</strong> · ${esc(rule.detail)}</li>`).join('')}</ol>`).join('')}
+    <p class="help">Snapshot at ${esc(instant(data.evaluated_at))} in ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}. Times describe server rules only. Package counts use current inventory and urgency delays. Approval, health, recovery and repository checks still apply.</p>`;
+  }catch(error){if(root.isConnected&&ticket===current)root.textContent=error.message;}
+ };
+ select.onchange();
 }
 function scheduleEditor(existing){
  const editing=!!existing?.id;

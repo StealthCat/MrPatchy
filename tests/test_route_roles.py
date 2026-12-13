@@ -286,6 +286,7 @@ EXPECTED_ROLES = {
     ('GET','/api/recovery/readiness'):'admin',
     ('GET','/api/schedules'):'admin',
     ('POST','/api/schedules'):'admin',
+    ('GET','/api/schedules/{schedule_id}/eligibility'):'admin',
     ('GET','/api/schedules/calendar'):'admin',
     ('GET','/api/schedules/insights'):'admin',
     ('POST','/api/schedules/preview'):'admin',

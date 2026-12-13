@@ -25,6 +25,14 @@ module.exports=async function schedulesUI(page,capture){
   const result=await (await page.request.get(new URL('/api/schedules',page.url()).href)).json();
   assert.equal(result.schedules.length,1);
   const saved=result.schedules[0];assert.equal(saved.high.after_minutes,120);assert.equal(saved.critical.bypass_window,true);assert.equal(saved.all_hosts,true);
+  await page.locator('[data-gates]').click();
+  await page.locator('#gate-result ol').first().waitFor();
+  assert.equal(await page.locator('#gate-result ol').count(),3);
+  assert.match(await page.locator('#gate-result').innerText(),/bypass the maintenance window/);
+  await page.setViewportSize({width:320,height:800});
+  assert.equal(await page.locator('#modal').evaluate(node=>node.scrollWidth>node.clientWidth),false);
+  await page.setViewportSize({width:1440,height:1000});
+  await page.locator('#close-modal').click();
   const tomorrow=new Date();tomorrow.setDate(tomorrow.getDate()+1);
   const date=`${tomorrow.getFullYear()}-${String(tomorrow.getMonth()+1).padStart(2,'0')}-${String(tomorrow.getDate()).padStart(2,'0')}`;
   await page.locator('#calendar-date').fill(date);
