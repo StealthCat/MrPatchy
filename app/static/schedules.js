@@ -105,6 +105,7 @@ function scheduleGates(p){
    const next=data.next_regular_window==null?'No predictable opening in the next 62 days':instant(data.next_regular_window);
    root.innerHTML=`${data.enabled?'':'<p class="notice">Paused. Times assume the schedule is enabled.</p>'}
     <p>Next regular window with server rules clear<br><strong>${esc(next)}</strong></p>
+    ${data.patch_exceptions.map(e=>`<p class="notice">Patch exception approved by ${esc(e.approved_by)} through ${esc(instant(e.expires_at))} · ${esc(e.reason)}</p>`).join('')}
     <p>Installed updates · ${data.held_count} held · ${data.deferred_count} deferred</p>
     ${data.deferrals_valid?'':'<p role="alert">Invalid deferral policy blocks package selection.</p>'}
     ${data.triggers.map(t=>`<h3>${esc(t.trigger)} · ${t.selected_count} matching updates</h3>

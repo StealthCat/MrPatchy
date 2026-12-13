@@ -4,7 +4,7 @@ import statistics
 import time
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import load_only
-from . import freezes, notifications, operations, recovery_readiness, scheduling, install_times
+from . import freezes, freeze_reviews, notifications, operations, recovery_readiness, scheduling, install_times
 from .db import Audit, Host, Job, Package, Session, Setting, config
 
 DAY = 86400
@@ -36,6 +36,7 @@ def gate_preview(s, schedule, host, now):
         rows = freezes.effective(s, now)
     except ValueError:
         rows = None
+    rows, exceptions = freeze_reviews.preview(s, host.id, rows, now)
     options = dict(host_id=host.id, host_active=host_lifecycle.active(host),
                    response_hold=operations.host_quarantined(s, host.id), freeze_rows=rows,
                    windows=scheduling.window_settings(s, [host.id])[host.id])
@@ -75,7 +76,7 @@ def gate_preview(s, schedule, host, now):
             regular = opening
             break
     return {'enabled': policy['enabled'], 'revision': schedule.revision, 'evaluated_at': now,
-            'next_regular_window': regular, 'triggers': triggers, 'authorizes_dispatch': False,
+            'patch_exceptions': exceptions, 'next_regular_window': regular, 'triggers': triggers, 'authorizes_dispatch': False,
             'held_count': len(installed)-len(unlocked), 'deferred_count': len(deferred),
             'deferrals_valid': records is not None}
 
@@ -204,7 +205,7 @@ def dashboard(s, offset=0, now=None):
     timings={r.key:r.value for r in s.scalars(select(Setting).where(Setting.key.in_(
         [prefix+i for i in ids for prefix in (TIMING,'rollback-check:')])))}
     counts=totals(s,now,ids)
-    current=freezes.in_force(s,now)
+    freeze_cache={'*freeze':freezes.in_force(s,now)}
     receipt=s.get(Setting,'recovery-receipts')
     drills=recovery_readiness.readiness(receipt.value.get('items',[]) if receipt else [],now)
     cfg=config(s)
@@ -221,7 +222,7 @@ def dashboard(s, offset=0, now=None):
             blockers.append('Repository refresh required')
         if h.id in holds: blockers.append('Operation or response hold')
         if jobs.get(h.id): blockers.append('Work pending: '+', '.join(sorted(jobs[h.id])))
-        if freezes.host_blocked(current,h.id): blockers.append('Change freeze or invalid freeze settings')
+        if freeze_reviews.dispatch(s,h.id,'patch',now,freeze_cache)[0]: blockers.append('Change freeze or invalid freeze settings')
         left=minutes_left(windows[h.id],now)
         if left==0: blockers.append('Outside regular maintenance window')
         matched=[p for p in enabled if p['all_hosts'] or h.id in p['host_ids']]

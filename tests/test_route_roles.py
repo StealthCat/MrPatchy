@@ -263,6 +263,8 @@ EXPECTED_ROLES = {
     ('GET','/api/python-advisories/fleet'):'admin',
     ('PUT','/api/operations/{host_id}/observability'):'admin',
     ('PUT','/api/operations/{host_id}/recovery'):'admin',
+    ('GET','/api/operations/freezes/reviews'):'admin',
+    ('POST','/api/operations/freezes/reviews'):'admin',
     ('GET','/api/operations/freezes'):'admin',
     ('PUT','/api/operations/freezes'):'admin',
     ('PUT','/api/operations/deferrals/enforcement'):'admin',

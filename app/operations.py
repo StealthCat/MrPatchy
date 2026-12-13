@@ -141,11 +141,8 @@ def eligible(s,job,window_cache=None):
         if previous.state=='recovery_required':
             job.state='blocked';job.output='Canary requires recovery reconciliation';s.commit();return False
         if previous.state!='complete':return False
-    from . import freezes
-    if window_cache is None:frozen=freezes.blocked(s,host_id=job.host_id)
-    else:
-        if '*freeze' not in window_cache:window_cache['*freeze']=freezes.in_force(s)
-        frozen=freezes.host_blocked(window_cache['*freeze'],job.host_id)
+    from . import freeze_reviews
+    frozen,_=freeze_reviews.dispatch(s,job.host_id,job.action,time.time(),window_cache)
     if frozen:return False
     if window_cache is not None and job.host_id in window_cache:return window_cache[job.host_id]
     row=s.get(Setting,'window:'+job.host_id)

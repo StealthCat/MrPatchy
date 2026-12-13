@@ -665,7 +665,15 @@ def execute_locked(job_id):
         from . import quarantine,process_response
         if operations.host_quarantined(s,job.host_id,exclude=job.id,**response_hold_scope(job)):return
         if not resuming and not operations.eligible(s,job): return
+        applied_reviews=[]
+        if not resuming and job.action in ('patch','repair','release-upgrade'):
+            from . import freeze_reviews
+            blocked,applied_reviews=freeze_reviews.dispatch(s,job.host_id,job.action,time.time())
+            if blocked:return
         claimed=1 if resuming else s.execute(update(Job).where(Job.id==job_id,Job.state=='queued',Job.next_at<=time.time()).values(state='running')).rowcount
+        if claimed==1 and applied_reviews:
+            audit(s,'freeze exceptions used',json.dumps({'job':job.id,'server':job.host_id,
+                  'operation':job.action,'exceptions':applied_reviews}))
         s.commit()
         if claimed!=1:return
         started_patch=time.perf_counter()
@@ -851,8 +859,12 @@ def execute_locked(job_id):
                         job.payload={**job.payload,'_patch_original':original};s.commit()
                         request['original']=original
                     request.update(action='protected-patch',job_id=job.id,policy=policy)
-                    # Failures before this point (read-only inspect, helper check) changed nothing
-                    protected=True
+                if job.action in ('patch','repair'):
+                    freeze_reviews.before_change(s,job)
+                    if job.action=='patch':
+                        validate_patch(s,h,job.payload['packages'])
+                # Preflight refusal is still a known, unsubmitted operation.
+                if use_protection:protected=True
                 tracked_mutation=not protected
                 if tracked_mutation:mutation_stage='sent'
                 result=ssh.call(h,request,timeout=7500 if protected else 3700)
