@@ -260,6 +260,7 @@ def ingest_events(s,h,snapshot):
     from . import execution_scans
     execution_policy=execution_scans.policy(s,h.id)
     ids=[]
+    retries=0
     events=snapshot.get('events',[])
     if not isinstance(events,list) or len(events)>8: raise ValueError('Invalid event batch')
     for event in events:
@@ -271,7 +272,12 @@ def ingest_events(s,h,snapshot):
             s.add(Observation(id=key,host_id=h.id,observed=observed,evidence=event))
             execution_scans.observe(s,h,key,event.get('processes',[]),observed,execution_policy)
             s.flush()
+        elif eid not in ids:
+            retries+=1
         ids.append(eid)
+    if retries:
+        from .agent_spool_health import delivery_count
+        delivery_count(h,'retry_batches',retries)
     return ids
 
 def behavior_evidence(p):
@@ -373,9 +379,24 @@ def ingest(s,h,snapshot,include_inventory=True):
     if not h.baseline: issues.append({'path':'baseline','issue':'Managed baseline missing; finish installation'})
     ids=ingest_events(s,h,snapshot)
     for p in t.get('processes',[]): record_behavior(s,h,p,t['collected'])
-    spool_issue=spool_loss_issue(snapshot.get('spool',{}),h.telemetry.get('spool',{}) if isinstance(h.telemetry,dict) else {})
+    previous=h.telemetry if isinstance(h.telemetry,dict) else {}
+    baseline=previous.get('spool',{})
+    incoming=snapshot.get('spool')
+    epoch=counter_epoch(incoming.get('counter_epoch')) if isinstance(incoming,dict) else None
+    monitor=previous.get('spool_monitor')
+    if epoch and isinstance(monitor,dict) and isinstance(monitor.get('epochs'),list):
+        for entry in monitor['epochs']:
+            if isinstance(entry,dict) and entry.get('epoch')==epoch:
+                same=isinstance(baseline,dict) and baseline.get('counter_epoch')==epoch
+                baseline={**(baseline if same else {}),**entry,'counter_epoch':epoch}
+                if type(incoming.get('dropped')) is int and incoming['dropped']<entry['dropped']:
+                    baseline=incoming
+                break
+    spool_issue=spool_loss_issue(incoming,baseline)
     if spool_issue:issues.append({'path':'event spool','issue':spool_issue})
+    from .agent_spool_health import monitor_receipt
     t=dict(t);t['spool']=snapshot.get('spool',{})
+    t['spool_monitor']=monitor_receipt(h.telemetry, t['spool'] if isinstance(t['spool'],dict) else {}, time.time())
     diagnostic=snapshot.get('ebpf-diagnostic')
     if ebpf_diagnostic_current(snapshot.get('ebpf-status'),diagnostic):issues.append({'path':'eBPF diagnostics','issue':str(diagnostic)})
     if isinstance(diagnostic,dict) and diagnostic:t['ebpf_diagnostic']=diagnostic
@@ -429,14 +450,23 @@ def _poll_active_host(host_id):
                 if status and status['state'] not in ('current','outdated'):
                     h.state='attention';h.error='Agent verification '+status['state']+'; telemetry ingestion paused. Review Agent health.';s.commit()
                     return
+            draining=False
             try:
                 snapshot=ssh.call(h,{'action':'snapshot'})
                 ids=ingest(s,h,snapshot,include_inventory=locked)
+                draining=True
                 drain_events(s,h,snapshot,ingested_ids=ids)
             except Exception as e:
                 s.rollback()
                 h=s.get(Host,host_id)
-                if host_lifecycle.active(h): h.state='offline'; h.error=str(e)[:4000]; s.commit()
+                if host_lifecycle.active(h):
+                    if draining:
+                        from .agent_spool_health import delivery_count
+                        delivery_count(h,'failed_drains')
+                    from . import agent_spool_health
+                    if agent_spool_health.health(h)['status']=='stale':
+                        agent_spool_health.publish_notification(s,h,False)
+                    h.state='offline'; h.error=str(e)[:4000]; s.commit()
             if locked and h and not h.baseline and not operations.host_quarantined(s,host_id):
                 from . import agent_maintenance
                 status=s.get(Setting,'agent-status:'+host_id)

@@ -982,8 +982,9 @@ def fleet_spool_health(user=Depends(viewer_user)):
     with Session() as s:
         # The rollup reads only these columns; load nothing else per server.
         query=select(Host).options(load_only(Host.id,Host.name,Host.enabled,Host.deleted_at,Host.telemetry)).where(Host.deleted_at==0,Host.enabled==True)  # noqa: E712
-        rows=s.scalars(readable_host_records(query,Host.id,user)).all()
-        return agent_spool_health.fleet(rows,limits=agent_spool_health.thresholds(config(s)))
+        limits=agent_spool_health.thresholds(config(s))
+        rows=s.scalars(readable_host_records(query,Host.id,user).execution_options(yield_per=32))
+        return agent_spool_health.fleet(rows,limits=limits)
 
 def workload_coverage_max_age(cfg):
     """Container evidence freshness: collection runs with the repository check, so reuse its rule (#2669)."""

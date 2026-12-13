@@ -94,7 +94,7 @@ async function serverSettings(revision,{root,hostId,host}){
 }
 
 function spoolCard(spool,hostId){
- const note='<p class="help">Counters come from the latest stored agent telemetry. Backlog age and the last delivery acknowledgment use the agent’s clock. Rates, retries and delivery latency are not collected yet, and this card never contacts the server.</p>';
+ const note='<p class="help">Counters come from the latest stored agent telemetry. Backlog age and the last delivery acknowledgment use the agent’s clock. Rates compare consecutive reports from one spool. Retries count already stored batches received again. Check Agent health and connectivity if failed drains increase.</p>';
  if(!spool||spool.status==='unavailable')return `<section class="card" data-spool-health="unavailable"><h3>Agent event spool</h3><p class="help">${esc(spool?.reason||'Spool health could not be loaded.')} Absence of data is not evidence that no events were lost.</p>${note}</section>`;
  const q=spool.queue,l=spool.loss,num=value=>value==null?'Not reported':Number(value).toLocaleString();
  const lost=(l.dropped_batches||0)+(l.lost_observations||0)+(l.unclassified_batches||0);
@@ -114,8 +114,21 @@ function spoolCard(spool,hostId){
  const validBatchCount=Number.isSafeInteger(batchCount)&&batchCount>=0;
  const reportedDelivery=['available','no_receipt','stale'].includes(deliveryStatus);
  const acknowledgedBatches=reportedDelivery&&validBatchCount?num(batchCount)+staleDelivery:'Not reported';
- const facts=[['Oldest queued observation',age],['Last acknowledged delivery',lastDelivery],['Acknowledged batches (current spool)',acknowledgedBatches],['Pending batches',num(q.pending_batches)],['Queued bytes',num(q.queued_bytes)+' of '+num(q.capacity_bytes)],...(q.reserve&&q.reserve.reserve_bytes?[['Free-space reserve',num(q.reserve.reserve_bytes)+' bytes · '+(q.reserve.free_bytes==null?'free space not measured':num(q.reserve.free_bytes)+' free')],['Batches evicted for the reserve (cumulative)',num(q.reserve.evicted_batches)]]:[]),['Dropped batches (cumulative)',num(l.dropped_batches)],['Lost observations (cumulative)',num(l.lost_observations)],['Telemetry collected',date(spool.collected)]];
- return `<section class="card" data-spool-health="${esc(spool.status)}" data-spool-pressure="${esc(spool.pressure)}"><h3>Agent event spool</h3><p>${badge(spool.pressure)} <strong>${q.utilization_percent}%</strong> of capacity used${spool.status==='stale'?' · <strong>stale</strong> (telemetry is older than 15 minutes)':''}</p><dl class="server-facts">${facts.map(([k,v])=>`<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>${lost?`<div class="notice" role="status">Events have been lost on this server. Cumulative counts are kept until the agent resets them.<ul>${reasons}${l.unclassified_batches?`<li>unclassified: ${num(l.unclassified_batches)} batches</li>`:''}</ul></div>`:''}${spool.pressure==='warning'||spool.pressure==='critical'?`<div class="notice" role="alert">Spool use is ${esc(spool.pressure)}. Check <a href="${serverLink(hostId,'agent')}">Agent health</a> and the server's connection before the spool fills.</div>`:''}${note}</section>`;
+ const flow=spool.flow;
+ const rate=value=>value==null?'Awaiting comparable reports':num(value)+' observations/s';
+ const flowFacts=flow?[
+  ['Pending observations',num(flow.pending_observations)],['Ingest rate',rate(flow.ingest_per_second)],['Flush rate',rate(flow.flush_per_second)],
+  ['Retried batches',num(flow.retry_batches)],['Failed drains',num(flow.failed_drains)],
+  ...(flow.pressure_samples?.length?[['Recent usage (oldest first)',flow.pressure_samples.map(row=>num(row[1])+'%').join(' · ')]]:[]),
+  ['Agent report',date(flow.reported_at)],['Controller receipt',date(flow.received_at)],
+  ['Counter continuity',flow.clock_skew?'Clock mismatch — check time synchronization':flow.continuity],
+  ['Spool replacements',num(flow.replacements)],['Lost observations across tracked spools',num(flow.observed_lost_observations)],
+  ['Dropped batches across tracked spools',num(flow.observed_dropped_batches)],
+  ['Observations lost to reserve (included in capacity)',num(flow.reserve_lost_observations)]
+ ]:[];
+ const lag=delivery?.oldest_batch_delay_ms;
+ const facts=[['Oldest queued observation',age],['Oldest observation to acknowledgment',lag==null?'Not reported':num(lag)+' ms'+staleDelivery],...flowFacts,['Last acknowledged delivery',lastDelivery],['Acknowledged batches (current spool)',acknowledgedBatches],['Pending batches',num(q.pending_batches)],['Queued bytes',num(q.queued_bytes)+' of '+num(q.capacity_bytes)],...(q.reserve&&q.reserve.reserve_bytes?[['Free-space reserve',num(q.reserve.reserve_bytes)+' bytes · '+(q.reserve.free_bytes==null?'free space not measured':num(q.reserve.free_bytes)+' free')],['Batches evicted for the reserve (cumulative)',num(q.reserve.evicted_batches)]]:[]),['Dropped batches (cumulative)',num(l.dropped_batches)],['Lost observations (cumulative)',num(l.lost_observations)],['Telemetry collected',date(spool.collected)]];
+ return `<section class="card" data-spool-health="${esc(spool.status)}" data-spool-pressure="${esc(spool.pressure)}"><h3>Agent event spool</h3><p>${badge(spool.pressure)} <strong>${q.utilization_percent}%</strong> of capacity used${spool.status==='stale'?' · <strong>stale</strong> (check report age and clock synchronization)':''}</p><dl class="server-facts">${facts.map(([k,v])=>`<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>${lost?`<div class="notice" role="status">Events have been lost on this server. Cumulative counts are kept until the agent resets them.<ul>${reasons}${l.unclassified_batches?`<li>unclassified: ${num(l.unclassified_batches)} batches</li>`:''}</ul></div>`:''}${spool.pressure==='warning'||spool.pressure==='critical'?`<div class="notice" role="alert">Spool use is ${esc(spool.pressure)}. Check <a href="${serverLink(hostId,'agent')}">Agent health</a> and the server's connection before the spool fills.</div>`:''}${note}</section>`;
 }
 const serverFact=(label,value)=>`<div><dt>${label}</dt><dd>${esc(value??'Not reported')}</dd></div>`;
 
