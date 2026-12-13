@@ -362,7 +362,7 @@ def review(s,row,state,reason,actor,expected_updated):
         if job.payload.get('incident_id')==row.id and not job.payload.get('automatic'):
             supersede_request(s,row,job)
     for plan in s.scalars(select(Plan).where(Plan.incident_id==row.id,Plan.state.in_(['draft','approved']))):plan.state='superseded'
-    event(s,row.id,actor,'review',{'from':previous,'to':state,'reason':reason,'scan_id':row.scan_id,'verification':'manual_review'})
+    event(s,row.id,actor,'review',{'from':previous,'to':state,'reason':reason,'scan_id':row.scan_id,'verification':'manual_review','expected_updated':expected_updated})
     # Acknowledgement is not read/dismiss and leaves the notification unchanged.
     revision=repr(row.updated)
     if state in CLOSED_STATES and previous not in CLOSED_STATES:notify(s,row,'resolved',revision)
@@ -375,7 +375,7 @@ def review(s,row,state,reason,actor,expected_updated):
     audit(s,'security incident reviewed',row.id+' '+actor+' '+state)
 
 
-CASE_EVENT_KINDS=('assign','case-priority','case-link')
+CASE_EVENT_KINDS=('assign','case-priority','case-link','case-progress')
 CASE_LINK_KINDS=('ticket','recovery')
 CASE_LINK_LIMIT=20
 
@@ -387,10 +387,17 @@ def case_state(s,row,*,now=None):
     events=select(IncidentEvent).where(
         IncidentEvent.incident_id==row.id,IncidentEvent.kind.in_(CASE_EVENT_KINDS)
     ).order_by(IncidentEvent.created,IncidentEvent.id)
-    for entry in s.scalars(events):
+    # Older assignments have no revision. Preserve their relative timeline
+    # positions and replay all new edits by the shared case revision.
+    entries=list(s.scalars(events))
+    ordered=sorted(enumerate(entries),key=lambda pair:pair[1].details.get('expected_revision',pair[0]))
+    for _,entry in ordered:
         state['revision']+=1
         if entry.kind=='assign':
             state['owner']=entry.details.get('to','')
+        elif entry.kind=='case-progress':
+            if entry.details['scan_id']==getattr(row,'scan_id',None):
+                state['progress']=entry.details['to']
         elif entry.kind=='case-link':
             link=entry.details['link']
             state['links']=[item for item in state['links'] if item['id']!=link['id']]
@@ -424,6 +431,55 @@ def update_case_priority(s,row,severity,deadline,reason,actor,expected_revision)
     event(s,row.id,actor,'case-priority',{'from':previous,'to':updated,
         'reason':reason,'expected_revision':expected_revision})
     audit(s,'security incident case priority updated',row.id+' '+actor+' '+severity)
+
+
+def case_edit(s,row,expected_revision,scan_id,reason):
+    current=case_state(s,row)
+    if current['revision']!=expected_revision or row.scan_id!=scan_id:
+        raise CaseRevisionConflict('Case or detection changed. Refresh before saving')
+    if not 10<=len(reason.strip())<=4000:
+        raise ValueError('Provide a reason of 10–4000 characters')
+    return current
+
+
+def record_progress(s,row,body,actor):
+    current=case_edit(s,row,body.expected_revision,body.scan_id,body.reason)
+    if row.state in CLOSED_STATES or row.updated!=body.expected_updated:
+        raise CaseRevisionConflict('Review changed or case closed. Refresh before saving')
+    previous=current.get('progress','investigating')
+    if previous==body.progress:
+        raise ValueError('Recovery progress is unchanged')
+    if body.progress=='verified_recovered' and previous!='patched':
+        raise ValueError('Record the patch before verifying recovery')
+    event(s,row.id,actor,'case-progress',{'from':previous,'to':body.progress,
+        'expected_revision':body.expected_revision,'expected_updated':body.expected_updated,
+        'reason':body.reason.strip(),'scan_id':row.scan_id,'evidence_digest':digest(row.evidence),
+        'verification':'manual_review'})
+    audit(s,'security incident recovery progress recorded',row.id+' '+actor+' '+body.progress)
+
+
+def link_detection(s,row,body,actor):
+    from .db import Host
+    current=case_edit(s,row,body.expected_revision,body.scan_id,body.reason)
+    target=s.scalar(select(Incident).join(Host,Host.id==Incident.host_id).where(
+        Incident.id==body.related_id,Incident.host_id==body.related_host,Host.deleted_at==0))
+    if not target or target.host_id!=body.related_host or target.id!=body.related_id:
+        raise LookupError('Related incident not found')
+    if row.id==target.id:
+        raise ValueError('Choose another incident')
+    if target.scan_id!=body.related_scan:
+        raise CaseRevisionConflict('Related detection changed. Search again')
+    if len(current['links'])>=CASE_LINK_LIMIT:
+        raise ValueError(f'A case can have at most {CASE_LINK_LIMIT} links')
+    if any(item.get('incident_id')==target.id and item.get('scan_id')==target.scan_id
+           for item in current['links']):
+        raise ValueError('This detection is already linked')
+    link={'id':str(uuid.uuid4()),'kind':'detection','host_id':target.host_id,
+          'incident_id':target.id,'scan_id':target.scan_id,'evidence_digest':digest(target.evidence),
+          'source_scan_id':row.scan_id,'source_digest':digest(row.evidence)}
+    event(s,row.id,actor,'case-link',{'action':'add','link':link,'reason':body.reason.strip(),
+                                      'expected_revision':body.expected_revision})
+    audit(s,'security incident detection linked',row.id+' '+actor+' '+target.id)
 
 
 def case_link_url(url):
@@ -481,14 +537,14 @@ def assign(s,row,owner,reason,actor,expected_revision):
     if owner:
         user=s.get(User,owner)
         if not user or not user.enabled or user.role!='admin':raise ValueError('Owner must be an enabled administrator')
-    event(s,row.id,actor,'assign',{'from':current['owner'],'to':owner,'reason':reason})
+    event(s,row.id,actor,'assign',{'from':current['owner'],'to':owner,'reason':reason,'expected_revision':expected_revision})
     audit(s,'security incident assigned',row.id+' '+actor+' '+(owner or 'unassigned'))
 
 
-def add_note(s,row,note,actor):
+def add_note(s,row,note,actor,category='observation'):
     note=note.strip()
     if not 1<=len(note)<=4000:raise ValueError('Provide a note of 1–4000 characters')
-    event(s,row.id,actor,'note',{'note':note})
+    event(s,row.id,actor,'note',{'note':note,'category':category,'scan_id':row.scan_id})
     audit(s,'security incident note added',row.id+' '+actor)
 
 

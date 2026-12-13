@@ -649,7 +649,9 @@ Administrators can assign a scanner incident to an enabled administrator and app
 
 The **Incident case** dialog also lets administrators set a finding's severity and optional response deadline. The server computes overdue status, excludes resolved and false-positive findings, and records revision-checked changes in the audit log and timeline. Deadlines use whole Unix seconds and display in browser-local time. These fields do not change incident state, evidence or response authorization.
 
-Expand **Suppression records** in the same dialog to review an exact detection, create a time-limited record for this server or revoke a record with a reason. The controller rejects changed evidence on creation and stale records on revocation. Notifications and attention counts remain unchanged. See [incident case records](docs/checkpoints/343.md).
+Expand **Suppression records** in the same dialog to review an exact detection, create a time-limited record for this server or revoke a record with a reason. The controller rejects changed evidence on creation and stale records on revocation. Matching exceptions pause scanner notifications and reduce attention counts. Cases and overdue reminders stay visible. Changed evidence, expiry and revocation restore attention.
+
+Use **Recovery progress and related detections** to link recorded scans by SHA-256 and document a patch and subsequent verification. These manual records leave the incident state unchanged. See [incident case records](docs/checkpoints/343.md).
 
 Each server workspace includes an administrator **AI integration** pause/resume control.
 Pausing blocks new provider calls for that server, including queued security proposals,

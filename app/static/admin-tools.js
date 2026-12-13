@@ -820,7 +820,25 @@ const AdminTools=(()=>{
     <p id="incident-deadline-status" class="help">${deadlineStatus()}</p>
     <label>Reason<textarea name="reason" rows="3" required minlength="10" maxlength="4000"></textarea></label><button>Save case priority</button><p class="help" role="status"></p>
    </form>
-   <form id="incident-links-form"><h3>Tickets and recovery procedures</h3><p class="help">References for administrators. Mr Patchy never opens or acts on these links.</p><ul id="incident-links"></ul>
+   <details id="case-work"><summary>Recovery progress and related detections</summary>
+    <form id="case-progress"><p>Current progress <strong data-current></strong></p>
+     <p class="help">Record a manual review for scan ${esc(incident.scan_id)}. A new detection starts a new investigation. This does not run a patch or close the incident.</p>
+     <label>Milestone<select name="progress"></select></label>
+     <label>What did you change or verify?<textarea name="reason" required minlength="10" maxlength="4000"></textarea></label>
+     <button>Record progress</button><p class="help" role="status"></p>
+    </form>
+    <form id="case-search"><h3>Find related detections</h3>
+     <label>File SHA-256<input name="hash" required pattern="[a-f0-9]{64}" maxlength="64" value="${esc(incident.evidence?.sha256||'')}"></label>
+     <button>Search recorded scans</button><button type="button" hidden data-next>Next 50</button>
+     <p class="help" role="status"></p>
+    </form>
+    <form id="case-related" hidden>
+     <label>Recorded detection<select name="match" required></select></label>
+     <label>Why are these related?<textarea name="reason" required minlength="10" maxlength="4000"></textarea></label>
+     <button>Link detection</button><p class="help" role="status"></p>
+    </form>
+   </details>
+   <form id="incident-links-form"><h3>Linked detections, tickets and recovery procedures</h3><p class="help">References for administrators. Mr Patchy never opens or acts on these links.</p><ul id="incident-links"></ul>
     <div class="form-grid"><label>Type<select name="kind" required><option value="ticket">Ticket</option><option value="recovery">Recovery procedure</option></select></label>
     <label>Label<input name="label" required maxlength="200"></label></div>
     <label>URL<input name="url" type="url" required maxlength="2000" placeholder="https://"></label>
@@ -830,7 +848,7 @@ const AdminTools=(()=>{
     <p class="help">A matching exception pauses the scanner notice and removes the detection from attention counts. The incident stays open. A changed detection, expiry or revocation restores attention. Case deadlines still apply. Records never authorize a response.</p>
     <button type="button">Reload records</button><p role="status" class="help"></p><div data-records></div>
    </details>
-   <form id="incident-note-form"><h3>Add investigator note</h3><label>Note<textarea name="note" required maxlength="4000"></textarea></label><button>Add note</button><p class="help" role="status"></p></form>`);
+   <form id="incident-note-form"><h3>Add investigator note</h3><label>Category<select name="category"><option value="observation">Observation</option><option value="hypothesis">Hypothesis</option><option value="action">Action</option><option value="verification">Verification</option></select></label><label>Note<textarea name="note" required maxlength="4000"></textarea></label><button>Add note</button><p class="help" role="status"></p></form>`);
   incidentRecords($('#incident-records'),base,hostId,admins);
   const revision=modalRevision,owner=$('#incident-owner-form'),note=$('#incident-note-form');
   const priority=$('#incident-priority-form'),deadline=$('#incident-deadline-status');
@@ -838,7 +856,11 @@ const AdminTools=(()=>{
   const linkKind={ticket:'Ticket',recovery:'Recovery procedure'};
   const renderLinks=()=>{
    const current=state.links||[];
-   linkList.innerHTML=current.length?current.map(link=>`<li>${esc(linkKind[link.kind]||link.kind)}: <a href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(link.label)}</a> <button type="button" data-remove-link="${esc(link.id)}" aria-label="Remove ${esc(link.label)}">Remove</button></li>`).join(''):'<li class="help">No linked tickets or recovery procedures.</li>';
+   linkList.innerHTML=current.length?current.map(link=>link.kind==='detection'?
+    `<li>Detection on ${esc(hostName(link.host_id))} · scan ${esc(link.scan_id)} · from scan ${esc(link.source_scan_id)}
+      <details><summary>Evidence identifiers</summary><p class="wrap">Incident ${esc(link.incident_id)}<br>Evidence ${esc(link.evidence_digest)}<br>Source evidence ${esc(link.source_digest)}</p></details>
+      <button type="button" data-remove-link="${esc(link.id)}">Remove detection</button></li>`:
+    `<li>${esc(linkKind[link.kind]||link.kind)}: <a href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(link.label)}</a> <button type="button" data-remove-link="${esc(link.id)}" aria-label="Remove ${esc(link.label)}">Remove</button></li>`).join(''):'<li class="help">No linked detections, tickets or recovery procedures.</li>';
    linkList.querySelectorAll('[data-remove-link]').forEach(button=>button.onclick=async()=>{
     const reason=links.elements.namedItem('reason');
     if(reason.value.trim().length<10){linkStatus.textContent='Enter a reason of at least 10 characters to remove a link.';reason.focus();return;}
@@ -848,6 +870,59 @@ const AdminTools=(()=>{
    });
   };
   renderLinks();
+  const progress=$('#case-progress'),search=$('#case-search'),related=$('#case-related');
+  const milestones={investigating:'Investigating',patched:'Patched',verified_recovered:'Verified recovered'};
+  const displayProgress=()=>{
+   const current=state.progress||'investigating';
+   progress.querySelector('[data-current]').textContent=milestones[current];
+   progress.elements.progress.innerHTML=Object.entries(milestones)
+    .filter(([key])=>key!==current&&(key!=='verified_recovered'||current==='patched'))
+    .map(([key,label])=>`<option value="${key}">${label}</option>`).join('');
+   if(incident.state!=='open'&&incident.state!=='acknowledged'){
+    progress.querySelectorAll('select,textarea,button').forEach(input=>input.disabled=true);
+    progress.querySelector('[role=status]').textContent='Reopen the incident before recording progress.';
+   }
+  };
+  displayProgress();
+  progress.onsubmit=async event=>{
+   event.preventDefault();
+   const fields=new FormData(progress);
+   const saved=await run(progress.querySelector('button'),progress.querySelector('[role=status]'),()=>api(base+'/case/progress','PUT',{
+    scan_id:incident.scan_id,expected_updated:incident.updated,expected_revision:state.revision,
+    progress:fields.get('progress'),reason:fields.get('reason')
+   }),'Progress recorded.');
+   if(saved&&revision===modalRevision){state=saved;displayProgress();progress.elements.reason.value='';}
+  };
+  const next=search.querySelector('[data-next]'),status=search.querySelector('[role=status]');
+  let matches=[],generation=0;
+  const clearMatches=()=>{generation++;matches=[];related.hidden=next.hidden=true;status.textContent='';};
+  search.elements.hash.oninput=clearMatches;
+  const lookup=async offset=>{
+   clearMatches();
+   const request=generation;
+   status.textContent='Searching…';
+   try{
+    const data=await api('/security/indicators/'+encodeURIComponent(search.elements.hash.value)+'?offset='+offset);
+    if(request!==generation||revision!==modalRevision)return;
+    matches=data.items.filter(item=>item.id!==incident.id);
+    related.elements.match.innerHTML=matches.map((item,i)=>`<option value="${i}">${esc(hostName(item.host_id))} · ${esc(item.path)} · scan ${esc(item.scan_id)}</option>`).join('');
+    related.hidden=!matches.length;
+    status.textContent=matches.length?'Select a recorded detection.':'No other detections on this page.';
+    next.hidden=!data.more;
+    next.onclick=()=>lookup(offset+50);
+   }catch(error){if(request===generation&&revision===modalRevision)status.textContent=error.message;}
+  };
+  search.onsubmit=event=>{event.preventDefault();lookup(0);};
+  related.onsubmit=async event=>{
+   event.preventDefault();
+   const item=matches[related.elements.match.value];
+   if(!item)return;
+   const saved=await run(related.querySelector('button'),related.querySelector('[role=status]'),()=>api(base+'/case/detections','POST',{
+    scan_id:incident.scan_id,expected_revision:state.revision,related_id:item.id,related_host:item.host_id,
+    related_scan:item.scan_id,reason:related.elements.reason.value
+   }),'Detection linked.');
+   if(saved&&revision===modalRevision){state=saved;renderLinks();related.elements.reason.value='';}
+  };
   links.onsubmit=async event=>{
    event.preventDefault();
    const fields=new FormData(links);
@@ -871,7 +946,7 @@ const AdminTools=(()=>{
    }
   };
   note.onsubmit=async event=>{event.preventDefault();const d=new FormData(note);
-   const saved=await run(note.querySelector('button'),note.querySelector('[role=status]'),()=>api(base+'/notes','POST',{note:d.get('note')}),'Note added to the incident timeline.');
+   const saved=await run(note.querySelector('button'),note.querySelector('[role=status]'),()=>api(base+'/notes','POST',{note:d.get('note'),category:d.get('category')}),'Note added to the incident timeline.');
    if(saved&&revision===modalRevision)note.reset();};
  }
 
