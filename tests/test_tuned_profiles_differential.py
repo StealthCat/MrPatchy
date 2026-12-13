@@ -303,3 +303,26 @@ def test_random_profile_trees_match_tuned(tuned, tmp_path):
             shutil.rmtree(tmp_path)
             tmp_path.mkdir()
     assert counts['resolved'] >= RANDOM_CASES // 3 and counts['refused'] >= 50, counts
+
+
+def test_reduced_packaged_profiles_preserve_resolved_invocations(tmp_path):
+    from target import agent
+    shutil.copytree(PACKAGED, tmp_path / LIB[1:])
+    (tmp_path / ETC[1:]).mkdir(parents=True)
+    resolved=0
+    for name in sorted(p.name for p in PACKAGED.iterdir() if (p/'tuned.conf').is_file()):
+        capture=_capture(tmp_path,[name])
+        full=tp.evaluate(capture)
+        for path,entry in capture['files'].items():
+            if entry['type']!='file':
+                continue
+            text=agent.tuned_reduce(path,entry['text'].encode())
+            entry.update(text=text,readable=text is not None)
+        result=tp.evaluate(capture)
+        if not result['complete']:
+            assert not result['invocations']
+            continue
+        assert result['status']==full['status'],name
+        assert result['invocations']==full['invocations'],name
+        resolved+=int(result['status']=='resolved')
+    assert resolved>=10,resolved

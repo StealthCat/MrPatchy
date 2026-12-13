@@ -2763,6 +2763,9 @@ def validate(inventory,*,entry_limit=None):
         validate_cloud_init_scripts(inventory['cloud_init_scripts'], scope)
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
     if 'dkms_tree' in inventory:validate_dkms_tree(inventory['dkms_tree'],scope)
+    if 'tuned' in inventory:
+        from . import tuned_inventory
+        tuned_inventory.validate(inventory)
     if 'mercurial' in inventory:
         from . import mercurial_inventory
         mercurial_inventory.validate(inventory)
@@ -2939,7 +2942,7 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         # System Mercurial configuration (#1932 increment 2): hgrc and hgrc.d/*.rc; every hg invocation
                         # runs its [hooks] shell commands, loads its [extensions] and offers its ! shell aliases.
                         # Metadata and SHA-256 only.
-                        '/etc/mercurial',
+                        '/etc/mercurial','/etc/tuned','/usr/lib/tuned',
                         # kdump hook directories (#1538 increment 4): /etc/kdump/pre.d, post.d and emergency.d; the
                         # kdump-utils capture environment runs their executable entries as root after a kernel
                         # crash. Metadata and SHA-256 only.

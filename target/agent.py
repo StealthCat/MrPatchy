@@ -1626,6 +1626,7 @@ def parse_dbus_service(data):
 # give /usr/local (hg in /usr/local/bin or /usr/local/sbin) and /usr (hg in /usr/bin or /usr/sbin); /bin
 # and /sbin give / and are skipped. Metadata and SHA-256 only. Built-in only while no saved custom path
 # overlaps them, so a saved custom /usr, /usr/local or /usr/local/etc keeps its own walk.
+TUNED_ROOTS=('/etc/tuned','/usr/lib/tuned')
 MERCURIAL_PREFIX_ROOTS = ('/usr/local/etc/mercurial','/usr/etc/mercurial')
 # Explicit scope only: this inventory is not a complete enumeration of persistence.
 PERSISTENCE_ROOTS = ('/etc/systemd/system','/etc/cron.d','/etc/cron.daily',
@@ -1650,7 +1651,7 @@ PERSISTENCE_ROOTS = ('/etc/systemd/system','/etc/cron.d','/etc/cron.daily',
                      '/etc/exim4','/var/lib/exim4','/etc/exim',
                      '/etc/gdm3','/etc/gdm',
                      '/etc/pam.d',
-                     '/etc/security/namespace.d')+DBUS_SERVICE_DIRS
+                     '/etc/security/namespace.d')+DBUS_SERVICE_DIRS+TUNED_ROOTS
 PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/anacrontab',
                      '/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
                      '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/freshclam.conf',
@@ -1791,7 +1792,7 @@ def validate_custom_paths(paths):
     step_aside+=(DOVECOT_PROTOCOLS_DIR,)
     # The Mercurial prefix directories (#1932 increment 3) step aside the same way, so a saved custom
     # /usr, /usr/local or /usr/local/etc keeps its own walk.
-    step_aside+=MERCURIAL_PREFIX_ROOTS
+    step_aside+=MERCURIAL_PREFIX_ROOTS+TUNED_ROOTS
     selected=[p for p in PERSISTENCE_ROOTS if p not in step_aside]+list(PERSISTENCE_FILES)
     for value in paths:
         if promoted_custom_path(value):
@@ -2576,7 +2577,7 @@ def startup_package_queries(groups, deadline):
 def trim_startup_packages(report):
     """Optional package observations must never displace the file inventory."""
     inventory = report['persistence']
-    for key in ('mercurial', 'lvm_rpm', 'request_key_rpm', 'syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
+    for key in ('tuned', 'mercurial', 'lvm_rpm', 'request_key_rpm', 'syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
         if key in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory[key]
 
@@ -7374,6 +7375,89 @@ HG_ROOTS=('/etc/mercurial',)+MERCURIAL_PREFIX_ROOTS
 HG_BINARIES=tuple(d+'/hg' for d in ('/usr/local/bin','/usr/local/sbin','/usr/bin','/usr/sbin','/bin','/sbin'))
 
 
+TUNED_STATE=('/etc/tuned/active_profile','/etc/tuned/profile_mode','/etc/tuned/post_loaded_profile')
+
+
+TUNED_MAIN='/etc/tuned/tuned-main.conf'
+
+
+def tuned_rules(path):
+    return path=='/etc/tuned/recommend.conf' or re.fullmatch(r'/(?:etc|usr/lib)/tuned/recommend\.d/[A-Za-z0-9_.-]+',path)
+
+
+def tuned_input(path):
+    return path in TUNED_STATE or path==TUNED_MAIN or tuned_rules(path) or re.fullmatch(r'/(?:etc|usr/lib)/tuned/[A-Za-z0-9_.-]+/tuned\.conf',path)
+
+
+def tuned_reduce(path,data):
+    """Discard plugin settings and refuse dynamic values before transport."""
+    import configparser
+    if len(data)>65536 or b'\0' in data:return None
+    try:
+        text=data.decode('utf8')
+        if path in TUNED_STATE:
+            value=text.strip()
+            return value if re.fullmatch(r'[A-Za-z0-9_. \t-]{0,1024}',value) else None
+        parser=configparser.ConfigParser(delimiters=('=',),inline_comment_prefixes=('#',),strict=False)
+        parser.optionxform=str
+        if path==TUNED_MAIN:
+            parser.read_string('[global]\n'+text)
+            if parser.sections()!=['global'] or parser.defaults():return None
+            auto=parser.getboolean('global','recommend_command',fallback=True)
+            priority=parser.getint('global','default_instance_priority',fallback=0)
+            return str(int(auto))+':'+str(priority) if abs(priority)<10**9 else None
+        parser.read_string(text)
+        if parser.defaults() or len(parser.sections())>128:return None
+        lines=[]
+        if tuned_rules(path):
+            # Conditions stay unknown. Never read paths named by rules, transmit
+            # their patterns or invoke programs that gather host facts.
+            for section in parser.sections():
+                if not re.fullmatch(r'[a-zA-Z0-9_.-]+(?:,[a-zA-Z0-9_.-]+)?',section) or len(section)>128:return None
+                lines.append('['+section+']')
+                for n,(key,pattern) in enumerate(parser.items(section,raw=True)):
+                    if key.startswith('/'):return None
+                    if key.startswith('process'):key='process'+str(n)
+                    elif key not in ('virt','system','chassis_type','syspurpose_role'):continue
+                    if len(pattern)>256:return None
+                    flags=re.IGNORECASE if key in ('chassis_type','syspurpose_role') else 0 if key.startswith('process') else re.DOTALL
+                    try:re.compile(pattern,flags)
+                    except (re.error,RecursionError,OverflowError):return None
+                    lines.append(key+'=unknown')
+            return '\n'.join(lines)
+        for section in parser.sections():
+            if not re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}',section):return None
+            lines.append('['+section+']')
+            for key,value in parser.items(section,raw=True):
+                clean=value.replace('${i:PROFILE_DIR}','')
+                if '$' in clean or '{f:' in clean or '\\' in value:return None
+                if key in ('cpuinfo_regex','uname_regex'):
+                    if len(value)>256:return None
+                    try:re.compile(value,re.MULTILINE)
+                    except (re.error,RecursionError,OverflowError):return None
+                    value='conditional'
+                elif key in ('script','script_pre','script_post'):
+                    if not re.fullmatch(r'(?:\$\{i:PROFILE_DIR\})?[a-zA-Z0-9_./+-]{1,512}',value):return None
+                elif key in ('include','drop','enabled','replace','type','priority'):
+                    if not re.fullmatch(r'[A-Za-z0-9_.,; +-]{0,256}',value):return None
+                else:continue
+                lines.append(key+'='+value)
+        return '\n'.join(lines)
+    except (ValueError,configparser.Error):return None
+
+
+def tuned_capture(report,captured,deadline):
+    if not captured or not set(TUNED_ROOTS).issubset(report['scope']):return
+    if len(captured)>64 or time.monotonic()>deadline:return
+    files={p:tuned_reduce(p,b) for p,b in captured.items()}
+    if len(json.dumps(files))>131072:return
+    md5={p:package_md5(b).hexdigest() for p,b in captured.items()}
+    rpm=_bridge().rpm_backend()
+    packages=(startup_file_rpm(md5,deadline,md5.__contains__,64) if rpm else dpkg_evidence(md5,deadline,64))
+    report['tuned']={'files':files,'backend':'rpm' if rpm else 'dpkg','packages':packages,
+                     'installed':True if os.path.isfile('/usr/sbin/tuned') else None}
+
+
 def hg_reduce(data):
     """Keep structural markers for the system contract. Never send command bodies or auth settings."""
     if len(data)>65536 or b'\0' in data:return None
@@ -7475,6 +7559,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
     startup_md5={}
     ifplugd_md5={}
     hg_data={};hg_dirs=set();hg_size=0
+    tuned_data={};tuned_size=0
 
     def record_hg_directory(path,fd):
         if len(hg_dirs)<=256 and any(str(path)==r or str(path).startswith(r+'/') for r in HG_ROOTS):
@@ -7512,11 +7597,12 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         runit_directories['entries'].append({'path': path_text, 'mode': stat.S_IMODE(os.fstat(fd).st_mode)})
 
     def capture(directory_fd,directory,name):
-        nonlocal entry_bytes,hg_size
+        nonlocal entry_bytes,hg_size,tuned_size
         path=directory/name;fd=None;form=cron_format(path) if cron_jobs else None;at_name=at_job_name(path) if cron_jobs else None;anacron=cron_jobs and str(path)==ANACRONTAB;tcpw=cron_jobs and str(path) in TCP_WRAPPERS_FILES;kdump=cron_jobs and str(path)==KDUMP_CONF;request_key=cron_jobs and request_key_reads(str(path));autofs=cron_jobs and str(path)==AUTOFS_MASTER;clamav=clamav_tool(str(path)) if cron_jobs else None;lvm=cron_jobs and lvm_reads(str(path));rsnapshot=cron_jobs and str(path)==RSNAPSHOT_CONF;content=bytearray() if form or at_name or anacron or tcpw or kdump or request_key or autofs or clamav or lvm or rsnapshot else None
         hg=cron_jobs and hg_size<1048576 and (any(str(path).startswith(r+'/') for r in HG_ROOTS) or
             (str(path).endswith(('.rc','/hgrc')) and any(str(path)==p or str(path).startswith(p+'/') for p in paths)))
-        if hg and content is None:content=bytearray()
+        tuned=cron_jobs and tuned_size<1048576 and len(tuned_data)<64 and tuned_input(str(path))
+        if (hg or tuned) and content is None:content=bytearray()
         dovecot=cron_jobs and dovecot_reads(str(path))
         if dovecot and content is None:content=bytearray()
         autofs_config=cron_jobs and autofs_config_reads(str(path))
@@ -7696,6 +7782,9 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 report['request_key_order'].append(str(path))
             if request_key and row['kind']=='regular':
                 request_key_md5[str(path)]=package_md5(bytes(content)).hexdigest()
+            if tuned and row['kind']=='regular' and len(content)<=65536:
+                tuned_data[str(path)]=bytes(content)
+                tuned_size+=len(content)
             if hg and row['kind']=='regular' and len(content)<=65536:
                 hg_data[str(path)]=bytes(content)
                 hg_size+=len(content)
@@ -7738,7 +7827,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 if value in scope and value not in paths:dbus_service_files(report,deadline,gap,capture,value,cron_jobs)
                 continue
             # A saved custom path at, inside or above it walks the Mercurial prefix directory instead.
-            if value in MERCURIAL_PREFIX_ROOTS and (value not in scope or value in paths):continue
+            if value in MERCURIAL_PREFIX_ROOTS+TUNED_ROOTS and (value not in scope or value in paths):continue
             # A saved custom path at, inside or above it walks the generated Exim directory instead.
             if value==EXIM_GENERATED_ROOT and (value not in scope or value in paths):continue
             # Saved custom paths this root now covers keep their own traversal depth.
@@ -7825,6 +7914,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         if len(json.dumps(alternate))<=196608:report['fail2ban_alternate']=alternate
     if support_reports:report["fail2ban_support"]=support_reports
     if action_reports:report["fail2ban_actions"]=action_reports
+    if tuned_data:tuned_capture(report,tuned_data,deadline)
     if hg_data:hg_capture(report,hg_data,hg_dirs,deadline)
     if request_key_md5:
         if _bridge().rpm_backend():

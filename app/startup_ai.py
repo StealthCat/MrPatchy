@@ -167,6 +167,10 @@ def file_review(s, host_id, inventory):
                                 'root': service.get('run_as') in ('root','0') if service.get('run_as') not in
                                 (None,'per_unit') and service['runs'] is True else None,
                                 'assumes_default_configuration': True}
+    tuned_review = {}
+    if reviewed['coverage'] != 'unavailable' and 'tuned' in inventory:
+        from . import tuned_inventory
+        tuned_review = tuned_inventory.review(inventory)
     hg_review = {}
     if reviewed['coverage'] != 'unavailable' and 'mercurial' in inventory:
         from .mercurial_inventory import review
@@ -203,6 +207,8 @@ def file_review(s, host_id, inventory):
             compact['collectd_programs'] = collectd[item['path']]
         if cups and item['path'] in ('/etc/cups/printers.conf','/etc/cups/cups-files.conf'):
             compact['cups_backends'] = cups
+        if item['path'] in tuned_review:
+            compact['tuned'] = tuned_review[item['path']]
         if item['path'] in hg_review and len(item['path'])<=512:
             compact['mercurial'] = hg_review[item['path']]
         if item['path'] in lvm_review:

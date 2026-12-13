@@ -188,6 +188,8 @@ _MECHANISMS: tuple[dict[str, Any], ...] = (
      'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/rsnapshot.conf'),)},
     {'id': 'git_system', 'label': 'System git aliases, pagers, helpers, hooks and drivers', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata', 'locations': (_loc('/etc/gitconfig'),)},
+    {'id': 'tuned', 'label': 'TuneD system profiles', 'trigger': 'event', 'scope': 'system',
+     'parse': 'metadata', 'locations': (_loc('/etc/tuned'), _loc('/usr/lib/tuned'))},
     {'id': 'mercurial_system', 'label': 'System Mercurial hooks, extensions and shell aliases', 'trigger': 'event',
      'scope': 'system', 'parse': 'metadata',
      'locations': (_loc('/usr/local/etc/mercurial'), _loc('/usr/etc/mercurial'), _loc('/etc/mercurial'))},
