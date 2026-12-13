@@ -37,7 +37,10 @@ const RolloutRings=(()=>{
     ${plan.blockers.length?list(plan.blockers):''}${targets}
     ${plan.excluded.length?'<h3>Excluded entries</h3>'+list(plan.excluded.map(e=>e.ring+' · '+e.entry+' — '+e.reason.replaceAll('_',' '))):''}
     <h3>Availability limits</h3>
+    <p class="help">Existing outages, contact older than two minutes and active holds count once per server. This preview does not reserve capacity or confirm application health.</p>
+    ${Object.keys(plan.unavailable||{}).length?list(Object.entries(plan.unavailable).map(([id,reason])=>id+' · '+reason.replaceAll('_',' '))):''}
     ${plan.limits.length?list(plan.limits.map(l=>l.scope+' '+l.name+' — '+l.status+' · '+plural(l.members.length,'member')+
+     (Array.isArray(l.unavailable)?' · '+l.unavailable.length+' unavailable · '+(l.remaining==null?'remaining capacity unknown':l.remaining+' remaining'):'')+
      (l.unknown_membership.length?' · unknown membership for '+l.unknown_membership.join(', '):'')+
      l.violations.map(v=>' · '+v.ring+' — '+v.reason).join(''))):'<p>None configured.</p>'}
     <details><summary>Plan digest</summary><code>${esc(plan.digest)}</code></details>`;

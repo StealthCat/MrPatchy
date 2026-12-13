@@ -69,6 +69,8 @@ module.exports=async(page,capture)=>{
  await preview.getByText('Availability limits',{exact:true}).waitFor();
  assert.ok((await preview.textContent()).includes(hosts[0].id));
  assert.match(await preview.textContent(),/site dc1/);
+ assert.match(await preview.textContent(),/unavailable · (remaining capacity unknown|[0-9]+ remaining)/);
+ assert.match(await preview.textContent(),/does not reserve capacity/);
  await preview.locator('summary').click();
  assert.match(await preview.locator('code').textContent(),/^[a-f0-9]{64}$/);
  const viewport=page.viewportSize();
