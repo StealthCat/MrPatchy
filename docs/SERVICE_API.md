@@ -32,7 +32,8 @@ server IDs. The returned scope lists the selection. Disabled or deleted servers 
 the list and their individual routes return 403. Re-enabling a selected server restores its
 visibility. Rotation copies the exact selection. Issue a new token to change it. Missing or
 inconsistent scope records deny access and rotation. Treat token IDs as opaque strings.
-Service tokens cannot write, queue work, approve changes or use routes outside the allowlist.
+Only tokens issued with the optional refresh grant can queue a repository refresh.
+Service tokens cannot install packages, approve changes or edit configuration.
 Every accepted call records the public token ID and the route template in the audit log.
 
 ## Errors
@@ -123,9 +124,25 @@ Reports the endpoint agent's local event spool for one server. Returns a JSON ob
 | `loss` | object | when counters were collected | Dropped batches and lost observations. |
 | `thresholds` | object | when counters were collected | Warning and critical utilization percentages. |
 
+## Optional repository refresh grant
+
+Set allow_refresh to true and supply host_ids when issuing a token. The returned
+scope adds POST to methods and lists the permitted path in post_routes. Existing
+tokens keep their read permissions. Rotation preserves the grant and selection.
+
+Submit POST /api/hosts/{host_id}/actions/refresh with no query parameters and
+an empty body or empty JSON object. Send a single Idempotency-Key header with
+8–128 ASCII letters, digits, periods, underscores, colons or hyphens. A 200
+response contains job_id. The job checks inventory and repository metadata.
+It cannot patch or reboot. Lifecycle, trust, quarantine and queue limits apply.
+
+Retry with the same token, server and key for up to 24 hours. A replay returns
+the original job ID and Idempotency-Replayed set to true. Reusing that key for
+a different server returns 422. A successor token has its own key namespace.
+Revocation, expiration and loss of scope prevent queued work from starting.
+An already running refresh can finish. A 200 response confirms submission only.
+
 ## Out of scope for version 1
 
-- Writes, queued actions, approvals and idempotent submissions. Durable idempotency for host
-  queue actions is tracked separately (#2478) and is not yet available to service tokens.
-- Dynamic group membership and write access.
+- Patches, approvals, configuration changes and dynamic group membership.
 - A response header that names the contract version.

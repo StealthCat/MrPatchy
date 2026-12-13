@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.295.0"
+APP_VERSION = "1.296.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -164,7 +164,8 @@ def role_dependency(role,self_service=False):
 
 def authenticate_service(request, minimum):
     route_path=getattr(request.scope.get('route'),'path',None)
-    if minimum!='viewer' or request.method!='GET' or route_path not in service_tokens.READ_ROUTES:
+    refresh=minimum=='operator' and request.method=='POST' and route_path==service_tokens.REFRESH_ROUTE
+    if not refresh and (minimum!='viewer' or request.method!='GET' or route_path not in service_tokens.READ_ROUTES):
         service_tokens.denied_route()
         raise HTTPException(403,'Service token cannot access that route')
     with Session() as s:
@@ -187,9 +188,17 @@ def authenticate_service(request, minimum):
                 audit(s,'service token denied',f'{token_id} deleted server access')
                 s.commit()
                 raise HTTPException(403,'Deleted server records require administrator access')
+        if refresh and not service_tokens.refresh_allowed(s,token_id,host_id):
+            audit(s,'service token denied',f'{token_id} refresh requires a grant')
+            s.commit()
+            raise HTTPException(403,'Service token cannot access that route')
         if not service_tokens.record_use(s,token_id,route_path):
             raise HTTPException(401,'Invalid service token')
-        return {'username':f'service-token:{token_id}','role':'viewer','mfa':False,'service_hosts':allowed}
+        identity={'username':f'service-token:{token_id}','role':'viewer','mfa':False,'service_hosts':allowed}
+        if refresh:
+            request.state.actor=identity['username']
+            identity['refresh_token_id']=token_id
+        return identity
 
 
 def authenticate(request:Request,minimum):
@@ -1346,25 +1355,43 @@ def enroll(token:str,request:Request):
         return PlainTextResponse(body)
 def enqueue_host_action(host_id,action,request=None,user=None,response=None):
     key=request.headers.get(idempotency_store.HEADER) if request is not None else None
+    grant=(user or {}).get('refresh_token_id')
+    if grant:
+        if action!='refresh':raise HTTPException(403,'Invalid service action')
+        if len(request.headers.getlist(idempotency_store.HEADER))!=1:
+            raise HTTPException(422,'Supply one Idempotency-Key header')
+        action='service-refresh'
     def queue(before_commit=None):
         with Session() as s:
             h=host_or_404(s,host_id)
             if not h.fingerprint: raise HTTPException(400,'Pin the host fingerprint first')
+            if grant:
+                if not service_tokens.refresh_allowed(s,grant,h.id):
+                    raise HTTPException(403,'Service token cannot access that route')
+                payload={'_service_token':grant,'_actor':user['username']}
+                return {'job_id':worker.enqueue(s,h.id,action,payload,before_commit=before_commit)}
             return {'job_id':worker.enqueue(s,host_id,action,before_commit=before_commit)}
     if key is None:return queue()
     # Durable replay (#2478): the record commits with the job, so only accepted work is remembered.
-    keyed=idempotency_store.prepare('user:'+user['username'],key,'host-action:'+action,[host_id])
+    identity='service:'+grant if grant else 'user:'+user['username']
+    keyed=idempotency_store.prepare(identity,key,'host-action:'+action,[host_id])
     result,replayed=idempotency_store.run(keyed,queue)
     if replayed:
         # A receipt is not permission to bypass a later change in server state (#2478).
         with host_lifecycle.activity([host_id],'queue'), Session() as s:
             h=host_or_404(s,host_id)
             if not h.fingerprint:raise HTTPException(400,'Pin the host fingerprint first')
-            worker.ensure_queue_capacity(s,host_id)
+            if grant:
+                if not service_tokens.refresh_allowed(s,grant,h.id):
+                    raise HTTPException(403,'Service token cannot access that route')
+            else:worker.ensure_queue_capacity(s,host_id)
         response.headers[idempotency_store.REPLAYED_HEADER]='true'
     return result
 @app.post('/api/hosts/{host_id}/actions/refresh')
-def host_refresh(host_id:str,request:Request,response:Response,user=Depends(operator_user)): return enqueue_host_action(host_id,'refresh',request,user,response)
+def host_refresh(host_id:str,request:Request,response:Response,user=Depends(operator_user),body:dict|None=None):
+    if user.get('refresh_token_id') and (body or request.query_params):
+        raise HTTPException(422,'Service refresh accepts no parameters')
+    return enqueue_host_action(host_id,'refresh',request,user,response)
 @app.post('/api/hosts/{host_id}/actions/{action}')
 def host_action(host_id:str,action:str,request:Request,response:Response,user=Depends(admin_user)):
     if action not in ['deploy','repair','rotate-key']: raise HTTPException(404,'Unknown action')

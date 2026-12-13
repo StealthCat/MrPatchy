@@ -864,6 +864,17 @@ def execute_locked(job_id):
                 from . import incidents
                 incidents.record(s,h.id,job.id,result)
                 job.output=json.dumps({'state':result.get('state'),'findings':len(result.get('findings',[]))})
+            elif job.action=='service-refresh':
+                from . import service_tokens
+                grant=job.payload.get('_service_token')
+                if not h.fingerprint or not service_tokens.refresh_allowed(s,grant,h.id):
+                    job.state='cancelled'
+                    job.output='Service refresh permission or server trust is no longer valid'
+                    audit(s,'service refresh cancelled',job.id+' '+h.id)
+                    s.commit()
+                    return
+                audit(s,'service refresh dispatched',grant+' '+job.id+' '+h.id)
+                job.output=update_repos(s,h)
             elif job.action=='refresh': job.output=update_repos(s,h)
             elif job.action in ('patch','repository','key','repair'):
                 if job.action=='patch':
@@ -1017,7 +1028,7 @@ def execute_locked(job_id):
             job.output=(str(e)+'\n'+receipt).encode()[:48000].decode(errors='ignore')
             if h:
                 h.error=str(e)[:4000]
-                if job.action=='refresh': h.repo_error=str(e)[:16000]
+                if job.action in ('refresh','service-refresh'): h.repo_error=str(e)[:16000]
             audit(s,('uncertain ' if uncertain else 'failed ')+job.action,(job.id+' ' if uncertain else '')+str(e)[:4000])
         from . import job_notifications
         job_notifications.publish_outcome_safely(s,job)
@@ -1434,9 +1445,9 @@ def _loop(reporter):
                         event_schedule.full((h.id for h in hosts),active_polls,polls)
                         for h in hosts:
                             if h.state!='enrolling' and bool(h.inventory) and now-h.last_repo>config(s)['repo_minutes']*60:
-                                existing=s.scalar(select(Job).where(Job.host_id==h.id,Job.action=='refresh',Job.state.in_(['queued','running'])))
+                                existing=s.scalar(select(Job).where(Job.host_id==h.id,Job.action.in_(['refresh','service-refresh']),Job.state.in_(['queued','running'])))
                                 # Failure backoff is independent of last successful refresh.
-                                latest=s.scalar(select(Job).where(Job.host_id==h.id,Job.action=='refresh').order_by(Job.created.desc()))
+                                latest=s.scalar(select(Job).where(Job.host_id==h.id,Job.action.in_(['refresh','service-refresh'])).order_by(Job.created.desc()))
                                 if not existing and (not latest or now-latest.created>300):
                                     # A full per-server queue must not abort the fleet-wide tick.
                                     try:

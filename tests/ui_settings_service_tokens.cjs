@@ -89,11 +89,14 @@ module.exports=async(page,capture=async()=>{})=>{
  await page.getByText('Select between 1 and 100 enabled servers.').waitFor();
  const choice=form.locator('[name=host_id]').first();
  await choice.check();
+ await form.locator('[name=allow_refresh]').check();
  const host=await choice.inputValue();
  const scopedResponse=page.waitForResponse(r=>r.url().endsWith('/api/settings/service-tokens')&&r.request().method()==='POST');
  await form.getByRole('button',{name:'Issue token'}).click();
  const scoped=await (await scopedResponse).json();
  assert.deepEqual(scoped.scope.host_ids,[host]);
+ assert.deepEqual(scoped.scope.post_routes,['/api/hosts/{host_id}/actions/refresh']);
+ await page.getByText('Repository refresh allowed',{exact:true}).waitFor();
  const hosts=await page.evaluate(async token=>(await (await fetch('/api/hosts',{headers:{Authorization:'Bearer '+token},credentials:'omit'})).json()).map(h=>h.id),scoped.token);
  assert.deepEqual(hosts,[host]);
  await page.locator('#service-token-done').click();
