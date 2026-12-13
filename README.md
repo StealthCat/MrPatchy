@@ -404,6 +404,8 @@ Administrators can open **File status** from fleet or server navigation and the 
 
 Startup Files reviews [Exim command sites](docs/checkpoints/1887.md) in Debian and RPM configurations. Look up static executable paths, configured accounts, router references, source lines and local package evidence. Command arguments and expansion bodies are withheld. Process overrides and missing observations limit what can be inferred about live mail delivery.
 
+For [HAProxy](docs/checkpoints/1555.md), review the service command, account and drop-ins beside program, health-check and Lua entries. The view flags alternate files, check-only mode and unavailable manager settings.
+
 Startup Files evaluates strongSwan updown hooks using observed daemon identity, configured address matches and local package evidence. Missing evidence leaves assumptions and coverage gaps visible. Manual advisory reviews use hook types and daemon flags. See [IPsec collection limits](docs/checkpoints/1624.md).
 
 Startup Files shows cloud-init script eligibility in name order under the default per-boot, per-instance and per-once directories. Updated agents report local package comparisons for captured regular scripts, fixed marker state and skipped entries. Explicit advisory requests can include script frequency and order without file contents. Execution depends on the enabled final modules. See [collection limits](docs/checkpoints/1271.md).

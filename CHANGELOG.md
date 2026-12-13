@@ -1,3 +1,7 @@
+## 1.278.0 — 2026-12-13
+
+1. [PR #3084](https://github.com/StealthCat/MrPatchy/pull/3084) — Review the HAProxy service command, manager drop-ins, configured account, environment file order and local package evidence. Distinguish packaged assumptions and check-only mode. Include counts and gaps in advisory review.
+
 ## 1.277.0 — 2026-12-13
 
 1. [PR #3082](https://github.com/StealthCat/MrPatchy/pull/3082) — Show Exim command sites, configured accounts, router references and local package evidence. Withhold arguments and expansion bodies, show process override and collection limits, and provide bounded advisory classifications.
