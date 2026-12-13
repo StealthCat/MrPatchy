@@ -167,6 +167,15 @@ def file_review(s, host_id, inventory):
                                 'root': service.get('run_as') in ('root','0') if service.get('run_as') not in
                                 (None,'per_unit') and service['runs'] is True else None,
                                 'assumes_default_configuration': True}
+    lvm_review = {}
+    if reviewed['coverage'] != 'unavailable' and ('lvm_dpkg' in inventory or 'lvm_rpm' in inventory):
+        from .startup_inventory import lvm_view
+        evidence = lvm_view(inventory)['provenance']
+        for origin in evidence['settings']:
+            path = origin['configured_in']
+            if path and len(path)<=512 and origin['setting'] in evidence['review']:
+                lvm_review.setdefault(path, []).append({k:origin[k] for k in (
+                    'setting','kind','changed_from_default','file_provenance')})
     jail_view = alternate_view = None
     alternate = (inventory or {}).get("fail2ban_alternate", {}).get("root") if reviewed["coverage"] != "unavailable" else None
     for item in reviewed['items'][:20]:
@@ -190,6 +199,8 @@ def file_review(s, host_id, inventory):
             compact['collectd_programs'] = collectd[item['path']]
         if cups and item['path'] in ('/etc/cups/printers.conf','/etc/cups/cups-files.conf'):
             compact['cups_backends'] = cups
+        if item['path'] in lvm_review:
+            compact['lvm_review'] = lvm_review[item['path']][:32]
         if item['path'] in key_rules:
             compact['request_key'] = key_rules[item['path']]
         if item['path'] in log_programs:

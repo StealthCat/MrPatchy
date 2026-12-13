@@ -2524,7 +2524,7 @@ def startup_package_queries(groups, deadline):
 def trim_startup_packages(report):
     """Optional package observations must never displace the file inventory."""
     inventory = report['persistence']
-    for key in ('request_key_rpm', 'syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
+    for key in ('lvm_rpm', 'request_key_rpm', 'syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
         if key in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory[key]
 
@@ -2537,10 +2537,14 @@ _REQUEST_RPM_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9+._-]*\t[0-9]+:[A-Za-z0-9+._
 
 
 def request_key_rpm(digests, deadline):
-    """Retain only RPM ownership and digest rows for the hashed request-key files."""
+    return startup_file_rpm(digests,deadline,request_key_reads,REQUEST_KEY_DPKG_FILES)
+
+
+def startup_file_rpm(digests,deadline,accepts,limit):
+    """Retain only ownership and digest rows for the hashed files in this scope."""
     files = [{'path': path, 'md5': digests[path]} for path in sorted(digests)]
     failure = {'files': files, 'search': None, 'packages': None, 'error': 'query_failed'}
-    if len(files) > REQUEST_KEY_DPKG_FILES:
+    if len(files) > limit:
         return {**failure, 'error': 'too_many_files'}
     stop = min(deadline, time.monotonic() + 3)
 
@@ -2561,7 +2565,7 @@ def request_key_rpm(digests, deadline):
     packages = None
     try:
         for path in sorted(digests):
-            if not request_key_reads(path) or any(c in path for c in '\r\n\t'):
+            if not accepts(path) or any(c in path for c in '\r\n\t'):
                 return failure
             out, code = query('-qf', REQUEST_RPM_OWNER_FORMAT, [path])
             if code:
@@ -2889,6 +2893,12 @@ LVM_TAG_FILES = 64
 def lvm_tag_file(path):
     match=LVM_TAG_NAME.fullmatch(path[len(LVM_TAG_ROOT)+1:]) if path.startswith(LVM_TAG_ROOT+'/') else None
     return match is not None and not match.group(1).startswith('-') and match.group(1) not in ('.','..')
+
+
+def lvm_package_evidence(digests,deadline):
+    if _bridge().rpm_backend():
+        return {'lvm_rpm':startup_file_rpm(digests,deadline,lvm_reads,LVM_DPKG_FILES)}
+    return {'lvm_dpkg':dpkg_evidence(digests,deadline,LVM_DPKG_FILES)}
 
 
 def lvm_reads(path):
@@ -7664,8 +7674,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
             report['request_key_rpm']=request_key_rpm(request_key_md5,deadline)
         else:
             report['request_key_dpkg']=request_key_dpkg(request_key_md5,deadline)
-    if lvm_md5 and not _bridge().rpm_backend():
-        report['lvm_dpkg']=dpkg_evidence(lvm_md5,deadline,LVM_DPKG_FILES)
+    if lvm_md5:report.update(lvm_package_evidence(lvm_md5,deadline))
     if autofs_md5 and not _bridge().rpm_backend():
         report['autofs_dpkg']=dpkg_evidence(autofs_md5,deadline,AUTOFS_DPKG_FILES)
     if syslog_ng_md5 and '/etc/syslog-ng/syslog-ng.conf' in syslog_ng_md5:

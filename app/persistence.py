@@ -263,13 +263,16 @@ def _dpkg_output(value):
 
 
 def validate_request_key_rpm(report, entries):
+    _validate_file_rpm(report,{e['path'] for e in entries if 'request_key' in e},REQUEST_KEY_DPKG_FILES,'request-key RPM')
+
+
+def _validate_file_rpm(report,expected,limit,label):
     from . import rpm_provenance
-    expected = {e['path'] for e in entries if 'request_key' in e}
-    message = 'Invalid request-key RPM evidence'
+    message = 'Invalid '+label+' evidence'
     if not isinstance(report, dict) or set(report) != REQUEST_KEY_DPKG_KEYS:
         raise ValueError(message)
     if report['error'] is not None:
-        _validate_dpkg(report, expected, REQUEST_KEY_DPKG_FILES, 'request-key RPM')
+        _validate_dpkg(report, expected, limit, label)
         return
     searches = report['search']
     if not isinstance(searches, list) or len(searches) != len(expected):
@@ -286,7 +289,7 @@ def validate_request_key_rpm(report, entries):
         owners.update(parsed['owners'])
     # Validate the common digest envelope independently of the per-path RPM queries.
     empty = {'stdout': '', 'stderr': '', 'returncode': 0}
-    _validate_dpkg({**report, 'search': empty}, expected, REQUEST_KEY_DPKG_FILES, 'request-key RPM')
+    _validate_dpkg({**report, 'search': empty}, expected, limit, label)
     packages = report['packages']
     if bool(owners) != (packages is not None) or len(owners) > 128:
         raise ValueError(message)
@@ -2773,6 +2776,9 @@ def validate(inventory,*,entry_limit=None):
         if 'request_key_dpkg' in inventory:raise ValueError('Mixed request-key package evidence')
         validate_request_key_rpm(inventory['request_key_rpm'],entries)
     if 'request_key_dpkg' in inventory:validate_request_key_dpkg(inventory['request_key_dpkg'],entries)
+    if 'lvm_rpm' in inventory:
+        if 'lvm_dpkg' in inventory:raise ValueError('Conflicting LVM package evidence')
+        _validate_file_rpm(inventory['lvm_rpm'],{e['path'] for e in entries if 'lvm' in e},LVM_DPKG_FILES,'LVM RPM')
     if 'lvm_dpkg' in inventory:validate_lvm_dpkg(inventory['lvm_dpkg'],entries)
     if 'autofs_dpkg' in inventory:validate_autofs_dpkg(inventory['autofs_dpkg'],entries)
 
