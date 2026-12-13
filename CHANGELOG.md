@@ -1,3 +1,7 @@
+## 1.261.0 — 2026-12-13
+
+1. [PR #3047](https://github.com/StealthCat/MrPatchy/pull/3047) — Administrators can inspect exposure resolution times, drill down by outcome and export the summary and current page. The report distinguishes version evidence, unknown or stale observations and last reported reboot requirements. Service restart effectiveness remains unverified.
+
 ## 1.260.0 — 2026-12-13
 
 1. [PR #3045](https://github.com/StealthCat/MrPatchy/pull/3045) — Administrators can query active group membership and exact SHA-256 evidence in retained incidents and file trust observations. Results include bounded historical samples. Exporting a page as JSON rechecks access and records filter version and evaluation time.

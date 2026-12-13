@@ -41,7 +41,9 @@ def test_agent_inventory_includes_reboot_report(monkeypatch):
     monkeypatch.setattr(agent.Path, 'exists', lambda self: False)
     import target.rpm_support as rpm_support
     monkeypatch.setattr(rpm_support, 'local_inventory', lambda: {'package_manager': 'rpm'})
-    assert agent.inventory() == {'package_manager': 'rpm', 'reboot': {'required': True, 'packages': [], 'packages_truncated': False}, 'ssh_posture': posture, 'mac_posture': {'version': 1}}
+    checks = {'accounts': {'version': 1, 'collected_at': 123}}
+    monkeypatch.setattr(agent, 'inventory_posture_checks', lambda bridge: checks)
+    assert agent.inventory() == {'package_manager': 'rpm', 'reboot': {'required': True, 'packages': [], 'packages_truncated': False}, 'ssh_posture': posture, 'mac_posture': {'version': 1}, 'posture_checks': checks}
 
 
 @pytest.mark.parametrize('value', [

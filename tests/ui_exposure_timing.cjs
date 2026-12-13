@@ -1,0 +1,23 @@
+const assert=require('assert/strict');
+module.exports=async page=>{
+ const size=page.viewportSize();
+ await page.goto(new URL('/#servers',page.url()).href);
+ await page.locator('#time-to-fix').click();
+ const result=page.locator('#timing-results');
+ await result.filter({hasText:'valid exposures'}).waitFor();
+ assert.match(await result.innerText(),/No effective fixes verified/);
+ await page.setViewportSize({width:320,height:810});
+ await result.locator('[data-timing=fixed]').click();
+ await result.locator('[data-timing=fixed][aria-pressed=true]').waitFor();
+ assert.ok(await page.locator('#modal').evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+ const [download]=await Promise.all([page.waitForEvent('download'),page.locator('#timing-download').click()]);
+ const stream=await download.createReadStream();stream.setEncoding('utf8');
+ let text='';
+ for await(const part of stream)text+=part;
+ const data=JSON.parse(text);
+ assert.equal(data.definition_version,1);assert.equal(data.bucket,'fixed');
+ assert.equal(data.matching_rows,data.fixed);assert.equal(data.effective_fix_verified,0);
+ assert.ok(data.items.every(i=>i.category==='fixed'));
+ await page.locator('#close-modal').click();
+ await page.setViewportSize(size);
+};

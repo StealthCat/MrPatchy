@@ -259,6 +259,7 @@ EXPECTED_ROLES = {
     ('POST','/api/operations/workers/control'):'admin',
     ('POST','/api/operations/workers/remove'):'admin',
     ('GET','/api/operations/{host_id}/advisories'):'admin',
+    ('GET','/api/cve-exposure/timing'):'admin',
     ('GET','/api/cve-exposure/fleet'):'admin',
     ('POST','/api/operations/{host_id}/advisories'):'admin',
     ('GET','/api/operations/{host_id}/python-advisories'):'admin',

@@ -18,7 +18,9 @@ def test_inventory_follows_bridge_rpm_detection(monkeypatch):
     monkeypatch.setattr(bridge, 'mac_posture', lambda: {'version':1})
     module = SimpleNamespace(local_inventory=lambda: {'package_manager': 'rpm', 'rpm_packages': []})
     monkeypatch.setattr(bridge, 'rpm_module', lambda: module)
-    assert agent.inventory() == {'package_manager': 'rpm', 'rpm_packages': [], 'reboot': REBOOT, 'ssh_posture': {'settings':{}}, 'mac_posture': {'version':1}}
+    checks = {'accounts': {'version': 1, 'collected_at': 123}}
+    monkeypatch.setattr(agent, 'inventory_posture_checks', lambda bridge: checks)
+    assert agent.inventory() == {'package_manager': 'rpm', 'rpm_packages': [], 'reboot': REBOOT, 'ssh_posture': {'settings':{}}, 'mac_posture': {'version':1}, 'posture_checks': checks}
 
 
 def test_inventory_rpm_branch_uses_bridge_loader_not_its_own(monkeypatch):

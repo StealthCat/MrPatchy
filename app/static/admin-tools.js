@@ -179,6 +179,62 @@ const AdminTools=(()=>{
   }catch(error){if(session===sessionRevision&&button.isConnected)status.textContent='Download failed: '+error.message;}
   finally{if(button.isConnected)button.disabled=false;}
  }
+ function exposureTiming(){
+  modal('Time to fix',`<form id="timing-form"><label>Days since first affected scan<input name="days" type="number" value="30" min="1" max="365" required></label>
+   <button class="primary">Refresh report</button></form><div id="timing-results" aria-live="polite"></div>`);
+  const request=modalRequest(),form=$('#timing-form'),root=$('#timing-results');
+  const labels={fixed:'Fixed version',resolved_after_reopen:'Resolved after reopening',resolved_not_listed:'No longer listed',open:'Open',stale:'Stale',invalid:'Invalid evidence'};
+  const elapsed=seconds=>seconds==null?'Unknown':seconds<3600?Math.round(seconds/60)+' min':Math.round(seconds/360)/10+' h';
+  const path='/cve-exposure/timing?';
+  let ticket=0,days=30;
+  async function load(bucket='',offset=0,previous=null){
+   const current=++ticket;
+   const params=new URLSearchParams({days,bucket,offset,limit:25});
+   if(previous){params.set('revision',previous.revision);params.set('as_of',previous.as_of);}
+   root.textContent='Calculating from advisory scans…';
+   try{
+    const data=await api(path+params);
+    if(current!==ticket||!request.active())return;
+    const stats=data.time_to_fix;
+    root.innerHTML=`<p>${esc(when(data.window.start))} – ${esc(when(data.as_of))}</p>
+     <h3>${data.cohort} valid exposures · ${data.servers_in_window} servers in window</h3>
+     <p>Each exposure is one server, package and advisory. Only enabled servers count. Open evidence older than seven days is stale. Invalid rows are excluded from the denominator.</p>
+     <p>${stats?'Median '+elapsed(stats.median_seconds)+' · 90th percentile '+elapsed(stats.p90_seconds)+' · '+stats.count+' measured resolutions':'No measured resolutions'}</p>
+     <p class="notice">Version evidence only. No effective fixes verified. A host reboot flag does not confirm a service restart.</p>
+     <details><summary>Coverage and limits</summary><p>${esc(data.coverage)}</p><p>${esc(data.reboot_coverage)}</p></details>
+     <div class="actions">${Object.entries({'':'All rows',...labels}).map(([key,label])=>`<button aria-pressed="${bucket===key}" data-timing="${key}">${label} · ${key?data[key]:data.cohort+data.invalid}</button>`).join('')}</div>
+     <h3 tabindex="-1">${labels[bucket]||'All rows'} · ${data.matching_rows}</h3>
+     ${data.items.length?`<div class="table-wrap"><table><thead><tr><th>Server and advisory</th><th>Version evidence</th><th>Last observation</th><th>Host reboot</th></tr></thead>
+      <tbody>${data.items.map(i=>`<tr><td><a href="${serverLink(i.host_id)}">${esc(i.name)}</a><small>${esc(i.advisory_id)} · ${esc(i.package)}</small></td>
+      <td>${labels[i.category]}<small>${esc(i.first_affected_version||'Unknown')} · ${esc(when(i.first_affected_at))}</small>
+      ${i.resolved_at?`<small>${esc(i.resolved_version||'Unknown')} · ${esc(when(i.resolved_at))}</small>`:''}
+      ${i.category==='fixed'?elapsed(i.duration_seconds):''}</td>
+      <td>${esc(when(i.last_observed_at))}</td><td>${esc(i.reboot_state.replaceAll('_',' '))}<small>${esc(when(i.reboot_observed))}</small></td></tr>`).join('')}</tbody></table></div>`:'<p>No matching exposure records.</p>'}
+     <div class="actions"><button id="timing-prev" ${offset?'':'disabled'}>Previous</button><button id="timing-next" ${offset+data.limit>=data.matching_rows?'disabled':''}>Next</button>
+     <button id="timing-download">Export summary and this page</button></div>
+     <p class="help">Version 1 · Inventory checked ${esc(when(data.inventory_checked_at))}. Downloads recheck access and current reboot flags.</p>`;
+    root.querySelectorAll('[data-timing]').forEach(b=>b.onclick=()=>load(b.dataset.timing,0,data));
+    root.querySelectorAll('a').forEach(a=>a.onclick=()=>$('#modal').close());
+    $('#timing-prev').onclick=()=>load(bucket,offset-data.limit,data);
+    $('#timing-next').onclick=()=>load(bucket,offset+data.limit,data);
+    if(previous)root.querySelector('[tabindex]').focus();
+    $('#timing-download').onclick=async event=>{
+     const button=event.currentTarget;button.disabled=true;
+     params.set('as_of',data.as_of);params.set('revision',data.revision);
+     try{
+      const report=await api(path+params);
+      if(!request.active()||current!==ticket)return;
+      const href=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
+      const link=document.createElement('a');link.href=href;
+      link.download='exposure-times-'+Math.floor(data.as_of)+'-'+(bucket||'all')+'-'+offset+'.json';
+      document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(href),1000);
+     }catch(error){request.error(error);}finally{button.disabled=false;}
+    };
+   }catch(error){if(current===ticket)root.textContent=error.message;}
+  }
+  form.onsubmit=e=>{e.preventDefault();days=Number(form.elements.days.value);load();};
+  load();
+ }
  async function patchCompliance(root){
   const head=(withDownload=false)=>`<div class="card-head"><div><h2>Patch compliance</h2><p class="help">Enabled servers grouped by update deadlines. A server without a fresh observation is counted as unknown, never as compliant.</p></div>${withDownload?'<div class="actions"><button type="button" id="compliance-download">Download CSV</button><button type="button" id="compliance-servers-download">Download server rows</button></div>':''}</div>`;
   root.innerHTML=head()+'<p class="help" role="status">Loading patch compliance…</p>';
@@ -192,6 +248,11 @@ const AdminTools=(()=>{
    <h3>Overdue updates by time past deadline</h3><div class="table-wrap"><table class="compliance-table"><thead><tr><th>Past deadline</th><th>Packages</th><th>Servers</th><th><span class="sr-only">Drill down</span></th></tr></thead><tbody>${data.overdue_age_buckets.map(b=>`<tr><td>${esc(b.label)}</td><td>${b.packages}</td><td>${b.servers}</td><td>${view(b,b.label.toLowerCase(),'Overdue servers with at least one update '+b.label.toLowerCase())}</td></tr>`).join('')}</tbody></table></div>
    <p class="help" id="compliance-servers-download-status" role="status"></p>
    <p class="help">Out of <strong>${total}</strong> enabled servers · fresh means contact and inventory within ${esc(hoursText(data.freshness.window_seconds))} · ${esc(data.bucket_scope)} · definition v${data.definition_version} · evaluated ${esc(when(data.as_of))}</p>`;
+  if(isAdmin()){
+   const timing=document.createElement('button');
+   timing.id='time-to-fix';timing.textContent='View time to fix';timing.onclick=exposureTiming;
+   root.append(timing);
+  }
   root.querySelector('#compliance-download').onclick=()=>downloadCompliance(data);
   root.querySelector('#compliance-servers-download').onclick=event=>downloadComplianceServers(event.currentTarget,root.querySelector('#compliance-servers-download-status'));
   root.querySelectorAll('[data-compliance-results]').forEach(button=>button.onclick=()=>{
