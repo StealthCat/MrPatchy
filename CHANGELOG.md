@@ -1,3 +1,7 @@
+## 1.247.0 — 2026-12-13
+
+1. [PR #3019](https://github.com/StealthCat/MrPatchy/pull/3019) — Resolve syslog-ng service overrides, masks and shared includes. Show language binding locations and add private advisory categories. Runtime imports and class loading remain unobserved.
+
 ## 1.246.0 — 2026-12-13
 
 1. [PR #3017](https://github.com/StealthCat/MrPatchy/pull/3017) — Trace lighttpd commands through configuration links to their defining files, show dpkg and RPM evidence, and limit manual advisory context to categories.
