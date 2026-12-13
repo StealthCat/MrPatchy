@@ -1,3 +1,7 @@
+## 1.257.0 — 2026-12-13
+
+1. [PR #3039](https://github.com/StealthCat/MrPatchy/pull/3039) — An administrator may request an exception for one server, operation and active freeze. A second administrator must approve. Exceptions expire within 24 hours or at freeze end and are invalidated by calendar changes. The worker rechecks before the first change, retains recovery and audits decisions and job use. All overlapping freezes require coverage.
+
 ## 1.256.0 — 2026-12-13
 
 1. [PR #3037](https://github.com/StealthCat/MrPatchy/pull/3037) — Check eligibility on a saved schedule shows server rules in order, urgency bypass, held and deferred package counts, and the next regular window with server rules clear within 62 days. Conflict previews include holiday calendars. This read-only snapshot never approves a patch.
