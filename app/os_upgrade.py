@@ -37,6 +37,9 @@ OFFER_REASONS={
 # (Fedora 45: 2026-11-03). Kept apart from target.release.TRANSITIONS, which the
 # APT release planner executes; nothing plans or runs a Fedora upgrade.
 FEDORA_TRANSITIONS={'43':'44','44':'45'}
+# Explicit standard releases only. No inferred derivative, EUS, SAP or RHUI
+# eligibility. See docs/checkpoints/305.md for sources and refresh limits.
+LEAPP_PATHS={'rhel':{'8.10':'9.8','9.8':'10.2'},'almalinux':{'8.10':'9','9.8':'10'}}
 # Editions and spins that upgrade with dnf system-upgrade. rpm-ostree variants
 # (Silverblue, Kinoite, CoreOS, IoT, atomic desktops), containers and unknown
 # variants are never asserted to have that path.
@@ -67,9 +70,9 @@ def snapshot(inventory):
         return result
     result.update(valid=True,collected=collected)
     if not result['has_os']:return result
-    fedora=_fedora_path(inv['os'])
-    if fedora is not None:
-        result['detected']=fedora
+    rpm=_rpm_path(inv['os'])
+    if rpm is not None:
+        result['detected']=rpm
         return result
     try:target=release.transition(inv)
     except ValueError as error:
@@ -86,12 +89,21 @@ def snapshot(inventory):
     return result
 
 
-def _fedora_path(os_text):
-    """Report-only Fedora path, or None when the server is not Fedora."""
+def _rpm_path(os_text):
+    """Only classify documented routes. Never infer an offered release."""
     try:info=release.os_info(os_text)
     except Exception:return None
-    if info.get('ID')!='fedora':return None
+    kind=info.get('ID')
     version=info.get('VERSION_ID','');variant=info.get('VARIANT_ID','')
+    if kind in LEAPP_PATHS:
+        target=LEAPP_PATHS[kind].get(version)
+        if not target or variant or info.get('IMAGE_ID') or info.get('OSTREE_VERSION'):
+            return {'status':'unsupported','message':'No reviewed Leapp path for this release or variant.'}
+        name,tool=('RHEL','Leapp') if kind=='rhel' else ('AlmaLinux','ELevate')
+        return {'status':'supported','distribution':kind,'from_version':version,'to_version':target,
+                'message':f'{name} documents a {tool} path from {version} to {target}. '
+                          'Tooling, architecture, subscription, workload eligibility and an offer for this server are unverified.'}
+    if kind!='fedora':return None
     if variant not in FEDORA_DNF_VARIANTS:
         return {'status':'unsupported','message':'This Fedora variant is not upgraded with dnf system-upgrade; no in-place path is asserted.'}
     target=FEDORA_TRANSITIONS.get(version)
@@ -226,8 +238,9 @@ def status(host,now=None,*,saved=_UNSET):
         kind=detected.get('distribution');version=detected.get('from_version')
         if not isinstance(kind,str) or not isinstance(version,str):
             return {**result,'status':'unknown','message':'Upgrade inventory summary is malformed.'}
-        if kind=='fedora':
-            target=(FEDORA_TRANSITIONS[version],) if version in FEDORA_TRANSITIONS else None
+        if kind=='fedora' or kind in LEAPP_PATHS:
+            paths=FEDORA_TRANSITIONS if kind=='fedora' else LEAPP_PATHS[kind]
+            target=(paths[version],) if version in paths else None
         else:target=release.TRANSITIONS.get(kind,{}).get(version)
         if (not target or target[0]!=detected.get('to_version') or
                 detected['status']!=('available' if kind=='debian' else 'supported')):
