@@ -1,8 +1,9 @@
 """Bind optional package reports to the files hashed in one startup receipt."""
-from . import (cups_provenance, dbus_provenance, strongswan_provenance, cloud_init_provenance, collectd_provenance, exim_provenance, fail2ban_provenance,
+from . import (daemon_provenance, cups_provenance, dbus_provenance, strongswan_provenance, cloud_init_provenance, collectd_provenance, exim_provenance, fail2ban_provenance,
                gdm_provenance, tcp_wrappers_provenance)
 
 GROUPS = {
+    'daemon': (daemon_provenance, daemon_provenance.config_path),
     'cups': (cups_provenance, cups_provenance.config_path),
     'dbus': (dbus_provenance, dbus_provenance.service_path),
     'strongswan': (strongswan_provenance, strongswan_provenance.config_path),
@@ -42,7 +43,7 @@ def evaluate(inventory):
     """Return compact, derived labels only. Raw dpkg output stays in the receipt."""
     groups = inventory.get('startup_dpkg')
     if not groups:
-        records = {}
+        records = daemon_provenance.rpm_records(inventory)
         configs = {e['path'] for e in inventory['entries'] if 'collectd' in e}
         for key, accepts in (('exim_host', lambda path:path.startswith('/etc/exim/')),
                              ('cups_host', cups_provenance.config_path),
