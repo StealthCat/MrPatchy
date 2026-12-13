@@ -112,6 +112,26 @@ def _tcpw_line(value):
     return value is None or (type(value) is int and 1<=value<=1000000)
 
 
+def validate_tcp_wrapper_host(inventory):
+    data = inventory['tcp_wrapper_host']
+    paths = {e['path'] for e in inventory['entries'] if 'tcp_wrappers' in e}
+    if not paths or not isinstance(data, dict) or set(data) not in (
+            {'executables', 'limited'}, {'executables', 'limited', 'setup'}):
+        raise ValueError('Invalid TCP wrappers host evidence')
+    names = data['executables']
+    if (type(data['limited']) is not bool or not isinstance(names, list) or len(names) > 32
+            or not all(isinstance(n, str) and re.fullmatch(r'[A-Za-z0-9_.+@-]{1,80}', n) for n in names)
+            or names != sorted(set(names))):
+        raise ValueError('Invalid libwrap observation')
+    if 'setup' in data:
+        owned = data['setup']
+        if 'startup_dpkg' in inventory or (owned is not None and (
+                not isinstance(owned, list) or len(owned) > 2
+                or not all(isinstance(p, str) and p in paths for p in owned)
+                or owned != sorted(set(owned)))):
+            raise ValueError('Invalid setup ownership')
+
+
 def validate_tcp_wrappers(tcpw,path):
     """Strictly validate optional parsed hosts.allow/hosts.deny commands reported by newer agents (#1390)."""
     if path not in TCP_WRAPPERS_FILES:raise ValueError('TCP wrappers commands outside hosts.allow/hosts.deny')
@@ -2506,6 +2526,7 @@ def validate(inventory,*,entry_limit=None):
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
     if 'dkms_tree' in inventory:validate_dkms_tree(inventory['dkms_tree'],scope)
     if 'request_key_order' in inventory:validate_request_key_order(inventory['request_key_order'],entries)
+    if 'tcp_wrapper_host' in inventory:validate_tcp_wrapper_host(inventory)
     if 'startup_dpkg' in inventory:
         from . import startup_packages
         startup_packages.validate(inventory['startup_dpkg'],entries,_validate_dpkg)
