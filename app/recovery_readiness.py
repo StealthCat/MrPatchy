@@ -94,7 +94,10 @@ def readiness(items,now=None):
         return value if type(value) in (int,float) and _is_finite(value) else float('inf')
     for stage in STAGES:
         mine=[x for x in items if x['stage']==stage]
-        if mine:latest[stage]=max(mine,key=completed)
+        # UI timestamps have minute precision. A same-time success must
+        # never conceal a failed or incomplete attempt in either order.
+        if mine:
+            latest[stage]=max(mine,key=lambda x:(completed(x),x.get('result')!='success',bool(x.get('gaps'))))
     stages={};blockers=[]
     backup=latest.get('backup')
     for stage in STAGES:
@@ -107,13 +110,15 @@ def readiness(items,now=None):
                 parent=latest.get(PARENT.get(stage))
                 if r.get('result')!='success':state='failed'
                 elif now-r['completed']>MAX_AGE[stage]:state='stale'
+                elif r.get('gaps'):state='incomplete'
                 elif stage!='backup' and (not backup or any(r.get(k)!=backup.get(k) for k in BINDING)):
                     state='mismatched'
                 elif stage!='backup' and (not parent or not parent.get('id') or r['parent_id']!=parent['id']
                         or completed(parent)>r['completed']):state='unbound'
                 else:state='ok'
         stages[stage]={'state':state,'required':stage in REQUIRED,'max_age_seconds':MAX_AGE[stage],
-                       'receipt':{k:r[k] for k in ('id','version','completed',*BINDING,'parent_id','verified','gaps') if k in r} if r else None}
+                       'age_seconds':max(0,int(now-completed(r))) if r and state!='unknown' else None,
+                       'receipt':{k:r[k] for k in ('id','version','result','completed',*BINDING,'parent_id','verified','gaps') if k in r} if r else None}
         if stage in REQUIRED and state!='ok':blockers.append(f'{stage}: {state}')
     scope=set(backup.get('declared_scope',[])) if backup and stages['backup']['state']=='ok' else set()
     covered=set()

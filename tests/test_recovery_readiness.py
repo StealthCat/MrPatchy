@@ -174,3 +174,32 @@ def test_concurrent_api_appends_preserve_every_receipt_and_audit(admin,monkeypat
         retained=session.get(Setting,'recovery-receipts').value['items']
         assert {item['id'] for item in retained}==ids and len(ids)==8
         assert len(session.scalars(select(Audit).where(Audit.action=='record recovery receipt')).all())==8
+
+
+@pytest.mark.parametrize('stage', rr.REQUIRED)
+@pytest.mark.parametrize('reverse', [True, False])
+@pytest.mark.parametrize('state', ['failed', 'incomplete'])
+def test_tied_negative_evidence_blocks_readiness(stage, reverse, state):
+    items = full()
+    original = next(record for record in items if record['stage'] == stage)
+    bad = dict(original, id='f'*32, gaps=['missing volume'])
+    if state == 'failed':
+        bad['result'] = 'failure'
+    items.append(bad)
+    if reverse:
+        items.reverse()
+    report = rr.readiness(items, NOW)
+    assert not report['ready']
+    assert report['stages'][stage]['state'] == state
+    assert report['stages'][stage]['receipt']['id'] == bad['id']
+
+
+def test_newer_complete_evidence_recovers_and_boot_is_optional():
+    items = full()
+    failed = dict(items[-1], id='e'*32, result='failure', completed=NOW-30)
+    replacement = dict(items[-1], id='d'*32, completed=NOW-20)
+    boot = dict(rec('boot_recovery', gaps=['boot loader']), id='c'*32)
+    report = rr.readiness(items + [failed, replacement, boot], NOW)
+    assert report['ready'] and report['stages']['boot_recovery']['state'] == 'incomplete'
+    assert report['stages']['backup']['age_seconds'] == 60
+    assert report['stages']['backup']['receipt']['result'] == 'success'

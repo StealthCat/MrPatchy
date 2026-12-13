@@ -61,6 +61,7 @@ const assert=require('assert/strict');
     await require('./ui_settings_navigation.cjs')(page,capture);
     await require('./ui_settings_isolation.cjs')(page,capture);
     await require('./ui_settings_service_tokens.cjs')(page,capture);
+    await require('./ui_recovery_gaps.cjs')(page);
     await require('./ui_settings_ai_attention.cjs')(page,capture);
     await require('./ui_settings_telemetry.cjs')(page,capture);
     await require('./ui_rollout_rings.cjs')(page,capture);
