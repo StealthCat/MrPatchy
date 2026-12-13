@@ -403,6 +403,8 @@ Administrators can open **File status** from fleet or server navigation and the 
 
 Startup inventory now includes Exim's Debian-family `/etc/exim4` and generated `/var/lib/exim4` trees and RPM-family `/etc/exim` as built-in scope. Agents record file metadata and SHA-256 only; they do not send configuration contents or run configured commands. An earlier baseline reports these roots as newly in scope, while overlapping saved custom paths remain valid and are inventoried once. The files are not parsed yet, so configured transports, routers, commands and accounts remain unknown ([Exim roadmap](https://github.com/StealthCat/MrPatchy/issues/1887)).
 
+Startup Files evaluates strongSwan updown hooks using observed daemon identity, configured address matches and local package evidence. Missing evidence leaves assumptions and coverage gaps visible. Manual advisory reviews use hook types and daemon flags. See [IPsec collection limits](docs/checkpoints/1624.md).
+
 Startup Files shows cloud-init script eligibility in name order under the default per-boot, per-instance and per-once directories. Updated agents report local package comparisons for captured regular scripts, fixed marker state and skipped entries. Explicit advisory requests can include script frequency and order without file contents. Execution depends on the enabled final modules. See [collection limits](docs/checkpoints/1271.md).
 
 Startup inventory hashes files under `/etc/fail2ban`. Updated agents can also send reduced settings and action templates to the controller. Earlier baselines report this directory as newly in scope.

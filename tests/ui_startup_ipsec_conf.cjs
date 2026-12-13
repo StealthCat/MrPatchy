@@ -14,7 +14,7 @@ module.exports=async(page,capture)=>{
    ends:{left:none,right:{...none,command:'/usr/local/sbin/<b>right</b>.sh',source:'rightupdown',file:'/etc/ipsec.d/site.conf',line:4}}})];
  const gaps=[{code:'ipsec_implementation_not_observed',blocking:true,detail:'Libreswan reads /etc/ipsec.conf too.'},{code:'charon_uid_assumed',blocking:false,detail:'charon is assumed to run as root.'},
   {code:'local_end_unresolved',blocking:true,connection:'remote',reason:'local_addresses_not_observed'},{code:'file_not_observed',blocking:true,file:'/var/lib/strongswan/ipsec.conf.inc'}];
- const view={commands,root_commands:[0,1],omitted_commands:0,files:['/etc/ipsec.conf','/etc/ipsec.d/site.conf'],config_path:'/etc/ipsec.conf',config_rejected:null,config_complete:false,complete:false,
+ const view={host:{implementation:'starter',uid:0,limited:true,addresses_observed:true},commands,root_commands:[0,1],omitted_commands:0,files:['/etc/ipsec.conf','/etc/ipsec.d/site.conf'],config_path:'/etc/ipsec.conf',config_rejected:null,config_complete:false,complete:false,
   gaps,notes:[],origin:'not_assessed',authorizes_response:false,contract_version:1};
  const row=(path,extra)=>({path,mechanism:'ipsec_d',mechanism_label:'Legacy IPsec ipsec.d configuration and credentials',kind:'regular',uid:0,gid:0,mode:420,sha256:'e'.repeat(64),change:'not_compared',jobs_state:'not_crontab',...extra});
  const body={inspection_id:'ipsec-receipt',created:Date.now()/1000,state:'collected',baseline_state:'not_compared',digest:'ipsec-digest',total:4,more:false,cron:{files:0,jobs:0,unparsed:0,truncated:false,not_reported:0},scope:['/etc/ipsec.conf','/etc/ipsec.d'],
@@ -25,6 +25,7 @@ module.exports=async(page,capture)=>{
  await page.route('**/api/hosts/*/security/startup-inventory?*',handler);
  try{
   await page.goto(new URL('/#servers/'+host+'/startup/files',page.url()).href);await page.locator('#startup-file-items').waitFor();
+  assert.ok((await page.locator('.startup-ipsec-host').first().innerText()).includes('charon effective UID 0'));
   await page.getByRole('heading',{name:'ipsec.conf updown commands (4 loaded connections · 2 run as root)',exact:true}).waitFor();
   const text=await page.locator('.startup-ipsec-commands').innerText();
   assert.match(text,/\/usr\/local\/bin\/up\.sh --password \[REDACTED\] ; logger \$PLUTO_VERB\s+\(left end, leftupdown\)/);assert.match(text,/Shell syntax: \$ ;/);
