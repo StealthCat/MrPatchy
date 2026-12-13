@@ -1,3 +1,7 @@
+## 1.301.4 — 2026-12-13
+
+1. [PR #3148](https://github.com/StealthCat/MrPatchy/pull/3148) — Recognize the complete C-locale Ubuntu LTS no-offer transcript on exit 1. Reject contradictory no-offer and available announcements. Keep the supported paths and release settings unchanged.
+
 ## 1.301.3 — 2026-12-13
 
 1. [PR #3145](https://github.com/StealthCat/MrPatchy/pull/3145) — Drain destination input in the syslog-ng differential test and check clean shutdown. Use a private process group for bounded cleanup on failure.

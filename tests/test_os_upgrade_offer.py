@@ -131,6 +131,34 @@ def test_classify_offer(raw, expected):
     assert os_upgrade.classify_offer(raw, NOW) == {**expected, 'probed_at': NOW}
 
 
+LTS_NONE = (
+    'Checking for a new Ubuntu release\n'
+    'There is no development version of an LTS available.\n'
+    'To upgrade to the latest non-LTS development release \n'
+    'set Prompt=normal in /etc/update-manager/release-upgrades.\n'
+)
+
+
+@pytest.mark.parametrize('code, output, state', [
+    (1, LTS_NONE, 'not_offered'),
+    (1, LTS_NONE.replace(' \n', '\n'), 'not_offered'),
+    (0, LTS_NONE, 'unknown'),
+    (1, 'Failed to download release metadata\n' + LTS_NONE, 'unknown'),
+    (1, LTS_NONE + 'connection failed\n', 'unknown'),
+    (1, LTS_NONE.split('To upgrade')[0], 'unknown'),
+    (0, LTS_NONE + OFFERED, 'unknown'),
+    (0, OFFERED + 'No new release found.\n', 'unknown'),
+    (1, OFFERED + LTS_NONE, 'unknown'),
+    (1, LTS_NONE + LTS_NONE, 'unknown'),
+])
+def test_lts_no_offer_transcript(code, output, state):
+    raw = {'result': 'completed', 'exit': code, 'output': output}
+    expected = {'state': state, 'probed_at': NOW}
+    if state == 'unknown':
+        expected['reason'] = 'malformed_output'
+    assert os_upgrade.classify_offer(raw, NOW) == expected
+
+
 # --- Status overlay ----------------------------------------------------------------
 
 def offer(state, **extra):
