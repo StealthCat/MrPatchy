@@ -183,6 +183,29 @@ def test_fixed_high_os_vulnerability_fails_with_fixed_version():
     assert "libssl3" in problems[0] and "CVE-2026-0001" in problems[0] and "3.0.17-1~deb12u2" in problems[0]
 
 
+def test_fixable_os_severities_block_or_report_per_image(tmp_path, capsys):
+    paths = []
+    for image, levels in [('app', ['MEDIUM', 'low', 'medium']), ('proxy', ['LOW'])]:
+        path = tmp_path / (image + '.json')
+        findings = [dict(OS_FIXED_HIGH, Severity=level, VulnerabilityID=f'CVE-2026-{i:04d}')
+                    for i, level in enumerate(levels)]
+        path.write_text(json.dumps(dict(trivy_report(*findings), ArtifactName=image)))
+        paths.append(str(path))
+    exceptions = tmp_path / 'exceptions.json'
+    exceptions.write_text(json.dumps({'exceptions': []}))
+    args = [*paths, '--exceptions', str(exceptions)]
+    assert policy.main(args) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert 'in app ' in lines[0] and 'MEDIUM 2, LOW 1' in lines[0]
+    assert 'in proxy ' in lines[1] and 'MEDIUM 0, LOW 1' in lines[1]
+    for level in ('HIGH', 'critical'):
+        path.write_text(json.dumps(trivy_report(dict(OS_FIXED_HIGH, Severity=level))))
+        assert policy.main(args) == 1
+        output = capsys.readouterr()
+        assert 'MEDIUM 2, LOW 1' in output.out
+        assert 'CVE-2026-0001' in output.err
+
+
 def test_unfixed_or_low_os_findings_are_summarised_not_gated():
     problems, accepted = policy.evaluate(trivy_report(OS_UNFIXED_CRITICAL, OS_FIXED_LOW), {"exceptions": []}, TODAY)
     assert problems == [] and len(accepted) == 1
