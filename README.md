@@ -62,7 +62,7 @@ Fleet PyPI exposure reports use stored scans. Missing scans leave coverage unkno
 Administrators can attach ticket and recovery links to an incident case.
 Links are references only. Adding a link does not perform a recovery action.
 
-Under **Servers**, saved queries can filter on owner, site, environment and criticality.
+Under **Servers**, saved queries can filter on owner, site, environment and criticality. Administrators can filter by [asset group and recorded SHA-256](docs/ASSET_GROUPS.md#saved-fleet-queries) and export a current page of evidence as JSON.
 In **Overview → OS support**, group the migration queue by release, owner, site or criticality.
 A supported Fedora upgrade path alone does not confirm an upgrade offer.
 Open a server’s **System** section to see stored Python dependency evidence and coverage gaps.
