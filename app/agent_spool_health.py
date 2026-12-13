@@ -246,11 +246,14 @@ def health(host,now=None,*,limits=DEFAULT_THRESHOLDS):
     age=backlog_age(spool,pending,stale)
     if age['oldest_age_status'] in ('available','empty'):
         result['unavailable_metrics'].remove('oldest_observation_age')
+    invalid=count(spool.get('invalid_batches'))
+    if invalid is not None and invalid>min(pending,64):invalid=None
     disk=reserve(spool.get('reserve')) or {}
     exhausted=None
     if not stale and disk.get('reserve_bytes') and disk.get('free_bytes') is not None:
         exhausted=disk['free_bytes']<=disk['reserve_bytes']
     return {**result,**age,'delivery':delivery,
+            'invalid_batches':invalid,
             'storage':storage_sample(spool.get('storage')),'reserve_exhausted':exhausted,
             'status':'stale' if stale else 'fresh','pressure':pressure(utilization,limits),
             'thresholds':{'warning_percent':limits[0],'critical_percent':limits[1]},
@@ -321,8 +324,9 @@ def fleet(hosts,now=None,*,limits=DEFAULT_THRESHOLDS):
         if item['pressure'] in ('warning','critical') and item['status']!='stale':counts[item['pressure']]+=1
         loss=item['loss'];lost_b,lost_o=loss['dropped_batches'] or 0,loss['lost_observations'] or 0
         batches+=lost_b;observations+=lost_o;with_loss+=bool(lost_b or lost_o)
-        if item['reserve_exhausted'] or item['pressure'] in _RANK or item['status']=='stale' or lost_b or lost_o:
-            listed.append({'host_id':host.id,**({'reserve_exhausted':True} if item['reserve_exhausted'] else {}),'name':host.name,'status':item['status'],'pressure':item['pressure'],
+        invalid=item['invalid_batches'] if item['status']=='fresh' else None
+        if invalid or item['reserve_exhausted'] or item['pressure'] in _RANK or item['status']=='stale' or lost_b or lost_o:
+            listed.append({'host_id':host.id,**({'invalid_batches':invalid} if invalid else {}),**({'reserve_exhausted':True} if item['reserve_exhausted'] else {}),'name':host.name,'status':item['status'],'pressure':item['pressure'],
                            'utilization_percent':item['queue']['utilization_percent'],'dropped_batches':lost_b,'lost_observations':lost_o})
             listed_count+=1
             listed.sort(key=rank)
@@ -341,8 +345,9 @@ def fleet(hosts,now=None,*,limits=DEFAULT_THRESHOLDS):
 NOTIFY_SOURCE='agent-spool'
 NOTIFY_KIND='spool-health'
 NOTIFY_SUBJECT='server'
-_NOTIFY_PARTS=('critical','loss','stale')
+_NOTIFY_PARTS=('critical','loss','stale','invalid')
 _NOTIFY_TEXT={
+    'invalid':'The agent retained malformed event batches. Delivery coverage is incomplete. Preserve the spool for review.',
     'stale':'The last spool report is stale or has inconsistent clocks. Check agent connectivity and time synchronization before relying on queue measurements.',
     'critical':'The agent event spool on this server is at least {critical}% full. Further observations may be lost if it fills; check the agent and its connection.',
     'loss':'The agent reported newly lost observation batches, so monitoring coverage for this server is incomplete for that period. Cumulative counts are on the server summary.',
@@ -358,7 +363,7 @@ def _link(host_id):
     return '#servers/'+host_id+'/summary'
 
 
-def notification_transition(active,pressure,new_loss):
+def notification_transition(active,pressure,new_loss,*,invalid=False):
     """Pure episode state machine: return ``(action, state)``.
 
     ``active`` is the current unresolved episode state ('' when none), e.g.
@@ -369,6 +374,7 @@ def notification_transition(active,pressure,new_loss):
     loss. Unchanged conditions never republish, so polling cannot flood users.
     """
     observed={part for part,present in (('critical',pressure=='critical'),('loss',bool(new_loss)),('stale',pressure=='stale')) if present}
+    if invalid:observed.add('invalid')
     current={part for part in active.split('+') if part in _NOTIFY_PARTS} if active else set()
     if observed:
         merged=current|observed
@@ -403,10 +409,14 @@ def publish_notification(session,host,new_loss,now=None):
     if pressure=='ok' and (item.get('flow',{}).get('continuity')=='regressed'
                            or item['loss']['dropped_batches'] is None):
         pressure=UNAVAILABLE
-    action,state=notification_transition(_active_state(session,host.id),pressure,new_loss)
+    active=_active_state(session,host.id)
+    invalid=item.get('invalid_batches') if item['status']=='fresh' else None
+    if pressure=='ok' and 'invalid' in active and (invalid is None or item['queue']['pending_batches']>8):
+        pressure=UNAVAILABLE
+    action,state=notification_transition(active,pressure,new_loss,invalid=bool(invalid))
     if action=='publish':
         notifications.publish(session,source=NOTIFY_SOURCE,kind=NOTIFY_KIND,subject_type=NOTIFY_SUBJECT,
-            subject_id=host.id,host_id=host.id,subject_revision=state,severity='high' if 'loss' in state else 'medium',
+            subject_id=host.id,host_id=host.id,subject_revision=state,severity='high' if 'loss' in state or 'invalid' in state else 'medium',
             reason=' '.join(_NOTIFY_TEXT[part].format(critical=limits[1]) for part in state.split('+')),deep_link=_link(host.id),
             minimum_role='admin',now=now)
     elif action=='resolve':
