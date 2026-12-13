@@ -2417,7 +2417,7 @@ def startup_package_queries(groups, deadline):
 def trim_startup_packages(report):
     """Optional package observations must never displace the file inventory."""
     inventory = report['persistence']
-    for key in ('lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
+    for key in ('syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
         if key in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory[key]
 
@@ -6098,10 +6098,18 @@ def syslog_ng_reduce(text):
     redact=lambda value:''.join(p if k%2 else redact_cron_command(p)[0] for k,p in enumerate(re.split(r'(`[^`]*`)',value)))
     items=_syslog_ng_lex(text)
     sig=[k for k,item in enumerate(items) if item[0]!='nl']
+    inline = {pos for i, pos in enumerate(sig) if i and items[pos][0] == '{'
+              and (i == 1 or items[sig[i-2]][0] in (';', '}', 'pragma'))
+              and items[sig[i-1]][0] == 'word' and items[sig[i-1]][2].lower() in ('python', 'java')}
     following={sig[k]:items[sig[k+1]][0] for k in range(len(sig)-1)}
     out=[];stack=[];outer=[];previous=None;last=None
     for position,(kind,raw,value) in enumerate(items):
         if kind=='nl':out.append('\n');last=None;continue
+        # Foreign code has its own string and brace grammar. Suppress the suffix
+        # instead of guessing where evaluation of the host language resumes.
+        if position in inline:
+            out.append('{};')
+            break
         emitted=raw
         if kind=='pragma':
             parts=raw.split(None,2)
@@ -6134,6 +6142,214 @@ def syslog_ng_reduce(text):
             out.append(emitted);last=kind
         previous=(kind,value)
     return ''.join(out)
+
+
+SYSLOG_UNIT_ROOTS=('/etc/systemd/system.control','/run/systemd/system.control','/run/systemd/transient',
+                   '/run/systemd/generator.early','/etc/systemd/system','/run/systemd/system',
+                   '/run/systemd/generator','/usr/local/lib/systemd/system','/usr/lib/systemd/system',
+                   '/lib/systemd/system','/run/systemd/generator.late')
+SYSLOG_DROPINS=('syslog-ng.service.d','syslog-.service.d','service.d')
+SYSLOG_INCLUDE='/usr/share/syslog-ng/include'
+
+
+def syslog_ng_unit_text(text):
+    """Agent copy of app.syslog_ng_unit. The standalone agent cannot import the controller."""
+    VARIABLE = 'SYSLOGNG_OPTS'
+    MAX_TEXT = 65536
+    KEPT_SECTIONS = ('Unit', 'Service', 'Install')
+    KEPT_SERVICE_KEYS = frozenset({'ExecStart', 'EnvironmentFile', 'Type', 'User', 'Group',
+                                   'DynamicUser', 'RootDirectory'})
+    # The resolver's enablement state (static versus disabled) reads these unit names.
+    KEPT_INSTALL_KEYS = frozenset({'WantedBy', 'RequiredBy', 'Alias'})
+    WITHHELD_ENVIRONMENT = '"SYSLOGNG_OPTS=withheld"'
+    # Marker lines that reproduce systemd_units.parse_unit_text problems without the original text.
+    _MALFORMED = 'malformed'
+    _OVERLONG_KEY = 'Overlong'
+    _MARKER_SECTION = '[X-Reduced-Problems]'  # never a kept section, so markers survive re-reduction once
+    _NON_EMPTY = '[Unit]'
+
+
+    def _logical_lines(text):
+        """Lines as systemd_units.parse_unit_text joins them, and whether a continuation dangles."""
+        out: list[str] = []
+        pending = ''
+        for raw in text.splitlines():
+            line = pending + raw.strip() if pending else raw.strip()
+            pending = ''
+            if line.endswith('\\'):
+                pending = line[:-1].rstrip() + ' '
+                continue
+            out.append(line)
+        return out, bool(pending)
+
+
+    def _reduce_environment(value):
+        """The kept form of one Environment= value, or None to drop it."""
+        if value == '':
+            return ''
+        if VARIABLE not in value.replace('"', '').replace("'", ''):
+            return None
+        if any(ch in value for ch in '\'"\\%$'):
+            return WITHHELD_ENVIRONMENT
+        words = [w for w in value.split() if w.partition('=')[0] == VARIABLE and '=' in w]
+        return ' '.join(words) if words else None
+
+
+    def reduce_unit_text(text):
+        """Reduce one unit fragment or drop-in; None when the text is over ``MAX_TEXT`` characters."""
+        if not isinstance(text, str):
+            raise TypeError('unit text must be a string')
+        if len(text) > MAX_TEXT:
+            return None
+        if text.strip() == '':
+            return ''
+        lines, dangling = _logical_lines(text)
+        out: list[str] = []
+        problems: set[str] = set()
+        current: str | None = None
+        for line in lines:
+            if not line or line[0] in '#;':
+                continue
+            if line.startswith('[') and line.endswith(']'):
+                current = line[1:-1].strip()
+                if current in KEPT_SECTIONS:
+                    out.append(f'[{current}]')
+                continue
+            if '=' not in line or current is None:
+                problems.add('malformed_line')
+                continue
+            key, value = (part.strip() for part in line.split('=', 1))
+            if not key:
+                problems.add('malformed_line')
+                continue
+            if len(value) > 4096:
+                problems.add('overlong_value')
+                continue
+            if current == 'Install' and key in KEPT_INSTALL_KEYS:
+                out.append(f'{key}={value}')
+            if current != 'Service':
+                continue
+            if key in KEPT_SERVICE_KEYS:
+                out.append(f'{key}={value}')
+            elif key == 'Environment':
+                kept = _reduce_environment(value)
+                if kept is not None:
+                    out.append(f'Environment={kept}')
+        # Markers go first (before any section) or into a trailing section that is never kept, so
+        # they never change which section a kept setting belongs to.
+        head = [_MALFORMED] if 'malformed_line' in problems else []
+        tail: list[str] = []
+        if 'overlong_value' in problems:
+            tail += [_MARKER_SECTION, f'{_OVERLONG_KEY}=' + 'x' * (4096 + 1)]
+        if dangling:
+            tail += [_MARKER_SECTION, _OVERLONG_KEY + '=\\']
+        reduced = head + out + tail
+        if not reduced:
+            reduced = [_NON_EMPTY]
+        return '\n'.join(reduced) + '\n'
+    return reduce_unit_text(text)
+
+
+def syslog_ng_context(deadline):
+    """Only named unit paths and the standard SCL tree. No service manager calls or command execution."""
+    stop=min(deadline,time.monotonic()+2)
+    result={'roots':[],'units':[],'library':{},'listings':{}}
+    remaining=262144
+    examined=0
+
+    def budget():
+        nonlocal examined
+        examined+=1
+        if examined>1024 or time.monotonic()>=stop:raise TimeoutError
+
+    def read(parent,name,limit):
+        nonlocal remaining
+        budget()
+        info=os.stat(name,dir_fd=parent,follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode) or info.st_size>limit:raise ValueError
+        fd=os.open(name,os.O_RDONLY|os.O_NONBLOCK|os.O_NOFOLLOW,dir_fd=parent)
+        try:
+            def stamp(s):return s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns
+            if stamp(info)!=stamp(os.fstat(fd)):raise ValueError
+            raw=os.read(fd,limit+1)
+            if len(raw)!=info.st_size or stamp(info)!=stamp(os.fstat(fd)):raise ValueError
+            return raw
+        finally:
+            os.close(fd)
+
+    def retain(value):
+        nonlocal remaining
+        remaining-=len(json.dumps(value).encode())
+        if remaining<0:raise TimeoutError
+
+    def unit(parent,directory,name):
+        path=directory+'/'+name
+        info=os.stat(name,dir_fd=parent,follow_symlinks=False)
+        if stat.S_ISLNK(info.st_mode) and os.readlink(name,dir_fd=parent)=='/dev/null':
+            item={'path':path,'kind':'symlink','target':'/dev/null'}
+        else:
+            text=syslog_ng_unit_text(read(parent,name,65536).decode('utf8'))
+            if text is None or len(text)>65536 or '\x00' in text or _SYSLOG_NG_SECRET.search(text):raise ValueError
+            item={'path':path,'kind':'file','text':text}
+        retain(item)
+        result['units'].append(item)
+
+    def library(directory,depth):
+        if depth>6:raise ValueError
+        with scan_root(Path(directory)) as parent:
+            names=[]
+            with os.scandir(parent) as stream:
+                for row in stream:
+                    budget()
+                    if not re.fullmatch(r'[A-Za-z0-9_.+-]{1,200}',row.name):raise ValueError
+                    names.append(row.name)
+                    path=directory+'/'+row.name
+                    if row.is_dir(follow_symlinks=False):
+                        library(path,depth+1)
+                    elif row.name.endswith(('.conf','.inc')):
+                        if len(result['library'])>=128:raise ValueError
+                        item=parse_syslog_ng_config(read(parent,row.name,SYSLOG_NG_TEXT_LIMIT))
+                        if item['error']:raise ValueError
+                        retain([path,item])
+                        result['library'][path]=item
+            retain([directory,names])
+            result['listings'][directory]=sorted(names)
+
+    for root in SYSLOG_UNIT_ROOTS:
+        try:
+            budget()
+            # Canonical /usr/lib is inspected separately on merged-usr hosts.
+            if root=='/lib/systemd/system' and os.path.islink('/lib'):
+                if os.readlink('/lib') not in ('usr/lib','/usr/lib'):continue
+                if '/usr/lib/systemd/system' in result['roots']:result['roots'].append(root)
+                continue
+            try:
+                with scan_root(Path(root)) as parent:
+                    try:unit(parent,root,'syslog-ng.service')
+                    except FileNotFoundError:pass
+            except FileNotFoundError:
+                result['roots'].append(root)
+                continue
+            for suffix in SYSLOG_DROPINS:
+                directory=root+'/'+suffix
+                try:
+                    with scan_root(Path(directory)) as parent, os.scandir(parent) as entries:
+                        for entry in entries:
+                            budget()
+                            if entry.name.endswith('.conf') and not entry.name.startswith('.'):
+                                if not re.fullmatch(r'[A-Za-z0-9_.@+-]{1,255}',entry.name):raise ValueError
+                                try:unit(parent,directory,entry.name)
+                                except FileNotFoundError:raise ValueError from None
+                except FileNotFoundError:pass
+            result['roots'].append(root)
+        except (OSError,ValueError):
+            continue
+    try:
+        library(SYSLOG_INCLUDE,0)
+    except (OSError,ValueError):
+        result['library'].clear()
+        result['listings'].clear()
+    return result
 
 
 def parse_syslog_ng_config(data):
@@ -7276,6 +7492,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         report['lvm_dpkg']=dpkg_evidence(lvm_md5,deadline,LVM_DPKG_FILES)
     if autofs_md5 and not _bridge().rpm_backend():
         report['autofs_dpkg']=dpkg_evidence(autofs_md5,deadline,AUTOFS_DPKG_FILES)
+    if syslog_ng_md5 and '/etc/syslog-ng/syslog-ng.conf' in syslog_ng_md5:
+        report['syslog_context']=syslog_ng_context(deadline)
     if syslog_ng_md5 and not _bridge().rpm_backend():
         report['syslog_ng_dpkg']=dpkg_evidence(syslog_ng_md5,deadline,SYSLOG_NG_DPKG_FILES)
     if cron_jobs and any(row['path']==IFPLUGD_DEFAULTS and 'ifplugd_defaults' in row for row in report['entries']):

@@ -22,13 +22,16 @@ module.exports=async(page,capture)=>{
   items:[defaults('/etc/default/syslog-ng',{syslog_ng_options_state:'reduced',syslog_ng_service:VIEWS.ok}),defaults('/etc/default/syslog-ng.packaged',{syslog_ng_options_state:'reduced',syslog_ng_service:VIEWS.pkg}),
    defaults('/etc/default/syslog-ng.old',{syslog_ng_options_state:'not_reported',syslog_ng_service:VIEWS.old}),row('/etc/sysconfig/syslog-ng','syslog_ng_sysconfig','syslog-ng command-line options',{syslog_ng_options_state:'reduced',syslog_ng_service:VIEWS.rej}),
    defaults('/etc/default/syslog-ng.binary',{syslog_ng_options_state:'binary'}),
-   row('/etc/syslog-ng/syslog-ng.conf','syslog_ng','syslog-ng configuration',{syslog_ng_state:'reduced',syslog_ng:CONFIG.ok}),row('/etc/syslog-ng/syslog-ng.conf.old','syslog_ng','syslog-ng configuration',{syslog_ng_state:'reduced',syslog_ng:CONFIG.gap}),
+   row('/etc/syslog-ng/syslog-ng.conf','syslog_ng','syslog-ng configuration',{syslog_ng_state:'reduced',syslog_ng:{...CONFIG.ok,bindings:[{language:'python',kind:'module',path:'/etc/syslog-ng/<img>.conf',line:4}],unit:{fragment:'/usr/lib/systemd/system/syslog-ng.service',dropins:['override.conf']},library_files:8}}),row('/etc/syslog-ng/syslog-ng.conf.old','syslog_ng','syslog-ng configuration',{syslog_ng_state:'reduced',syslog_ng:CONFIG.gap}),
    row('/etc/syslog-ng/conf.d/old.conf','syslog_ng','syslog-ng configuration',{syslog_ng_state:'not_reported'})],
   total:8,more:false,cron:{files:0,jobs:0,unparsed:0,truncated:false,not_reported:0},scope:['/etc/syslog-ng','/etc/default/syslog-ng','/etc/sysconfig/syslog-ng'],
   catalog:[{id:'syslog_ng_defaults',label:'syslog-ng command-line defaults',observed_files:1}],missing_roots:[],skipped:0,gaps:['syslog-ng gap'],note:'Bounded stored metadata.'}});
  await page.route('**/api/hosts/*/security/startup-inventory?*',handler);
  try{
   await page.goto(new URL('/#servers/'+host+'/startup/files',page.url()).href);await page.locator('#startup-file-items').waitFor();
+  await page.getByText('python module',{exact:true}).waitFor();
+  await page.getByText('/etc/syslog-ng/<img>.conf:4',{exact:true}).waitFor();
+  await page.getByText('8 shared configuration files captured',{exact:false}).waitFor();
   await page.getByRole('heading',{name:'syslog-ng service command line',exact:true}).first().waitFor();
   const facts=page.locator('.startup-syslog-ng-service');
   assert.equal(await facts.count(),4);
