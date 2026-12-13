@@ -89,6 +89,15 @@ module.exports=async(page,capture=async()=>{})=>{
  await page.getByText('Select between 1 and 100 enabled servers.').waitFor();
  const choice=form.locator('[name=host_id]').first();
  await choice.check();
+ assert.equal(await form.locator('[name=group_id]').inputValue(),'');
+ await form.locator('[name=group_id]').evaluate(select=>select.add(new Option('Unknown group','unknown-test-group')));
+ await form.locator('[name=group_id]').selectOption('unknown-test-group');
+ const deniedGroup=page.waitForResponse(r=>r.url().endsWith('/api/settings/service-tokens')&&r.request().method()==='POST');
+ await form.getByRole('button',{name:'Issue token'}).click();
+ const refused=await deniedGroup;
+ assert.equal(refused.status(),400);
+ assert.equal(refused.request().postDataJSON().group_id,'unknown-test-group');
+ await form.locator('[name=group_id]').selectOption('');
  await form.locator('[name=allow_refresh]').check();
  const host=await choice.inputValue();
  const scopedResponse=page.waitForResponse(r=>r.url().endsWith('/api/settings/service-tokens')&&r.request().method()==='POST');

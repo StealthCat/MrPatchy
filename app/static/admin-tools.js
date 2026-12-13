@@ -1077,6 +1077,8 @@ const AdminTools=(()=>{
    <label>Expires after<select name="days">${tokenDays.map(d=>`<option value="${d}" ${d===30?'selected':''}>${d} day${d===1?'':'s'}</option>`).join('')}</select></label></div>
    <label>Server access<select name="access"><option value="fleet">All current and future servers</option><option value="selected">Selected enabled servers only</option></select></label>
    <div id="token-selection" hidden><label>Find a server<input type="search" name="filter" autocomplete="off"></label>
+    <label>Require asset group membership (optional)<select name="group_id"><option value="">No group restriction</option></select></label>
+    <p class="help">Choose only members of this group. A server leaving the group loses access. New members get no access unless explicitly selected at issuance.</p>
     <div id="token-options" style="max-height:14rem;overflow:auto;overflow-wrap:anywhere"></div>
     <p class="help" id="token-count" aria-live="polite"></p>
     <label class="check"><input type="checkbox" name="allow_refresh">Allow repository refresh on selected servers</label>
@@ -1105,8 +1107,9 @@ const AdminTools=(()=>{
    if(selection.hidden||choices)return;
    options.textContent='Loading enabled servers…';
    try{
-    const list=await api('/hosts');
+    const [list,groups]=await Promise.all([api('/hosts'),api('/asset-groups')]);
     if(!alive())return;
+    for(const g of groups.membership)form.elements.group_id.add(new Option(g.id+' · '+g.count+' members',g.id));
     choices=list.filter(h=>h.enabled!==false&&!h.deleted_at);
     options.innerHTML=choices.map(h=>`<label class="check"><input type="checkbox" name="host_id" value="${esc(h.id)}">${esc(h.name)} · ${esc(h.id)}</label>`).join('')||'No enabled servers available.';
     count();filter();
@@ -1118,7 +1121,7 @@ const AdminTools=(()=>{
    const now=Date.now()/1000;
    tableWrap.hidden=!tokens.length;
    listStatus.textContent=tokens.length?`${tokens.length} token${tokens.length===1?'':'s'} shown, newest first. Revoked and expired tokens are kept for the audit trail.`:'No service tokens have been issued.';
-   rows.innerHTML=tokens.map(t=>{const state=tokenState(t,now);return `<tr data-token="${esc(t.id)}"><td>${esc(t.name)}</td><td>${badge(state)}<small>${t.scope?.host_ids?(t.scope.host_ids.length?esc(t.scope.host_ids.join(', ')):'Scope unavailable'):'All servers'}</small>${t.scope?.post_routes?.length?'<small>Repository refresh allowed</small>':''}${t.revoked?`<br><small>${esc(when(t.revoked))}</small>`:''}</td><td>${esc(when(t.created))}</td><td>${esc(when(t.expires))}</td><td>${t.last_used?esc(when(t.last_used)):'Never used'}</td><td>${state==='active'?`<button type="button" data-revoke-token="${esc(t.id)}">Revoke</button>`:''}</td></tr>`;}).join('');
+   rows.innerHTML=tokens.map(t=>{const state=tokenState(t,now);return `<tr data-token="${esc(t.id)}"><td>${esc(t.name)}</td><td>${badge(state)}<small>${t.scope?.host_ids?(t.scope.host_ids.length?esc(t.scope.host_ids.join(', ')):'Scope unavailable'):'All servers'}</small>${t.scope?.group_id?`<small>Group · ${esc(t.scope.group_id)}</small>`:''}${t.scope?.post_routes?.length?'<small>Repository refresh allowed</small>':''}${t.revoked?`<br><small>${esc(when(t.revoked))}</small>`:''}</td><td>${esc(when(t.created))}</td><td>${esc(when(t.expires))}</td><td>${t.last_used?esc(when(t.last_used)):'Never used'}</td><td>${state==='active'?`<button type="button" data-revoke-token="${esc(t.id)}">Revoke</button>`:''}</td></tr>`;}).join('');
   };
   const load=async(append=false)=>{
    const ticket=++generation;more.disabled=true;
@@ -1136,6 +1139,7 @@ const AdminTools=(()=>{
    if(d.get('access')==='selected'){
     body.host_ids=d.getAll('host_id');
     if(d.has('allow_refresh'))body.allow_refresh=true;
+    if(d.get('group_id'))body.group_id=d.get('group_id');
     if(!body.host_ids.length||body.host_ids.length>100){issueStatus.textContent='Select between 1 and 100 enabled servers.';return;}
    }
    const result=await run(form.querySelector('button'),issueStatus,()=>api('/settings/service-tokens','POST',body));

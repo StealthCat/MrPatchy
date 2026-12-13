@@ -151,6 +151,9 @@ Use the event ID as the unique key at the receiver. Mapped delivery sends
 the same ID in Idempotency-Key. Upsert by this ID before acknowledging a
 retry. An HTTP timeout can follow a successful write. Receivers forwarding
 events back must discard records with x_mr_patchy_origin equal to
-mr-patchy-alert-outbox. Delivery remains at least once while open and
-enabled, with retry delays capped at one hour. The in-app pending view
-reports failures. A stale acknowledgement cannot complete a reopened alert.
+mr-patchy-alert-outbox. Mapped delivery stops after 20 total attempts per open alert, counting
+earlier attempts even if the configuration changed. Delays are capped at one
+hour. Activity → Alert delivery keeps exhausted alerts visible. Check the
+receiver for the event ID before acknowledging an exhausted alert and
+reconcile any missing record manually. A reopened alert starts a new event
+with a fresh budget. Standard webhook and SMTP retry behavior is unchanged. A stale acknowledgement cannot complete a reopened alert.

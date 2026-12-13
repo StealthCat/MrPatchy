@@ -124,6 +124,18 @@ Reports the endpoint agent's local event spool for one server. Returns a JSON ob
 | `loss` | object | when counters were collected | Dropped batches and lost observations. |
 | `thresholds` | object | when counters were collected | Warning and critical utilization percentages. |
 
+## Restricting tokens by asset group
+
+An administrator may include group_id with host_ids. Every selected server
+must initially be an enabled member of that saved static or rule group.
+The token retains its explicit selection across rotation. On every read,
+submission, replay and refresh dispatch the controller checks current
+membership against those IDs. Newly added group members outside the selection
+never gain access. Removing a group or losing all eligible members denies
+access and rotation. Reinstating membership under the same group ID can
+restore access to an originally selected server. Revoke the token to end
+access permanently. A missing or altered scope record never grants access.
+
 ## Optional repository refresh grant
 
 Set allow_refresh to true and supply host_ids when issuing a token. The returned
@@ -144,5 +156,5 @@ An already running refresh can finish. A 200 response confirms submission only.
 
 ## Out of scope for version 1
 
-- Patches, approvals, configuration changes and dynamic group membership.
+- Patches, approvals, configuration changes and automatic access to new group members.
 - A response header that names the contract version.
