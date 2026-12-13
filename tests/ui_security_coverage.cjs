@@ -4,8 +4,8 @@ module.exports=async(page,capture)=>{
   const url=new URL(route.request().url());if(url.pathname!='/api/security/coverage')return route.fallback();
   assert.equal(route.request().method(),'GET');handlers.push(url.searchParams.get('q'));
   const scan={state:'incomplete',created:Date.now()/1000,signatures:'unknown',overdue:false,scanned:0,findings:0,roots:['/srv'],gaps:['Scanner missing'],last_attempt:null};
-  const item=(id,name)=>({id,name,enabled:true,last_seen:Date.now()/1000,open_incidents:2,expected_hours:24,engines:{ClamAV:scan,YARA:{...scan,state:'never_scanned'}}});
-  return route.fulfill({json:{summary:{servers:4,disabled:0,open_incidents:8},items:[item('coverage-host','Coverage fixture'),item('coverage-supported','Coverage supported'),item('coverage-none','Coverage no status'),item('coverage-unlisted','Coverage unlisted')],more:false}});
+  const item=(id,name)=>({id,name,enabled:true,last_seen:Date.now()/1000,open_incidents:2,suppressed:1,needs_attention:1,expected_hours:24,engines:{ClamAV:scan,YARA:{...scan,state:'never_scanned'}}});
+  return route.fulfill({json:{summary:{servers:4,disabled:0,open_incidents:8,suppressed:4,needs_attention:4},items:[item('coverage-host','Coverage fixture'),item('coverage-supported','Coverage supported'),item('coverage-none','Coverage no status'),item('coverage-unlisted','Coverage unlisted')],more:false}});
  };
  // Search results reuse the os_upgrade status already loaded from /api/hosts (#2371): only 'available' shows the badge.
  const upgrade={status:'available',distribution:'debian<img src=x onerror="window.__coverageInjected=true">',from_version:'12',to_version:'13',message:''};
@@ -20,6 +20,8 @@ module.exports=async(page,capture)=>{
   // The badge's accessible label joins the heading name, as on the server page heading.
   const card=name=>page.locator('#coverage-results article').filter({has:page.locator('h2',{hasText:name})});
   await card('Coverage fixture').waitFor();
+  assert.match(await card('Coverage fixture').innerText(),/2 open incidents .*1 need attention .*1 temporarily suppressed/);
+  assert.match(await page.locator('#coverage-results').innerText(),/8 open or acknowledged scanner incidents .*4 need attention/);
   assert.match(await card('Coverage fixture').getByRole('heading',{level:2}).innerText(),/^Coverage fixture/);
   assert.equal(await page.locator('#coverage-results .upgrade-badge').count(),1);
   const badge=card('Coverage fixture').locator('h2 .upgrade-badge');

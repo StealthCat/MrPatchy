@@ -172,21 +172,34 @@ def record(s,host_id,job_id,report,*,rules_provenance=None):
     report=portable_report(s,job_id,report)
     findings=report.get("findings",[])
     s.add(Scan(id=job_id,host_id=host_id,report=report))
+    if findings:
+        from . import incident_attention
+        now=time.time()
+        exceptions=incident_attention.active(s,now,{host_id})
+        muted=incident_attention.muted_events(s,host_id)
     for finding in findings:
         # Keep the original scan immutable; bind a bounded coverage summary into
         # new incident evidence so AI plans and approvals include its limitations.
         context=coverage_context(report)
         finding={**finding,'scan_context':context}
-        identifier=digest({'host':host_id,'path':finding['path'],'sha256':finding['sha256']})
+        identifier=incident_attention.identity(host_id,finding)
         row=s.get(Incident,identifier)
         previous=row.state if row else None
+        covered_before=previous in ('open','acknowledged') and incident_attention.matches(exceptions,row,now)
         if row:
             row.updated=time.time();row.scan_id=job_id;row.evidence=finding;row.state='open'
             for plan in s.scalars(select(Plan).where(Plan.incident_id==identifier,Plan.state.in_(['draft','approved']))):plan.state='superseded'
         else:row=Incident(id=identifier,host_id=host_id,scan_id=job_id,evidence=finding);s.add(row)
         event(s,identifier,'scanner','detection',{'scan_id':job_id,'previous_state':previous,'state':'open'})
-        # Repeat detections of an open/acknowledged incident are unchanged observations.
-        if previous is None:notify(s,row,'opened',job_id)
+        # Evaluate the new observation before publishing, including a matching first
+        # detection on a different server explicitly named in the exception.
+        if incident_attention.matches(exceptions,row,now):
+            if row.id not in muted:incident_attention.transition(s,row,True,now)
+            muted.add(row.id)
+        elif row.id in muted or covered_before:
+            incident_attention.transition(s,row,False,now)
+            muted.discard(row.id)
+        elif previous is None:notify(s,row,'opened',job_id)
         elif previous in CLOSED_STATES:notify(s,row,'reopened',job_id)
     audit(s,'security scan receipt',host_id+' '+job_id)
 
@@ -353,7 +366,12 @@ def review(s,row,state,reason,actor,expected_updated):
     # Acknowledgement is not read/dismiss and leaves the notification unchanged.
     revision=repr(row.updated)
     if state in CLOSED_STATES and previous not in CLOSED_STATES:notify(s,row,'resolved',revision)
-    elif state not in CLOSED_STATES and previous in CLOSED_STATES:notify(s,row,'review-reopened',revision)
+    elif state not in CLOSED_STATES and previous in CLOSED_STATES:
+        from . import incident_attention
+        now=time.time()
+        if incident_attention.matches(incident_attention.active(s,now,{row.host_id}),row,now):
+            incident_attention.transition(s,row,True,now)
+        else:notify(s,row,'review-reopened',revision)
     audit(s,'security incident reviewed',row.id+' '+actor+' '+state)
 
 

@@ -827,7 +827,7 @@ const AdminTools=(()=>{
     <label>Reason (required to add or remove a link)<textarea name="reason" rows="2" required minlength="10" maxlength="4000"></textarea></label><button id="incident-link-add">Add link</button><p class="help" role="status"></p>
    </form>
    <details id="incident-records"><summary>Suppression records</summary>
-    <p class="help">These records document exceptions for exact detection evidence. Notifications and attention counts remain unchanged. Records never authorize a response.</p>
+    <p class="help">A matching exception pauses the scanner notice and removes the detection from attention counts. The incident stays open. A changed detection, expiry or revocation restores attention. Case deadlines still apply. Records never authorize a response.</p>
     <button type="button">Reload records</button><p role="status" class="help"></p><div data-records></div>
    </details>
    <form id="incident-note-form"><h3>Add investigator note</h3><label>Note<textarea name="note" required maxlength="4000"></textarea></label><button>Add note</button><p class="help" role="status"></p></form>`);
