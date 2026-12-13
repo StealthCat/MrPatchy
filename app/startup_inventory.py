@@ -3934,6 +3934,9 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
             if entry['path']==persistence.LVM_FILES[0]:row['lvm']=lvm
             row['lvm_origin']=lvm_origin(lvm['provenance'],entry['path'])
         state=rsnapshot_state(entry)
+        if entry['path']==persistence.RSNAPSHOT_CONF and 'rsnapshot_package' in inventory:
+            from . import rsnapshot_review
+            row['rsnapshot_origin']=rsnapshot_review.origin(inventory,entry)
         if state:row['rsnapshot_state']=state
         if state=='parsed':row['rsnapshot']=rsnapshot_view(entry)
         state=git_system_state(entry)

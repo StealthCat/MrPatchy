@@ -2054,6 +2054,7 @@ function startupMercurial(row){
  <p class="help">Commands run as the invoking user. Account paths and repository settings can differ. Command bodies are omitted. Local package records cannot establish safety.</p></section>`;
 }
 function startupRequestKeyOrigin(row){
+ if(row.rsnapshot_origin)return (STARTUP_PROVENANCE[row.rsnapshot_origin]||'Unknown')+' · configuration only, hook programs unverified';
  if(row.pam_origin)return (STARTUP_PROVENANCE[row.pam_origin]||'Unknown')+' · local package evidence';
  if(row.haproxy_origin)return (STARTUP_PROVENANCE[row.haproxy_origin]||'Unknown')+' · local package evidence';
  if(row.tuned_origin)return (STARTUP_PROVENANCE[row.tuned_origin]||'Unknown')+' · local package evidence';

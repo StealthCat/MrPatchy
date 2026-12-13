@@ -2763,6 +2763,9 @@ def validate(inventory,*,entry_limit=None):
         validate_cloud_init_scripts(inventory['cloud_init_scripts'], scope)
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
     if 'dkms_tree' in inventory:validate_dkms_tree(inventory['dkms_tree'],scope)
+    if 'rsnapshot_package' in inventory:
+        from . import rsnapshot_review
+        rsnapshot_review.validate(inventory)
     if 'pam_stack' in inventory:
         from . import pam_inventory
         pam_inventory.validate(inventory)

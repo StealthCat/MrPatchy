@@ -8,7 +8,7 @@ module.exports=async(page,capture)=>{
  const host=await page.evaluate(async()=>(await(await fetch('/api/hosts')).json())[0].id);
  const row=(path,extra)=>({path,mechanism:'rsnapshot',mechanism_label:'rsnapshot configuration',kind:'regular',uid:0,gid:0,mode:420,sha256:'e'.repeat(64),change:'not_compared',jobs_state:'not_crontab',...extra});
  const handler=route=>route.fulfill({json:{inspection_id:'rsnapshot-receipt',created:Date.now()/1000,state:'collected',baseline_state:'not_compared',digest:'rsnapshot-digest',
-  items:[row('/etc/rsnapshot.conf',{rsnapshot_state:'parsed',rsnapshot:VIEWS.ok,rsnapshot_invocations:INVOCATIONS}),row('/etc/rsnapshot.conf.rejected',{rsnapshot_state:'parsed',rsnapshot:VIEWS.bad}),row('/etc/rsnapshot.conf.old-agent',{rsnapshot_state:'not_reported'}),row('/etc/rsnapshot.conf.binary',{rsnapshot_state:'undecodable'})],
+  items:[row('/etc/rsnapshot.conf',{rsnapshot_origin:'custom',rsnapshot_state:'parsed',rsnapshot:VIEWS.ok,rsnapshot_invocations:INVOCATIONS}),row('/etc/rsnapshot.conf.rejected',{rsnapshot_state:'parsed',rsnapshot:VIEWS.bad}),row('/etc/rsnapshot.conf.old-agent',{rsnapshot_state:'not_reported'}),row('/etc/rsnapshot.conf.binary',{rsnapshot_state:'undecodable'})],
   total:4,more:false,cron:{files:0,jobs:0,unparsed:0,truncated:false,not_reported:0},scope:['/etc/rsnapshot.conf'],
   catalog:[{id:'rsnapshot',label:'rsnapshot configuration · 4 parsed commands',observed_files:1}],missing_roots:[],skipped:0,gaps:['rsnapshot gap'],note:'Bounded stored metadata.'}});
  await page.route('**/api/hosts/*/security/startup-inventory?*',handler);
@@ -16,6 +16,7 @@ module.exports=async(page,capture)=>{
   await page.goto(new URL('/#servers/'+host+'/startup/files',page.url()).href);await page.locator('#startup-file-items').waitFor();
   await page.getByRole('heading',{name:'rsnapshot commands (4 commands · 2 configured program paths)',exact:true}).waitFor();
   const table=await page.locator('.startup-rsnapshot-commands').first().innerText();
+  assert.match(await page.locator('#startup-file-items').innerText(),/Custom.*configuration only, hook programs unverified/);
   assert.match(table,/Pre-exec hook\s+\/usr\/local\/sbin\/<img src=x onerror=window\.__rsInjected=true> pre[\s\S]*ignored fields: ignored\s+Before the lowest-interval backup \(or sync\)\s+Aborts rsnapshot\s+line 6/);
   assert.match(table,/Post-exec hook\s+\/usr\/local\/sbin\/notify; echo \$HOME\s+Through \/bin\/sh -c/);
   assert.match(table,/backup_script\s+\/usr\/local\/bin\/dump-db\s+argv "\/usr\/local\/bin\/dump-db"\s+destination db\/\s+Each lowest-interval backup \(or sync\)\s+Rolls back its destination\s+line 8/);

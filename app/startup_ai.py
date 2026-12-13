@@ -228,6 +228,9 @@ def file_review(s, host_id, inventory):
             compact['collectd_programs'] = collectd[item['path']]
         if cups and item['path'] in ('/etc/cups/printers.conf','/etc/cups/cups-files.conf'):
             compact['cups_backends'] = cups
+        if item['path'] == persistence.RSNAPSHOT_CONF and 'rsnapshot_package' in inventory:
+            from . import rsnapshot_review
+            compact['rsnapshot'] = rsnapshot_review.advisory(inventory)
         if item['path'] in pam_review:
             compact['pam_session'] = pam_review[item['path']]
         if item['path'] in ha_review:
