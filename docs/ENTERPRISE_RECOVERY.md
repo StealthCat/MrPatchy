@@ -171,11 +171,38 @@ python scripts/recovery.py restore --destination /empty/recovery-staging \
 ```
 
 - The `check` receipt is an `archive_verification` stage. It succeeds only when the bound snapshot exists and the full `restic check --read-data` passes; it verifies `repository-read-data`.
-- The `restore` receipt is an `isolated_restore` stage. Restore goes only into the empty staging destination. It runs the same read-only bundle validation that activation runs before writing: manifest and durable-state hashes, SQLite integrity, verified evidence archives, SSH keys for enrolled servers, and the TLS and Caddy trees. It lists each verified component. Durable state absent at backup, a legacy format-1 bundle and an unloaded MySQL dump are recorded as gaps, so readiness keeps any declared scope they leave uncovered.
+- The `restore` receipt is an `isolated_restore` stage. Restore goes only into the empty staging destination. It runs the same read-only bundle validation that activation runs before writing: manifest and durable-state hashes, SQLite integrity, verified evidence archives, SSH keys for enrolled servers, and the TLS and Caddy trees. It lists each verified component. Durable state absent at backup, a legacy format-1 bundle and an unloaded MySQL dump are recorded as gaps, so the stage remains incomplete even when the command succeeds. Keep every reported gap in the receipt. A check or restore with missing components cannot establish readiness.
 - A failed drill writes a **failed** receipt with a short reason (an exit status or the script's own message, never command output) and exits with status 1. Invalid chain identities are refused before any restic work, and no receipt is written.
 - Receipts are created with mode 0600 and never replace an existing file. They hold only the chain identities above, timestamps, component names and gaps: no key material, passwords, repository credentials or database URLs.
 
-Schedule both drills, for example weekly from cron or a systemd timer on a host with read access to the repository. Readiness treats an archive verification older than 48 hours, and an isolated restore older than 35 days, as stale. Upload each receipt as an administrator, then remove the staging directory. Application recovery remains an operator drill; the script never records it.
+### Keeping drill evidence current
+
+For a daily backup cycle, reserve a daily verification window on a separate,
+authorized drill host. A weekly run leaves periods without current evidence.
+Use a scheduler to remind the operator or start an explicitly approved check.
+Allow time for the full repository read. Avoid overlapping runs and use a
+fresh receipt filename and an empty, isolated staging directory per attempt.
+
+1. Confirm the backup ID and key verification time. Upload the backup receipt
+   as an administrator. The backup and the archive check each expire after
+   48 hours from completion.
+2. Run the archive check and upload its receipt, including any failure. Use
+   the new check ID for the isolated restore. A newer backup or check breaks
+   the previous parent chain even when the old drill is recent.
+3. After approval, restore into staging and upload the result. Keep production
+   services and destinations separate. Check the application in isolation
+   and record the result against the restore ID. Record boot evidence separately
+   when available. Remove staging data under the site's retention procedure.
+4. Review **Settings → Backup & recovery**. Restore, application, optional
+   boot and key verification evidence each have a 35-day limit. Readiness
+   expires at the earliest required deadline. The API returns that instant
+   as epoch seconds in `expires_at`, or null while blocked. Reload to check
+   for new receipts. A failed attempt or a gap wins a tie with a successful
+   receipt. Record a later complete attempt after resolving the problem.
+
+The script never starts an application or records its recovery. A MySQL dump
+still needs a separate isolated import and verification. A successful file
+restore alone leaves that drill incomplete.
 
 Backup opens an existing SQLite source read-only and checks integrity plus core application tables. Restore repeats those checks; activation validates bundle files/directories before destination mutation. Restore verifies restic content and SQLite integrity; activation refuses nonempty volume destinations and nonempty MySQL databases. When run as root it sets app/TLS ownership to UID 10001 (override with --uid). To recreate the deployment, create fresh named volumes (`docker volume create <project>_app-data`, and likewise for the TLS and Caddy volumes) or reuse empty ones, point `--data`, `--tls`, `--caddy-data` and `--caddy-config` at their mountpoints for `activate`, restore `.env`/`compose.yaml`, then run `docker compose up -d` with the same project name. Verify login, host-key pinning, TLS and a disposable target before resuming patching. DNS, firewall, Compose/.env secrets, restic credentials and MySQL server provisioning must be recovered through your infrastructure procedures.
 

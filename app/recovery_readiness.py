@@ -117,6 +117,7 @@ def readiness(items,now=None):
                         or completed(parent)>r['completed']):state='unbound'
                 else:state='ok'
         stages[stage]={'state':state,'required':stage in REQUIRED,'max_age_seconds':MAX_AGE[stage],
+                       'expires_at':completed(r)+MAX_AGE[stage] if state=='ok' else None,
                        'age_seconds':max(0,int(now-completed(r))) if r and state!='unknown' else None,
                        'receipt':{k:r[k] for k in ('id','version','result','completed',*BINDING,'parent_id','verified','gaps') if k in r} if r else None}
         if stage in REQUIRED and state!='ok':blockers.append(f'{stage}: {state}')
@@ -132,7 +133,10 @@ def readiness(items,now=None):
     checked=backup.get('key_verified_at') if backup else None
     if type(checked) not in (int,float) or not _is_finite(checked) or not 0<=now-checked<=MAX_AGE['isolated_restore']:
         blockers.append('encryption-key verification is missing or stale')
-    return {'ready':not blockers,'stages':stages,'declared_scope':sorted(scope),'unverified_scope':uncovered,
+    key_expires=checked+MAX_AGE['isolated_restore'] if backup and stages['backup']['state']=='ok' else None
+    # A successful chain expires as soon as any required attestation does.
+    expires=None if blockers else min(key_expires, *(stages[name]['expires_at'] for name in REQUIRED))
+    return {'expires_at':expires,'key_expires_at':key_expires,'ready':not blockers,'stages':stages,'declared_scope':sorted(scope),'unverified_scope':uncovered,
             'key_custody':custody,'blockers':blockers,'generated':now,
             'version':VERSION,'evidence_source':'operator_attestation',
             'note':'Matched, current operator attestations for one backup/archive/database/trust/key chain; not independent execution or proof that a deployment is recoverable. An archive checksum alone is never sufficient.'}
