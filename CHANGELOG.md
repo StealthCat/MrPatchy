@@ -1,3 +1,7 @@
+## 1.301.0 — 2026-12-13
+
+1. [PR #3137](https://github.com/StealthCat/MrPatchy/pull/3137) — Offer an application SBOM with stored package, container, Python, npm and JAR observations. Link exact runtime and container IDs only for current reports. Preserve gaps, collection times, unknown library dependencies and incomplete workload coverage.
+
 ## 1.300.0 — 2026-12-13
 
 1. [PR #3135](https://github.com/StealthCat/MrPatchy/pull/3135) — Add an optional combined CycloneDX download under System. Include stored Docker and Podman workloads, immutable image identities, coverage and gaps. Preserve the package-only download and downgrade stale runtime coverage.
