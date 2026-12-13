@@ -19,7 +19,7 @@ Semantics come from ``rsnapshot-program.pl`` in rsnapshot 1.4.5 (``find_config_f
 * Without ``-c`` the configuration is ``/etc/rsnapshot.conf`` (Debian builds with ``sysconfdir=/etc``).
 
 Increment 5 adds which level a backup run names, from the ``retain``/``interval`` and ``sync_first`` lines of
-the default configuration (``parse_config_file``, ``validate_config_file``, ``get_interval_data`` and
+the selected configuration (``parse_config_file``, ``validate_config_file``, ``get_interval_data`` and
 ``handle_interval``):
 
 * Levels are kept in file order. A name must match ``^[\\w\\d]+$`` (ASCII, because rsnapshot reads bytes), must not
@@ -66,7 +66,7 @@ NOT_OBSERVED = (
     'so rsnapshot started from inside them is not listed.',
     'systemd timers and services that start rsnapshot are not evaluated.',
     'Whether the rsnapshot program exists, and which file a bare rsnapshot resolves to on PATH, is not observed.',
-    'Levels are only checked against /etc/rsnapshot.conf; other validate_config_file exits (no backup point, '
+    'Levels require an observed configuration. Other validate_config_file exits (no backup point, '
     'no_create_root without snapshot_root) and lock-file contention are not evaluated.',
 )
 RESERVED_WORDS = frozenset(('archive', 'check-config-version', 'configtest', 'diff', 'delete', 'du',
@@ -345,13 +345,13 @@ def check_level(found: dict[str, Any], levels: dict[str, Any]) -> dict[str, Any]
     return {'level_check': 'higher_level', 'runs': 'rotation_only', 'level_position': names.index(level) + 1}
 
 
-def assess(jobs: Any, levels: dict[str, Any] | None = None) -> dict[str, Any]:
+def assess(jobs: Any, levels: dict[str, Any] | None = None, *, alternates=None) -> dict[str, Any]:
     """Resolve which reported cron/anacron jobs run rsnapshot.
 
     ``jobs`` lists ``{'mechanism': 'cron'|'anacron', 'path', 'line', 'account', 'command', ...}`` with
     the agent's ``schedule``/``period_days``/``period_name``, ``shell``, ``redacted``,
     ``command_truncated`` and the controller's ``loading`` state for the file. ``levels`` is
-    ``config_levels()`` for the default configuration; without it levels are not checked.
+    ``config_levels()`` for the default configuration. Optional alternates are indexed by exact path.
     """
     gaps: list[dict[str, Any]] = []
     if not isinstance(jobs, list):
@@ -368,6 +368,12 @@ def assess(jobs: Any, levels: dict[str, Any] | None = None) -> dict[str, Any]:
         found = assess_command(job['command'], shell=job.get('shell'))
         if found is None:
             continue
+        if (found.get('config_state') == 'alternate_config_not_collected'
+                and found['config'] in (alternates or {}) and not job.get('redacted')
+                and not job.get('command_truncated')):
+            found['config_state'] = 'alternate_config_observed'
+            if found['state'] == 'backup_run':
+                found.update(check_level(found, alternates[found['config']]))
         if levels is not None and found['state'] == 'backup_run' and found.get('config_state') == 'default_config':
             found = {**found, **check_level(found, levels)}
         source = {k: job[k] for k in ('mechanism', 'path', 'line') if k in job}

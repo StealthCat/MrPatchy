@@ -5,6 +5,8 @@ const VIEWS={"known":{"invocations":[{"program":"/usr/bin/rsnapshot","path_looku
 // A configuration with more levels than the page lists: the jobs are resolved against all 65, the list shows 64.
 VIEWS.many={...VIEWS.known,invocations:[{...VIEWS.known.invocations[1],command:'level65',level:'level65',level_position:65,command_text:'/usr/bin/rsnapshot level65'}],unknown_level_runs:0,hook_runs:0,backup_runs:1,
  levels:{state:'known',level_count:65,sync_first:false,levels:Array.from({length:64},(_,k)=>({name:'level'+(k+1),count:2,line:k+5}))}};
+Object.assign(VIEWS.many.invocations[0],{config:'/etc/rsnapshot.d/db.conf',config_from_option:true,
+ config_state:'alternate_config_observed',command_text:'/usr/bin/rsnapshot -c /etc/rsnapshot.d/db.conf level65'});
 VIEWS.many.levels.levels[0].file='/etc/<img src=x onerror=window.__rsInjected=true>.conf';
 module.exports=async(page,capture)=>{
  const host=await page.evaluate(async()=>(await(await fetch('/api/hosts')).json())[0].id);
@@ -28,7 +30,8 @@ module.exports=async(page,capture)=>{
   assert.match(await page.locator('.startup-rsnapshot-invocations').nth(1).innerText(),/\(level alpha, level not checked: the configuration is rejected\)/);
   assert.ok((await levels.nth(2).innerText()).includes(VIEWS.many.levels.levels[0].file+' line 5'));
   assert.match(await levels.nth(2).innerText(),/level64 keeps 2 line 68 and 1 more not shown\. sync_first is off\.$/);
-  assert.match(await page.locator('.startup-rsnapshot-invocations').nth(2).innerText(),/\/usr\/bin\/rsnapshot level65\s+Rotation only: no hook or backup command runs\s+\(level level65, higher configured level\)/);
+  assert.ok((await page.locator('.startup-rsnapshot-invocations').nth(2).innerText()).includes('Alternate -c file reported for level checks'));
+  assert.match(await page.locator('.startup-rsnapshot-invocations').nth(2).innerText(),/\/usr\/bin\/rsnapshot -c \/etc\/rsnapshot\.d\/db\.conf level65\s+Rotation only: no hook or backup command runs\s+\(level level65, higher configured level\)/);
   assert.equal(await page.locator('#content img[src=x]').count(),0);assert.equal(await page.evaluate(()=>window.__rsInjected),undefined);
   for(const width of [320,768,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await capture('startup-rsnapshot-levels-'+width);}
  }finally{await page.unroute('**/api/hosts/*/security/startup-inventory?*',handler);await page.setViewportSize({width:1440,height:1000});await page.goto(new URL('/#activity',page.url()).href);}
