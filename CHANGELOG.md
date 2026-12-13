@@ -1,3 +1,7 @@
+## 1.283.0 — 2026-12-13
+
+1. [PR #3094](https://github.com/StealthCat/MrPatchy/pull/3094) — Follow exact nested rsnapshot include paths below /etc within the existing 16-file budget. Validate reachability and order and keep missing observations visible.
+
 ## 1.282.0 — 2026-12-13
 
 1. [PR #3092](https://github.com/StealthCat/MrPatchy/pull/3092) — Show local package ownership for rsnapshot.conf separately from hook executables. Summarize hook categories and counts for advisory review without arguments or package output.
