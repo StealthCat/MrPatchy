@@ -23,7 +23,7 @@ module turns a sequence of those statuses into one debounced alert level.
   at ``STREAK_CAP``, so storage stays constant however long a server runs.
 
 The module performs no I/O, collection, storage, notification or remediation, and
-nothing imports it yet. Every result carries ``authorization: False`` and
+health_trends uses its result for the advisory dashboard. Every result carries ``authorization: False`` and
 ``remediation: None``: an alert level is a monitoring signal, never permission to
 act on a server.
 """

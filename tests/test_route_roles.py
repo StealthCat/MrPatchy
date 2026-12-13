@@ -330,6 +330,7 @@ EXPECTED_ROLES = {
     ('GET','/api/settings/database'):'admin',
     ('PUT','/api/settings/database'):'admin',
     ('POST','/api/settings/database/test'):'admin',
+    ('GET','/api/hosts/{host_id}/resource-history'):'admin',
     ('GET','/api/hosts/{host_id}/certificate-watch'):'admin',
     ('POST','/api/hosts/{host_id}/certificate-watch/check'):'admin',
     ('GET','/api/settings/certificate-watch'):'admin',
