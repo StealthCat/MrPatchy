@@ -416,7 +416,10 @@ def ingest(s,h,snapshot,include_inventory=True):
     if isinstance(diagnostic,dict) and diagnostic:t['ebpf_diagnostic']=diagnostic
     if snapshot.get('ebpf-status',{}).get('state') in ('error','warning','unavailable'):issues.append({'path':'eBPF','issue':str(snapshot['ebpf-status'])})
     if snapshot.get('collector-error'): issues.append({'path':'collector','issue':str(snapshot['collector-error'])})
-    h.integrity=issues; h.telemetry=t; h.last_seen=time.time(); h.state='attention' if issues else 'online'; h.error=''
+    from . import health_trends
+    seen_at=time.time()
+    health_trends.observe(s,h,t,seen_at)
+    h.integrity=issues; h.telemetry=t; h.last_seen=seen_at; h.state='attention' if issues else 'online'; h.error=''
     from .agent_spool_health import publish_notification as publish_spool_notification
     publish_spool_notification(s,h,bool(spool_issue))
     from .file_trust import record_snapshot

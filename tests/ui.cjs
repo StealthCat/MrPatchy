@@ -356,6 +356,7 @@ const assert=require('assert/strict');
     await require('./ui_notification_tabs.cjs')(page);
     await require('./ui_admin_tools.cjs')(page,capture);
     await require('./ui_certificate_watch.cjs')(page);
+    await require('./ui_health_trends.cjs')(page);
     await require('./ui_incident_records.cjs')(page,capture);
     await require('./ui_package_deferrals.cjs')(page,capture);
     await require('./ui_freeze_reviews.cjs')(page);

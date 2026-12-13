@@ -3,7 +3,7 @@
 ``append`` folds one validated ``agent_fleet_health.resources()`` summary and its
 collection time into a versioned bucket history, and ``summarize`` reports the retained
 window per signal. Nothing here reads a clock, database, file or network: the caller
-passes ``now``. The module is unwired: it stores nothing, raises no alert and changes no
+passes ``now``. The health_trends adapter stores the result. This contract alone changes no
 health state, patch preflight or response decision.
 
 Every bucket keeps, per signal, the min, max and last value plus how many samples carried

@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.287.0"
+APP_VERSION = "1.288.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -2215,6 +2215,15 @@ def certificate_watch_save(body:cert_watch.WatchInput,user=Depends(admin_user)):
     with worker.Lock('settings-cert-watch'):
         with Session() as s:
             result=cert_watch.save(s,body,user['username']);s.commit();return result
+
+@app.get('/api/hosts/{host_id}/resource-history')
+def host_resource_history(host_id:str,user=Depends(admin_user)):
+    from . import health_trends
+    with Session() as s:
+        h=host_or_404(s,host_id)
+        if not host_lifecycle.active(h):raise HTTPException(409,'Server management is disabled or deleted')
+        return health_trends.report(s,h)
+
 
 @app.get('/api/hosts/{host_id}/certificate-watch')
 def host_certificate_view(host_id:str,user=Depends(admin_user)):

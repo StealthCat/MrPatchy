@@ -522,6 +522,27 @@ const AdminTools=(()=>{
  }
 
  /* ---------- Application probes (server Maintenance tab) ---------- */
+ async function resourceTrends(root,hostId){
+  if(!root||!isAdmin())return;
+  root.innerHTML='<h3>Resource history</h3><p>Reading recent observations…</p>';
+  let data;
+  try{data=await api('/hosts/'+encodeURIComponent(hostId)+'/resource-history');}
+  catch(error){if(root.isConnected)root.innerHTML='<h3>Resource history</h3>'+PatchyUI.error('Unable to load resource history',error.message);return;}
+  if(!root.isConnected)return;
+  const labels={disk_available_percent:'Root space available',inodes_available_percent:'Root inodes available',memory_available_percent:'Memory available',
+   cpu_pressure_avg60:'CPU stalled · 60 s',memory_pressure_avg60:'Memory stalled · 60 s',clock_synchronized:'Clock synchronized'};
+  const value=v=>v==null?'Unknown':typeof v==='boolean'?(v?'Yes':'No'):Number(v).toFixed(1)+'%';
+  root.innerHTML=`<h3>Resource history</h3>
+   <p>${esc(data.samples)} samples · ${esc(data.buckets)} of ${esc(data.max_buckets)} hourly intervals · Last sample ${esc(when(data.last_collected))}</p>
+   ${data.current?'':'<p class="notice">No current observation. Past alerts stay visible until fresh evidence clears them.</p>'}
+   <div class="table-wrap"><table><thead><tr><th>Signal</th><th>Now</th><th>Low – high</th><th>Samples</th><th>Alert</th></tr></thead>
+   <tbody>${data.signals.map(s=>`<tr><td>${esc(labels[s.name]||s.name)}</td><td>${esc(value(s.value))}${typeof s.value==='number'?`<br><meter min="0" max="100" value="${esc(s.value)}" aria-label="${esc(labels[s.name])}" style="width:5rem"></meter>`:''}</td>
+   <td>${s.summary?esc(value(s.summary.min)+' – '+value(s.summary.max)):'—'}</td>
+   <td>${s.name==='clock_synchronized'?'Latest only':esc((s.summary?.coverage.with_value||0)+' / '+data.samples)}</td>
+   <td>${s.level==='attention'?'<strong>Attention</strong>':s.status==='unknown'?'Unknown':s.status==='attention'?'Watching':'None'}</td></tr>`).join('')}</tbody></table></div>
+   <details><summary>How alerts work</summary><p class="help">Available capacity at or below ${esc(data.low_percent)}%, stalled time at or above ${esc(data.pressure_percent)}%, or an unsynchronized clock counts toward an alert. Three observations raise an alert and three clear readings resolve it. Unknown values never clear an alert. A gap over 15 minutes resets the counts. These signals never start a change.</p></details>`;
+ }
+
  async function certificateWatch(root,hostId,notice=''){
   if(!root||!isAdmin())return;
   const path='/hosts/'+encodeURIComponent(hostId)+'/certificate-watch';
@@ -1098,5 +1119,5 @@ const AdminTools=(()=>{
   RolloutRings.render(container.querySelector('#rollout-rings'));
  }
 
- return {savedFleetQueries,patchCompliance,changeFreezes,packageDeferrals,serverFreeze,certificateWatch,applicationProbes,spoolBatchLimit,ssoBindings,recoveryReadiness,aiConnections,incidentCase,integrations,serviceTokens,toLocalInput,toIsoInstant};
+ return {savedFleetQueries,patchCompliance,changeFreezes,packageDeferrals,serverFreeze,resourceTrends,certificateWatch,applicationProbes,spoolBatchLimit,ssoBindings,recoveryReadiness,aiConnections,incidentCase,integrations,serviceTokens,toLocalInput,toIsoInstant};
 })();
