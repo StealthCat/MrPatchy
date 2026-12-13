@@ -102,7 +102,7 @@ def test_newly_connected_evaluators_have_runtime_calls_and_release_evidence():
         ('1874', 'dbus_system_activation.assess(', '2127'),
     ):
         assert call in evaluation
-        assert rows[issue][2] == 'Partial'
+        assert rows[issue][2] == ('Delivered' if issue == '1271' else 'Partial')
         assert pr in {number for number, _, _ in PR.findall(rows[issue][3])}
 
 
