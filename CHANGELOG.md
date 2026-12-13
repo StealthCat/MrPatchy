@@ -1,3 +1,7 @@
+## 1.301.1 — 2026-12-13
+
+1. [PR #3139](https://github.com/StealthCat/MrPatchy/pull/3139) — Compare real argv, backup copies and pre-hook failures for supplied relative and absolute rsnapshot includes. Record native Linux file and systemd acceptance.
+
 ## 1.301.0 — 2026-12-13
 
 1. [PR #3137](https://github.com/StealthCat/MrPatchy/pull/3137) — Offer an application SBOM with stored package, container, Python, npm and JAR observations. Link exact runtime and container IDs only for current reports. Preserve gaps, collection times, unknown library dependencies and incomplete workload coverage.
