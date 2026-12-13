@@ -151,7 +151,7 @@ async function serverOverview(revision,{root,hostId,previous}){
   const panel=document.createElement('div');
   panel.dataset.overviewPanel=key;
   const last=previous?.querySelector(`[data-overview-panel="${key}"][data-loaded]`);
-  if(last){
+  if(last&&key!=='reviews'){
    panel.replaceChildren(...last.childNodes);
    panel.dataset.loaded='';
   }
@@ -167,6 +167,7 @@ async function serverOverview(revision,{root,hostId,previous}){
     const result=await api('/hosts/'+encodeURIComponent(hostId)+'/'+path,'GET',undefined,AbortSignal.timeout(30000));
     if(!current())return;
     panel.innerHTML=format(result);
+    if(key==='reviews')bindPostureReview(panel,result,'/hosts/'+encodeURIComponent(hostId)+'/'+path,load,current);
     panel.dataset.loaded='';
    }catch(error){
     if(!current())return;
@@ -190,6 +191,7 @@ async function serverOverview(revision,{root,hostId,previous}){
  if(section==='system')reads.push(loadPanel('posture','SSH configuration','posture',sshPostureCard));
  if(section==='system')reads.push(loadPanel('workloads','container workloads','workloads',workloadsCard));
  if(section==='system')reads.push(loadPanel('python-dependencies','Python dependencies','python-dependencies',pythonDependenciesCard));
+ if(isAdmin()&&section==='system')reads.push(loadPanel('reviews','posture exceptions','posture/reviews',postureReviewCard));
  if(section==='system')reads.push(loadPanel('checks','account and logging checks','posture/checks',postureChecksCard));
  if(section==='system')reads.push(loadPanel('mac-posture','SELinux and AppArmor','posture/mac',macPostureCard));
  if(isAdmin()&&section==='summary'){const panel=document.createElement('section');panel.className='card file-status-panel';root.append(panel);fileStatusPanel(panel,hostId,current).catch(()=>{});}
@@ -263,6 +265,46 @@ function pythonDependenciesCard(data){
  const table=rows?`<div class="table-wrap python-dependency-table python-dependency-packages" tabindex="0" role="region" aria-label="Python packages"><table><caption>Packages</caption><thead><tr><th scope="col">Name</th><th scope="col">Version</th><th scope="col">Environment</th><th scope="col">Metadata</th><th scope="col">Installer</th></tr></thead><tbody>${rows}</tbody></table></div>${more}`:'<p>No Python packages were listed by the readable environments.</p>';
  return `<section class="card" data-python-dependencies>${head}${failure}<p class="help">Collected: ${when(ev.collected_at)} · Refreshes with each inventory refresh. Read-only; nothing is installed or run.</p>${envTable}${table}<h4>Coverage gaps</h4><ul class="python-dependency-gaps">${(ev.gaps||[]).map(g=>`<li>${esc(g)}</li>`).join('')}</ul><p class="help">${esc(data.coverage)}</p></section>`;
 }
+function postureReviewCard(data){
+ const labels={open:'Open',pending:'Awaiting another administrator',accepted:'Accepted temporarily',expired:'Expired',reassess:'Needs reassessment'};
+ const date=t=>esc(new Date(t*1000).toLocaleString());
+ const row=(item,index)=>{
+  const r=item.record,f=item.failure;
+  const request=f&&['open','expired','reassess'].includes(item.state);
+  return `<li class="card"><h4>${esc(item.rule)}</h4><strong>${esc(labels[item.state])}</strong>
+   ${f?`<p>Measured <strong>${esc(f.measured)}</strong> · Expected ${esc(f.expected)}</p><p class="help">Collected ${date(f.collected_at)} · Rule version ${esc(f.rule_version)}</p>`:'<p>No current failure with this rule.</p>'}
+   ${r?`<p>Requested by ${esc(r.owner)} · Expires ${date(r.expires_at)}</p><p>${esc(r.reason)}</p>${r.reviewer?`<p>Reviewed by ${esc(r.reviewer)}</p>`:''}`:''}
+   <form data-review-index="${index}">
+    ${request?`<label>Reason <input name="reason" maxlength="500" required placeholder="Omit sensitive data"></label><label>Duration in hours <input type="number" name="hours" required min="1" max="4320" value="24"></label><button value="request">Request exception</button>`:''}
+    ${item.can_review?'<button value="approve">Approve exception</button>':''}
+    ${r?'<button value="remove" formnovalidate>Remove request or exception</button>':''}
+   </form></li>`;
+ };
+ return `<section class="card" data-posture-reviews><h3>Posture exceptions</h3>
+  <p>${esc(data.open_failures)} open failures. Exceptions require another administrator and expire when the evidence changes or the approved time ends. Findings remain visible.</p>
+  <p class="help">Requests and decisions are recorded in the audit history.</p><p role="status"></p>
+  ${data.rows.length?`<ul class="posture-rules">${data.rows.map(row).join('')}</ul>`:''}</section>`;
+}
+
+function bindPostureReview(panel,data,path,reload,current){
+ panel.onsubmit=async event=>{
+  event.preventDefault();
+  const form=event.target,item=data.rows[Number(form.dataset.reviewIndex)],action=event.submitter?.value;
+  if(!current()||!item||!action||panel.dataset.saving)return;
+  if(action==='remove'&&!confirm('Remove this request or exception? Any active failure will remain open.'))return;
+  const body={action,revision:data.revision,rule:item.rule};
+  if(action==='request'){body.reason=form.elements.reason.value.trim();body.hours=Number(form.elements.hours.value);}
+  const status=panel.querySelector('[role=status]');
+  panel.dataset.saving='true';
+  status.textContent='Saving review…';
+  try{
+   await api(path,'POST',body);
+   if(current()){panel.removeAttribute('data-loaded');panel.onsubmit=null;await reload();}
+  }catch(error){if(current())status.textContent=error.message;}
+  finally{delete panel.dataset.saving;}
+ };
+}
+
 function postureChecksCard(data){
  const names={accounts:'Local accounts and SSH keys',sudo:'Sudo policy',audit:'Audit and logging'};
  const states={pass:'Pass',fail:'Needs attention',unknown:'Unknown',not_applicable:'Not applicable'};

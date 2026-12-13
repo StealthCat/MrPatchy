@@ -15,6 +15,7 @@ import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import time
 import uuid
+from . import posture_review
 from fastapi import FastAPI, HTTPException, Request, Response, Depends, Query
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, PlainTextResponse, JSONResponse, StreamingResponse
@@ -1095,6 +1096,21 @@ def fleet_ssh_posture(user=Depends(viewer_user)):
     with Session() as s:
         query=select(Host).options(load_only(Host.id,Host.name,Host.enabled,Host.deleted_at)).where(Host.deleted_at==0,Host.enabled==True)  # noqa: E712
         return posture_evidence.fleet(s,s.scalars(readable_host_records(query,Host.id,user)).all())
+
+
+@app.get('/api/hosts/{host_id}/posture/reviews')
+def posture_reviews(host_id:str,user=Depends(admin_user)):
+    with Session() as s:
+        h=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at)])
+        return posture_review.review(s,h.id,user['username'])
+
+
+@app.post('/api/hosts/{host_id}/posture/reviews')
+def change_posture_review(host_id:str,body:posture_review.Decision,user=Depends(admin_user)):
+    with worker.Lock('posture-review'),Session() as s:
+        h=host_or_404(s,host_id,options=[load_only(Host.id,Host.enabled,Host.deleted_at)])
+        if h.deleted_at or not h.enabled:raise HTTPException(409,'The server is inactive.')
+        return posture_review.review(s,h.id,user['username'],body)
 
 
 @app.get('/api/hosts/{host_id}/posture/checks')

@@ -19,7 +19,7 @@ makes a failure compliant:
 * It needs a reviewer other than the owner. A record that does not validate is
   ``invalid`` and never applies.
 
-Nothing here reads or writes the database, and nothing calls it yet.
+The posture_review service owns storage and applies this contract to current findings.
 """
 import copy
 import re
