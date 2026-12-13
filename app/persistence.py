@@ -1087,6 +1087,53 @@ def validate_syslog_ng_options(report,path):
 SYSLOG_NG_CONFIG_DIR='/etc/syslog-ng/'
 
 
+def validate_syslog_context(context,entries):
+    """Validate only the unit fragment, related drop-ins and the fixed SCL tree."""
+    import json
+    from . import syslog_ng_unit, systemd_units
+    def require(test):
+        if not test:raise ValueError('Invalid syslog-ng service evidence')
+    require(any(e['path']=='/etc/syslog-ng/syslog-ng.conf' and 'syslog_ng' in e for e in entries))
+    require(isinstance(context,dict) and set(context)=={'units','roots','library','listings'})
+    roots,units=context['roots'],context['units']
+    require(isinstance(roots,list) and len(roots)<=len(systemd_units.SEARCH_PATHS)
+            and all(isinstance(r,str) for r in roots) and len(set(roots))==len(roots)
+            and set(roots)<={p for p,_ in systemd_units.SEARCH_PATHS})
+    require(isinstance(units,list) and len(units)<=1024)
+    allowed=syslog_ng_unit.observation_paths()
+    seen=set()
+    for item in units:
+        require(isinstance(item,dict))
+        path=item.get('path')
+        require(isinstance(path,str) and path_ok(path) and path not in seen)
+        directory,_,name=path.rpartition('/')
+        require(path in allowed['units'] or (directory in allowed['dropin_dirs']
+                and not name.startswith('.') and len(name)<=255 and re.fullmatch(r'[A-Za-z0-9_.@+-]+\.conf',name)))
+        seen.add(path)
+        if item.get('kind')=='file':
+            require(set(item)=={'kind','path','text'} and syslog_ng_unit.is_reduced(item['text'])
+                    and '\x00' not in item['text'] and not syslog_ng_programs._SECRET_DEFINE.search(item['text']))
+        else:
+            require(item=={'kind':'symlink','path':path,'target':'/dev/null'})
+    library,listings=context['library'],context['listings']
+    base='/usr/share/syslog-ng/include'
+    require(isinstance(library,dict) and len(library)<=128 and isinstance(listings,dict) and len(listings)<=1024)
+    for directory,names in listings.items():
+        require(isinstance(directory,str) and path_ok(directory) and directory.count('/')<=base.count('/')+6)
+        parent,_,leaf=directory.rpartition('/')
+        require(directory==base or (directory.startswith(base+'/') and isinstance(listings.get(parent),list)
+                                    and leaf in listings[parent]))
+        require(isinstance(names,list) and len(names)<=1024 and all(isinstance(n,str) and n not in ('.','..')
+                and re.fullmatch(r'[A-Za-z0-9_.+-]{1,200}',n) for n in names) and names==sorted(set(names)))
+    for path,report in library.items():
+        require(isinstance(path,str) and path_ok(path) and path.endswith(('.conf','.inc')))
+        parent,_,name=path.rpartition('/')
+        require(name in listings.get(parent,[]) and path not in listings)
+        validate_syslog_ng_config(report,SYSLOG_NG_CONFIG_DIR+name)
+        require(report['error'] is None)
+    require(len(json.dumps(context).encode())<=280000)
+
+
 def validate_syslog_ng_config(report,path):
     """Strictly validate a reduced syslog-ng configuration file (#1570 increment 5). The reduced text must be a
     fixed point of app/syslog_ng_programs.reduce_text, so it can hold only what the command contract reads."""
@@ -2697,6 +2744,7 @@ def validate(inventory,*,entry_limit=None):
     if 'ifplugd_host' in inventory:validate_ifplugd_host(inventory['ifplugd_host'],entries)
 
 
+    if 'syslog_context' in inventory:validate_syslog_context(inventory['syslog_context'],entries)
     if 'lighttpd_rpm' in inventory:
         owners=inventory['lighttpd_rpm']
         paths={e['path'] for e in entries if 'lighttpd' in e}

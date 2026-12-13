@@ -81,7 +81,7 @@ STATUSES = ('runs', 'not_referenced', 'rejected', 'unresolved')
 BLOCKING = frozenset({
     'file_not_observed', 'listing_not_observed', 'over_limit', 'invalid_utf8', 'binary', 'syntax',
     'include_depth', 'files_over_limit', 'commands_over_limit', 'gaps_truncated', 'backtick_unresolved',
-    'block_driver', 'confgen_output', 'nested_directory', 'allow_config_dups', 'relative_glob_ambiguous', 'include_not_found',
+    'language_code', 'block_driver', 'confgen_output', 'nested_directory', 'allow_config_dups', 'relative_glob_ambiguous', 'include_not_found',
 })
 NOT_OBSERVED = (
     'Whether syslog-ng is installed, enabled and running, which configuration file its command line selects '
@@ -188,6 +188,15 @@ class _State:
         self.confgen: list[dict[str, Any]] = []
         self.fatal: list[dict[str, Any]] = []
         self.notes: list[str] = []
+        self.bindings: list[dict[str, Any]] = []
+
+    def binding(self, language, kind, path, line, referenced=None):
+        if len(self.bindings) < 100:
+            self.bindings.append(dict(language=language, kind=kind, path=path, line=line, referenced=referenced))
+        else:
+            self.gap('over_limit', path, 'Further language bindings omitted.')
+        if referenced is not False:
+            self.gap('language_code', path, f'line {line}: {language} {kind} code is opaque to static command analysis.')
 
     def gap(self, code: str, path: str | None, detail: str = '') -> None:
         if len(self.gaps) < MAX_GAPS:
@@ -330,7 +339,7 @@ def _module(state: _State, rest: str, path: str, line: int) -> None:
     name = rest.split(None, 1)[0] if rest else ''
     if name != 'confgen':
         if name in ('mod-python', 'python', 'mod-java', 'java'):
-            state.notes.append(f'{path}:{line} loads the {name} module; its code is not observed.')
+            state.binding(name.removeprefix('mod-'), 'module', path, line)
         return
     options: dict[str, tuple[str, tuple[str, ...]]] = {}
     for match in re.finditer(r'([A-Za-z_-]+)\(\s*("(?:[^"\\]|\\.)*"|\'[^\']*\'|[^)\s]*)\s*\)', rest):
@@ -567,6 +576,8 @@ def _parse(state: _State) -> tuple[list[_Object], list[tuple[str, str, _Token]],
             if len(header) != 1 or header[0].kind not in ('word', 'string'):
                 raise _Syntax(f'{token.path}:{token.line}: malformed {keyword} name')
             objects.append(_Object(keyword, header[0].value, token, body))
+        elif keyword in ('python', 'java'):
+            state.binding(keyword, 'inline', token.path, token.line)
         elif keyword == 'log':
             _references(state, body, objects, refs)
         elif keyword == 'block':
@@ -605,6 +616,8 @@ def _commands(state: _State, objects: list[_Object], blocks: dict[str, set[str]]
         for name_token, args in drivers:
             driver = _norm(name_token.value)
             status = 'runs' if obj.referenced else 'not_referenced'
+            if driver in ('python', 'python-fetcher', 'java'):
+                state.binding(driver.split('-')[0], obj.context, name_token.path, name_token.line, obj.referenced)
             if driver == 'program':
                 if not args or args[0].kind != 'string':
                     state.gap('syntax', name_token.path, f'line {name_token.line}: program() needs a command string')
@@ -746,6 +759,9 @@ def reduce_text(text: str, redact: Any = None) -> str:
 
     items, _ = _reduction_lex(text)
     significant = [position for position, item in enumerate(items) if item[0] != 'nl']
+    inline = {pos for i, pos in enumerate(significant) if i and items[pos][0] == '{'
+              and (i == 1 or items[significant[i-2]][0] in (';', '}', 'pragma'))
+              and items[significant[i-1]][0] == 'word' and items[significant[i-1]][2].lower() in ('python', 'java')}
     following = {significant[i]: items[significant[i + 1]][0] for i in range(len(significant) - 1)}
     out: list[str] = []
     stack: list[str | None] = []
@@ -757,6 +773,11 @@ def reduce_text(text: str, redact: Any = None) -> str:
             out.append('\n')
             last = None
             continue
+        # Foreign code has its own string and brace grammar. Suppress the suffix
+        # instead of guessing where evaluation of the host language resumes.
+        if position in inline:
+            out.append('{};')
+            break
         emitted = raw
         if kind == 'pragma':
             parts = raw.split(None, 2)
@@ -875,6 +896,7 @@ def resolve(files: Mapping[str, str | bytes | None], listings: Mapping[str, Iter
         'files': state.read,
         'gaps': state.gaps,
         'notes': state.notes,
+        'bindings': state.bindings,
         'not_observed': list(NOT_OBSERVED),
         'origin': 'not_assessed',
         'authorizes_response': False,

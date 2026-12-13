@@ -96,6 +96,27 @@ def file_review(s, host_id, inventory):
         cups = {'scheduler_seen':inventory['cups_host']['state']=='observed',
                 'root_candidates':len(result['root_backends']), 'complete':result['complete'],
                 'queues_shown':len(result['backends'])}
+    log_programs = {}
+    if reviewed['coverage'] != 'unavailable' and 'syslog_context' in inventory:
+        from .startup_inventory import syslog_ng_view
+        log_view = syslog_ng_view(inventory)
+        packages.update(log_view['provenance']['records'])
+        for command in log_view['commands']:
+            path = command.get('path')
+            if not path or len(path)>512:
+                continue
+            summaries = log_programs.setdefault(path, [])
+            if len(summaries)<16:
+                summaries.append({'kind':command['kind'],'line':command['line'],
+                                  'status':command['status'],'service':log_view['service_status']})
+        for binding in log_view['bindings']:
+            path=binding['path']
+            if len(path)<=512:
+                summaries=log_programs.setdefault(path, [])
+                if len(summaries)<16:
+                    summaries.append({'kind':binding['language'],'line':binding['line'],
+                                      'status':'unused' if binding['referenced'] is False else 'opaque',
+                                      'service':log_view['service_status']})
     web_commands = {}
     if reviewed['coverage'] != 'unavailable' and any(
             e['path']=='/etc/lighttpd/lighttpd.conf' and 'lighttpd' in e for e in inventory['entries']):
@@ -154,6 +175,8 @@ def file_review(s, host_id, inventory):
             compact['collectd_programs'] = collectd[item['path']]
         if cups and item['path'] in ('/etc/cups/printers.conf','/etc/cups/cups-files.conf'):
             compact['cups_backends'] = cups
+        if item['path'] in log_programs:
+            compact['syslog_programs'] = log_programs[item['path']]
         if item['path'] in web_commands and len(item['path'])<=512:
             compact['lighttpd_commands'] = web_commands[item['path']]
         if item['path'] in login_scripts and len(item['path']) <= 512:
