@@ -4,6 +4,7 @@
 Stop the app before backup/restore. Archives contain private keys and must be protected.
 MySQL deployments require a database-native consistent dump in addition to volume backup.
 """
+from contextlib import closing
 import argparse
 import hashlib
 import io
@@ -33,7 +34,8 @@ def backup(source,destination):
     if not (source/'mrpatchy.db').is_file():raise ValueError('SQLite database missing; MySQL requires a native dump')
     with tempfile.TemporaryDirectory() as temporary:
         snapshot=Path(temporary)/'mrpatchy.db'
-        with sqlite3.connect(source/'mrpatchy.db') as db,sqlite3.connect(snapshot) as copy:db.backup(copy)
+        with closing(sqlite3.connect(source/'mrpatchy.db')) as db, closing(sqlite3.connect(snapshot)) as copy:
+            db.backup(copy)
         files={'mrpatchy.db':snapshot}
         for name in ('secret.key',):
             if not (source/name).is_file():raise ValueError('Missing '+name)
@@ -61,7 +63,7 @@ def restore(archive,destination):
             if member.name=='manifest.json':continue
             target=destination/member.name;target.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
             with open(target,'xb') as stream:os.chmod(target,0o600);stream.write(tar.extractfile(member).read())
-    with sqlite3.connect(destination/'mrpatchy.db') as db:
+    with closing(sqlite3.connect(destination/'mrpatchy.db')) as db:
         if db.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise ValueError('Database integrity check failed')
 
 if __name__=='__main__':

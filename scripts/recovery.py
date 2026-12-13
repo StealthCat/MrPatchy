@@ -185,8 +185,8 @@ def backup_locked(data,tls,caddy_data,caddy_config):
         root=Path(temporary);bundle=root/'bundle';bundle.mkdir(mode=0o700)
         data=Path(data);url=active_database_url(data)
         if url.get_backend_name()=='sqlite':
-            from contextlib import closing
-            with closing(open_sqlite(url.database)) as source,sqlite3.connect(bundle/'database.sqlite') as destination:source.backup(destination)
+            with closing(open_sqlite(url.database)) as source, closing(sqlite3.connect(bundle/'database.sqlite')) as destination:
+                source.backup(destination)
             with closing(sqlite3.connect(bundle/'database.sqlite')) as snapshot:
                 hosts=sqlite_key_hosts(snapshot);archives=sqlite_verified_archives(snapshot)
             backend='sqlite'
