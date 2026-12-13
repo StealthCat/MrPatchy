@@ -1,3 +1,7 @@
+## 1.251.0 — 2026-12-13
+
+1. [PR #3027](https://github.com/StealthCat/MrPatchy/pull/3027) — Add private read-only account, sudo and audit findings on the System tab. Show failures, evidence time and guidance. Expire evidence after 24 hours and strip raw inputs from inventory history.
+
 ## 1.250.0 — 2026-12-13
 
 1. [PR #3025](https://github.com/StealthCat/MrPatchy/pull/3025) — Negotiate versioned event compression and reject invalid frames before ingestion. Use plain JSON for legacy peers, small batches and poor savings.
