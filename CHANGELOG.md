@@ -1,3 +1,14 @@
+## 1.234.1 — 2026-12-13
+
+1. [PR #2984](https://github.com/StealthCat/MrPatchy/pull/2984) — Bump python from `498829c` to `703fe65`.
+2. [PR #2985](https://github.com/StealthCat/MrPatchy/pull/2985) — Bump the codeql-actions group with 2 updates.
+3. [PR #2986](https://github.com/StealthCat/MrPatchy/pull/2986) — Bump opentelemetry-api from 1.45.3 to 1.46.1.
+4. [PR #2987](https://github.com/StealthCat/MrPatchy/pull/2987) — Bump cryptography from 51.0.0 to 51.0.1.
+5. [PR #2988](https://github.com/StealthCat/MrPatchy/pull/2988) — Bump zstandard from 0.25.0 to 0.26.0.
+6. [PR #2989](https://github.com/StealthCat/MrPatchy/pull/2989) — Bump sqlalchemy from 2.1.9 to 2.1.10.
+7. [PR #2990](https://github.com/StealthCat/MrPatchy/pull/2990) — Bump fastapi from 0.165.0 to 0.166.0.
+8. [PR #2994](https://github.com/StealthCat/MrPatchy/pull/2994) — Refresh runtime hashes and verify FastAPI and OpenTelemetry compatibility.
+
 ## 1.234.0 — 2026-12-13
 
 1. [PR #2991](https://github.com/StealthCat/MrPatchy/pull/2991) — Show ifplugd package origins, the udev helper digest and daemon visibility at inspection time. Updated agents collect bounded evidence. Explicit startup advisory requests use derived origin labels for reviewed files. Existing baselines and response permissions are unchanged.

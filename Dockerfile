@@ -1,4 +1,4 @@
-FROM python:3.15-slim-bookworm@sha256:498829c717b1e59fc42f0e7865eafe4e04ca0f70a3769d4ae70ba218df54507c AS runtime-base
+FROM python:3.15-slim-bookworm@sha256:703fe652e2a2e47adbeaad9e7513221004a80f013c7c2e01a5ddccf2854c43cc AS runtime-base
 
 FROM runtime-base AS dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential libffi-dev && rm -rf /var/lib/apt/lists/*
@@ -6,10 +6,10 @@ WORKDIR /build
 COPY requirements.txt requirements.lock requirements-build.lock ./
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
-# Build inputs for sdist-only runtime packages come from their own hash-pinned lock.
+# Build inputs for the offline zstandard build come from their own hash-pinned lock.
 RUN pip install --no-cache-dir --require-hashes --only-binary=:all: -r requirements-build.lock
 # Online steps fetch bytes only, so no PEP 517 build hook runs while networking is enabled:
-# every other runtime package as a hash-checked wheel, and the sdist-only zstandard archive
+# every other runtime package as a hash-checked wheel, and the zstandard source archive
 # as raw bytes checked against its requirements.lock hashes. The offline install below then
 # builds and installs with networking disabled so nothing outside the two locks can be resolved.
 RUN python -c "import pathlib,re; lock=pathlib.Path('requirements.lock').read_text(); pathlib.Path('requirements-wheels.lock').write_text(re.sub(r'(?ms)^zstandard==.*?(?=^\S|\Z)','',lock))"

@@ -1,6 +1,5 @@
-# Hash-pinned build closure for runtime packages that ship only as sdists on the
-# container's Python (zstandard 0.25.0 on CPython 3.15). Its [build-system].requires
-# is cffi>=2.0.0b, packaging and setuptools>=77; cffi adds pycparser.
+# Hash-pinned inputs for the offline source build of zstandard 0.26.0.
+# CPython requires cffi>=2.1.0, packaging and setuptools>=77.
 # cffi and pycparser must stay at the requirements.lock versions and hashes.
 # Installed binary-only in the Dockerfile dependency stage, then setuptools and
 # packaging are removed before the venv is copied into the runtime image.
