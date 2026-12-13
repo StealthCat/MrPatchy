@@ -12,7 +12,7 @@ module.exports=async(page,capture)=>{
    provenance:prov({provenance:'modified',basis:'package_db_digest_differs',gaps:[{code:'x',detail:'<b>gap</b> from the record'},{code:'x',detail:'<b>gap</b> from the record'}]}),
    lookups:{universal_aborts:[],complete:true,read_order:['/etc/request-key.d/zz-very-long-drop-in-name-for-narrow-screens.conf','/etc/request-key.d/a.conf','/etc/request-key.conf'],read_order_complete:true}});
  const partial=report([rule(1)],{read_position:null,provenance:prov({state:'query_failed',provenance:'unknown',basis:null,verification:null,complete:false,gaps:[{code:'query_failed',detail:'dpkg-query evidence for request-key files was not collected.'}]}),lookups:{universal_aborts:[],complete:true,read_order:['/etc/request-key.d/d.conf','/etc/request-key.d/e.conf','/etc/request-key.conf'],read_order_complete:false}});
- const aborting=report([rule(1)],{provenance:prov({provenance:'custom',basis:'no_owning_package',verification:'none',complete:false,gaps:[{code:'diverted',detail:'The path is diverted.',path:'/etc/request-key.d/<i>z</i>.conf'}]}),aborts:[{line:2,reason:'syntax_error',scope:['create'],universal:true}],universal_abort_line:2,lookups:{universal_aborts:['/etc/request-key.d/a.conf:2'],complete:false}});
+ const aborting=report([rule(1)],{provenance:prov({backend:'rpm',provenance:'custom',basis:'no_owning_package',verification:'none',complete:false,gaps:[{code:'diverted',detail:'The path is diverted.',path:'/etc/request-key.d/<i>z</i>.conf'}]}),aborts:[{line:2,reason:'syntax_error',scope:['create'],universal:true}],universal_abort_line:2,lookups:{universal_aborts:['/etc/request-key.d/a.conf:2'],complete:false}});
  const row=(path,mechanism,extra)=>({path,mechanism,mechanism_label:mechanism==='request_key'?'keyutils request-key configuration':'keyutils request-key drop-ins',kind:'regular',uid:0,gid:0,mode:420,sha256:'e'.repeat(64),change:'not_compared',jobs_state:'not_crontab',...extra});
  const handler=route=>route.fulfill({json:{inspection_id:'rk-receipt',created:Date.now()/1000,state:'collected',baseline_state:'not_compared',digest:'rk-digest',
   items:[row('/etc/request-key.conf','request_key',{request_key_state:'parsed',request_key:conf}),row('/etc/request-key.d/a.conf','request_key_d',{request_key_state:'parsed',request_key:aborting}),
@@ -60,7 +60,7 @@ module.exports=async(page,capture)=>{
   assert.match(await card('/etc/request-key.conf').innerText(),/Origin: Modified: differs from the packaged file/);
   const custom=await card('/etc/request-key.d/a.conf').locator('.startup-request-key-provenance').innerText();
   assert.match(custom,/Package provenance · Custom: no installed package owns this file/);
-  assert.match(custom,/dpkg reports no package that owns this path\. Verification: none\. The package evidence for the request-key files is incomplete\./);
+  assert.match(custom,/RPM reports no package that owns this path\. Verification: none\. The package evidence for the request-key files is incomplete\./);
   assert.match(custom,/The path is diverted\. \/etc\/request-key\.d\/<i>z<\/i>\.conf/);
   const failed=await card('/etc/request-key.d/d.conf').locator('.startup-request-key-provenance').innerText();
   assert.match(failed,/Package provenance: not collected, because dpkg-query failed on the host\./);

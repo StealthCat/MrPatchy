@@ -262,6 +262,41 @@ def _dpkg_output(value):
     return isinstance(value,str) and len(value)<=REQUEST_KEY_DPKG_OUTPUT and '\x00' not in value
 
 
+def validate_request_key_rpm(report, entries):
+    from . import rpm_provenance
+    expected = {e['path'] for e in entries if 'request_key' in e}
+    message = 'Invalid request-key RPM evidence'
+    if not isinstance(report, dict) or set(report) != REQUEST_KEY_DPKG_KEYS:
+        raise ValueError(message)
+    if report['error'] is not None:
+        _validate_dpkg(report, expected, REQUEST_KEY_DPKG_FILES, 'request-key RPM')
+        return
+    searches = report['search']
+    if not isinstance(searches, list) or len(searches) != len(expected):
+        raise ValueError(message)
+    owners = set()
+    for path, item in zip(sorted(expected), searches):
+        if (not isinstance(item, dict) or set(item) != {'path', 'stdout', 'stderr', 'returncode'}
+                or item['path'] != path or item['stderr'] != '' or not _dpkg_output(item['stdout'])
+                or len(item['stdout']) > 4096):
+            raise ValueError(message)
+        parsed = rpm_provenance.parse_owner(**item)
+        if not parsed['complete']:
+            raise ValueError(message)
+        owners.update(parsed['owners'])
+    # Validate the common digest envelope independently of the per-path RPM queries.
+    empty = {'stdout': '', 'stderr': '', 'returncode': 0}
+    _validate_dpkg({**report, 'search': empty}, expected, REQUEST_KEY_DPKG_FILES, 'request-key RPM')
+    packages = report['packages']
+    if bool(owners) != (packages is not None) or len(owners) > 128:
+        raise ValueError(message)
+    if packages is not None:
+        for row in packages['stdout'].splitlines():
+            fields = row.split('\t')
+            if len(fields) != 7 or fields[-1] not in expected or tuple(fields[:2]) not in owners:
+                raise ValueError(message)
+
+
 def validate_request_key_dpkg(report,entries):
     """Newer agents on dpkg hosts report dpkg-query evidence for the request-key files they parsed (#1632).
 
@@ -2734,6 +2769,9 @@ def validate(inventory,*,entry_limit=None):
     if 'startup_dpkg' in inventory:
         from . import startup_packages
         startup_packages.validate(inventory['startup_dpkg'],entries,_validate_dpkg)
+    if 'request_key_rpm' in inventory:
+        if 'request_key_dpkg' in inventory:raise ValueError('Mixed request-key package evidence')
+        validate_request_key_rpm(inventory['request_key_rpm'],entries)
     if 'request_key_dpkg' in inventory:validate_request_key_dpkg(inventory['request_key_dpkg'],entries)
     if 'lvm_dpkg' in inventory:validate_lvm_dpkg(inventory['lvm_dpkg'],entries)
     if 'autofs_dpkg' in inventory:validate_autofs_dpkg(inventory['autofs_dpkg'],entries)

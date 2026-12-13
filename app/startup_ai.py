@@ -117,6 +117,21 @@ def file_review(s, host_id, inventory):
                     summaries.append({'kind':binding['language'],'line':binding['line'],
                                       'status':'unused' if binding['referenced'] is False else 'opaque',
                                       'service':log_view['service_status']})
+    key_rules = {}
+    if reviewed['coverage'] != 'unavailable' and any('request_key' in e for e in inventory['entries']):
+        from .startup_inventory import request_key_lookups
+        lookups = request_key_lookups(inventory)
+        packages.update(lookups['provenance']['records'])
+        for entry in inventory['entries']:
+            if 'request_key' in entry:
+                report = entry['request_key']
+                rules = report['rules']
+                key_rules[entry['path']] = {
+                    'parsed': report['parsed'], 'truncated': report['truncated'],
+                    'rules': len(rules), 'pipes': sum(bool(r['pipe']) for r in rules),
+                    'requester_input': sum(bool(r['requester_controlled']) for r in rules),
+                    'shadowed': len(lookups['shadowed'].get(entry['path'], {})),
+                    'order_known': lookups['read_order_complete'], 'aborts': len(report['aborts'])}
     web_commands = {}
     if reviewed['coverage'] != 'unavailable' and any(
             e['path']=='/etc/lighttpd/lighttpd.conf' and 'lighttpd' in e for e in inventory['entries']):
@@ -175,6 +190,8 @@ def file_review(s, host_id, inventory):
             compact['collectd_programs'] = collectd[item['path']]
         if cups and item['path'] in ('/etc/cups/printers.conf','/etc/cups/cups-files.conf'):
             compact['cups_backends'] = cups
+        if item['path'] in key_rules:
+            compact['request_key'] = key_rules[item['path']]
         if item['path'] in log_programs:
             compact['syslog_programs'] = log_programs[item['path']]
         if item['path'] in web_commands and len(item['path'])<=512:

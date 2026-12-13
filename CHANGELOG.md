@@ -1,3 +1,7 @@
+## 1.248.0 — 2026-12-13
+
+1. [PR #3021](https://github.com/StealthCat/MrPatchy/pull/3021) — Compare four request-key files with authenticated Ubuntu Noble references. Report bounded RPM ownership and private advisory counts. Other versions retain local evidence only.
+
 ## 1.247.0 — 2026-12-13
 
 1. [PR #3019](https://github.com/StealthCat/MrPatchy/pull/3019) — Resolve syslog-ng service overrides, masks and shared includes. Show language binding locations and add private advisory categories. Runtime imports and class loading remain unobserved.

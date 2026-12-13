@@ -13,7 +13,7 @@ database printed and reduces it to ``app/startup_provenance.classify()`` evidenc
 The module performs no I/O and runs nothing. It never authenticates anything. A matching md5 comes
 from the target's own database, which the target could rewrite together with the file. So the best
 result is ``unverifiable`` with basis ``package_db_digest_match``; ``verified_default`` needs an
-authenticated vendor artifact, which this increment does not supply. A complete query that finds no
+authenticated vendor artifact. The inventory view opts into four independently validated references. A complete query that finds no
 owner is ``custom``. Neither class says anything about safety (``safety`` stays ``not_assessed``), and
 ``authorizes_response`` is always false.
 
@@ -66,7 +66,21 @@ def request_key_path(path: Any) -> bool:
     return name.endswith('.conf') and not name.startswith('.')
 
 
-def evaluate(files: Any, search: Any, packages: Any) -> dict[str, Any]:
+# Controller-only pins from the signed Ubuntu Noble release. See docs/checkpoints/1632.md.
+# Keyed by package, version, path, conffile MD5. The independent comparison is SHA-256.
+_NOBLE = {
+    ('keyutils', '1.6.3-3build1', CONFIG, '8ad8d7d3deb6e3fbaaf483ed94fb6284'):
+        '87f286e86f12eb096e98663649116d375439ea0c689883ce9a3aa3a210b611cc',
+    ('cifs-utils', '2:7.0-2build1', '/etc/request-key.d/cifs.idmap.conf', '4c95734a68b45b65a5dc7b108836427b'):
+        '39bd0c7870bd738ef48ff0b1c828a058ce1ebfee1780e74059f3350edfc6dc53',
+    ('cifs-utils', '2:7.0-2build1', '/etc/request-key.d/cifs.spnego.conf', 'db5289bad3063aea58e1814380259a28'):
+        '86a0c2e5c684bea4e872ce3bfbb58d531cd9ac835063676db0991989d28960ef',
+    ('nfs-common', '1:2.6.4-3ubuntu5', '/etc/request-key.d/id_resolver.conf', 'c7df239caa9880e7d6048cff6d46adc7'):
+        'e1b438f7cee44660c76e2b44d37dde1a7fea9c47a3987658ba02f255fd25232a',
+}
+
+
+def evaluate(files: Any, search: Any, packages: Any, *, use_archive: bool = False) -> dict[str, Any]:
     """Classify each observed request-key file.
 
     ``files``: ``[{'path', 'sha256', 'md5'}]`` for the files request-key reads (the inventory's own
@@ -74,7 +88,8 @@ def evaluate(files: Any, search: Any, packages: Any) -> dict[str, Any]:
     ``dpkg-query -S -- <paths>``. ``packages``: ``{'stdout', 'returncode'}`` from ``dpkg-query -W``
     for every owner that search reported, or ``None`` when no path had an owner."""
     return dpkg_provenance.evaluate(
-        files, search, packages, schema=SCHEMA, contract_version=CONTRACT_VERSION, max_files=MAX_FILES,
+        files, search, packages, archive=_NOBLE if use_archive else None,
+        schema=SCHEMA, contract_version=CONTRACT_VERSION, max_files=MAX_FILES,
         accepts_path=request_key_path, label='request-key', role_key='request_key_file',
         describe=lambda path: 'config' if path == CONFIG else 'drop_in')
 
