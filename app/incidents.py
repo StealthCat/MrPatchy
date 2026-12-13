@@ -217,7 +217,34 @@ def frozen_route(s):
     return route(s)
 
 
+PLAN_REVIEWABLE=('open','acknowledged')
+
+
+class PlanSuperseded(ValueError):
+    pass
+
+
+PLAN_SUPERSEDED='Plan superseded because the incident review or evidence changed. Request a new plan on the active incident.'
+
+
+def plan_revision(row):
+    # Store a digest rather than a JSON timestamp so MySQL rounding cannot change the comparison.
+    return digest([row.host_id,row.id,row.scan_id,row.state,float(row.updated).hex(),row.evidence])
+
+
+def supersede_request(s,row,job):
+    job.state='cancelled'
+    job.next_at=0
+    job.output=PLAN_SUPERSEDED
+    job.payload={k:v for k,v in job.payload.items() if k!='_ai_deferred'}
+    event(s,row.id,'system','plan_superseded',{'job_id':job.id,'reason':PLAN_SUPERSEDED})
+    audit(s,'security plan superseded',row.id+' '+job.id)
+
+
 def generate(s,incident,*,include_related=False,frozen=None):
+    if incident.state not in PLAN_REVIEWABLE:raise PlanSuperseded(PLAN_SUPERSEDED)
+    identifier=incident.id
+    revision=plan_revision(incident)
     from . import ai_policy
     ai_policy.require([incident.host_id])
     from . import advisory_plans
@@ -242,10 +269,14 @@ def generate(s,incident,*,include_related=False,frozen=None):
         allowed_ids.update(item['source']+':'+item['id'] for item in evidence['related']['items'])
         evidence['related_reference_ids']=sorted(allowed_ids-{incident.id,incident.scan_id})
     s.commit()
+    current=s.get(Incident,identifier,populate_existing=True)
+    if not current or plan_revision(current)!=revision:raise PlanSuperseded(PLAN_SUPERSEDED)
+    s.commit()
     def persist(content,run_id):
-        s.expire_all();current=s.get(Incident,incident.id)
-        if not current or digest(plan_evidence.evidence(s,current,scope))!=captured:
-            raise ValueError('Incident evidence changed while generating the plan; request a new plan')
+        # A provider call may outlive the transaction that captured the finding.
+        current=s.get(Incident,identifier,populate_existing=True,with_for_update=True)
+        if not current or plan_revision(current)!=revision or digest(plan_evidence.evidence(s,current,scope))!=captured:
+            raise PlanSuperseded(PLAN_SUPERSEDED)
         if scope:content={**content,'evidence_scope':scope}
         plan=Plan(id=str(uuid.uuid4()),incident_id=current.id,run_id=run_id,evidence_digest=captured,content=content)
         s.add(plan);event(s,current.id,'AI','plan_generated',{'plan_id':plan.id,'run_id':run_id,'related_evidence':bool(scope),'evidence_digest':captured});audit(s,'security plan generated',current.id+' '+plan.id);s.commit()
@@ -309,7 +340,14 @@ def review(s,row,state,reason,actor,expected_updated):
     if state==row.state:raise ValueError('Incident already has this state')
     reason=reason.strip()
     if not 10<=len(reason)<=4000:raise ValueError('Provide a review reason of 10–4000 characters')
+    from .db import Job
     previous=row.state;row.state=state;row.updated=max(time.time(),row.updated+0.000001)
+    # The host operation lock serializes review against worker dispatch. Release a
+    # deferred manual request immediately so it cannot block a replacement.
+    for job in s.scalars(select(Job).where(Job.host_id==row.host_id,Job.action=='security-plan',
+                                          Job.state=='queued').with_for_update()):
+        if job.payload.get('incident_id')==row.id and not job.payload.get('automatic'):
+            supersede_request(s,row,job)
     for plan in s.scalars(select(Plan).where(Plan.incident_id==row.id,Plan.state.in_(['draft','approved']))):plan.state='superseded'
     event(s,row.id,actor,'review',{'from':previous,'to':state,'reason':reason,'scan_id':row.scan_id,'verification':'manual_review'})
     # Acknowledgement is not read/dismiss and leaves the notification unchanged.

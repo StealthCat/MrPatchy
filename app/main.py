@@ -4624,6 +4624,7 @@ def security_plan_queue(host_id:str,incident_id:str,body:SecurityPlanInput|None=
         with Session() as s:
             host_or_404(s,host_id);row=s.get(incidents.Incident,incident_id)
             if not row or row.host_id!=host_id:raise HTTPException(404,'Incident not found')
+            if row.state not in incidents.PLAN_REVIEWABLE:raise HTTPException(409,'Reopen the incident before requesting a new plan')
             pending=s.scalar(select(Job).where(Job.action.in_(['security-plan','startup-plan']),Job.host_id==host_id,Job.state.in_(['queued','running'])))
             if pending:raise HTTPException(409,'An incident plan is already queued or running for this server')
             # Legacy installations retain this hidden allowance until their
@@ -4631,13 +4632,14 @@ def security_plan_queue(host_id:str,incident_id:str,body:SecurityPlanInput|None=
             if config(s)['ai_control_mode']=='legacy':
                 recent=s.scalar(select(func.count()).select_from(Job).where(Job.action.in_(['security-plan','startup-plan']),Job.created>time.time()-3600))
                 if recent>=10:raise HTTPException(429,'Legacy incident plan limit is 10 per hour across the fleet')
-            payload={'incident_id':row.id}
+            payload={'incident_id':row.id,'review_digest':incidents.plan_revision(row)}
             if body and body.include_related:payload['include_related']=True
             # Freeze the model route so a later settings change cannot redirect this job (#1939).
             try:ai_route=incidents.frozen_route(s)
             except ValueError as error:raise HTTPException(409,str(error)) from error
             if ai_route:payload['ai_route']=ai_route
-            job_id=worker.enqueue(s,host_id,'security-plan',payload)
+            try:job_id=worker.enqueue(s,host_id,'security-plan',payload)
+            except incidents.PlanSuperseded as exc:raise HTTPException(409,str(exc)) from exc
             audit(s,'security AI evidence scope selected',host_id+' '+row.id+' '+user['username']+' related='+str(bool(payload.get('include_related'))));s.commit()
             return {'job_id':job_id}
 
@@ -4649,8 +4651,9 @@ def security_plan_approve(host_id:str,plan_id:str,body:SecurityPlanApproval,user
     with host_change(host_id,allow_quarantined=True):
         with Session() as s:
             plan=s.get(incidents.Plan,plan_id)
-            row=s.get(incidents.Incident,plan.incident_id) if plan else None
+            row=s.get(incidents.Incident,plan.incident_id,with_for_update=True) if plan else None
             if not row or row.host_id!=host_id:raise HTTPException(404,'Plan not found')
+            if row.state not in incidents.PLAN_REVIEWABLE:raise HTTPException(409,incidents.PLAN_SUPERSEDED)
             from . import plan_evidence
             try:current=incidents.digest(plan_evidence.evidence(s,row,plan.content.get('evidence_scope')))
             except (ValueError,KeyError,TypeError):raise HTTPException(409,'Related evidence is unavailable or changed; generate a new plan')

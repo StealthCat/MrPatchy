@@ -78,6 +78,14 @@ def stage_job(s,host_id,action,payload=None):
     host=s.get(Host,host_id)
     if host and not host_lifecycle.active(host):raise host_lifecycle.Inactive('Server management is disabled or deleted')
     ensure_queue_capacity(s,host_id)
+    if action=='security-plan' and payload and not payload.get('automatic') and payload.get('incident_id'):
+        from . import incidents
+        incident=s.get(incidents.Incident,payload['incident_id'],with_for_update=True,populate_existing=True)
+        if incident and incident.host_id==host_id:
+            revision=incidents.plan_revision(incident)
+            if incident.state not in incidents.PLAN_REVIEWABLE or payload.get('review_digest',revision)!=revision:
+                raise incidents.PlanSuperseded(incidents.PLAN_SUPERSEDED)
+            payload={**payload,'review_digest':revision}
     job=Job(id=str(uuid.uuid4()),host_id=host_id,action=action,payload=payload or {})
     s.add(job); audit(s,'queue '+action,host_id); return job.id
 
@@ -768,6 +776,10 @@ def execute_locked(job_id):
                     policy=s.get(Setting,'security-policy:'+h.id)
                     if not policy or not policy.value.get('auto_ai_plan'):raise ValueError(job_notifications.AUTOMATIC_PLAN_DISABLED)
                     if incident.state!='open' or incident.scan_id!=job.payload.get('scan_id'):raise ValueError(job_notifications.AUTOMATIC_PLAN_STALE)
+                elif incident.state not in incidents.PLAN_REVIEWABLE or job.payload.get('review_digest')!=incidents.plan_revision(incident):
+                    incidents.supersede_request(s,incident,job)
+                    s.commit()
+                    return
                 plan=incidents.generate(s,incident,include_related=job.payload.get('include_related') is True and not job.payload.get('automatic'),frozen=job.payload.get('ai_route'))
                 job.output=json.dumps({'plan_id':plan.id,'execution':'manual_only'})
             elif job.action=='vendor-inspect':
@@ -935,6 +947,14 @@ def execute_locked(job_id):
             job=s.get(Job,job_id)
             h=s.get(Host,job.host_id)
             planning=job.action in ('release-plan','security-plan','startup-plan')
+            if job.action=='security-plan' and not job.payload.get('automatic'):
+                from . import incidents
+                current=s.get(incidents.Incident,job.payload.get('incident_id'),populate_existing=True,with_for_update=True)
+                if current and current.host_id==job.host_id and (isinstance(e,incidents.PlanSuperseded)
+                        or job.payload.get('review_digest')!=incidents.plan_revision(current)):
+                    incidents.supersede_request(s,current,job)
+                    s.commit()
+                    return
             over_cap=ai_budget.plan_cap_exceeded(e) if planning else None
             # A plan larger than the whole cap can never fit any window (#2734): fail it once.
             if over_cap:e=ai.AIError(over_cap)

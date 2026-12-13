@@ -121,6 +121,7 @@ def _pending(session, now, cache):
             query = query.where(model.state.in_(STARTUP_REVIEWABLE))
             rows = _rotate(session, 'pending-startup', query, (Plan.created, Plan.id), lambda row: (row[2], row[0]))
         else:
+            query = query.where(model.state.in_(incidents.PLAN_REVIEWABLE))
             rows = session.execute(query.order_by(Plan.created, Plan.id).limit(BATCH)).all()
         for plan_id, host_id, *_ in rows:
             if kind == 'startup-plan' and not _startup_current(session, session.get(Plan, plan_id), cache):
@@ -138,8 +139,9 @@ def _active_events(session, now):
     """
     event = notifications.NotificationEvent
     closed_startup = select(PersistenceIncident.id).where(PersistenceIncident.state.not_in(STARTUP_REVIEWABLE))
+    closed_scanner = select(Incident.id).where(Incident.state.not_in(incidents.PLAN_REVIEWABLE))
     reviewable = select(Plan.id).where(Plan.state == 'draft', Plan.created > now - REVIEW_WINDOW,
-                                       Plan.incident_id.not_in(closed_startup))
+                                       Plan.incident_id.not_in(closed_startup), Plan.incident_id.not_in(closed_scanner))
     return session.execute(
         _active_current()
         .where(~(event.subject_id.in_(reviewable) & event.host_id.in_(host_lifecycle.active_ids())))
@@ -179,6 +181,9 @@ def _resolution(session, plan_id, now, cache):
         if plan.created <= now - REVIEW_WINDOW:
             return 'expired'
         if _host_active(session, plan):
+            scanner = session.get(Incident, plan.incident_id)
+            if scanner is not None and scanner.state not in incidents.PLAN_REVIEWABLE:
+                return 'superseded'
             startup = session.get(PersistenceIncident, plan.incident_id)
             if startup is not None and not _startup_current(session, plan, cache):
                 return 'stale'  # The startup approval route would refuse it.
