@@ -6,7 +6,10 @@ rollout runner collects a baseline before patching and compares it after, so fai
 that already existed are reported but do not stop the rollout, while a newly failing
 required probe does. Missing, malformed, timed-out or unavailable results are never healthy.
 """
+import hashlib
+import json
 import re
+import time
 from .db import Setting
 
 MAX_PROBES=16
@@ -55,6 +58,39 @@ def request(probes):
     """Target request carrying only the reviewed fields the fixed adapter understands."""
     return {'action':'app-probe','probes':[{k:v for k,v in p.items() if k!='reason'} for p in probes]}
 
+MAX_COLLECTION_SECONDS = 200
+BASELINE_SECONDS = 300
+
+
+def revision(probes):
+    return hashlib.sha256(json.dumps(probes, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def _detail(value):
+    if isinstance(value, str) and (value in ('timeout', 'connected', 'ConnectionRefusedError',
+            'ConnectionResetError', 'RemoteDisconnected', 'OSError', 'HTTPException')
+            or re.fullmatch('status [1-5][0-9]{2}', value)):
+        return value
+    return 'detail unavailable'
+
+
+def collect(job, host, probes, call, *, baseline=False):
+    started = time.monotonic()
+    try:
+        raw = call(host, request(probes), timeout=MAX_COLLECTION_SECONDS)
+    except Exception:
+        raw = None
+    elapsed = time.monotonic() - started
+    receipt = {'job_id': job.id, 'host_id': host.id, 'revision': revision(probes),
+               'received_at': time.time(), 'results': []}
+    if not 0 <= elapsed <= MAX_COLLECTION_SECONDS or (baseline and not baseline_trusted(probes, raw)):
+        return receipt
+    for name, (ok, detail) in _outcomes(probes, raw).items():
+        if detail != 'no trustworthy result':
+            receipt['results'].append({'name': name, 'ok': ok, 'detail': detail})
+    return receipt
+
+
 def baseline_trusted(probes,results):
     """Require exactly one explicit boolean observation per reviewed probe.
 
@@ -69,6 +105,8 @@ def baseline_trusted(probes,results):
         if not isinstance(row,dict) or not isinstance(row.get('name'),str):return False
         name=row['name']
         if name not in expected or name in seen or type(row.get('ok')) is not bool:return False
+        if row.get('detail') == 'timeout' and any(p['required'] and p['name']==name for p in probes):
+            return False
         seen.add(name)
     return seen==expected
 
@@ -85,7 +123,8 @@ def _outcomes(probes,results):
         if len(found)!=1 or found[0].get('ok') is not True and found[0].get('ok') is not False:
             out[probe['name']]=(False,'no trustworthy result')
         else:
-            out[probe['name']]=(found[0]['ok'],str(found[0].get('detail',''))[:200])
+            detail = _detail(found[0].get('detail'))
+            out[probe['name']] = (found[0]['ok'] and detail != 'timeout', detail)
     return out
 
 def comparison(probes,before,after):
@@ -94,7 +133,9 @@ def comparison(probes,before,after):
     previous=_outcomes(probes,before);current=_outcomes(probes,after)
     required=[p['name'] for p in probes if p['required']]
     new=[n for n in required if previous[n][0] and not current[n][0]]
-    pre=[n for n in required if valid and not previous[n][0] and not current[n][0]]
+    unavailable=[n for n in required if current[n][1] in ('no trustworthy result','timeout')]
+    pre=[n for n in required if valid and n not in unavailable and not previous[n][0] and not current[n][0]]
     return {'probes':len(probes),'new_probe_failures':new,'pre_existing_probe_failures':pre,
             'recovered_probes':[n for n in required if valid and not previous[n][0] and current[n][0]],
-            'details':{n:current[n][1] for n in new+pre},'baseline_valid':valid,'passed':valid and not new}
+            'details':{n:current[n][1] for n in new+pre+unavailable},'unavailable_required':unavailable,
+            'baseline_valid':valid,'passed':valid and not new and not unavailable}
