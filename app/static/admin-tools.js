@@ -202,6 +202,9 @@ const AdminTools=(()=>{
     const data=await api(path+params);
     if(current!==ticket||!request.active())return;
     const stats=data.time_to_fix;
+    const bootDetail=i=>i.installed_source?.state!=='matches_resolution'?'':i.boot_change?
+     `<small>Boot identity changed between ${esc(when(i.boot_change.before))} and ${esc(when(i.boot_change.after))} after version resolution. Running code remains unverified.</small>`:
+     '<small>No confirmed boot change after version resolution.</small>';
     root.innerHTML=`<p>${esc(when(data.window.start))} – ${esc(when(data.as_of))}</p>
      <h3>${data.cohort} valid exposures · ${data.servers_in_window} servers in window</h3>
      <p>Each exposure is one server, package and advisory. Only enabled servers count. Open evidence older than seven days is stale. Invalid rows are excluded from the denominator.</p>
@@ -215,7 +218,7 @@ const AdminTools=(()=>{
       <td>${labels[i.category]}<small>${esc(i.first_affected_version||'Unknown')} · ${esc(when(i.first_affected_at))}</small>
       ${i.resolved_at?`<small>${esc(i.resolved_version||'Unknown')} · ${esc(when(i.resolved_at))}</small>`:''}
       ${i.category==='fixed'?elapsed(i.duration_seconds):''}
-      ${['fixed','resolved_after_reopen'].includes(i.category)?`<div><button data-installed="${esc(i.id)}" aria-pressed="${!!i.installed_source}">${i.installed_source?'Recheck':'Check'} installed source</button></div>${sourceDetail(i.installed_source)}`:''}</td>
+      ${['fixed','resolved_after_reopen'].includes(i.category)?`<div><button data-installed="${esc(i.id)}" aria-pressed="${!!i.installed_source}">${i.installed_source?'Recheck':'Check'} installed source</button></div>${sourceDetail(i.installed_source)}${bootDetail(i)}`:''}</td>
       <td>${esc(when(i.last_observed_at))}</td><td>${esc(i.reboot_state.replaceAll('_',' '))}<small>${esc(when(i.reboot_observed))}</small></td></tr>`).join('')}</tbody></table></div>`:'<p>No matching exposure records.</p>'}
      <div class="actions"><button id="timing-prev" ${offset?'':'disabled'}>Previous</button><button id="timing-next" ${offset+data.limit>=data.matching_rows?'disabled':''}>Next</button>
      <button id="timing-download">Export summary and this page</button></div>

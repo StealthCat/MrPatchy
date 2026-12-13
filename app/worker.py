@@ -93,7 +93,7 @@ def _enqueue_active(s,host_id,action,payload=None):
     job_id=stage_job(s,host_id,action,payload); s.commit(); return job_id
 
 def save_inventory(s,h,inv):
-    from . import posture,posture_evidence
+    from . import posture,posture_evidence,boot_observations
     # Reject before any write: an int this large cannot be converted to a float, bound to
     # SQL or stored in a MySQL JSON column. Other malformed values keep the tolerant path.
     collected=inv.get('collected')
@@ -102,7 +102,8 @@ def save_inventory(s,h,inv):
     posture_evidence.store(s,h.id,inv.get('ssh_posture'))
     posture_evidence.store_mac(s,h.id,inv.get('mac_posture'))
     posture_evidence.store_checks(s,h.id,inv.get('posture_checks'))
-    inv={key:value for key,value in inv.items() if key not in ('ssh_posture','mac_posture','posture_checks')}
+    boot_observations.observe(s,h,inv,inv.get('boot_digest'),time.time())
+    inv={key:value for key,value in inv.items() if key not in ('ssh_posture','mac_posture','posture_checks','boot_digest')}
     items=package_backend.installed(inv)
     if h.inventory and any(h.inventory.get(key)!=inv.get(key) for key in ('status','files','keys','architecture','foreign_architectures','machine_id','package_manager','rpm_vars','module_platform_id')):
         h.last_repo=0

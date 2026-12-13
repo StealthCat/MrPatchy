@@ -24,6 +24,7 @@ module.exports=async page=>{
   const item={id:'chosen',name:'Lab',host_id:'lab',advisory_id:'Example',package:'libc',category:'fixed',
    reboot_state:'required',reboot_observed:data.as_of,first_affected_at:data.as_of-60,last_observed_at:data.as_of,
    first_affected_version:'1',resolved_at:data.as_of,resolved_version:'2',duration_seconds:60};
+  if(selected==='chosen')item.boot_change={before:data.as_of-10,after:data.as_of};
   if(selected==='chosen')item.installed_source={state:'matches_resolution',version:'2<img src=x>',binary_count:2};
   await route.fulfill({json:{...data,matching_rows:1,items:[item]}});
  };
@@ -33,12 +34,14 @@ module.exports=async page=>{
   await result.getByRole('button',{name:'Check installed source'}).click();
   await result.locator('.installed-source').waitFor();
   assert.match(await result.innerText(),/Installed source matches the resolved version.*2<img src=x>/);
+  assert.match(await result.innerText(),/Boot identity changed between/);
   assert.equal(await result.locator('.installed-source img').count(),0);
   assert.ok(await page.locator('#modal').evaluate(node=>node.scrollWidth<=node.clientWidth+1));
   const [selected]=await Promise.all([page.waitForEvent('download'),page.locator('#timing-download').click()]);
   const input=await selected.createReadStream();input.setEncoding('utf8');
   let contents='';for await(const part of input)contents+=part;
   assert.equal(JSON.parse(contents).items[0].installed_source.binary_count,2);
+  assert.equal(JSON.parse(contents).items[0].boot_change.after,data.as_of);
  }finally{await page.unroute(pattern,fixture);}
  await page.locator('#close-modal').click();
  await page.setViewportSize(size);

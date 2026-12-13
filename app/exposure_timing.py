@@ -107,6 +107,7 @@ def report(s, days, bucket='', offset=0, limit=50, as_of=None, revision='', insp
         fresh = fleet_queries.fresh_condition(s, current, current-fleet_queries.freshness_window(config(s)))
         extra = []
         if inspect_id:
+            extra.extend([Host.fingerprint, Host.lifecycle_revision])
             extra.append(case(((Exposure.id == inspect_id) & (func.length(Host.inventory) <= 16*1024*1024),
                                Host.inventory)).label('evidence'))
         detail = (select(*fields, Host.name, *extra, Host.inventory['reboot'].label('reboot'),
@@ -122,8 +123,13 @@ def report(s, days, bucket='', offset=0, limit=50, as_of=None, revision='', insp
             available = item.pop('fresh')
             item['reboot_state'] = reboot['state'] if available else 'unknown'
             evidence = item.pop('evidence', None)
-            if item['id'] == inspect_id:
-                item['installed_source'] = installed_source(item, evidence, available)
+            if inspect_id:
+                identity = item.pop('fingerprint'), item.pop('lifecycle_revision')
+                if item['id'] == inspect_id:
+                    from . import boot_observations
+                    item['installed_source'] = installed_source(item, evidence, available)
+                    if item['installed_source']['state'] == 'matches_resolution':
+                        item['boot_change'] = boot_observations.transition(s, item, evidence, identity, current)
             details[item['id']] = item
         if len(details) != len(page):
             raise HTTPException(409, 'Membership changed. Refresh the report.')

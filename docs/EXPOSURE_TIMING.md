@@ -31,3 +31,19 @@ and, when available, the source version and binary count. Rechecking or
 exporting evaluates current inventory again. The response excludes raw status
 and repository data. Matching versions and a clear reboot flag cannot
 demonstrate that a running process loaded the updated code.
+
+## Observed boot changes
+
+For a matching installed source, the selected row and JSON export may also
+show a boot change interval. The Debian agent sends a digest of the Linux
+boot ID. The controller keeps one small record per server, separate from
+inventory history. Neither the boot digest nor the machine ID is exported.
+
+Both observations must follow version resolution, fall within seven days
+of the check and have collection times within five minutes of receipt.
+The host fingerprint, lifecycle revision, machine ID, OS release and full
+dpkg status must match. Missing or older agent evidence breaks the chain.
+A change between samples is an observation from the agent. It cannot prove
+the exact reboot time, service activation, container state or running kernel
+version. Another reboot may already be pending. Effective-fix metrics are
+unchanged.

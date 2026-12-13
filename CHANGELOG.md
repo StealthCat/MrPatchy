@@ -1,3 +1,7 @@
+## 1.291.0 — 2026-12-13
+
+1. [PR #3111](https://github.com/StealthCat/MrPatchy/pull/3111) — Track one Debian boot change interval per server with stable identity, unchanged package status, bounded times and a fresh source version match. Show observations separately from pending reboot state. Keep effective fix counts unchanged.
+
 ## 1.290.0 — 2026-12-13
 
 1. [PR #3109](https://github.com/StealthCat/MrPatchy/pull/3109) — Add bounded dpkg and RPM attribution to /etc/gitconfig and count-only advisory features. Share the fixed-file package reader with rsnapshot. Keep program and include ownership unknown.
