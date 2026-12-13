@@ -142,6 +142,11 @@ def test_inventory_pairs_real_digests_and_rejects_changed_udev(tmp_path, monkeyp
             return getattr(os, name)
 
         def stat(self, name, **kwargs):
+            # On Windows path stat and handle stat can report different ctimes
+            # immediately after creation. Use separate handles for both samples.
+            if os.name == 'nt':
+                with files[name].open('rb') as stream:
+                    return os.fstat(stream.fileno())
             return files[name].stat()
 
         def open(self, name, flags, **kwargs):
