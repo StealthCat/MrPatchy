@@ -1,11 +1,8 @@
 """Bounded current posture evidence (SSH, SELinux/AppArmor); no provider or target I/O on reads."""
+import json
 import time
 from sqlalchemy import select
-from . import posture
-from .db import HostPosture
-
-
-from . import posture,posture_mac
+from . import posture, posture_accounts, posture_audit, posture_mac, posture_sudo
 from .db import HostPosture,HostPostureFamily
 
 ERRORS={
@@ -211,3 +208,75 @@ def report_mac(session,host_id):
     result['coverage']=('Runtime SELinux mode, configured boot mode and loaded AppArmor profile counts. '
         'Kernel command-line overrides and per-profile policy content are not evaluated. Read-only guidance, not benchmark certification.')
     return result
+
+
+# Store just the controller's current rule results. No target-supplied labels or diagnostics.
+CHECKS = {
+    'accounts': (posture_accounts.RULESET_VERSION, posture_accounts.evaluate_accounts,
+                 'Local users and standard authorized_keys locations. Alternate SSH key sources are outside these checks.'),
+    'sudo': (posture_sudo.RULESET_VERSION, posture_sudo.evaluate_sudo,
+             'Global sudo defaults and explicit passwordless grants for all commands.'),
+    'audit': (posture_audit.RULESET_VERSION, posture_audit.evaluate_audit,
+              'Audit service, kernel rules and evidence of persistent system logging.'),
+}
+
+
+def check_snapshot(family, raw, now):
+    version, evaluate, _ = CHECKS[family]
+    at = raw.get('collected_at') if isinstance(raw, dict) else None
+    value = {}
+    if posture.valid_collected_at(at):
+        value['collected_at'] = at
+    if not isinstance(raw, dict):
+        return dict(value, error='Refresh inventory with updated target helpers')
+    if (type(raw.get('version')) is not int or raw['version'] != 1 or 'error' in raw
+            or 'collected_at' not in value or at > now + posture.FUTURE_SKEW
+            or any(type(raw[key]) is not bool for key in ('complete','keys_complete','accounts_complete','applicable') if key in raw)):
+        return dict(value, error='Collection failed or evidence was invalid')
+    try:
+        if len(json.dumps(raw)) > 512 * 1024:
+            raise ValueError
+        if family == 'accounts' and not raw.get('accounts'):
+            raise ValueError
+        result = evaluate({**raw, 'source': ''}, now)
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        return dict(value, error='Malformed evidence')
+    for rule in result['results']:
+        if rule['state'] == 'fail' and (family == 'accounts' or rule['rule'] == posture_sudo.NOPASSWD_ALL[0]):
+            # The rules normally show names. Keep only their controller-generated counts.
+            rule['measured'] = rule['reason'].split(' ', 1)[0] + ' affected'
+    value['report'] = result
+    return value
+
+
+def store_checks(session, host_id, checks):
+    now = time.time()
+    for family, (version, _, _) in CHECKS.items():
+        raw = checks.get(family) if isinstance(checks, dict) else None
+        value = check_snapshot(family, raw, now)
+        row = session.get(HostPostureFamily, (host_id, family))
+        if row is None:
+            if checks is not None:
+                session.add(HostPostureFamily(host_id=host_id, family=family, evidence=value, rule_version=version))
+        elif not _superseded(row.evidence, value):
+            row.evidence = value
+            row.rule_version = version
+
+
+def report_checks(session, host_id):
+    now = time.time()
+    reports = []
+    for family, (version, evaluate, coverage) in CHECKS.items():
+        row = session.get(HostPostureFamily, (host_id, family))
+        value = row.evidence if row and isinstance(row.evidence, dict) else {}
+        at = value.get('collected_at')
+        result = value.get('report')
+        error = value.get('error')
+        if row and row.rule_version != version:
+            error = 'Rule version changed. Refresh inventory'
+        elif result and (not posture.valid_collected_at(at) or at > now + posture.FUTURE_SKEW or now-at > posture.DEFAULT_MAX_AGE):
+            error = 'Evidence expired or collection time is invalid. Refresh inventory'
+        if error or not result:
+            result = evaluate({'error': error or 'No evidence collected'}, now)
+        reports.append({**result, 'coverage': coverage, 'evidence_collected_at': at})
+    return {'checks': reports}
