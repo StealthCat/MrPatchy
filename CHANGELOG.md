@@ -1,3 +1,7 @@
+## 1.259.0 — 2026-12-13
+
+1. [PR #3043](https://github.com/StealthCat/MrPatchy/pull/3043) — Administrators can create static and rule groups from Server inventory, inspect membership and inherited policy conflicts and save a revision after review. A changed membership invalidates a stale preview even outside the visible sample. Groups remain descriptive and do not grant access or change queued jobs.
+
 ## 1.258.0 — 2026-12-13
 
 1. [PR #3041](https://github.com/StealthCat/MrPatchy/pull/3041) — Administrators can manage annual holidays on Patch schedules and choose a fixed group snapshot by tag, environment, site or owner for holidays and one-time freezes. Deleted servers drop out without widening scope. Missing local times are rejected and repeated times use the first occurrence.
