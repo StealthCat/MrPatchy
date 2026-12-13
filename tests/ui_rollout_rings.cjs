@@ -5,6 +5,12 @@ const assert=require('assert/strict');
 // text is escaped; and the card states that definitions never start a rollout.
 module.exports=async(page,capture)=>{
  const url=path=>new URL(path,page.url()).href;
+ // Wait for the old table to leave the DOM before selecting the refreshed revision.
+ const reopenIntegrations=async()=>{
+  await page.goto(url('/#settings'));
+  await page.locator('#settings-search').waitFor();
+  await page.goto(url('/#settings/integrations'));
+ };
  const csrf=async()=>(await (await page.request.get(url('/api/session'))).json()).csrf;
  const base='/api/operations/rollout-ring-definitions';
  const list=async()=>(await (await page.request.get(url(base+'?limit=100'))).json());
@@ -79,7 +85,7 @@ module.exports=async(page,capture)=>{
  const second2=await page.request.post(url(base),{headers:{'X-CSRF-Token':await csrf()},data:{name:'legacy',definition:{version:1,rings:[{name:'canary',canary:true,hosts:[ghost]}],limits:[{scope:'service',name:'api',max_unavailable:0}]}}});
  assert.equal(second2.status(),201);
  const legacy=await second2.json();
- await page.goto(url('/#settings'));await page.goto(url('/#settings/integrations'));
+ await reopenIntegrations();
  await card.locator('#rollout-ring-status').filter({hasText:'2 saved definitions shown'}).waitFor();
  assert.match(await card.locator(`tr[data-ring="${legacy.id}"] .unknown-server`).textContent(),/Unknown server retired-server-01/);
 
@@ -105,7 +111,7 @@ module.exports=async(page,capture)=>{
  assert.equal((await detail(legacy.id)).definition.rings[0].max_parallel,2);
  await page.locator('#close-modal').click();
  // After reloading, the edit applies at the current revision and the unknown server is preserved.
- await page.goto(url('/#settings'));await page.goto(url('/#settings/integrations'));
+ await reopenIntegrations();
  await card.locator(`[data-ring-edit="${legacy.id}"]`).waitFor();
  await card.locator(`[data-ring-edit="${legacy.id}"]`).click();
  await form.waitFor();
@@ -123,7 +129,7 @@ module.exports=async(page,capture)=>{
  const precise=await page.request.post(url(base),{headers:{'X-CSRF-Token':await csrf()},data:{name:'precise',definition:{version:1,rings:[{name:'canary',canary:true,hosts:['precise-a'],soak_seconds:29},{name:'wave-1',hosts:['precise-b'],soak_seconds:90}],limits:[]}}});
  assert.equal(precise.status(),201);
  const preciseRow=await precise.json();
- await page.goto(url('/#settings'));await page.goto(url('/#settings/integrations'));
+ await reopenIntegrations();
  const preciseTr=card.locator(`tr[data-ring="${preciseRow.id}"]`);
  await preciseTr.waitFor();
  text=await preciseTr.textContent();
@@ -147,7 +153,7 @@ module.exports=async(page,capture)=>{
  await page.locator('#rollout-ring-delete-status').filter({hasText:'Reload it before deleting'}).waitFor();
  assert.equal((await list()).length,2);
  await page.locator('#close-modal').click();
- await page.goto(url('/#settings'));await page.goto(url('/#settings/integrations'));
+ await reopenIntegrations();
  await card.locator(`[data-ring-delete="${rows[0].id}"]`).click();
  await page.getByRole('button',{name:'Delete definition'}).click();
  await card.locator('#rollout-ring-status').filter({hasText:'1 saved definition shown'}).waitFor();

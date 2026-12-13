@@ -113,7 +113,7 @@ dependencies in the linked issues.
 
 | Issue | Capability | Status | Evidence | Remaining acceptance |
 | --- | --- | --- | --- | --- |
-| [#513](https://github.com/StealthCat/MrPatchy/issues/513) | Settings navigation | Partial | [PR #2100](https://github.com/StealthCat/MrPatchy/pull/2100) (v1.224.5), [PR #2729](https://github.com/StealthCat/MrPatchy/pull/2729) (v1.220.0) | Finish the workspace-wide navigation, form consistency and accessibility review. |
+| [#513](https://github.com/StealthCat/MrPatchy/issues/513) | Settings navigation | Delivered | [PR #2100](https://github.com/StealthCat/MrPatchy/pull/2100) (v1.224.5), [PR #2729](https://github.com/StealthCat/MrPatchy/pull/2729) (v1.220.0) | [Settings inventory and acceptance](checkpoints/513.md) covers navigation, independent loading, save feedback and responsive workflows. Live provider and deployment changes remain outside UI verification. |
 | [#515](https://github.com/StealthCat/MrPatchy/issues/515) | Nonprofit and local government terms | Blocked | [PR #516](https://github.com/StealthCat/MrPatchy/pull/516) (v1.46.3) | Owner decision on the public site. Repository terms are updated. |
 | [#702](https://github.com/StealthCat/MrPatchy/issues/702) | Effective systemd units | Partial | [PR #2259](https://github.com/StealthCat/MrPatchy/pull/2259) (v1.188.50), [PR #2272](https://github.com/StealthCat/MrPatchy/pull/2272) (v1.228.5) | Complete unit relationship evaluation and verify against native systemd. |
 | [#1969](https://github.com/StealthCat/MrPatchy/issues/1969) | Scheduler ownership epochs | Partial (unwired) | [PR #2112](https://github.com/StealthCat/MrPatchy/pull/2112) (v1.184.4) | Fence job creation in every producer and verify takeover with two MySQL sessions. |

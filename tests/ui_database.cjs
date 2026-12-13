@@ -70,6 +70,8 @@ module.exports=async(page,capture)=>{
  await page.route('**/api/settings/database',handler);
  try{
   await page.getByRole('button',{name:'Save migration destination',exact:true}).click();await start;
+  assert.equal(await page.locator('#database-form [name=sqlite_file]').isDisabled(),true);
+  assert.equal(await page.locator('#database-form [name=backend]').isDisabled(),true);
   await page.locator('[data-nav=overview]').click();
   await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
   release();await page.waitForTimeout(100);
