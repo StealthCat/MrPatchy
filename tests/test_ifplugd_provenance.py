@@ -153,7 +153,7 @@ def test_diverted_action_is_unknown():
 
 @pytest.mark.parametrize('path', [
     '/etc/ifplugd/action.d', '/etc/ifplugd/action.d/', '/etc/ifplugd/action.d/a/b', '/etc/ifplugd/action.d/..',
-    '/etc/ifplugd/action.d/.', '/etc/ifplugd/other', '/etc/default/ifplugd.dpkg-old', '/lib/udev/ifplugd.agent',
+    '/etc/ifplugd/action.d/.', '/etc/ifplugd/other', '/etc/default/ifplugd.dpkg-old', '/lib/udev/another.agent',
     '/etc/ifplugd/action.d/x\ny', '/etc/ifplugd/action.d/x\x00', 'etc/ifplugd/ifplugd.action', None, 7,
     '/etc/ifplugd/action.d/' + 'a' * 256,
 ])
@@ -166,7 +166,7 @@ def test_refuses_paths_outside_the_contract(path):
 
 
 def test_accepts_contract_paths():
-    for path in (ACTION, IFUPDOWN, CUSTOM, DEFAULTS, CONF, INIT, '/etc/ifplugd/action.d/.hidden',
+    for path in (ACTION, IFUPDOWN, CUSTOM, DEFAULTS, CONF, INIT, ip.UDEV, '/etc/ifplugd/action.d/.hidden',
                  '/etc/ifplugd/action.d/x.dpkg-old'):
         assert ip.ifplugd_path(path) is True
 

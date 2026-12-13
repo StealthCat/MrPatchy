@@ -51,6 +51,7 @@ ACTION = ifplugd_actions.DEFAULT_RUN
 ACTION_D = ifplugd_actions.ACTION_D
 DEPRECATED_CONF = '/etc/ifplugd/ifplugd.conf'
 DEFAULTS = '/etc/default/ifplugd'
+UDEV = '/lib/udev/ifplugd.agent'
 INIT_SCRIPT = '/etc/init.d/ifplugd'
 # The fixed files plus the action.d entries one dpkg-query evidence set can cover.
 MAX_FILES = 256
@@ -102,16 +103,16 @@ def _action_d_name(path: str) -> str | None:
 
 
 def ifplugd_path(path: Any) -> bool:
-    """True for the action program, the deprecated config, the defaults file, the init script and
+    """True for the action program, the deprecated config, the defaults file, the init script, udev agent and
     any direct ``/etc/ifplugd/action.d`` entry."""
     if not isinstance(path, str) or len(path) > 4096 or dpkg_provenance.has_control(path):
         return False
-    return path in (ACTION, DEPRECATED_CONF, DEFAULTS, INIT_SCRIPT) or _action_d_name(path) is not None
+    return path in (ACTION, DEPRECATED_CONF, DEFAULTS, INIT_SCRIPT, UDEV) or _action_d_name(path) is not None
 
 
 def _describe(path: str) -> str:
     return {ACTION: 'action_program', DEPRECATED_CONF: 'deprecated_config', DEFAULTS: 'service_defaults',
-            INIT_SCRIPT: 'init_script'}.get(path, 'action_d_entry')
+            UDEV: 'udev_agent', INIT_SCRIPT: 'init_script'}.get(path, 'action_d_entry')
 
 
 def _apply_template(record: dict[str, Any], sha256: str) -> None:
@@ -150,6 +151,15 @@ def evaluate(files: Any, search: Any, packages: Any) -> dict[str, Any]:
     observed = {item['path']: item['sha256'] for item in files} if result['records'] else {}
     for record in result['records']:
         _apply_template(record, observed.get(record.get('path'), ''))
+        # On merged-/usr systems dpkg may index this file under the other
+        # spelling. A negative literal lookup cannot establish local origin.
+        if record.get('path') == UDEV and record.get('provenance') == 'custom':
+            record.update(provenance='unknown', basis='insufficient_evidence')
+            gap = {'code': 'udev_alias_unresolved', 'path': UDEV,
+                   'detail': 'The helper may be registered under /usr/lib/udev.'}
+            record['gaps'].append(gap)
+            result['gaps'].append(gap)
+            result['complete'] = False
     return result
 
 

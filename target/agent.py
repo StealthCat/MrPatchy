@@ -3626,6 +3626,108 @@ def _ifplugd_name_ok(name):
     return bool(_IFP_IFNAME.fullmatch(name)) and size<=15 and name not in ('.','..')
 
 
+IFPLUGD_UDEV = '/lib/udev/ifplugd.agent'
+
+
+def ifplugd_package_path(path):
+    return path in ('/etc/default/ifplugd', '/etc/ifplugd/ifplugd.action',
+                    '/etc/ifplugd/ifplugd.conf', '/etc/init.d/ifplugd') or bool(re.fullmatch(
+        r'/etc/ifplugd/action\.d/(?!\.\.?$)[^/\x00-\x1f\x7f-\x9f\u2028\u2029]{1,255}', path))
+
+
+def ifplugd_udev(deadline):
+    """Observe only the fixed helper, including the standard merged /usr layout."""
+    path = Path(IFPLUGD_UDEV)
+    fd = None
+    try:
+        if time.monotonic() >= deadline:
+            return {'state': 'unknown'}
+        if os.path.islink('/lib'):
+            if os.readlink('/lib') not in ('usr/lib', '/usr/lib'):
+                return {'state': 'unknown'}
+            path = Path('/usr/lib/udev/ifplugd.agent')
+        with scan_root(path.parent) as parent:
+            before = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+            if not stat.S_ISREG(before.st_mode) or before.st_size > 1024*1024:
+                return {'state': 'unknown'}
+            fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            if evidence_identity(os.fstat(fd)) != evidence_identity(before):
+                return {'state': 'unknown'}
+            md5 = hashlib.md5(usedforsecurity=False)
+            sha, _ = bounded_fd_sha256(fd, 1024*1024, TimeoutError, 'udev budget',
+                                       deadline=deadline, sink=md5.update)
+            if any(evidence_identity(check) != evidence_identity(before) for check in (
+                    os.fstat(fd), os.stat(path.name, dir_fd=parent, follow_symlinks=False))):
+                return {'state': 'unknown'}
+            with scan_root(path.parent) as current:
+                if not os.path.samestat(os.fstat(parent), os.fstat(current)):
+                    return {'state': 'unknown'}
+            return {'state': 'observed', 'sha256': sha, 'md5': md5.hexdigest()}
+    except FileNotFoundError:
+        return {'state': 'unknown' if fd is not None else 'not_found'}
+    except (OSError, ValueError, RuntimeError):
+        return {'state': 'unknown'}
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def ifplugd_running(deadline):
+    """Disclose only whether the standard executable was visible in procfs."""
+    stop = min(deadline, time.monotonic() + .25)
+    state = 'not_seen'
+    try:
+        with os.scandir('/proc') as entries:
+            for count, item in enumerate(entries):
+                if count >= 4096 or time.monotonic() >= stop:
+                    return 'unknown'
+                if not item.name.isdecimal():
+                    continue
+                try:
+                    exe = os.readlink('/proc/' + item.name + '/exe')
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    state = 'unknown'
+                    continue
+                if exe in ('/usr/sbin/ifplugd', '/usr/sbin/ifplugd (deleted)'):
+                    return 'observed'
+    except OSError:
+        return 'unknown'
+    return state
+
+
+def ifplugd_evidence(report, digests, deadline):
+    status = {'package': 'unknown', 'process': ifplugd_running(deadline)}
+    report['ifplugd_status'] = status
+    helper = ifplugd_udev(deadline)
+    status['udev'] = helper['state']
+    if status['udev'] == 'observed':
+        status['udev_sha256'] = helper['sha256']
+        digests[IFPLUGD_UDEV] = helper['md5']
+    if _bridge().rpm_backend():
+        return
+    remaining = deadline - time.monotonic()
+    if remaining > 0:
+        try:
+            out, err, code = _bridge().bounded(
+                ['dpkg-query', '-W', '-f=${db:Status-Status}', '--', 'ifplugd'],
+                timeout=min(2, remaining), limit=512, allowed_codes=(0, 1), return_status=True)
+            if code == 0 and not err and out.strip() in ('installed', 'config-files', 'not-installed'):
+                status['package'] = 'installed' if out.strip() == 'installed' else 'not_installed'
+            elif code == 1 and not out and err.strip() == 'dpkg-query: no packages found matching ifplugd':
+                status['package'] = 'not_installed'
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            pass
+    if digests:
+        # dpkg-query -S treats wildcard characters in filenames as patterns.
+        if any(re.search(r'[*?\[\\]', p) for p in digests) and len(digests) <= 256:
+            report['ifplugd_dpkg'] = {'files': [{'path': p, 'md5': d} for p, d in sorted(digests.items())],
+                                      'error': 'query_failed', 'search': None, 'packages': None}
+        else:
+            report['ifplugd_dpkg'] = dpkg_evidence(digests, deadline, 256)
+
+
 def ifplugd_host_observation(deadline):
     """The /sys/class/net listing and daemon [ -x ] result app/ifplugd_init and app/ifplugd_hotplug read."""
     result={'interfaces':None,'interfaces_error':None,'daemon_executable':os.access(IFPLUGD_DAEMON,os.X_OK)}
@@ -6157,6 +6259,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
     visited_roots=set();current_root=None
     entry_bytes=0
     if cron_jobs:report['request_key_order']=[]
+    ifplugd_md5={}
     request_key_md5={};lvm_md5={};autofs_md5={};lighttpd_md5={};syslog_ng_md5={}
     fail2ban_reports=[]
     # Each fully listed D-Bus service directory's captured *.service names, in readdir() order (#1874 increment 3).
@@ -6221,6 +6324,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         if syslog_ng_options and content is None:content=bytearray()
         syslog_ng=cron_jobs and syslog_ng_reads(str(path))
         if syslog_ng and content is None:content=bytearray()
+        ifplugd_file=cron_jobs and ifplugd_package_path(str(path))
+        if ifplugd_file and content is None:content=bytearray()
         if len(report['entries'])>=limit or time.monotonic()>deadline:
             raise TimeoutError('Persistence inventory budget exhausted')
         try:
@@ -6327,6 +6432,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 request_key_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
             if lvm and row['kind']=='regular':
                 lvm_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
+            if ifplugd_file and row['kind']=='regular':
+                ifplugd_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
             if 'lighttpd' in row:
                 lighttpd_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
             if (autofs or autofs_config) and row['kind']=='regular' and str(path) in AUTOFS_DPKG_PATHS:
@@ -6452,6 +6559,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         report['ifplugd_host']=ifplugd_host_observation(deadline)
     if lighttpd_md5 and not _bridge().rpm_backend():
         report['lighttpd_dpkg']=dpkg_evidence(lighttpd_md5,deadline,LIGHTTPD_DPKG_FILES)
+    if cron_jobs and ('/etc/ifplugd' in scope or ifplugd_md5):
+        ifplugd_evidence(report,ifplugd_md5,deadline)
     # The cloud-init script directories as runparts() sees them (#1271 increment 3); metadata only.
     if cron_jobs and CLOUD_INIT_SCRIPTS_ROOT in scope:report['cloud_init_scripts']=cloud_init_script_listing(deadline)
     report['state']='incomplete' if report['gaps'] else 'collected'
