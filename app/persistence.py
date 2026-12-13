@@ -1770,7 +1770,7 @@ def rsnapshot_include_path(value):
     return value
 
 
-def rsnapshot_include_paths(report):
+def rsnapshot_include_paths(report,*,bounded=True):
     """The include_conf paths agents open for a parsed main report, in first-use order and bounded."""
     out=[]
     if not report.get('parsed'):return out
@@ -1778,7 +1778,7 @@ def rsnapshot_include_paths(report):
         if item['directive']!='include_conf' or not item['values'] or item['line'] in report['inexact']:continue
         path=rsnapshot_include_path(item['values'][0])
         if path is not None and path not in out:out.append(path)
-    return out[:RSNAPSHOT_INCLUDES]
+    return out[:RSNAPSHOT_INCLUDES] if bounded else out
 
 
 def validate_rsnapshot_includes(includes,report,path):
@@ -1786,6 +1786,31 @@ def validate_rsnapshot_includes(includes,report,path):
     if path!=RSNAPSHOT_CONF or not isinstance(includes,list):raise ValueError('Invalid rsnapshot includes')
     if [i.get('path') if isinstance(i,dict) else None for i in includes]!=rsnapshot_include_paths(report):
         raise ValueError('rsnapshot includes do not match the include_conf lines')
+    _validate_rsnapshot_files(includes)
+
+
+def validate_rsnapshot_nested(direct,nested):
+    bad=ValueError('Invalid nested rsnapshot includes')
+    if not isinstance(nested,list) or not nested or len(direct)+len(nested)>RSNAPSHOT_INCLUDES:
+        raise bad
+    queue=list(direct)
+    seen={RSNAPSHOT_CONF,*(item['path'] for item in direct)}
+    for parent in queue:
+        if not parent['rsnapshot']:continue
+        for path in rsnapshot_include_paths(parent['rsnapshot'],bounded=False):
+            if len(queue)>=RSNAPSHOT_INCLUDES:break
+            if path in seen:continue
+            index=len(queue)-len(direct)
+            if index>=len(nested) or not isinstance(nested[index],dict) or nested[index].get('path')!=path:
+                raise bad
+            child=nested[index]
+            _validate_rsnapshot_files([child])
+            queue.append(child)
+            seen.add(path)
+    if len(queue)!=len(direct)+len(nested):raise bad
+
+
+def _validate_rsnapshot_files(includes):
     for item in includes:
         if set(item)!={'path','state','rsnapshot'} or item['state'] not in RSNAPSHOT_INCLUDE_STATES:raise ValueError('Invalid rsnapshot include')
         if item['state']!='regular':
@@ -2375,7 +2400,7 @@ def validate_fail2ban(report,path,*,action=False):
 
 def metadata(row):
     """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/autofs configuration/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git/D-Bus service/fail2ban and syslog-ng option detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','ifplugd_defaults','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_includes','dhcpd_defaults','rsnapshot','rsnapshot_includes','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','git_config_includes','dbus_service','fail2ban','syslog_ng_options','syslog_ng')} if row is not None else None
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','ifplugd_defaults','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_includes','dhcpd_defaults','rsnapshot','rsnapshot_includes','rsnapshot_nested','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','git_config_includes','dbus_service','fail2ban','syslog_ng_options','syslog_ng')} if row is not None else None
 
 
 def validate_systemctl_release(report):
@@ -2707,6 +2732,9 @@ def validate(inventory,*,entry_limit=None):
         if 'rsnapshot_includes' in row:
             if 'rsnapshot' not in row:raise ValueError('rsnapshot includes require parsed rsnapshot statements')
             validate_rsnapshot_includes(row['rsnapshot_includes'],row['rsnapshot'],path)
+        if 'rsnapshot_nested' in row:
+            if 'rsnapshot_includes' not in row:raise ValueError('Nested rsnapshot includes require direct evidence')
+            validate_rsnapshot_nested(row['rsnapshot_includes'],row['rsnapshot_nested'])
         if 'git_config' in row:
             if row['kind']!='regular':raise ValueError('git configuration entries require a regular file')
             validate_git_config(row['git_config'],path)
