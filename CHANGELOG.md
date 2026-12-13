@@ -1,3 +1,7 @@
+## 1.296.0 — 2026-12-13
+
+1. [PR #3124](https://github.com/StealthCat/MrPatchy/pull/3124) — Offer a separate repository refresh grant only with selected servers. Require one Idempotency-Key, recheck the grant before dispatch, and keep all patch and approval routes inaccessible to bearer credentials.
+
 ## 1.295.0 — 2026-12-13
 
 1. [PR #3122](https://github.com/StealthCat/MrPatchy/pull/3122) — Offer a fixed selection of 1–100 enabled servers when issuing a viewer service token. Validate scope at use and rotation. Missing or changed scope cannot grant fleet access. Existing fleet readers are unchanged.
