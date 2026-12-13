@@ -1,3 +1,7 @@
+## 1.294.1 — 2026-12-13
+
+1. [PR #3120](https://github.com/StealthCat/MrPatchy/pull/3120) — Close SQLite source, snapshot and restore connections deterministically in the offline archive and recovery utilities. Verify cleanup with retained handles and injected inspection failures.
+
 ## 1.294.0 — 2026-12-13
 
 1. [PR #3117](https://github.com/StealthCat/MrPatchy/pull/3117) — Configure optional webhook fields with ticket and SIEM examples. Send stable idempotency keys and an origin marker for mapped alerts. Claim each attempt conditionally and ignore stale outcomes after reopening. Receivers must deduplicate by event ID.

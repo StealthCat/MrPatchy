@@ -2,8 +2,7 @@ import time
 from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
-from app.main import app
-from app.db import Session,Host,Job,Setting
+from app.db import Session,Job,Setting
 from app.identity import User,code,consume_otp
 from app.security import seal
 from app import operations
@@ -52,7 +51,6 @@ def test_totp_vector_and_replay():
     assert not consume_otp(user,'287082',now=59)
 
 def test_mfa_enable_invalidates_sessions(admin):
-    from app.security import unseal
     r=admin.post('/api/identity/mfa',json={'password':'test-password-long-enough'})
     assert r.status_code==200
     otp=code(r.json()['secret'],int(time.time()//30))
@@ -140,18 +138,24 @@ def test_derivative_advisory_coverage_is_not_assumed():
     with pytest.raises(ValueError):ecosystem('ID=raspbian\nVERSION_ID="12"')
 
 def test_backup_restore_round_trip(tmp_path):
+    from contextlib import closing
+    import os
+    import tarfile
     import sqlite3
     import importlib.util
     from pathlib import Path
     spec=importlib.util.spec_from_file_location('backup',Path(__file__).parents[1]/'scripts/backup.py')
     backup=importlib.util.module_from_spec(spec);spec.loader.exec_module(backup)
     source=tmp_path/'source';source.mkdir()
-    with sqlite3.connect(source/'mrpatchy.db') as db:db.execute('CREATE TABLE example (value TEXT)');db.execute("INSERT INTO example VALUES ('kept')")
+    with closing(sqlite3.connect(source/'mrpatchy.db')) as db, db:db.execute('CREATE TABLE example (value TEXT)');db.execute("INSERT INTO example VALUES ('kept')")
     (source/'secret.key').write_bytes(b'test-key')
     backup.backup(source,tmp_path/'backup.tar.gz')
     backup.restore(tmp_path/'backup.tar.gz',tmp_path/'restored')
-    with sqlite3.connect(tmp_path/'restored/mrpatchy.db') as db:assert db.execute('SELECT value FROM example').fetchone()[0]=='kept'
-    assert (tmp_path/'backup.tar.gz').stat().st_mode&0o777==0o600
+    with closing(sqlite3.connect(tmp_path/'restored/mrpatchy.db')) as db:assert db.execute('SELECT value FROM example').fetchone()[0]=='kept'
+    with tarfile.open(tmp_path/'backup.tar.gz') as archive:
+        assert all(member.mode==0o600 for member in archive)
+    if os.name=='posix':
+        assert (tmp_path/'backup.tar.gz').stat().st_mode&0o777==0o600
 
 
 def test_job_rechecks_window_at_execution(admin):
