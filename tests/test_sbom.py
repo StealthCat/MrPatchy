@@ -79,3 +79,39 @@ def test_deb_sbom_purl_has_vendor_namespace_and_distro(admin):
         s.commit()
     component=admin.get(f'/api/hosts/{host_id}/sbom').json()['components'][0]
     assert component['purl']=='pkg:deb/debian/example-pkg@1%3A2.0%2Bfix-3?arch=amd64&distro=debian-12'
+
+
+def test_workload_download_uses_only_host_evidence(admin):
+    from tests.test_workload_evidence import container, report, store, now, ID_A, ID_B, IMG_1
+    host = seed_host(admin)
+    other = seed_host(admin)
+    url = f'/api/hosts/{host}/sbom?workloads=true'
+    assert admin.get(url).status_code == 409
+    at = now()
+    store(report(at, [container(ID_B, 'elsewhere', 'running', IMG_1, 'other')]), other)
+    store(report(at, [container(ID_A, 'app', 'running', IMG_1, 'app:stable')]), host)
+    with Session() as session:
+        session.get(User, 'admin').role = 'viewer'
+        session.commit()
+    assert len(admin.get(url.split('?')[0]).json()['components']) == 1
+    document = admin.get(url).json()
+    assert 'elsewhere' not in str(document)
+    assert document['components'][0]['type'] == 'library'
+    edges = {d['ref']: d['dependsOn'] for d in document['dependencies']}
+    ref = 'mrpatchy:workload:docker:' + ID_A
+    assert edges['mrpatchy:runtime:docker'] == [ref]
+    assert edges[ref] == ['mrpatchy:oci-image:' + IMG_1]
+    assert any(c['aggregate'] == 'complete' and 'mrpatchy:runtime:docker' in c['dependencies']
+               for c in document['compositions'])
+    store({'probe_error':'timeout'}, host)
+    stale = admin.get(url).json()
+    props = {p['name']:p['value'] for p in stale['metadata']['properties']}
+    assert props['mrpatchy:workload-state'] == 'stale'
+    assert float(props['mrpatchy:workload-collected-at-epoch']) == at
+    assert stale['dependencies'] == document['dependencies']
+    assert any(c['aggregate'] == 'incomplete' and 'mrpatchy:runtime:docker' in c['dependencies']
+               for c in stale['compositions'])
+    with Session() as session:
+        session.get(Host, host).deleted_at = 1
+        session.commit()
+    assert admin.get(url).status_code == 403

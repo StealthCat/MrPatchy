@@ -3281,12 +3281,20 @@ def sbom_components(inventory,packages):
     return result
 
 @app.get('/api/hosts/{host_id}/sbom')
-def sbom(host_id:str,user=Depends(viewer_user)):
+def sbom(host_id:str,user=Depends(viewer_user),workloads:bool=False):
     with Session() as s:
         h=host_or_404(s,host_id)
         packages=s.scalars(select(Package).where(Package.host_id==host_id).order_by(Package.name)).all()
-        return {'bomFormat':'CycloneDX','specVersion':'1.5','version':1,'serialNumber':'urn:uuid:'+str(uuid.uuid4()),
+        document={'bomFormat':'CycloneDX','specVersion':'1.5','version':1,'serialNumber':'urn:uuid:'+str(uuid.uuid4()),
             'components':sbom_components(h.inventory or {},packages)}
+        if workloads:
+            from . import workload_evidence, workload_sbom
+            require_host_read(s,h.id,user)
+            report=workload_evidence.report(s,h.id)
+            if not report['evidence']:
+                raise HTTPException(409,'No stored workload evidence. Use the package-only SBOM.')
+            workload_sbom.include_report(document,report)
+        return document
 
 @app.get('/api/hosts/{host_id}/firmware/rpi-eeprom')
 def rpi_eeprom_status(host_id:str,user=Depends(admin_user)):

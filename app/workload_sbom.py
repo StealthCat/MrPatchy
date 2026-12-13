@@ -3,8 +3,7 @@
 Pure conversion of a normalised container workload inventory (the output of
 ``app.workload_inventory.normalize``) into a CycloneDX 1.5 fragment:
 ``components``, ``dependencies`` and ``compositions``. Nothing here runs a
-container runtime, reads files or contacts a registry, and it is not wired to
-the SBOM endpoint yet.
+container runtime, reads files or contacts a registry. The SBOM endpoint opts in with workloads=true.
 
 Images are identified only by immutable digest. A tag is a movable label, so
 it is carried as a non-identifying property and never as a name, version or
@@ -143,3 +142,25 @@ def export(inventory):
                    'compositions':compositions},
             'counts':{'runtimes':len(RUNTIMES),'workloads':len(workload_refs),'images':len(image_refs),'skipped':skipped},
             'gaps':gaps}
+
+
+def include_report(document, report):
+    """Add last verified workload evidence to a host package BOM."""
+    evidence = report['evidence']
+    rows = evidence['runtimes']
+    inventory = dict(evidence, runtimes={row['runtime']: row['status'] for row in rows},
+                     incomplete_runtimes=[row['runtime'] for row in rows if row.get('incomplete')])
+    if report['state'] != 'current' or evidence.get('source_truncated'):
+        inventory['workloads_truncated'] = True
+    result = export(inventory)
+    fragment = result['bom']
+    document['components'].extend(fragment['components'])
+    document['dependencies'] = fragment['dependencies']
+    document['compositions'] = fragment['compositions']
+    properties = [_prop('workload-state', report['state']),
+                  _prop('workload-collected-at-epoch', evidence['collected_at']),
+                  _prop('workload-coverage', report['coverage'])]
+    if report.get('failure'):
+        properties.append(_prop('workload-gap', report['failure']))
+    properties.extend(_prop('workload-gap', gap) for gap in result['gaps'])
+    document['metadata'] = {'properties': properties}

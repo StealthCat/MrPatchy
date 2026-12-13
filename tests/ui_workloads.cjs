@@ -24,6 +24,7 @@ module.exports=async(page,capture)=>{
   await page.goto(origin+'#servers/'+id+'/overview/system');
   const card=page.locator('[data-workloads]');await card.getByRole('heading',{name:'Container workloads',exact:true}).waitFor();
   await card.getByRole('table',{name:'Containers'}).waitFor();
+  assert.equal(await card.getByRole('link',{name:'Download package and container SBOM'}).getAttribute('href'),'/api/hosts/'+id+'/sbom?workloads=true');
   await card.getByText('No tag',{exact:true}).waitFor();
   await card.getByText('Not readable',{exact:true}).waitFor();
   await card.getByText('podman: permission was denied; its workloads are unknown.',{exact:true}).waitFor();

@@ -200,7 +200,7 @@ async function serverOverview(revision,{root,hostId,previous}){
  const reads=[loadPanel('summary','server details','summary',data=>serverOverviewDetails(data,hostId,section))];
  if(section==='summary')reads.push(loadPanel('spool','spool health','spool-health',spool=>spoolCard(spool,hostId)));
  if(section==='system')reads.push(loadPanel('posture','SSH configuration','posture',sshPostureCard));
- if(section==='system')reads.push(loadPanel('workloads','container workloads','workloads',workloadsCard));
+ if(section==='system')reads.push(loadPanel('workloads','container workloads','workloads',data=>workloadsCard(data,hostId)));
  if(section==='system')reads.push(loadPanel('python-dependencies','Python dependencies','python-dependencies',pythonDependenciesCard));
  if(isAdmin()&&section==='system')reads.push(loadPanel('reviews','posture exceptions','posture/reviews',postureReviewCard));
  if(section==='system')reads.push(loadPanel('checks','system policy checks','posture/checks',postureChecksCard));
@@ -219,7 +219,7 @@ function sshPostureCard(data){
  return `<section class="card" data-ssh-posture><h3>SSH configuration</h3><p>${esc(data.coverage||'Global defaults only. No connection-specific Match evaluation.')}</p><p class="help">Collected: ${data.evidence_collected_at?esc(new Date(data.evidence_collected_at*1000).toLocaleString()):'Not available'} · Rule pack ${esc(data.version)}. Refreshes with scheduled inventory or an operator inventory refresh.</p><ul class="posture-rules">${(data.results||[]).map(row=>`<li class="card"><h4>${esc(row.setting)}</h4><p><strong>${esc(states[row.state]||'Unknown')}</strong></p><dl class="server-facts"><div><dt>Measured</dt><dd>${esc(row.measured??'Not available')}</dd></div><div><dt>Expected</dt><dd>${esc(row.expected)}</dd></div></dl><p class="help">${esc(row.reason)}</p>${row.remediation?`<p>${esc(row.remediation)}</p>`:''}</li>`).join('')}</ul><p class="help">These checks do not change server configuration.</p></section>`;
 }
 
-function workloadsCard(data){
+function workloadsCard(data,hostId){
  const when=t=>t?esc(new Date(t*1000).toLocaleString()):'Not available';
  const ev=data.evidence,attempt=data.last_attempt||{};
  const runtimeText={accessible:'Read',inaccessible:'Not readable',not_installed:'Not installed',not_reported:'Did not report'};
@@ -229,7 +229,7 @@ function workloadsCard(data){
  const rows=(ev.workloads||[]).map(w=>`<tr><td>${esc(w.name)}</td><td>${esc(w.runtime)}</td><td>${w.state==='running'?'Running':'Stopped'}</td><td><code title="${esc(w.image_digest)}">${esc(w.image_digest.slice(0,19))}…</code></td><td>${w.image_tag?esc(w.image_tag):'<span class="help">No tag</span>'}</td></tr>`).join('');
  const table=rows?`<div class="table-wrap workload-table"><table><caption>Containers</caption><thead><tr><th scope="col">Name</th><th scope="col">Runtime</th><th scope="col">State</th><th scope="col">Image ID</th><th scope="col">Tag</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p>No containers were reported by the readable runtimes.</p>';
  const runtimes=(ev.runtimes||[]).map(r=>`<div><dt>${esc(r.runtime)}</dt><dd>${esc(runtimeText[r.status]||'Unknown')}</dd></div>`).join('');
- return `<section class="card" data-workloads><h3>Container workloads</h3><p><strong>${esc(states[data.state]||'Unknown')}</strong></p>${failure}<p class="help">Collected: ${when(ev.collected_at)} · Refreshes with each inventory refresh. Read-only; nothing is started, stopped or pulled.</p><dl class="server-facts">${runtimes}</dl>${table}${workloadChanges(ev)}<h4>Coverage gaps</h4><ul class="workload-gaps">${(ev.gaps||[]).map(g=>`<li>${esc(g)}</li>`).join('')}</ul><p class="help">${esc(data.coverage)}</p></section>`;
+ return `<section class="card" data-workloads><h3>Container workloads</h3><p><strong>${esc(states[data.state]||'Unknown')}</strong></p>${failure}<p class="help">Collected: ${when(ev.collected_at)} · Refreshes with each inventory refresh. Read-only; nothing is started, stopped or pulled.</p><a class="button" href="/api/hosts/${encodeURIComponent(hostId)}/sbom?workloads=true" download="packages-and-containers.cdx.json">Download package and container SBOM</a><p class="help">Uses the last stored inventory. Image contents are unknown.</p><dl class="server-facts">${runtimes}</dl>${table}${workloadChanges(ev)}<h4>Coverage gaps</h4><ul class="workload-gaps">${(ev.gaps||[]).map(g=>`<li>${esc(g)}</li>`).join('')}</ul><p class="help">${esc(data.coverage)}</p></section>`;
 }
 
 // Renders the stored comparison with the previous collection. Only the current
