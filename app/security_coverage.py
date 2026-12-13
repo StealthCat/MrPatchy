@@ -3,6 +3,7 @@ import math
 import time
 from sqlalchemy import select,func,case
 from .db import Host,Setting,Job
+from . import incident_attention
 from .incidents import Scan,Incident
 
 ENGINES=('ClamAV','YARA')
@@ -55,7 +56,7 @@ def page(s,offset=0,limit=50,q='',now=None):
     if q:query=query.where(Host.name.contains(q,autoescape=True))
     hosts=list(s.scalars(query.order_by(Host.name,Host.id).offset(offset).limit(limit+1)))
     more=len(hosts)>limit;hosts=hosts[:limit];ids=[h.id for h in hosts]
-    if not ids:return {'items':[],'more':False,'generated_at':now,'summary':{'servers':0,'disabled':0,'open_incidents':0}}
+    if not ids:return {'items':[],'more':False,'generated_at':now,'summary':{'servers':0,'disabled':0,'open_incidents':0,'needs_attention':0,'suppressed':0,'exceptions_evaluated':True}}
     engine=Scan.report['engine'].as_string()
     ranked=select(Scan.id,func.row_number().over(partition_by=(Scan.host_id,engine),order_by=(Scan.created.desc(),Scan.id)).label('rank')).where(Scan.host_id.in_(ids),engine.in_(ENGINES)).subquery()
     scans={(row.host_id,row.report['engine']):row for row in s.scalars(select(Scan).where(Scan.id.in_(select(ranked.c.id).where(ranked.c.rank==1))))}
@@ -64,11 +65,17 @@ def page(s,offset=0,limit=50,q='',now=None):
     attempts={(r.host_id,'YARA' if r.action=='yara-scan' else 'ClamAV'):r for r in s.scalars(select(Job).where(Job.id.in_(select(ranked_jobs.c.id).where(ranked_jobs.c.rank==1))))}
     counts=dict(s.execute(select(Incident.host_id,func.count()).where(Incident.host_id.in_(ids),Incident.state.in_(('open','acknowledged'))).group_by(Incident.host_id)).all())
     policies={r.key.split(':',1)[1]:r.value for r in s.scalars(select(Setting).where(Setting.key.in_(['security-policy:'+h for h in ids])))}
+    muted,evaluated=incident_attention.counts(s,ids,now)
     items=[]
     for host in hosts:
+        total=counts.get(host.id,0)
+        suppressed=min(total,muted[host.id])
         policy=policies.get(host.id,{})
         hours=policy.get('interval_hours',24) if policy.get('enabled') else 24
         hours=hours if type(hours) is int and 1<=hours<=720 else 24
-        items.append({'id':host.id,'name':host.name,'enabled':host.enabled,'last_seen':host.last_seen,'open_incidents':counts.get(host.id,0),
+        items.append({'id':host.id,'name':host.name,'enabled':host.enabled,'last_seen':host.last_seen,'open_incidents':total,
+            'suppressed':suppressed,'needs_attention':total-suppressed,
             'expected_hours':hours,'engines':{e:assessment(scans.get((host.id,e)),attempts.get((host.id,e)),now,(hours if e=='ClamAV' else 24)*3600) for e in ENGINES}})
-    return {'items':items,'more':more,'generated_at':now,'summary':{'servers':len(items),'disabled':sum(not h.enabled for h in hosts),'open_incidents':sum(i['open_incidents'] for i in items)}}
+    return {'items':items,'more':more,'generated_at':now,'summary':{'servers':len(items),'disabled':sum(not h.enabled for h in hosts),'open_incidents':sum(i['open_incidents'] for i in items),
+        'needs_attention':sum(i['needs_attention'] for i in items),'suppressed':sum(i['suppressed'] for i in items),
+        'exceptions_evaluated':evaluated}}

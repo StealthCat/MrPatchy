@@ -27,7 +27,7 @@ narrow:
   or its evidence, never changes incident state, and never authorizes a plan,
   execution or response action (``authorizes_execution`` is always False).
 
-Nothing here reads or writes the database, and nothing calls it yet.
+The attention projection and record store call this contract without changing the finding.
 """
 import copy
 import hashlib

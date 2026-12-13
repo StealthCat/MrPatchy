@@ -6,8 +6,8 @@ index the record; decisions read the verified record itself, so a row whose
 record no longer verifies never suppresses anything.
 
 Nothing here changes an incident's state, evidence, ``updated`` time or plans,
-publishes or resolves a notification, or authorizes any response. Applying
-``evaluate`` to notifications and attention counts is a later slice.
+publishes or resolves a notification, or authorizes any response. The
+incident_attention module applies verified records to scanner attention.
 """
 import time
 from uuid import uuid4

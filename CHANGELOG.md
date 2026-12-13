@@ -1,3 +1,7 @@
+## 1.274.0 — 2026-12-13
+
+1. [PR #3076](https://github.com/StealthCat/MrPatchy/pull/3076) — Apply expiring scanner exceptions to exact findings on named servers. Keep the open case, evidence and deadline reminders visible. Restore attention on changed evidence, expiry, invalid records or revocation.
+
 ## 1.273.0 — 2026-12-13
 
 1. [PR #3074](https://github.com/StealthCat/MrPatchy/pull/3074) — A review transition cancels pending manual incident plans. Reopening requires a new request. Dispatch, provider return and manual approval check the reviewed evidence. Older unbound requests must be resubmitted.

@@ -437,6 +437,9 @@ def collect_alerts(now=None,observing_since=None):
         from . import deadline_notifications
         deadline_notifications.publish(s,hosts,cfg,now,lambda *args:_operational_notification(s,*args),published)
         # In-app only: fixed text naming the case severity; never changes the incident (#2357).
+        # Scanner exceptions affect detection attention only. Case deadlines remain independent.
+        from . import incident_attention
+        incident_attention.reconcile(s,now)
         from . import incident_deadline_notifications
         try:incident_deadline_notifications.publish(s,now)
         except ValueError:logging.getLogger(__name__).warning('Skipped in-app incident case deadline notifications')
