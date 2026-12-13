@@ -60,6 +60,7 @@ module.exports=async(page,capture)=>{
   await card.getByRole('table',{name:'Containers'}).waitFor();
   mode='none';await page.reload();await card.getByText(/helper predates container collection/).waitFor();
   assert.equal(await card.getByRole('table').count(),0);
+  assert.equal(await card.getByRole('link',{name:'Download application SBOM'}).getAttribute('href'),'/api/hosts/'+id+'/sbom?applications=true');
   mode='error';await page.reload();await page.getByRole('button',{name:'Retry container workloads',exact:true}).waitFor();
   mode='current';await page.getByRole('button',{name:'Retry container workloads',exact:true}).click();await card.getByRole('table',{name:'Containers'}).waitFor();
   assert.equal(await card.getByRole('button').count(),0);

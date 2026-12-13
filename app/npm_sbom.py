@@ -3,8 +3,7 @@
 Pure conversion of a normalised npm dependency inventory (the output of
 ``app.npm_dependency_inventory.normalize``) into a CycloneDX 1.5 fragment:
 ``components``, ``dependencies`` and ``compositions``. Nothing here reads
-files, runs npm or node, or contacts a registry, and it is not wired to the
-SBOM endpoint yet.
+files, runs npm or node, or contacts a registry. The host SBOM endpoint includes this fragment with applications=true.
 
 npm installs one package name at several versions in one project, so a
 component's identity is its install path, never its name. Every inventory
