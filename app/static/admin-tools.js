@@ -725,6 +725,7 @@ const AdminTools=(()=>{
  /* ---------- Recovery readiness (Settings → Backup & recovery) ---------- */
  const stageLabels={backup:'Backup',archive_verification:'Archive verification',isolated_restore:'Isolated restore',boot_recovery:'Boot recovery',application_recovery:'Application recovery'};
  async function recoveryReadiness(container,revision){
+  const started=performance.now();
   container.innerHTML='<div class="card"><p class="help">Loading recovery readiness…</p></div>';
   let data;
   try{data=await api('/recovery/readiness');}catch(error){if(container.isConnected)container.innerHTML='<div class="card">'+PatchyUI.error('Unable to load recovery readiness',esc(error.message))+'</div>';return;}
@@ -735,10 +736,13 @@ const AdminTools=(()=>{
    const age=stage.age_seconds;
    const elapsed=Number.isFinite(age)?(age<60?'under a minute':age<3600?Math.floor(age/60)+' min':Math.floor(age/3600)+' h')+' ago':'';
    const gaps=r.gaps?.length?`<ul>${r.gaps.map(gap=>`<li>${esc(gap)}</li>`).join('')}</ul>`:'';
-   return `${esc(r.result||'')} ${elapsed}<br><small>${esc(r.environment)} · ${esc(r.adapter)}</small>${gaps}`;
+   const verified=r.verified?.length?`<br><small>Verified ${esc(r.verified.join(', '))}</small>`:'';
+   const deadline=stage.expires_at?`<br><small>Expires ${esc(when(stage.expires_at))}</small>`:'';
+   return `${esc(r.result||'')} ${elapsed}<br><small>${esc(r.environment)} · ${esc(r.adapter)}</small>${verified}${deadline}${gaps}`;
   };
   const stageRows=Object.entries(data.stages).map(([key,s])=>`<tr><td>${esc(stageLabels[key]||key)}${s.required?'':' <small>optional</small>'}</td><td>${badge(s.state)}</td><td>${evidence(s)}</td><td>${s.receipt?esc(when(s.receipt.completed)):'—'}</td><td>${s.receipt?`<code class="receipt-id">${esc(s.receipt.id)}</code>`:'—'}</td></tr>`).join('');
-  container.innerHTML=`<section class="card"><h2>Recovery readiness ${badge(data.ready?'ready':'not ready')}</h2><p class="help">${esc(data.note)}</p>
+  container.innerHTML=`<section class="card"><h2>Recovery readiness <span id="recovery-state" role="status">${badge(data.ready?'ready':'not ready')}</span></h2>
+   <p class="help">Evaluated ${esc(when(data.generated))}${data.expires_at?' · Readiness expires '+esc(when(data.expires_at)):''}${data.key_expires_at?' · Key verification expires '+esc(when(data.key_expires_at)):''}</p><p class="help">${esc(data.note)}</p>
    ${data.blockers.length?`<div class="notice" role="status"><strong>What is missing</strong><ul>${data.blockers.map(b=>`<li>${esc(b.replace(/_/g,' '))}</li>`).join('')}</ul></div>`:''}
    <div class="table-wrap"><table><thead><tr><th>Stage</th><th>State</th><th>Result and gaps</th><th>Completed</th><th>Receipt ID</th></tr></thead><tbody>${stageRows}</tbody></table></div>
    <p class="help">Key custody: <strong>${esc(data.key_custody)}</strong>${data.declared_scope.length?' · Declared scope: '+esc(data.declared_scope.join(', ')):''}${data.unverified_scope.length?' · Not yet verified by a restore: '+esc(data.unverified_scope.join(', ')):''}</p></section>
@@ -748,6 +752,14 @@ const AdminTools=(()=>{
    <div class="form-grid"><label>Archive SHA-256<input name="archive_sha256" required pattern="[a-f0-9]{64}" autocomplete="off"></label><label>Encryption key fingerprint (SHA-256)<input name="key_fingerprint" required pattern="[a-f0-9]{64}" autocomplete="off"></label><label>Key verified at<input type="datetime-local" name="key_verified_at" required></label></div>
    <div class="form-grid"><label>Declared scope (backups; comma separated)<input name="declared_scope" placeholder="database, uploads"></label><label>Verified items (comma separated)<input name="verified"></label><label>Known gaps (comma separated)<input name="gaps"></label></div>
    <button class="primary">Record receipt</button></fieldset><p class="help" role="status" id="recovery-receipt-status"></p></form></details>`;
+  if(data.ready&&data.expires_at&&data.generated){
+   // Use server time and elapsed request time. Never replace a draft on expiry.
+   const state=container.querySelector('#recovery-state');
+   const delay=(data.expires_at-data.generated)*1000-(performance.now()-started);
+   setTimeout(()=>{
+    if(state.isConnected)state.textContent='Evidence expired. Reload to recheck.';
+   },Math.max(0,delay));
+  }
   const form=container.querySelector('#recovery-receipt-form'),status=container.querySelector('#recovery-receipt-status');
   form.onsubmit=async event=>{
    event.preventDefault();const d=new FormData(form);

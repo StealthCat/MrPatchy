@@ -203,3 +203,25 @@ def test_newer_complete_evidence_recovers_and_boot_is_optional():
     assert report['ready'] and report['stages']['boot_recovery']['state'] == 'incomplete'
     assert report['stages']['backup']['age_seconds'] == 60
     assert report['stages']['backup']['receipt']['result'] == 'success'
+
+
+def test_expiry_tracks_the_first_required_deadline():
+    items = full()
+    report = rr.readiness(items, NOW)
+    expiry = NOW - 60 + 48*3600
+    assert report['expires_at'] == report['stages']['backup']['expires_at'] == expiry
+    assert report['key_expires_at'] == NOW - 120 + 35*86400
+    assert rr.readiness(items, expiry)['ready']
+    stale = rr.readiness(items, expiry+1)
+    assert not stale['ready'] and stale['expires_at'] is None
+    assert stale['stages']['backup']['expires_at'] is None
+
+
+def test_custody_verification_can_expire_before_the_archive():
+    items = full()
+    items[0]['key_verified_at'] = NOW - 35*86400 + 600
+    report = rr.readiness(items, NOW)
+    assert report['expires_at'] == report['key_expires_at'] == NOW + 600
+    assert rr.readiness(items, NOW+601)['expires_at'] is None
+    assert rr.readiness([], NOW)['key_expires_at'] is None
+    assert rr.readiness(items[:-1], NOW)['expires_at'] is None
