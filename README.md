@@ -762,6 +762,13 @@ semantics. This is a local/shared-state foundation, not remote maintenance accep
 Set startup-only `MRPATCHY_JOB_CONCURRENCY` (1–8, default 2),
 `MRPATCHY_POLL_CONCURRENCY` (1–32, default 8) and `MRPATCHY_AI_CONCURRENCY`
 (1–8, default 4; set 1 for serial operation) in `.env`, then recreate the worker.
+Set `MRPATCHY_EVENT_POLL_SECONDS` (1–30, default 30) to request event-only
+pulls between 30-second host snapshots. Recreate the worker after changing it.
+At 30, only unfinished drains request an extra pull. These become eligible one
+second after completion. Idle pulls require spare polling capacity. A busy
+server or slow transport can increase the effective interval. Extra pulls use
+SSH and can increase CPU and network usage. See [event delivery](docs/checkpoints/106.md).
+
 Set `MRPATCHY_AI_HTTP_CONNECTIONS` (1–64, default 16) and recreate both the app
 and workers to size each process's reusable AI provider HTTP pool. Activity →
 Workers reports this transport ceiling separately from AI task capacity. Direct

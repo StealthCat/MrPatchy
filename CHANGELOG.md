@@ -1,3 +1,7 @@
+## 1.249.0 — 2026-12-13
+
+1. [PR #3023](https://github.com/StealthCat/MrPatchy/pull/3023) — Offer configurable event-only polling between full snapshots. Prioritize unfinished drains with bounded work, fair rotation and durable acknowledgment replay. The idle default stays at 30 seconds.
+
 ## 1.248.0 — 2026-12-13
 
 1. [PR #3021](https://github.com/StealthCat/MrPatchy/pull/3021) — Compare four request-key files with authenticated Ubuntu Noble references. Report bounded RPM ownership and private advisory counts. Other versions retain local evidence only.

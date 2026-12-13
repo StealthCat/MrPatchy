@@ -410,6 +410,65 @@ def ingest(s,h,snapshot,include_inventory=True):
     s.commit()
     return ids
 
+def event_poll_interval():
+    """Idle event pull interval. Thirty seconds uses only the normal snapshot."""
+    import os
+    value = os.getenv('MRPATCHY_EVENT_POLL_SECONDS', '30')
+    if not re.fullmatch(r'[1-9]|[12][0-9]|30', value):
+        raise ValueError('MRPATCHY_EVENT_POLL_SECONDS must be between 1 and 30')
+    return int(value)
+
+
+class EventPollSchedule:
+    """Round-robin follow-ups. Full polls have priority and never overlap a follow-up."""
+
+    def __init__(self, interval):
+        self.interval = interval
+        self.due = {}
+        self.waiting = set()
+        self.following = set()
+        self.cursor = None
+
+    def completed(self, host_id, outcome, now):
+        self.following.discard(host_id)
+        # Only a successful snapshot or drain opts a host into additional work.
+        if outcome == 'backlog':
+            self.due[host_id] = now + 1
+        elif outcome == 'caught_up' and self.interval < 30:
+            self.due[host_id] = now + self.interval
+
+    def full(self, hosts, active, pool):
+        self.due.clear()
+        self.waiting.clear()
+        for host_id in hosts:
+            if host_id in active:
+                if host_id in self.following:
+                    self.waiting.add(host_id)
+            else:
+                active[host_id] = pool.submit(poll_host, host_id)
+
+    def tick(self, now, active, pool, capacity, busy):
+        for host_id in sorted(self.waiting.difference(active)):
+            self.waiting.remove(host_id)
+            self.due.pop(host_id, None)
+            active[host_id] = pool.submit(poll_host, host_id)
+        # Reserve half the pool for poll and notification traffic where possible.
+        slots = max(1, capacity // 2) - len(active)
+        if slots <= 0:
+            return
+        # Keep the cursor across full cycles, including when completions arrive
+        # in exactly the same order on every snapshot.
+        eligible = [key for key, due in self.due.items() if due <= now and key not in active and key not in busy]
+        for host_id in sorted(eligible, key=lambda key: (self.cursor is not None and key <= self.cursor, key)):
+            del self.due[host_id]
+            active[host_id] = pool.submit(poll_host, host_id, True)
+            self.following.add(host_id)
+            self.cursor = host_id
+            slots -= 1
+            if not slots:
+                break
+
+
 def drain_events(s,h,snapshot,max_batches=32,budget=10,ingested_ids=None):
     """Commit before acknowledgement; bounded catch-up without full inventories.
 
@@ -418,27 +477,30 @@ def drain_events(s,h,snapshot,max_batches=32,budget=10,ingested_ids=None):
     deadline=time.monotonic()+budget
     for index in range(max_batches):
         events=snapshot.get('events',[])
-        if not events:return
+        if not events:return 'caught_up'
         if index==0 and ingested_ids is not None:ids=ingested_ids
         else:ids=ingest_events(s,h,snapshot);s.commit()
         ssh.call(h,{'action':'ack','ids':ids},timeout=max(1,deadline-time.monotonic()))
-        if snapshot.get('spool',{}).get('pending',len(events))<=len(events):return
-        if index+1==max_batches or time.monotonic()>=deadline:return
+        if snapshot.get('spool',{}).get('pending',len(events))<=len(events):return 'caught_up'
+        if index+1==max_batches or time.monotonic()>=deadline:return 'backlog'
         snapshot=ssh.call(h,{'action':'events'},timeout=max(1,deadline-time.monotonic()))
 
 
-def poll_host(host_id):
+def poll_host(host_id,events_only=False):
     try:
-        with host_lifecycle.activity([host_id],'polling'):return _poll_active_host(host_id)
+        with host_lifecycle.activity([host_id],'polling'):
+            if events_only:return _poll_active_host(host_id,True)
+            return _poll_active_host(host_id)
     except host_lifecycle.Inactive:return
 
-def _poll_active_host(host_id):
+def _poll_active_host(host_id,events_only=False):
     lock=host_lock(host_id)
     locked=lock.acquire(False)
     try:
         with Session() as s:
             h=s.get(Host,host_id)
             if not host_lifecycle.active(h) or h.state=='enrolling': return
+            if events_only and (not locked or operations.host_quarantined(s,host_id)):return
             # Snapshot/events may import the collector. Check independently first,
             # and never consume it after a known failed health/trust assessment.
             if h.baseline:
@@ -451,11 +513,16 @@ def _poll_active_host(host_id):
                     h.state='attention';h.error='Agent verification '+status['state']+'; telemetry ingestion paused. Review Agent health.';s.commit()
                     return
             draining=False
+            outcome=None
             try:
+                if events_only:
+                    draining=True
+                    snapshot=ssh.call(h,{'action':'events'},timeout=4)
+                    return drain_events(s,h,snapshot,max_batches=8,budget=4)
                 snapshot=ssh.call(h,{'action':'snapshot'})
                 ids=ingest(s,h,snapshot,include_inventory=locked)
                 draining=True
-                drain_events(s,h,snapshot,ingested_ids=ids)
+                outcome=drain_events(s,h,snapshot,ingested_ids=ids)
             except Exception as e:
                 s.rollback()
                 h=s.get(Host,host_id)
@@ -463,6 +530,10 @@ def _poll_active_host(host_id):
                     if draining:
                         from .agent_spool_health import delivery_count
                         delivery_count(h,'failed_drains')
+                        if events_only:
+                            # Do not replace the full snapshot's health on an auxiliary failure.
+                            s.commit()
+                            return
                     from . import agent_spool_health
                     if agent_spool_health.health(h)['status']=='stale':
                         agent_spool_health.publish_notification(s,h,False)
@@ -474,6 +545,7 @@ def _poll_active_host(host_id):
                     agent_maintenance.inspect(s,h)
     finally:
         if locked: lock.release()
+    return outcome
 
 class RecoveryTimeout(RuntimeError):pass
 
@@ -1187,6 +1259,7 @@ def periodic_ticks(now,state):
 def _loop(reporter):
     from .worker_registry import IdentityLost,capacities
     from . import scheduler_fence
+    event_schedule=EventPollSchedule(event_poll_interval())
     capacity=getattr(reporter,'capacity',None) or capacities()
     reserve_scoring_slot=getattr(reporter,'reserve_scoring',False)
     scoring_concurrency = getattr(reporter, 'scoring_concurrency', 1)
@@ -1208,8 +1281,12 @@ def _loop(reporter):
             for host_id,future in list(active_polls.items()):
                 if future.done() and not getattr(future,'_mp_reaped',False):
                     future._mp_reaped=True
-                    try: future.result()
-                    except Exception: log.exception('Host poll failed outside its handler')
+                    del active_polls[host_id]
+                    try:outcome=future.result()
+                    except Exception:
+                        outcome=None
+                        log.exception('Host poll failed outside its handler')
+                    event_schedule.completed(host_id,outcome,time.monotonic())
             if notification_task is not None and notification_task.done() and not getattr(notification_task,'_mp_reaped',False):
                 notification_task._mp_reaped=True
                 try: notification_task.result()
@@ -1236,6 +1313,7 @@ def _loop(reporter):
                     sum(not future.running() and not future.done() for future in active_polls.values()),
                     notification_task is not None and not notification_task.done(),assigned_ai.count('scoring'))
                 worker_health.touch()
+                draining=draining or shutting_down
                 if draining and is_leader:leader.release();is_leader=False
                 if not draining and not is_leader:
                     is_leader=leader.acquire(False)
@@ -1270,8 +1348,9 @@ def _loop(reporter):
                 with Session() as s:
                     busy_hosts.update(s.scalars(select(Job.host_id).where(Job.state.in_(operations.QUARANTINE_STATES))))
                     if is_leader and now-last_poll>=30:
-                        for h in s.scalars(select(Host).where(Host.enabled==True,Host.deleted_at==0)):
-                            if h.id not in active_polls or active_polls[h.id].done(): active_polls[h.id]=polls.submit(poll_host,h.id)
+                        hosts=list(s.scalars(select(Host).where(Host.enabled==True,Host.deleted_at==0)))
+                        event_schedule.full((h.id for h in hosts),active_polls,polls)
+                        for h in hosts:
                             if h.state!='enrolling' and bool(h.inventory) and now-h.last_repo>config(s)['repo_minutes']*60:
                                 existing=s.scalar(select(Job).where(Job.host_id==h.id,Job.action=='refresh',Job.state.in_(['queued','running'])))
                                 # Failure backoff is independent of last successful refresh.
@@ -1293,6 +1372,8 @@ def _loop(reporter):
                             from . import controller_registry
                             controller_registry.publish_notifications()
                         except Exception:log.exception('Expected-controller notifications failed')
+                    elif is_leader:
+                        event_schedule.tick(time.monotonic(),active_polls,polls,capacity['polls'],busy_hosts)
                     # Resume observation, never the package transaction, after worker loss.
                     resume_busy={host_id for _,host_id in active_jobs.values()}
                     for j in s.scalars(select(Job).where(Job.state=='running',Job.action=='release-upgrade',Job.host_id.in_(host_lifecycle.active_ids()))):
