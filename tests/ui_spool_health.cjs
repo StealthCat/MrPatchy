@@ -15,7 +15,7 @@ module.exports=async(page,capture)=>{
   if(mode==='empty')delivery={status:'no_receipt',last_acknowledged_at:null,acknowledged_batches:0};
   if(mode==='legacy')delivery=undefined;
   if(mode==='invalid')delivery={status:'available',last_acknowledged_at:'<img src=x onerror=window.__deliveryInjected=true>',acknowledged_batches:false};
-  return {...age,storage:mode==='warning'?{allocated_bytes:512,database_bytes:512,wal_bytes:0,shared_memory_bytes:0,journal_bytes:0}:null,reserve_exhausted:mode==='warning',flow:mode==='warning'?{pending_observations:34,ingest_per_second:1.5,flush_per_second:2,observed_lost_observations:46,received_at:now,reported_at:now,continuity:'continuous'}:undefined,host_id:id,status:mode==='stale'?'stale':'fresh',pressure:mode==='ok'?'ok':mode==='stale'?'ok':'critical',collected:now,queue,delivery,
+  return {...age,invalid_batches:mode==='warning'?1:0,storage:mode==='warning'?{allocated_bytes:512,database_bytes:512,wal_bytes:0,shared_memory_bytes:0,journal_bytes:0}:null,reserve_exhausted:mode==='warning',flow:mode==='warning'?{pending_observations:34,ingest_per_second:1.5,flush_per_second:2,observed_lost_observations:46,received_at:now,reported_at:now,continuity:'continuous'}:undefined,host_id:id,status:mode==='stale'?'stale':'fresh',pressure:mode==='ok'?'ok':mode==='stale'?'ok':'critical',collected:now,queue,delivery,
    loss:mode==='ok'?{dropped_batches:0,lost_observations:0,by_reason:{oversize:{batches:0,observations:0},capacity:{batches:0,observations:0}},unclassified_batches:0}:{dropped_batches:3,lost_observations:12,by_reason:{oversize:{batches:1,observations:4},capacity:{batches:2,observations:8}},unclassified_batches:null}};
  };
  const handler=async route=>{
@@ -41,6 +41,7 @@ module.exports=async(page,capture)=>{
   assert.equal(await card.getAttribute('data-spool-health'),'fresh');
   assert.equal(await card.getAttribute('data-spool-pressure'),'critical');
   const text=await card.innerText();
+  assert.match(text,/1 malformed event batch/);
   assert.match(text,/Spool files on disk\s*512 bytes/);assert.match(text,/at or below the configured reserve/);
   assert.match(text,/95% of capacity used/);assert.match(text,/Lost observations \(cumulative\)\s*12/);
   assert.match(text,/oversize: 1 batches, 4 observations/);

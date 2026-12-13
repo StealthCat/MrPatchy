@@ -241,7 +241,7 @@ async function overview(revision=renderRevision){
  const num=value=>Number(value).toLocaleString();
  const spoolSummary=()=>{
   if(!spool?.counts)return '<section class="card fleet-reading" data-fleet-spool="unavailable"><h2>Agent event spool</h2><p class="help">Spool health could not be loaded. Absence of data is not evidence that no events were lost.</p></section>';
-  const c=spool.counts,l=spool.loss,rows=spool.servers.map(row=>`<li>${badge(row.status==='stale'?'stale':row.pressure)} <a href="${serverLink(row.host_id)}">${esc(row.name||row.host_id)}${hostUpgradeBadge(row.host_id)}</a> ${row.reserve_exhausted?'· at or below disk reserve ':''}· ${esc(row.utilization_percent)}% used · ${num(row.dropped_batches)} dropped batch(es), ${num(row.lost_observations)} lost observation(s)${row.status==='stale'?' · stale telemetry':''}</li>`).join('');
+  const c=spool.counts,l=spool.loss,rows=spool.servers.map(row=>`<li>${badge(row.status==='stale'?'stale':row.pressure)} <a href="${serverLink(row.host_id)}">${esc(row.name||row.host_id)}${hostUpgradeBadge(row.host_id)}</a> ${row.invalid_batches?'· malformed batches found': ''} ${row.reserve_exhausted?'· at or below disk reserve ':''}· ${esc(row.utilization_percent)}% used · ${num(row.dropped_batches)} dropped batch(es), ${num(row.lost_observations)} lost observation(s)${row.status==='stale'?' · stale telemetry':''}</li>`).join('');
   const quiet=!rows&&!c.unavailable;
   const {warning_percent:warning,critical_percent:critical}=spool.thresholds??{};
   const validLimits=Number.isInteger(warning)&&Number.isInteger(critical)&&1<=warning&&warning<critical&&critical<=100;
