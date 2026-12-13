@@ -7,7 +7,7 @@ PR and remaining acceptance. Historical review documents (for example
 their text unchanged as checkpoints. Where they list a capability as unfinished,
 this matrix states the current position.
 
-Status through [v1.230.0](https://github.com/StealthCat/MrPatchy/commit/b1fe35133a1340aa4447c90363ae95c05700d9a0) on 2026-12-12. First
+Status through [v1.234.0](https://github.com/StealthCat/MrPatchy/pull/2991) on 2026-12-13. First
 written against `3ac8f68` (v1.37.10); the initial roadmap expansion and later
 refreshes are recorded in [#1953](https://github.com/StealthCat/MrPatchy/issues/1953).
 Tracks issue [#347](https://github.com/StealthCat/MrPatchy/issues/347).
@@ -122,7 +122,7 @@ dependencies in the linked issues.
 
 The merged column includes the original contract and follow-up releases.
 Unwired refers to the contract evaluator. Collection alone does not establish
-evaluation. All rows still require the acceptance described in their linked
+evaluation. Partial rows still require the acceptance described in their linked
 issues. Coverage notes refer to specific tests and do not certify a platform.
 
 | Issue | Capability | Status | Merged slices | In review | Coverage limits |
