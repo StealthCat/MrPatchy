@@ -1,3 +1,7 @@
+## 1.300.0 — 2026-12-13
+
+1. [PR #3135](https://github.com/StealthCat/MrPatchy/pull/3135) — Add an optional combined CycloneDX download under System. Include stored Docker and Podman workloads, immutable image identities, coverage and gaps. Preserve the package-only download and downgrade stale runtime coverage.
+
 ## 1.299.0 — 2026-12-13
 
 1. [PR #3133](https://github.com/StealthCat/MrPatchy/pull/3133) — Show verified components, key verification and stage deadlines and the earliest required recovery expiry. Expire the indicator while preserving draft entries. Align the scheduled recovery guide with the 48-hour window and bound chain.
