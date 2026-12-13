@@ -40,8 +40,8 @@ def test_agent_built_in_scope_includes_the_directory():
     assert ROOT in agent.PERSISTENCE_ROOTS and ROOT in agent.validate_custom_paths([])
     assert ROOT in agent.PROMOTED_PERSISTENCE_ROOTS
     assert ROOT in persistence.ADDITIVE_BUILTIN_SCOPE
-    # The vendor directory needs step-aside handling for saved /usr/lib custom paths and is not built-in yet.
-    assert '/usr/lib/pam.d' not in agent.PERSISTENCE_ROOTS and '/usr/lib/pam.d' not in persistence.ADDITIVE_BUILTIN_SCOPE
+    assert '/usr/lib/pam.d' in agent.PERSISTENCE_ROOTS and '/usr/lib/pam.d' in persistence.ADDITIVE_BUILTIN_SCOPE
+    assert len(agent.validate_custom_paths([]))+16<=persistence.MAX_SCOPE
     # The same directory the PAM-stack contract reads first.
     assert pam_stacks.CONFIG_DIR == ROOT
 
@@ -113,7 +113,7 @@ def test_earlier_custom_pam_path_is_still_compared_after_promotion(stored, obser
     assert [(c['path'], c['kind']) for c in result['changes']] == [(customs[0]['path'], 'changed')]
 
 
-@pytest.mark.parametrize('extra', ['/usr/lib/pam.d', '/lib/pam.d', '/etc/pam.conf', '/etc/pam.d.bak',
+@pytest.mark.parametrize('extra', ['/lib/pam.d', '/etc/pam.conf', '/etc/pam.d.bak',
                                    '/etc/security', '/etc/security/limits.conf'])
 def test_unreviewed_neighbouring_paths_remain_non_additive(extra):
     before = inventory()
@@ -187,7 +187,7 @@ def test_catalogs_label_paths_and_state_the_gap():
     login = next(m for m in startup_catalog._MECHANISMS if m['id'] == 'login_hooks')
     assert ROOT in [loc['path'] for loc in login['locations']]
     gap = next(g for g in startup_inventory.GAPS if g.startswith('PAM service stacks:'))
-    assert 'under /etc/pam.d ' in gap and 'not yet parsed' in gap and '/usr/lib/pam.d' in gap
+    assert 'under /etc/pam.d ' in gap and 'session includes' in gap and '/usr/lib/pam.d' in gap
     assert 'not observed or evaluated' in gap
 
 

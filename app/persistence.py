@@ -2763,6 +2763,9 @@ def validate(inventory,*,entry_limit=None):
         validate_cloud_init_scripts(inventory['cloud_init_scripts'], scope)
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
     if 'dkms_tree' in inventory:validate_dkms_tree(inventory['dkms_tree'],scope)
+    if 'pam_stack' in inventory:
+        from . import pam_inventory
+        pam_inventory.validate(inventory)
     if 'haproxy_host' in inventory:
         from . import haproxy_inventory
         haproxy_inventory.validate(inventory)
@@ -2956,7 +2959,7 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         # PAM service stacks (#1564 increment 5): /etc/pam.d, which every PAM-using program reads
                         # to choose the modules (pam_exec.so, pam_namespace.so) it loads and runs on each
                         # authentication and session. Metadata and SHA-256 only.
-                        '/etc/pam.d',
+                        '/etc/pam.d','/usr/lib/pam.d',
                         # Mercurial prefix configuration (#1932 increment 3): <prefix>/etc/mercurial beside an hg
                         # in /usr/local/bin or /usr/bin, read before /etc/mercurial. Metadata and SHA-256 only.
                         '/usr/local/etc/mercurial','/usr/etc/mercurial',

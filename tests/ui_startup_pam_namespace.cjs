@@ -6,6 +6,8 @@ const VIEWS={"ok":{"config_outcome":"ok","config_fatal":null,"session_stops_at":
 ;
 // #1564 increment 4: a natively verified Linux-PAM build drops version_unverified; another build keeps it and names the build.
 Object.assign(VIEWS.ok,{model_verified:true,linux_pam_release:{state:'observed',package:'libpam-modules',version:'1.5.3-5ubuntu5.7'},gaps:VIEWS.ok.gaps.filter(g=>g.code!=='version_unverified')});
+VIEWS.ok.services={calls:[{service:'<img src=x>',control:'required',fallback:true,source:{path:'/etc/pam.d/other',line:3},
+ args:['unmnt_only'],via:['/usr/lib/pam.d/common-session'],unmount_only:true,reachable_commands:0}]};
 VIEWS.bad.linux_pam_release={state:'observed',package:'pam',version:'0:1.5.1-19.el9'};
 module.exports=async(page,capture)=>{
  const host=await page.evaluate(async()=>(await(await fetch('/api/hosts')).json())[0].id);
@@ -22,6 +24,10 @@ module.exports=async(page,capture)=>{
   assert.match(table,/\/tmp\s+instance \/tmp-inst\/\s+level\s+\/etc\/security\/namespace\.init\s+argv \/etc\/security\/namespace\.init \/tmp \/tmp-inst\/<selinux_instance> <newdir:0\|1> <user>[^\n]*\s+Runs as root\s+All except root, adm\s+\/etc\/security\/namespace\.conf:1/);
   assert.match(table,/\/srv\s+instance \/srv-inst\/\s+tmpdir\s+noinit[\s\S]*noinit: no script runs/);
   assert.match(table,/\/var\/tmp\s+instance \/var\/tmp-inst\/<img src=x onerror=window\.__pnInjected=true>\s+user\s+iscript\s+\/etc\/security\/namespace\.d\/planted\s+per-directory iscript=[\s\S]*Runs as root\s+Only alice\s+\/etc\/security\/namespace\.d\/b\.conf:1/);
+  const services=page.locator('.pam-services').first();
+  assert.match(await services.innerText(),/fallback to other/);
+  for(const part of ['<img','/etc/pam.d/other:3','unmnt_only','Unmount only'])assert.ok((await services.innerText()).includes(part));
+  assert.equal(await services.locator('img').count(),0);
   const builds=await page.locator('.startup-pam-namespace-build').allInnerTexts();
   assert.deepEqual(builds,['Linux-PAM build: libpam-modules 1.5.3-5ubuntu5.7 (pam_namespace verified natively; 1.7 rules).','Linux-PAM build: pam 0:1.5.1-19.el9 (not a natively verified build; argv shown for 1.7).']);
   const outcome=await page.locator('.startup-pam-namespace-outcome').innerText();

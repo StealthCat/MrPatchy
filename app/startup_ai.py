@@ -167,6 +167,10 @@ def file_review(s, host_id, inventory):
                                 'root': service.get('run_as') in ('root','0') if service.get('run_as') not in
                                 (None,'per_unit') and service['runs'] is True else None,
                                 'assumes_default_configuration': True}
+    pam_review = {}
+    if reviewed['coverage'] != 'unavailable' and 'pam_stack' in inventory:
+        from . import pam_inventory
+        pam_review=pam_inventory.review(inventory)
     ha_review = {}
     if reviewed['coverage'] != 'unavailable' and 'haproxy_host' in inventory:
         from . import haproxy_inventory
@@ -224,6 +228,8 @@ def file_review(s, host_id, inventory):
             compact['collectd_programs'] = collectd[item['path']]
         if cups and item['path'] in ('/etc/cups/printers.conf','/etc/cups/cups-files.conf'):
             compact['cups_backends'] = cups
+        if item['path'] in pam_review:
+            compact['pam_session'] = pam_review[item['path']]
         if item['path'] in ha_review:
             compact['haproxy'] = ha_review[item['path']]
         if item['path'] in exim_review:
