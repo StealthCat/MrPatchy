@@ -1,3 +1,7 @@
+## 1.232.1 — 2026-12-12
+
+1. [PR #2980](https://github.com/StealthCat/MrPatchy/pull/2980) — Show which link-change action each listed boot or hotplug entry selects, including interface overrides, additional arguments and failure behavior. Distinguish custom programs and unverified targets from the stock action list. Use stored inspection data only.
+
 ## 1.232.0 — 2026-12-12
 
 1. [PR #2978](https://github.com/StealthCat/MrPatchy/pull/2978) — Fence scheduler job and bookkeeping commits with persisted MySQL ownership epochs. Drain and stop all scheduling processes before upgrading, prepare the schema and restart only matched versions. See [upgrade instructions](docs/checkpoints/1969.md). Running jobs and SQLite election are unchanged.
