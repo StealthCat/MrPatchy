@@ -199,7 +199,7 @@ def test_catalogs_label_paths_and_state_the_gap():
     assert [(loc['path'], loc['families']) for loc in mechanism['locations']] == [
         (EXIM4, ('debian',)), (GENERATED, ('debian',)), (EXIM, ('rpm',))]
     assert EXIM4 in startup_catalog._all_locations('debian') and EXIM in startup_catalog._all_locations('rpm')
-    assert any(EXIM4 in gap and GENERATED in gap and EXIM + ' ' in gap and 'queryprogram' in gap and 'not yet parsed' in gap
+    assert any(EXIM4 in gap and GENERATED in gap and EXIM + ' ' in gap and 'queryprogram' in gap and 'expansion bodies are withheld' in gap
                for gap in startup_inventory.GAPS)
     # The contract from increment 1 reads what these directories hold.
     assert exim_commands is not None

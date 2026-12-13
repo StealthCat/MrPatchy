@@ -44,7 +44,8 @@ def evaluate(inventory):
     if not groups:
         records = {}
         configs = {e['path'] for e in inventory['entries'] if 'collectd' in e}
-        for key, accepts in (('cups_host', cups_provenance.config_path),
+        for key, accepts in (('exim_host', lambda path:path.startswith('/etc/exim/')),
+                             ('cups_host', cups_provenance.config_path),
                              ('gdm_host', lambda path: path.startswith(('/etc/gdm/','/etc/gdm3/'))),
                              ('collectd_host', configs.__contains__),
                              ('dbus_host', dbus_provenance.service_path),

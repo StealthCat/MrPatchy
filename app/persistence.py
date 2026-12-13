@@ -2763,6 +2763,9 @@ def validate(inventory,*,entry_limit=None):
         validate_cloud_init_scripts(inventory['cloud_init_scripts'], scope)
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
     if 'dkms_tree' in inventory:validate_dkms_tree(inventory['dkms_tree'],scope)
+    if 'exim_host' in inventory:
+        from . import exim_inventory
+        exim_inventory.validate(inventory)
     if 'tuned' in inventory:
         from . import tuned_inventory
         tuned_inventory.validate(inventory)
