@@ -5,6 +5,7 @@ const VIEWS={"known":{"invocations":[{"program":"/usr/bin/rsnapshot","path_looku
 // A configuration with more levels than the page lists: the jobs are resolved against all 65, the list shows 64.
 VIEWS.many={...VIEWS.known,invocations:[{...VIEWS.known.invocations[1],command:'level65',level:'level65',level_position:65,command_text:'/usr/bin/rsnapshot level65'}],unknown_level_runs:0,hook_runs:0,backup_runs:1,
  levels:{state:'known',level_count:65,sync_first:false,levels:Array.from({length:64},(_,k)=>({name:'level'+(k+1),count:2,line:k+5}))}};
+VIEWS.many.levels.levels[0].file='/etc/<img src=x onerror=window.__rsInjected=true>.conf';
 module.exports=async(page,capture)=>{
  const host=await page.evaluate(async()=>(await(await fetch('/api/hosts')).json())[0].id);
  const row=(path,extra)=>({path,mechanism:'rsnapshot',mechanism_label:'rsnapshot configuration',kind:'regular',uid:0,gid:0,mode:420,sha256:'e'.repeat(64),change:'not_compared',jobs_state:'not_crontab',...extra});
@@ -25,6 +26,7 @@ module.exports=async(page,capture)=>{
   const rejected=await levels.nth(1).innerText();
   assert.match(rejected,/^Job levels are not checked: level lines rejected\. rsnapshot rejects these level lines: level not alphanumeric <img src=x onerror=window\.__rsInjected=true> line 5\.$/);
   assert.match(await page.locator('.startup-rsnapshot-invocations').nth(1).innerText(),/\(level alpha, level not checked: the configuration is rejected\)/);
+  assert.ok((await levels.nth(2).innerText()).includes(VIEWS.many.levels.levels[0].file+' line 5'));
   assert.match(await levels.nth(2).innerText(),/level64 keeps 2 line 68 and 1 more not shown\. sync_first is off\.$/);
   assert.match(await page.locator('.startup-rsnapshot-invocations').nth(2).innerText(),/\/usr\/bin\/rsnapshot level65\s+Rotation only: no hook or backup command runs\s+\(level level65, higher configured level\)/);
   assert.equal(await page.locator('#content img[src=x]').count(),0);assert.equal(await page.evaluate(()=>window.__rsInjected),undefined);

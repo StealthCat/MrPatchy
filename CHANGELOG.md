@@ -1,3 +1,7 @@
+## 1.281.0 — 2026-12-13
+
+1. [PR #3090](https://github.com/StealthCat/MrPatchy/pull/3090) — Follow reported rsnapshot includes in order for scheduled backup levels, show file and line in Startup Files and bound repeated expansion. Missing evidence leaves job checks unresolved.
+
 ## 1.280.0 — 2026-12-13
 
 1. [PR #3088](https://github.com/StealthCat/MrPatchy/pull/3088) — Add an opt-in MySQL 8.4 writer diagnostic and recovery runbook for single-primary InnoDB Cluster with Router, then RDS Multi-AZ DB instances. Two matching observations never authorize production HA or restore ownership.

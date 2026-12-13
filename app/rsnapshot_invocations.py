@@ -32,8 +32,8 @@ the default configuration (``parse_config_file``, ``validate_config_file``, ``ge
 * A name that is not configured bails with ``Interval "x" unknown`` before any hook runs. rsnapshot has already
   logged its start, taken the lock file and created ``snapshot_root`` by then.
 
-The level list is only known from one completely reported configuration without ``include_conf`` (an included
-file can add levels before the ones shown). Otherwise each run's level is ``not_checked`` with a named reason.
+The level list is only known from a complete configuration with reported includes expanded in place.
+Otherwise each run's level is ``not_checked`` with a named reason.
 
 Cron runs each command with ``/bin/sh -c`` (or the crontab's ``SHELL``). Only a plain command of
 literal words, optional ``VAR=value`` prefixes and simple redirections is understood. Anything else that
@@ -276,6 +276,9 @@ def config_levels(statements: Any, *, exact: bool = True, accepted: bool = True)
         if not isinstance(item, dict):
             return {'state': 'not_checked', 'reason': 'config_not_parsed'}
         directive, values, line = item.get('directive'), item.get('values'), item.get('line')
+        location = {'line': line}
+        if item.get('file'):
+            location['file'] = item['file']
         if directive == 'include_conf':
             return {'state': 'not_checked', 'reason': 'include_conf_not_collected', 'line': line}
         if directive not in LEVEL_DIRECTIVES and directive != 'sync_first':
@@ -291,21 +294,21 @@ def config_levels(statements: Any, *, exact: bool = True, accepted: bool = True)
             if value in ('0', '1'):
                 sync_first = value == '1'
             else:
-                errors.append({'line': line, 'reason': 'sync_first_not_0_or_1'})
+                errors.append({**location, 'reason': 'sync_first_not_0_or_1'})
             continue
         count = fields[1] if len(fields) > 1 else None
         if value is None:
-            errors.append({'line': line, 'reason': 'level_blank'})
+            errors.append({**location, 'reason': 'level_blank'})
         elif value in RESERVED_WORDS:
-            errors.append({'line': line, 'reason': 'level_reserved_word', 'name': value[:120]})
+            errors.append({**location, 'reason': 'level_reserved_word', 'name': value[:120]})
         elif not _LEVEL_NAME.match(value):
-            errors.append({'line': line, 'reason': 'level_not_alphanumeric', 'name': value[:120]})
+            errors.append({**location, 'reason': 'level_not_alphanumeric', 'name': value[:120]})
         elif count is None:
-            errors.append({'line': line, 'reason': 'level_count_blank', 'name': value[:120]})
+            errors.append({**location, 'reason': 'level_count_blank', 'name': value[:120]})
         elif not _COUNT.match(count) or int(count) <= 0:
-            errors.append({'line': line, 'reason': 'level_count_not_positive', 'name': value[:120]})
+            errors.append({**location, 'reason': 'level_count_not_positive', 'name': value[:120]})
         else:
-            levels.append({'name': value, 'count': int(count), 'line': line})
+            levels.append({'name': value, 'count': int(count), **location})
     if errors:
         return {'state': 'config_rejected', 'reason': 'level_lines_rejected', 'errors': errors[:32]}
     if not accepted:

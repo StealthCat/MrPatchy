@@ -202,3 +202,43 @@ def test_page_serves_levels_on_the_rsnapshot_row(admin):
     assert [l['name'] for l in view['levels']['levels']] == ['alpha', 'beta']
     assert {i['level']: i.get('level_check') for i in view['invocations']} == {
         'alpha': 'lowest_level', 'beta': 'higher_level', 'daily': 'unknown_level'}
+
+
+def _with_include(text, main='include_conf\t/etc/levels.conf\nretain\tbeta\t7\n'):
+    inventory = _inventory(BASE + main)
+    inventory['entries'][-1]['rsnapshot_includes'] = [
+        {'path': '/etc/levels.conf', 'state': 'regular',
+         'rsnapshot': agent.parse_rsnapshot_conf(text.encode(), known=agent.RSNAPSHOT_KNOWN)}]
+    return inventory
+
+
+def test_reported_include_sets_first_level_and_sync_first():
+    view = _view(_with_include('retain\talpha\t6\nsync_first\t1\n'))
+    assert view['levels']['levels'] == [
+        {'file': '/etc/levels.conf', 'name': 'alpha', 'count': 6, 'line': 1},
+        {'name': 'beta', 'count': 7, 'line': 6}]
+    assert view['levels']['sync_first'] is True
+    assert view['invocations'][0]['runs'] == 'rotation_only'
+    assert view['invocations'][1]['level_check'] == 'higher_level'
+
+
+def test_reported_include_error_keeps_source():
+    levels = _view(_with_include('retain\tal-pha\t3\n'))['levels']
+    assert levels['state'] == 'config_rejected'
+    assert levels['errors'][0]['file'] == '/etc/levels.conf'
+
+
+def test_repeated_include_preserves_order_and_last_sync_first():
+    call = 'include_conf\t/etc/levels.conf\n'
+    view = _view(_with_include('retain\talpha\t6\nsync_first\t1\n',
+                               call + 'retain\tbeta\t7\n' + call + 'sync_first\t0\n'))
+    assert [level['name'] for level in view['levels']['levels']] == ['alpha', 'beta', 'alpha']
+    assert view['levels']['sync_first'] is False
+
+
+@pytest.mark.parametrize('text', ['include_conf\t/etc/other.conf\n', 'include_conf\t`/bin/foo`\n',
+                                  'retain\talpha\t6\nunknown\tsecret\n'])
+def test_unresolved_included_data_blocks_job_checks(text):
+    view = _view(_with_include(text))
+    assert view['levels']['state'] == 'not_checked'
+    assert all(job.get('level_check') == 'not_checked' for job in view['invocations'])

@@ -71,6 +71,10 @@ SOURCE_VERSIONS = ('rsnapshot 1.4.5 (Ubuntu 24.04 rsnapshot 1.4.5-2)', 'perl 5.3
 MAX_TEXT = 1 << 20
 MAX_GAPS = 256
 MAX_INCLUDE_DEPTH = 16
+# Count repeated visits as rsnapshot expands them in place, even for a shallow graph.
+MAX_FILE_VISITS = 128
+MAX_EXPANDED_BYTES = 4 * MAX_TEXT
+MAX_EXPANDED_STATEMENTS = 8192
 DEFAULT_CONFIG = '/etc/rsnapshot.conf'
 FILE_STATES = ('absent', 'regular', 'unreadable', 'not_regular', 'unknown')
 RUN_AS = 'invoking_user'
@@ -169,7 +173,7 @@ def assess_config(files: list[dict[str, Any]] | None, *, config_path: str = DEFA
         'config_path': config_path, 'complete': True, 'rejected_by_parser': False,
         'run_as': RUN_AS, 'files': [], 'commands': [], 'programs': [],
         'config_errors': [], 'warnings': [], 'gaps': [], 'not_modelled': list(NOT_MODELLED),
-        'origin': 'not_assessed',
+        'origin': 'not_assessed', 'level_sources': [],
     }
     gaps: list[dict[str, Any]] = result['gaps']
     records: dict[str, dict[str, Any]] = {}
@@ -193,7 +197,7 @@ def assess_config(files: list[dict[str, Any]] | None, *, config_path: str = DEFA
     programs: dict[str, dict[str, Any]] = {}
     hooks: dict[str, dict[str, Any]] = {}
     state: dict[str, Any] = {'snapshot_root': False, 'cmd_ssh': False, 'ssh_backups': 0,
-                             'lvm_backups': 0, 'aborted': False}
+                             'lvm_backups': 0, 'aborted': False, 'expanded_bytes': 0, 'statements': 0}
 
     def command_entry(kind: str, command: str, path: str, line: int, **extra: Any) -> dict[str, Any]:
         shell = perl_uses_shell(command)
@@ -208,6 +212,10 @@ def assess_config(files: list[dict[str, Any]] | None, *, config_path: str = DEFA
 
     def parse(path: str, depth: int, chain: tuple[str, ...], included_from: dict | None) -> None:
         if state['aborted']:
+            return
+        if len(result['files']) >= MAX_FILE_VISITS:
+            state['aborted'] = True
+            gap('file_visit_limit', limit=MAX_FILE_VISITS)
             return
         record = records.get(path)
         file_info: dict[str, Any] = {'path': path, 'included_from': included_from}
@@ -237,7 +245,13 @@ def assess_config(files: list[dict[str, Any]] | None, *, config_path: str = DEFA
         if not isinstance(text, str):
             gap('file_text_missing', path=path)
             return
-        if len(text.encode('utf-8', 'surrogateescape')) > MAX_TEXT:
+        size = len(text.encode('utf-8', 'surrogateescape'))
+        state['expanded_bytes'] += size
+        if state['expanded_bytes'] > MAX_EXPANDED_BYTES:
+            state['aborted'] = True
+            gap('expanded_byte_limit', limit=MAX_EXPANDED_BYTES)
+            return
+        if size > MAX_TEXT:
             gap('file_too_large', path=path, limit=MAX_TEXT)
             return
         if '\0' in text:
@@ -259,8 +273,15 @@ def assess_config(files: list[dict[str, Any]] | None, *, config_path: str = DEFA
             while i < len(configs) and _CONTINUATION.match(configs[i]):
                 line = line + '\t' + configs[i].strip(_PERL_SPACE)
                 i += 1
+            state['statements'] += 1
+            if state['statements'] > MAX_EXPANDED_STATEMENTS:
+                state['aborted'] = True
+                gap('expanded_statement_limit', limit=MAX_EXPANDED_STATEMENTS)
+                return
             fields = re.split(r'\t+', line, maxsplit=3)
             var = fields[0]
+            if var in ('retain', 'interval', 'sync_first'):
+                result['level_sources'].append((path, line_no))
             value = fields[1] if len(fields) > 1 else None
             value2 = fields[2] if len(fields) > 2 else None
             if value is None:
@@ -411,6 +432,8 @@ def assess_config(files: list[dict[str, Any]] | None, *, config_path: str = DEFA
             if entry['kind'] != 'include_conf_command':
                 entry['runs_only_if_config_accepted'] = True
         result['backup_commands_run'] = False
+    elif state['aborted']:
+        result['backup_commands_run'] = 'unknown'
     else:
         result['backup_commands_run'] = 'if_host_checks_pass'
     return result
