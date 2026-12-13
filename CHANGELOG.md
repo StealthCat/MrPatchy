@@ -1,3 +1,7 @@
+## 1.285.0 — 2026-12-13
+
+1. [PR #3098](https://github.com/StealthCat/MrPatchy/pull/3098) — Show loaded systemd timer relationships for rsnapshot-named services and eligible direct level checks. Keep command arguments out of timer evidence and distinguish active timers from execution history.
+
 ## 1.284.0 — 2026-12-13
 
 1. [PR #3096](https://github.com/StealthCat/MrPatchy/pull/3096) — Evaluate levels from up to four conventional alternate rsnapshot configurations bound to explicit root cron or anacron commands. Unobserved files never inherit default levels.
