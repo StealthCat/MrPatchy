@@ -1,3 +1,7 @@
+## 1.288.0 — 2026-12-13
+
+1. [PR #3105](https://github.com/StealthCat/MrPatchy/pull/3105) — Show 24 hourly intervals of disk, inode, memory and pressure evidence on Maintenance. Persist advisory alerts for capacity, pressure and clock synchronization across fresh samples. No new target requests or automatic remediation.
+
 ## 1.287.0 — 2026-12-13
 
 1. [PR #3103](https://github.com/StealthCat/MrPatchy/pull/3103) — Let administrators edit the fleet certificate watch list and check one server explicitly. Retain reduced dates and fingerprints, eight check summaries and an audit record. No automatic checks, renewals or restarts.
