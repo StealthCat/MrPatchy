@@ -1,3 +1,7 @@
+## 1.266.0 — 2026-12-13
+
+1. [PR #3057](https://github.com/StealthCat/MrPatchy/pull/3057) — Use bounded RPM receipts for the LVM cascade, distinguish local digest evidence from authenticated artifacts and include reviewed setting names, types, change flags and origin classes without command values.
+
 ## 1.265.0 — 2026-12-13
 
 1. [PR #3055](https://github.com/StealthCat/MrPatchy/pull/3055) — Retry fresh event reads in the existing pool after connection failures. Keep full inspections independent and never repeat stale acknowledgment requests or control operations.
