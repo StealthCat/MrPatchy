@@ -8,12 +8,12 @@ module.exports=async(page,capture)=>{
   const queue=['ok','empty','legacy','invalid'].includes(mode)?{pending_batches:2,queued_bytes:100,capacity_bytes:1000,utilization_percent:10}:{pending_batches:9,queued_bytes:950,capacity_bytes:1000,utilization_percent:95};
   if(mode==='empty')queue.pending_batches=0;
   const age=mode==='legacy'?{}:mode==='empty'?{oldest_age_seconds:null,oldest_age_status:'empty'}:mode==='invalid'?{oldest_age_seconds:null,oldest_age_status:'unavailable',oldest_age_reason:'<img src=x onerror=window.__ageInjected=true>'}:mode==='stale'?{oldest_age_seconds:null,oldest_age_status:'stale'}:{oldest_age_seconds:120,oldest_age_status:'available'};
-  let delivery={status:'available',last_acknowledged_at:acknowledgedAt,acknowledged_batches:42};
+  let delivery={status:'available',oldest_batch_delay_ms:650,last_acknowledged_at:acknowledgedAt,acknowledged_batches:42};
   if(mode==='stale')delivery={...delivery,status:'stale'};
   if(mode==='empty')delivery={status:'no_receipt',last_acknowledged_at:null,acknowledged_batches:0};
   if(mode==='legacy')delivery=undefined;
   if(mode==='invalid')delivery={status:'available',last_acknowledged_at:'<img src=x onerror=window.__deliveryInjected=true>',acknowledged_batches:false};
-  return {...age,host_id:id,status:mode==='stale'?'stale':'fresh',pressure:mode==='ok'?'ok':mode==='stale'?'ok':'critical',collected:now,queue,delivery,
+  return {...age,flow:mode==='warning'?{pending_observations:34,ingest_per_second:1.5,flush_per_second:2,observed_lost_observations:46,received_at:now,reported_at:now,continuity:'continuous'}:undefined,host_id:id,status:mode==='stale'?'stale':'fresh',pressure:mode==='ok'?'ok':mode==='stale'?'ok':'critical',collected:now,queue,delivery,
    loss:mode==='ok'?{dropped_batches:0,lost_observations:0,by_reason:{oversize:{batches:0,observations:0},capacity:{batches:0,observations:0}},unclassified_batches:0}:{dropped_batches:3,lost_observations:12,by_reason:{oversize:{batches:1,observations:4},capacity:{batches:2,observations:8}},unclassified_batches:null}};
  };
  const handler=async route=>{
@@ -37,6 +37,10 @@ module.exports=async(page,capture)=>{
   assert.match(text,/oversize: 1 batches, 4 observations/);
   assert.equal(await card.locator('[role=alert]').count(),1);
   assert.match(text,/Oldest queued observation\s*120 seconds at agent report/);
+  assert.match(text,/Pending observations\s*34/);
+  assert.match(text,/Ingest rate\s*1.5 observations\/s/);
+  assert.match(text,/Lost observations across tracked spools\s*46/);
+  assert.match(text,/Oldest observation to acknowledgment\s*650 ms/);
   const deliveryTime=card.getByText('Last acknowledged delivery',{exact:true}).locator('..').locator('dd');
   const deliveredBatches=card.getByText('Acknowledged batches (current spool)',{exact:true}).locator('..').locator('dd');
   const expectedDate=await page.evaluate(t=>new Date(t*1000).toLocaleString(),acknowledgedAt);

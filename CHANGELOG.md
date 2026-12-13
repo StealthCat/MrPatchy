@@ -1,3 +1,7 @@
+## 1.241.0 — 2026-12-13
+
+1. [PR #3007](https://github.com/StealthCat/MrPatchy/pull/3007) — Show pending observations, rates, retries, drain failures, acknowledgment delay and cumulative losses on server and fleet dashboards. Bound fleet memory and flag stale or inconsistent clocks through the existing in-app notification lifecycle.
+
 ## 1.240.0 — 2026-12-13
 
 1. [PR #3005](https://github.com/StealthCat/MrPatchy/pull/3005) — Use observed charon UIDs and local matches for existing IPsec configuration literals. Flag conflicting implementations, show package evidence and include hook categories in manual advisory plans.

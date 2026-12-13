@@ -641,9 +641,16 @@ def spool_evict_oldest(db,cause):
     if row is None:return None
     db.execute('DELETE FROM events WHERE id=?',(row[0],))
     if cause=='reserve':spool_counter(db,'dropped_reserve_batches')
-    try:lost=len(json.loads(row[1]).get('processes',[]))
-    except (AttributeError,TypeError,ValueError):lost=0
+    try:
+        processes=json.loads(row[1])['processes']
+        if not isinstance(processes,list):raise ValueError('Invalid event payload')
+        lost=len(processes)
+    except (KeyError,TypeError,ValueError):
+        lost=0
+        db.execute("DELETE FROM counters WHERE name='pending_observations'")
     spool_drop(db,'capacity',1,lost)
+    if cause=='reserve':spool_counter(db,'dropped_reserve_observations',lost)
+    db.execute("UPDATE counters SET value=MAX(0,value-?) WHERE name='pending_observations'",(lost,))
     return row[2]
 
 def spool(processes, observed):
@@ -656,6 +663,9 @@ def spool(processes, observed):
         incoming=sum(len(x.encode()) for x in payloads)
         size=spool_total(db,'queued_bytes')
         count=spool_total(db,'queued_count')
+        # Never scan an old queue to backfill the observation count. Start at an empty boundary.
+        if count==0:
+            db.execute("INSERT OR REPLACE INTO counters VALUES ('pending_observations',0)")
         # Free-space reserve (#1937): evict oldest-first only to stop the spool's own
         # growth into the reserve. SQLite keeps deleted rows' pages in its freelist
         # rather than returning them to the filesystem, so the append's projected
@@ -678,6 +688,9 @@ def spool(processes, observed):
                     shortfall=reserve_shortfall()
         db.executemany('INSERT INTO events VALUES (?,?,?)',[(str(uuid.uuid4()),observed,payload) for payload in payloads])
         size+=incoming;count+=len(payloads)
+        admitted=len(processes)-oversize
+        spool_counter(db,'enqueued_observations',admitted)
+        db.execute("UPDATE counters SET value=value+? WHERE name='pending_observations'",(admitted,))
         # Capacity, and a reserve shortfall left when no older batch remained: the
         # new batches themselves are dropped, counted and never silent.
         while size>capacity or shortfall>0:
@@ -704,6 +717,10 @@ def pending_events():
             'spool':{'response_bytes':0,'response_budget_bytes':EVENT_RESPONSE_BUDGET_BYTES,
                      'oldest_observed':oldest,'reported_at':time.time(),
                      'acknowledged_batches':counters.get('acknowledged_batches',0),
+                     'enqueued_observations':counters.get('enqueued_observations',0),
+                     'acknowledged_observations':counters.get('acknowledged_observations',0),
+                     'pending_observations':counters.get('pending_observations') if count else 0,
+                     'reserve_lost_observations':counters.get('dropped_reserve_observations',0),
                      'last_acknowledged_at':counters.get('last_acknowledged_at'),
                      'last_acknowledged_oldest_delay_ms':counters.get('last_acknowledged_oldest_delay_ms'),
                      'pending':count,'queued_bytes':queued_bytes,'capacity_bytes':settings['capacity_bytes'],
@@ -740,7 +757,7 @@ def acknowledge(ids):
     with spool_db() as db:
         observed = []
         for x in ids:
-            row=db.execute('SELECT length(CAST(payload AS BLOB)), observed FROM events WHERE id=?',(x,)).fetchone()
+            row=db.execute('SELECT length(CAST(payload AS BLOB)), observed, payload FROM events WHERE id=?',(x,)).fetchone()
             if row:
                 # A concurrent duplicate acknowledgement may already have deleted the row:
                 # only the call whose DELETE removed it may decrement the counters.
@@ -748,6 +765,14 @@ def acknowledge(ids):
                     db.execute("UPDATE counters SET value=MAX(0,value-?) WHERE name='queued_bytes'",(row[0],))
                     db.execute("UPDATE counters SET value=MAX(0,value-1) WHERE name='queued_count'")
                     observed.append(row[1])
+                    try:
+                        processes=json.loads(row[2])['processes']
+                        if not isinstance(processes,list):raise ValueError('Invalid event payload')
+                    except (ValueError,TypeError,KeyError):
+                        db.execute("DELETE FROM counters WHERE name='pending_observations'")
+                    else:
+                        spool_counter(db,'acknowledged_observations',len(processes))
+                        db.execute("UPDATE counters SET value=MAX(0,value-?) WHERE name='pending_observations'",(len(processes),))
         if observed:
             acknowledged_at = time.time()
             oldest_delay_ms = None

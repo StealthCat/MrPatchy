@@ -36,6 +36,8 @@ def backlog_age(spool, pending, stale=False):
     if not isinstance(spool, dict) or 'oldest_observed' not in spool or not valid_timestamp(spool.get('reported_at')):
         return result
     oldest, reported = spool['oldest_observed'], spool['reported_at']
+    if valid_timestamp(oldest) and oldest > reported:
+        return {**result, 'oldest_age_reason': 'Observation is later than the agent report clock.'}
     if stale:
         return {**result, 'oldest_age_status': 'stale', 'oldest_age_reason': 'Stored agent telemetry is stale; refresh before assessing backlog age.'}
     if pending == 0 and oldest is None:
@@ -100,6 +102,95 @@ def counter_epoch(value):
     return None
 
 
+def delivery_count(host, key, amount=1):
+    """Persist aggregate transport outcomes with the caller's existing transaction."""
+    telemetry = getattr(host, 'telemetry', None)
+    if not isinstance(telemetry, dict):
+        return
+    current = telemetry.get('spool_monitor')
+    monitor = dict(current) if isinstance(current, dict) else {}
+    monitor[key] = min(2**53, (count(monitor.get(key)) or 0) + amount)
+    host.telemetry = {**telemetry, 'spool_monitor': monitor}
+
+
+def monitor_receipt(previous, spool, received_at):
+    """Compare counters only within a continuous agent database and clock window."""
+    previous = previous if isinstance(previous, dict) else {}
+    before = previous.get('spool')
+    before = before if isinstance(before, dict) else {}
+    prior = previous.get('spool_monitor')
+    prior = prior if isinstance(prior, dict) else {}
+    result = {k: count(prior.get(k)) or 0 for k in (
+        'retry_batches', 'failed_drains', 'observed_dropped_batches', 'observed_lost_observations', 'replacements')}
+    result.update(received_at=received_at, continuity='unknown', window_seconds=None,
+                  ingest_per_second=None, flush_per_second=None)
+    epoch = counter_epoch(spool.get('counter_epoch'))
+    last = counter_epoch(before.get('counter_epoch'))
+    history = prior.get('epochs')
+    history = {row['epoch']: row for row in history if isinstance(row, dict)
+               and counter_epoch(row.get('epoch'))} if isinstance(history, list) else {}
+    if last and not history:
+        history[last] = {'epoch': last, 'dropped': count(before.get('dropped')) or 0,
+                         'dropped_observations': count(before.get('dropped_observations')) or 0}
+        result['observed_dropped_batches'] = history[last]['dropped']
+        result['observed_lost_observations'] = history[last]['dropped_observations']
+    if epoch:
+        result['continuity'] = 'continuous' if epoch == last else ('replacement' if last else 'first')
+        if last and last != epoch:
+            result['replacements'] += 1
+        prior_counts = history.pop(epoch, {})
+        current = {'epoch': epoch}
+        for field, total in (('dropped','observed_dropped_batches'),('dropped_observations','observed_lost_observations')):
+            value = count(spool.get(field))
+            high = count(prior_counts.get(field)) or 0
+            current[field] = high
+            if value is not None:
+                if value < high:
+                    result['continuity'] = 'regressed'
+                result[total] = min(2**53,result[total] + max(0,value-high))
+                current[field] = max(high,value)
+        history[epoch] = current
+    result['epochs'] = list(history.values())[-8:]
+    samples = prior.get('pressure_samples')
+    samples = samples[-11:] if isinstance(samples, list) else []
+    used, capacity = count(spool.get('queued_bytes')), count(spool.get('capacity_bytes'))
+    if used is not None and capacity:
+        samples = samples + [[received_at, round(100*used/capacity, 2)]]
+    result['pressure_samples'] = samples
+    start, end = before.get('reported_at'), spool.get('reported_at')
+    if result['continuity'] == 'continuous' and valid_timestamp(start) and valid_timestamp(end):
+        seconds = end-start
+        elapsed = received_at-prior['received_at'] if valid_timestamp(prior.get('received_at')) else None
+        if (1 <= seconds <= STALE_SECONDS and elapsed is not None and 0 < elapsed <= STALE_SECONDS
+                and abs(seconds-elapsed) <= 120 and abs(end-received_at) <= 120):
+            for key, field in (('ingest_per_second','enqueued_observations'),('flush_per_second','acknowledged_observations')):
+                old, new = count(before.get(field)), count(spool.get(field))
+                if old is not None and new is not None and new >= old:
+                    result[key] = round((new-old)/seconds, 3)
+                    result['window_seconds'] = round(seconds,3)
+    return result
+
+
+def flow_view(monitor, spool, stale):
+    """Only allow numeric counters and fixed continuity labels into API or fleet data."""
+    if not isinstance(monitor,dict) or not valid_timestamp(monitor.get('received_at')):
+        return None
+    fields = ('retry_batches','failed_drains','observed_dropped_batches','observed_lost_observations','replacements')
+    result = {k: count(monitor.get(k)) for k in fields}
+    samples = monitor.get('pressure_samples')
+    result['pressure_samples'] = [row for row in samples[-12:] if isinstance(row,list) and len(row)==2
+                                  and all(valid_timestamp(value) for value in row)] if isinstance(samples,list) else []
+    result['received_at'] = monitor['received_at']
+    result['continuity'] = monitor.get('continuity') if monitor.get('continuity') in (
+        'continuous','first','replacement','regressed') else 'unknown'
+    for key in ('ingest_per_second','flush_per_second','window_seconds'):
+        value = monitor.get(key)
+        result[key] = value if not stale and valid_timestamp(value) else None
+    result['pending_observations'] = count(spool.get('pending_observations'))
+    result['reserve_lost_observations'] = count(spool.get('reserve_lost_observations'))
+    return result
+
+
 def health(host,now=None,*,limits=DEFAULT_THRESHOLDS):
     now=time.time() if now is None else now
     telemetry=host.telemetry if isinstance(host.telemetry,dict) else {}
@@ -123,11 +214,31 @@ def health(host,now=None,*,limits=DEFAULT_THRESHOLDS):
     dropped=count(spool.get('dropped'))
     lost_observations=count(spool.get('dropped_observations'))
     unclassified=count(reasons.get('unclassified_batches'))
-    stale=collected is None or now-collected>STALE_SECONDS
+    stale=collected is None or now-collected>STALE_SECONDS or collected>now+120
+    monitor=telemetry.get('spool_monitor')
+    received=monitor.get('received_at') if isinstance(monitor,dict) else None
+    reported=spool.get('reported_at')
+    skew=valid_timestamp(received) and valid_timestamp(reported) and abs(reported-received)>120
+    if valid_timestamp(received):
+        stale=stale or now-received>STALE_SECONDS or received>now+120 or skew
+    if valid_timestamp(reported) and valid_timestamp(spool.get('oldest_observed')) and spool['oldest_observed']>reported:
+        stale=True
+    if valid_timestamp(reported) and valid_timestamp(spool.get('last_acknowledged_at')) and spool['last_acknowledged_at']>reported:
+        stale=True
+    flow=flow_view(monitor,spool,stale)
+    delivery=delivery_receipt(spool,stale)
+    if flow:
+        flow['clock_skew']=skew
+        flow['reported_at']=reported if valid_timestamp(reported) else None
+        result['flow']=flow
+        for key, metric in (('ingest_per_second','ingest_rate'),('flush_per_second','flush_rate'),('retry_batches','retries')):
+            if flow[key] is not None:result['unavailable_metrics'].remove(metric)
+    if delivery['status']=='available' and delivery['oldest_batch_delay_ms'] is not None:
+        result['unavailable_metrics'].remove('delivery_latency')
     age=backlog_age(spool,pending,stale)
     if age['oldest_age_status'] in ('available','empty'):
         result['unavailable_metrics'].remove('oldest_observation_age')
-    return {**result,**age,'delivery':delivery_receipt(spool,stale),
+    return {**result,**age,'delivery':delivery,
             'status':'stale' if stale else 'fresh','pressure':pressure(utilization,limits),
             'thresholds':{'warning_percent':limits[0],'critical_percent':limits[1]},
             'queue':{'pending_batches':pending,'queued_bytes':queued,'capacity_bytes':capacity,'utilization_percent':utilization,
@@ -152,11 +263,34 @@ def fleet(hosts,now=None,*,limits=DEFAULT_THRESHOLDS):
     age_coverage={'available':0,'empty':0,'stale':0,'unavailable':0}
     delivery_coverage={'available':0,'no_receipt':0,'stale':0,'unavailable':0}
     listed=[]
+    listed_count=0
+    summary={'reporting':0,'pending_servers':0,'pending_observations':0,'retry_batches':0,
+             'failed_drains':0,'observed_lost_observations':0,'max_delay_ms':None,
+             'ingest_servers':0,'flush_servers':0,'ingest_per_second':0,'flush_per_second':0}
+    def rank(row):
+        return (_RANK.get(row['pressure'],2),row['status']!='stale',-row['lost_observations'],
+                -row['dropped_batches'],row['name'] or '',row['host_id'])
     for host in hosts:
         if lifecycle(host)!='enabled':continue
         item=health(host,now,limits=limits);counts['total']+=1
         age_coverage[item['oldest_age_status']]+=1
         delivery_coverage[item['delivery']['status']]+=1
+        flow=item.get('flow')
+        if flow:
+            summary['reporting']+=1
+            for direction in ('ingest','flush'):
+                key=direction+'_per_second'
+                if flow[key] is not None:
+                    summary[direction+'_servers']+=1
+                    summary[key]+=flow[key]
+            for key in ('retry_batches','failed_drains','observed_lost_observations'):
+                summary[key]+=flow[key] or 0
+            if item['status']=='fresh' and flow['pending_observations'] is not None:
+                summary['pending_servers']+=1
+                summary['pending_observations']+=flow['pending_observations']
+        delay=item['delivery']['oldest_batch_delay_ms']
+        if item['delivery']['status']=='available' and delay is not None:
+            summary['max_delay_ms']=max(summary['max_delay_ms'] or 0,delay)
         if item['oldest_age_status']=='available':
             age=item['oldest_age_seconds']
             maximum_age=age if maximum_age is None else max(maximum_age,age)
@@ -169,21 +303,26 @@ def fleet(hosts,now=None,*,limits=DEFAULT_THRESHOLDS):
         if item['pressure'] in _RANK or item['status']=='stale' or lost_b or lost_o:
             listed.append({'host_id':host.id,'name':host.name,'status':item['status'],'pressure':item['pressure'],
                            'utilization_percent':item['queue']['utilization_percent'],'dropped_batches':lost_b,'lost_observations':lost_o})
-    listed.sort(key=lambda row:(_RANK.get(row['pressure'],2),row['status']!='stale',-row['lost_observations'],-row['dropped_batches'],row['name'] or '',row['host_id']))
+            listed_count+=1
+            listed.sort(key=rank)
+            del listed[FLEET_LIMIT:]
     return {'counts':counts,
             'thresholds':{'warning_percent':limits[0],'critical_percent':limits[1]},
             'delivery_coverage':delivery_coverage,
             'oldest_age_seconds':maximum_age,'oldest_age_coverage':age_coverage,'loss':{'dropped_batches':batches,'lost_observations':observations,'servers_with_loss':with_loss},
-            'servers':listed[:FLEET_LIMIT],'more':max(0,len(listed)-FLEET_LIMIT),
-            'unavailable_metrics':(['oldest_observation_age'] if age_coverage['unavailable'] or age_coverage['stale'] or not counts['total'] else [])+['ingest_rate','flush_rate','delivery_latency','retries']}
+            'servers':listed,'more':listed_count-len(listed),'flow':summary,
+            'unavailable_metrics':(['oldest_observation_age'] if age_coverage['unavailable'] or age_coverage['stale'] or not counts['total'] else [])
+            +[name for name,available in (('ingest_rate',summary['ingest_servers']),('flush_rate',summary['flush_servers']),
+              ('delivery_latency',summary['max_delay_ms'] is not None),('retries',summary['reporting'])) if not available]}
 
 
 # In-app attention for spool pressure and newly observed loss (roadmap J, #108).
 NOTIFY_SOURCE='agent-spool'
 NOTIFY_KIND='spool-health'
 NOTIFY_SUBJECT='server'
-_NOTIFY_PARTS=('critical','loss')
+_NOTIFY_PARTS=('critical','loss','stale')
 _NOTIFY_TEXT={
+    'stale':'The last spool report is stale or has inconsistent clocks. Check agent connectivity and time synchronization before relying on queue measurements.',
     'critical':'The agent event spool on this server is at least {critical}% full. Further observations may be lost if it fills; check the agent and its connection.',
     'loss':'The agent reported newly lost observation batches, so monitoring coverage for this server is incomplete for that period. Cumulative counts are on the server summary.',
 }
@@ -203,12 +342,12 @@ def notification_transition(active,pressure,new_loss):
 
     ``active`` is the current unresolved episode state ('' when none), e.g.
     'critical', 'loss' or 'critical+loss'. An episode opens on critical pressure
-    or newly lost batches, grows (escalates) at most once more, holds while use
+    or newly lost batches or stale telemetry, grows once per new condition, holds while use
     stays at warning or above, while loss continues or while counters are
     unusable, and resolves only after a usable reading below warning with no new
     loss. Unchanged conditions never republish, so polling cannot flood users.
     """
-    observed={part for part,present in (('critical',pressure=='critical'),('loss',bool(new_loss))) if present}
+    observed={part for part,present in (('critical',pressure=='critical'),('loss',bool(new_loss)),('stale',pressure=='stale')) if present}
     current={part for part in active.split('+') if part in _NOTIFY_PARTS} if active else set()
     if observed:
         merged=current|observed
@@ -239,7 +378,10 @@ def publish_notification(session,host,new_loss,now=None):
     from .db import config
     limits=thresholds(config(session))
     item=health(host,now,limits=limits)
-    pressure=item['pressure'] if item['status']=='fresh' else UNAVAILABLE
+    pressure=item['pressure'] if item['status']=='fresh' else item['status']
+    if pressure=='ok' and (item.get('flow',{}).get('continuity')=='regressed'
+                           or item['loss']['dropped_batches'] is None):
+        pressure=UNAVAILABLE
     action,state=notification_transition(_active_state(session,host.id),pressure,new_loss)
     if action=='publish':
         notifications.publish(session,source=NOTIFY_SOURCE,kind=NOTIFY_KIND,subject_type=NOTIFY_SUBJECT,
