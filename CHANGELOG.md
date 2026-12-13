@@ -1,3 +1,7 @@
+## 1.269.0 — 2026-12-13
+
+1. [PR #3063](https://github.com/StealthCat/MrPatchy/pull/3063) — Count active holds and stale or offline members once per site and service, including outside the rings. Show remaining capacity or unknown membership, and include relevant outages in the preview digest.
+
 ## 1.268.0 — 2026-12-13
 
 1. [PR #3061](https://github.com/StealthCat/MrPatchy/pull/3061) — Use the same persisted offer in list and summary. Show documented RHEL and AlmaLinux paths separately from verified offers. No Leapp execution, automatic upgrade or availability alert for these paths.
