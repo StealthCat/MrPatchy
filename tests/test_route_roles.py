@@ -265,6 +265,7 @@ EXPECTED_ROLES = {
     ('PUT','/api/operations/{host_id}/recovery'):'admin',
     ('GET','/api/operations/freezes'):'admin',
     ('PUT','/api/operations/freezes'):'admin',
+    ('PUT','/api/operations/deferrals/enforcement'):'admin',
     ('GET','/api/operations/deferrals'):'admin',
     ('POST','/api/operations/deferrals'):'admin',
     ('POST','/api/operations/deferrals/{deferral_id}/revise'):'admin',

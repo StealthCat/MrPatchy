@@ -120,7 +120,7 @@ def test_notification_retention_runs_only_in_hourly_leader_cleanup(
     monkeypatch.setattr(worker, 'Lock', lambda _: lock)
     monkeypatch.setattr(worker.concurrent.futures, 'ThreadPoolExecutor', Pool)
     monkeypatch.setattr(worker.stop, 'wait', wait)
-    monkeypatch.setattr(worker, 'time', SimpleNamespace(time=lambda: now, sleep=lambda _: None))
+    monkeypatch.setattr(worker, 'time', SimpleNamespace(time=lambda: now, monotonic=lambda: now, sleep=lambda _: None))
     monkeypatch.setattr(worker, 'periodic_ticks', lambda *_: None)
     monkeypatch.setattr(worker, 'reconcile_interrupted_advisory_jobs', lambda: None)
     monkeypatch.setattr(worker.operations, 'collect_alerts', lambda **_: None)
@@ -263,7 +263,7 @@ def test_serial_ai_dispatch_uses_scoring_turn_only_when_needed(admin, monkeypatc
 
     monkeypatch.setattr(worker.concurrent.futures, 'ThreadPoolExecutor', Pool)
     monkeypatch.setattr(worker.stop, 'wait', wait)
-    monkeypatch.setattr(worker, 'time', SimpleNamespace(time=lambda: now, sleep=lambda _: None))
+    monkeypatch.setattr(worker, 'time', SimpleNamespace(time=lambda: now, monotonic=lambda: now, sleep=lambda _: None))
     monkeypatch.setattr(worker.update_scores, 'time', SimpleNamespace(time=lambda: now))
     monkeypatch.setattr(worker, 'periodic_ticks', lambda *_: None)
     monkeypatch.setattr(worker, 'reconcile_interrupted_advisory_jobs', lambda: None)

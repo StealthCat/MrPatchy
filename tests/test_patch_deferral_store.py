@@ -226,6 +226,7 @@ def test_non_admins_cannot_read_or_change_deferrals(admin, role):
     item = create(admin).json()['deferrals'][0]
     other = login('user-'+role, role)
     assert other.get(URL).status_code == 403
+    assert other.put(URL+'/enforcement', json={'enabled': True, 'expected_revision': revision(admin)}).status_code == 403
     assert other.post(URL, json={'package': 'curl', 'reason': 'r', 'expires_at': iso(time.time()+60)}).status_code == 403
     assert other.post(f"{URL}/{item['id']}/revise", json={'action': 'revoked'}).status_code == 403
     assert other.delete(f"{URL}/{item['id']}").status_code == 403
@@ -268,3 +269,58 @@ def test_stored_times_survive_a_database_json_round_trip():
     as_int = {**whole, 'created_at': 1796244021, 'expires_at': 1796247621}
     assert patch_deferrals.valid(whole) and patch_deferrals.valid(as_int)
     assert patch_deferrals.digest(as_int) == whole['digest']
+
+
+def test_enforcement_at_selection_and_worker_validation(admin):
+    from app import scheduling, worker
+    from app.db import Package
+    add_hosts('db1', 'web1')
+    record = create(admin, version='2', server_ids=['db1']).json()
+    mode = {'enabled': True, 'expected_revision': record['revision']}
+    endpoint = URL+'/enforcement'
+    with Session() as s:
+        host = s.get(Host, 'db1')
+        host.last_repo = time.time()
+        s.add(Package(id='db1:openssl', host_id='db1', name='openssl', installed='1', candidate='2', priority='high'))
+        s.commit()
+        worker.validate_patch(s, host, ['openssl=2'], {'repo_minutes': 60})
+    response = admin.put(endpoint, json=mode).json()
+    assert response['applied_by_scheduler'] and not response['authorizes_dispatch']
+    assert admin.put(endpoint, json=mode).status_code == 409
+    assert admin.put(endpoint, json={**mode, 'enabled': 'false'}).status_code == 422
+    assert audits('package deferral enforcement')[0]['previous_revision'] == record['revision']
+    expiry = record['deferrals'][0]['deferral']['expires_at']
+    with Session() as s:
+        host = s.get(Host, 'db1')
+        package = s.get(Package, 'db1:openssl')
+        rules = {'priorities': ['high', 'critical'], 'high': {'after_minutes': 0}}
+        package.available_since = time.time()-100
+        assert not scheduling.candidates(s, 'db1', rules, 'regular', expiry-1)
+        assert not scheduling.candidates(s, 'db1', rules, 'high', expiry-1, [package])
+        assert scheduling.candidates(s, 'db1', rules, 'regular', expiry) == [package]
+        assert not store.blocked(store.policy(s), [package], 'web1', expiry-1)
+        with pytest.raises(ValueError, match='Active package deferral'):
+            worker.validate_patch(s, host, ['openssl=2'], {'repo_minutes': 60})
+        package.candidate = '3'
+        worker.validate_patch(s, host, ['openssl=3'], {'repo_minutes': 60})
+        package.candidate = '2'
+        package.priority = 'critical'
+        worker.validate_patch(s, host, ['openssl=2'], {'repo_minutes': 60})
+        s.commit()
+    result = login('reviewer').post(URL+'/'+record['id']+'/revise',
+                                    json={'action': 'reviewed', 'expected_revision': response['revision']}).json()
+    assert result['applied_by_scheduler']
+    with Session() as s:
+        with pytest.raises(ValueError, match='Active package deferral'):
+            worker.validate_patch(s, s.get(Host, 'db1'), ['openssl=2'], {'repo_minutes': 60})
+    disabled = admin.put(endpoint, json={'enabled': False, 'expected_revision': result['revision']}).json()
+    assert not disabled['applied_by_scheduler'] and disabled['deferrals'] == result['deferrals']
+
+
+def test_bad_enforcement_flag_blocks_dispatch(admin):
+    with Session() as s:
+        s.add(Setting(key=store.KEY, value={'deferrals': [], 'enforce': 'false'}))
+        s.commit()
+        with pytest.raises(ValueError, match='malformed'):
+            store.blocked(store.policy(s), [], 'db1', time.time())
+    assert not admin.get(URL).json()['policy_valid']

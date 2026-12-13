@@ -60,7 +60,7 @@ def test_scheduler_overlaps_disjoint_scoring_and_keeps_fence_during_drain(admin,
     monkeypatch.setenv('MRPATCHY_AI_RESERVE_SCORING_SLOT', '0')
     tick = 0
     now = time.time()
-    monkeypatch.setattr(worker, 'time', SimpleNamespace(time=lambda: now + tick * 6, sleep=time.sleep))
+    monkeypatch.setattr(worker, 'time', SimpleNamespace(time=lambda: now + tick * 6, monotonic=lambda: now + tick * 6, sleep=time.sleep))
 
     def step(_):
         nonlocal tick

@@ -81,7 +81,7 @@ def test_capped_scoring_comparison(admin, clock, monkeypatch, capsys, concurrenc
     deadline = time.monotonic() + 45
     # Advance scheduler eligibility without measuring virtual sleep as wall time.
     monkeypatch.setattr(worker, 'time', SimpleNamespace(
-        time=lambda: clock.value + tick * 6, sleep=time.sleep,
+        time=lambda: clock.value + tick * 6, monotonic=lambda: clock.value + tick * 6, sleep=time.sleep,
     ))
 
     def step(_wait):

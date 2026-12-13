@@ -1,3 +1,7 @@
+## 1.255.0 — 2026-12-13
+
+1. [PR #3035](https://github.com/StealthCat/MrPatchy/pull/3035) — Administrators can enable audited package deferrals on Patch schedules. Existing installations keep recording mode. Active matches leave regular and urgent selections, critical deferrals need independent review, and queued or manual selections are rejected if a match applies at validation. Package manager dependencies may still change.
+
 ## 1.254.0 — 2026-12-13
 
 1. [PR #3033](https://github.com/StealthCat/MrPatchy/pull/3033) — Show fleet posture counts and link up to 50 affected servers from Monitoring. Honor server access and keep review details private.

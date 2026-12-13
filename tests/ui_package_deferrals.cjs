@@ -1,7 +1,7 @@
 const assert=require('assert/strict');
 // Package deferrals on Patch schedules (#2703): the stored API (#2457) is listed, created,
 // revised and deleted from the page with its revision; refusals stay in place; text is escaped;
-// and the page always states that deferrals do not change dispatch.
+// and the admin can explicitly enable or disable enforcement.
 module.exports=async(page,capture)=>{
  const url=path=>new URL(path,page.url()).href;
  const csrf=async()=>(await (await page.request.get(url('/api/session'))).json()).csrf;
@@ -18,6 +18,14 @@ module.exports=async(page,capture)=>{
  await card.locator('#deferral-form').waitFor();
  await card.locator('#deferral-rows').filter({hasText:'No package deferrals are saved.'}).waitFor();
  assert.match(await card.locator('[role=note]').textContent(),/Does not change dispatch\..*do not change what is dispatched/);
+
+ for(const enabled of [true,false]){
+  await card.locator('#deferral-mode').click();
+  assert.equal((await view()).applied_by_scheduler,!enabled);
+  await page.locator('#deferral-confirm').click();
+  await card.locator('[role=note]').filter({hasText:enabled?'Enforcement enabled.':'Does not change dispatch.'}).waitFor();
+  assert.equal((await view()).applied_by_scheduler,enabled);
+ }
 
  // An API refusal (expiry beyond 90 days) is shown in place and nothing is stored.
  await card.locator('[name=package]').fill('openssl');

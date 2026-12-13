@@ -221,6 +221,27 @@ def test_api_approval_validation_roles_and_calendar(admin,fleet):
     assert admin.post('/api/schedules',json={'name':'safe'}).status_code==403
 
 
+def test_new_deferral_after_queue_prevents_worker_patch(fleet, monkeypatch):
+    from app import patch_deferral_store as store
+    monkeypatch.setattr(worker.time, 'time', lambda: fleet)
+    sched.tick(fleet)
+    complete_refreshes(fleet)
+    sched.tick(fleet)
+    job_id = next(r.job_id for r in runs() if r.host_id == 'alpha')
+    with Session() as s:
+        rows, _ = store.create([], 'bash:amd64', '2', ['alpha'], 'ops', 'Maintenance', fleet, fleet+900)
+        store.save(s, rows, True)
+        s.commit()
+    calls = []
+    monkeypatch.setattr(worker.ssh, 'call', lambda host, request, **kw: calls.append(request['action']) or {})
+    monkeypatch.setattr(worker, 'save_inventory', lambda *args: None)
+    worker.execute(job_id)
+    assert 'inventory' in calls and 'patch' not in calls
+    with Session() as s:
+        job = s.get(Job, job_id)
+        assert job.state == 'failed' and 'Active package deferral' in job.output
+
+
 def test_executor_installs_only_reviewed_exact_versions(fleet,monkeypatch):
     monkeypatch.setattr(worker.time,'time',lambda:fleet)
     sched.tick(fleet);complete_refreshes(fleet);sched.tick(fleet)

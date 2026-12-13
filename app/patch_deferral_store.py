@@ -2,8 +2,7 @@
 
 Persists the deferrals defined by the pure contract in ``patch_deferrals``
 under one ``Setting`` key, with a stable ID per deferral and a bounded review
-history. Storage only: nothing here consults deferrals at dispatch, so a stored
-deferral never changes what is scheduled and never authorizes anything.
+history. Enforcement requires explicit admin opt-in and never authorizes dispatch.
 """
 from __future__ import annotations
 
@@ -71,8 +70,41 @@ def state(deferral, now):
     return patch_deferrals.state(deferral, now)
 
 
-def save(s, rows):
-    s.merge(Setting(key=KEY, value={'deferrals': rows}))
+def enabled(s):
+    row = s.get(Setting, KEY)
+    if row is None:
+        return False
+    if not isinstance(row.value, dict) or type(row.value.get('enforce', False)) is not bool:
+        raise ValueError(MALFORMED)
+    return row.value.get('enforce', False)
+
+
+def save(s, rows, enforce=None):
+    value = {'deferrals': rows}
+    if enforce is None:
+        enforce = enabled(s)
+    if enforce:
+        value['enforce'] = True
+    s.merge(Setting(key=KEY, value=value))
+
+
+def policy(s):
+    try:
+        if not enabled(s):
+            return []
+        return [row['deferral'] for row in load(s)]
+    except ValueError:
+        return None
+
+
+def blocked(records, packages, host_id, now):
+    if records is None:
+        raise ValueError(MALFORMED)
+    if not records or not packages:
+        return set()
+    updates = [dict(name=p.name, candidate=p.candidate, priority=p.priority) for p in packages]
+    result = patch_deferrals.apply(updates, records, host_id, now)
+    return {entry['package']['name'] for entry in result['deferred']}
 
 
 def find(rows, deferral_id):
