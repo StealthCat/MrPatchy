@@ -335,7 +335,7 @@
     },
     {
       "location": "app/main.py:<module>",
-      "sha256": "c784ed34f116c78df3e77f44c467978bd39564ca670847ed99dce4cebdec980e",
+      "sha256": "d421f1716e34f547cf7c3d17266ce3fa6e3dfd4edfdc8499b7d34af89310a1c0",
       "roles": [
         "controller"
       ],
@@ -612,7 +612,7 @@
     },
     {
       "location": "app/worker.py:<module>",
-      "sha256": "9717b7c55c200ca14a04639472e84eec3355245c08ea34105396de276cce8af8",
+      "sha256": "b34985b05ef841c9147ebb784d4098fc982df75b36591c83ccc91d468521f25a",
       "roles": [
         "controller",
         "worker"
@@ -1146,7 +1146,7 @@
     },
     {
       "location": "app/worker.py:_loop@bootstrap",
-      "sha256": "7a22a2e64c4f273cb0ca4be88c74b06266e697d1174229e69cd8f2f9d505335c",
+      "sha256": "0fe29e8129bcb14206e7bf39d5dca7dcb8ad17909017d25c0665ea8f06b7ad3f",
       "roles": [
         "controller",
         "worker"
@@ -1446,7 +1446,7 @@
     "app/db.py": "b41e5c5838478db27fc85d3b749c7f267f22b20562e21a3a734f4f6904a8f8fd",
     "app/host_assets.py": "c3e8d645b435d35b16a7cf0925fe30f8ef876aa3ed7345acb0f5926e04baa96a",
     "app/notifications.py": "7bbfc070a44077c3ef36eb0d2b0ce60592fc8e81d728ae71796b4a2e86b07ea6",
-    "app/os_upgrade.py": "1e8b05d9167cb4701f5dd5e7015beaebeb0a627ec6a6548ead5180d3e3eeb338",
+    "app/os_upgrade.py": "505819aab5cf540dac2d3206d4a12b9b436aa05272bb768b6e65151bc70e5f2a",
     "app/security.py": "1cf0194a6b56a238637c45a4c56fbdcf023deb9c7ba798fdb1dbde876d686982",
     "app/tls.py": "504cc044fb331f0f842b2e112fa5e4149bd0a0fcf2c11ce5a822ec8f92dc3099",
     "app/update_scores.py": "18cb47ebe17f1d91c502879999e6b8fe49918fa14c00bd028d194f3e7e410dac",

@@ -318,7 +318,7 @@ module.exports=async(page,capture)=>{
  assert.deepEqual(ownerBody,{owner:'admin',reason:'Taking this investigation',expected_revision:2});
  // Ticket and recovery links: add, list as a safe external reference, remove with a reason.
  const linksForm=page.locator('#incident-links-form');
- await linksForm.getByText('No linked tickets or recovery procedures.').waitFor();
+ await linksForm.getByText('No linked detections, tickets or recovery procedures.').waitFor();
  let linkBody=null,removeBody=null;
  await page.route(caseUrl+'case/links',route=>{
   linkBody=route.request().postDataJSON();
@@ -348,14 +348,14 @@ module.exports=async(page,capture)=>{
  assert.equal(removeBody,null,'removal without a reason is not sent');
  await linksForm.getByLabel(/^Reason/).fill('Runbook moved to the new wiki');
  await linksForm.getByRole('button',{name:'Remove Restore <web> tier'}).click();
- await linksForm.getByText('No linked tickets or recovery procedures.').waitFor();
+ await linksForm.getByText('No linked detections, tickets or recovery procedures.').waitFor();
  assert.deepEqual(removeBody,{method:'DELETE',reason:'Runbook moved to the new wiki',expected_revision:3});
  await page.unroute(caseUrl+'case/links');await page.unroute(caseUrl+'case/links/link-1');
  const noteForm=page.locator('#incident-note-form');
  await noteForm.locator('[name=note]').fill('Hash matches a known test file.');
  await noteForm.getByRole('button',{name:'Add note'}).click();
  await noteForm.locator('[role=status]').filter({hasText:'Note added'}).waitFor();
- assert.deepEqual(noteBody,{note:'Hash matches a known test file.'});
+ assert.deepEqual(noteBody,{note:'Hash matches a known test file.',category:'observation'});
  await page.locator('#close-modal').click();
  for(const suffix of ['case','owner','notes'])await page.unroute(caseUrl+suffix);
  await page.unroute(incidentList);

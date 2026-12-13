@@ -3,10 +3,22 @@ module.exports=async page=>{
  const host=await page.evaluate(async()=>(await (await fetch('/api/hosts')).json())[0].id);
  const base='**/api/hosts/*/security/incidents',one=base+'/record-case',records=one+'/suppressions';
  const finding={path:'/tmp/<img src=x>',sha256:'a'.repeat(64)},fingerprint_digest='b'.repeat(64);
+ let progress,link;
  let submitted,revoked,refuse=true;
  const routes=[
-  [base+'?offset=0',r=>r.fulfill({json:{items:[{id:'record-case',state:'open',updated:1,evidence:finding}],more:false}})],
+  [base+'?offset=0',r=>r.fulfill({json:{items:[{id:'record-case',state:'open',updated:1,scan_id:'original',evidence:finding}],more:false}})],
   [one+'/case',r=>r.fulfill({json:{owner:'admin',revision:1}})],
+  [one+'/case/progress',r=>{
+   progress=r.request().postDataJSON();
+   return r.fulfill({json:{revision:2,progress:'patched'}});
+  }],
+  ['**/api/security/indicators/*?offset=0',r=>r.fulfill({json:{items:[
+   {id:'record-case'},{id:'other',host_id:host,path:'<img src=x>',scan_id:'scan-2'}
+  ]}})],
+  [one+'/case/detections',r=>{
+   link=r.request().postDataJSON();
+   return r.fulfill({json:{revision:3,progress:'patched',links:[{id:'ref',kind:'detection',host_id:host,scan_id:'scan-2',source_scan_id:'original',incident_id:'other',evidence_digest:'x',source_digest:'y'}]}});
+  }],
   [records+'?include_evidence=true',r=>r.fulfill({json:{finding,fingerprint_digest,as_of:1700000000,items:[{verified:false}]}})],
   [records,r=>{
    submitted=r.request().postDataJSON();
@@ -22,6 +34,20 @@ module.exports=async page=>{
   for(const pair of routes)await page.route(...pair);
   await page.goto(new URL('/#servers/'+encodeURIComponent(host)+'/security',page.url()).href);
   await page.locator('#security-incidents').getByRole('button',{name:'Incident case'}).click();
+  const work=page.locator('#case-work');
+  await work.locator('summary').click();
+  await work.getByLabel('What did you change').fill('Installed the fix');
+  await work.getByRole('button',{name:'Record progress'}).click();
+  await work.getByText('Progress recorded.').waitFor();
+  assert.deepEqual(progress,{progress:'patched',scan_id:'original',expected_revision:1,expected_updated:1,reason:'Installed the fix'});
+  await work.getByLabel('Milestone').selectOption('verified_recovered');
+  await work.getByRole('button',{name:'Search recorded scans'}).click();
+  await work.getByLabel('Why are these related?').fill('Same file hash');
+  assert.equal(await work.locator('img').count(),0);
+  await work.getByRole('button',{name:'Link detection'}).click();
+  await page.getByRole('button',{name:'Remove detection'}).waitFor();
+  assert.deepEqual(link,{scan_id:'original',expected_revision:2,related_host:host,related_scan:'scan-2',related_id:'other',reason:'Same file hash'});
+  await work.locator('summary').click();
   const panel=page.locator('#incident-records');
   await panel.locator('summary').first().click();
   await panel.getByText(/failed verification/).waitFor();

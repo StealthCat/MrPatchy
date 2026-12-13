@@ -4787,7 +4787,45 @@ class IncidentCaseLinkRemoval(BaseModel):
     reason:str=Field(min_length=10,max_length=4000)
     expected_revision:int=Field(ge=0)
 
+class CaseEvidenceEdit(IncidentCaseLinkRemoval):
+    scan_id:str=Field(min_length=1,max_length=36)
+
+
+class IncidentDetectionLink(CaseEvidenceEdit):
+    related_host:str=Field(min_length=1,max_length=36)
+    related_id:str=Field(pattern=r'^[a-f0-9]{64}$')
+    related_scan:str=Field(min_length=1,max_length=36)
+
+
+class IncidentProgress(CaseEvidenceEdit):
+    expected_updated:float=Field(gt=0,allow_inf_nan=False)
+    progress:str=Field(pattern=r'^(investigating|patched|verified_recovered)$')
+
+
+def save_case_evidence(host_id,incident_id,body,user,write):
+    with host_change(host_id,allow_quarantined=True),Session() as s:
+        row=s.get(incidents.Incident,incident_id,with_for_update=True)
+        if not row or row.host_id!=host_id:raise HTTPException(404,'Incident not found')
+        try:write(s,row,body,user['username'])
+        except LookupError as e:raise HTTPException(404,str(e))
+        except incidents.CaseRevisionConflict as e:raise HTTPException(409,str(e))
+        except ValueError as e:raise HTTPException(422,str(e))
+        s.commit()
+        return incidents.case_state(s,row)
+
+
+@app.post('/api/hosts/{host_id}/security/incidents/{incident_id}/case/detections')
+def security_case_detection(host_id:str,incident_id:str,body:IncidentDetectionLink,user=Depends(admin_user)):
+    return save_case_evidence(host_id,incident_id,body,user,incidents.link_detection)
+
+
+@app.put('/api/hosts/{host_id}/security/incidents/{incident_id}/case/progress')
+def security_case_progress(host_id:str,incident_id:str,body:IncidentProgress,user=Depends(admin_user)):
+    return save_case_evidence(host_id,incident_id,body,user,incidents.record_progress)
+
+
 class IncidentNote(BaseModel):
+    category:str=Field(default='observation',pattern=r'^(observation|hypothesis|action|verification)$')
     note:str=Field(min_length=1,max_length=4000)
 
 @app.get('/api/hosts/{host_id}/security/incidents/{incident_id}/case')
@@ -4887,7 +4925,7 @@ def security_incident_note(host_id:str,incident_id:str,body:IncidentNote,user=De
         with Session() as s:
             row=s.get(incidents.Incident,incident_id)
             if not row or row.host_id!=host_id:raise HTTPException(404,'Incident not found')
-            try:incidents.add_note(s,row,body.note,user['username'])
+            try:incidents.add_note(s,row,body.note,user['username'],body.category)
             except ValueError as e:raise HTTPException(422,str(e))
             s.commit();return {'recorded':True}
 
