@@ -1,3 +1,7 @@
+## 1.275.0 — 2026-12-13
+
+1. [PR #3078](https://github.com/StealthCat/MrPatchy/pull/3078) — Link specific scan revisions across incident cases and record investigator notes by category. Track manual patch and recovery verification independently from incident status. A repeat detection starts a fresh investigation.
+
 ## 1.274.0 — 2026-12-13
 
 1. [PR #3076](https://github.com/StealthCat/MrPatchy/pull/3076) — Apply expiring scanner exceptions to exact findings on named servers. Keep the open case, evidence and deadline reminders visible. Restore attention on changed evidence, expiry, invalid records or revocation.
