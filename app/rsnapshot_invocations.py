@@ -38,8 +38,8 @@ Otherwise each run's level is ``not_checked`` with a named reason.
 Cron runs each command with ``/bin/sh -c`` (or the crontab's ``SHELL``). Only a plain command of
 literal words, optional ``VAR=value`` prefixes and simple redirections is understood. Anything else that
 mentions rsnapshot (pipes, lists, substitutions, wrappers such as ``nice``) is ``unknown`` with a named
-reason, never "does not run rsnapshot". Scripts run by ``run-parts`` or by a job, and systemd timers,
-are not read; they are stated gaps.
+reason, never "does not run rsnapshot". Scripts run by ``run-parts`` or by a job remain unobserved.
+Timer observations are displayed separately by the inventory view.
 
 It performs no I/O, never runs anything and never authorizes a response action.
 """
@@ -64,7 +64,7 @@ MAX_LEVELS_SHOWN = 64
 NOT_OBSERVED = (
     'Scripts that cron runs through run-parts (/etc/cron.daily and similar) or that a job calls are not read, '
     'so rsnapshot started from inside them is not listed.',
-    'systemd timers and services that start rsnapshot are not evaluated.',
+    'Cron counts exclude timer triggers. Arbitrary timer targets are not evaluated.',
     'Whether the rsnapshot program exists, and which file a bare rsnapshot resolves to on PATH, is not observed.',
     'Levels require an observed configuration. Other validate_config_file exits (no backup point, '
     'no_create_root without snapshot_root) and lock-file contention are not evaluated.',

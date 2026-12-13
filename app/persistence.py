@@ -1770,6 +1770,25 @@ def rsnapshot_include_path(value):
     return value
 
 
+def validate_rsnapshot_timers(inventory):
+    timers=inventory['rsnapshot_timers']
+    bad=ValueError('Invalid rsnapshot timer evidence')
+    if (not isinstance(timers,list) or len(timers)>16
+            or not any(e['path']==RSNAPSHOT_CONF and e['kind']=='regular' for e in inventory['entries'])):
+        raise bad
+    seen=set()
+    for row in timers:
+        if not isinstance(row,dict) or set(row)!={'timer','service','active','account','level'}:raise bad
+        if row['active'] is not None and type(row['active']) is not bool:raise bad
+        for key,pattern in (('timer',r'[a-zA-Z0-9_@.:-]{1,181}\.timer'),
+                            ('service',r'rsnapshot[A-Za-z0-9_@.:-]{0,180}\.service'),
+                            ('level',r'[A-Za-z0-9_]{1,32}'),('account',r'[a-zA-Z_][a-zA-Z0-9_-]{0,31}')):
+            if key in ('level','account') and row[key] is None:continue
+            if not isinstance(row[key],str) or not re.fullmatch(pattern,row[key]):raise bad
+        if row['timer'] in seen or (row['level'] is None and row['account'] is not None):raise bad
+        seen.add(row['timer'])
+
+
 def rsnapshot_alternate_paths(entries):
     """Only direct absolute invocations using conventional rsnapshot configuration names."""
     found=set()
@@ -2809,6 +2828,7 @@ def validate(inventory,*,entry_limit=None):
         validate_cloud_init_scripts(inventory['cloud_init_scripts'], scope)
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
     if 'dkms_tree' in inventory:validate_dkms_tree(inventory['dkms_tree'],scope)
+    if 'rsnapshot_timers' in inventory:validate_rsnapshot_timers(inventory)
     if 'rsnapshot_alternates' in inventory:
         alternates=inventory['rsnapshot_alternates']
         if (not isinstance(alternates,list) or not 1<=len(alternates)<=4
