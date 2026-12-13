@@ -1,3 +1,7 @@
+## 1.276.0 — 2026-12-13
+
+1. [PR #3080](https://github.com/StealthCat/MrPatchy/pull/3080) — Review TuneD script order, arguments, conditions and local package evidence. Resolve definite recommendations and flag missing host facts without running scripts or helpers.
+
 ## 1.275.0 — 2026-12-13
 
 1. [PR #3078](https://github.com/StealthCat/MrPatchy/pull/3078) — Link specific scan revisions across incident cases and record investigator notes by category. Track manual patch and recovery verification independently from incident status. A repeat detection starts a fresh investigation.
