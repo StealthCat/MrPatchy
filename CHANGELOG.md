@@ -1,3 +1,7 @@
+## 1.253.0 — 2026-12-13
+
+1. [PR #3031](https://github.com/StealthCat/MrPatchy/pull/3031) — Add read-only native nftables summaries to server posture. Keep unresolved policy and boot attribution explicit, discard rule text and use the existing review workflow.
+
 ## 1.252.0 — 2026-12-13
 
 1. [PR #3029](https://github.com/StealthCat/MrPatchy/pull/3029) — Add an audited request, independent review and removal workflow for one server and failing rule. Renewed evidence or expiration reopens the finding. Original compliance states remain visible.
