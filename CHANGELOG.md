@@ -1,3 +1,7 @@
+## 1.243.0 — 2026-12-13
+
+1. [PR #3011](https://github.com/StealthCat/MrPatchy/pull/3011) — Show whether collectd selected a captured configuration, resolve directly included files under separately selected collectd paths, and add local RPM comparisons and bounded program categories for manual review.
+
 ## 1.242.0 — 2026-12-13
 
 1. [PR #3009](https://github.com/StealthCat/MrPatchy/pull/3009) — Preserve D-Bus system service precedence during saved directory walks. Show local package comparisons in Startup Files and give manual reviews the activation route without passing service commands.
