@@ -6,10 +6,10 @@ WORKDIR /build
 COPY requirements.txt requirements.lock requirements-build.lock ./
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
-# Build inputs for sdist-only runtime packages come from their own hash-pinned lock.
+# Build inputs for the offline zstandard build come from their own hash-pinned lock.
 RUN pip install --no-cache-dir --require-hashes --only-binary=:all: -r requirements-build.lock
 # Online steps fetch bytes only, so no PEP 517 build hook runs while networking is enabled:
-# every other runtime package as a hash-checked wheel, and the sdist-only zstandard archive
+# every other runtime package as a hash-checked wheel, and the zstandard source archive
 # as raw bytes checked against its requirements.lock hashes. The offline install below then
 # builds and installs with networking disabled so nothing outside the two locks can be resolved.
 RUN python -c "import pathlib,re; lock=pathlib.Path('requirements.lock').read_text(); pathlib.Path('requirements-wheels.lock').write_text(re.sub(r'(?ms)^zstandard==.*?(?=^\S|\Z)','',lock))"
