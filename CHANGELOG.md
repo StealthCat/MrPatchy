@@ -1,3 +1,7 @@
+## 1.293.0 — 2026-12-13
+
+1. [PR #3115](https://github.com/StealthCat/MrPatchy/pull/3115) — Show configuration package evidence in Startup Files and include only classification and basis in advisory review. Reject mismatched paths and mixed backends. Preserve unknown results on timeout.
+
 ## 1.292.0 — 2026-12-13
 
 1. [PR #3113](https://github.com/StealthCat/MrPatchy/pull/3113) — Require a usable second observation before treating an existing failure as unchanged. Bind sanitized samples to the host, job and reviewed definition digest. Cap collection at 200 seconds and baseline age at five minutes. Preserve ordinary patch completion and recovery holds.
