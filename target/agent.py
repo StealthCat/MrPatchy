@@ -1010,7 +1010,22 @@ class EbpfStatus:
         if self.current!=(state,instance):self.current=(state,instance);self.since=time.time()
         atomic(ROOT/'ebpf-status.json',{'state':state,**({'instance':instance} if instance else {}),'since':self.since,**extra})
 
-def ebpf_loop():
+class CollectorStop:
+    requested=False
+
+    def request(self,signum,frame):
+        # Signal handlers may interrupt locks, SQLite or a file write.
+        self.requested=True
+
+    def pause(self,seconds):
+        deadline=time.monotonic()+seconds
+        while not self.requested:
+            remaining=deadline-time.monotonic()
+            if remaining<=0:return
+            time.sleep(min(.25,remaining))
+
+
+def ebpf_loop(stop=None):
     """Optional kernel exec events. BPF attachment failures are visible, not silently ignored."""
     import shutil
     program='tracepoint:sched:sched_process_exec { printf("%d\\t%d\\t%s\\n", pid, uid, str(args->filename)); }'
@@ -1018,14 +1033,16 @@ def ebpf_loop():
     # persisting fault is re-reported by the new run.
     retire_ebpf_diagnostic('collector-restart')
     status=EbpfStatus()
-    while True:
+    pause=stop.pause if stop else time.sleep
+    while not (stop and stop.requested):
         config_path=ROOT/'observability.json'
         config=json.loads(config_path.read_text()) if config_path.exists() else {}
         if not config.get('ebpf'):
-            retire_ebpf_diagnostic('disabled');status('disabled');time.sleep(5);continue
+            retire_ebpf_diagnostic('disabled');status('disabled');pause(5);continue
         if not shutil.which('bpftrace'):
-            status('unavailable',error='Install bpftrace and kernel BPF support');time.sleep(30);continue
+            status('unavailable',error='Install bpftrace and kernel BPF support');pause(30);continue
         instance=uuid.uuid4().hex
+        selector=process=None
         try:
             process=subprocess.Popen(['bpftrace','-q','-f','json','-B','line','-e',program],stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0)
             def diagnostics(stream=process.stderr,run=instance):
@@ -1036,9 +1053,20 @@ def ebpf_loop():
             import selectors
             selector=selectors.DefaultSelector();selector.register(process.stdout,selectors.EVENT_READ)
             pending=b'';ended=False;hash_cache={};last_status=0.0
+            deadline=None
             while not ended:
-                current=json.loads(config_path.read_text()) if config_path.exists() else {}
-                if not current.get('ebpf'):process.terminate();break
+                if stop and stop.requested:
+                    if deadline is None:
+                        deadline=time.monotonic()+5
+                        if process.poll() is None:process.terminate()
+                    if time.monotonic()>=deadline:
+                        record_ebpf_diagnostic(instance,b'Shutdown drain timed out. Unread events may be lost.')
+                        if process.poll() is None:process.kill()
+                        pending=b''  # Keep the timeout diagnostic even for a partial frame.
+                        break
+                else:
+                    current=json.loads(config_path.read_text()) if config_path.exists() else {}
+                    if not current.get('ebpf'):process.terminate();break
                 for key,_ in selector.select(1):
                     chunk=os.read(key.fd,65536)
                     if not chunk:ended=True;break
@@ -1060,14 +1088,18 @@ def ebpf_loop():
                             # Rewrite the fsynced status file about once a second, not per event.
                             if status.current!=('active',instance) or time.monotonic()-last_status>=1:
                                 status('active',instance,last_event=time.time());last_status=time.monotonic()
-            selector.close()
+            if pending:
+                record_ebpf_diagnostic(instance,b'Incomplete trailing bpftrace record discarded.')
             try:process.wait(timeout=5)
             except subprocess.TimeoutExpired:process.kill();process.wait()
-            if process.returncode:status('unavailable',instance,error='bpftrace exited '+str(process.returncode))
+            if process.returncode and deadline is None:status('unavailable',instance,error='bpftrace exited '+str(process.returncode))
         except Exception as e:
-            if 'process' in locals() and process.poll() is None:process.kill();process.wait()
+            if process is not None and process.poll() is None:process.kill();process.wait()
             status('error',instance,error=str(e)[:2000])
-        time.sleep(5)
+        finally:
+            if selector is not None:selector.close()
+            if process is not None:process.stdout.close()
+        pause(5)
 
 def main():
     # Load the bridge once, before any thread starts. atomic() writes through it,
@@ -1077,10 +1109,30 @@ def main():
     except Exception as error:
         raise SystemExit('Mr Patchy collector cannot load the bridge module: %s: %s'%(type(error).__name__,error))
     ROOT.mkdir(exist_ok=True)
-    import threading
-    threading.Thread(target=ebpf_loop,daemon=True).start()
+    import signal
+    stop=CollectorStop()
+    collector=threading.Thread(target=ebpf_loop,args=(stop,),daemon=True)
+    previous={}
+    try:
+        for sig in (signal.SIGTERM,signal.SIGINT):
+            previous[sig]=signal.signal(sig,stop.request)
+        collector.start()
+        collect_until_stopped(stop)
+    finally:
+        stop.requested=True
+        try:
+            if collector.is_alive():
+                collector.join(timeout=12)
+                if collector.is_alive():
+                    atomic(ROOT/'collector-error.json',{'error':'Shutdown timed out. Uncommitted events may be lost.','at':time.time()})
+                    raise SystemExit(1)
+        finally:
+            for sig,handler in previous.items():signal.signal(sig,handler)
+
+
+def collect_until_stopped(stop):
     cache = {}; hashes = {}; metadata = {}; next_hash = 0; next_inventory = 0
-    while True:
+    while not stop.requested:
         started = time.monotonic()
         try:
             if started >= next_hash:
@@ -1093,15 +1145,17 @@ def main():
                         metadata[p]={key:found[key] for key in ('uid','gid','mode')}
                     except (OSError,ValueError) as e: hashes[p] = 'ERROR: '+str(e)
                 hashed_at = time.time(); next_hash = started+300
+            if stop.requested:break
             procs, errors = collect(cache)
             spool(procs,time.time())
+            if stop.requested:break
             atomic(ROOT/'telemetry.json', telemetry_snapshot(hashed_at,hashes,metadata,procs,errors))
-            if started >= next_inventory:
+            if not stop.requested and started >= next_inventory:
                 atomic(ROOT/'inventory.json', inventory()); next_inventory = started+300
             (ROOT/'collector-error.json').unlink(missing_ok=True)
         except Exception as e:
             atomic(ROOT/'collector-error.json', {'error':str(e),'at':time.time()})
-        time.sleep(max(0.1, 30-(time.monotonic()-started)))
+        stop.pause(max(0.1, 30-(time.monotonic()-started)))
 
 SCAN_EXCLUDED = ('/proc','/sys','/dev','/run','/var/lib/mrpatchy-quarantine','/var/lib/mrpatchy-evidence','/var/lib/mrpatchy-process-response','/var/lib/mrpatchy-repair-staging')
 SCAN_MAX_ENTRIES = 10000
