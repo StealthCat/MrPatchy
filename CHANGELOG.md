@@ -1,3 +1,7 @@
+## 1.264.0 — 2026-12-13
+
+1. [PR #3053](https://github.com/StealthCat/MrPatchy/pull/3053) — Complete in-progress process collection and spool transactions, stop the trace child and bound the pipe drain. Record timeout and incomplete-frame diagnostics.
+
 ## 1.263.0 — 2026-12-13
 
 1. [PR #3051](https://github.com/StealthCat/MrPatchy/pull/3051) — Sample the database and three named SQLite companions, show fresh coverage and flag exhausted reserves even with an empty queue. Transient and compaction files remain outside the sample.
