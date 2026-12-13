@@ -2415,7 +2415,7 @@ def startup_package_queries(groups, deadline):
 def trim_startup_packages(report):
     """Optional package observations must never displace the file inventory."""
     inventory = report['persistence']
-    for key in ('collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
+    for key in ('gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
         if key in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory[key]
 
@@ -5218,6 +5218,80 @@ _CD_BOOLS = (('true',True),('yes',True),('on',True),('false',False),('no',False)
 _CD_BLANK = ' \t\b'
 
 
+GDM_CONFIGS=('/etc/gdm/custom.conf','/etc/gdm3/custom.conf','/etc/gdm3/daemon.conf')
+GDM_KEYS={'daemon/WaylandEnable','daemon/XorgEnable','daemon/PreferredDisplayServer',
+          'daemon/RemoteLoginEnable','xdmcp/Enable','xdmcp/ShowLocalGreeter'}
+
+
+def gdm_settings(data):
+    """Strict GKeyFile subset matching the controller. Never return free-form values."""
+    if len(data)>262144:
+        return None
+    try:
+        lines=data.decode('utf8').split('\n')
+    except UnicodeError:
+        return None
+    if len(lines)>4096:
+        return None
+    result={}
+    group=None
+    for line in lines:
+        if any(ord(c)<32 and c!='\t' for c in line):
+            return None
+        body=line.strip(' \t')
+        if not body or body.startswith('#'):
+            continue
+        if body.startswith('['):
+            match=re.fullmatch(r'\[([^\[\]\x00-\x1f\x7f]+)\]',body)
+            if not match:
+                return None
+            group=match[1]
+            continue
+        key,sep,value=line.lstrip(' \t').partition('=')
+        key=key.rstrip(' \t')
+        value=value.lstrip(' \t')
+        if (group is None or not sep or not re.fullmatch(r'[A-Za-z0-9-]+(?:\[[A-Za-z0-9_.@-]+\])?',key)
+                or value!=value.rstrip(' \t') or '\\' in value):
+            return None
+        name=group+'/'+key
+        if name not in GDM_KEYS:
+            continue
+        if key=='PreferredDisplayServer':
+            result[name]=value if value in ('wayland','legacy-xorg','xorg','none') else 'invalid'
+        else:
+            result[name]=value.lower() if value.lower() in ('true','false','1','0') else 'invalid'
+    return result
+
+
+def gdm_runtime(deadline):
+    """Read the fixed runtime override only. Never traverse a symlink or open a device."""
+    if time.monotonic()>=deadline:
+        return None
+    before=None
+    try:
+        with scan_root(Path('/run/gdm')) as parent:
+            before=os.stat('custom.conf',dir_fd=parent,follow_symlinks=False)
+            if not stat.S_ISREG(before.st_mode) or before.st_size>262144:
+                return None
+            fd=os.open('custom.conf',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=parent)
+            try:
+                def stamp(s):
+                    return s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns
+                if stamp(os.fstat(fd))!=stamp(before):
+                    return None
+                data=os.read(fd,262145)
+                after=os.stat('custom.conf',dir_fd=parent,follow_symlinks=False)
+                if len(data)==before.st_size and stamp(after)==stamp(before)==stamp(os.fstat(fd)):
+                    return gdm_settings(data)
+            finally:
+                os.close(fd)
+    except FileNotFoundError:
+        return {} if before is None else None
+    except OSError:
+        return None
+    return None
+
+
 def collectd_extra(path, scope):
     """Recognize separately selected collectd configuration without following an Include."""
     parts = path.split('/')
@@ -6814,6 +6888,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         if lighttpd and content is None:content=bytearray()
         postgresql=cron_jobs and postgresql_reads(str(path))
         if postgresql and content is None:content=bytearray()
+        display=cron_jobs and str(path) in GDM_CONFIGS
+        if display and content is None:content=bytearray()
         collectd=cron_jobs and (collectd_reads(str(path)) or collectd_extra(str(path),paths))
         if collectd and content is None:content=bytearray()
         dhcpd=cron_jobs and str(path) in (DHCPD_CONF,DHCPD_LTSP['4'])
@@ -6921,6 +6997,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 row['lighttpd']=parse_lighttpd(bytes(content),deadline)
             if postgresql and row['kind']=='regular':
                 row['postgresql']=parse_postgresql(bytes(content),str(path))
+            if display and row['kind']=='regular':
+                row['gdm_settings']=gdm_settings(bytes(content))
             if collectd and row['kind']=='regular':
                 row['collectd']=parse_collectd(bytes(content),deadline)
             if dhcpd and row['kind']=='regular':
@@ -7114,6 +7192,13 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
     if 'cloud_init_scripts' in report:
         report['cloud_init_host']=cloud_init_context(deadline,_bridge().rpm_backend(),startup_md5.get('cloud_init'))
     if cron_jobs:
+        gdm={e['path'] for e in report['entries'] if e['kind']=='regular'
+             and e['path'].startswith(('/etc/gdm/','/etc/gdm3/'))}
+        if gdm:
+            info={'runtime':gdm_runtime(deadline)}
+            if _bridge().rpm_backend():
+                info['rpm']=startup_rpm_package('gdm',gdm,deadline)
+            report['gdm_host']=info
         configs={e['path'] for e in report['entries'] if 'collectd' in e}
         if configs:
             host=collectd_process(configs, deadline)

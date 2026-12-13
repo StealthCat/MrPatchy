@@ -48,7 +48,7 @@ def file_review(s, host_id, inventory):
         from .startup_inventory import ifplugd_evidence_view
         origins = {f['path']: f for f in ifplugd_evidence_view(inventory)['files']}
     packages = {}
-    if reviewed['coverage'] != 'unavailable' and ('rpm' in inventory.get('collectd_host', {}) or 'dbus_host' in inventory or 'startup_dpkg' in inventory or 'rpm' in inventory.get('fail2ban_host', {}) or 'rpm' in inventory.get('cloud_init_host', {}) or 'rpm' in inventory.get('ipsec_host', {})):
+    if reviewed['coverage'] != 'unavailable' and ('rpm' in inventory.get('gdm_host', {}) or 'rpm' in inventory.get('collectd_host', {}) or 'dbus_host' in inventory or 'startup_dpkg' in inventory or 'rpm' in inventory.get('fail2ban_host', {}) or 'rpm' in inventory.get('cloud_init_host', {}) or 'rpm' in inventory.get('ipsec_host', {})):
         from . import startup_packages
         packages, _ = startup_packages.evaluate(inventory)
     tables = {}
@@ -89,6 +89,18 @@ def file_review(s, host_id, inventory):
                     programs.append({'kind':program['kind'],'line':program['line'],
                                   'selection':view['selection'],'configured_start':program['starts'],
                                   'root_group':program.get('runs_with_root_group')})
+    login_scripts = {}
+    if reviewed['coverage'] != 'unavailable' and 'gdm_host' in inventory:
+        from .startup_inventory import GDM_CONFDIRS, gdm_view
+        for directory in GDM_CONFDIRS:
+            view = gdm_view(inventory, directory)
+            if not view:
+                continue
+            for phase in view['phases']:
+                for script in phase['scripts']:
+                    login_scripts[script['path']] = {
+                        'phase':phase['phase'], 'failure_aborts_login':phase['failure_aborts_login'],
+                        'phase_possible':view['display']['phases'][phase['phase']]['can_run']}
     activation = {}
     if reviewed['coverage'] != 'unavailable' and 'dbus_service_order' in inventory:
         from .startup_inventory import dbus_system_view
@@ -119,6 +131,8 @@ def file_review(s, host_id, inventory):
             compact['fail2ban'] = action_review(jail_view, item['path'])
         if item['path'] in collectd:
             compact['collectd_programs'] = collectd[item['path']]
+        if item['path'] in login_scripts and len(item['path']) <= 512:
+            compact['gdm_script'] = login_scripts[item['path']]
         if item['path'] in activation and len(item['path']) <= 512:
             compact['dbus_system'] = activation[item['path']]
         if item['path'] in hooks and len(item['path']) <= 512:

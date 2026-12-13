@@ -55,7 +55,7 @@ def test_startup_section_indexes_contract_issues_in_order():
     for row in rows:
         assert len(row) == 6, row[0]
         issue = row[0].split(']')[0][2:]
-        delivered = {'1263': '3001', '1271': '3003', '1377': '2991', '1390': '2997', '1551': '3011', '1624': '3005', '1874': '3009'}
+        delivered = {'1263': '3001', '1271': '3003', '1377': '2991', '1390': '2997', '1405': '3013', '1551': '3011', '1624': '3005', '1874': '3009'}
         if issue in delivered:
             assert row[2] == 'Delivered'
             assert delivered[issue] in {number for number, _, _ in PR.findall(row[3])}
@@ -102,7 +102,7 @@ def test_newly_connected_evaluators_have_runtime_calls_and_release_evidence():
         ('1874', 'dbus_system_activation.assess(', '2127'),
     ):
         assert call in evaluation
-        assert rows[issue][2] == ('Delivered' if issue in ('1271', '1874') else 'Partial')
+        assert rows[issue][2] == ('Delivered' if issue in ('1271', '1405', '1874') else 'Partial')
         assert pr in {number for number, _, _ in PR.findall(rows[issue][3])}
 
 

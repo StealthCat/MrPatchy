@@ -1892,6 +1892,18 @@ COLLECTD_NUMBER=re.compile(r'[+-]?[0-9]*\.[0-9]+(?:[eE][+-][0-9]+)?|0[xX][0-9a-f
 COLLECTD_KEY=re.compile(r'[0-9A-Za-z_]+')
 
 
+def validate_gdm_settings(settings):
+    from .gdm_config import KEYS
+    if settings is None:
+        return
+    if not isinstance(settings,dict) or set(settings)-KEYS.keys():
+        raise ValueError('Invalid GDM settings')
+    for name,value in settings.items():
+        allowed=('wayland','legacy-xorg','xorg','none') if KEYS[name][0]=='s' else ('true','false','0','1')
+        if value!='invalid' and value not in allowed:
+            raise ValueError('Invalid GDM setting')
+
+
 def collectd_extra(path, scope):
     """Recognize separately selected collectd configuration without following an Include."""
     parts = path.split('/')
@@ -2622,6 +2634,10 @@ def validate(inventory,*,entry_limit=None):
         if 'git_config_includes' in row:
             if 'git_config' not in row:raise ValueError('git configuration includes require parsed git configuration entries')
             validate_git_config_includes(row['git_config_includes'],row['git_config'],path)
+        if 'gdm_settings' in row:
+            if row['kind']!='regular' or path not in ('/etc/gdm/custom.conf','/etc/gdm3/custom.conf','/etc/gdm3/daemon.conf'):
+                raise ValueError('Unbound GDM settings')
+            validate_gdm_settings(row['gdm_settings'])
         if 'collectd' in row:
             if row['kind']!='regular':raise ValueError('collectd items require a regular file')
             validate_collectd(row['collectd'],path,scope)
@@ -2674,6 +2690,17 @@ def validate(inventory,*,entry_limit=None):
 
 
     if 'lighttpd_dpkg' in inventory:validate_lighttpd_dpkg(inventory['lighttpd_dpkg'],entries)
+    if 'gdm_host' in inventory:
+        host=inventory['gdm_host']
+        paths={e['path'] for e in entries if e['kind']=='regular' and e['path'].startswith(('/etc/gdm/','/etc/gdm3/'))}
+        if not paths or not isinstance(host,dict) or set(host)-{'rpm'}!={'runtime'}:
+            raise ValueError('Invalid GDM host evidence')
+        validate_gdm_settings(host['runtime'])
+        records=host.get('rpm')
+        if ('rpm' in host and 'startup_dpkg' in inventory) or (records is not None and (
+                not isinstance(records,dict) or len(records)>512 or set(records)-paths or any(
+                    v is not None and (not isinstance(v,str) or not re.fullmatch('[a-f0-9]{64}',v)) for v in records.values()))):
+            raise ValueError('Invalid GDM package evidence')
     if 'collectd_host' in inventory:
         host=inventory['collectd_host']
         configs={e['path'] for e in entries if 'collectd' in e}

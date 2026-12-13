@@ -6,7 +6,7 @@ module.exports=async(page,capture)=>{
  const host=await page.evaluate(async()=>(await(await fetch('/api/hosts')).json())[0].id);
  const row=(path,mechanism,label,extra)=>({path,mechanism,mechanism_label:label,kind:'regular',uid:0,gid:0,mode:493,sha256:'d'.repeat(64),change:'not_compared',jobs_state:'not_crontab',...extra});
  const handler=route=>route.fulfill({json:{inspection_id:'gdm-receipt',created:Date.now()/1000,state:'incomplete',baseline_state:'not_compared',digest:'gdm-digest',
-  items:[row('/etc/gdm/PostSession/Default','gdm','GDM configuration',{mode:420,gdm:VIEWS.bad}),row('/etc/gdm3/Init/Default','gdm3','GDM configuration (Debian family)',{gdm:VIEWS.ok}),row('/etc/gdm3/custom.conf','gdm3','GDM configuration (Debian family)',{mode:420})],
+  items:[row('/etc/gdm/PostSession/Default','gdm','GDM configuration',{mode:420,gdm:VIEWS.bad}),row('/etc/gdm3/Init/Default','gdm3','GDM configuration (Debian family)',{gdm:{...VIEWS.ok,display:{server:'legacy-xorg',init:true,xdmcp:null,settings:{'daemon/WaylandEnable':{value:false,source:'runtime_conf'}}}}}),row('/etc/gdm3/custom.conf','gdm3','GDM configuration (Debian family)',{mode:420})],
   total:3,more:false,cron:{files:0,jobs:0,unparsed:0,truncated:false,not_reported:0},scope:['/etc/gdm3','/etc/gdm'],
   catalog:[{id:'gdm3',label:'GDM configuration (Debian family)',observed_files:2}],missing_roots:[],skipped:1,gaps:['GDM gap'],note:'Bounded stored metadata.'}});
  await page.route('**/api/hosts/*/security/startup-inventory?*',handler);
@@ -14,6 +14,9 @@ module.exports=async(page,capture)=>{
   await page.goto(new URL('/#servers/'+host+'/startup/files',page.url()).href);await page.locator('#startup-file-items').waitFor();
   await page.getByRole('heading',{name:'GDM login scripts in /etc/gdm3 (5)',exact:true}).waitFor();
   const ok=page.locator('article.startup-file').nth(1);
+  assert.match(await ok.innerText(),/Init phase possible\s+Yes/);
+  assert.match(await ok.innerText(),/XDMCP displays possible\s+Unknown/);
+  assert.match(await ok.innerText(),/false · runtime_conf/);
   const table=await ok.locator('.startup-gdm-scripts').innerText();
   // #2316: GDM 46.2 runs Init only for a legacy Xorg display it starts itself; XDMCP stays on the PreSession remote-host row.
   assert.match(table,/Init: when gdm starts a legacy Xorg display server \(never XDMCP or user-display-server sessions\)\s+\/etc\/gdm3\/Init\/Default\s+Any display or host without its own qualifying script\s+root \(USER gdm\)\s+Ignored/);
