@@ -373,7 +373,11 @@ window.NotificationShell=(()=>{
   const article=element('article','card notification-center-item'+(item.read?' is-read':''));article.dataset.severity=item.severity||'info';
   article.dataset.eventId=item.id;
   const meta=element('div','notification-meta');meta.append(element('span','notification-severity',item.severity||'info'),element('span','',readableSource(item.source)));
-  if(item.host_id)meta.append(element('span','',hostName(item.host_id)));
+  if(item.host_id){
+   const host=element('span','',hostName(item.host_id));
+   if(typeof hostUpgradeBadge==='function')host.insertAdjacentHTML('beforeend',hostUpgradeBadge(item.host_id));
+   meta.append(host);
+  }
   if(item.lifecycle==='resolved')meta.append(element('span','notification-resolved','resolved'));
   if(item.dismissed)meta.append(element('span','notification-dismissed','dismissed'));
   const stamp=element('time','',Number.isFinite(item.created)?new Date(item.created*1000).toLocaleString():'Time unavailable');if(Number.isFinite(item.created))stamp.dateTime=new Date(item.created*1000).toISOString();meta.append(stamp);
