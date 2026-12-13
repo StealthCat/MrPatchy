@@ -531,7 +531,7 @@ def _definition_files(fs: _FS, kind: str, name: str) -> list[str]:
     return _config_files(fs, posixpath.join(kind, name))
 
 
-def _jail(cfg: _Parser, fs: _FS, name: str, any_filter: list[bool]) -> dict[str, Any]:
+def _jail(cfg: _Parser, fs: _FS, name: str, any_filter: list[bool], resolve_action=None) -> dict[str, Any]:
     first = _get_options(cfg, name, _OPTS_FIRST)
     out: dict[str, Any] = {'jail': name, 'enabled': bool(first.get('enabled')),
                            'filter': None, 'actions': [], 'status': 'not_started',
@@ -594,6 +594,13 @@ def _jail(cfg: _Parser, fs: _FS, name: str, any_filter: list[bool]) -> dict[str,
             out['definition_files'] += files
             out['actions'].append({'kind': 'command', 'name': aname, 'actname': actname,
                                    'options': aopts, 'files': files, 'runs_as': 'root'})
+            if resolve_action is not None:
+                item = out['actions'][-1]
+                resolution = resolve_action(name, act, second)
+                item['resolution'] = resolution
+                if resolution['complete']:
+                    item['files'] = resolution['files']
+                    out['definition_files'].extend(p for p in item['files'] if p not in out['definition_files'])
     except _JailDefError as exc:
         out['status'] = 'config_error'
         out['config_error'] = str(exc)
@@ -608,7 +615,7 @@ def _digest(obj: Any) -> str:
 
 
 def assess(files: Mapping[str, Any] | None, listed_dirs: Iterable[str] | None,
-           uncaptured: Mapping[str, str] | None = None, observed_trees: Iterable[str] = ()) -> dict[str, Any]:
+           uncaptured: Mapping[str, str] | None = None, observed_trees: Iterable[str] = (), *, resolve_actions=False) -> dict[str, Any]:
     """Resolve enabled fail2ban jails and their action specs.
 
     ``files`` maps absolute paths under ``/etc/fail2ban`` to captured text
@@ -632,7 +639,33 @@ def assess(files: Mapping[str, Any] | None, listed_dirs: Iterable[str] | None,
     if len(files) + len(uncaptured or ()) > MAX_FILES:
         result['gaps'].append({'code': 'too_large', 'detail': 'files', 'blocking': True})
         return result
+    listed_dirs, observed_trees = tuple(listed_dirs), tuple(observed_trees)
     fs = _FS(files, listed_dirs, uncaptured, observed_trees)
+    remaining_actions, remaining_bytes = 64, 131072
+
+    def resolve_one(jail, spec, options):
+        from . import fail2ban_actions
+        nonlocal remaining_actions, remaining_bytes
+        code = 'action_review_limit'
+        if remaining_actions and remaining_bytes > 0:
+            remaining_actions -= 1
+            action = fail2ban_actions.resolve(files, listed_dirs, jail, spec, options, uncaptured, observed_trees)
+            if action['complete'] and action['status'] == 'starts':
+                summary = {k: action[k] for k in ('complete', 'files', 'commands', 'flags', 'runtime_tags')}
+                variants = fail2ban_actions.family_templates(action)
+                if variants is None:
+                    return {'complete': False, 'reason': 'family_substitution_failed'}
+                if any(v != action['commands'] for v in variants.values()):
+                    summary['families'] = variants
+                remaining_bytes -= len(json.dumps(summary))
+                if remaining_bytes >= 0:
+                    return summary
+            elif action['gaps']:
+                code = action['gaps'][0]['code']
+            else:
+                code = 'action_config_error'
+        return {'complete': False, 'reason': code}
+
     ctx = _Ctx(fs)
     any_filter = [False]
     try:
@@ -643,7 +676,7 @@ def assess(files: Mapping[str, Any] | None, listed_dirs: Iterable[str] | None,
         for sec in [s for s in cfg.sections() if not s.startswith('KNOWN/')]:
             if sec == 'INCLUDES':
                 continue
-            jail = _jail(cfg, fs, sec, any_filter)
+            jail = _jail(cfg, fs, sec, any_filter, resolve_one if resolve_actions else None)
             result['jails'].append(jail)
             if jail['status'] == 'starts':
                 status |= 1
@@ -656,6 +689,13 @@ def assess(files: Mapping[str, Any] | None, listed_dirs: Iterable[str] | None,
         result['reader_ok'] = None
         return result
     pending = sorted({f for j in result['jails'] if j['status'] == 'starts' for f in j['definition_files']})
+    if resolve_actions:
+        pending = sorted({p for j in result['jails'] for p in (j['filter'] or {}).get('files', [])})
+        for j in result['jails']:
+            for a in j['actions']:
+                if not a.get('resolution', {}).get('complete') and len(result['gaps']) < 96:
+                    result['gaps'].append({'code': a.get('resolution', {}).get('reason', 'python_action_code'),
+                                           'detail': j['jail'] + ' / ' + a['name'], 'blocking': True})
     if pending:
         result['gaps'].append({'code': 'definitions_not_evaluated', 'detail': ', '.join(pending),
                                'blocking': True})

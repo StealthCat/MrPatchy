@@ -6,7 +6,7 @@ module.exports=async(page,capture)=>{
  const tab={complete:false,reader_ok:true,starting_jails:1,withheld_keys:2,loaded_files:['/etc/fail2ban/jail.conf','/etc/fail2ban/jail.d/<b>evil</b>.local'],
   provenance:{complete:false,total:1,review:[{path:payload,file_provenance:'custom',file_basis:'unowned',used_by:[payload],users_total:2}]},
   jails:[{jail:'sshd<script>window.__f2bInjected=true</script>',enabled:true,status:'starts',config_error:null,filter:{name:'sshd<i>f</i>',files:['/etc/fail2ban/filter.d/<u>sshd</u>.conf']},
-   actions:[{name:'iptables-multiport',kind:'command',options:{port:payload,'"><svg onload=window.__f2bInjected=true>':'ssh'},files:['/etc/fail2ban/action.d/iptables-multiport.conf']},
+   actions:[{name:'iptables-multiport',kind:'command',resolution:{complete:true,commands:{actionban:payload},families:{inet6:{actionban:'IPv6 '+payload}},flags:{actionstart_on_demand:true},runtime_tags:{actionban:['ip','<img src=x>']}},options:{port:payload,'"><svg onload=window.__f2bInjected=true>':'ssh'},files:['/etc/fail2ban/action.d/iptables-multiport.conf']},
     {name:'<em>notify</em>',kind:'python',options:{},path:'/etc/fail2ban/action.d/<s>notify</s>.py'}]},
    {jail:'apache',enabled:false,status:'not_started',config_error:null,filter:null,actions:[]}],
   gaps:[{code:'value_redacted',blocking:false,detail:'<marquee>x</marquee>'},{code:'<blink>custom_gap</blink>',blocking:true}]};
@@ -21,6 +21,11 @@ module.exports=async(page,capture)=>{
   await review.locator('summary').click();
   assert.ok((await review.innerText()).includes('Used by '+payload+' and 1 more'));
   assert.ok((await page.locator('#startup-file-items').innerText()).includes('Modified: differs from the packaged file'));
+  await page.locator('.startup-action-templates > summary').click();
+  assert.equal(await page.locator('.startup-action-templates pre').first().innerText(),payload);
+  await page.getByText('IPv6 templates',{exact:true}).click();
+  assert.equal(await page.locator('.startup-action-templates pre').last().innerText(),'IPv6 '+payload);
+  assert.ok((await table.innerText()).includes('Runtime tags · ip, <img src=x>'));
   const text=await table.innerText();
   assert.ok(text.includes('port='+payload),text);
   assert.ok(text.includes('"><svg onload=window.__f2bInjected=true>=ssh'),text);

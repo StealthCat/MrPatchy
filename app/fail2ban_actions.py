@@ -86,8 +86,8 @@ class _RecursiveTags(Exception):
 
 
 def substitute_recursive_tags(inptags: Mapping[str, Any], ignore: Iterable[str] = (),
-                              addrepl=None) -> dict[str, str]:
-    """Upstream ``substituteRecursiveTags`` without a conditional: replace
+                              addrepl=None, *, conditional="") -> dict[str, str]:
+    """Upstream ``substituteRecursiveTags`` with optional family selection: replace
     ``<tag>`` in each value by other values (or ``addrepl(tag)``), repeating
     while embedded tags keep changing. Unknown tags stay as they are."""
     ignore = set(ignore)
@@ -110,13 +110,19 @@ def substitute_recursive_tags(inptags: Mapping[str, Any], ignore: Iterable[str] 
                     continue
                 if ref == tag or seen.get(ref, 1) > MAX_TAG_REPLACE_COUNT:
                     raise _RecursiveTags(tag)
-                repl = tags.get(ref)
+                repl = tags.get(ref + '?' + conditional) if conditional else None
+                if repl is None:
+                    repl = tags.get(ref)
                 if repl is None and addrepl is not None:
                     repl = addrepl(ref)
                 if repl is None:
                     m = _TAG_CRE.search(value, m.end())
                     continue
-                value = value.replace('<%s>' % ref, str(repl))
+                token = '<%s>' % ref
+                delta = len(str(repl)) - len(token)
+                if delta > 0 and len(value) + value.count(token) * delta > MAX_OPTION_TEXT:
+                    raise fj._Unresolved('too_large', tag)
+                value = value.replace(token, str(repl))
                 if len(value) > MAX_OPTION_TEXT:
                     raise fj._Unresolved('too_large', tag)
                 seen[ref] = seen.get(ref, 0) + 1
@@ -311,3 +317,26 @@ def resolve(files: Mapping[str, Any] | None, listed_dirs: Iterable[str] | None, 
     result['digest'] = hashlib.sha256(json.dumps(
         {k: result[k] for k in ('jail', 'action', 'files', 'stream')}, sort_keys=True).encode()).hexdigest()
     return result
+
+
+def family_templates(action):
+    """Select static server properties without obtaining tickets or host information."""
+    props = {**action['properties'], **action['commands']}
+    variants = {}
+    # Ticket matches can contain arbitrary log text. Never interpolate real events here.
+    escaped = {'matches', 'ipmatches', 'ipjailmatches'}
+    for family in ('inet4', 'inet6'):
+        condition = 'family=' + family
+        try:
+            resolved = substitute_recursive_tags(props, escaped, conditional=condition)
+        except (_RecursiveTags, fj._Unresolved):
+            return None
+        commands = {}
+        for key in action['commands']:
+            value = resolved.get(key + '?' + condition, resolved[key])
+            if not isinstance(value, str):
+                continue
+            value = value.replace('<br>', '\n').replace('<sp>', ' ')
+            commands[key] = value
+        variants[family] = commands
+    return variants

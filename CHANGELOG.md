@@ -1,3 +1,7 @@
+## 1.237.0 — 2026-12-13
+
+1. [PR #2999](https://github.com/StealthCat/MrPatchy/pull/2999) — Display fail2ban command templates and IPv4 and IPv6 variants for enabled jails. Refuse suspected secrets, bound the optional evidence and keep command text out of advisory requests.
+
 ## 1.236.0 — 2026-12-13
 
 1. [PR #2997](https://github.com/StealthCat/MrPatchy/pull/2997) — Show visible libwrap mappings and local setup RPM ownership for captured access tables. Include bounded command types and reachability flags in manual advisory reviews without sending commands or process names.
