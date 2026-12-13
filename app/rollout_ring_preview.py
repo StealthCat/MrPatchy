@@ -12,7 +12,7 @@ import json
 
 from . import rollout_rings
 
-PREVIEW_VERSION = 1
+PREVIEW_VERSION = 2
 MEMBERSHIP_SOURCES = {'site': 'asset_catalog', 'service': 'asset_catalog'}
 
 
@@ -37,10 +37,25 @@ def _resolve(entry, by_id, by_name):
     return by_name.get(entry, [])
 
 
-def preview(record, servers):
+def availability(server, now):
+    """Classify contact and holds independently of application health."""
+    if server.get('held') is True:
+        return 'operation_or_response_hold'
+    if server.get('held') is not False:
+        return 'hold_unknown'
+    if server.get('state') != 'online':
+        return 'not_online'
+    seen = server.get('last_seen')
+    if type(seen) not in (int, float) or not 0 < seen <= now or now - seen > 120:
+        return 'stale_contact'
+    return None
+
+
+def preview(record, servers, *, now):
     """Return the preview for a stored ``record`` (id, name, revision, definition).
 
-    ``servers`` is an iterable of dicts with id, name, enabled, deleted and asset.
+    Each server carries id, name, enabled, deleted, asset, state, last_seen and held.
+    The caller supplies the controller clock in epoch seconds.
     """
     definition = rollout_rings.validate(record['definition'])
     by_id, by_name = {}, {}
@@ -53,6 +68,8 @@ def preview(record, servers):
         membership, gaps = _membership(current[server_id])
         memberships[server_id] = {'membership': membership, 'gaps': gaps}
 
+    unavailable = {sid: reason for sid, server in current.items()
+                   if (reason := availability(server, now)) is not None}
     rings, excluded, targeted = [], [], set()
     for ring in definition['rings']:
         targets = []
@@ -94,12 +111,16 @@ def preview(record, servers):
         scope, name, budget = limit['scope'], limit['name'], limit['max_unavailable']
         members = sorted(sid for sid, info in memberships.items() if info['membership'][scope] == name)
         unknown = sorted(sid for sid, info in memberships.items() if scope in info['gaps'])
+        down = [sid for sid in members if sid in unavailable]
+        remaining = max(0, budget - len(down))
         violations = []
         for ring in rings:
             in_group = [t['server_id'] for t in ring['targets'] if t['membership'][scope] == name]
-            if in_group and budget == 0:
+            if in_group and remaining == 0:
                 violations.append({'ring': ring['name'], 'servers': in_group,
-                                   'reason': 'max_unavailable 0 blocks every targeted member'})
+                                   'reason': 'No remaining capacity for a targeted member'})
+        if len(down) > budget and not violations:
+            violations.append({'ring': 'fleet', 'servers': down, 'reason': 'Existing outages exceed the limit'})
         if violations:
             status = 'violation'
         elif unknown:
@@ -107,11 +128,16 @@ def preview(record, servers):
         else:
             status = 'satisfied'
         limits.append({'scope': scope, 'name': name, 'max_unavailable': budget, 'status': status,
+                       'unavailable': down, 'remaining': None if unknown else remaining,
                        'membership_source': MEMBERSHIP_SOURCES[scope], 'members': members,
                        'unknown_membership': unknown, 'violations': violations})
 
     scopes = {limit['scope'] for limit in limits}
     blockers = []
+    if targeted.intersection(unavailable):
+        blockers.append('A target has an active hold, missing contact or an offline state')
+    relevant = targeted.union(*(limit['members'] for limit in limits))
+    affected = {sid: unavailable[sid] for sid in sorted(relevant.intersection(unavailable))}
     if any(not ring['targets'] for ring in rings):
         blockers.append('A ring has no current enabled target')
     if excluded:
@@ -122,7 +148,7 @@ def preview(record, servers):
     body = {'preview_version': PREVIEW_VERSION, 'definition_id': record['id'],
             'definition_revision': record['revision'], 'definition': definition,
             'rings': [{'name': r['name'], 'targets': [t['server_id'] for t in r['targets']]} for r in rings],
-            'availability_members': memberships, 'excluded': excluded, 'limits': limits}
+            'availability_members': memberships, 'unavailable': affected, 'excluded': excluded, 'limits': limits}
     digest = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     return {'definition_id': record['id'], 'definition_name': record['name'],
             'definition_revision': record['revision'], 'preview_version': PREVIEW_VERSION,
@@ -130,4 +156,4 @@ def preview(record, servers):
             'unknown_membership_servers': sorted(sid for sid, info in memberships.items()
                                                  if scopes & set(info['gaps'])),
             'current_server_count': len(memberships), 'blockers': blockers,
-            'plannable': not blockers, 'read_only': True}
+            'unavailable': affected, 'plannable': not blockers, 'read_only': True}

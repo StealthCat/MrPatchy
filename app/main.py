@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.268.0"
+APP_VERSION = "1.269.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -3218,9 +3218,12 @@ def ring_definition_preview(ring_id:str,user=Depends(viewer_user)):
     with Session() as s:
         record=rollout_ring_store.get(s,ring_id)
         if record is None:raise HTTPException(404,'Ring definition not found')
-        servers=[{'id':row.id,'name':row.name,'enabled':bool(row.enabled),'deleted':bool(row.deleted_at),'asset':row.asset or {}}
-                 for row in s.execute(select(Host.id,Host.name,Host.enabled,Host.deleted_at,Host.asset))]
-        return rollout_ring_preview.preview(record,servers)
+        query=select(Host.id,Host.name,Host.enabled,Host.deleted_at,Host.asset,Host.state,Host.last_seen,
+                     operations.host_hold_exists(Host.id).label('held'))
+        servers=[{'id':row.id,'name':row.name,'enabled':bool(row.enabled),'deleted':bool(row.deleted_at),
+                  'asset':row.asset or {},'state':row.state,'last_seen':row.last_seen,'held':bool(row.held)}
+                 for row in s.execute(query)]
+        return rollout_ring_preview.preview(record,servers,now=time.time())
 
 
 @app.post('/api/operations/rollout-ring-definitions',status_code=201)
