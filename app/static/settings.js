@@ -8,7 +8,7 @@ const SETTINGS_SECTIONS={
  agents:['Agent maintenance','Fleet defaults for automatic agent upgrade and repair.','agent health maintenance automatic upgrade repair helper collector drift default override inherit'],
  recovery:['Backup & recovery','Recovery readiness from recorded backup and restore drills.','backup restore recovery drill readiness receipt archive disaster key custody'],
  integrations:['Alerts & sign-in','Webhook and SMTP alerts, SSO, key rotation and staged rollouts.','alert webhook smtp email notification sso oidc single sign-on key rotation rollout canary advisory observability ebpf'],
- tokens:['API service tokens','Read-only tokens that let other tools read hosts, packages and spool health.','api token service token bearer integration read-only automation script revoke expiry credential siem'],
+ tokens:['API service tokens','Read hosts, packages and spool health. Optionally allow repository refresh on selected servers.','api token service token bearer integration read-only automation script revoke expiry credential siem'],
  malware:['Malware response','Fleet automatic-response policy for detected malware. Recorded only; not enforced yet.','malware quarantine terminate containment automatic response exclusions signature unknown policy']
 };
 function settingsMatches(query,sections=SETTINGS_SECTIONS){

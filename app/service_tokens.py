@@ -1,4 +1,4 @@
-"""Named service credentials restricted to an explicit viewer GET allowlist."""
+"""Named service credentials with explicit viewer routes and optional refresh grants."""
 import hashlib
 import json
 import re
@@ -20,9 +20,11 @@ READ_ROUTES = frozenset({
     '/api/hosts/{host_id}/packages',
     '/api/hosts/{host_id}/spool-health',
 })
+REFRESH_ROUTE = '/api/hosts/{host_id}/actions/refresh'
+REFRESH_PATH = compile_path(REFRESH_ROUTE)[0]
 READ_PATHS = tuple(compile_path(path)[0] for path in READ_ROUTES)
-_TOKEN = re.compile(r'mpst_([sa-f0-9][a-f0-9]{31})\.([A-Za-z0-9_-]{43})')
-_ID = re.compile(r'[sa-f0-9][a-f0-9]{31}')
+_TOKEN = re.compile(r'mpst_([rsa-f0-9][a-f0-9]{31})\.([A-Za-z0-9_-]{43})')
+_ID = re.compile(r'[rsa-f0-9][a-f0-9]{31}')
 _DUMMY_HASH = '0' * 64
 
 
@@ -39,6 +41,7 @@ class ServiceToken(Base):
 
 class IssueToken(BaseModel):
     model_config = {'extra': 'forbid', 'str_strip_whitespace': True}
+    allow_refresh: bool = Field(default=False, strict=True)
     host_ids: list[str] | None = Field(default=None, min_length=1, max_length=100)
     name: str = Field(min_length=1, max_length=80, pattern=r'^[^\x00-\x1f\x7f]+$')
     expires_in_seconds: int = Field(strict=True, ge=1, le=MAX_LIFETIME)
@@ -52,35 +55,38 @@ class RotateToken(BaseModel):
     overlap_seconds: int = Field(strict=True, ge=0, le=MAX_OVERLAP)
 
 
-def scope(ids=None):
+def scope(ids=None, refresh=False):
     result = {'role': 'viewer', 'methods': ['GET'], 'routes': sorted(READ_ROUTES)}
     if ids is not None:
         result['host_ids'] = ids
+    if refresh and ids:
+        result['post_routes'] = [REFRESH_ROUTE]
+        result['methods'].append('POST')
     return result
 
 
 _SCOPE = 'service-hosts:'
 
 
-def _scoped_id(digest, ids):
+def _scoped_id(digest, ids, refresh=False):
     # Previous servers reject the non-hex prefix. Missing scope cannot become fleet access.
     binding = json.dumps([digest, ids], separators=(',', ':')).encode()
-    return 's' + hashlib.sha256(binding).hexdigest()[:31]
+    return ('r' if refresh else 's') + hashlib.sha256(binding).hexdigest()[:31]
 
 
 def _selection(row, saved):
-    if not row.id.startswith('s'):
+    if not row.id.startswith(('s','r')):
         return None
     ids = saved.get('host_ids') if isinstance(saved, dict) else None
     if (not isinstance(ids, list) or not 1 <= len(ids) <= 100
             or any(not isinstance(i, str) or not 1 <= len(i) <= 36 for i in ids)
-            or ids != sorted(set(ids)) or _scoped_id(row.secret_hash, ids) != row.id):
+            or ids != sorted(set(ids)) or _scoped_id(row.secret_hash, ids, row.id.startswith('r')) != row.id):
         return []
     return ids
 
 
 def selection(session, token_id):
-    if not token_id.startswith('s'):
+    if not token_id.startswith(('s','r')):
         return None
     row = session.get(ServiceToken, token_id)
     saved = session.get(Setting, _SCOPE + token_id)
@@ -106,11 +112,11 @@ def public(row):
             'state': _state(row, time.time())}
 
 
-def _create(session, name, lifetime, now, ids=None):
+def _create(session, name, lifetime, now, ids=None, refresh=False):
     uid, secret = secrets.token_hex(16), secrets.token_urlsafe(32)
     row = ServiceToken(id=uid, name=name, secret_hash=token_hash(secret), created=now, expires=now + lifetime)
     if ids is not None:
-        row.id = _scoped_id(row.secret_hash, ids)
+        row.id = _scoped_id(row.secret_hash, ids, refresh)
         session.add(Setting(key=_SCOPE + row.id, value={'host_ids': ids}))
     session.add(row)
     return row, f'mpst_{row.id}.{secret}'
@@ -127,9 +133,11 @@ def issue(session, body, actor):
         found = session.scalars(select(Host.id).where(Host.id.in_(ids), Host.enabled.is_(True), Host.deleted_at == 0))
         if sorted(found) != ids:
             raise ValueError('Only enabled servers can be selected.')
-    row, token = _create(session, body.name, body.expires_in_seconds, time.time(), ids)
+    if body.allow_refresh and ids is None:
+        raise ValueError('Refresh requires an explicit server selection.')
+    row, token = _create(session, body.name, body.expires_in_seconds, time.time(), ids, body.allow_refresh)
     audit(session, 'service token created', f'{row.id} by {actor}')
-    return {**public(row), 'token': token, 'scope': scope(ids)}
+    return {**public(row), 'token': token, 'scope': scope(ids, body.allow_refresh)}
 
 
 def rotate(session, token_id, body, actor):
@@ -154,16 +162,16 @@ def rotate(session, token_id, body, actor):
     ids = selection(session, token_id)
     if ids == []:
         return 409, None
-    row, token = _create(session, old.name, body.expires_in_seconds, now, ids)
+    row, token = _create(session, old.name, body.expires_in_seconds, now, ids, old.id.startswith('r'))
     audit(session, 'service token rotated', f'{token_id} -> {row.id} by {actor}')
-    return 201, {**public(row), 'token': token, 'scope': scope(ids), 'replaces': public(old)}
+    return 201, {**public(row), 'token': token, 'scope': scope(ids, old.id.startswith('r')), 'replaces': public(old)}
 
 
 def list_tokens(session, limit, offset):
     rows = session.execute(select(ServiceToken, Setting.value).outerjoin(
         Setting, Setting.key == _SCOPE + ServiceToken.id).order_by(
         ServiceToken.created.desc(), ServiceToken.id).offset(offset).limit(limit))
-    return [public(row) | {'scope': scope(_selection(row, ids))} for row, ids in rows]
+    return [public(row) | {'scope': scope(_selection(row, ids), row.id.startswith('r'))} for row, ids in rows]
 
 
 def revoke(session, token_id, actor):
@@ -187,7 +195,16 @@ def has_bearer(headers):
                for value in headers.getlist('authorization') if value.strip())
 
 
+def refresh_allowed(session, token_id, host_id):
+    if not isinstance(token_id, str) or not token_id.startswith('r') or not _ID.fullmatch(token_id):
+        return False
+    usable = session.scalar(select(ServiceToken.id).where(ServiceToken.id == token_id, *_usable(time.time())))
+    return bool(usable and host_id in selection(session, token_id))
+
+
 def may_dispatch(request):
+    if request.method == 'POST':
+        return bool(REFRESH_PATH.fullmatch(request.url.path))
     return request.method == 'GET' and any(path.fullmatch(request.url.path) for path in READ_PATHS)
 
 
@@ -222,7 +239,8 @@ def record_use(session, token_id, route_path):
         ServiceToken.id == token_id, *_usable(now)
     ).values(last_used=used)).rowcount
     if changed == 1:
-        audit(session, 'service token used', f'{token_id} GET {route_path}')
+        method = 'POST' if route_path == REFRESH_ROUTE else 'GET'
+        audit(session, 'service token used', f'{token_id} {method} {route_path}')
         session.commit()
         return True
     audit(session, 'service token rejected', 'invalid, expired or revoked credential')

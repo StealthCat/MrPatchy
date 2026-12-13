@@ -1064,7 +1064,7 @@ const AdminTools=(()=>{
  }
 
  /* ---------- Settings → Alerts & sign-in (links to existing dialogs) ---------- */
- /* ---------- Read-only API service tokens (Settings → API service tokens, #2707) ---------- */
+ /* ---------- API service tokens (Settings → API service tokens, #2707) ---------- */
  // Uses the existing administrator endpoints from #1944. The one-time secret lives only in
  // this section's DOM until dismissed or the section is left; it is never persisted.
  const TOKEN_PAGE=50,tokenDays=[1,7,30,90];
@@ -1072,13 +1072,15 @@ const AdminTools=(()=>{
  async function serviceTokens(container,revision){
   const alive=()=>currentView(revision,'settings')&&container.isConnected;
   container.innerHTML=`<section class="card" aria-labelledby="service-token-issue-title"><h2 id="service-token-issue-title">Issue a service token</h2>
-   <p class="help" id="service-token-scope">Each token has viewer-level, read-only access: GET requests to an explicit allowlist (servers, their installed packages and agent spool health). Every change, approval and other route is refused. Clients send it as <code>Authorization: Bearer &lt;token&gt;</code>.</p>
+   <p class="help" id="service-token-scope">Tokens default to viewer-level, read-only access: GET requests to an explicit allowlist (servers, installed packages and agent spool health). Selected servers can also have a refresh grant. Tokens cannot patch, approve or change settings. Clients send it as <code>Authorization: Bearer &lt;token&gt;</code>.</p>
    <form id="service-token-form"><fieldset><div class="form-grid"><label>Name<input name="name" required maxlength="80" autocomplete="off" placeholder="SIEM inventory reader"></label>
    <label>Expires after<select name="days">${tokenDays.map(d=>`<option value="${d}" ${d===30?'selected':''}>${d} day${d===1?'':'s'}</option>`).join('')}</select></label></div>
    <label>Server access<select name="access"><option value="fleet">All current and future servers</option><option value="selected">Selected enabled servers only</option></select></label>
    <div id="token-selection" hidden><label>Find a server<input type="search" name="filter" autocomplete="off"></label>
     <div id="token-options" style="max-height:14rem;overflow:auto;overflow-wrap:anywhere"></div>
-    <p class="help" id="token-count" aria-live="polite"></p></div>
+    <p class="help" id="token-count" aria-live="polite"></p>
+    <label class="check"><input type="checkbox" name="allow_refresh">Allow repository refresh on selected servers</label>
+    <p class="help">Adds POST /api/hosts/{host_id}/actions/refresh. This queues inventory and repository checks. A unique Idempotency-Key is required per request. Revoking a token cancels its queued refresh at dispatch.</p></div>
    <button class="primary" type="submit">Issue token</button></fieldset><p class="help" role="status" id="service-token-issue-status"></p></form>
    <div id="service-token-secret" hidden></div></section>
    <section class="card" aria-labelledby="service-token-list-title"><h2 id="service-token-list-title">Service tokens</h2><p class="help" role="status" id="service-token-list-status">Loading service tokens…</p>
@@ -1116,7 +1118,7 @@ const AdminTools=(()=>{
    const now=Date.now()/1000;
    tableWrap.hidden=!tokens.length;
    listStatus.textContent=tokens.length?`${tokens.length} token${tokens.length===1?'':'s'} shown, newest first. Revoked and expired tokens are kept for the audit trail.`:'No service tokens have been issued.';
-   rows.innerHTML=tokens.map(t=>{const state=tokenState(t,now);return `<tr data-token="${esc(t.id)}"><td>${esc(t.name)}</td><td>${badge(state)}<small>${t.scope?.host_ids?(t.scope.host_ids.length?esc(t.scope.host_ids.join(', ')):'Scope unavailable'):'All servers'}</small>${t.revoked?`<br><small>${esc(when(t.revoked))}</small>`:''}</td><td>${esc(when(t.created))}</td><td>${esc(when(t.expires))}</td><td>${t.last_used?esc(when(t.last_used)):'Never used'}</td><td>${state==='active'?`<button type="button" data-revoke-token="${esc(t.id)}">Revoke</button>`:''}</td></tr>`;}).join('');
+   rows.innerHTML=tokens.map(t=>{const state=tokenState(t,now);return `<tr data-token="${esc(t.id)}"><td>${esc(t.name)}</td><td>${badge(state)}<small>${t.scope?.host_ids?(t.scope.host_ids.length?esc(t.scope.host_ids.join(', ')):'Scope unavailable'):'All servers'}</small>${t.scope?.post_routes?.length?'<small>Repository refresh allowed</small>':''}${t.revoked?`<br><small>${esc(when(t.revoked))}</small>`:''}</td><td>${esc(when(t.created))}</td><td>${esc(when(t.expires))}</td><td>${t.last_used?esc(when(t.last_used)):'Never used'}</td><td>${state==='active'?`<button type="button" data-revoke-token="${esc(t.id)}">Revoke</button>`:''}</td></tr>`;}).join('');
   };
   const load=async(append=false)=>{
    const ticket=++generation;more.disabled=true;
@@ -1133,6 +1135,7 @@ const AdminTools=(()=>{
    const d=new FormData(form),body={name:String(d.get('name')).trim(),expires_in_seconds:Number(d.get('days'))*86400};
    if(d.get('access')==='selected'){
     body.host_ids=d.getAll('host_id');
+    if(d.has('allow_refresh'))body.allow_refresh=true;
     if(!body.host_ids.length||body.host_ids.length>100){issueStatus.textContent='Select between 1 and 100 enabled servers.';return;}
    }
    const result=await run(form.querySelector('button'),issueStatus,()=>api('/settings/service-tokens','POST',body));
