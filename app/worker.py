@@ -865,12 +865,15 @@ def execute_locked(job_id):
                 incidents.record(s,h.id,job.id,result)
                 job.output=json.dumps({'state':result.get('state'),'findings':len(result.get('findings',[]))})
             elif job.action=='service-refresh':
-                from . import service_tokens
+                from . import asset_group_store
                 grant=job.payload.get('_service_token')
-                if not h.fingerprint or not service_tokens.refresh_allowed(s,grant,h.id):
+                # Fresh transaction after claim. Serialize the decision with asset/group edits.
+                with Lock('asset-group-config'), Session() as approval:
+                    refusal=asset_group_store.refresh_refusal(approval,job)
+                if refusal:
                     job.state='cancelled'
-                    job.output='Service refresh permission or server trust is no longer valid'
-                    audit(s,'service refresh cancelled',job.id+' '+h.id)
+                    job.output=refusal
+                    audit(s,'service refresh cancelled',job.id+' '+h.id+' '+refusal)
                     s.commit()
                     return
                 audit(s,'service refresh dispatched',grant+' '+job.id+' '+h.id)

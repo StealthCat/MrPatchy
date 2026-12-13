@@ -152,7 +152,10 @@ Retry with the same token, server and key for up to 24 hours. A replay returns
 the original job ID and Idempotency-Replayed set to true. Reusing that key for
 a different server returns 422. A successor token has its own key namespace.
 Revocation, expiration and loss of scope prevent queued work from starting.
-An already running refresh can finish. A 200 response confirms submission only.
+An already running refresh can finish. Pending refreshes are cancelled if
+server identity, lifecycle, asset revision or saved group policy changes.
+Earlier requests without a binding also cancel. Review the selection and
+use a new key to resubmit. A 200 response confirms submission only.
 
 ## Out of scope for version 1
 

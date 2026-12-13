@@ -1368,7 +1368,8 @@ def enqueue_host_action(host_id,action,request=None,user=None,response=None):
             if grant:
                 if not service_tokens.refresh_allowed(s,grant,h.id):
                     raise HTTPException(403,'Service token cannot access that route')
-                payload={'_service_token':grant,'_actor':user['username']}
+                payload={'_service_token':grant,'_actor':user['username'],
+                         '_asset_binding':asset_group_store.refresh_binding(s,h,grant)}
                 return {'job_id':worker.enqueue(s,h.id,action,payload,before_commit=before_commit)}
             return {'job_id':worker.enqueue(s,host_id,action,before_commit=before_commit)}
     if key is None:return queue()

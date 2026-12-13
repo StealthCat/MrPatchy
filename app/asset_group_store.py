@@ -102,3 +102,35 @@ def describe(s, body=None, actor=None):
                            for gid, ids in members.items()],
             'changes': [{'id': gid, 'added': len(d['added']), 'removed': len(d['removed'])}
                         for gid, d in sorted(changes.items())]}
+
+
+def refresh_binding(session, host, grant):
+    """Bind the one approved target and policy without copying policy values into a job."""
+    groups, revision = load(session)
+    try:
+        policy = asset_groups.effective_policy(host.id, groups, {host.id: host.asset or {}})
+    except (ValueError, TypeError, AttributeError, KeyError):
+        raise HTTPException(409, 'Cannot verify asset policy for service refresh') from None
+    return digest({'version': 1, 'server': host.id, 'grant': grant,
+                   'trust': [host.address, host.port, host.fingerprint],
+                   'lifecycle': host.lifecycle_revision, 'asset': host.asset_revision,
+                   'group_revision': revision, 'effective': policy})
+
+
+def refresh_refusal(session, job):
+    from . import service_tokens
+
+    grant = job.payload.get('_service_token')
+    host = session.execute(select(Host.id, Host.address, Host.port, Host.fingerprint, Host.lifecycle_revision,
+                                  Host.asset, Host.asset_revision).where(Host.id == job.host_id,
+                                  Host.enabled.is_(True), Host.deleted_at == 0)).one_or_none()
+    if (not host or not host.fingerprint or host.id != job.host_id or
+            not service_tokens.refresh_allowed(session, grant, host.id)):
+        return 'Service refresh permission or server trust is no longer valid'
+    try:
+        binding = refresh_binding(session, host, grant)
+    except HTTPException:
+        return 'Service refresh cancelled because the asset policy could not be verified'
+    if job.payload.get('_asset_binding') != binding:
+        return 'Server identity, asset or group policy changed. Review and submit a new refresh.'
+    return None
