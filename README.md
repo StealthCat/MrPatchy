@@ -371,7 +371,7 @@ One GO authorizes the named release transition, displayed configuration edits, s
 
 Supported paths are Ubuntu **22.04 → 24.04 → 26.04 LTS** (only when offered by Ubuntu) and Debian **11 → 12 → 13**, one hop at a time on amd64/arm64 systemd hosts. Ubuntu uses its official release upgrader; its package list is labeled an estimate. Raspberry Pi OS major versions are flagged as requiring a new-image migration.
 
-Fleet overview → **OS support** lists enabled servers whose verified Debian/Ubuntu release has ended, passed standard support, or is inside the configured warning window. It shows the deadline, days remaining and reviewed upgrade path; missing, stale, unmatched or derivative evidence stays separate. This read-only report never starts an upgrade. API: `GET /api/os-lifecycle/migration-queue`.
+Fleet overview → **OS support** lists migration deadlines, candidate paths and prerequisites for enabled servers. Expand **Coverage dates and catalog history** for the reviewed vendor sources and scope. Debian 11–13 and selected Ubuntu releases have exact mappings. AlmaLinux 8.10 reports security maintenance for reviewed architectures. Other releases, editions and stale inventory can require more evidence. An unverified Ubuntu Pro entitlement never extends the planning deadline. Always review conditional coverage and confirm the actual upgrade offer before planning. The read-only report never starts an upgrade. See [catalog evidence](docs/checkpoints/341.md), `GET /api/os-lifecycle/catalog` and `GET /api/os-lifecycle/migration-queue`.
 
 ![Release upgrade review and configuration diff](docs/screenshots/release-upgrade.jpg)
 

@@ -2,21 +2,34 @@
 from datetime import datetime, timezone
 import hashlib
 import json
-import re
 import math
 from target import release as release_rules
 
 
-CATALOG_REVIEWED = '2026-11-04'
+CATALOG_REVIEWED = '2026-12-12'
 UBUNTU_SOURCE = {'name': 'Ubuntu release cycle', 'url': 'https://ubuntu.com/about/release-cycle', 'reviewed': CATALOG_REVIEWED}
 DEBIAN_SOURCE = {'name': 'Debian releases', 'url': 'https://www.debian.org/releases/', 'reviewed': CATALOG_REVIEWED}
 DEBIAN_LTS_SOURCE = 'https://wiki.debian.org/LTS'
+
+EDITIONS = ('default', 'server')
+ALMA_SOURCE = {'name': 'AlmaLinux release notes', 'url': 'https://wiki.almalinux.org/release-notes/', 'reviewed': CATALOG_REVIEWED}
+VENDORS = {'ubuntu': ('Ubuntu', UBUNTU_SOURCE), 'debian': ('Debian', DEBIAN_SOURCE),
+           'almalinux': ('AlmaLinux', ALMA_SOURCE)}
 
 # Ubuntu publishes lifecycle end months; those are normalized to the inclusive
 # last day of that month. Debian publishes exact end dates. Extended Ubuntu
 # coverage requires a separately observed entitlement, which this inventory
 # does not currently collect.
 CATALOG = {
+    ('almalinux', '8.10'): {
+        'label': 'AlmaLinux 8.10', 'standard': '2029-05-31', 'extended': None,
+        'architectures': frozenset({'x86_64', 'aarch64', 'ppc64le', 's390x'}),
+        'channel': 'security maintenance',
+    },
+    ('debian', '11'): {
+        'label': 'Debian 11 (bullseye)', 'standard': '2024-08-14', 'extended': '2026-08-31',
+        'lts_architectures': frozenset({'i386', 'amd64', 'armhf', 'arm64'}),
+    },
     ('ubuntu', '20.04'): {'label': 'Ubuntu 20.04 LTS', 'standard': '2025-05-31', 'extended': '2030-05-31'},
     ('ubuntu', '22.04'): {'label': 'Ubuntu 22.04 LTS', 'standard': '2027-05-31', 'extended': '2032-05-31'},
     ('ubuntu', '24.04'): {'label': 'Ubuntu 24.04 LTS', 'standard': '2029-05-31', 'extended': '2034-05-31'},
@@ -46,6 +59,15 @@ CATALOG_HISTORY = (
         'summary': ('Initial reviewed catalog: Ubuntu 20.04, 22.04, 24.04, 26.04 and 26.10; '
                     'Debian 12 and 13 with Debian LTS architecture coverage.'),
     },
+    {
+        'revision': 2, 'reviewed': '2026-12-12',
+        'sources': (UBUNTU_SOURCE['url'], DEBIAN_SOURCE['url'], ALMA_SOURCE['url'],
+                    'https://www.debian.org/releases/bullseye/index.html',
+                    'https://www.debian.org/News/2026/20260831'),
+        'fingerprint': '6abed03ba026089a608d4c5fe128b9fbfbe370af154a3d058b2d5d0074236d4a',
+        'summary': ('Reviewed default and server editions. Confirmed Ubuntu and Debian boundaries and Debian LTS architectures. '
+                    'Added Debian 11 and AlmaLinux 8.10 security maintenance for listed architectures.'),
+    },
 )
 CATALOG_REVISION = CATALOG_HISTORY[-1]['revision']
 
@@ -56,8 +78,9 @@ def catalog_fingerprint(catalog=None):
     for (distro, release), record in sorted((catalog if catalog is not None else CATALOG).items()):
         architectures = record.get('lts_architectures')
         rows.append([distro, release, record['label'], record['standard'], record['extended'],
-                     sorted(architectures) if architectures is not None else None])
-    encoded = json.dumps(['os-lifecycle-catalog-v1', rows], separators=(',', ':')).encode()
+                     sorted(architectures) if architectures is not None else None,
+                     record.get('channel'), sorted(record.get('architectures', ()))])
+    encoded = json.dumps(['os-lifecycle-catalog-v2', EDITIONS, rows], separators=(',', ':')).encode()
     return hashlib.sha256(encoded).hexdigest()
 
 
@@ -66,9 +89,11 @@ def catalog_report():
     entries = []
     for (distro, release), record in sorted(CATALOG.items()):
         architectures = record.get('lts_architectures')
-        source = UBUNTU_SOURCE if distro == 'ubuntu' else DEBIAN_SOURCE
+        vendor, source = VENDORS[distro]
         entries.append({
-            'vendor': 'Ubuntu' if distro == 'ubuntu' else 'Debian', 'distribution': distro, 'release': release,
+            'vendor': vendor, 'distribution': distro, 'release': release,
+            'editions': list(EDITIONS), 'channel': record.get('channel', 'standard'),
+            'architectures': sorted(record.get('architectures', ())),
             'label': record['label'], 'standard_until': record['standard'], 'extended_until': record['extended'],
             'extended_coverage': ('ubuntu_pro_entitlement' if distro == 'ubuntu' and record['extended']
                                   else 'debian_lts' if record['extended'] else None),
@@ -102,7 +127,7 @@ def _parse_os_release(value):
             continue
         key, raw = line.split('=', 1)
         key = key.strip()
-        if key not in ('ID', 'VERSION_ID'):
+        if key not in ('ID', 'VERSION_ID', 'VARIANT_ID'):
             continue
         if key in result:return {}
         item = raw.strip()
@@ -136,24 +161,32 @@ def evaluate(inventory, now, max_age_seconds):
 
     values = _parse_os_release(inventory.get('os'))
     distro, release = values.get('ID', ''), values.get('VERSION_ID', '')
-    if distro not in ('ubuntu', 'debian'):
+    if distro not in VENDORS:
         return _unknown(
             'unsupported_distribution',
-            'No verified lifecycle mapping exists for this exact distribution; derivatives are not treated as Debian or Ubuntu.',
+            'No verified lifecycle mapping exists for this exact distribution. Derivatives require separate review.',
             observed=observed, vendor=distro or None, release=release or None,
         )
-    try:derivative=release_rules.is_raspberry_pi(inventory,distro)
+    try:
+        derivative = distro in ('ubuntu', 'debian') and release_rules.is_raspberry_pi(inventory, distro)
     except (TypeError,AttributeError):
         return _unknown('invalid_inventory','Distribution provenance cannot be verified from malformed package/source inventory.',observed=observed)
     if derivative:
         return _unknown('unsupported_distribution','Raspberry Pi vendor inventory does not establish Debian/Ubuntu lifecycle coverage.',observed=observed)
-    valid = re.fullmatch(r'\d{2}\.\d{2}', release) if distro == 'ubuntu' else re.fullmatch(r'\d+', release)
-    source = UBUNTU_SOURCE if distro == 'ubuntu' else DEBIAN_SOURCE
-    vendor = 'Ubuntu' if distro == 'ubuntu' else 'Debian'
-    if not valid or (distro, release) not in CATALOG:
+    vendor, source = VENDORS[distro]
+    if (distro, release) not in CATALOG:
         return _unknown('unknown_release', 'This exact release is not in the reviewed lifecycle catalog.', observed=observed, vendor=vendor, release=release or None, source=source)
 
+    # These records describe the default distribution, not separate appliance editions.
+    if values.get('VARIANT_ID', 'default') not in EDITIONS:
+        return _unknown('unsupported_edition', 'This edition has no separately reviewed lifecycle mapping.',
+                        observed=observed, vendor=vendor, release=release, source=source)
     record = CATALOG[(distro, release)]
+    if 'architectures' in record:
+        arch = inventory.get('architecture')
+        if not isinstance(arch, str) or arch not in record['architectures']:
+            return _unknown('unsupported_architecture', 'The reported architecture has no reviewed security maintenance mapping.',
+                            observed=observed, vendor=vendor, release=release, source=source)
     today = datetime.fromtimestamp(current, timezone.utc).date()
     standard_end = datetime.fromisoformat(record['standard']).date()
     extended_end = datetime.fromisoformat(record['extended']).date() if record['extended'] else None
@@ -163,6 +196,9 @@ def evaluate(inventory, now, max_age_seconds):
         'source': source, 'observed_at': observed, 'catalog_reviewed': CATALOG_REVIEWED,
         'catalog_revision': CATALOG_REVISION,
     }
+    if today <= standard_end and record.get('channel') == 'security maintenance':
+        return {'state': 'maintenance', 'coverage': 'security_maintenance', **common, 'coverage_gaps': [],
+                'message': 'Security maintenance only. Active development support has ended.'}
     if today <= standard_end:
         return {'state': 'standard', 'coverage': 'vendor_standard', **common, 'coverage_gaps': [], 'message': 'The vendor reports this release in standard support.'}
     if extended_end and today <= extended_end:
@@ -174,7 +210,7 @@ def evaluate(inventory, now, max_age_seconds):
         if not isinstance(architecture, str) or architectures is None or architecture not in architectures:
             return {
                 'state': 'unknown', 'coverage': 'architecture_unverified', **common,
-                'coverage_gaps': ['Debian LTS architecture coverage is unverified for this host.', 'Architecture source: '+DEBIAN_LTS_SOURCE],
+                'coverage_gaps': ['Debian LTS architecture coverage is unverified for this host.', 'Architecture source: '+('https://www.debian.org/releases/bullseye/index.html' if release == '11' else DEBIAN_LTS_SOURCE)],
                 'message': 'Standard support has ended, but this host is not verified as eligible for Debian LTS.',
             }
         return {'state': 'extended', 'coverage': 'debian_lts', **common, 'coverage_gaps': [], 'message': 'The release and reported architecture are within Debian LTS coverage.'}

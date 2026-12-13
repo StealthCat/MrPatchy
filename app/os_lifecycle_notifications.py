@@ -5,7 +5,7 @@ server Overview, but nothing tells an administrator when a release crosses its
 standard-support end date or has no remaining reviewed support phase.
 
 This producer publishes one admin-only in-app event per server while its exact
-Debian/Ubuntu release is past standard support and coverage is not verified:
+catalog release is past standard support and coverage is not verified:
 
 * ``ended``: no reviewed vendor support phase remains (high);
 * ``subscription``: Ubuntu standard support ended and extended coverage depends
@@ -58,7 +58,7 @@ def _upcoming(assessment, now, days):
     """Return the next covered-support end date within ``days``, or ``None``."""
     if days <= 0:
         return None
-    if assessment.get('state') == 'standard':
+    if assessment.get('state') in ('standard', 'maintenance'):
         boundary = assessment.get('standard_until')
     elif assessment.get('state') == 'extended' and assessment.get('coverage') == 'debian_lts':
         boundary = assessment.get('extended_until')
@@ -102,6 +102,8 @@ def message(category, assessment):
             return (label + ' Debian LTS coverage ends on ' + extended + '. After that date no reviewed vendor '
                     'support phase remains. Plan an upgrade to a supported release before then. Lifecycle status is '
                     'not a compromise verdict and changes no patching.')
+        if assessment.get('state') == 'maintenance':
+            return label + ' security maintenance ends on ' + standard + '. Review migration prerequisites.'
         if assessment['vendor'] == 'Ubuntu' and extended:
             after = ('Extended coverage until ' + extended + ' requires an active Ubuntu Pro entitlement, which '
                      'this inventory does not observe.')

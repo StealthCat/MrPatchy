@@ -1,3 +1,7 @@
+## 1.231.0 — 2026-12-12
+
+1. [PR #2976](https://github.com/StealthCat/MrPatchy/pull/2976) — Plan migrations using verified coverage dates, show per-server prerequisites and expose catalog review history. Add Debian 11 and AlmaLinux 8.10 security maintenance for reviewed architectures. Upgrade offers and execution are unchanged. Ubuntu Pro coverage requires independent confirmation.
+
 ## 1.230.3 — 2026-12-12
 
 1. [PR #2974](https://github.com/StealthCat/MrPatchy/pull/2974) — Keep Settings navigation available while individual sections load or retry. Find AI subpages from the keyboard, group patch notice controls and protect database edits during staging. Existing links, permissions and save endpoints are unchanged.

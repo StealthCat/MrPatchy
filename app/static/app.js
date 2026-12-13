@@ -291,6 +291,42 @@ async function overview(revision=renderRevision){
 }
 const osMigrationContext={offset:0,evidence:0,group:'release'};
 const OS_MIGRATION_GROUPS={release:'Release',owner:'Owner',site:'Site',criticality:'Criticality'};
+const migrationChecks={
+ target_coverage:'Verify conditional support for the destination release.',
+ contact:'Restore server contact and refresh inventory.',
+ entitlement:'Verify Ubuntu Pro coverage before relying on an extended date.',
+ architecture:'Verify this architecture is covered by Debian LTS.',
+ no_path:'No reviewed in-place path. Plan a supported migration separately.',
+ offer:'Confirm target availability for this server.',
+ review:'Review package changes, backups and recovery before upgrading.'
+};
+function bindLifecycleCatalog(root){
+ const disclosure=root.querySelector('#lifecycle-catalog'),body=disclosure.querySelector('div');
+ let loaded=false;
+ const load=async()=>{
+  if(loaded||!disclosure.open)return;
+  loaded=true;
+  body.innerHTML='<p role="status">Loading catalog…</p>';
+  try{
+   const data=await api('/os-lifecycle/catalog');
+   if(!body.isConnected)return;
+   const rows=data.entries.map(entry=>`<tr><td>${esc(entry.label)}</td><td>${esc(entry.channel||'standard')} · ${esc(entry.standard_until)}</td>
+    <td>${entry.extended_until?esc(entry.extended_until)+' · '+(entry.extended_coverage==='ubuntu_pro_entitlement'?'Ubuntu Pro required':'Debian LTS, check architecture'):'—'}</td>
+    <td>${esc((entry.lts_architectures||entry.architectures||[]).join(', ')||'See vendor scope')}</td></tr>`).join('');
+   const history=data.history.map(h=>`<li>Revision ${esc(h.revision)} · ${esc(h.reviewed)} — ${esc(h.summary)}
+    <ul>${h.sources.filter(url=>/^https:\/\//.test(url)).map(url=>`<li><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a></li>`).join('')}</ul></li>`).join('');
+   body.innerHTML=`<p class="help">Dates are inclusive for default and server editions. Conditional support depends on entitlement or architecture. A catalog entry cannot verify an upgrade offer.</p>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Release coverage"><table><thead><tr><th>Release</th><th>Coverage through</th><th>Conditional coverage</th><th>Maintenance or LTS architectures</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <h3>Review history</h3><ol class="catalog-history">${history}</ol>`;
+  }catch(error){
+   if(!body.isConnected)return;
+   loaded=false;
+   body.innerHTML=PatchyUI.error('Catalog unavailable',esc(error.message),'<button>Retry catalog</button>');
+   body.querySelector('button').onclick=load;
+  }
+ };
+ disclosure.ontoggle=load;
+}
 async function renderOsMigrationQueue(root,revision){
  const size=50,state=osMigrationContext;
  let result;
@@ -302,20 +338,23 @@ async function renderOsMigrationQueue(root,revision){
  const windowNote=result.warning_days?'Warning window: '+esc(result.warning_days)+' days.':'The advance warning window is off; only ended or past-standard releases are listed.';
  const byRelease=result.group_by!=='owner'&&result.group_by!=='site'&&result.group_by!=='criticality';
  const asset=r=>r.asset_valid===false?'<br><span class="help">Asset details are invalid; edit them on the server page.</span>':'';
- const row=r=>`<tr><td><a href="${serverLink(r.host_id)}">${esc(r.name)}</a>${asset(r)}</td>${byRelease?'':`<td>${esc(r.label)}</td>`}<td>${esc(r.phase_label)}${r.coverage_gaps.length?'<br><span class="help">'+r.coverage_gaps.map(esc).join(' ')+'</span>':''}</td><td>${esc(r.deadline)}</td><td>${esc(days(r.days_remaining))}</td>${byRelease?'':`<td>${path(r.candidate)}</td>`}<td>${date(r.last_seen)}</td></tr>`;
- const head=`<thead><tr><th>Server</th>${byRelease?'':'<th>Release</th>'}<th>Phase</th><th>Deadline</th><th>Days remaining</th>${byRelease?'':'<th>Supported path</th>'}<th>Last contact</th></tr></thead>`;
- const summary=g=>byRelease?`Earliest deadline ${esc(g.deadline)} · Supported path: ${path(g.candidate)}`:`${esc(OS_MIGRATION_GROUPS[result.group_by])} · ${g.servers.length.toLocaleString()} server${g.servers.length===1?'':'s'} on this page · Earliest deadline ${esc(g.deadline)} · Releases: ${g.releases.map(esc).join(', ')}`;
+ const checks=r=>(r.prerequisites||[]).map(code=>migrationChecks[code]).filter(Boolean).map(esc).join(' ');
+ const row=r=>`<tr><td><a href="${serverLink(r.host_id)}">${esc(r.name)}</a>${asset(r)}</td>${byRelease?'':`<td>${esc(r.label)}</td>`}<td>${esc(r.phase_label)}${r.coverage_gaps.length?'<br><span class="help">'+r.coverage_gaps.map(esc).join(' ')+'</span>':''}</td><td>${esc(r.deadline)}</td><td>${esc(days(r.days_remaining))}</td>${byRelease?'':`<td>${path(r.candidate)}</td>`}<td>${esc(r.state_seen)} · ${date(r.last_seen)}</td><td>${checks(r)}</td></tr>`;
+ const head=`<thead><tr><th>Server</th>${byRelease?'':'<th>Release</th>'}<th>Phase</th><th>Deadline</th><th>Days remaining</th>${byRelease?'':'<th>Candidate path</th>'}<th>Last contact</th><th>Prerequisites</th></tr></thead>`;
+ const summary=g=>byRelease?`Earliest deadline ${esc(g.deadline)} · Candidate path: ${path(g.candidate)}`:`${esc(OS_MIGRATION_GROUPS[result.group_by])} · ${g.servers.length.toLocaleString()} server${g.servers.length===1?'':'s'} on this page · Earliest deadline ${esc(g.deadline)} · Releases: ${g.releases.map(esc).join(', ')}`;
  const groups=result.groups.map(g=>`<section class="os-migration-group" aria-label="${esc(g.label)}"><h3>${esc(g.label)}</h3><p class="help">${summary(g)}</p><div class="table-wrap"><table>${head}<tbody>${g.servers.map(row).join('')}</tbody></table></div></section>`).join('');
  const picker=`<label class="os-migration-group-by">Group by <select id="os-migration-group-by">${Object.entries(OS_MIGRATION_GROUPS).map(([value,label])=>`<option value="${value}"${value===state.group?' selected':''}>${label}</option>`).join('')}</select></label>`;
  const ev=result.needs_evidence,evidence=ev.items.map(r=>`<tr><td><a href="${serverLink(r.host_id)}">${esc(r.name)}</a></td><td>${esc([r.vendor,r.release].filter(Boolean).join(' ')||'Not identified')}</td><td>${esc(r.reason)}</td></tr>`).join('');
  const pager=(prefix,offset,total)=>total>size?`<div class="actions"><button id="${prefix}-prev"${offset?'':' disabled'}>Previous</button><span class="help">Page ${offset/size+1} of ${Math.ceil(total/size)}</span><button id="${prefix}-next"${offset+size>=total?' disabled':''}>Next</button></div>`:'';
  root.innerHTML=`<div class="card-head os-migration-head"><div><h2>Migration queue</h2><p class="help" role="status">${result.total.toLocaleString()} server${result.total===1?'':'s'} to plan, sorted by deadline. ${windowNote} Lifecycle catalog reviewed ${esc(result.catalog_reviewed)}.</p></div>${picker}</div>
+  <details id="lifecycle-catalog"><summary>Coverage dates and catalog history · revision ${esc(result.catalog_revision)}</summary><div></div></details>
   ${groups||empty('No verified release needs migrating','No enabled server with verified lifecycle evidence is past standard support or inside the warning window. Servers listed under Needs evidence are not included.')}
   ${pager('os-migration',state.offset,result.total)}
   <h2>Needs evidence (${ev.total.toLocaleString()})</h2><p class="help">Missing, stale, unmatched or unsupported releases. These are not verified as supported and are never counted as safe.</p>
   ${evidence?`<div class="table-wrap"><table><thead><tr><th>Server</th><th>Reported release</th><th>Why</th></tr></thead><tbody>${evidence}</tbody></table></div>`:'<p class="help">Every enabled server has current, matched lifecycle evidence.</p>'}
   ${pager('os-evidence',state.evidence,ev.total)}
   <p class="help">This page is a report. It never starts, schedules or approves an upgrade; open a server to prepare a reviewed release plan.</p>`;
+ bindLifecycleCatalog(root);
  const move=(id,key,delta)=>{const button=root.querySelector('#'+id);if(button)button.onclick=()=>{state[key]=Math.max(0,state[key]+delta);renderOsMigrationQueue(root,revision);};};
  root.querySelector('#os-migration-group-by').onchange=e=>{state.group=OS_MIGRATION_GROUPS[e.target.value]?e.target.value:'release';state.offset=0;renderOsMigrationQueue(root,revision);};
  move('os-migration-prev','offset',-size);move('os-migration-next','offset',size);move('os-evidence-prev','evidence',-size);move('os-evidence-next','evidence',size);
