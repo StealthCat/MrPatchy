@@ -1,3 +1,7 @@
+## 1.236.0 — 2026-12-13
+
+1. [PR #2997](https://github.com/StealthCat/MrPatchy/pull/2997) — Show visible libwrap mappings and local setup RPM ownership for captured access tables. Include bounded command types and reachability flags in manual advisory reviews without sending commands or process names.
+
 ## 1.235.0 — 2026-12-13
 
 1. [PR #2995](https://github.com/StealthCat/MrPatchy/pull/2995) — Show local package comparisons for fail2ban, TCP wrappers, GDM, collectd and Exim files. List jail dependencies for review and distinguish diverted destinations. Manual plans include only derived origin labels for files already in scope.

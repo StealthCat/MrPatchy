@@ -54,10 +54,12 @@ def test_startup_section_indexes_contract_issues_in_order():
     assert all(1237 <= n <= 1932 for n in numbers)
     for row in rows:
         assert len(row) == 6, row[0]
-        if row[0].startswith('[#1377]'):
+        issue = row[0].split(']')[0][2:]
+        delivered = {'1377': '2991', '1390': '2997'}
+        if issue in delivered:
             assert row[2] == 'Delivered'
-            assert '2991' in {number for number, _, _ in PR.findall(row[3])}
-            assert 'checkpoints/1377.md' in row[5]
+            assert delivered[issue] in {number for number, _, _ in PR.findall(row[3])}
+            assert f'checkpoints/{issue}.md' in row[5]
         else:
             assert row[2] in {'Partial', 'Partial (unwired)'}, row[0]
 
