@@ -1,3 +1,7 @@
+## 1.267.0 — 2026-12-13
+
+1. [PR #3059](https://github.com/StealthCat/MrPatchy/pull/3059) — Reuse loaded host offers across fleet references and notification entries. Show inventory and offer checks separately on the server dashboard. Withhold the badge for supported-only and unknown paths.
+
 ## 1.266.0 — 2026-12-13
 
 1. [PR #3057](https://github.com/StealthCat/MrPatchy/pull/3057) — Use bounded RPM receipts for the LVM cascade, distinguish local digest evidence from authenticated artifacts and include reviewed setting names, types, change flags and origin classes without command values.
