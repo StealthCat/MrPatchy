@@ -3,7 +3,7 @@ const assert=require('assert/strict');
 module.exports=async(page,capture)=>{
  const host=await page.evaluate(async()=>(await(await fetch('/api/hosts')).json())[0].id);
  const command=(line,extra)=>({line,option:'spawn',command:'/usr/bin/logger -t tcpd %h',command_truncated:false,redacted:false,daemons:['sshd'],clients:['ALL'],matches_every_request:false,identity_options_ignored:[],after_runtime_checks:[],reachability:'reachable',shadowed_by:null,...extra});
- const allow={parsed:true,entries:3,skipped:1,option_errors:1,error_line:9,unconditional_line:4,aclexec_through_unconditional:false,truncated:false,redacted:true,reachable:2,reachability_unknown:null,
+ const allow={libwrap:{executables:['sshd','<img src=x>'],limited:true},rpm_setup:'owned',parsed:true,entries:3,skipped:1,option_errors:1,error_line:9,unconditional_line:4,aclexec_through_unconditional:false,truncated:false,redacted:true,reachable:2,reachability_unknown:null,
   commands:[command(2,{identity_options_ignored:['user'],after_runtime_checks:['user']}),command(3,{option:'twist',command:'<img src=x onerror=window.__tcpwInjected=true>',daemons:['<b>in.telnetd</b>'],redacted:true,command_truncated:true}),
    command(5,{option:'aclexec',command:'/usr/local/bin/check %a',daemons:['ALL'],reachability:'shadowed',shadowed_by:{path:'/etc/hosts.allow',line:4}})]};
  const deny={parsed:true,entries:1,skipped:0,option_errors:0,error_line:null,unconditional_line:1,aclexec_through_unconditional:false,truncated:true,redacted:false,reachable:0,reachability_unknown:'hosts.allow commands were not reported by this agent version',
@@ -22,6 +22,8 @@ module.exports=async(page,capture)=>{
   assert.match(text,/<b>in\.telnetd<\/b>/);assert.match(text,/<img src=x onerror/);assert.match(text,/Credentials redacted · Truncated/);
   assert.match(text,/user option ignored by this libwrap build · Runs only if user succeed first/);assert.match(text,/Shadowed by \/etc\/hosts\.allow line 4/);
   await page.getByText('libwrap stops reading this file at line 9 (missing newline or line too long) · 1 entries without a colon are skipped · 1 entries stop at an invalid option; options before it still run',{exact:true}).waitFor();
+  await page.getByText('Listed by the local setup RPM',{exact:false}).waitFor();
+  assert.match(await page.locator('.startup-libwrap').innerText(),/sshd, <img src=x> .*partial scan/);
   const denied=await page.locator('.startup-tcp-wrappers').nth(1).innerText();assert.match(denied,/Matches every request/);assert.match(denied,/Unknown/);
   await page.getByText('Reachability unknown: hosts.allow commands were not reported by this agent version · Command, daemon or client limit reached; later values omitted',{exact:true}).waitFor();
   await page.getByText('TCP wrappers commands: not reported by this agent version.',{exact:false}).waitFor();

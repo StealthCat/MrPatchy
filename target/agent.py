@@ -2270,6 +2270,66 @@ def request_key_owners(stdout):
 STARTUP_DPKG_LIMITS = {'fail2ban': 512, 'tcp_wrappers': 2, 'gdm': 256, 'collectd': 514, 'exim': 512}
 
 
+def tcp_wrapper_consumers(deadline):
+    """Report only basenames of visible processes mapping libwrap, never memory maps."""
+    stop = min(deadline, time.monotonic() + .3)
+    names = set()
+    limited = False
+    budget = 8 * 1024 * 1024
+    try:
+        with os.scandir('/proc') as items:
+            for index, item in enumerate(items):
+                if index >= 2048 or time.monotonic() >= stop or budget <= 0 or len(names) >= 32:
+                    limited = True
+                    break
+                if not item.name.isdecimal():
+                    continue
+                root = '/proc/' + item.name
+                try:
+                    exe = os.readlink(root + '/exe')
+                    size = min(budget, 131072)
+                    with open(root + '/maps', 'rb') as stream:
+                        data = stream.read(size)
+                    budget -= len(data)
+                    if len(data) == size:
+                        limited = True
+                    if not re.search(rb'/libwrap\.so(?:\.[0-9]+)*(?: \(deleted\))?\n', data):
+                        continue
+                    name = exe.removesuffix(' (deleted)').rsplit('/', 1)[-1]
+                    if os.readlink(root + '/exe') == exe and re.fullmatch(r'[A-Za-z0-9_.+@-]{1,80}', name):
+                        names.add(name)
+                    else:
+                        limited = True
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    limited = True
+    except OSError:
+        limited = True
+    return {'executables': sorted(names), 'limited': limited}
+
+
+def tcp_wrapper_host(paths, deadline, rpm):
+    result = tcp_wrapper_consumers(deadline)
+    if rpm:
+        # Query the fixed setup package. Never pass a target-controlled filename to rpm.
+        result['setup'] = None
+        try:
+            remaining = deadline - time.monotonic()
+            if remaining >= 1:
+                out, err, code = _bridge().bounded(
+                    ['rpm', '--noplugins', '-q', '--qf', '%{NAME}\n[%{FILENAMES}\n]', '--', 'setup'],
+                    timeout=min(remaining, 3), limit=65536, allowed_codes=(0, 1), return_status=True)
+                lines = out.splitlines()
+                if (code == 0 and not err and lines[:1] == ['setup'] and len(lines) > 1
+                        and out.endswith('\n') and all(line.startswith('/') for line in lines[1:])):
+                    result['setup'] = sorted(set(paths).intersection(lines[1:]))
+        except Exception:
+            # Optional package metadata must not discard the inspection on a query failure.
+            pass
+    return result
+
+
 def startup_package_group(path):
     """Only regular files captured in the existing inventory are eligible."""
     if len(path) > 4096 or re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]', path):
@@ -2309,7 +2369,7 @@ def startup_package_queries(groups, deadline):
 def trim_startup_packages(report):
     """Optional package observations must never displace the file inventory."""
     inventory = report['persistence']
-    for key in ('startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
+    for key in ('tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
         if key in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory[key]
 
@@ -6615,8 +6675,12 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         ifplugd_evidence(report,ifplugd_md5,deadline)
     # The cloud-init script directories as runparts() sees them (#1271 increment 3); metadata only.
     if cron_jobs and CLOUD_INIT_SCRIPTS_ROOT in scope:report['cloud_init_scripts']=cloud_init_script_listing(deadline)
-    if startup_md5 and not _bridge().rpm_backend():
-        report['startup_dpkg']=startup_package_queries(startup_md5,deadline)
+    if startup_md5:
+        rpm = _bridge().rpm_backend()
+        if not rpm:
+            report['startup_dpkg']=startup_package_queries(startup_md5,deadline)
+        if 'tcp_wrappers' in startup_md5:
+            report['tcp_wrapper_host']=tcp_wrapper_host(startup_md5['tcp_wrappers'],deadline,rpm)
     report['state']='incomplete' if report['gaps'] else 'collected'
     return report
 

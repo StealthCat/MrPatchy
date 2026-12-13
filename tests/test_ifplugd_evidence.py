@@ -166,6 +166,7 @@ def test_inventory_pairs_real_digests_and_rejects_changed_udev(tmp_path, monkeyp
     monkeypatch.setattr(agent, 'validate_custom_paths', lambda paths: [origin.ACTION, '/etc/hosts.allow'])
     monkeypatch.setattr(agent, 'lvm_tag_listing', lambda paths: False)
     monkeypatch.setattr(agent, 'ifplugd_running', lambda deadline: 'not_seen')
+    monkeypatch.setattr(agent, 'tcp_wrapper_consumers', lambda deadline: {'executables': [], 'limited': True})
     bridge = agent._bridge()
     monkeypatch.setattr(bridge, 'rpm_backend', lambda: False)
     monkeypatch.setattr(bridge, 'bounded', lambda *a, **kw: ('', '', 1))
@@ -182,4 +183,6 @@ def test_inventory_pairs_real_digests_and_rejects_changed_udev(tmp_path, monkeyp
         assert digests[origin.UDEV] == hashlib.md5(helper.read_bytes(), usedforsecurity=False).hexdigest()
     assert 'ifplugd_status' not in agent.persistence_inventory(time.monotonic()+5)
     monkeypatch.setattr(bridge, 'rpm_backend', lambda: True)
-    assert 'startup_dpkg' not in agent.persistence_inventory(time.monotonic()+5, cron_jobs=True)
+    rpm = agent.persistence_inventory(time.monotonic()+5, cron_jobs=True)
+    assert 'startup_dpkg' not in rpm
+    assert rpm['tcp_wrapper_host'] == {'executables': [], 'limited': True, 'setup': None}
