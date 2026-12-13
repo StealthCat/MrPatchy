@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.253.0"
+APP_VERSION = "1.254.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -1088,6 +1088,15 @@ def workload_image_servers(digest:str='',user=Depends(viewer_user)):
         raise HTTPException(400,'Enter an image digest as sha256: followed by 64 lowercase hexadecimal characters.')
     with Session() as s:
         return workload_image_search.search(s,digest,lambda query:readable_host_records(query,Host.id,user))
+
+
+@app.get('/api/posture/coverage')
+def fleet_posture_coverage(user=Depends(viewer_user)):
+    from . import posture_evidence
+    with Session() as s:
+        query=select(Host).options(load_only(Host.id,Host.name,Host.enabled,Host.deleted_at)).where(
+            Host.deleted_at==0,Host.enabled.is_(True))
+        return posture_evidence.fleet_checks(s,s.scalars(readable_host_records(query,Host.id,user)).all())
 
 
 @app.get('/api/posture/ssh')

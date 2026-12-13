@@ -23,6 +23,8 @@ module.exports=async(page,capture)=>{
  const workloadRoute=route=>{requests.workloads++;return ['fail','both-fail'].includes(mode)?route.fulfill({status:500,json:{detail:'boom <img src=x onerror="window.__appCoverageInjected=true">'}}):route.fulfill({json:workloads()});};
  const pythonRoute=route=>{requests.python++;return mode==='both-fail'?route.fulfill({status:403,json:{detail:'denied'}}):route.fulfill({json:python()});};
  const hosts=route=>route.fulfill({json:hostRows});
+ const posture=route=>route.fulfill({json:mode==='both-fail'?{}:{total:3,affected:1,families:Object.fromEntries(['ssh','mac','accounts','sudo','firewall','audit'].map(k=>[k,{fail:1,unknown:0,pass:2,not_applicable:0}])),servers:[{host_id:'c2',name:hostRows[1].name,failed:['ssh'],unknown:[]}]}});
+ await page.route('**/api/posture/coverage',posture);
  const observe=request=>{if(new URL(request.url()).pathname.startsWith('/api/')&&!['GET','HEAD'].includes(request.method()))writes++;};page.on('request',observe);
  await page.route('**/api/workload-coverage',workloadRoute);await page.route('**/api/python-dependency-coverage',pythonRoute);await page.route('**/api/hosts',hosts);
  try{
@@ -30,6 +32,11 @@ module.exports=async(page,capture)=>{
   // Other Overview sections do not request the coverage rollups.
   await open('#overview');assert.equal(requests.workloads+requests.python,0);assert.equal(await page.locator('[data-fleet-app-coverage]').count(),0);
   await open();
+  const summary=page.locator('[data-fleet-posture]');
+  await summary.getByText('Enabled servers with failed or unknown checks · 1 of 3').waitFor();
+  await summary.locator('summary').click();
+  assert.equal(await summary.getByRole('link').getAttribute('href'),'#servers/c2/overview/system');
+  assert.equal(await summary.locator('img').count(),0);
   const card=page.locator('[data-fleet-app-coverage]'),containers=card.locator('[data-app-coverage=containers]'),py=card.locator('[data-app-coverage=python]');
   assert.equal(await containers.getAttribute('data-state'),'review');assert.equal(await py.getAttribute('data-state'),'review');
   let text=await containers.innerText();
@@ -68,9 +75,9 @@ module.exports=async(page,capture)=>{
   assert.equal(await containers.getAttribute('data-state'),'unavailable');await containers.getByText('Absence of data is not evidence',{exact:false}).waitFor();
   assert.equal(await py.getAttribute('data-state'),'review');
   await page.getByRole('heading',{name:'Coverage has boundaries'}).waitFor();
-  mode='both-fail';await open();
+  mode='both-fail';await open();await summary.getByText(/Posture coverage unavailable/).waitFor();
   assert.equal(await containers.getAttribute('data-state'),'unavailable');assert.equal(await py.getAttribute('data-state'),'unavailable');
   await page.getByRole('heading',{name:'Collection & timing'}).waitFor();
   assert.equal(await page.evaluate(()=>window.__appCoverageInjected),undefined);assert.equal(writes,0);
- }finally{page.off('request',observe);await page.unroute('**/api/workload-coverage',workloadRoute);await page.unroute('**/api/python-dependency-coverage',pythonRoute);await page.unroute('**/api/hosts',hosts);await page.setViewportSize({width:1440,height:1000});}
+ }finally{await page.unroute('**/api/posture/coverage',posture);page.off('request',observe);await page.unroute('**/api/workload-coverage',workloadRoute);await page.unroute('**/api/python-dependency-coverage',pythonRoute);await page.unroute('**/api/hosts',hosts);await page.setViewportSize({width:1440,height:1000});}
 };

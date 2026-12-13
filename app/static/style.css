@@ -863,6 +863,11 @@ tbody tr:hover { background-color: #a2c8d309; }
 .posture-rules{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px}
 .posture-rules>li{min-width:0;margin:0}
 .posture-rules h4{overflow-wrap:anywhere}
+.posture-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,218px),1fr));gap:1rem;list-style:none;padding:0}
+.posture-totals li{display:grid;gap:.3rem;min-width:0}
+.posture-totals span,.posture-servers li{overflow-wrap:anywhere}
+.posture-servers li{margin-block:.65rem}
+[data-fleet-posture] summary{cursor:pointer}
 .posture-rules .server-facts{grid-template-columns:repeat(2,minmax(0,1fr))}
 .workload-table{position:relative}
 .workload-table td:first-child,.workload-gaps li{overflow-wrap:anywhere}

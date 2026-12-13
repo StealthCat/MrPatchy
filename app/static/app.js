@@ -160,6 +160,23 @@ function appCoverageSection(kind,title,data,names,spec){
   :`<p class="help">Every listed server has complete, fresh coverage.</p>`;
  return `<section class="app-coverage" data-app-coverage="${kind}" data-state="${state}"><h3>${title}</h3><dl class="fleet-review-facts app-coverage-facts">${facts.map(([label,value])=>`<div><dt>${esc(label)}</dt><dd>${appCoverageCount(value)}</dd></div>`).join('')}</dl>${summary}${gaps.length?`<details><summary>Coverage gaps (${gaps.length})</summary><ul class="app-coverage-gaps">${gaps.map(g=>`<li>${esc(g)}</li>`).join('')}</ul></details>`:''}</section>`;
 }
+function fleetPostureCard(data){
+ const labels={ssh:'SSH',mac:'SELinux and AppArmor',accounts:'Accounts and keys',sudo:'Sudo',firewall:'Firewall',audit:'Audit and logging'};
+ const keys=Object.keys(labels),states=['fail','unknown','pass','not_applicable'];
+ const count=n=>Number.isSafeInteger(n)&&n>=0;
+ const valid=count(data?.total)&&count(data.affected)&&data.affected<=data.total&&Array.isArray(data.servers)&&data.servers.length===Math.min(50,data.affected)&&
+  keys.every(k=>states.every(s=>count(data.families?.[k]?.[s]))&&states.reduce((n,s)=>n+data.families[k][s],0)===data.total)&&
+  data.servers.every(r=>typeof r?.host_id==='string'&&[r.failed,r.unknown].every(a=>Array.isArray(a)&&a.every(k=>keys.includes(k))));
+ const title='<section class="card fleet-reading" data-fleet-posture><h2>Security posture</h2>';
+ if(!valid)return title+'<p role="status">Posture coverage unavailable. Reload Monitoring to retry.</p></section>';
+ const names=a=>a.map(k=>labels[k]).join(', ');
+ const link=r=>`<li><a class="mint" href="#servers/${esc(encodeURIComponent(r.host_id))}/overview/system">${esc(r.name||r.host_id)}</a>${r.failed.length?` · Failed · ${esc(names(r.failed))}`:''}${r.unknown.length?` · Unknown · ${esc(names(r.unknown))}`:''}</li>`;
+ const family=k=>`<li><strong>${esc(labels[k])}</strong><span>${data.families[k].fail} failed · ${data.families[k].unknown} unknown</span><span class="help">${data.families[k].pass} passed · ${data.families[k].not_applicable} not applicable</span></li>`;
+ return title+`<p>Enabled servers with failed or unknown checks · ${data.affected} of ${data.total}</p><ul class="posture-totals">${keys.map(family).join('')}</ul>
+ <p class="help">Each server counts once per category. Failures take priority over unknowns. Reviewed exceptions still count as failures.</p>
+ ${data.affected?`<details><summary>Review servers (${data.servers.length} of ${data.affected})</summary><ul class="posture-servers">${data.servers.map(link).join('')}</ul></details>`:''}</section>`;
+}
+
 function appCoverageSummary(workloads,python,hostRows){
  const names=new Map((Array.isArray(hostRows)?hostRows:[]).filter(h=>h&&typeof h.id==='string').map(h=>[h.id,String(h.name||h.id)]));
  const pick=(obj,key)=>obj&&typeof obj==='object'?obj[key]:undefined;
@@ -201,7 +218,7 @@ async function overview(revision=renderRevision){
  }
  const snapshot=[...hosts];
  const monitoring=requested==='overview/monitoring';
- const [d,spool,workloadCoverage,pythonCoverage]=['overview/findings','overview/lifecycle'].includes(requested)?[]:await Promise.all([api('/dashboard'),api('/spool-health').catch(()=>null),monitoring?api('/workload-coverage').catch(()=>null):null,monitoring?api('/python-dependency-coverage').catch(()=>null):null]);
+ const [d,spool,workloadCoverage,pythonCoverage,postureCoverage]=['overview/findings','overview/lifecycle'].includes(requested)?[]:await Promise.all([api('/dashboard'),api('/spool-health').catch(()=>null),monitoring?api('/workload-coverage').catch(()=>null):null,monitoring?api('/python-dependency-coverage').catch(()=>null):null,monitoring?api('/posture/coverage').catch(()=>null):null]);
  if(!currentView(revision,'overview'))return;
  // A navigation that landed while the dashboard loaded owns the address; never rewrite it to #overview.
  const addressUnchanged=(location.hash.slice(1)||'overview')===requested;
@@ -270,6 +287,7 @@ async function overview(revision=renderRevision){
   content='<section class="card fleet-reading" id="fleet-os-migration" aria-live="polite"><p class="help">Loading the migration queue…</p></section>';
  }else{
   content=`<div class="fleet-summary-grid"><section class="card fleet-reading"><h2>Collection & timing</h2><dl class="fleet-coverage-list"><div><dt>Repository checks</dt><dd>Configured every ${esc(d.repo_minutes)} minutes; package candidates come from central signed metadata.</dd></div><div><dt>Process observations</dt><dd>Normally sampled every 30 seconds. Short-lived activity can be missed.</dd></div><div><dt>Integrity observations</dt><dd>Managed files are normally checked every five minutes. This is bounded coverage, not a full filesystem scan.</dd></div><div><dt>Contact freshness</dt><dd>This view uses a two-minute window. Missing, expired or future timestamps cannot certify availability. Check each server's System & collector page for independent collection times.</dd></div></dl></section><section class="hero fleet-guide"><div><h2>AI and collection coverage</h2><p>AI triage is optional. Per-server pause and global policy govern provider calls; deterministic collection continues. Historical findings remain available.</p><a class="button" href="#servers">Choose a server →</a></div>${PatchyUI.mascot('inspect')}</section></div>
+   ${fleetPostureCard(postureCoverage)}
    ${appCoverageSummary(workloadCoverage,pythonCoverage,snapshot)}
    <section class="card fleet-reading"><h2>Coverage has boundaries</h2><p>Recent contact is not proof that patching succeeded, a reboot took effect, an endpoint is clean, or every collector is current. Package totals describe retained inventory for enabled servers; held packages may still have candidates.</p><p>Review target errors, individual collection timestamps and operation outcomes. The deployment-health dashboard, remote readiness and expanded automatic protection remain unfinished.</p><div class="quick-links"><a href="#activity">${PatchyUI.icon('activity')} Review operation outcomes</a><a href="#servers">${PatchyUI.icon('servers')} Open server details</a>${isAdmin()?'<a href="#security">'+PatchyUI.icon('shield')+' Review security coverage</a><a href="#activity/workers">'+PatchyUI.icon('activity')+' Inspect worker reports</a>':''}</div></section>`;
  }

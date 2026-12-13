@@ -1,3 +1,7 @@
+## 1.254.0 — 2026-12-13
+
+1. [PR #3033](https://github.com/StealthCat/MrPatchy/pull/3033) — Show fleet posture counts and link up to 50 affected servers from Monitoring. Honor server access and keep review details private.
+
 ## 1.253.0 — 2026-12-13
 
 1. [PR #3031](https://github.com/StealthCat/MrPatchy/pull/3031) — Add read-only native nftables summaries to server posture. Keep unresolved policy and boot attribution explicit, discard rule text and use the existing review workflow.
