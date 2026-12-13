@@ -128,6 +128,49 @@ def call(host, payload, timeout=60, key_file=None, lifecycle_blocking=True):
         error.remote_started=stage['started']
         raise
 
+def event_codecs():
+    try:
+        from compression import zstd  # noqa: F401
+    except ImportError:
+        return ['zlib-v1']
+    return ['zstd-v1', 'zlib-v1']
+
+
+def decode_event_reply(reply, offered):
+    """Accept a single negotiated stream with separate wire, output and window bounds."""
+    if 'event_frame' not in reply:
+        return reply
+    frame = reply['event_frame']
+    try:
+        if ('events' in reply or not isinstance(frame, dict) or set(frame) != {'codec', 'size', 'data'}
+                or not isinstance(frame['data'], str) or len(frame['data']) > 1024 * 1024
+                or type(frame['size']) is not int or not 0 < frame['size'] <= 2 * 1024 * 1024
+                or frame['codec'] not in offered):
+            raise ValueError
+        encoded = base64.b64decode(frame['data'], validate=True)
+        size = frame['size']
+        if frame['codec'] == 'zstd-v1':
+            from compression import zstd
+            decoder = zstd.ZstdDecompressor(options={zstd.DecompressionParameter.window_log_max: 21})
+        elif frame['codec'] == 'zlib-v1':
+            import zlib
+            decoder = zlib.decompressobj()
+        else:
+            raise ValueError
+        raw = decoder.decompress(encoded, size + 1)
+        if len(raw) != size or not decoder.eof or decoder.unused_data:
+            raise ValueError
+        events = json.loads(raw.decode('ascii'))
+        if not isinstance(events, list) or not 1 <= len(events) <= 8 or not all(isinstance(e, dict) for e in events):
+            raise ValueError
+    except Exception:
+        raise RemoteProtocolError('Invalid or oversized event frame') from None
+    result = reply.copy()
+    del result['event_frame']
+    result['events'] = events
+    return result
+
+
 def _call(host, payload, timeout=60, key_file=None, stage=None, deadline=None):
     stage=stage if stage is not None else {}
     deadline=time.monotonic()+timeout if deadline is None else deadline
@@ -150,8 +193,10 @@ def _call(host, payload, timeout=60, key_file=None, stage=None, deadline=None):
         if remaining<=0: raise TimeoutError('SSH connection exceeded its total deadline')
         stage['started']=True
         stdin,stdout,stderr=client.exec_command('mrpatchy',timeout=remaining)
-        stdin.write(json.dumps(payload));stdin.flush();stdin.channel.shutdown_write()
-        try: return read_channel(stdout.channel,deadline)
+        offered = event_codecs() if payload.get('action') in ('events','snapshot') else []
+        request = {**payload,'event_codecs':offered} if offered else payload
+        stdin.write(json.dumps(request));stdin.flush();stdin.channel.shutdown_write()
+        try: return decode_event_reply(read_channel(stdout.channel,deadline), offered)
         except RuntimeError as error:
             action=payload.get('action','request')
             raise type(error)('SSH '+str(action)+' failed: '+str(error)) from error

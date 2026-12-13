@@ -1,3 +1,7 @@
+## 1.250.0 — 2026-12-13
+
+1. [PR #3025](https://github.com/StealthCat/MrPatchy/pull/3025) — Negotiate versioned event compression and reject invalid frames before ingestion. Use plain JSON for legacy peers, small batches and poor savings.
+
 ## 1.249.0 — 2026-12-13
 
 1. [PR #3023](https://github.com/StealthCat/MrPatchy/pull/3023) — Offer configurable event-only polling between full snapshots. Prioritize unfinished drains with bounded work, fair rotation and durable acknowledgment replay. The idle default stays at 30 seconds.
