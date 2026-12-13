@@ -7,14 +7,14 @@ import pytest
 from app import posture_evidence, worker
 from app.db import Host, HostPostureFamily, Session
 from target import agent
-from tests import test_posture_accounts as accounts, test_posture_audit as audit, test_posture_sudo as sudo
+from tests import test_posture_accounts as accounts, test_posture_audit as audit, test_posture_firewall as firewall, test_posture_sudo as sudo
 from tests.test_mac_posture_evidence import add_host
 from tests.test_route_roles import session_for
 
 
 def checks(at):
     return {name:module.ev(version=1,collected_at=at) for name,module in
-            [('accounts',accounts),('audit',audit),('sudo',sudo)]}
+            [('accounts',accounts),('audit',audit),('sudo',sudo),('firewall',firewall)]}
 
 
 def test_agent_removes_names_and_paths_and_fails_independently():
@@ -46,7 +46,7 @@ def test_projection_preserves_counts_and_discards_raw_data(admin,monkeypatch):
         client=session_for(admin,role)
         assert client.post(url,json={}).status_code==405
         reports=client.get(url).json()['checks']
-        assert {r['ruleset']:r['state'] for r in reports}=={'accounts':'fail','sudo':'fail','audit':'pass'}
+        assert {r['ruleset']:r['state'] for r in reports}=={'accounts':'fail','sudo':'fail','audit':'pass','firewall':'pass'}
         assert all(r['measured']=='1 affected' for c in reports for r in c['results'] if r['state']=='fail')
     assert admin.get('/api/hosts/missing/posture/checks').status_code==404
 
@@ -65,6 +65,7 @@ def test_invalid_expired_and_changed_rules_are_unknown(admin):
         raw['audit'].update(error='sensitive diagnostic')
         raw['accounts'].update(accounts=[])
         raw['sudo'].update(version=True)
+        raw['firewall'].update(version=True)
         assert set(write(raw).values())=={'unknown'}
         assert set(write(checks(now-30)).values())=={'unknown'}
         assert set(write(checks(now+1)).values())=={'pass'}

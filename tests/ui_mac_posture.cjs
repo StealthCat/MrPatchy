@@ -21,7 +21,7 @@ module.exports=async(page,capture)=>{
    }
    return route.fulfill({json:{revision:'a'.repeat(64),open_failures:1,rows:[{...review,state:reviewed?'pending':'open',record:reviewed?request:null,can_review:false}]}});
   }
-  if(path==='/api/hosts/'+id+'/posture/checks')return route.fulfill({json:{checks:[{...report(),ruleset:'sudo',counts:{fail:1,unknown:0},results:[{...report().results[0],setting:'nopasswd_all'}]}]}});
+  if(path==='/api/hosts/'+id+'/posture/checks')return route.fulfill({json:{checks:[{...report(),ruleset:'firewall',counts:{fail:0,unknown:1},state:'unknown',results:[]},{...report(),ruleset:'sudo',counts:{fail:1,unknown:0},results:[{...report().results[0],setting:'nopasswd_all'}]}]}});
   if(path==='/api/hosts/'+id+'/posture/mac')return mode==='error'?route.fulfill({status:503,json:{detail:'Synthetic read unavailable'}}):route.fulfill({json:report()});
   return route.fallback();
  };
@@ -41,6 +41,7 @@ module.exports=async(page,capture)=>{
   assert.equal(await reviews.locator('img').count(),0);
   assert.equal(await reviews.getByRole('button',{name:'Approve exception'}).count(),0);
   const checks=page.locator('[data-posture-checks]');
+  await checks.getByText('Host firewall',{exact:true}).waitFor();
   await checks.getByText('Sudo policy',{exact:true}).waitFor();
   await checks.getByText('<img src=x onerror=alert(1)>',{exact:true}).waitFor();
   assert.equal(await checks.locator('img,button').count(),0);

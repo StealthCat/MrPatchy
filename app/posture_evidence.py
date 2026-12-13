@@ -2,7 +2,7 @@
 import json
 import time
 from sqlalchemy import select
-from . import posture, posture_accounts, posture_audit, posture_mac, posture_sudo
+from . import posture, posture_accounts, posture_audit, posture_firewall, posture_mac, posture_sudo
 from .db import HostPosture,HostPostureFamily
 
 ERRORS={
@@ -216,6 +216,8 @@ CHECKS = {
                  'Local users and standard authorized_keys locations. Alternate SSH key sources are outside these checks.'),
     'sudo': (posture_sudo.RULESET_VERSION, posture_sudo.evaluate_sudo,
              'Global sudo defaults and explicit passwordless grants for all commands.'),
+    'firewall': (posture_firewall.RULESET_VERSION, posture_firewall.evaluate_firewall,
+                 'Native nftables input defaults. Legacy policies, complex chains and uncertain boot ownership can leave checks unknown.'),
     'audit': (posture_audit.RULESET_VERSION, posture_audit.evaluate_audit,
               'Audit service, kernel rules and evidence of persistent system logging.'),
 }

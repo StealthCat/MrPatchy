@@ -576,14 +576,14 @@ def audit_command(args,limit):
     return output,code
 
 
-def audit_units():
+def audit_units(units_to_read=AUDIT_UNITS):
     """Id/LoadState/ActiveState/UnitFileState for AUDIT_UNITS in order, or None."""
     systemctl=audit_binary('systemctl')
     if systemctl is None:return None
-    reply=audit_command([systemctl,'show','--no-pager','--property=Id,LoadState,ActiveState,UnitFileState',*AUDIT_UNITS],AUDIT_SHOW_LIMIT)
+    reply=audit_command([systemctl,'show','--no-pager','--property=Id,LoadState,ActiveState,UnitFileState',*units_to_read],AUDIT_SHOW_LIMIT)
     if reply is None or reply[1]!=0:return None
     blocks=[block for block in reply[0].strip('\n').split('\n\n')]
-    if len(blocks)!=len(AUDIT_UNITS):return None
+    if len(blocks)!=len(units_to_read):return None
     units=[]
     for block in blocks:
         fields={}
@@ -607,6 +607,133 @@ def audit_enabled(unit):
     if unit['LoadState']=='not-found':return False
     if unit['LoadState'] not in ('loaded','masked'):return None
     return AUDIT_ENABLED.get(unit['UnitFileState'])
+
+
+def firewall_nft(text):
+    """Reduce base input chains. Never export table names, rules, addresses or counters."""
+    def unique(pairs):
+        data = dict(pairs)
+        if len(data)!=len(pairs):
+            raise ValueError
+        return data
+    rows = json.loads(text, object_pairs_hook=unique)['nftables']
+    if not isinstance(rows, list) or not rows or len(rows)>16384:
+        raise ValueError
+    if not isinstance(rows[0],dict) or 'metainfo' not in rows[0]:
+        raise ValueError
+    tables, chains, rules = {}, {}, {}
+    for row in rows:
+        if not isinstance(row, dict) or len(row)!=1:
+            raise ValueError
+        kind, item = next(iter(row.items()))
+        if not isinstance(item, dict):
+            raise ValueError
+        if kind == 'metainfo':
+            if type(item.get('json_schema_version')) is not int or item['json_schema_version'] != 1:
+                raise ValueError
+            continue
+        if kind not in ('table','chain','rule','set','map','element','counter','quota','limit','flowtable'):
+            raise ValueError
+        family = item['family']
+        if family in ('arp','bridge','netdev'):
+            continue
+        if family not in ('ip','ip6','inet'):
+            raise ValueError
+        if kind == 'table':
+            key = (family,item['name'])
+            if key in tables or item.get('flags',[]) not in ([],['dormant']):
+                raise ValueError
+            tables[key] = not item.get('flags')
+        elif kind == 'chain':
+            key = (family,item['table'],item['name'])
+            if key in chains or key[:2] not in tables:
+                raise ValueError
+            if ('hook' in item) != ('policy' in item) or ('hook' in item and not isinstance(item['hook'],str)):
+                raise ValueError
+            chains[key] = item
+        elif kind == 'rule':
+            key = (family,item['table'],item['chain'])
+            if key not in chains or not isinstance(item['expr'],list) or not item['expr']:
+                raise ValueError
+            rules.setdefault(key,[]).append(item['expr'])
+    defaults = {'ipv4': 'accept', 'ipv6': 'accept'}
+    active = False
+    for key, chain in chains.items():
+        if not tables[key[:2]] or chain.get('hook') != 'input':
+            continue
+        verdict = chain.get('policy')
+        if chain.get('type') != 'filter' or verdict not in ('accept','drop') or 'dev' in chain:
+            raise ValueError
+        active = True
+        for expressions in rules.get(key,[]):
+            # Only a recognized conditional match may leave the default unchanged.
+            conditional = False
+            final = None
+            for expr in expressions:
+                if final or not isinstance(expr,dict) or len(expr)!=1:
+                    raise ValueError
+                op, value = next(iter(expr.items()))
+                if op == 'match' and isinstance(value,dict) and {'left','right','op'} <= set(value):
+                    conditional = True
+                elif op in ('accept','drop') and value is None:
+                    final = op
+                elif op == 'reject' and isinstance(value,dict):
+                    final = op
+                elif op not in ('counter','log'):
+                    verdict = None
+                    break
+            if verdict is None:
+                break
+            if final and not conditional:
+                verdict = final
+                break
+        for protocol in {'ip':['ipv4'],'ip6':['ipv6'],'inet':['ipv4','ipv6']}[key[0]]:
+            if defaults[protocol] not in ('drop','reject') and verdict != 'accept':
+                defaults[protocol] = verdict
+    return active, defaults
+
+
+def firewall_posture():
+    """Read-only native nftables observations. Unknown on any incomplete negative."""
+    result = {'version':1, 'collected_at':time.time(), 'complete':False,
+              'backends':[], 'inbound_default':{}, 'ipv6_enabled':None}
+    try:
+        binary = audit_binary('nft')
+        if not binary:
+            return dict(result,error='helper_unavailable')
+        output, err, code = bounded([binary,'--json','list','ruleset'], timeout=3,
+            limit=1024*1024, return_status=True, stdin=subprocess.DEVNULL, env=dict(AUDIT_ENV))
+        if code or err or '\ufffd' in output:
+            raise ValueError
+        active, defaults = firewall_nft(output)
+        result['inbound_default'] = defaults
+        try:
+            enabled = mac_read('/sys/module/ipv6/parameters/disable',32).strip()
+            result['ipv6_enabled'] = {b'0':True,b'1':False,b'N':True,b'Y':False}.get(enabled)
+        except (OSError,ValueError):
+            pass
+        # Missing /proc listings do not prove absence of legacy rules.
+        legacy_empty = True
+        for path in ('/proc/net/ip_tables_names','/proc/net/ip6_tables_names'):
+            try:
+                if mac_read(path,4096).strip():
+                    legacy_empty = False
+            except (OSError,ValueError):
+                legacy_empty = False
+        units = ('nftables.service','ufw.service','firewalld.service')
+        observed = audit_units(units)
+        boot = None
+        standalone = False
+        if observed and tuple(u['Id'] for u in observed)==units:
+            standalone = all(audit_active(u) is False for u in observed[1:])
+            unit = observed[0]
+            if standalone and legacy_empty and audit_active(unit) is True and unit['UnitFileState'] in ('enabled','disabled'):
+                boot = unit['UnitFileState']=='enabled'
+        result['backends'] = [{'name':'nftables','active':active,'enabled_at_boot':boot}]
+        result['complete'] = legacy_empty and standalone and all(defaults.values())
+        return result
+    except Exception:
+        return {'version':1,'collected_at':result['collected_at'],'error':'collection_failed'}
 
 
 def audit_kernel():

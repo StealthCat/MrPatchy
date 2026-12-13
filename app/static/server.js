@@ -192,7 +192,7 @@ async function serverOverview(revision,{root,hostId,previous}){
  if(section==='system')reads.push(loadPanel('workloads','container workloads','workloads',workloadsCard));
  if(section==='system')reads.push(loadPanel('python-dependencies','Python dependencies','python-dependencies',pythonDependenciesCard));
  if(isAdmin()&&section==='system')reads.push(loadPanel('reviews','posture exceptions','posture/reviews',postureReviewCard));
- if(section==='system')reads.push(loadPanel('checks','account and logging checks','posture/checks',postureChecksCard));
+ if(section==='system')reads.push(loadPanel('checks','system policy checks','posture/checks',postureChecksCard));
  if(section==='system')reads.push(loadPanel('mac-posture','SELinux and AppArmor','posture/mac',macPostureCard));
  if(isAdmin()&&section==='summary'){const panel=document.createElement('section');panel.className='card file-status-panel';root.append(panel);fileStatusPanel(panel,hostId,current).catch(()=>{});}
  if(sessionStorage.getItem('mrpatchy-enrollment-success:'+currentUser.username)===hostId){
@@ -306,11 +306,11 @@ function bindPostureReview(panel,data,path,reload,current){
 }
 
 function postureChecksCard(data){
- const names={accounts:'Local accounts and SSH keys',sudo:'Sudo policy',audit:'Audit and logging'};
+ const names={accounts:'Local accounts and SSH keys',sudo:'Sudo policy',firewall:'Host firewall',audit:'Audit and logging'};
  const states={pass:'Pass',fail:'Needs attention',unknown:'Unknown',not_applicable:'Not applicable'};
  const rule=r=>`<li class="card"><h5>${esc(r.setting.replaceAll('_',' '))}</h5><strong>${esc(states[r.state]||'Unknown')}</strong><dl class="server-facts"><div><dt>Measured</dt><dd>${esc(r.measured??'Unavailable')}</dd></div><div><dt>Expected</dt><dd>${esc(r.expected)}</dd></div></dl><p class="help">${esc(r.reason)}</p>${r.remediation?`<p>${esc(r.remediation)}</p>`:''}</li>`;
  const check=c=>`<details class="card" ${c.state==='fail'?'open':''}><summary><strong>${esc(names[c.ruleset]||c.ruleset)}</strong> · ${esc(states[c.state]||'Unknown')} · ${esc(c.counts.fail)} failed · ${esc(c.counts.unknown)} unknown</summary><p>${esc(c.coverage)}</p><p class="help">Rule pack ${esc(c.version)} · ${c.evidence_collected_at?'Collected '+esc(new Date(c.evidence_collected_at*1000).toLocaleString()):'No collection recorded'}</p><ul class="posture-rules">${c.results.map(rule).join('')}</ul></details>`;
- return `<section class="card" data-posture-checks><h3>Account and logging checks</h3><p class="help">Read-only results from the latest inventory. Refresh inventory to check again. Evidence expires after 24 hours.</p>${data.checks.map(check).join('')}</section>`;
+ return `<section class="card" data-posture-checks><h3>System policy checks</h3><p class="help">Read-only results from the latest inventory. Refresh inventory to check again. Evidence expires after 24 hours.</p>${data.checks.map(check).join('')}</section>`;
 }
 
 function macPostureCard(data){
