@@ -36,6 +36,22 @@ def stored(identifier):
         return s.scalars(select(store.IncidentSuppression).where(store.IncidentSuppression.incident_id == identifier)).all()
 
 
+def test_reviewed_detection_must_still_match_at_creation(admin, recorded):
+    identifier, _ = recorded
+    url = base(identifier)
+    review = admin.get(url + '?include_evidence=true').json()
+    assert review['items'] == [] and review['finding']['sha256']
+    with Session() as s:
+        row = s.get(incidents.Incident, identifier)
+        row.evidence = {**row.evidence, 'rule_ids': ['changed-rule']}
+        s.commit()
+    stale = admin.post(url, json=body(expected_fingerprint=review['fingerprint_digest']))
+    assert stale.status_code == 409 and not stored(identifier)
+    current = admin.get(url + '?include_evidence=true').json()
+    assert current['finding']['rule_ids'] == ['changed-rule']
+    assert admin.post(url, json=body(expected_fingerprint=current['fingerprint_digest'])).status_code == 200
+
+
 def test_create_list_and_revoke_leave_the_incident_untouched(admin, recorded):
     identifier, _ = recorded
     before = snapshot(identifier)
@@ -199,6 +215,7 @@ def test_non_administrators_are_refused(client, recorded, role):
     assert login.status_code == 200
     client.headers['X-CSRF-Token'] = login.json()['csrf']
     assert client.get(base(identifier)).status_code == 403
+    assert client.get(base(identifier) + '?include_evidence=true').status_code == 403
     assert client.post(base(identifier), json=body()).status_code == 403
     assert client.post(base(identifier) + '/x/revoke', json={'expected_digest': '0' * 64, 'note': 'Not allowed here'}).status_code == 403
     assert stored(identifier) == []

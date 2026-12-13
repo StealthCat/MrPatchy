@@ -516,6 +516,66 @@ const AdminTools=(()=>{
  }
 
  /* ---------- Incident case metadata and notes (server Security tab) ---------- */
+ function incidentRecords(root,base,hostId,admins){
+  const url=base+'/suppressions',status=root.querySelector('[role=status]'),area=root.querySelector('[data-records]');
+  const refresh=root.querySelector('button');
+  let busy=false,loaded=false,loadedAt;
+  const now=asOf=>asOf+Math.floor((performance.now()-loadedAt)/1000);
+  const showEvidence=f=>`<details><summary>Detection details</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(JSON.stringify(f,null,2))}</pre></details>`;
+  async function load(){
+   if(busy)return;
+   busy=refresh.disabled=true;
+   status.textContent='Loading records…';
+   try{
+    const data=await api(url+'?include_evidence=true');
+    if(!root.isConnected)return;
+    loadedAt=performance.now();
+    loaded=true;
+    render(data);
+    status.textContent='';
+   }catch(error){status.textContent=error.message;}
+   finally{busy=refresh.disabled=false;}
+  }
+  function render(data){
+   const rows=data.items;
+   const active=rows.some(r=>r.verified&&r.state==='active'&&r.expires_at>now(data.as_of));
+   const record=(r,index)=>{
+    if(!r.verified)return '<li>Record failed verification. It cannot apply.</li>';
+    return `<li><strong>${esc(r.evaluation.outcome)}</strong> · ${esc(r.owner)} · expires ${esc(when(r.expires_at))}
+     <p>${esc(r.reason)}</p><p class="help">${esc(r.evaluation.reason)}</p>
+     <p>Created by ${esc(r.created_by)} on ${esc(when(r.created_at))} for ${esc(r.server_ids.join(', '))}</p>
+     ${showEvidence(r.fingerprint)}
+     ${r.state==='revoked'?`<p>Revoked by ${esc(r.revoked_by)} on ${esc(when(r.revoked_at))} — ${esc(r.revoke_note)}</p>`:
+       `<form data-revoke="${index}"><label>Revocation reason<input name="note" required minlength="10" maxlength="500"></label><button>Revoke record</button></form>`}
+     </li>`;
+   };
+   area.innerHTML=(rows.length?`<ul>${rows.map(record).join('')}</ul>`:'<p>No suppression records.</p>')+
+    (active?'<p>Revoke the active record before creating another.</p>':!data.finding||!data.fingerprint_digest?'<p>The current detection lacks verifiable evidence.</p>':
+    `<form data-create><h4>New record for this server only</h4>
+     <p><code>${esc(data.finding.path)}</code></p><p>SHA-256 <code style="overflow-wrap:anywhere">${esc(data.finding.sha256)}</code></p>
+     ${showEvidence(data.finding)}
+     <label>Record owner<select name="owner" required><option value="">Choose an administrator</option>${admins.map(u=>`<option>${esc(u.username)}</option>`).join('')}</select></label>
+     <label>Expires in days<input name="days" type="number" min="1" max="30" required></label>
+     <label>Justification<input name="reason" minlength="10" maxlength="500" required></label>
+     <button>Create suppression record</button></form>`);
+   area.querySelectorAll('form').forEach(form=>form.onsubmit=async event=>{
+    event.preventDefault();
+    if(busy)return;
+    const fields=new FormData(form),row=rows[form.dataset.revoke],path=row?url+'/'+encodeURIComponent(row.id)+'/revoke':url;
+    const body=row?{expected_digest:row.digest,note:fields.get('note')}:
+     {expected_fingerprint:data.fingerprint_digest,server_ids:[hostId],owner:fields.get('owner'),reason:fields.get('reason'),expires_at:now(data.as_of)+Number(fields.get('days'))*86400};
+    busy=refresh.disabled=true;
+    area.inert=true;
+    try{
+     const saved=await run(form.querySelector('button'),status,()=>api(path,'POST',body),row?'Record revoked.':'Record created.');
+     if(saved&&root.isConnected)render({...data,items:[saved,...rows.filter(item=>item.id!==saved.id)]});
+    }finally{busy=refresh.disabled=area.inert=false;}
+   });
+  }
+  refresh.onclick=load;
+  root.ontoggle=()=>{if(root.open&&!loaded)load();};
+ }
+
  async function incidentCase(hostId,incident,reload){
   const base='/hosts/'+encodeURIComponent(hostId)+'/security/incidents/'+encodeURIComponent(incident.id);
   // Discard the responses if the administrator navigated or opened another dialog meanwhile,
@@ -541,7 +601,12 @@ const AdminTools=(()=>{
     <label>URL<input name="url" type="url" required maxlength="2000" placeholder="https://"></label>
     <label>Reason (required to add or remove a link)<textarea name="reason" rows="2" required minlength="10" maxlength="4000"></textarea></label><button id="incident-link-add">Add link</button><p class="help" role="status"></p>
    </form>
+   <details id="incident-records"><summary>Suppression records</summary>
+    <p class="help">These records document exceptions for exact detection evidence. Notifications and attention counts remain unchanged. Records never authorize a response.</p>
+    <button type="button">Reload records</button><p role="status" class="help"></p><div data-records></div>
+   </details>
    <form id="incident-note-form"><h3>Add investigator note</h3><label>Note<textarea name="note" required maxlength="4000"></textarea></label><button>Add note</button><p class="help" role="status"></p></form>`);
+  incidentRecords($('#incident-records'),base,hostId,admins);
   const revision=modalRevision,owner=$('#incident-owner-form'),note=$('#incident-note-form');
   const priority=$('#incident-priority-form'),deadline=$('#incident-deadline-status');
   const links=$('#incident-links-form'),linkList=$('#incident-links'),linkStatus=links.querySelector('[role=status]');

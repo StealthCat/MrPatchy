@@ -40,6 +40,7 @@ class SuppressionInput(BaseModel):
     # Whole seconds: a JSON round trip through MySQL then returns the exact
     # value the record digest was computed over.
     expires_at: int = Field(strict=True, gt=0, le=253402300799)
+    expected_fingerprint: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
 
 
 class RevokeInput(BaseModel):
@@ -77,13 +78,18 @@ def listing(s, incident, now=None):
 
 def _locked_incident(s, incident):
     # Serialize suppression writes for one incident across controllers.
-    return s.scalar(select(incidents.Incident).where(incidents.Incident.id == incident.id).with_for_update())
+    host_id = incident.host_id
+    row = s.scalar(select(incidents.Incident).where(incidents.Incident.id == incident.id)
+                   .with_for_update().execution_options(populate_existing=True))
+    if row is None or row.host_id != host_id:
+        raise Conflict('Incident no longer exists on this server')
+    return row
 
 
 def _active(s, incident, now):
     for row in s.scalars(select(IncidentSuppression).where(
             IncidentSuppression.incident_id == incident.id, IncidentSuppression.state == 'active',
-            IncidentSuppression.expires_at > now)):
+            IncidentSuppression.expires_at > now).with_for_update().execution_options(populate_existing=True)):
         record = row.record
         if contract.verify(record) and record['state'] == 'active' and record['expires_at'] > now:
             return row
@@ -108,6 +114,8 @@ def _check_owner(s, owner):
 def create(s, incident, body, actor, actor_roles, now=None):
     now = _now() if now is None else now
     incident = _locked_incident(s, incident)
+    if body.expected_fingerprint is not None and contract.fingerprint_digest(incident.evidence) != body.expected_fingerprint:
+        raise Conflict('Detection changed. Reload the records and review the new evidence.')
     if _active(s, incident, now) is not None:
         raise Conflict('This incident already has an active suppression; revoke it before creating another')
     _check_scope(s, body.server_ids)
