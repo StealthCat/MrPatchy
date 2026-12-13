@@ -3,8 +3,7 @@
 Pure conversion of a normalised Python dependency inventory (the output of
 ``app.python_dependency_inventory.normalize``) into a CycloneDX 1.5 fragment:
 ``components``, ``dependencies`` and ``compositions``. Nothing here reads
-files, executes Python or contacts a feed, and it is not wired to the SBOM
-endpoint yet.
+files, executes Python or contacts a feed. The host SBOM endpoint includes this fragment with applications=true.
 
 Every inventory component stays its own CycloneDX component, so one package in
 two environments (or in two containers built from one image) keeps two

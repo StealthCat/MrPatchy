@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.300.0"
+APP_VERSION = "1.301.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -3281,19 +3281,23 @@ def sbom_components(inventory,packages):
     return result
 
 @app.get('/api/hosts/{host_id}/sbom')
-def sbom(host_id:str,user=Depends(viewer_user),workloads:bool=False):
+def sbom(host_id:str,user=Depends(viewer_user),workloads:bool=False,applications:bool=False):
     with Session() as s:
         h=host_or_404(s,host_id)
         packages=s.scalars(select(Package).where(Package.host_id==host_id).order_by(Package.name)).all()
         document={'bomFormat':'CycloneDX','specVersion':'1.5','version':1,'serialNumber':'urn:uuid:'+str(uuid.uuid4()),
             'components':sbom_components(h.inventory or {},packages)}
-        if workloads:
+        if workloads or applications:
             from . import workload_evidence, workload_sbom
             require_host_read(s,h.id,user)
             report=workload_evidence.report(s,h.id)
-            if not report['evidence']:
+            if report['evidence']:
+                workload_sbom.include_report(document,report)
+            elif workloads:
                 raise HTTPException(409,'No stored workload evidence. Use the package-only SBOM.')
-            workload_sbom.include_report(document,report)
+            if applications:
+                from . import application_sbom
+                application_sbom.include_applications(s,h.id,document,report['state'])
         return document
 
 @app.get('/api/hosts/{host_id}/firmware/rpi-eeprom')

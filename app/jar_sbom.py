@@ -3,8 +3,7 @@
 Pure conversion of a normalised JAR dependency inventory (the output of
 ``app.jar_dependency_inventory.normalize``) into a CycloneDX 1.5 fragment:
 ``components``, ``dependencies`` and ``compositions``. Nothing here reads
-files, opens archives, runs Java or Maven, or contacts a repository, and it is
-not wired to the SBOM endpoint yet.
+files, opens archives, runs Java or Maven, or contacts a repository. The host SBOM endpoint includes this fragment with applications=true.
 
 Three levels are exported. Each scan root is an ``application`` component.
 Each archive under it is a ``file`` component, so an archive whose coordinates
