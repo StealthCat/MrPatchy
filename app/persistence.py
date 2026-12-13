@@ -2763,6 +2763,9 @@ def validate(inventory,*,entry_limit=None):
         validate_cloud_init_scripts(inventory['cloud_init_scripts'], scope)
     if jobs>CRON_TOTAL_JOBS:raise ValueError('Too many cron jobs')
     if 'dkms_tree' in inventory:validate_dkms_tree(inventory['dkms_tree'],scope)
+    if 'mercurial' in inventory:
+        from . import mercurial_inventory
+        mercurial_inventory.validate(inventory)
     if 'request_key_order' in inventory:validate_request_key_order(inventory['request_key_order'],entries)
     if 'fail2ban_actions' in inventory:validate_fail2ban_actions(inventory)
     if 'fail2ban_host' in inventory:validate_fail2ban_host(inventory)

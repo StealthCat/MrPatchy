@@ -1,3 +1,7 @@
+## 1.272.0 — 2026-12-13
+
+1. [PR #3069](https://github.com/StealthCat/MrPatchy/pull/3069) — Startup Files resolves system Mercurial directives in effective order from reduced inspection evidence. It reports invocation assumptions, locations and package classifications. Advisory review receives execution categories without directive names or command values.
+
 ## 1.271.0 — 2026-12-13
 
 1. [PR #3067](https://github.com/StealthCat/MrPatchy/pull/3067) — Under disk reserve or capacity pressure the agent examines four batches at a time, favors transient eBPF activity while retaining a snapshot when space permits, and reports the evicted batch counts by source on Server Overview.

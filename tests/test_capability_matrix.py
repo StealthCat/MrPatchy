@@ -55,7 +55,7 @@ def test_startup_section_indexes_contract_issues_in_order():
     for row in rows:
         assert len(row) == 6, row[0]
         issue = row[0].split(']')[0][2:]
-        delivered = {'1263': '3001', '1271': '3003', '1377': '2991', '1390': '2997', '1405': '3013', '1551': '3011', '1624': '3005', '1874': '3009', '1532': '3015', '1603': '3017', '1632': '3021'}
+        delivered = {'1263': '3001', '1271': '3003', '1377': '2991', '1390': '2997', '1405': '3013', '1551': '3011', '1624': '3005', '1874': '3009', '1532': '3015', '1603': '3017', '1632': '3021', '1932': '3069'}
         if issue in delivered:
             assert row[2] == 'Delivered'
             assert delivered[issue] in {number for number, _, _ in PR.findall(row[3])}
@@ -84,7 +84,7 @@ def test_unwired_rows_name_contracts_with_no_startup_files_import():
     evaluation += (ROOT / 'app' / 'persistence.py').read_text(encoding='utf-8')
     unwired = {
         '1237': 'tuned_profiles',
-        '1887': 'exim_commands', '1932': 'mercurial_system_config',
+        '1887': 'exim_commands',
     }
     status = {row[0][2:row[0].index(']')]: row[2] for row in startup_rows()}
     assert {n for n, s in status.items() if s == 'Partial (unwired)'} == set(unwired)

@@ -2566,7 +2566,7 @@ def startup_package_queries(groups, deadline):
 def trim_startup_packages(report):
     """Optional package observations must never displace the file inventory."""
     inventory = report['persistence']
-    for key in ('lvm_rpm', 'request_key_rpm', 'syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
+    for key in ('mercurial', 'lvm_rpm', 'request_key_rpm', 'syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
         if key in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory[key]
 
@@ -7360,6 +7360,96 @@ def persistence_entry_budget(value=None):
     return value
 
 
+HG_ROOTS=('/etc/mercurial',)+MERCURIAL_PREFIX_ROOTS
+HG_BINARIES=tuple(d+'/hg' for d in ('/usr/local/bin','/usr/local/sbin','/usr/bin','/usr/sbin','/bin','/sbin'))
+
+
+def hg_reduce(data):
+    """Keep structural markers for the system contract. Never send command bodies or auth settings."""
+    if len(data)>65536 or b'\0' in data:return None
+    try:data.decode('utf8')
+    except UnicodeError:return None
+    section=b'';continuation=False;lines=[]
+    for n,line in enumerate(data.splitlines(True)):
+        if n>=2048 or len(line)>2048:return None
+        if not n:line=line.removeprefix(b'\xef\xbb\xbf')
+        lines.append('')
+        if line.startswith((b';',b'#')):continue
+        if continuation and re.match(rb'\s+(\S|\S.*\S)\s*$',line):
+            if section==b'extensions' and b'$' in line:return None
+            if section in (b'hooks',b'alias',b'extensions'):lines[-1]=' more'
+            continue
+        continuation=False
+        include=re.match(rb'%include\s+(\S|\S.*\S)\s*$',line)
+        if include:
+            lines[-1]='%include '+include[1].decode()
+            continue
+        if not line.strip():continue
+        header=re.match(rb'\[([^\[]+)\]',line)
+        if header:
+            section=header[1]
+            lines[-1]='['+(section.decode() if section in (b'hooks',b'alias',b'extensions') else 'other')+']'
+            continue
+        item=re.match(rb'([^=\s][^=]*?)\s*=\s*(.*\S|)',line)
+        unset=re.match(rb'%unset\s+(\S+)',line)
+        if not item and not unset:
+            lines[-1]='invalid'
+            break
+        continuation=bool(item)
+        if section not in (b'hooks',b'alias',b'extensions'):continue
+        if not item:
+            lines[-1]='%unset '+unset[1].decode()
+            continue
+        key,value=item.groups()
+        if len(key)>256:return None
+        token=''
+        if section==b'hooks' and key.startswith(b'priority.'):
+            if len(value)>15:return None
+            try:token=str(int(value))
+            except ValueError:token='invalid'
+        elif value:
+            if section==b'hooks':token='python:call' if value.startswith(b'python:') else 'shell'
+            elif section==b'alias':token='!shell' if value.startswith(b'!') else 'alias'
+            elif value.startswith(b'!'):token='!'
+            elif b'$' in value or value.startswith(b'~'):token='$unknown'
+            else:token='/path' if value.startswith(b'/') else 'relative'
+        lines[-1]=key.decode()+'='+token
+    return '\n'.join(lines)+'\n'
+
+
+def hg_capture(report, captured, directories, deadline):
+    import shutil
+    import posixpath
+    paths={e['path'] for e in report['entries'] if e['kind']=='regular'}
+    queue=[p for p in paths if any(p==r+'/hgrc' or
+           (posixpath.dirname(p)==r+'/hgrc.d' and p.endswith('.rc')) for r in HG_ROOTS)]
+    if not queue or len(directories)>256:return
+    binary=shutil.which('hg')
+    info={'binary':binary if binary in HG_BINARIES else None,'directories':sorted(directories),
+          'files':{},'backend':None,'packages':None}
+    md5={};size=0
+    while queue:
+        path=queue.pop()
+        if path in md5 or path not in paths:continue
+        if path not in captured or len(md5)>=64 or time.monotonic()>deadline:return
+        data=captured[path]
+        reduced=hg_reduce(data)
+        md5[path]=hashlib.md5(data,usedforsecurity=False).hexdigest()
+        info['files'][path]=reduced
+        size+=len(json.dumps(reduced))
+        if size>131072:return
+        for line in (reduced or '').split('\n'):
+            if line.startswith('%include '):
+                target=posixpath.normpath(posixpath.join(posixpath.dirname(path),line[9:]))
+                if target in captured:queue.append(target)
+    if all(re.fullmatch(r'/[A-Za-z0-9_./+-]+',p) for p in md5):
+        if _bridge().rpm_backend():
+            info.update(backend='rpm',packages=startup_file_rpm(md5,deadline,md5.__contains__,64))
+        else:
+            info.update(backend='dpkg',packages=dpkg_evidence(md5,deadline,64))
+    report['mercurial']=info
+
+
 def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_limit=None):
     limit = persistence_entry_budget(entry_limit)
     paths=[] if custom_paths is None else custom_paths
@@ -7374,6 +7464,12 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
     if cron_jobs:report['request_key_order']=[]
     startup_md5={}
     ifplugd_md5={}
+    hg_data={};hg_dirs=set();hg_size=0
+
+    def record_hg_directory(path,fd):
+        if len(hg_dirs)<=256 and any(str(path)==r or str(path).startswith(r+'/') for r in HG_ROOTS):
+            hg_dirs.add(str(path))
+
     request_key_md5={};lvm_md5={};autofs_md5={};lighttpd_md5={};syslog_ng_md5={}
     fail2ban_reports=[]
     # An observed -c path never expands scope. Only a separately selected directory is eligible.
@@ -7406,8 +7502,11 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         runit_directories['entries'].append({'path': path_text, 'mode': stat.S_IMODE(os.fstat(fd).st_mode)})
 
     def capture(directory_fd,directory,name):
-        nonlocal entry_bytes
+        nonlocal entry_bytes,hg_size
         path=directory/name;fd=None;form=cron_format(path) if cron_jobs else None;at_name=at_job_name(path) if cron_jobs else None;anacron=cron_jobs and str(path)==ANACRONTAB;tcpw=cron_jobs and str(path) in TCP_WRAPPERS_FILES;kdump=cron_jobs and str(path)==KDUMP_CONF;request_key=cron_jobs and request_key_reads(str(path));autofs=cron_jobs and str(path)==AUTOFS_MASTER;clamav=clamav_tool(str(path)) if cron_jobs else None;lvm=cron_jobs and lvm_reads(str(path));rsnapshot=cron_jobs and str(path)==RSNAPSHOT_CONF;content=bytearray() if form or at_name or anacron or tcpw or kdump or request_key or autofs or clamav or lvm or rsnapshot else None
+        hg=cron_jobs and hg_size<1048576 and (any(str(path).startswith(r+'/') for r in HG_ROOTS) or
+            (str(path).endswith(('.rc','/hgrc')) and any(str(path)==p or str(path).startswith(p+'/') for p in paths)))
+        if hg and content is None:content=bytearray()
         dovecot=cron_jobs and dovecot_reads(str(path))
         if dovecot and content is None:content=bytearray()
         autofs_config=cron_jobs and autofs_config_reads(str(path))
@@ -7587,6 +7686,9 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 report['request_key_order'].append(str(path))
             if request_key and row['kind']=='regular':
                 request_key_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
+            if hg and row['kind']=='regular' and len(content)<=65536:
+                hg_data[str(path)]=bytes(content)
+                hg_size+=len(content)
             if lvm and row['kind']=='regular':
                 lvm_md5[str(path)]=hashlib.md5(bytes(content),usedforsecurity=False).hexdigest()
             if package_group and row['kind']=='regular':
@@ -7642,6 +7744,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
             try:
                 with scan_root(path) as fd:
                     record_directory = record_runit_directory if cron_jobs and value in RUNIT_DIRECTORY_ROOTS else None
+                    if cron_jobs and value in HG_ROOTS:record_directory=record_hg_directory
                     iterator=scan_entries(fd,path,report,deadline,gap,anchors=anchors,record_directory=record_directory)
                     try:
                         for directory_fd,directory,name in iterator:capture(directory_fd,directory,name)
@@ -7684,6 +7787,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                             # Built-in scope already inventoried these nested files (#1599) and
                             # nested directories (#1564); the walk prunes them before descending.
                             iterator=scan_entries(root,path,report,deadline,gap,
+                                                  record_directory=record_hg_directory if cron_jobs else None,
                                                   skip=frozenset(NESTED_PERSISTENCE_FILES+NESTED_PERSISTENCE_ROOTS))
                             try:
                                 for directory_fd,directory,name in iterator:capture(directory_fd,directory,name)
@@ -7711,6 +7815,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         if len(json.dumps(alternate))<=196608:report['fail2ban_alternate']=alternate
     if support_reports:report["fail2ban_support"]=support_reports
     if action_reports:report["fail2ban_actions"]=action_reports
+    if hg_data:hg_capture(report,hg_data,hg_dirs,deadline)
     if request_key_md5:
         if _bridge().rpm_backend():
             report['request_key_rpm']=request_key_rpm(request_key_md5,deadline)

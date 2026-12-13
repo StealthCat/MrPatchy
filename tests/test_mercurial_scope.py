@@ -176,7 +176,7 @@ def test_catalogs_label_paths_and_state_the_gap():
     assert [(loc['path'], loc['families']) for loc in mechanism['locations']] == [
         (p, ('debian', 'rpm')) for p in ('/usr/local/etc/mercurial', '/usr/etc/mercurial', ROOT)]
     assert ROOT in startup_catalog._all_locations('debian') and ROOT in startup_catalog._all_locations('rpm')
-    assert any(ROOT + ' ' in gap and 'hgrc.d' in gap and '[hooks]' in gap and 'not yet parsed' in gap
+    assert any(ROOT + ' ' in gap and 'hgrc.d' in gap and '[hooks]' in gap and 'collector PATH' in gap
                and '/usr/local/etc/mercurial' in gap and '/usr/etc/mercurial' in gap and 'PATH' in gap
                and '.hg/hgrc' in gap for gap in startup_inventory.GAPS)
     # The contract from increment 1 reads what this directory holds.
