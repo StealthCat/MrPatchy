@@ -1398,12 +1398,31 @@ def patch_policy(host_id:str,user=Depends(viewer_user)):
 
 @app.get('/api/hosts/{host_id}/patch-preflight')
 def patch_preflight(host_id:str,user=Depends(operator_user)):
-    """Advisory resource/clock warnings for the patch review dialog (#342); never blocks or authorizes."""
-    from . import patch_preflight as preflight
+    from . import health_gate
     with Session() as s:
         h=host_or_404(s,host_id)
         if h.deleted_at:raise HTTPException(404,'Server not found')
-        return preflight.assess(h.telemetry,time.time())
+        try:return health_gate.review(s,h)
+        except ValueError as exc:raise HTTPException(409,str(exc))
+
+
+class PatchHealthInput(BaseModel):
+    model_config={'extra':'forbid','strict':True,'str_strip_whitespace':True}
+    enabled:bool
+    expected_revision:int=Field(ge=0)
+    reason:str=Field(min_length=1,max_length=240,pattern=r'^[^\x00-\x1f\x7f]+$')
+
+
+@app.put('/api/hosts/{host_id}/patch-preflight')
+def patch_health_policy(host_id:str,body:PatchHealthInput,user=Depends(admin_user)):
+    from . import health_gate
+    with host_change(host_id), Session() as s:
+        host=host_or_404(s,host_id)
+        try:
+            health_gate.save(s,host,body,user['username'])
+            return health_gate.review(s,host)
+        except ValueError as exc:raise HTTPException(409,str(exc))
+
 
 @app.post('/api/hosts/{host_id}/patch')
 def patch(host_id:str,body:PatchInput,user=Depends(operator_user)):
@@ -1420,7 +1439,7 @@ def patch(host_id:str,body:PatchInput,user=Depends(operator_user)):
             p=s.get(Package,host_id+':'+name)
             if not p or not p.candidate: raise HTTPException(400,'Package missing, held, broken, or has no available update: '+name)
             spec=p.name+'='+p.candidate
-            try: worker.validate_patch(s,h,[spec],cfg)
+            try: worker.validate_packages(s,h,[spec])
             except ValueError: raise HTTPException(400,'Package missing, held, broken, or has no available update: '+name)
             if body.expected_versions is not None and body.expected_versions[name]!=p.candidate: raise HTTPException(409,'Candidate changed; reload and review '+name)
             specs.append(spec)

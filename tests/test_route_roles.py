@@ -91,6 +91,7 @@ EXPECTED_ROLES = {
     ('POST','/api/hosts/{host_id}/patch'):'operator',
     ('GET','/api/hosts/{host_id}/patch-policy'):'viewer',
     ('GET','/api/hosts/{host_id}/patch-preflight'):'operator',
+    ('PUT','/api/hosts/{host_id}/patch-preflight'):'admin',
     ('GET','/api/hosts/{host_id}/patching'):'viewer',
     ('POST','/api/hosts/{host_id}/preview'):'operator',
     ('PUT','/api/hosts/{host_id}/priority'):'admin',

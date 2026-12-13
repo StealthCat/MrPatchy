@@ -1041,6 +1041,12 @@ def validate_patch(s,h,specs,cfg=None):
     cfg=cfg or config(s)
     if h.repo_error or not h.last_repo or time.time()-h.last_repo>cfg['repo_minutes']*120:
         raise ValueError('Refresh repositories before patching; metadata is stale, changed, or the latest check failed')
+    from . import health_gate
+    health_gate.enforce(s,h)
+    validate_packages(s,h,specs)
+
+
+def validate_packages(s,h,specs):
     selected=[]
     for spec in specs:
         name,version=spec.rsplit('=',1)
