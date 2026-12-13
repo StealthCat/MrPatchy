@@ -20,6 +20,8 @@ def test_real_ssh_drains_large_stderr_without_deadlock(client,monkeypatch,tmp_pa
     host.port=listener.getsockname()[1]
     failures=[];seen=[]
     expected={'os':'x'*490,'status':'package inventory '*200000,'keys':{'fixture':'a'*50000}} if early_status else {'ok':True}
+    if not early_status:
+        expected['events']=[{'id':'test','processes':[{'executable':'demo'*3000}]}]
     class Server(paramiko.ServerInterface):
         def check_auth_publickey(self,username,key):
             return paramiko.AUTH_SUCCESSFUL if username=='drpatch' and key==allowed else paramiko.AUTH_FAILED
@@ -39,7 +41,13 @@ def test_real_ssh_drains_large_stderr_without_deadlock(client,monkeypatch,tmp_pa
                 data.extend(chunk)
             seen.append(json.loads(data))
             channel.sendall_stderr(b'fixture' if early_status else b'x'*(3*1024*1024))
-            payload=json.dumps(expected).encode()
+            if early_status:
+                payload=json.dumps(expected).encode()
+            else:
+                from target import bridge
+                reply=bridge.event_reply(seen[-1],expected)
+                assert 'event_frame' in reply and 'events' not in reply
+                payload=json.dumps(reply).encode()
             if early_status:
                 channel.sendall(payload[:1024])
                 # SSH exit-status is not an end-of-stream marker.
@@ -77,7 +85,7 @@ while True:
         monkeypatch.setattr(connections,'for_host',lambda host:connections.Connection(address=host.address,port=host.port,transport='gcp_iap',project='test-project',zone='us-central1-a',instance='vm'))
     result=ssh.call(host,{'action':'snapshot'},timeout=10)
     thread.join(2)
-    assert result==expected and seen==[{'action':'snapshot'}] and not failures
+    assert result==expected and seen==[{'action':'snapshot','event_codecs':ssh.event_codecs()}] and not failures
 
 class EndlessChannel:
     def recv_ready(self): return True

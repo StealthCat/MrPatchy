@@ -2512,6 +2512,39 @@ def configure_spool(batch_limit_bytes, capacity_bytes=None, reserve_bytes=None):
             'capacity_bytes':config.get('capacity_bytes',agent.SPOOL_CAPACITY_BYTES),
             'reserve_bytes':config.get('reserve_bytes',agent.DEFAULT_SPOOL_RESERVE_BYTES)}
 
+def event_reply(req, report):
+    """Negotiate only the event vector. Leave all other snapshot data untouched."""
+    offered = req.get('event_codecs')
+    if not isinstance(offered, list) or not report.get('events'):
+        return report
+    raw = json.dumps(report['events']).encode('ascii')
+    if not 4096 <= len(raw) <= 2 * 1024 * 1024:
+        return report
+    compressed = None
+    if 'zstd-v1' in offered:
+        try:
+            from compression import zstd
+        except ImportError:
+            pass
+        else:
+            compressed = zstd.compress(raw, level=1)
+            codec = 'zstd-v1'
+    if compressed is None and 'zlib-v1' in offered:
+        import zlib
+        compressed = zlib.compress(raw, 1)
+        codec = 'zlib-v1'
+    if compressed is None:
+        return report
+    data = base64.b64encode(compressed).decode('ascii')
+    # Include the envelope overhead in the savings threshold.
+    if len(data) > 1024 * 1024 or len(data) + 128 > len(raw) * 9 // 10:
+        return report
+    result = report.copy()
+    del result['events']
+    result['event_frame'] = {'codec': codec, 'size': len(raw), 'data': data}
+    return result
+
+
 def handle(req):
     action = req.get('action')
     if isinstance(action,str) and action.startswith('release-'):
@@ -2671,9 +2704,9 @@ def handle(req):
             if p.exists(): result[k] = json.loads(p.read_text())
         if (ROOT/'events.db').exists():
             result.update(managed('agent').pending_events())
-        return result
+        return event_reply(req,result)
     if action == 'events':
-        return managed('agent').pending_events()
+        return event_reply(req,managed('agent').pending_events())
     if action == 'ack':
         return managed('agent').acknowledge(req.get('ids'))
     if action == 'inventory':
