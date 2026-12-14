@@ -477,7 +477,17 @@ def _pressure_line(text,kind):
     if found is None:raise MissingPressureLine('missing pressure line')
     return found
 
-def resource_pressure(read=lambda path:Path(path).read_text(),collected=None):
+PSI_LIMIT=4096
+MEMINFO_LIMIT=65536
+
+
+def _read_pressure_source(path):
+    limit=MEMINFO_LIMIT if path=='/proc/meminfo' else PSI_LIMIT
+    with Path(path).open('rb') as source:
+        return source.read(limit+1).decode('ascii')
+
+
+def resource_pressure(read=_read_pressure_source,collected=None):
     """Collect bounded CPU/memory pressure (PSI) and memory availability; absent sources stay unknown."""
     observed=time.time() if collected is None else collected
     result={'version':1,'collected':observed,'source':'procfs','scope':{'kind':'host'},'gaps':[]}
@@ -485,7 +495,7 @@ def resource_pressure(read=lambda path:Path(path).read_text(),collected=None):
     for name,path in PRESSURE_FILES.items():
         try:
             text=read(path)
-            if not isinstance(text,str) or len(text)>4096:raise ValueError('invalid pressure data')
+            if not isinstance(text,str) or len(text)>PSI_LIMIT:raise ValueError('invalid pressure data')
             entry={'state':'collected','unit':'percent-stalled','some':_pressure_line(text,'some')}
             try:entry['full']=_pressure_line(text,'full')
             except MissingPressureLine:
@@ -496,7 +506,7 @@ def resource_pressure(read=lambda path:Path(path).read_text(),collected=None):
             result['gaps'].append({'signal':name+'-pressure','reason':failure(error)})
     try:
         text=read('/proc/meminfo')
-        if not isinstance(text,str) or len(text)>65536:raise ValueError('invalid meminfo')
+        if not isinstance(text,str) or len(text)>MEMINFO_LIMIT:raise ValueError('invalid meminfo')
         info={}
         for line in text.splitlines():
             key,_,rest=line.partition(':');fields=rest.split()

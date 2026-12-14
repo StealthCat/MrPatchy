@@ -1,3 +1,6 @@
+from io import BytesIO
+from pathlib import Path
+
 from target import agent
 
 PSI = 'some avg10=1.50 avg60=2.00 avg300=3.25 total=123\nfull avg10=0.10 avg60=0.20 avg300=0.30 total=9\n'
@@ -103,3 +106,30 @@ def test_duplicate_or_malformed_meminfo_keys_are_unknown():
         result = agent.resource_pressure(reader(files), 1)
         assert result['memory_capacity'] == {'state': 'unknown', 'unit': 'bytes'}, text
         assert {'signal': 'memory-capacity', 'reason': 'unavailable-or-malformed'} in result['gaps']
+
+
+def test_native_reader_checks_one_extra_byte_before_parsing(monkeypatch):
+    reads = []
+
+    class Source(BytesIO):
+        def read(self, size=-1):
+            reads.append(size)
+            return super().read(size)
+
+    for extra in (0, 1):
+        data = {path: value.encode().ljust((65536 if path == '/proc/meminfo' else 4096) + extra)
+                for path, value in healthy().items()}
+        monkeypatch.setattr(Path, 'open', lambda path, mode: Source(data[path.as_posix()]))
+        result = agent.resource_pressure()
+        assert result['applicability'] == ('unknown' if extra else 'supported')
+        assert len(result['gaps']) == 3 * extra
+    assert reads == [4097, 4097, 65537] * 2
+
+
+def test_native_reader_rejects_non_ascii_without_losing_other_signals(monkeypatch):
+    data = {path: value.encode() for path, value in healthy().items()}
+    data['/proc/pressure/cpu'] += b'\xff'
+    monkeypatch.setattr(Path, 'open', lambda path, mode: BytesIO(data[path.as_posix()]))
+    result = agent.resource_pressure()
+    assert result['applicability'] == 'partial'
+    assert result['gaps'] == [{'signal': 'cpu-pressure', 'reason': 'unavailable-or-malformed'}]
