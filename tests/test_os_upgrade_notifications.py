@@ -76,6 +76,35 @@ def test_supported_unsupported_unknown_and_stale_never_raise(admin):
     assert items(admin) == []
 
 
+def test_ubuntu_point_offer_revision_and_recovery(admin):
+    seed('ID=ubuntu\nVERSION_ID="22.04"')
+
+    def observe(offset, version):
+        raw = {'result': 'timeout'}
+        if version:
+            raw = {'result': 'completed', 'exit': 0, 'output': (
+                "Checking for a new Ubuntu release\n"
+                f"New release '{version} LTS' available.\n"
+                "Run 'do-release-upgrade' to upgrade to it.\n")}
+        with Session() as s:
+            os_upgrade.record_offer(s, s.get(Host, HOST), raw, NOW + offset)
+            s.commit()
+        collect(NOW + offset)
+        [item] = items(admin)
+        return item
+
+    first = observe(0, '24.04.4')
+    assert observe(30, '24.04.4')['id'] == first['id'] and revisions() == 1
+    changed = observe(60, '24.04.5')
+    assert changed['id'] == first['id'] and revisions() == 2
+    assert 'Ubuntu 24.04.5' in changed['reason']
+    assert observe(90, None)['lifecycle'] == 'resolved'
+    recovered = observe(120, '24.04.5')
+    assert recovered['id'] == first['id'] and recovered['lifecycle'] == 'active'
+    observe(150, '24.04.5')
+    assert revisions() == 4
+
+
 def test_changed_target_version_updates_the_same_event(admin):
     collect(seed(DEBIAN_11))
     [first] = items(admin)

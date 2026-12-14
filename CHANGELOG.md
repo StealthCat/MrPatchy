@@ -1,3 +1,7 @@
+## 1.301.5 — 2026-12-14
+
+1. [PR #3150](https://github.com/StealthCat/MrPatchy/pull/3150) — Use the validated Ubuntu point release in accessible upgrade badges and notification revisions. Repeated identical offers stay quiet. Existing series-only alerts may update once.
+
 ## 1.301.4 — 2026-12-13
 
 1. [PR #3148](https://github.com/StealthCat/MrPatchy/pull/3148) — Recognize the complete C-locale Ubuntu LTS no-offer transcript on exit 1. Reject contradictory no-offer and available announcements. Keep the supported paths and release settings unchanged.
