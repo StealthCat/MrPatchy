@@ -1,3 +1,7 @@
+## 1.301.9 — 2026-12-14
+
+1. [PR #3159](https://github.com/StealthCat/MrPatchy/pull/3159) — Label truncated server CSV downloads with a -partial suffix in the browser and API. Check reporting with 10,020 servers and 40,080 package records on SQLite and MySQL.
+
 ## 1.301.8 — 2026-12-14
 
 1. [PR #3157](https://github.com/StealthCat/MrPatchy/pull/3157) — Limit each pressure read to 4 KiB and meminfo to 64 KiB plus one overflow byte. Malformed input leaves the affected signal unknown. Refresh agents for these limits.
