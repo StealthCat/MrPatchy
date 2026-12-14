@@ -31,6 +31,8 @@ module.exports=async(page,capture)=>{
   const open=async()=>{await page.goto(new URL('/#servers',page.url()).href);await page.goto(new URL('/#servers/'+id+'/overview',page.url()).href);await page.reload();};
   await open();
   const notice=page.locator('.upgrade-notice');
+  const offer='Distribution upgrade available: ubuntu 22.04 to 24.04.3';
+  assert.equal(await page.getByRole('img',{name:offer,exact:true}).first().getAttribute('title'),offer);
   await notice.locator('summary').click();
   assert.match(await notice.innerText(),/Inventory collected[\s\S]*Offer checked[\s\S]*Offered release\s*24\.04\.3/);
   assert.equal(await notice.locator('img').count(),0);
