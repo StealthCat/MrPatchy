@@ -1,3 +1,7 @@
+## 1.301.6 — 2026-12-14
+
+1. [PR #3153](https://github.com/StealthCat/MrPatchy/pull/3153) — Return unknown for SELinux and AppArmor host posture when the systemd container marker is present. Explain the scope in the controller. Refresh target helpers and inventory for the new evidence. Add opt-in Linux checks for six posture families.
+
 ## 1.301.5 — 2026-12-14
 
 1. [PR #3150](https://github.com/StealthCat/MrPatchy/pull/3150) — Use the validated Ubuntu point release in accessible upgrade badges and notification revisions. Repeated identical offers stay quiet. Existing series-only alerts may update once.
