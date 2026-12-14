@@ -870,6 +870,7 @@ def fleet_patch_compliance_servers_csv(user=Depends(viewer_user)):
     """One CSV row per server in the compliance population, consistent with the summary at the same time."""
     with Session() as s:result=fleet_queries.compliance_servers(s)
     stamp=time.strftime('%Y-%m-%d',time.gmtime(result['as_of']))
+    if result['truncated']:stamp+='-partial'
     return PlainTextResponse(fleet_queries.compliance_servers_csv(result),media_type='text/csv; charset=utf-8',headers={
         'Content-Disposition':f'attachment; filename="mrpatchy-patch-compliance-servers-{stamp}.csv"',
         'Cache-Control':'no-store','X-MrPatchy-Compliance-Definition-Version':str(result['definition_version']),

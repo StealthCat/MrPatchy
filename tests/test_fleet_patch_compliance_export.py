@@ -40,6 +40,7 @@ def test_csv_lists_every_server_with_group_counts_and_metadata(admin):
     assert response.headers['x-mrpatchy-compliance-export-truncated']=='false'
     assert response.headers['x-mrpatchy-compliance-definition-version']==str(fleet_queries.COMPLIANCE_DEFINITION_VERSION)
     assert 'attachment;' in response.headers['content-disposition']
+    assert '-partial.csv' not in response.headers['content-disposition']
     assert response.text.splitlines()[0].split(',')==list(fleet_queries.EXPORT_COLUMNS)
     data=rows(response)
     groups={r['server_name']:r['compliance_group'] for r in data}
@@ -77,10 +78,14 @@ def test_text_cells_cannot_become_spreadsheet_formulas(admin):
     assert names==["' -2+3","'=HYPERLINK(\"http://example.invalid\")"]
 
 
-def test_export_is_capped_with_an_explicit_truncation_flag(admin):
+def test_export_is_capped_with_an_explicit_truncation_flag(admin,monkeypatch):
     for name in ('a','b','c'):add_host(name)
     with Session() as s:result=fleet_queries.compliance_servers(s,limit=2)
     assert [r['name'] for r in result['servers']]==['a','b'] and result['truncated'] is True and result['limit']==2
+    monkeypatch.setattr(fleet_queries,'compliance_servers',lambda s:result)
+    response=admin.get(URL)
+    assert response.headers['x-mrpatchy-compliance-export-truncated']=='true'
+    assert response.headers['content-disposition'].endswith('-partial.csv"')
 
 
 def test_all_roles_can_download_and_anonymous_cannot(client):

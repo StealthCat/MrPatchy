@@ -173,9 +173,9 @@ const AdminTools=(()=>{
    const blob=await response.blob();
    if(session!==sessionRevision||!button.isConnected)return;
    const url=URL.createObjectURL(new Blob([blob],{type:'text/csv'})),link=document.createElement('a');
-   link.href=url;link.download='mrpatchy-patch-compliance-servers-'+new Date().toISOString().slice(0,10)+'.csv';
+   link.href=url;link.download='mrpatchy-patch-compliance-servers-'+new Date().toISOString().slice(0,10)+(truncated?'-partial':'')+'.csv';
    document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-   status.textContent=truncated?`Downloaded the first ${limit} servers by name. More servers exist and are not in the file.`:'Per-server compliance CSV downloaded. It was evaluated when downloaded, so counts can differ from the summary shown above.';
+   status.textContent=truncated?`Downloaded the first ${limit} servers by name. The file is marked partial. Download CSV for counts across all enabled servers.`:'Per-server compliance CSV downloaded. It was evaluated when downloaded, so counts can differ from the summary shown above.';
   }catch(error){if(session===sessionRevision&&button.isConnected)status.textContent='Download failed: '+error.message;}
   finally{if(button.isConnected)button.disabled=false;}
  }
