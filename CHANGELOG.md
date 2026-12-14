@@ -1,3 +1,7 @@
+## 1.301.7 — 2026-12-14
+
+1. [PR #3155](https://github.com/StealthCat/MrPatchy/pull/3155) — Exercise failed SQLite appends and acknowledgments in isolated processes. Verify retained events, integrity, counters and retry without exhausting a host filesystem.
+
 ## 1.301.6 — 2026-12-14
 
 1. [PR #3153](https://github.com/StealthCat/MrPatchy/pull/3153) — Return unknown for SELinux and AppArmor host posture when the systemd container marker is present. Explain the scope in the controller. Refresh target helpers and inventory for the new evidence. Add opt-in Linux checks for six posture families.
