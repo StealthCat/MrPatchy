@@ -46,6 +46,10 @@ def test_exact_budget_keeps_batch_and_one_extra_byte_defers_it(queue, monkeypatc
     monkeypatch.setattr(agent.time, 'time', lambda: 1_800_000_000.0)
     ids = seed([[{'evidence': 'x' * 1_000_000}] for _ in range(2)])
     report = agent.pending_events()
+    # A payload rewrite can grow SQLite's freelist and change the number of
+    # digits in storage counters. Keep the initial sample in both envelopes.
+    storage = report['spool']['storage']
+    monkeypatch.setattr(agent, 'spool_storage', lambda db: storage)
     padding = 2 * 1024 * 1024 - encoded_size(report)
     payload = {'processes': [{'evidence': 'x' * (1_000_000 + padding)}]}
     with agent.spool_db() as db:
@@ -53,7 +57,7 @@ def test_exact_budget_keeps_batch_and_one_extra_byte_defers_it(queue, monkeypatc
         db.execute('DELETE FROM counters')
     agent.SPOOL_READY.clear()
     report = agent.pending_events()
-    assert encoded_size(report) == 2 * 1024 * 1024
+    assert report['spool']['response_bytes'] == encoded_size(report) == 2 * 1024 * 1024
     assert [row['id'] for row in report['events']] == ids
     payload['processes'][0]['evidence'] += 'x'
     with agent.spool_db() as db:
@@ -63,6 +67,12 @@ def test_exact_budget_keeps_batch_and_one_extra_byte_defers_it(queue, monkeypatc
     report = agent.pending_events()
     assert [row['id'] for row in report['events']] == ids[:1]
     assert report['spool']['pending'] == 2 and report['spool']['dropped'] == 0
+    assert report['spool']['response_bytes'] == encoded_size(report)
+    # Confirm the deferred envelope would fit with exactly one more byte.
+    monkeypatch.setattr(agent, 'EVENT_RESPONSE_BUDGET_BYTES', 2 * 1024 * 1024 + 1)
+    expanded = agent.pending_events()
+    assert [row['id'] for row in expanded['events']] == ids
+    assert encoded_size(expanded) == 2 * 1024 * 1024 + 1
 
 
 def test_small_batches_retain_eight_batch_limit_and_exact_wire_accounting(queue):
