@@ -1,3 +1,7 @@
+## 1.301.8 — 2026-12-14
+
+1. [PR #3157](https://github.com/StealthCat/MrPatchy/pull/3157) — Limit each pressure read to 4 KiB and meminfo to 64 KiB plus one overflow byte. Malformed input leaves the affected signal unknown. Refresh agents for these limits.
+
 ## 1.301.7 — 2026-12-14
 
 1. [PR #3155](https://github.com/StealthCat/MrPatchy/pull/3155) — Exercise failed SQLite appends and acknowledgments in isolated processes. Verify retained events, integrity, counters and retry without exhausting a host filesystem.
