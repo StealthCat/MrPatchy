@@ -57,8 +57,9 @@ module.exports=async(page,capture)=>{
    assert.ok(exportCsrf,'export sends the session CSRF header');
    await card.getByText('Per-server compliance CSV downloaded',{exact:false}).waitFor();
    truncatedExport=true;
-   await Promise.all([page.waitForEvent('download'),rowsButton.click()]);
-   await card.getByText('Downloaded the first 10000 servers by name',{exact:false}).waitFor();
+   const [partial]=await Promise.all([page.waitForEvent('download'),rowsButton.click()]);
+   assert.match(partial.suggestedFilename(),/^mrpatchy-patch-compliance-servers-\d{4}-\d{2}-\d{2}-partial\.csv$/);
+   await card.getByText('Downloaded the first 10000 servers by name. The file is marked partial.',{exact:false}).waitFor();
    assert.equal(await rowsButton.isEnabled(),true);
   }finally{await page.unroute('**/api/fleet/patch-compliance/servers.csv',exportRoute);}
   // A 401 whose error body arrives after the session changed must not sign the newer session out;
