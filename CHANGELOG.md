@@ -1,3 +1,7 @@
+## 1.301.10 — 2026-12-14
+
+1. [PR #3162](https://github.com/StealthCat/MrPatchy/pull/3162) — Keep the initial storage sample stable during SQLite payload rewrites. Verify a 2 MiB exact fit, one-byte overflow deferral and admission when the test budget grows by one. No production limit changed.
+
 ## 1.301.9 — 2026-12-14
 
 1. [PR #3159](https://github.com/StealthCat/MrPatchy/pull/3159) — Label truncated server CSV downloads with a -partial suffix in the browser and API. Check reporting with 10,020 servers and 40,080 package records on SQLite and MySQL.
