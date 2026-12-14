@@ -148,6 +148,7 @@ def fleet(session,hosts,now=None,*,limit=FLEET_LIMIT):
 MAC='mac'
 MAC_SOURCE='selinuxfs, /etc/selinux/config, AppArmor securityfs'
 MAC_ERRORS={
+    'container_scope':'This container cannot verify host SELinux or AppArmor policy. Check the underlying host.',
     'collection_failed':'SELinux/AppArmor status could not be read',
     'helper_unavailable':'Update target helpers to collect SELinux/AppArmor status',
     'malformed_output':'SELinux/AppArmor status is incomplete or malformed',

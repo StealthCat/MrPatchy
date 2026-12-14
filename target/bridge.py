@@ -439,6 +439,7 @@ def account_posture():
 # Fixed kernel/config paths only; no command runs and nothing is written. Only modes and
 # profile counts leave the target: never profile names, paths or file content.
 MAC_PATHS={
+    'container':'/run/systemd/container',
     'selinux_enforce':'/sys/fs/selinux/enforce',
     'selinux_config':'/etc/selinux/config',
     'apparmor_module':'/sys/module/apparmor',
@@ -532,6 +533,16 @@ def mac_posture():
     """Bounded SELinux/AppArmor status in the posture_mac evidence shape. A framework whose
     status cannot be read or is not understood is reported as None (not checked)."""
     result={'version':1,'collected_at':time.time(),'source':'selinuxfs, /etc/selinux/config, AppArmor securityfs'}
+    # Container-visible securityfs cannot establish host-wide confinement.
+    # Check only marker metadata. Never follow links or read its contents.
+    try:
+        os.lstat(MAC_PATHS['container'])
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return dict(result,error='collection_failed')
+    else:
+        return dict(result,error='container_scope')
     try:return dict(result,selinux=mac_selinux(),apparmor=mac_apparmor())
     except Exception:return dict(result,error='collection_failed')
 

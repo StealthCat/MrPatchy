@@ -222,10 +222,19 @@ def test_agent_reports_an_older_or_failing_bridge_without_claiming_status(monkey
         assert posture_evidence.report_mac(s,"agent-host")["state"]=="unknown"
 
 
+def test_container_scope_reason_and_unknown_rules():
+    raw={'version':1, 'collected_at':time.time(), 'error':'container_scope'}
+    stored=posture_evidence.normalize_mac(raw)
+    assert 'container' in stored['error']
+    report=posture_mac.evaluate_mac(stored,time.time())
+    assert report['state']=='unknown' and report['counts']['pass']==0
+
+
 def test_real_bridge_output_round_trips_through_the_projection(monkeypatch,tmp_path):
     from target import bridge
     enforce=tmp_path/"enforce";enforce.write_text("1\n")
     config=tmp_path/"config";config.write_text("SELINUX=enforcing\n")
+    monkeypatch.setitem(bridge.MAC_PATHS,"container",str(tmp_path/"container"))
     monkeypatch.setitem(bridge.MAC_PATHS,"selinux_enforce",str(enforce))
     monkeypatch.setitem(bridge.MAC_PATHS,"selinux_config",str(config))
     monkeypatch.setitem(bridge.MAC_PATHS,"apparmor_module",str(tmp_path/"missing"))
