@@ -103,7 +103,7 @@ NOT_MODELLED = (
     'which_user_and_schedule_invoke_rsnapshot',
     'alternate_config_files_given_with_-c',
     'program_existence_and_executable_bits',
-    'non_command_directive_value_validation',
+    'unobserved_directive_values_and_filesystem_checks',
     'validate_config_file_checks',
     'per_backup_point_option_parsing',
     'contents_of_the_commands_run',
@@ -160,14 +160,29 @@ def _lines(text: str) -> list[str]:
     return lines
 
 
-def assess_config(files: list[dict[str, Any]] | None, *, config_path: str = DEFAULT_CONFIG
+_SCALARS = {
+    'config_version': r'1\.2', 'sync_first': '[01]', 'no_create_root': '[01]',
+    'link_dest': '0*[01]', 'one_fs': '0*[01]', 'stop_on_stale_lockfile': '0*[01]',
+    'use_lazy_deletes': '0*[01]', 'verbose': '[1-5]', 'loglevel': '[1-5]',
+    'rsync_numtries': '[0-9]+', 'rsync_short_args': '-[a-zA-Z0-9_]+',
+}
+_LEVEL_RESERVED = frozenset(('archive', 'check-config-version', 'configtest', 'diff', 'delete', 'du',
+                             'get-latest-snapshot', 'help', 'history', 'list', 'print-config', 'restore',
+                             'rollback', 'sync', 'upgrade-config-file', 'version', 'version-only'))
+
+
+def assess_config(files: list[dict[str, Any]] | None, *, config_path: str = DEFAULT_CONFIG,
+                  reduced: bool = False
                   ) -> dict[str, Any]:
     """Return the commands and programs one rsnapshot configuration makes it run.
 
     ``files`` holds records ``{'path', 'state', 'text'}`` for the main
     configuration and any ``include_conf`` files. ``state`` is one of
-    ``FILE_STATES``. ``text`` is required for ``regular`` files.
+    FILE_STATES. Regular files require text. Use reduced=True only for
+    reconstructed agent statements whose non-command values were discarded.
     """
+    seen_keys: set[str] = set()
+    destinations: list[tuple[str, bool, str, int]] = []
     result: dict[str, Any] = {
         'contract_version': CONTRACT_VERSION, 'source_versions': list(SOURCE_VERSIONS),
         'config_path': config_path, 'complete': True, 'rejected_by_parser': False,
@@ -245,7 +260,11 @@ def assess_config(files: list[dict[str, Any]] | None, *, config_path: str = DEFA
         if not isinstance(text, str):
             gap('file_text_missing', path=path)
             return
-        size = len(text.encode('utf-8', 'surrogateescape'))
+        try:
+            size = len(text.encode('utf-8', 'surrogateescape'))
+        except UnicodeEncodeError:
+            gap('invalid_config_text', path=path)
+            return
         state['expanded_bytes'] += size
         if state['expanded_bytes'] > MAX_EXPANDED_BYTES:
             state['aborted'] = True
@@ -298,6 +317,32 @@ def assess_config(files: list[dict[str, Any]] | None, *, config_path: str = DEFA
     def handle(path: str, line_no: int, var: str, value: str, value2: str | None,
                rest: list[str], depth: int, chain: tuple[str, ...]) -> None:
         where = {'file': path, 'line': line_no}
+        if var == 'ssh_args' and var in seen_keys and not reduced:
+            gap('repeated_ssh_args_unverified', **where)
+        seen_keys.add(var)
+        if var in ('backup', 'backup_script') and value2 and not reduced:
+            # Perl uses a script destination as a pattern. Never compile input
+            # as a regex. Compare literal destinations after its normalization.
+            dest = re.sub(r'/+', '/', re.sub(r'^\./|/\./|\.$', '/', value2)) + '/'
+            if var == 'backup_script' and not re.fullmatch(r'[A-Za-z0-9_ /-]+', dest):
+                gap('script_destination_pattern_unverified', **where)
+            else:
+                destinations.append((dest, var == 'backup_script', path, line_no))
+        # Reduced startup records replace discarded values with a dash. Never
+        # interpret that placeholder as a value from the actual configuration.
+        if not reduced:
+            if var in _SCALARS and not re.fullmatch(_SCALARS[var], value):
+                config_err(path, line_no, 'invalid_directive_value', key=var)
+                return
+            if var in ('logfile', 'lockfile', 'include_file', 'exclude_file') and not _abs_path(value):
+                config_err(path, line_no, 'invalid_file_path', key=var)
+                return
+            if var in ('retain', 'interval') and (
+                value in _LEVEL_RESERVED or not re.fullmatch('[a-zA-Z0-9_]+', value)
+                or not re.fullmatch('0*[1-9][0-9]*', value2 or '')
+            ):
+                config_err(path, line_no, 'invalid_retention_level', key=var)
+                return
         if var == 'include_conf':
             m = _BACKTICK.match(value)
             target = records.get(value)
@@ -347,7 +392,7 @@ def assess_config(files: list[dict[str, Any]] | None, *, config_path: str = DEFA
             if value2 is None:
                 config_err(path, line_no, 'backup_script_without_destination')
                 return
-            if value2.startswith('/') or _traversal(value2):
+            if not value2 or value2[0].isspace() or value2.startswith('/') or _traversal(value2):
                 config_err(path, line_no, 'backup_script_destination_not_relative', dest=value2)
                 return
             script = _script_word(value)
@@ -398,6 +443,13 @@ def assess_config(files: list[dict[str, Any]] | None, *, config_path: str = DEFA
             return
         if var == 'backup':
             src = value
+            if not reduced:
+                if not state['snapshot_root']:
+                    config_err(path, line_no, 'snapshot_root_not_yet_defined')
+                if not src or not value2 or value2[0].isspace() or value2.startswith('/') or _traversal(src) or _traversal(value2):
+                    config_err(path, line_no, 'invalid_backup_path')
+                if rest:
+                    gap('per_backup_options_unverified', **where)
             if value2 is None:
                 config_err(path, line_no, 'backup_without_destination')
                 return
@@ -416,12 +468,28 @@ def assess_config(files: list[dict[str, Any]] | None, *, config_path: str = DEFA
     parse(config_path, 0, (config_path,), None)
 
     if not state['aborted']:
+        # A script may not contain another destination. Put a script first
+        # on equal paths. All of its descendants follow it contiguously.
+        parent = None
+        for dest, script, path, line_no in sorted(destinations, key=lambda d: (d[0], not d[1])):
+            if parent and dest.startswith(parent):
+                config_err(path, line_no, 'backup_script_destination_conflict')
+                break
+            if script:
+                parent = dest
         for key, (default, used_for) in PROGRAM_KEYS.items():
             if key not in programs:
                 result['programs'].append({'key': key, 'path': None, 'configured': False,
                                            'effective': True, 'default': default,
                                            'used_for': used_for})
         result['programs'].extend(programs[k] for k in programs)
+        if not reduced and result['complete']:
+            for keys, reason in (({'config_version'}, 'config_version_required'),
+                                 ({'snapshot_root'}, 'snapshot_root_required'),
+                                 ({'retain', 'interval'}, 'retention_level_required'),
+                                 ({'backup', 'backup_exec', 'backup_script'}, 'backup_point_required')):
+                if seen_keys.isdisjoint(keys):
+                    config_err(config_path, 0, reason)
         if 'cmd_rsync' not in programs:
             config_err(config_path, 0, 'cmd_rsync_required')
         result['ssh_backup_points'] = state['ssh_backups']

@@ -254,3 +254,33 @@ def test_wide_repeated_includes_stop_before_claiming_a_complete_result(monkeypat
             assert result['complete'] is False
             assert result['backup_commands_run'] == 'unknown'
             assert result['gaps'][-1]['reason'] == reason
+
+
+def test_required_directives_and_invalid_backup_paths():
+    for index, reason in enumerate(('config_version_required', 'snapshot_root_required',
+                                    'cmd_rsync_required', 'retention_level_required', 'backup_point_required')):
+        lines = BASE.splitlines(keepends=True)
+        lines.pop(index)
+        result = assess(''.join(lines))
+        assert reason in {error['reason'] for error in result['config_errors']}
+    for dest in ('/absolute', '../outside'):
+        result = assess(BASE.replace('local/', dest))
+        assert result['config_errors'][0]['reason'] == 'invalid_backup_path'
+    assert assess(BASE + 'link_dest\t01\nverbose\t3\n')['config_errors'] == []
+    assert assess(BASE + 'backup\t/var/\tdata/\texclude=cache\n')['gaps'][0]['reason'] == 'per_backup_options_unverified'
+
+
+def test_script_destination_conflicts_are_directional_and_literal():
+    for dest, conflict in [('local/', True), ('local2/', False), ('local/child/', False)]:
+        result = assess(BASE + f'backup_script\t/bin/true\t{dest}\n')
+        assert result['rejected_by_parser'] is conflict
+    result = assess(BASE + 'backup_script\t/bin/true\tdb/child/\nbackup_script\t/bin/true\tdb\n')
+    assert result['config_errors'][0]['reason'] == 'backup_script_destination_conflict'
+    result = assess(BASE + 'backup_script\t/bin/true\tdata.*/\n')
+    assert result['gaps'][0]['reason'] == 'script_destination_pattern_unverified'
+
+
+def test_unverified_ssh_arguments_and_unencodable_input_have_named_gaps():
+    result = assess(BASE + 'ssh_args\t-a\nssh_args\t-b\n')
+    assert result['gaps'][0]['reason'] == 'repeated_ssh_args_unverified'
+    assert assess(BASE + '\ud800')['gaps'][0]['reason'] == 'invalid_config_text'
