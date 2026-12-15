@@ -6,11 +6,11 @@ live differential reruns that comparison where ``testparm`` is installed.
 import os
 import random
 import shutil
-import subprocess
 
 import pytest
 
 from app import samba_commands as sc
+from tests.samba_native import run_testparm
 
 
 def printing(text):
@@ -106,7 +106,7 @@ def _random_text(rng):
 
 
 def _native(path):
-    p = subprocess.run(['testparm', '-s', '-v', str(path)], capture_output=True, text=True, timeout=30)
+    p = run_testparm(path)
     if 'Error loading services' in p.stderr + p.stdout:
         return None
     secs, cur = {}, None
