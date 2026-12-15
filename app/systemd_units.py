@@ -189,6 +189,8 @@ def parse_unit_text(text: str) -> tuple[dict[str, dict[str, Any]], list[str]]:
     caller can apply systemd's list-reset semantics across files. Returns the
     parsed sections and a list of problems (malformed or overlong lines).
     """
+    if '\x00' in text:
+        return {}, ['nul_byte']
     sections: dict[str, dict[str, Any]] = {}
     problems: list[str] = []
     current: str | None = None
@@ -494,7 +496,13 @@ def _resolve(observations: Any, collected_roots: Any, search_paths, enablement_o
     if len(obs) > MAX_OBSERVATIONS:
         gaps.append(_gap('observation_cap', detail=f'{len(obs)} > {MAX_OBSERVATIONS}'))
         obs = obs[:MAX_OBSERVATIONS]
-    collected = set(collected_roots) if isinstance(collected_roots, (list, tuple, set, frozenset)) else set()
+    collected = set()
+    if isinstance(collected_roots, (list, tuple, set, frozenset)):
+        for root in collected_roots:
+            if isinstance(root, str):
+                collected.add(root)
+            else:
+                gaps.append(_gap('invalid_collected_root'))
     for root, _ in search_paths:
         if root not in collected:
             gaps.append(_gap('search_path_not_collected', root))
@@ -505,6 +513,9 @@ def _resolve(observations: Any, collected_roots: Any, search_paths, enablement_o
     by_path: dict[str, dict[str, Any]] = {}
     external: dict[str, dict[str, Any]] = {}
 
+    # One filesystem snapshot has one record per path. Keep conflicts at
+    # their original precedence, without choosing a winner by input order.
+    unique = {}
     for o in obs:
         if not isinstance(o, dict):
             gaps.append(_gap('invalid_observation'))
@@ -514,6 +525,12 @@ def _resolve(observations: Any, collected_roots: Any, search_paths, enablement_o
                 or posixpath.normpath(path) != path or len(path) > 4096):
             gaps.append(_gap('invalid_path', str(path)[:512] if isinstance(path, str) else ''))
             continue
+        unique[path] = None if path in unique else o
+
+    for path, o in unique.items():
+        if o is None:
+            gaps.append(_gap('duplicate_path', path))
+            o = {'kind': 'unreadable'}
         loc = _locate(path, roots_by_len)
         if not loc:
             # Possible target of a linked unit (``systemctl link``); kept only as link content.
@@ -528,31 +545,32 @@ def _resolve(observations: Any, collected_roots: Any, search_paths, enablement_o
         kind = o.get('kind')
         if kind == 'dir':
             continue
-        if kind == 'unreadable':
-            gaps.append(_gap('unreadable', path))
-            continue
-        if kind not in ('file', 'symlink'):
-            gaps.append(_gap('unsupported_entry_kind', path, str(kind)[:32]))
-            continue
         rec = {'path': path, 'root': root, 'origin': origins[root], 'rank': rank[root], 'kind': kind}
         if kind == 'symlink':
             target = o.get('target')
             if not isinstance(target, str) or not target or '\x00' in target:
                 gaps.append(_gap('unresolved_link', path))
-                continue
-            if not target.startswith('/'):
-                target = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
-            rec['target'] = target
-        else:
+            else:
+                if not target.startswith('/'):
+                    target = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+                rec['target'] = target
+        elif kind == 'file':
             text = o.get('text')
             if not isinstance(text, str):
                 gaps.append(_gap('unreadable', path, 'no text'))
-                continue
-            if o.get('truncated') or len(text) > MAX_TEXT:
+            elif o.get('truncated') or len(text) > MAX_TEXT:
                 gaps.append(_gap('oversized', path))
-                rec['incomplete'] = True
-                text = ''
-            rec['text'] = text
+            else:
+                rec['text'] = text
+        elif kind == 'unreadable':
+            if unique[path] is not None:
+                gaps.append(_gap('unreadable', path))
+        else:
+            gaps.append(_gap('unsupported_entry_kind', path, str(kind)[:32]))
+        if 'text' not in rec and 'target' not in rec:
+            # An unknown override can replace a fragment or reset ExecStart.
+            kind = 'file'
+            rec.update(kind=kind, incomplete=True, text='')
         by_path[path] = rec
         segs = rel.split('/')
         if len(segs) == 1:
@@ -561,7 +579,7 @@ def _resolve(observations: Any, collected_roots: Any, search_paths, enablement_o
                 continue
             rec['name'] = segs[0]
             fragments.setdefault(segs[0], []).append(rec)
-        elif len(segs) == 2 and segs[0].endswith('.d') and kind == 'file':
+        elif len(segs) == 2 and segs[0].endswith('.d'):
             if not segs[1].endswith('.conf'):
                 continue  # systemd ignores non-.conf files in drop-in dirs
             dropins.setdefault((segs[0], segs[1]), []).append(rec)
@@ -630,7 +648,7 @@ def _resolve(observations: Any, collected_roots: Any, search_paths, enablement_o
 
     triggers: list[dict[str, Any]] = []
     for unit in units:
-        if unit['type'] not in ('timer', 'socket', 'path') or unit['template'] or unit['state'] == 'masked':
+        if unit['type'] not in ('timer', 'socket', 'path') or unit['template'] or unit['state'] == 'masked' or unit['incomplete']:
             continue
         section = {'timer': 'Timer', 'socket': 'Socket', 'path': 'Path'}[unit['type']]
         explicit = unit['config'].get(section, {}).get('Unit')
@@ -891,8 +909,8 @@ def _resolve_unit(name, parts, fragments, dropins, by_path, links, gaps,
         else:
             text = winner.get('text', '')
             incomplete = bool(winner.get('incomplete'))
-            if text.strip() == '' and not incomplete:
-                state = 'masked'
+        if text.strip() == '' and not incomplete:
+            state = 'masked'
 
     if canonical != name and state != 'masked':
         canon_cands = fragments.get(canonical, [])
@@ -936,13 +954,20 @@ def _resolve_unit(name, parts, fragments, dropins, by_path, links, gaps,
                     chosen[fname] = {**r, '_key': key, '_dir': dname}
         for fname in sorted(chosen):
             r = chosen[fname]
+            if r['kind'] == 'symlink':
+                # Even an unreadable link occupies this filename. A null
+                # link suppresses a vendor drop-in without adding settings.
+                if r['target'] == '/dev/null':
+                    continue
+                gaps.append(_gap('unresolved_link', r['path'], r['target']))
+                incomplete = True
             if r.get('incomplete'):
                 incomplete = True
             sec, probs = parse_unit_text(r.get('text', ''))
             layers.append(sec)
             problems.extend(probs)
             applied.append({'path': r['path'], 'origin': r['origin'], 'scope': scopes[r['_dir']]})
-    config = _merge(layers) if state != 'masked' else {}
+    config = _merge(layers) if state != 'masked' and not incomplete and not problems else {}
     if problems:
         incomplete = True
         gaps.append(_gap('malformed_configuration', fragment_path or name,

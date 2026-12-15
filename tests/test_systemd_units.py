@@ -332,3 +332,67 @@ def test_type_and_prefix_dropins_attached_to_resolved_units_are_not_gaps():
     assert u['foo-bar.service']['exec']['ExecStartPre'] == ['/opt/a', '/opt/b']
     # No timer is resolved, so the timer.d drop-in is reported, not dropped.
     assert [(g['code'], g['detail']) for g in r['gaps']] == [('unattached_dropin', 'timer.d')]
+
+
+def test_conflicting_mask_and_fragment_block_fallback_in_either_order():
+    path = ETC + '/demo.service'
+    vendor = f(VENDOR + '/demo.service', SVC)
+    local = f(path, '[Service]\nExecStart=/bin/true\n')
+    mask = ln(path, '/dev/null')
+    a, units = run([local, mask, vendor])
+    b, _ = run([vendor, mask, local])
+    assert a == b and not a['complete']
+    assert any(g['code'] == 'duplicate_path' and g['path'] == path for g in a['gaps'])
+    assert units['demo.service']['state'] == 'unknown'
+    assert units['demo.service']['exec'] == {}
+    assert units['demo.service']['fragment'] == path
+
+
+def test_unknown_overrides_never_promote_the_vendor_command():
+    vendor = f(VENDOR + '/demo.service', SVC)
+    for suffix in ('demo.service', 'demo.service.d/override.conf'):
+        path = ETC + '/' + suffix
+        for bad in ([{'path': path, 'kind': 'unreadable'}], [f(path, None)],
+                    [f(path, SVC), f(path, '')], [ln(path, '')]):
+            result, units = run([vendor, *bad])
+            assert not result['complete']
+            assert units['demo.service']['state'] == 'unknown'
+            assert units['demo.service']['exec'] == {}
+
+
+def test_unknown_timer_does_not_imply_a_same_name_service():
+    result, units = run([{'path': ETC + '/demo.timer', 'kind': 'unreadable'}])
+    assert units['demo.timer']['incomplete']
+    assert not result['triggers']
+
+
+def test_duplicate_link_target_and_malformed_roots():
+    path = '/opt/demo.service'
+    result, units = run([ln(ETC + '/demo.service', path), f(path, SVC), f(path, '')], ALL + [[]])
+    assert {'duplicate_path', 'invalid_collected_root'} <= {g['code'] for g in result['gaps']}
+    assert units['demo.service']['exec'] == {}
+    assert units['demo.service']['state'] == 'unknown'
+
+
+def test_linked_dropin_cannot_reveal_a_shadowed_vendor_command():
+    name = '/demo.service.d/10-config.conf'
+    base = [f(VENDOR + '/demo.service', SVC), f(VENDOR + name, '[Service]\nExecStartPre=/vendor\n')]
+    result, units = run(base + [ln(ETC + name, '/dev/null')])
+    assert result['complete']
+    assert units['demo.service']['exec'] == {'ExecStart': ['/usr/bin/demo --a']}
+    result, units = run(base + [ln(ETC + name, '/outside/unknown')])
+    assert not result['complete']
+    assert units['demo.service']['exec'] == {}
+    assert units['demo.service']['state'] == 'unknown'
+
+
+def test_empty_linked_fragment_is_masked_and_nul_input_is_unknown():
+    link = ln(ETC + '/demo.service', '/opt/demo.service')
+    _, units = run([link, f('/opt/demo.service', '')])
+    assert units['demo.service']['state'] == 'masked'
+    for obs in ([link, f('/opt/demo.service', SVC + '#\x00')],
+                [f(VENDOR + '/demo.service', SVC), f(ETC + '/demo.service.d/x.conf', '#\x00')]):
+        result, units = run(obs)
+        assert not result['complete']
+        assert units['demo.service']['state'] == 'unknown'
+        assert units['demo.service']['exec'] == {}

@@ -122,3 +122,13 @@ def test_deterministic_digest_and_system_resolution_unchanged():
                         collected_roots=[root for root, _ in su.SEARCH_PATHS])
     assert 'scope' not in system and system['complete']
     assert system['units'][0]['account'] == {'user': None, 'group': None}
+
+
+def test_duplicate_user_fragment_and_mask_are_ambiguous():
+    path = CONF + '/demo.service'
+    observations = [f(VENDOR + '/demo.service', SVC), ln(path, '/dev/null'), f(path, SVC)]
+    result, units = run(observations)
+    assert result == run(observations[::-1])[0]
+    assert not result['complete']
+    assert units['demo.service']['state'] == 'unknown'
+    assert not units['demo.service']['exec']

@@ -7,7 +7,7 @@ PR and remaining acceptance. Historical review documents (for example
 their text unchanged as checkpoints. Where they list a capability as unfinished,
 this matrix states the current position.
 
-Status through [v1.301.19](https://github.com/StealthCat/MrPatchy/pull/3185) on 2026-12-15. First
+Status through [v1.301.20](https://github.com/StealthCat/MrPatchy/pull/3188) on 2026-12-15. First
 written against `3ac8f68` (v1.37.10); the initial roadmap expansion and later
 refreshes are recorded in [#1953](https://github.com/StealthCat/MrPatchy/issues/1953).
 Tracks issue [#347](https://github.com/StealthCat/MrPatchy/issues/347).
@@ -115,7 +115,7 @@ dependencies in the linked issues.
 | --- | --- | --- | --- | --- |
 | [#513](https://github.com/StealthCat/MrPatchy/issues/513) | Settings navigation | Delivered | [PR #2100](https://github.com/StealthCat/MrPatchy/pull/2100) (v1.224.5), [PR #2729](https://github.com/StealthCat/MrPatchy/pull/2729) (v1.220.0) | [Settings inventory and acceptance](checkpoints/513.md) covers navigation, independent loading, save feedback and responsive workflows. Live provider and deployment changes remain outside UI verification. |
 | [#515](https://github.com/StealthCat/MrPatchy/issues/515) | Nonprofit and local government terms | Delivered | [PR #516](https://github.com/StealthCat/MrPatchy/pull/516) (v1.46.3) | License v1.1 verified in [published terms](https://mr-patchy.stealthcat128.chatgpt.site/licensing.html) and the application. |
-| [#702](https://github.com/StealthCat/MrPatchy/issues/702) | Effective systemd units | Partial | [PR #2259](https://github.com/StealthCat/MrPatchy/pull/2259) (v1.188.50), [PR #2272](https://github.com/StealthCat/MrPatchy/pull/2272) (v1.228.5) | Complete unit relationship evaluation and verify against native systemd. |
+| [#702](https://github.com/StealthCat/MrPatchy/issues/702) | Effective systemd units from captured files | Delivered | [PR #2259](https://github.com/StealthCat/MrPatchy/pull/2259) (v1.188.50), [PR #2272](https://github.com/StealthCat/MrPatchy/pull/2272) (v1.228.5), [PR #3188](https://github.com/StealthCat/MrPatchy/pull/3188) (v1.301.20) | [Offline systemd and Linux comparisons](checkpoints/702.md) passed. Runtime state is outside the captured-files contract. |
 | [#1969](https://github.com/StealthCat/MrPatchy/issues/1969) | Scheduler ownership epochs | Delivered | [PR #2978](https://github.com/StealthCat/MrPatchy/pull/2978) (v1.232.0) covers eight job producers and two-session MySQL takeover. | [Coordinated restart required](checkpoints/1969.md). |
 
 ## Startup Files contract roadmap issues (#1237–#1932)
