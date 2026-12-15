@@ -76,7 +76,7 @@ SCOPE_KINDS = frozenset({'shared-network', 'subnet', 'subnet6', 'pool', 'pool6',
 DATA_BLOCK_KINDS = frozenset({'failover', 'key', 'zone', 'option', 'authoritative', 'range6',
                               'prefix6', 'fixed-prefix6'})
 BLOCKING = frozenset({
-    'over_limit', 'binary', 'invalid_utf8', 'file_not_observed', 'file_state_unknown',
+    'parse_error', 'nonliteral_program', 'over_limit', 'binary', 'invalid_utf8', 'file_not_observed', 'file_state_unknown',
     'file_state_not_modelled', 'file_text_missing', 'include', 'unterminated_string',
     'token_over_buffer', 'unusual_escape', 'unbalanced_brace', 'unterminated_block',
     'nesting_too_deep', 'nested_on_statement', 'execute_in_data_block', 'gaps_truncated',
@@ -275,6 +275,7 @@ def assess_config(files: list[dict[str, Any]] | None, *, config_path: str = DEFA
 
     def reject(line: int, reason: str, detail: str = '') -> None:
         result['rejected_by_parser'] = True
+        gap('nonliteral_program' if reason == 'expecting_quoted_string' else 'parse_error', line, reason)
         result['config_errors'].append({'file': current['file'], 'line': line, 'reason': reason,
                                         'detail': detail[:240]})
 
@@ -293,17 +294,16 @@ def assess_config(files: list[dict[str, Any]] | None, *, config_path: str = DEFA
         if not isinstance(text, str):
             gap('file_text_missing', None, path)
             return None
-        raw = text.encode('utf-8', 'surrogateescape')
-        if len(raw) > MAX_TEXT:
-            gap('over_limit', None, '%d bytes' % len(raw))
+        try:
+            size = len(text.encode('utf-8')) if len(text) <= MAX_TEXT else None
+        except UnicodeEncodeError:
+            gap('invalid_utf8', None, 'configuration is not valid UTF-8')
+            return None
+        if size is None or size > MAX_TEXT:
+            gap('over_limit', None, 'configuration exceeds %d bytes' % MAX_TEXT)
             return None
         if '\x00' in text:
             gap('binary', None, 'NUL byte in configuration')
-            return None
-        try:
-            raw.decode('utf-8')
-        except UnicodeDecodeError:
-            gap('invalid_utf8', None, 'configuration is not valid UTF-8')
             return None
         return text
 

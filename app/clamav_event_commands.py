@@ -406,14 +406,23 @@ def resolve(*, clamd_conf: str | bytes | None = None, freshclam_conf: str | byte
             gaps.append({'kind': 'not_observed', 'file': path})
             configs[tool] = {'file': path, 'observed': False}
             continue
-        data = text.encode('utf-8', 'surrogateescape') if isinstance(text, str) else bytes(text)
+        configs[tool] = {'file': path, 'observed': True, 'evaluated': False}
+        if not isinstance(text, (str, bytes)):
+            gaps.append({'kind': 'invalid_text', 'file': path})
+            continue
+        if len(text) > MAX_TEXT:
+            gaps.append({'kind': 'over_limit', 'file': path})
+            continue
+        try:
+            data = text.encode('utf-8', 'surrogateescape') if isinstance(text, str) else text
+        except UnicodeEncodeError:
+            gaps.append({'kind': 'invalid_text', 'file': path})
+            continue
         if len(data) > MAX_TEXT:
             gaps.append({'kind': 'over_limit', 'file': path})
-            configs[tool] = {'file': path, 'observed': True, 'evaluated': False}
             continue
         if b'\0' in data:
             gaps.append({'kind': 'nul_byte', 'file': path})
-            configs[tool] = {'file': path, 'observed': True, 'evaluated': False}
             continue
         parsed = parse(data, tool)
         if parsed['crash']:

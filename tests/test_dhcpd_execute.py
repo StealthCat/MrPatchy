@@ -155,7 +155,9 @@ def test_native_rejected_configurations():
             ('subnet 10.9.0.0 netmask 255.255.0.0 { on commit { subnet 10.8.0.0 netmask '
              '255.255.0.0 { } } }', 'declaration_in_executable_block')):
         result = run(text)
-        assert result['rejected_by_parser'], text
+        assert result['rejected_by_parser'] and not result['complete'], text
+        code = 'nonliteral_program' if reason == 'expecting_quoted_string' else 'parse_error'
+        assert any(g['code'] == code and g['blocking'] and g['line'] == 1 for g in result['gaps'])
         assert reason in [e['reason'] for e in result['config_errors']], text
         assert all(p.get('runs_only_if_config_accepted') for p in result['programs'])
 

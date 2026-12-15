@@ -448,7 +448,12 @@ def assess(files: list[dict[str, Any]] | None, *, hostname: str | None = None,
         if not isinstance(text, str):
             gap('file_text_missing', path=path)
             return None
-        if len(text) > MAX_TEXT:
+        try:
+            too_large = len(text) > MAX_TEXT or len(text.encode('utf-8')) > MAX_TEXT
+        except UnicodeEncodeError:
+            gap('invalid_utf8', path=path)
+            return None
+        if too_large:
             gap('file_too_large', path=path, limit=MAX_TEXT)
             return None
         if '\x00' in text:
