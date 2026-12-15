@@ -723,6 +723,10 @@ def stored_processes(payload):
         raise ValueError('Invalid stored event payload') from None
 
 
+def spool_kind(items):
+    return 'exec' if items and all(p.get('capture')=='ebpf' for p in items) else 'snapshot'
+
+
 def spool_victim(db):
     # Bound lookahead independently of backlog. Keep only metadata between rows.
     window=[]
@@ -731,7 +735,7 @@ def spool_victim(db):
             items=stored_processes(payload)
         except ValueError:
             return identifier,len(payload or b''),'invalid',None
-        kind='exec' if items and all(p.get('capture')=='ebpf' for p in items) else 'snapshot'
+        kind=spool_kind(items)
         window.append((identifier,len(payload),kind,len(items)))
     if not window:return None
     # Preserve one snapshot alongside transient execs when at least two slots survive.
@@ -778,7 +782,6 @@ def spool(processes, observed):
         # growth is what the free pages cannot absorb. Evicting before the append
         # lets it reuse those pages, and an external deficit that eviction cannot
         # relieve does not drain the queue on every tick.
-        shortfall=0
         if reserve:
             free=spool_free_bytes()
             if free is None:spool_counter(db,'reserve_unmeasured')
@@ -786,23 +789,41 @@ def spool(processes, observed):
                 def reserve_shortfall():
                     growth=max(0,incoming-spool_reusable_bytes(db))
                     return min(growth,max(0,reserve-(free-growth)))
-                shortfall=reserve_shortfall()
-                while shortfall>0:
-                    evicted=spool_evict(db,'reserve')
-                    if evicted is None:break
-                    size-=evicted;count-=1
-                    shortfall=reserve_shortfall()
+                if reserve_shortfall():
+                    # Trial evictions must not destroy the backlog if even the
+                    # freed pages cannot admit this append. Bound writer work.
+                    db.execute('SAVEPOINT reserve_trial')
+                    fits=False
+                    for _ in range(64):
+                        evicted=spool_evict(db,'reserve')
+                        if evicted is None:break
+                        size-=evicted;count-=1
+                        if not reserve_shortfall():
+                            fits=True
+                            break
+                    if not fits:
+                        db.execute('ROLLBACK TO reserve_trial')
+                        db.execute('RELEASE reserve_trial')
+                        # Same loss and ingest accounting as immediate eviction,
+                        # without writing the rejected payloads to a tight disk.
+                        rejected=len(processes)-oversize
+                        spool_counter(db,'enqueued_observations',rejected)
+                        spool_drop(db,'capacity',len(payloads),rejected)
+                        spool_counter(db,'dropped_reserve_batches',len(payloads))
+                        spool_counter(db,'dropped_reserve_observations',rejected)
+                        for payload in payloads:
+                            spool_counter(db,'evicted_'+spool_kind(json.loads(payload)['processes']))
+                        return
+                    db.execute('RELEASE reserve_trial')
         db.executemany('INSERT INTO events VALUES (?,?,?)',[(str(uuid.uuid4()),observed,payload) for payload in payloads])
         size+=incoming;count+=len(payloads)
         admitted=len(processes)-oversize
         spool_counter(db,'enqueued_observations',admitted)
         db.execute("UPDATE counters SET value=value+? WHERE name='pending_observations'",(admitted,))
-        # Capacity, and a reserve shortfall left when no older batch remained: the
-        # new batches themselves are dropped, counted and never silent.
-        while size>capacity or shortfall>0:
-            evicted=spool_evict(db,'capacity' if size>capacity else 'reserve')
+        while size>capacity:
+            evicted=spool_evict(db,'capacity')
             if evicted is None:break
-            size-=evicted;count-=1;shortfall-=evicted
+            size-=evicted;count-=1
         db.executemany('INSERT INTO counters VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',
                        [('queued_bytes',max(0,size)),('queued_count',max(0,count))])
 
