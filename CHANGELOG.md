@@ -1,3 +1,7 @@
+## 1.301.19 — 2026-12-15
+
+1. [PR #3185](https://github.com/StealthCat/MrPatchy/pull/3185) — Roll back up to 64 trial evictions if the agent cannot fit a new group of observations above the configured free-space reserve. Retain existing event IDs and count incoming loss once. Refresh the agent to apply this change.
+
 ## 1.301.18 — 2026-12-15
 
 1. [PR #3182](https://github.com/StealthCat/MrPatchy/pull/3182) — Show whether a pending reboot names an installed binary from the resolved advisory source. Include this distinction in the time-to-fix download without exposing the package list.

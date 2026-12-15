@@ -59,3 +59,54 @@ def test_reserve_victim_rollback(tmp_path,monkeypatch):
             raise RuntimeError
     stats=agent.pending_events()['spool']
     assert stats['pending']==4 and stats['dropped']==sum(stats['evictions'].values())==0
+
+
+@pytest.mark.parametrize('kind,source', [('ebpf','exec'), ('poll','snapshot')])
+def test_failed_reserve_admission_preserves_backlog_and_counts_only_new_loss(tmp_path,monkeypatch,kind,source):
+    monkeypatch.setattr(agent,'ROOT',tmp_path)
+    agent.spool([{'capture':'ebpf','pid':1}],1)
+    initial=agent.pending_events()
+    settings=dict(agent.spool_settings(),reserve_bytes=1_000_000,batch_limit_bytes=65536)
+    monkeypatch.setattr(agent,'spool_settings',lambda:settings)
+    monkeypatch.setattr(agent,'spool_free_bytes',lambda:0)
+    agent.spool([{'capture':kind,'pid':i,'label':'x'*42000} for i in (2,3)],2)
+    agent.SPOOL_READY.discard(str(tmp_path/'events.db'))
+    blocked=agent.pending_events()
+    assert blocked['events']==initial['events']
+    stats=blocked['spool']
+    assert stats['pending_observations']==stats['pending']==1
+    assert stats['queued_bytes']==initial['spool']['queued_bytes']
+    assert stats['evictions'][source]==stats['dropped']==2
+    assert stats['drop_reasons']['capacity']=={'batches':2,'observations':2}
+    assert stats['reserve']['evicted_batches']==2
+    assert stats['enqueued_observations']==3
+    monkeypatch.setattr(agent,'spool_free_bytes',lambda:10_000_000)
+    agent.spool([{'capture':'poll','pid':4}],3)
+    agent.acknowledge([initial['events'][0]['id']])
+    final=agent.pending_events()
+    assert [row['observed'] for row in final['events']]==[3]
+    assert final['spool']['dropped']==2
+    assert final['spool']['pending_observations']==1
+
+
+def test_reserve_trial_work_is_bounded_and_atomic(tmp_path,monkeypatch):
+    monkeypatch.setattr(agent,'ROOT',tmp_path)
+    for i in range(70):
+        agent.spool([{'capture':'poll','pid':i}],i+1)
+    initial=agent.pending_events()['spool']
+    settings=dict(agent.spool_settings(),reserve_bytes=1_000_000)
+    monkeypatch.setattr(agent,'spool_settings',lambda:settings)
+    monkeypatch.setattr(agent,'spool_free_bytes',lambda:0)
+    monkeypatch.setattr(agent,'spool_reusable_bytes',lambda db:0)
+    victims=[]
+    original=agent.spool_evict
+    def observe(db,cause):
+        victims.append(cause)
+        return original(db,cause)
+    monkeypatch.setattr(agent,'spool_evict',observe)
+    agent.spool([{'capture':'ebpf'}],80)
+    stats=agent.pending_events()['spool']
+    assert victims==['reserve']*64
+    assert stats['pending']==initial['pending']==70
+    assert stats['queued_bytes']==initial['queued_bytes']
+    assert stats['evictions']=={'snapshot':0,'exec':1,'invalid':0}
