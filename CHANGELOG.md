@@ -1,3 +1,7 @@
+## 1.301.16 — 2026-12-15
+
+1. [PR #3178](https://github.com/StealthCat/MrPatchy/pull/3178) — Flag DHCP syntax errors as blocking in Startup Files and explain the quoted program requirement. Validate captured text and byte limits in DHCP, ClamAV, syslog-ng and LVM.
+
 ## 1.301.15 — 2026-12-15
 
 1. [PR #3174](https://github.com/StealthCat/MrPatchy/pull/3174) — Report incomplete startup evidence when kdump text cannot be encoded, Squid source paths are missing or Dovecot include lists are malformed. Bound include lists before expanding them.
