@@ -191,6 +191,15 @@ const AdminTools=(()=>{
    mixed_versions:'Multiple source versions installed',source_not_observed:'Source absent from installed records',inventory_unavailable:'Inventory unavailable or incomplete',
    package_unverified:'Incomplete package state',ecosystem_unverified:'Distribution mapping unavailable or changed',stale_inventory:'Inventory is stale or missing',
    inventory_predates_resolution:'Inventory predates resolution',no_explicit_resolution:'No explicit version resolution'};
+  const markerLabels=new Map([
+   ['binary_listed','A pending reboot names an installed binary from this source. The requesting version is unknown.'],
+   ['no_match','The host needs a reboot. Its list names no installed binary from this source.'],
+   ['incomplete','The host needs a reboot. Its package list is missing or incomplete.'],
+   ['no_marker','No reboot marker was reported. A service restart may still be needed.'],
+   ['unknown','Reboot evidence is unavailable.']
+  ]);
+  const markerDetail=s=>s?.state==='matches_resolution'&&markerLabels.has(s.reboot_marker)?
+   `<small class="reboot-attribution">${esc(markerLabels.get(s.reboot_marker))}</small>`:'';
   const sourceDetail=s=>s?`<small class="installed-source">${esc(evidenceLabels[s.state]||'Unverified')}${s.version?' · '+esc(s.version):''}${s.binary_count?' · '+esc(s.binary_count)+' binary records':''}</small>`:'';
   async function load(bucket='',offset=0,previous=null,inspect=''){
    const current=++ticket;
@@ -218,7 +227,7 @@ const AdminTools=(()=>{
       <td>${labels[i.category]}<small>${esc(i.first_affected_version||'Unknown')} · ${esc(when(i.first_affected_at))}</small>
       ${i.resolved_at?`<small>${esc(i.resolved_version||'Unknown')} · ${esc(when(i.resolved_at))}</small>`:''}
       ${i.category==='fixed'?elapsed(i.duration_seconds):''}
-      ${['fixed','resolved_after_reopen'].includes(i.category)?`<div><button data-installed="${esc(i.id)}" aria-pressed="${!!i.installed_source}">${i.installed_source?'Recheck':'Check'} installed source</button></div>${sourceDetail(i.installed_source)}${bootDetail(i)}`:''}</td>
+      ${['fixed','resolved_after_reopen'].includes(i.category)?`<div><button data-installed="${esc(i.id)}" aria-pressed="${!!i.installed_source}">${i.installed_source?'Recheck':'Check'} installed source</button></div>${sourceDetail(i.installed_source)}${markerDetail(i.installed_source)}${bootDetail(i)}`:''}</td>
       <td>${esc(when(i.last_observed_at))}</td><td>${esc(i.reboot_state.replaceAll('_',' '))}<small>${esc(when(i.reboot_observed))}</small></td></tr>`).join('')}</tbody></table></div>`:'<p>No matching exposure records.</p>'}
      <div class="actions"><button id="timing-prev" ${offset?'':'disabled'}>Previous</button><button id="timing-next" ${offset+data.limit>=data.matching_rows?'disabled':''}>Next</button>
      <button id="timing-download">Export summary and this page</button></div>

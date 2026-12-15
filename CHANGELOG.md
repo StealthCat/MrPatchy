@@ -1,3 +1,7 @@
+## 1.301.18 — 2026-12-15
+
+1. [PR #3182](https://github.com/StealthCat/MrPatchy/pull/3182) — Show whether a pending reboot names an installed binary from the resolved advisory source. Include this distinction in the time-to-fix download without exposing the package list.
+
 ## 1.301.17 — 2026-12-15
 
 1. [PR #3180](https://github.com/StealthCat/MrPatchy/pull/3180) — Warn when PostgreSQL settings come from an RPM data directory whose service selection has not been verified. Compare configuration parsing with PostgreSQL 16.

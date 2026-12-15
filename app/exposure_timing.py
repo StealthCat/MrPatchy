@@ -56,8 +56,25 @@ def installed_source(item, inventory, fresh):
     if len(versions) > 1:
         return {'state': 'mixed_versions', 'binary_count': len(binaries)}
     version = versions.pop()
-    return {'state': 'matches_resolution' if version == item['resolved_version'] else 'different_version',
-            'version': version, 'binary_count': len(binaries)}
+    if version != item['resolved_version']:
+        return {'state': 'different_version', 'version': version, 'binary_count': len(binaries)}
+    return {'state': 'matches_resolution', 'version': version, 'binary_count': len(binaries),
+            'reboot_marker': _reboot_marker(inventory, binaries)}
+
+
+def _reboot_marker(inventory, binaries):
+    # The marker names binary packages, not advisory source packages. A match
+    # cannot establish which version requested the reboot or what is running.
+    marker = reboot_status.evaluate(inventory)
+    if marker['state'] != 'required':
+        return 'no_marker' if marker['state'] == 'not_required' else 'unknown'
+    if not marker['packages']:
+        return 'incomplete'
+    requested = set(marker['packages'])
+    for name, arch in binaries:
+        if name in requested or f'{name}:{arch}' in requested:
+            return 'binary_listed'
+    return 'incomplete' if marker['packages_truncated'] else 'no_match'
 
 
 def report(s, days, bucket='', offset=0, limit=50, as_of=None, revision='', inspect_id=''):

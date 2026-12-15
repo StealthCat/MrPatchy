@@ -120,7 +120,7 @@ def test_check_selected_source_and_pin_evidence(admin):
     assert 'SECRET' not in response.text and 'libc-bin' not in response.text
     checked = response.json()
     assert checked['items'][0]['installed_source'] == {
-        'state': 'matches_resolution', 'version': '2', 'binary_count': 1}
+        'state': 'matches_resolution', 'version': '2', 'binary_count': 1, 'reboot_marker': 'no_match'}
     assert checked['items'][0]['reboot_state'] == 'required'
     assert checked['effective_fix_verified'] == 0
     assert admin.get(URL, params={**params, 'offset':1}).status_code == 409
@@ -158,3 +158,27 @@ def test_missing_or_ineligible_evidence_is_never_a_match(admin):
     assert result['items'][0]['installed_source']['state'] == 'inventory_unavailable'
     assert result['effective_fix_verified'] == 0
     assert session_for(admin, 'viewer').get(URL, params={'inspect_id':'0'}).status_code == 403
+
+
+@pytest.mark.parametrize('required,names,truncated,expected', [
+    (True, ['libc-bin'], False, 'binary_listed'),
+    (True, ['libc-bin:amd64'], True, 'binary_listed'),
+    (True, ['libc-bin:arm64'], False, 'no_match'),
+    (True, ['libc'], False, 'no_match'),
+    (True, ['other'], True, 'incomplete'),
+    (True, [], False, 'incomplete'),
+    (False, [], False, 'no_marker'),
+    (False, ['libc-bin'], False, 'unknown'),
+    (True, ['libc-bin', 'libc-bin'], False, 'unknown'),
+    (True, ['libc-bin'], 1, 'unknown'),
+])
+def test_marker_only_matches_fresh_installed_binary_names(required, names, truncated, expected):
+    item = dict(package='libc', resolved_version='2', resolved_status='fixed',
+                ecosystem='Debian:12', resolved_at=9, reboot_observed=10)
+    inv = {'os': 'ID=debian\nVERSION_ID=12', 'status': STATUS, 'collected': 10,
+           'reboot': {'required': required, 'packages': names, 'packages_truncated': truncated}}
+    check = exposure_timing.installed_source
+    assert check(item, inv, True)['reboot_marker'] == expected
+    assert 'reboot_marker' not in check(item, inv, False)
+    assert 'reboot_marker' not in check({**item, 'resolved_version': '3'}, inv, True)
+    assert 'reboot_marker' not in check({**item, 'resolved_at': 11}, inv, True)
