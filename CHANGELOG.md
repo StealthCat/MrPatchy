@@ -1,3 +1,7 @@
+## 1.301.13 — 2026-12-15
+
+1. [PR #3168](https://github.com/StealthCat/MrPatchy/pull/3168) — Verify nested system Git settings and privacy against native Git. Keep per-user overrides and repository activation separate.
+
 ## 1.301.12 — 2026-12-15
 
 1. [PR #3166](https://github.com/StealthCat/MrPatchy/pull/3166) — Show fresh upgrade targets in server selectors, groups, posture and scheduling views. Identify the AlmaLinux 9.9 to 10 ELevate path without asserting an offer. Refresh inventory for updated projections. No upgrade starts.
