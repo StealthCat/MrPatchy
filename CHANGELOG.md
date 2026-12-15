@@ -1,3 +1,7 @@
+## 1.301.15 — 2026-12-15
+
+1. [PR #3174](https://github.com/StealthCat/MrPatchy/pull/3174) — Report incomplete startup evidence when kdump text cannot be encoded, Squid source paths are missing or Dovecot include lists are malformed. Bound include lists before expanding them.
+
 ## 1.301.14 — 2026-12-15
 
 1. [PR #3171](https://github.com/StealthCat/MrPatchy/pull/3171) — Run Samba comparisons in private test directories and verify that an uncaptured include in the AlmaLinux configuration blocks completeness.
