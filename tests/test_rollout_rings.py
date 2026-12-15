@@ -216,3 +216,27 @@ def test_every_completed_host_needs_health_and_failed_hosts_are_not_required():
 def test_health_must_be_a_mapping(bad):
     with pytest.raises(r.RingError, match='health must be a mapping'):
         r.admit(r.plan(definition(), INV), {**SOAK, 'health': bad}, 800)
+
+
+@pytest.mark.parametrize('cursor', [0, 1, 2])
+def test_no_healthy_canary_cannot_advance_even_when_failure_is_allowed(cursor):
+    d = definition()
+    d['rings'][0]['max_failures'] = 1
+    p = r.plan(d, INV)
+    decision = r.admit(p, {'ring': cursor, 'failed': ['h0'], 'ring_finished_at': 100}, 800)
+    assert decision['action'] == 'halt' and not decision['hosts']
+
+
+@pytest.mark.parametrize('cursor', [1, 2])
+@pytest.mark.parametrize('status', ['in_flight', 'uncertain'])
+def test_advancing_cursor_cannot_bypass_unresolved_canary(cursor, status):
+    p = r.plan(definition(), INV)
+    decision = r.admit(p, {'ring': cursor, status: ['h0']}, 800)
+    assert decision['action'] == 'wait' and decision['blocked'] == ['h0']
+    assert decision['hosts'] == []
+
+
+def test_unrelated_outcomes_keep_using_availability_and_conflicts_halt():
+    p = r.plan(definition(), {**INV, 'outside': {'service': 'db', 'site': 'a'}})
+    assert r.admit(p, {'uncertain': ['outside']}, 800)['action'] == 'start'
+    assert r.admit(p, {'ring': 1, 'failed': ['h1'], 'done': ['h1']}, 800)['action'] == 'halt'

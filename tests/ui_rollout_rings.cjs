@@ -37,6 +37,7 @@ module.exports=async(page,capture)=>{
  await form.locator('.rollout-ring-row').nth(0).locator('[name=ring-soak]').fill('5400');
  await form.getByRole('button',{name:'+ Add ring'}).click();
  const second=form.locator('.rollout-ring-row').nth(1);
+ assert.match(await second.innerText(),/At least one server must succeed/);
  // Typed values in the first ring survive redrawing the rows.
  assert.equal(await form.locator('.rollout-ring-row').nth(0).locator('[name=ring-soak]').inputValue(),'5400');
  await second.locator('[name=ring-name]').fill('wave-1');

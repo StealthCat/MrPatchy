@@ -217,15 +217,31 @@ def admit(effective, state, now, health_max_age=HEALTH_MAX_AGE_SECONDS):
     def result(action, hosts=(), reason='', blocked=()):
         return {'action': action, 'ring': ring_index, 'hosts': list(hosts), 'reason': reason, 'blocked': list(blocked)}
 
+    # A restored cursor cannot supersede an explicit failure or pending
+    # outcome. Work outside this plan still consumes only availability.
+    targets = set(effective['members'])
+    if done & failed & targets:
+        return result('halt', reason='conflicting success and failure outcomes')
+    for previous in rings[:ring_index]:
+        failures = len(failed.intersection(previous['hosts']))
+        if failures > previous['max_failures'] or failures == len(previous['hosts']):
+            return result('halt', reason=f"prior ring {previous['name']} failed its rollout gate")
+    current_hosts = set(rings[ring_index]['hosts']) if ring_index < len(rings) else set()
+    unresolved = ((flight | uncertain) & targets) - current_hosts
+    if unresolved:
+        return result('wait', reason='in-flight or uncertain work in another ring must be resolved',
+                      blocked=sorted(unresolved))
     if ring_index == len(rings):
         return result('complete', reason='all rings finished')
     ring = rings[ring_index]
-    in_ring = set(ring['hosts'])
+    in_ring = current_hosts
     if len(in_ring & failed) > ring['max_failures']:
         return result('halt', reason=f"ring {ring['name']} exceeded {ring['max_failures']} allowed failures")
     pending = [h for h in ring['hosts'] if h not in done | failed | flight | uncertain]
     active = in_ring & (flight | uncertain)
     if not pending and not active:
+        if not in_ring & done:
+            return result('halt', reason=f"ring {ring['name']} has no successful target to verify")
         finished = state.get('ring_finished_at')
         if finished is None:
             return result('wait', reason='ring finished; record ring_finished_at to begin soak')
