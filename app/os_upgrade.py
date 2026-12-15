@@ -39,7 +39,7 @@ OFFER_REASONS={
 FEDORA_TRANSITIONS={'43':'44','44':'45'}
 # Explicit standard releases only. No inferred derivative, EUS, SAP or RHUI
 # eligibility. See docs/checkpoints/305.md for sources and refresh limits.
-LEAPP_PATHS={'rhel':{'8.10':'9.8','9.8':'10.2'},'almalinux':{'8.10':'9','9.8':'10'}}
+LEAPP_PATHS={'rhel':{'8.10':'9.8','9.8':'10.2'},'almalinux':{'8.10':'9','9.8':'10','9.9':'10'}}
 # Editions and spins that upgrade with dnf system-upgrade. rpm-ostree variants
 # (Silverblue, Kinoite, CoreOS, IoT, atomic desktops), containers and unknown
 # variants are never asserted to have that path.

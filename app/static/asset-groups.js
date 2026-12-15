@@ -10,10 +10,10 @@ async function assetGroupManager(){
  const root=$('#modal-body');
  let groups=saved.groups,revision=saved.revision;
  const option=(id,name)=>`<option value="${esc(id)}">${esc(name)}</option>`;
- const options=active.map(h=>option(h.id,h.name)).join('');
+ const options=active.map(h=>option(h.id,PatchyUI.upgradeOption(h))).join('');
  const field=(name,label,options)=>`<label>${label}<select name="${name}">${options.map(v=>option(v,v)).join('')}</select></label>`;
  const table=rows=>rows.map(row=>`<details><summary>${esc(row.id)} · ${row.count} members</summary>
-  <p>${row.members.map(h=>esc(h.name)).join(', ')||'No active members'}${row.truncated?' (first 200 shown)':''}</p></details>`).join('');
+  <p>${row.members.map(h=>esc(h.name)+hostUpgradeBadge(h.id)).join(', ')||'No active members'}${row.truncated?' (first 200 shown)':''}</p></details>`).join('');
  function directory(data){
   root.innerHTML=`<p>Group active servers by asset details or by name. Policies here are descriptive. Saving does not grant access, change schedules or start work.</p>
    <div class="actions"><button id="new-group" class="primary">New group</button></div>

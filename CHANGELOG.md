@@ -1,3 +1,7 @@
+## 1.301.12 — 2026-12-15
+
+1. [PR #3166](https://github.com/StealthCat/MrPatchy/pull/3166) — Show fresh upgrade targets in server selectors, groups, posture and scheduling views. Identify the AlmaLinux 9.9 to 10 ELevate path without asserting an offer. Refresh inventory for updated projections. No upgrade starts.
+
 ## 1.301.11 — 2026-12-15
 
 1. [PR #3164](https://github.com/StealthCat/MrPatchy/pull/3164) — Validate rsnapshot directives and conflicting destinations. Read up to 16 exact include references across alternate root job configurations. Refresh agents to add evidence. Older reports keep unresolved levels unknown.
