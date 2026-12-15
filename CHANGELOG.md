@@ -1,3 +1,7 @@
+## 1.301.17 — 2026-12-15
+
+1. [PR #3180](https://github.com/StealthCat/MrPatchy/pull/3180) — Warn when PostgreSQL settings come from an RPM data directory whose service selection has not been verified. Compare configuration parsing with PostgreSQL 16.
+
 ## 1.301.16 — 2026-12-15
 
 1. [PR #3178](https://github.com/StealthCat/MrPatchy/pull/3178) — Flag DHCP syntax errors as blocking in Startup Files and explain the quoted program requirement. Validate captured text and byte limits in DHCP, ClamAV, syslog-ng and LVM.

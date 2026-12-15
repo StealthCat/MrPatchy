@@ -47,6 +47,21 @@ module.exports=async(page,capture)=>{
   const errors=await page.locator('.startup-postgresql-errors').innerText();
   assert.match(errors,/PostgreSQL rejects this line \/etc\/postgresql\/16\/main\/postgresql\.conf:22/);assert.match(errors,/Included file cannot be opened \/etc\/postgresql\/16\/main\/postgresql\.conf:23 · \/etc\/postgresql\/16\/main\/local\.conf/);
   await capture('startup-postgresql-refused');
+  assert.equal(await page.locator('.startup-postgresql-selection').count(),0);
+  const rpm='/var/lib/pgsql/data/postgresql.conf';
+  body=respond([row(rpm,{mechanism:'postgresql_rpm',postgresql_state:'parsed',postgresql:view({
+   config_file:rpm,data_directory:'/var/lib/pgsql/data',files:[rpm],commands:[],libraries:[],
+   gaps:[{code:'rpm_unit_not_observed',path:rpm,blocking:true}]
+  })})]);
+  await page.reload();
+  await page.locator('.startup-postgresql-selection').waitFor();
+  assert.match(await page.locator('.startup-postgresql-selection').innerText(),/Data directory unverified.*PGDATA or -D/);
+  await page.locator('.startup-postgresql-gaps summary').click();
+  assert.ok((await page.locator('.startup-postgresql-gaps').innerText()).includes('Blocking: PostgreSQL service configuration not observed '+rpm));
+  for(const width of [320,768,1440]){
+   await page.setViewportSize({width,height:1000});
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  }
   await page.getByRole('link',{name:'Coverage',exact:true}).click();await page.getByText('PostgreSQL cluster configuration · 2 parsed files · not reported by this agent version',{exact:true}).waitFor();
  }finally{await page.unroute('**/api/hosts/*/security/startup-inventory?*',handler);await page.setViewportSize({width:1440,height:1000});await page.goto(new URL('/#activity',page.url()).href);}
 };
