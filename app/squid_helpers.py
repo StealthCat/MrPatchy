@@ -273,6 +273,9 @@ class _Parser:
     def read(self, path: str, text: Any, depth: int) -> None:
         if self.stopped:
             return
+        if not path or '\x00' in path:
+            _gap(self.gaps, 'input_malformed', detail='Each source needs a valid path.')
+            return
         where = {'file': path}
         if depth > MAX_INCLUDE_DEPTH:
             _gap(self.gaps, 'include_too_deep', where)
@@ -402,6 +405,10 @@ class _Parser:
             if not found:
                 _gap(self.gaps, 'include_no_match', {**loc, 'pattern': pattern},
                      'glob(3) found nothing; squid refuses to start.')
+                return
+            if len(found) > MAX_FILES - self.files - len(matches):
+                _gap(self.gaps, 'too_many_files', loc)
+                self.stopped = True
                 return
             matches.extend(found)
         for match in matches:

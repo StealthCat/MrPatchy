@@ -272,6 +272,18 @@ class DovecotServicesTest(unittest.TestCase):
         self.assertNotEqual(c['service_sha256'], d['service_sha256'])
         self.assertEqual(a['service_sha256'], _one('service q {\n  executable = /x/q\n  user = nobody\n}\n')['service_sha256'])
 
+    def test_invalid_and_oversized_glob_captures_block_optional_includes(self):
+        files = {CONF: '!include_try conf.d/*.conf\n'}
+        pattern = '/etc/dovecot/conf.d/*.conf'
+        for paths in ([None], [42], [''], ['a\x00b'], 'single.conf', {}):
+            result = ds.evaluate(files=files, globs={pattern: paths})
+            assert not result['complete'] and result['gaps'][0]['code'] == 'input_malformed'
+        result = ds.evaluate(files=files, globs={pattern: ['a'] * ds.MAX_FILES})
+        assert not result['complete'] and result['gaps'][0]['code'] == 'input_over_limit'
+        assert not ds.evaluate(files=files, globs={None: []})['complete']
+        assert not ds.evaluate(files={CONF: 1})['complete']
+        assert not ds.evaluate(files={CONF: b'\xc3\xa9' * ds.MAX_TEXT})['complete']
+
 
 if __name__ == '__main__':
     unittest.main()

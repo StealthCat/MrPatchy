@@ -143,3 +143,17 @@ def test_contract_metadata():
     assert result['runs_as'] == 'root'
     assert result['not_a_verdict'] and result['unobserved']
     assert _seq(result) == [('dump', 'core_collector', 'makedumpfile', DEFAULT_ARGS)]
+
+
+def test_invalid_encoding_does_not_hide_missing_evidence():
+    assert not kd.assess('kdump_pre /bad\ud800', _dirs())['covered']
+    bad = kd.assess('', _dirs(pre=_listing(dict(EXE, name='\ud800'))))
+    assert not bad['covered'] and bad['directory_entries']['pre'] == []
+    assert kd.assess('', _dirs(pre=_listing(dict(EXE, name='\udc80'))))['covered']
+
+
+def test_alma9_core_collector_with_absent_hook_directories():
+    result = kd.assess('auto_reset_crashkernel yes\npath /var/crash\n'
+                       'core_collector makedumpfile -l --message-level 7 -d 31\n', _dirs())
+    assert result['covered'] and result['starts']
+    assert _seq(result) == [('dump', 'core_collector', 'makedumpfile', DEFAULT_ARGS)]
