@@ -1511,6 +1511,9 @@ def postgresql_view(inventory,config):
     # An RPM-family postgresql.conf is read from the -D data directory itself (config_file defaults to
     # <data>/postgresql.conf), so that directory is the data directory unless data_directory overrides it.
     data_dir=posixpath.dirname(config) if persistence.POSTGRESQL_RPM_FILE.fullmatch(config) else None
+    if data_dir:
+        # A captured configuration cannot prove the service selected this cluster.
+        gaps.append({'code':'rpm_unit_not_observed','path':config,'blocking':True})
     result=postgresql_commands.assess(Observed(files),config_file=config,data_dir=data_dir,directories=directories)
     # A truncated file is a gap only where this evaluation tried to read it (#1809 review): another cluster's
     # truncated file is never opened for this one. A full gap list may have dropped that attempt, so keep them all.

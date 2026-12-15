@@ -264,14 +264,14 @@ def test_collected_pattern_matches_startup_inventory():
 # ---------------------------------------------------------------------------
 # Native tier: systemd 255's own parsers.
 
-_LIB = '/usr/lib/x86_64-linux-gnu/systemd/libsystemd-shared-255.so'
+_LIB = os.environ.get('MRPATCHY_TEST_SYSTEMD_255', '/usr/lib/x86_64-linux-gnu/systemd/libsystemd-shared-255.so')
 EXTRACT_CUNESCAPE = 1 << 1
 EXTRACT_UNQUOTE = 1 << 5  # systemd 255 extract-word.h (EXTRACT_KEEP_QUOTE is 1 << 4)
 
 
 @pytest.fixture(scope='module')
 def systemd():
-    if not os.path.exists(_LIB):
+    if 'MRPATCHY_TEST_SYSTEMD_255' not in os.environ and not os.path.exists(_LIB):
         pytest.skip('libsystemd-shared-255.so is not installed')
     lib = ctypes.CDLL(_LIB)
     pp = ctypes.POINTER(ctypes.c_char_p)
