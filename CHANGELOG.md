@@ -1,3 +1,7 @@
+## 1.301.14 — 2026-12-15
+
+1. [PR #3171](https://github.com/StealthCat/MrPatchy/pull/3171) — Run Samba comparisons in private test directories and verify that an uncaptured include in the AlmaLinux configuration blocks completeness.
+
 ## 1.301.13 — 2026-12-15
 
 1. [PR #3168](https://github.com/StealthCat/MrPatchy/pull/3168) — Verify nested system Git settings and privacy against native Git. Keep per-user overrides and repository activation separate.
