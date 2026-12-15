@@ -314,7 +314,7 @@ const AdminTools=(()=>{
    <label>Duration in days<input type="number" name="days" min="1" max="31" required value="1"></label>
    <label>IANA timezone<input name="zone" required maxlength="64" value="${esc(Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC')}"></label></div>
    <label>Reason<input name="holidayReason" required maxlength="200"></label>
-   <label>Servers<select name="targets" multiple size="4">${choices.map(h=>`<option value="${esc(h.id)}">${esc(h.name)}</option>`).join('')}</select></label>
+   <label>Servers<select name="targets" multiple size="4">${choices.map(h=>`<option value="${esc(h.id)}">${esc(PatchyUI.upgradeOption(h))}</option>`).join('')}</select></label>
    <p class="help">An empty selection covers the entire fleet. Check the scope in the list before saving.</p>
    <button>Add holiday to list</button></fieldset></form>
    <button class="primary" id="save-holidays">Save holiday calendar</button><p id="holiday-status" role="status"></p>`;
@@ -322,7 +322,7 @@ const AdminTools=(()=>{
   groupPicker(fields.targets,choices);
   const draw=()=>{
    list.innerHTML=draft.length?draft.map((r,i)=>`<article class="notice"><strong>${esc(r.reason)}</strong> · ${r.month}/${r.day} · ${r.days} day(s) · ${esc(r.timezone)}
-    <p>${r.server_ids?esc(r.server_ids.map(id=>names.get(id)||id).join(', ')):'Entire fleet'}</p>
+    <p>${r.server_ids?r.server_ids.map(id=>esc(names.get(id)||id)+hostUpgradeBadge(id)).join(', '):'Entire fleet'}</p>
     ${r.next_start?`<p>${r.active?'Active':'Next'} · ${esc(when(r.next_start))} – ${esc(when(r.next_end))} (your time) · ${esc(r.owner)}</p>`:'<p>Unsaved</p>'}
     <button data-remove-holiday="${i}">Remove holiday</button></article>`).join(''):'<p>No holidays listed.</p>';
    list.querySelectorAll('[data-remove-holiday]').forEach(b=>b.onclick=()=>{draft.splice(Number(b.dataset.removeHoliday),1);draw();status.textContent='Removed from list. Save to apply.';});
@@ -382,7 +382,7 @@ const AdminTools=(()=>{
    const fields=form.elements;
    fields.freeze.onchange=()=>{
     const ids=view.active.find(f=>f.digest===fields.freeze.value).server_ids;
-    fields.server.innerHTML='<option value="">Choose server</option>'+choices.filter(h=>h.enabled!==false&&(!ids||ids.includes(h.id))).map(h=>`<option value="${esc(h.id)}">${esc(h.name)}</option>`).join('');
+    fields.server.innerHTML='<option value="">Choose server</option>'+choices.filter(h=>h.enabled!==false&&(!ids||ids.includes(h.id))).map(h=>`<option value="${esc(h.id)}">${esc(PatchyUI.upgradeOption(h))}</option>`).join('');
    };
    fields.freeze.onchange();
    form.onsubmit=async e=>{
@@ -420,7 +420,7 @@ const AdminTools=(()=>{
   const rows=view.freezes||[];
   root.innerHTML=`<h2>Change freezes</h2><p class="help">${esc(view.precedence)}</p>${status}${ended}
    <form id="freeze-form"><div class="table-wrap"><table class="freeze-table"><thead><tr><th>Starts</th><th>Ends</th><th>Applies to</th><th>Reason</th><th>Owner</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody id="freeze-rows"></tbody></table></div>
-   <fieldset class="freeze-add"><legend>Add a freeze</legend><div class="form-grid"><label>Starts (local time)<input type="datetime-local" name="start"></label><label>Ends (local time)<input type="datetime-local" name="end"></label></div><label>Reason<input name="reason" maxlength="200" placeholder="Quarter-end trading window"></label><label>Servers<select name="servers" multiple size="${Math.min(6,Math.max(2,choices.length))}">${choices.map(h=>`<option value="${esc(h.id)}">${esc(h.name)}</option>`).join('')}</select></label><p class="help">Select no servers to freeze the whole fleet. Selected servers are the only ones the freeze blocks.</p><button type="button" id="freeze-add">Add to list</button></fieldset>
+   <fieldset class="freeze-add"><legend>Add a freeze</legend><div class="form-grid"><label>Starts (local time)<input type="datetime-local" name="start"></label><label>Ends (local time)<input type="datetime-local" name="end"></label></div><label>Reason<input name="reason" maxlength="200" placeholder="Quarter-end trading window"></label><label>Servers<select name="servers" multiple size="${Math.min(6,Math.max(2,choices.length))}">${choices.map(h=>`<option value="${esc(h.id)}">${esc(PatchyUI.upgradeOption(h))}</option>`).join('')}</select></label><p class="help">Select no servers to freeze the whole fleet. Selected servers are the only ones the freeze blocks.</p><button type="button" id="freeze-add">Add to list</button></fieldset>
    <p class="help">Freezes are saved as one list. Times are shown in ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)} and stored in UTC. A repeated local time uses the first occurrence. A freeze ends on its own at its end time. A deleted server drops out of a freeze's server list.</p><button class="primary" id="freeze-save">Save change freezes</button><p class="help" role="status" id="freeze-status"></p></form>`;
   const draft=rows.map(r=>({start:epochToIso(r.start),end:epochToIso(r.end),reason:r.reason,owner:r.owner,startEpoch:r.start,endEpoch:r.end,server_ids:r.server_ids||[],removed:r.removed_servers||0}));
   const body=root.querySelector('#freeze-rows'),form=root.querySelector('#freeze-form'),statusNode=root.querySelector('#freeze-status');
@@ -463,7 +463,7 @@ const AdminTools=(()=>{
   const note=`<div class="notice" role="note"><strong>${!view.policy_valid?'Cannot verify enforcement.':view.applied_by_scheduler?'Enforcement enabled.':'Does not change dispatch.'}</strong> ${esc(view.note||'Scheduling does not consult deferrals, so they do not change what is dispatched.')}</div>`;
   if(!view.policy_valid){root.innerHTML=title+note+`<div class="notice" role="alert">${esc(view.error||'Saved package deferrals are malformed.')}</div>`;return;}
   const rows=view.deferrals||[];
-  const scopeText=row=>{const ids=row.deferral.server_ids||[];if(!ids.length)return 'All servers';const live=ids.filter(id=>names[id]).map(id=>esc(names[id]));const gone=(row.missing_servers||[]).length;return (live.length?live.join(', '):'No live servers')+(gone?` <small>${gone} deleted server${gone===1?'':'s'}</small>`:'');};
+  const scopeText=row=>{const ids=row.deferral.server_ids||[];if(!ids.length)return 'All servers';const live=ids.filter(id=>names[id]).map(id=>esc(names[id])+hostUpgradeBadge(id));const gone=(row.missing_servers||[]).length;return (live.length?live.join(', '):'No live servers')+(gone?` <small>${gone} deleted server${gone===1?'':'s'}</small>`:'');};
   const open=row=>row.state==='active'||row.state==='pending';
   const historyText=row=>`<details><summary>${row.history.length} history entr${row.history.length===1?'y':'ies'}</summary><ul class="deferral-history">${row.history.map(h=>`<li>${esc(deferralActions[h.action]||h.action)} by ${esc(h.actor)} · ${esc(when(h.at))}</li>`).join('')}</ul></details>`;
   // The API refuses a review by the deferral's own owner, so only another administrator sees Mark reviewed.
@@ -476,7 +476,7 @@ const AdminTools=(()=>{
    <button id="deferral-mode">${view.applied_by_scheduler?'Disable':'Enable'} enforcement</button>
    <div class="table-wrap deferral-wrap"><table class="deferral-table"><thead><tr><th>State</th><th>Package</th><th>Applies to</th><th>Reason</th><th>Expires</th><th>History</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="deferral-rows">${table}</tbody></table></div>
    <p class="help" role="status" id="deferral-status"></p>
-   <form id="deferral-form"><fieldset class="deferral-add"><legend>Add a deferral</legend><div class="form-grid"><label>Package<input name="package" required maxlength="240" placeholder="openssl"></label><label>Version (optional)<input name="version" maxlength="240" placeholder="Any version"></label><label>Expires (local time)<input type="datetime-local" name="expires" required></label></div><label>Reason<input name="reason" required maxlength="200" placeholder="Vendor certification pending"></label><label>Servers<select name="servers" multiple size="${Math.min(6,Math.max(2,choices.length))}">${choices.map(h=>`<option value="${esc(h.id)}">${esc(h.name)}</option>`).join('')}</select></label><p class="help">Select no servers to record the deferral for the whole fleet. Times are shown in ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)} and stored in UTC. You are recorded as the owner.</p><button class="primary" id="deferral-save">Save deferral</button></fieldset></form>`;
+   <form id="deferral-form"><fieldset class="deferral-add"><legend>Add a deferral</legend><div class="form-grid"><label>Package<input name="package" required maxlength="240" placeholder="openssl"></label><label>Version (optional)<input name="version" maxlength="240" placeholder="Any version"></label><label>Expires (local time)<input type="datetime-local" name="expires" required></label></div><label>Reason<input name="reason" required maxlength="200" placeholder="Vendor certification pending"></label><label>Servers<select name="servers" multiple size="${Math.min(6,Math.max(2,choices.length))}">${choices.map(h=>`<option value="${esc(h.id)}">${esc(PatchyUI.upgradeOption(h))}</option>`).join('')}</select></label><p class="help">Select no servers to record the deferral for the whole fleet. Times are shown in ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)} and stored in UTC. You are recorded as the owner.</p><button class="primary" id="deferral-save">Save deferral</button></fieldset></form>`;
   const statusNode=root.querySelector('#deferral-status'),form=root.querySelector('#deferral-form');
   const byId=id=>rows.find(row=>row.id===id);
   const reload=async message=>{if(!root.isConnected)return;await packageDeferrals(root);const node=root.querySelector('#deferral-status');if(node)node.textContent=message;};
@@ -1131,7 +1131,7 @@ const AdminTools=(()=>{
     if(!alive())return;
     for(const g of groups.membership)form.elements.group_id.add(new Option(g.id+' · '+g.count+' members',g.id));
     choices=list.filter(h=>h.enabled!==false&&!h.deleted_at);
-    options.innerHTML=choices.map(h=>`<label class="check"><input type="checkbox" name="host_id" value="${esc(h.id)}">${esc(h.name)} · ${esc(h.id)}</label>`).join('')||'No enabled servers available.';
+    options.innerHTML=choices.map(h=>`<label class="check"><input type="checkbox" name="host_id" value="${esc(h.id)}">${esc(h.name)}${PatchyUI.upgradeBadge(h)} · ${esc(h.id)}</label>`).join('')||'No enabled servers available.';
     count();filter();
    }catch(error){options.textContent=error.message;}
   };

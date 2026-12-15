@@ -27,6 +27,13 @@ module.exports=async(page)=>{
   assert.ok(page.url().endsWith('#updates'));assert.equal(requests.at(-1).searchParams.get('host_id'),null);
   await page.getByText('120 matching updates.').waitFor();assert.equal(await page.locator('#fleet-updates-table tbody tr').count(),50);
   assert.equal(await badges.count(),25);
+  const choice=id=>page.locator('#fleet-updates-host option[value="'+id+'"]');
+  assert.equal(await choice('h0').textContent(),'alpha ⬆ Distribution upgrade available: Debian 12 to 13');
+  assert.equal(await choice('h1').textContent(),'beta');
+  assert.equal(await choice('h0').getAttribute('value'),'h0');
+  assert.equal(await page.evaluate(()=>PatchyUI.upgradeOption({name:'host',os_upgrade:{
+   status:'available',distribution:'Ubuntu',from_version:'22.04',to_version:'24.04',offered_version:'24.04.5'
+  }})),'host ⬆ Distribution upgrade available: Ubuntu 22.04 to 24.04.5');
   assert.equal(await badges.first().getAttribute('aria-label'),'Distribution upgrade available: Debian 12 to 13');
   assert.equal(await page.locator('#fleet-updates-table a[href*="h1/"] .upgrade-badge').count(),0);
   await page.getByText('Server contact is stale').waitFor();
@@ -40,6 +47,7 @@ module.exports=async(page)=>{
   await page.locator('#fleet-updates-search').fill('pkg11');await page.getByText('11 matching updates.').waitFor();await page.getByText('Page 1 of 1').waitFor();
   assert.equal(await badges.count(),5);
   status='supported';await page.reload();await page.getByText('11 matching updates.').waitFor();
+  assert.equal(await choice('h0').textContent(),'alpha');
   assert.equal(await badges.count(),0);
   await page.locator('#fleet-updates-search').fill('nothing-like-this');await page.getByText('0 matching updates.').waitFor();await page.getByRole('heading',{name:'No matching updates'}).waitFor();
   await page.locator('#fleet-updates-reset').click();await page.getByText('120 matching updates.').waitFor();assert.ok(page.url().endsWith('#updates'));

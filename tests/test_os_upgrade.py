@@ -219,7 +219,7 @@ def test_fedora_snapshot_is_stored_through_ingestion(client):
 
 
 @pytest.mark.parametrize('kind,source,target',[
-    ('rhel','8.10','9.8'),('rhel','9.8','10.2'),('almalinux','8.10','9'),('almalinux','9.8','10')])
+    ('rhel','8.10','9.8'),('rhel','9.8','10.2'),('almalinux','8.10','9'),('almalinux','9.8','10'),('almalinux','9.9','10')])
 def test_leapp_path_is_never_an_offer(kind,source,target):
     from app import os_upgrade_notifications
     h=host(f'ID={kind}\nVERSION_ID="{source}"\n')
@@ -239,3 +239,10 @@ def test_leapp_path_is_never_an_offer(kind,source,target):
                                   'VERSION_ID=9.7','VERSION_ID=9.8-beta','VERSION_ID=10.2'])
 def test_leapp_rejects_unreviewed_sources(extra):
     assert os_upgrade.status(host('ID=rhel\nVERSION_ID=9.8\n'+extra),NOW)['status']=='unsupported'
+
+
+@pytest.mark.parametrize('marker', ['VARIANT_ID=container', 'IMAGE_ID=cloud', 'OSTREE_VERSION=9',
+                                     'VERSION_ID=9.10', 'VERSION_ID=9.9-beta', 'ID=rocky'])
+def test_alma_route_requires_reviewed_release_identity(marker):
+    inventory = 'ID=almalinux\nID_LIKE="rhel centos fedora"\nVERSION_ID="9.9"\n' + marker
+    assert os_upgrade.status(host(inventory), NOW)['status'] == 'unsupported'

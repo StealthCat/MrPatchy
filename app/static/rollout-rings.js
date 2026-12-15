@@ -31,7 +31,7 @@ const RolloutRings=(()=>{
    }
    const list=items=>'<ul>'+items.map(text=>'<li>'+esc(text)+'</li>').join('')+'</ul>';
    const targets=plan.rings.map(r=>`<h3>${esc(r.name)} · ${esc(plural(r.targets.length,'target'))}</h3>`+
-    (r.targets.length?list(r.targets.map(t=>t.server_name+' ('+t.server_id+')')):'<p>No enabled targets.</p>')).join('');
+    (r.targets.length?'<ul>'+r.targets.map(t=>'<li>'+esc(t.server_name)+hostUpgradeBadge(t.server_id)+' ('+esc(t.server_id)+')</li>').join('')+'</ul>':'<p>No enabled targets.</p>')).join('');
    box.innerHTML=`<p class="help">Revision ${esc(row.revision)} · Read only. No jobs will be queued.</p>
     <strong>${plan.plannable?'No planning blockers':'Planning blocked'}</strong>
     ${plan.blockers.length?list(plan.blockers):''}${targets}
@@ -93,7 +93,7 @@ const RolloutRings=(()=>{
   const byId=new Map(hosts.map(h=>[h.id,h])),chosen=new Set(selected);
   const unknown=selected.filter(id=>!byId.has(id));
   return unknown.map(id=>`<option value="${esc(id)}" selected>${esc(label(byId,id))}</option>`).join('')
-   +hosts.map(h=>`<option value="${esc(h.id)}" ${chosen.has(h.id)?'selected':''}>${esc(h.name)}</option>`).join('');
+   +hosts.map(h=>`<option value="${esc(h.id)}" ${chosen.has(h.id)?'selected':''}>${esc(PatchyUI.upgradeOption(h))}</option>`).join('');
  }
  const ringRow=(ring,index,hosts)=>`<fieldset class="rollout-ring-row" data-ring-index="${index}"><legend>${index?'Ring '+(index+1):'Ring 1 (canary)'}</legend>
   <div class="form-grid"><label>Ring name<input name="ring-name" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{0,63}" value="${esc(ring.name||'')}" placeholder="${index?'wave-'+index:'canary'}"></label>

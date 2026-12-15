@@ -29,7 +29,7 @@ async function serverFileStatus(revision,{root,hostId}){
 
 async function fleetFileStatus(revision,root=$('#content'),view='files'){
  if(!isAdmin()){root.innerHTML=PatchyUI.error('Administrator access required','File evidence uses the existing administrator permissions.');return;}
- root.innerHTML=PatchyUI.heading('files','File status','Review recorded file assessments for a selected server.','<a class="button" href="#overview">Back to overview</a>')+'<label>Server<select aria-label="File status server">'+hosts.map(h=>`<option value="${esc(h.id)}">${esc(h.name)}</option>`).join('')+'</select></label><section class="card file-status-panel"></section>';
+ root.innerHTML=PatchyUI.heading('files','File status','Review recorded file assessments for a selected server.','<a class="button" href="#overview">Back to overview</a>')+'<label>Server<select aria-label="File status server">'+hosts.map(h=>`<option value="${esc(h.id)}">${esc(PatchyUI.upgradeOption(h))}</option>`).join('')+'</select></label><section class="card file-status-panel"></section>';
  const select=root.querySelector('select'),panel=root.querySelector('.file-status-panel');let selection=0;
  const load=()=>{const turn=++selection;return fileStatusPanel(panel,select.value,()=>currentView(revision,view)&&turn===selection);};
  select.onchange=load;
