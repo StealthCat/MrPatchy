@@ -767,7 +767,7 @@ def _rsnapshot_assessment(entry):
             files.append({'path':item['path'],'state':'regular','text':rsnapshot_text(item['rsnapshot'])})
             reports.append((item['path'],item['rsnapshot']))
         else:files.append({'path':item['path'],'state':item['state']})
-    return rsnapshot_commands.assess_config(files,config_path=entry['path']),reports
+    return rsnapshot_commands.assess_config(files,config_path=entry['path'],reduced=True),reports
 
 
 def rsnapshot_view(entry):
@@ -852,7 +852,9 @@ def rsnapshot_invocations_view(inventory,loading):
                 jobs.append({'mechanism':'anacron','path':entry['path'],'line':job['line'],'account':'root','command':job['command'],
                              'period_days':job['period_days'],'period_name':job['period_name'],'delay_minutes':job['delay_minutes'],
                              'redacted':job.get('redacted'),'command_truncated':job.get('command_truncated')})
-    alternates={item['path']:_rsnapshot_entry_levels(item) for item in inventory.get('rsnapshot_alternates',())
+    graphs=inventory.get('rsnapshot_alternate_includes',{})
+    alternates={item['path']:_rsnapshot_entry_levels({**item,'rsnapshot_nested':graphs.get(item['path'],())})
+                for item in inventory.get('rsnapshot_alternates',())
                 if item['state']=='regular'}
     levels=rsnapshot_levels(inventory)
     result=rsnapshot_invocations.assess(jobs,levels,alternates=alternates)

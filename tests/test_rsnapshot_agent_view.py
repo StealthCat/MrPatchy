@@ -272,4 +272,16 @@ def test_random_configurations_evaluate_like_the_full_file():
         report = _report(text)
         if report['inexact']:
             continue
-        assert _comparable(si.rsnapshot_view(_entry(text))) == _comparable(_full(text)), text
+        # Apply identical command checks to the original text and the reconstruction.
+        # Full validation can additionally reject a discarded value (e.g. loglevel).
+        view = si.rsnapshot_view(_entry(text))
+        reference = rc.assess_config([{'path': CONF, 'state': 'regular', 'text': text}], reduced=True)
+        assert _comparable(view) == _comparable(reference), text
+        full = _full(text)
+        for result in (full, reference):
+            for command in result['commands']:
+                command.pop('runs_only_if_config_accepted', None)
+        assert full['commands'] == reference['commands'], text
+        assert full['programs'] == reference['programs'], text
+        if reference['rejected_by_parser']:
+            assert full['rejected_by_parser'], text

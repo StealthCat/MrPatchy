@@ -2607,7 +2607,7 @@ def trim_startup_packages(report):
     for entry in inventory.get('entries',()):
         if 'rsnapshot_nested' in entry and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del entry['rsnapshot_nested']
-    for key in ('rsnapshot_timers', 'rsnapshot_alternates', 'daemon_rpm', 'git_package', 'rsnapshot_package', 'pam_stack', 'haproxy_host', 'exim_host', 'tuned', 'mercurial', 'lvm_rpm', 'request_key_rpm', 'syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
+    for key in ('rsnapshot_timers', 'rsnapshot_alternate_includes', 'rsnapshot_alternates', 'daemon_rpm', 'git_package', 'rsnapshot_package', 'pam_stack', 'haproxy_host', 'exim_host', 'tuned', 'mercurial', 'lvm_rpm', 'request_key_rpm', 'syslog_context', 'lighttpd_rpm', 'cups_host', 'gdm_host', 'collectd_host', 'dbus_host', 'ipsec_host', 'cloud_init_host', 'fail2ban_alternate', 'fail2ban_host', 'fail2ban_support', 'fail2ban_actions', 'tcp_wrapper_host', 'startup_dpkg', 'ifplugd_dpkg', 'ifplugd_status'):
         if key in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
             del inventory[key]
 
@@ -3555,10 +3555,19 @@ def rsnapshot_alternate_paths(entries):
 
 def rsnapshot_alternates(report,deadline):
     observed=[]
+    graphs={}
+    remaining=RSNAPSHOT_INCLUDES
     for path in rsnapshot_alternate_paths(report['entries']):
         state,parsed=read_rsnapshot_include(path,deadline)
-        observed.append({'path':path,'state':state,'rsnapshot':parsed})
+        item={'path':path,'state':state,'rsnapshot':parsed}
+        observed.append(item)
+        if parsed and remaining:
+            children=rsnapshot_nested([item],deadline,root=path,limit=remaining+1)
+            if children:
+                graphs[path]=children
+                remaining-=len(children)
     if observed:report['rsnapshot_alternates']=observed
+    if graphs:report['rsnapshot_alternate_includes']=graphs
 
 
 def rsnapshot_package(report,digest,deadline):
@@ -3621,16 +3630,16 @@ def rsnapshot_includes(report,deadline):
         out.append({'path':path,'state':state,'rsnapshot':included})
     return out
 
-def rsnapshot_nested(direct,deadline):
+def rsnapshot_nested(direct,deadline,*,root=RSNAPSHOT_CONF,limit=RSNAPSHOT_INCLUDES):
     """Collect only exact references, breadth first, within the original shared file budget."""
     queue=list(direct)
-    seen={RSNAPSHOT_CONF,*(item['path'] for item in direct)}
+    seen={root,*(item['path'] for item in direct)}
     for item in queue:
         report=item['rsnapshot']
         if not report:continue
         inexact=set(report['inexact'])
         for statement in report['statements']:
-            if len(queue)>=RSNAPSHOT_INCLUDES:return queue[len(direct):]
+            if len(queue)>=limit:return queue[len(direct):]
             if statement['directive']!='include_conf' or statement['line'] in inexact or not statement['values']:continue
             path=rsnapshot_include_path(statement['values'][0])
             if path is None or path in seen:continue

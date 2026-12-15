@@ -1826,16 +1826,16 @@ def validate_rsnapshot_includes(includes,report,path):
     _validate_rsnapshot_files(includes)
 
 
-def validate_rsnapshot_nested(direct,nested):
+def validate_rsnapshot_nested(direct,nested,*,root=RSNAPSHOT_CONF,limit=RSNAPSHOT_INCLUDES):
     bad=ValueError('Invalid nested rsnapshot includes')
-    if not isinstance(nested,list) or not nested or len(direct)+len(nested)>RSNAPSHOT_INCLUDES:
+    if not isinstance(nested,list) or not nested or len(direct)+len(nested)>limit:
         raise bad
     queue=list(direct)
-    seen={RSNAPSHOT_CONF,*(item['path'] for item in direct)}
+    seen={root,*(item['path'] for item in direct)}
     for parent in queue:
         if not parent['rsnapshot']:continue
         for path in rsnapshot_include_paths(parent['rsnapshot'],bounded=False):
-            if len(queue)>=RSNAPSHOT_INCLUDES:break
+            if len(queue)>=limit:break
             if path in seen:continue
             index=len(queue)-len(direct)
             if index>=len(nested) or not isinstance(nested[index],dict) or nested[index].get('path')!=path:
@@ -2835,6 +2835,18 @@ def validate(inventory,*,entry_limit=None):
                 or [a.get('path') if isinstance(a,dict) else None for a in alternates]!=rsnapshot_alternate_paths(inventory['entries'])):
             raise ValueError('Unbound rsnapshot alternate configuration')
         _validate_rsnapshot_files(alternates)
+    if 'rsnapshot_alternate_includes' in inventory:
+        graphs=inventory['rsnapshot_alternate_includes']
+        parents=inventory.get('rsnapshot_alternates',())
+        if not isinstance(graphs,dict) or not graphs or not graphs.keys()<={p['path'] for p in parents}:
+            raise ValueError('Unbound rsnapshot alternate includes')
+        remaining=RSNAPSHOT_INCLUDES
+        for parent in parents:
+            path=parent['path']
+            if path in graphs:
+                children=graphs[path]
+                validate_rsnapshot_nested([parent],children,root=path,limit=remaining+1)
+                remaining-=len(children)
     if 'rsnapshot_package' in inventory:
         from . import rsnapshot_review
         rsnapshot_review.validate(inventory)
