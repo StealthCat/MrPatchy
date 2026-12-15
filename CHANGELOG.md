@@ -1,3 +1,7 @@
+## 1.301.21 — 2026-12-15
+
+1. [PR #3191](https://github.com/StealthCat/MrPatchy/pull/3191) — Mark DKMS evidence incomplete when shell assignments or overrides cannot be resolved. Bound array indexes and module/kernel combinations and require boolean executable observations.
+
 ## 1.301.20 — 2026-12-15
 
 1. [PR #3188](https://github.com/StealthCat/MrPatchy/pull/3188) — Keep unreadable overrides and duplicate systemd paths from revealing a lower-priority command. Honor masked drop-ins and withhold inferred timer targets when evidence is incomplete.

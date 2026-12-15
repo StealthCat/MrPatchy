@@ -78,11 +78,13 @@ FRAMEWORK_VARIABLES = frozenset((
 STATES = ('file', 'directory', 'absent', 'unreadable', 'other')
 MAX_BYTES = 262144
 MAX_MODULES = 256
+MAX_EVALUATIONS = 256
 MAX_DIR_ENTRIES = 512
 MAX_GAPS = 64
 MAX_UNPARSED = 16
 BLOCKING = frozenset({'input_malformed', 'path_not_observed', 'path_unreadable', 'path_other_type',
-                      'too_large', 'too_many_entries', 'gaps_truncated'})
+                      'too_large', 'too_many_entries', 'gaps_truncated', 'shell_not_understood',
+                      'glob_in_value', 'reinterpreted_value', 'kernel_override_unresolved'})
 UNOBSERVED = (
     'Whether dkms is installed and which kernels and headers trigger builds are not observed.',
     ('The contents, owner and permissions of hook programs are not read; the executable bit is taken '
@@ -153,6 +155,10 @@ def parse_assignments(text: str) -> dict[str, Any]:
         if not line or line.startswith('#'):
             continue
         match = _NAME.match(line)
+        # Avoid unbounded integer conversion and Bash octal index ambiguity.
+        index = match.group(2) if match else None
+        if index and (len(index) > 9 or (len(index) > 1 and index.startswith('0'))):
+            match = None
         parsed = _value(line[match.end():]) if match else None
         if parsed is not None:
             remainder = parsed[1].lstrip(' \t')
@@ -171,7 +177,7 @@ def parse_assignments(text: str) -> dict[str, Any]:
 
 def echo_back(value: str) -> dict[str, Any]:
     """What one value becomes after safe_source's unquoted echo and double-quoted re-source."""
-    words = value.split()
+    words = [word for word in re.split(r'[ \t\n]+', value) if word]
     if any(ch in _GLOB for word in words for ch in word):
         return {'state': 'unknown', 'reason': 'glob_in_value',
                 'detail': 'The value is glob-expanded in dkms\' working directory before it is kept.'}
@@ -205,10 +211,26 @@ def _observe_file(path: str, obs: Any, gaps: list[dict[str, Any]], *, required: 
     if not isinstance(text, str):
         _gap(gaps, 'input_malformed', 'A file observation needs its text.', path)
         return None
-    if len(text.encode('utf-8', 'surrogateescape')) > MAX_BYTES:
+    try:
+        too_large = len(text) > MAX_BYTES or len(text.encode('utf-8', 'surrogateescape')) > MAX_BYTES
+    except UnicodeEncodeError:
+        _gap(gaps, 'input_malformed', 'Configuration cannot be encoded.', path)
+        return None
+    if '\x00' in text:
+        _gap(gaps, 'input_malformed', 'Configuration contains a NUL byte.', path)
+        return None
+    if too_large:
         _gap(gaps, 'too_large', f'Larger than {MAX_BYTES} bytes; not evaluated.', path)
         return None
     return text
+
+
+def _valid_names(entries):
+    try:
+        return all(isinstance(n, str) and n and '/' not in n and '\x00' not in n
+                   and len(n) <= 255 and len(n.encode('utf-8', 'surrogateescape')) <= 255 for n in entries)
+    except UnicodeEncodeError:
+        return False
 
 
 def _framework_files(paths: dict[str, Any], gaps: list[dict[str, Any]]) -> list[tuple[str, str]]:
@@ -224,15 +246,18 @@ def _framework_files(paths: dict[str, Any], gaps: list[dict[str, Any]]) -> list[
     if not isinstance(directory, dict) or directory.get('state') not in ('directory', 'absent'):
         _gap(gaps, 'input_malformed', 'The drop-in directory must be a directory or absent.', FRAMEWORK_DIR)
         return files
-    entries = directory.get('entries') or {}
+    entries = {} if directory['state'] == 'absent' else directory.get('entries')
     if not isinstance(entries, dict):
         _gap(gaps, 'input_malformed', 'A directory observation needs an entries mapping.', FRAMEWORK_DIR)
         return files
     if len(entries) > MAX_DIR_ENTRIES:
         _gap(gaps, 'too_many_entries', f'More than {MAX_DIR_ENTRIES} entries; none were evaluated.', FRAMEWORK_DIR)
         return files
-    names = sorted((n for n in entries if isinstance(n, str) and n.endswith('.conf') and not n.startswith('.')
-                    and '/' not in n), key=lambda n: n.encode('utf-8', 'surrogateescape'))
+    if not _valid_names(entries):
+        _gap(gaps, 'input_malformed', 'Invalid directory entry.', FRAMEWORK_DIR)
+        return files
+    names = sorted((n for n in entries if n.endswith('.conf') and not n.startswith('.')),
+                   key=lambda n: n.encode('utf-8', 'surrogateescape'))
     if len(names) > 1:
         _gap(gaps, 'order_locale_dependent', 'Glob order follows the collation locale dkms runs with; byte '
              'order is shown.', FRAMEWORK_DIR)
@@ -244,19 +269,24 @@ def _framework_files(paths: dict[str, Any], gaps: list[dict[str, Any]]) -> list[
     return files
 
 
-def _merge(files: list[tuple[str, str]], wanted: frozenset[str]) -> tuple[list[dict[str, Any]], dict, bool]:
+def _merge(files: list[tuple[str, str]], wanted: frozenset[str], gaps) -> tuple[list[dict[str, Any]], dict, bool]:
     """Source files in order; return per-file reports, kept values and whether all were understood."""
     reports: list[dict[str, Any]] = []
     values: dict[tuple[str, int], dict[str, Any]] = {}
     understood = True
     for path, text in files:
         parsed = parse_assignments(text)
-        understood = understood and parsed['understood']
+        if not parsed['understood']:
+            _gap(gaps, 'shell_not_understood', 'Shell statements can change any assignment in this file.', path)
+            understood = False
         kept = [a for a in parsed['assignments'] if a['name'] in wanted]
         for item in kept:
             values[(item['name'], item['index'])] = {**echo_back(item['value']), 'path': path, 'line': item['line']}
         reports.append({'path': path, 'sourced_as': RUNS_AS, 'only_literal_assignments': parsed['understood'],
                         'unparsed_lines': parsed['unparsed'], 'kept_assignments': len(kept)})
+    for entry in values.values():
+        if entry['state'] != 'known':
+            _gap(gaps, entry['reason'], entry['detail'], entry['path'])
     return reports, values, understood
 
 
@@ -289,7 +319,7 @@ def _hook(name: str, where: str, when: str, values: dict, understood: bool, tree
     directory = f'{tree}/{module}/{version}/{where}'
     program = f'{directory}/{argv_tail[0]}'
     executable = executables.get(program)
-    state = {True: 'runs', False: 'skipped_not_executable'}.get(executable, 'unknown')
+    state = 'runs' if executable is True else 'skipped_not_executable' if executable is False else 'unknown'
     result = {**base, 'state': state, 'directory': directory, 'program': program,
               'argv': [program, *argv_tail[1:]], 'source': source}
     if where == 'build':
@@ -338,17 +368,32 @@ def assess(paths: Any = None, modules: Any = None, kernels: Any = None,
     if len(modules) > MAX_MODULES:
         _gap(gaps, 'too_many_entries', f'More than {MAX_MODULES} modules; none were evaluated.')
         modules = []
-    framework, fw_values, fw_understood = _merge(_framework_files(paths, gaps), FRAMEWORK_VARIABLES)
+    if max(1, len(modules)) * len(kernels) > MAX_EVALUATIONS:
+        _gap(gaps, 'too_many_entries', 'Too many module and kernel combinations; none were evaluated.')
+        modules, kernels = [], []
+    framework, fw_values, fw_understood = _merge(_framework_files(paths, gaps), FRAMEWORK_VARIABLES, gaps)
     tree = _framework_path(fw_values, fw_understood, 'dkms_tree', DEFAULT_DKMS_TREE)
     source_tree = _framework_path(fw_values, fw_understood, 'source_tree', DEFAULT_SOURCE_TREE)
     sign_file = fw_values.get(('sign_file', 0))
     listing = paths.get(ETC_DKMS)
     etc_names: set[str] | None = None
     if isinstance(listing, dict) and listing.get('state') == 'directory' and isinstance(listing.get('entries'), dict):
-        etc_names = {n for n in listing['entries'] if isinstance(n, str)}
+        if len(listing['entries']) > MAX_DIR_ENTRIES:
+            _gap(gaps, 'too_many_entries', 'Override directory exceeds the listing limit.', ETC_DKMS)
+        elif not _valid_names(listing['entries']):
+            _gap(gaps, 'input_malformed', 'Invalid directory entry.', ETC_DKMS)
+        else:
+            etc_names = set(listing['entries'])
     elif modules:
         _gap(gaps, 'path_not_observed', 'The /etc/dkms listing decides which per-module overrides exist.', ETC_DKMS)
-    contexts = [(k.get('kernel'), k.get('arch')) for k in kernels if isinstance(k, dict)] or [(None, None)]
+    contexts = []
+    for context in kernels:
+        if not isinstance(context, dict) or not _valid_names((context.get('kernel'), context.get('arch'))):
+            _gap(gaps, 'input_malformed', 'Each kernel needs a kernel release and architecture.')
+            continue
+        contexts.append((context['kernel'], context['arch']))
+    if not contexts and not kernels:
+        contexts.append((None, None))
     results = []
     for item in modules:
         if not isinstance(item, dict) or not all(isinstance(item.get(k), str) and item.get(k)
@@ -377,9 +422,9 @@ def assess(paths: Any = None, modules: Any = None, kernels: Any = None,
                 text = _observe_file(path, paths.get(path), local, required=etc_names is not None)
                 if text is not None:
                     chain.append((path, text))
-            reports, values, understood = _merge(chain, CONF_VARIABLES)
+            reports, values, understood = _merge(chain, CONF_VARIABLES, local)
             understood = understood and etc_names is not None and \
-                not any(g['code'] in BLOCKING or g['code'] == 'kernel_override_unresolved' for g in local)
+                not any(g['code'] in BLOCKING - {'glob_in_value', 'reinterpreted_value'} for g in local)
             hooks = [_hook(name, where, when, values, understood, tree, module, version, executables)
                      for name, where, when in HOOKS]
             results.append({'module': module, 'version': version, 'kernel': kernel, 'arch': arch,
@@ -392,7 +437,8 @@ def assess(paths: Any = None, modules: Any = None, kernels: Any = None,
         'contract_version': CONTRACT_VERSION,
         'reference': dict(REFERENCE),
         'framework': {'sourced_files': framework, 'dkms_tree': tree, 'source_tree': source_tree,
-                      'sign_file': None if sign_file is None else sign_file.get('value', 'unknown')},
+                      'sign_file': ('unknown' if not fw_understood else
+                                    None if sign_file is None else sign_file.get('value', 'unknown'))},
         'modules': results,
         'complete': not blocking,
         'blocking_gaps': blocking,

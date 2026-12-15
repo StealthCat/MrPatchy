@@ -184,5 +184,34 @@ class FailClosedTests(unittest.TestCase):
                          [(0, 'make a', None), (1, 'make b', '^6')])
 
 
+class CaptureBoundsTests(unittest.TestCase):
+    def test_uncertain_shell_values_cannot_claim_complete_coverage(self):
+        for literal, code in [('PRE_BUILD=$unknown', 'shell_not_understood'),
+                              ('PRE_BUILD="hook*"', 'glob_in_value'),
+                              ("POST_ADD='script $x'", 'reinterpreted_value'),
+                              ('MAKE[010]=x', 'shell_not_understood'),
+                              ('MAKE[' + '9' * 5000 + ']=x', 'shell_not_understood')]:
+            result = d.assess(paths(conf=literal), MODULE)
+            assert not result['complete'] and code in result['blocking_gaps']
+            assert not result['authorizes_response']
+        result = d.assess(paths(framework='sign_file=/first\nsign_file=$override'), MODULE)
+        assert not result['complete'] and result['framework']['sign_file'] == 'unknown'
+
+
+    def test_malformed_caps_and_bit_evidence(self):
+        for obs in (paths(conf='X=\ud800'), paths(conf='X=\x00'), paths(dropins={'\ud800.conf': file('')})):
+            assert 'input_malformed' in d.assess(obs, MODULE)['blocking_gaps']
+        result = d.assess(paths(), MODULE * 2, [{'kernel': '6', 'arch': 'amd64'}] * d.MAX_EVALUATIONS)
+        assert result['modules'] == [] and 'too_many_entries' in result['blocking_gaps']
+        for bit in (1, 0, [], {}):
+            result = d.assess(paths(), MODULE, executables={SRC + '/hook.sh': bit})
+            assert hooks(result)['POST_ADD']['state'] == 'unknown'
+
+    def test_invalid_context_does_not_fall_back_to_the_default(self):
+        result = d.assess(paths(), MODULE, [{'kernel': [], 'arch': 'amd64'}])
+        assert 'input_malformed' in result['blocking_gaps'] and not result['modules']
+        assert d.echo_back('one\u00a0two three')['value'] == 'one\u00a0two three'
+
+
 if __name__ == '__main__':
     unittest.main()
