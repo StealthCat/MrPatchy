@@ -197,12 +197,12 @@ def test_never_authorizes_and_returns_independent_results():
 # ---------------------------------------------------------------------------
 # Differential against systemd 255's own parser.
 
-_LIB = '/usr/lib/x86_64-linux-gnu/systemd/libsystemd-shared-255.so'
+_LIB = os.environ.get('MRPATCHY_TEST_SYSTEMD_255', '/usr/lib/x86_64-linux-gnu/systemd/libsystemd-shared-255.so')
 
 
 @pytest.fixture(scope='module')
 def systemd():
-    if not os.path.exists(_LIB):
+    if 'MRPATCHY_TEST_SYSTEMD_255' not in os.environ and not os.path.exists(_LIB):
         pytest.skip('libsystemd-shared-255.so is not installed')
     lib = ctypes.CDLL(_LIB)
     pp = ctypes.POINTER(ctypes.c_char_p)

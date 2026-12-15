@@ -33,11 +33,13 @@ module.exports=async(page,capture)=>{
   for(const width of [320,768,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await capture('startup-dhcpd-'+width);}
   await page.setViewportSize({width:1440,height:1000});
   await page.getByRole('link',{name:'Coverage',exact:true}).click();await page.getByText('ISC dhcpd configuration · execute() programs parsed',{exact:true}).waitFor();
-  body=respond([row('/etc/dhcp/dhcpd.conf',{dhcpd_state:'parsed',dhcpd:view({rejected_by_parser:true,programs:[],root_programs:0,config_errors:[{file:'/etc/dhcp/dhcpd.conf',line:3,reason:'expecting_quoted_string',detail:'execute() program must be a quoted string'}]})}),
+  body=respond([row('/etc/dhcp/dhcpd.conf',{dhcpd_state:'parsed',dhcpd:view({rejected_by_parser:true,programs:[],root_programs:0,gaps:[{code:'nonliteral_program',line:3,blocking:true}],config_errors:[{file:'/etc/dhcp/dhcpd.conf',line:3,reason:'expecting_quoted_string',detail:'execute() program must be a quoted string'}]})}),
    row('/etc/dhcp/dhcpd6.conf',{mechanism:'dhcpd6',mechanism_label:'ISC dhcpd DHCPv6 configuration'})]);
   await open();
   await page.locator('.startup-dhcpd-refused').waitFor();await page.getByText('No execute() statements found in this file.',{exact:true}).waitFor();
   await page.locator('.startup-dhcpd-errors summary').click();assert.match(await page.locator('.startup-dhcpd-errors').innerText(),/expecting_quoted_string line 3/);
+  await page.locator('.startup-dhcpd-gaps summary').click();
+  assert.ok((await page.locator('.startup-dhcpd-gaps').innerText()).includes('Blocking: The execute() program must be a quoted string line 3'));
   await page.locator('.startup-dhcpd-command').getByText('was not reported by this agent version',{exact:false}).waitFor();
   // A reported defaults file: the command line, the account it sets, another configuration file and a test run.
   const cl=extra=>({unit:'isc-dhcp-server.service',unit_starts:true,reads_config:true,serves_packets:true,stop_reason:null,stop_detail:'',argv:['dhcpd','-user','dhcpd','-group','dhcpd','-f','-4','-pf','/run/dhcp-server/dhcpd.pid','-cf','/etc/dhcp/dhcpd.conf','eth0','-user','<b id=dhInj>root</b>'],config_path:'/etc/dhcp/dhcpd.conf',config_test:false,interfaces:['eth0'],chroot:null,variables:['INTERFACESv4'],ignored_variables:[],complete:true,not_modelled:[],gaps:[],source:'reported',contract_version:1,origin:'not_assessed',authorizes_response:false,...extra});

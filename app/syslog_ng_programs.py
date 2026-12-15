@@ -440,22 +440,31 @@ def _file(state: _State, path: str, depth: int, included_from: str | None) -> No
         record['status'] = 'not_observed'
         state.gap('file_not_observed', path, f'included from {included_from}' if included_from else '')
         return
-    if isinstance(raw, bytes):
-        try:
+    if not isinstance(raw, (str, bytes)):
+        record['status'] = 'invalid'
+        state.gap('invalid_utf8', path)
+        return
+    if len(raw) > MAX_TEXT:
+        record['status'] = 'invalid'
+        state.gap('over_limit', path)
+        return
+    try:
+        encoded = raw if isinstance(raw, bytes) else raw.encode('utf-8')
+        if isinstance(raw, bytes):
             raw = raw.decode('utf-8')
-        except UnicodeDecodeError:
-            record['status'] = 'invalid'
-            state.gap('invalid_utf8', path)
-            return
+    except UnicodeError:
+        record['status'] = 'invalid'
+        state.gap('invalid_utf8', path)
+        return
     if '\0' in raw:
         record['status'] = 'invalid'
         state.gap('binary', path)
         return
-    if len(raw.encode('utf-8', 'surrogatepass')) > MAX_TEXT:
+    if len(encoded) > MAX_TEXT:
         record['status'] = 'invalid'
         state.gap('over_limit', path)
         return
-    record['sha256'] = hashlib.sha256(raw.encode('utf-8', 'surrogatepass')).hexdigest()
+    record['sha256'] = hashlib.sha256(encoded).hexdigest()
     try:
         _tokenize(state, raw, path, depth)
     except _Syntax:
