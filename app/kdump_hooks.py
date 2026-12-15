@@ -132,8 +132,11 @@ def _line_count(text: str) -> int:
     return text.count('\n') + (text != '' and not text.endswith('\n'))
 
 
-def _nbytes(text: str) -> int:
-    return len(text.encode('utf-8', 'surrogateescape'))
+def _fits(text: str, limit: int) -> bool:
+    try:
+        return len(text) <= limit and len(text.encode('utf-8', 'surrogateescape')) <= limit
+    except UnicodeEncodeError:
+        return False
 
 
 def parse_config(text: str) -> list[tuple[int, str, str]]:
@@ -189,7 +192,7 @@ def _directory(stage: str, listing: Any, gaps: list[dict[str, Any]]) -> list[dic
     for entry in entries:
         name = entry.get('name') if isinstance(entry, dict) else None
         if (not isinstance(name, str) or name in ('', '.', '..') or '/' in name or '\x00' in name
-                or _nbytes(name) > MAX_NAME_BYTES):
+                or not _fits(name, MAX_NAME_BYTES)):
             _gap(gaps, 'input_malformed', 'An entry has no valid name.', path)
             continue
         if name in seen:
@@ -244,8 +247,8 @@ def assess(config_text: Any, directories: Any) -> dict[str, Any]:
     if not isinstance(config_text, str):
         _gap(gaps, 'config_not_observed', 'The kdump.conf text was not supplied.', CONFIG_PATH)
         return result
-    if '\x00' in config_text or _nbytes(config_text) > MAX_CONFIG_BYTES or _line_count(config_text) >= MAX_LINES:
-        _gap(gaps, 'config_too_large', 'The configuration is over the size limit or contains NUL bytes.',
+    if '\x00' in config_text or not _fits(config_text, MAX_CONFIG_BYTES) or _line_count(config_text) >= MAX_LINES:
+        _gap(gaps, 'config_too_large', 'The configuration is over the size limit, contains NUL or cannot be encoded.',
              CONFIG_PATH)
         return result
     if not isinstance(directories, dict):

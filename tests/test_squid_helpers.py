@@ -263,3 +263,14 @@ def test_vector_matching_a_native_squid_run():
         ['(ext)', '-p']]
     assert result['run_as']['user'] == 'proxy'
     assert result['complete'] is True
+
+
+def test_source_paths_and_include_budget():
+    for path in ('', '/bad\x00path'):
+        config = {'path': path, 'text': 'url_rewrite_program /opt/rewrite'}
+        for result in (sh.evaluate({'config': config}), run('include *', {'*': [config]})):
+            assert not result['complete'] and not result['helpers']
+            assert 'input_malformed' in codes(result)
+    entry = {'path': '/etc/squid/a', 'text': ''}
+    assert 'too_many_files' in codes(run('include a b', {'a': [entry], 'b': [entry] * (sh.MAX_FILES - 1)}))
+    assert run('include a', {'a': [entry] * (sh.MAX_FILES - 1)})['complete']

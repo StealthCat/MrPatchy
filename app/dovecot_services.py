@@ -172,14 +172,16 @@ class _Reader:
         raw = self.files.get(path)
         if raw is None:
             return None
+        if not isinstance(raw, (bytes, str)):
+            self.reject('input_malformed', path=path)
+        if len(raw) > MAX_TEXT:
+            self.reject('input_over_limit', path=path, limit=MAX_TEXT)
         if isinstance(raw, bytes):
             if b'\x00' in raw:
                 self.reject('nul_byte', path=path)
             raw = raw.decode('utf-8', 'replace')
         if '\x00' in raw:
             self.reject('nul_byte', path=path)
-        if len(raw) > MAX_TEXT:
-            self.reject('input_over_limit', path=path, limit=MAX_TEXT)
         return raw
 
     def include(self, pattern: str, base: str, optional: bool, source: str, line: int, depth: int) -> None:
@@ -187,7 +189,14 @@ class _Reader:
         if _GLOB.search(path):
             if path not in self.globs or self.globs[path] is None:
                 self.reject('unobserved_glob', glob=path, source=source, line=line)
-            matches = sorted(posixpath.normpath(p) for p in self.globs[path])
+            paths = self.globs[path]
+            if not isinstance(paths, Sequence) or isinstance(paths, (str, bytes)):
+                self.reject('input_malformed', glob=path)
+            if len(paths) > MAX_FILES - self.count:
+                self.reject('input_over_limit', path=path, limit=MAX_FILES)
+            if any(not isinstance(p, str) or not p or '\x00' in p for p in paths):
+                self.reject('input_malformed', glob=path)
+            matches = sorted(posixpath.normpath(p) for p in paths)
         else:
             if path not in self.files:
                 self.reject('unobserved_file', path=path, source=source, line=line)
@@ -433,8 +442,14 @@ def evaluate(*, files: Mapping[str, str | bytes | None], globs: Mapping[str, Seq
     matched (an empty list when it matched nothing).
     """
     config_path = posixpath.normpath(config_path)
-    reader = _Reader(files, {posixpath.normpath(k): v for k, v in (globs or {}).items()})
+    reader = _Reader(files, {})
     try:
+        if globs is not None:
+            if not isinstance(globs, Mapping) or any(
+                not isinstance(k, str) or not k or '\x00' in k for k in globs
+            ):
+                reader.reject('input_malformed', path=config_path)
+            reader.globs = {posixpath.normpath(k): v for k, v in globs.items()}
         if config_path not in files:
             reader.reject('unobserved_file', path=config_path)
         reader.read.append({'path': config_path, 'included_from': None, 'line': None})
