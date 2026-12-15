@@ -1,3 +1,7 @@
+## 1.301.11 — 2026-12-15
+
+1. [PR #3164](https://github.com/StealthCat/MrPatchy/pull/3164) — Validate rsnapshot directives and conflicting destinations. Read up to 16 exact include references across alternate root job configurations. Refresh agents to add evidence. Older reports keep unresolved levels unknown.
+
 ## 1.301.10 — 2026-12-14
 
 1. [PR #3162](https://github.com/StealthCat/MrPatchy/pull/3162) — Keep the initial storage sample stable during SQLite payload rewrites. Verify a 2 MiB exact fit, one-byte overflow deferral and admission when the test budget grows by one. No production limit changed.
