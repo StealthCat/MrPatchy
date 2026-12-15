@@ -100,7 +100,7 @@ const RolloutRings=(()=>{
   <label>Servers<select name="ring-hosts" multiple required size="${Math.min(6,Math.max(3,hosts.length))}" data-stored="${esc(JSON.stringify(ring.hosts||[]))}">${serverOptions(hosts,ring.hosts||[])}</select><small class="help">Hold Ctrl or ⌘ to choose several. Saved order is kept.</small></label>
   <label>Servers at a time<input name="ring-parallel" type="number" min="1" max="100" required value="${esc(ring.max_parallel??1)}"></label>
   <label>Soak time after the ring (seconds)<input name="ring-soak" type="number" min="0" max="${MAX_SOAK_SECONDS}" step="1" required value="${esc(ring.soak_seconds??0)}"><small class="help">3600 is one hour; 86400 is one day.</small></label>
-  <label>Allowed failures<input name="ring-failures" type="number" min="0" max="1000" required value="${esc(ring.max_failures??0)}"></label></div>
+  <label>Allowed failures<input name="ring-failures" type="number" min="0" max="1000" required value="${esc(ring.max_failures??0)}"><small class="help">At least one server must succeed. Every successful server must pass the health check after the soak.</small></label></div>
   ${index?`<button type="button" class="danger" data-remove-ring="${index}">Remove ring ${index+1}</button>`:'<p class="help">The first ring is always the canary.</p>'}</fieldset>`;
  const limitRow=(limit,index)=>`<fieldset class="rollout-limit-row" data-limit-index="${index}"><legend>Limit ${index+1}</legend><div class="form-grid">
   <label>Scope<select name="limit-scope"><option value="site" ${limit.scope==='site'?'selected':''}>Site</option><option value="service" ${limit.scope==='service'?'selected':''}>Service</option></select></label>

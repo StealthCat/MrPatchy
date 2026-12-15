@@ -1,3 +1,7 @@
+## 1.301.22 — 2026-12-15
+
+1. [PR #3194](https://github.com/StealthCat/MrPatchy/pull/3194) — Require at least one successful server per ring and keep unresolved outcomes from being bypassed when the ring number changes. Explain the health requirement in the rollout editor.
+
 ## 1.301.21 — 2026-12-15
 
 1. [PR #3191](https://github.com/StealthCat/MrPatchy/pull/3191) — Mark DKMS evidence incomplete when shell assignments or overrides cannot be resolved. Bound array indexes and module/kernel combinations and require boolean executable observations.
