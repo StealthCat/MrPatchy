@@ -1,3 +1,7 @@
+## 1.301.20 — 2026-12-15
+
+1. [PR #3188](https://github.com/StealthCat/MrPatchy/pull/3188) — Keep unreadable overrides and duplicate systemd paths from revealing a lower-priority command. Honor masked drop-ins and withhold inferred timer targets when evidence is incomplete.
+
 ## 1.301.19 — 2026-12-15
 
 1. [PR #3185](https://github.com/StealthCat/MrPatchy/pull/3185) — Roll back up to 64 trial evictions if the agent cannot fit a new group of observations above the configured free-space reserve. Retain existing event IDs and count incoming loss once. Refresh the agent to apply this change.
