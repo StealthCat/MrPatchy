@@ -8,11 +8,13 @@ validates the files and evaluates them with app/git_system_config exactly as it 
 """
 import copy
 import random
+import subprocess
 
 import pytest
 
 from app import git_system_config as gc, persistence, startup_inventory as si
 from target import agent
+from tests.test_git_system_config import _git_env, _native_git
 
 CONF = persistence.GIT_SYSTEM_CONFIG
 INCLUDED = (
@@ -318,3 +320,31 @@ def test_real_persistence_inventory_reads_includes_without_running_anything(etc,
     assert [e['key'] for e in row['git_config_includes'][0]['git_config']['entries']] == ['editor', 'fsmonitor']
     assert not marker.exists()
     assert 'git_config_includes' not in agent.persistence_inventory(time.monotonic() + 5)['entries'][0]
+
+
+@pytest.mark.skipif(not _native_git(), reason='native Git unavailable')
+@pytest.mark.parametrize('override', [False, True])
+def test_native_git_and_collector_agree_on_nested_precedence(etc, override):
+    # Read the same files with Git and the agent. Do not use the host system
+    # configuration, global overrides or a repository's local config.
+    system = etc / 'gitconfig'
+    first = etc / 'first.conf'
+    second = etc / 'second.conf'
+    first.write_text('[core]\n pager = first\n[include]\n path = second.conf\n')
+    second.write_text('[core]\n pager = nested\n[http]\n extraHeader = private-placeholder\n')
+    main = f'[core]\n pager = initial\n[include]\n path = {first}\n path = {etc / "absent"}\n'
+    if override:
+        main += '[core]\n pager = last\n'
+    system.write_text(main)
+    proc = subprocess.run(['git', 'config', '--system', '--includes', '--get', 'core.pager'],
+                          cwd=etc, env=_git_env(str(system), str(etc)), check=True,
+                          timeout=10, capture_output=True, text=True)
+    includes = _agent_includes(system.read_text())
+    row = _validated(_entry(main, includes))
+    view = si.git_system_view(row)
+    assert view['complete'] and not view['authorizes_response']
+    assert [item['state'] for item in view['included_files']] == ['read', 'read', 'absent']
+    assert [e['command'] for e in view['executions'] if e['kind'] == 'pager'] == [proc.stdout.strip()]
+    assert proc.stdout.strip() == ('last' if override else 'nested')
+    assert view['withheld_entries'] == 1
+    assert 'private-placeholder' not in repr((row, view, si.git_system_text_search(row)))
