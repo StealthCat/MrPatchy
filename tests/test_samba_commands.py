@@ -23,11 +23,11 @@ implicit or an explicit ``IPC$``, nor on ``ADMIN$`` with ``enable asu support``;
 refused the tree connect.
 """
 import shutil
-import subprocess
 
 import pytest
 
 from app import samba_commands as sc
+from tests.samba_native import run_testparm
 
 
 def cmds(result, share=None):
@@ -195,8 +195,7 @@ def test_live_testparm_differential(tmp_path):
         if share in ('IPC$', 'ADMIN$'):
             continue  # testparm does not add the implicit IPC shares
         for param in (*sc.SHARE_COMMANDS, *sc.FILE_COMMANDS):
-            out = subprocess.run(['testparm', '-s', '-v', '--section-name', share, '--parameter-name', param,
-                                  str(conf)], capture_output=True, text=True, check=True).stdout.rstrip('\n')
+            out = run_testparm(conf, '--section-name', share, '--parameter-name', param).stdout.rstrip('\n')
             assert out == got.get((share, param), ''), (share, param)
 
 
