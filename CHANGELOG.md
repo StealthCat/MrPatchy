@@ -1,6 +1,10 @@
-## 1.302.1 — 2026-12-16
+## 1.302.2 — 2026-12-16
 
 1. [PR #3204](https://github.com/StealthCat/MrPatchy/pull/3204) - Choose staged models from dropdowns and turn each of six AI use cases on or off in Live AI models. Switches preserve saved routes and default to on under existing workspace controls.
+
+## 1.302.1 — 2026-12-16
+
+1. [PR #3215](https://github.com/StealthCat/MrPatchy/pull/3215) — Check mount restrictions for runit programs using the open file during hashing. Refresh the agent and repeat the inventory to collect this evidence.
 
 ## 1.302.0 — 2026-12-16
 
