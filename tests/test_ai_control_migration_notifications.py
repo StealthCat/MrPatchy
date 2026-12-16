@@ -62,12 +62,12 @@ def test_refused_migration_publishes_once_and_resolves_after_an_explicit_save(ad
     operations.collect_alerts(NOW + 60)  # still implicit legacy: stays active
     [(_, lifecycle, severity, subject, reason)] = revisions('legacy-migration-refused')
     assert (lifecycle, severity, subject) == ('active', 'medium', 'refused')
-    assert 'Nothing was changed' in reason and 'Settings → AI & models' in reason
+    assert 'could not persist' in reason and 'Usage limits' in reason
     assert [item['kind'] for item in visible('viewer')] == []
     with Session() as s:
         assert s.get(Setting, 'config').value == IMPLICIT  # the notification wrote no settings
 
-    store(IMPLICIT | {'ai_control_mode': 'legacy'})  # an administrator saved an explicit mode
+    store(IMPLICIT | {'ai_control_mode': 'rate'})  # an administrator saved an explicit mode
     operations.collect_alerts(NOW + 120)
     operations.collect_alerts(NOW + 180)
     history = revisions('legacy-migration-refused')

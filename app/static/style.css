@@ -354,6 +354,12 @@ body:not([data-role="admin"]) [data-admin], body[data-role="viewer"] [data-opera
 .settings-search { display:block; margin:0 0 16px; max-width:480px; }
 .settings-section fieldset { border:0; padding:0; margin:0; min-width:0; }
 .settings-section [role=status] { white-space:pre-wrap; overflow-wrap:anywhere; }
+.ai-work-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); gap:12px; }
+.ai-work-options > div { min-width:0; padding:14px; border:1px solid var(--line); border-radius:12px; }
+.ai-work-options .help { margin:8px 0 0; }
+#ai-settings-form h3 { margin:22px 0 10px; }
+#ai-settings-form [hidden] { display:none; }
+#ai-settings-form details { margin:12px 0; }
 .ai-save-actions { margin-top:18px; }
 @media(max-width:600px) { .ai-save-actions { align-items:stretch; flex-direction:column; } }
 

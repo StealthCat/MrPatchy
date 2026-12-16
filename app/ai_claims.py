@@ -10,7 +10,6 @@ import time
 import uuid
 from contextlib import contextmanager
 from decimal import Decimal
-from math import ceil
 from contextvars import ContextVar
 from types import SimpleNamespace
 from time import perf_counter
@@ -137,17 +136,6 @@ def abandon_owner(owner):
         for run_id in s.scalars(select(Claim.run_id).where(*owned)).all():interrupt(s,run_id)
         s.commit()
 
-
-def _legacy_allowance_reached(s,limit,now):
-    # The dashboard needs exact totals. Admission only needs a row at the limit.
-    threshold=ceil(limit)
-    if threshold<=0:return True
-    cutoff=now-3600
-    attempts=(select(Behavior.attempted).where(Behavior.attempted>cutoff)
-              .offset(threshold-1).limit(1).exists())
-    runs=(select(ai_runs.AIRun.started).where(ai_runs.AIRun.purpose=='triage',ai_runs.AIRun.started>cutoff)
-          .offset(threshold-1).limit(1).exists())
-    return s.scalar(select(or_(attempts,runs)))
 
 
 def record_turn(s,host_id):
@@ -358,8 +346,6 @@ def acquire(owner=None):
             cfg = {**cfg, 'ai_model': model, 'ai_followup_model': followup,
                    'ai_followup_disabled': bool(active and 'triage_followup' in active.value.get('disabled', ()))}
             if not owner_valid(s, owner, admission_settings=settings):
-                return None
-            if cfg['ai_control_mode']=='legacy' and _legacy_allowance_reached(s,cfg['ai_hourly_limit'],now):
                 return None
             from . import ai_admission,ai_budget,known_good
             # A local exact cache hit needs no provider admission. Keep paid

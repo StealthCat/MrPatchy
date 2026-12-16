@@ -87,22 +87,15 @@ def test_recent_run_reads_use_purpose_and_time_range(admin, monkeypatch):
         assert response.status_code == 200
         status = response.json()
         assert (status['recent_attempts'], status['reason'], status['retry_at']) == (
-            2, 'rate_limited', now + 1,
+            2, 'ready', None,
         )
-        assert ai_claims.acquire() is None
-        update_scores.run_one()
     finally:
         event.remove(db.engine, 'before_cursor_execute', capture)
 
-    assert len(queries) == 3
-    assert 'ORDER BY ai_runs.started DESC' in queries[0][0]
-    assert queries[1][0].lower().count('exists (') == 2
-    assert 'exists (' in queries[2][0].lower()
+    assert len(queries) == 1
     with db.engine.connect() as connection:
         assert connection.scalars(select(ai_claims.Claim.subject)).all() == []
-        # The status statement returns both counters. Its recent-run range scan
-        # must still use the purpose/start index within the combined statement.
-        expected = [[(0, None), (2, now - 3599)], [(True,)], [(True,)]]
+        expected = [[(2,)]]
         for (statement, parameters), result in zip(queries, expected, strict=True):
             assert sorted(connection.exec_driver_sql(statement, parameters).all()) == result
             if connection.dialect.name == 'sqlite':

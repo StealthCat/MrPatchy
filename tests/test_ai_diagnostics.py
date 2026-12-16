@@ -10,7 +10,7 @@ from tests.ai_settings_helpers import confirmed_put
 
 def setup_ai():
     with Session() as s:
-        s.merge(Setting(key='config',value={'ai_enabled':True,'ai_model':'fixture-model','ai_hourly_limit':20}))
+        s.merge(Setting(key='config',value={'ai_enabled':True,'ai_model':'fixture-model','ai_control_mode':'unthrottled'}))
         s.merge(Setting(key='openai_key',value={'encrypted':seal('secret-test-key')}));s.commit()
 
 

@@ -5,7 +5,6 @@ module.exports=async(page,capture)=>{
  const now=Date.now()/1000;let mode='legacy';
  const host=await page.evaluate(async()=>(await(await fetch('/api/hosts')).json())[0].id);
  const expected={
-  legacy:'AI pause, data sharing, provider limits and legacy hourly limits still apply.',
   rate:'AI pause, data sharing, provider limits and the shared rate throttle still apply.',
   daily_cap:'AI pause, data sharing, provider limits and the daily spend cap still apply.',
   rate_and_daily:'AI pause, data sharing, provider limits and the shared rate throttle and daily spend cap still apply.',
@@ -25,13 +24,13 @@ module.exports=async(page,capture)=>{
   // Never name a control the saved mode does not have.
   for(const other of ['hourly','rate throttle','daily spend cap','daily-cap'])if(!onlyThis.includes(other))assert.ok(!text.includes(other),mode+': '+text);
  };
- const names={legacy:['hourly'],rate:['rate throttle'],daily_cap:['daily spend cap'],rate_and_daily:['rate throttle','daily spend cap'],unthrottled:[]};
+ const names={rate:['rate throttle'],daily_cap:['daily spend cap'],rate_and_daily:['rate throttle','daily spend cap'],unthrottled:[]};
  try{
   for(const view of ['/#investigations','/#servers/'+encodeURIComponent(host)+'/investigations']){
    await page.goto(new URL(view,page.url()).href);
    for(mode of Object.keys(expected))await check(expected[mode],names[mode]);
    // A missing or unrecognized mode stays generic instead of guessing.
-   for(mode of [undefined,'constructor'])await check(generic,[]);
+   for(mode of [undefined,'legacy','constructor'])await check(generic,[]);
   }
   mode='unthrottled';await page.reload();await panel.filter({hasText:expected.unthrottled}).waitFor();
   for(const width of [320,1440]){

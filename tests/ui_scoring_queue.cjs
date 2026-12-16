@@ -17,9 +17,8 @@ module.exports=async(page,capture)=>{
   assert.match(text,/9 current pending updates: 2 scored · 1 running · 3 eligible now · 1 deferred by shared admission · 1 waiting for the hourly retry · 1 blocked · 2 on AI-paused servers \(not queued\)/);
   assert.match(text,/Oldest unscored since .+ · next timed eligibility /);
   assert.match(text,/Shared start gates, per-server pause and the daily cap still decide when a batch starts\. Scores are advisory\./);
-  // The notice sits with the update-scoring toggle, not in the budget notice.
-  assert.equal(await page.locator('input[name=ai_updates_enabled]').evaluate(input=>{
-   const help=input.closest('label').nextElementSibling;return help.nextElementSibling?.id;}),'scoring-queue');
+  // Keep the queue below the controls and outside the budget details.
+  assert.equal(await page.locator('#ai-settings-form > #scoring-queue').count(),1);
   for(const width of [320,768,1440]){
    await page.setViewportSize({width,height:1000});
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));

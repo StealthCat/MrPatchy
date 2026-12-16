@@ -10,7 +10,7 @@ Releasing only marks the failed ``security-plan`` job payload with
 ``retry_released``. It enqueues nothing and sends no provider request. A released
 attempt no longer counts as attempted, so the existing ``auto_plan_tick`` plans the
 incident again through its normal path: the policy opt-in, AI pause, response holds,
-server lifecycle, one plan per server, the legacy hourly allowance and the shared AI
+server lifecycle, one plan per server and the shared AI
 start gates all still apply. A new failure blocks the incident again until another
 release.
 

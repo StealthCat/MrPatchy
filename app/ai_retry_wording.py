@@ -2,13 +2,11 @@
 
 Administrator retries queue work without sending a provider request; the worker's
 admission check stays authoritative. The confirmation and the stored reason must
-name only the controls of the saved ``ai_control_mode``. Hourly limits exist only
-in legacy mode, matching ``aiAdmissionControl`` in ``app/static/fleet.js``.
+name only the controls of the saved ``ai_control_mode``. This matches ``aiAdmissionControl`` in ``app/static/fleet.js``.
 Pure: reads nothing and writes nothing.
 """
 
 _MODE_CONTROLS = {
-    'legacy': 'legacy hourly limits',
     'rate': 'the shared rate throttle',
     'daily_cap': 'the daily spend cap',
     'rate_and_daily': 'the shared rate throttle and daily spend cap',

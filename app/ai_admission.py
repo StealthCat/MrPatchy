@@ -1,8 +1,7 @@
 """Shared, durable admission for every billable AI provider call.
 
-Rate mode is a smooth fleet-wide leaky bucket with no accumulated burst. Legacy
-mode preserves the old purpose-specific limits until an administrator explicitly
-migrates. Unthrottled removes only Mr Patchy's pacing, never provider, pause,
+Rate mode is a smooth fleet-wide leaky bucket with no accumulated burst.
+Unthrottled removes only Mr Patchy's pacing, never provider, pause,
 lifecycle, authorization, or finite-concurrency controls.
 """
 import time

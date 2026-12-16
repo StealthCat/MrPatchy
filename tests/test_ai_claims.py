@@ -14,9 +14,9 @@ from app.db import Session, Host, Behavior, Package, Setting,engine
 from app.security import seal
 
 
-def seed(count=4,limit=20,same_host=False):
+def seed(count=4,limit=None,same_host=False):
     with Session() as s:
-        s.merge(Setting(key='config',value={'ai_enabled':True,'ai_model':'fixture-model','ai_hourly_limit':limit}))
+        s.merge(Setting(key='config',value={'ai_enabled':True,'ai_model':'fixture-model','ai_control_mode':'unthrottled' if limit is None else 'rate','ai_rate_per_hour':limit or 20}))
         s.merge(Setting(key='openai_key',value={'encrypted':seal('private-key')}))
         for n in range(1 if same_host else count):s.add(Host(id='host-'+str(n),name='Fixture',address='192.0.2.1',fingerprint=''))
         for n in range(count):s.add(Behavior(id='subject-'+str(n),host_id='host-'+str(0 if same_host else n),
@@ -112,12 +112,16 @@ def test_claim_loads_candidate_evidence_only_after_the_queue_gate(admin, error_s
         assert settings_reads == [{'config', 'openai_key', 'ai_active_feature_models'}, {'openai_key'}]
 
 
-def test_atomic_hourly_admission_and_no_duplicate_subject(admin,monkeypatch):
+def test_atomic_shared_admission_and_no_duplicate_subject(admin,monkeypatch):
     seed(count=4,limit=2);sent=[]
     monkeypatch.setattr(ai.transport,'post',lambda *a,**k:sent.append(ai_runs.active.get()) or result())
     with ThreadPoolExecutor(max_workers=8) as pool:list(pool.map(lambda _:worker.investigate_one(),range(8)))
-    assert len(sent)==len(set(sent))==2
-    with Session() as s:assert len(list(s.scalars(select(ai_runs.AIRun))))==2
+    assert len(sent)==len(set(sent))==1
+    with Session() as s:
+        # Concurrent claims can be recorded before shared admission closes.
+        runs=list(s.scalars(select(ai_runs.AIRun)))
+        assert [r.id for r in runs if r.state=='complete']==sent
+        assert all(r.state in ('deferred','complete') for r in runs)
 
 
 def test_refused_admission_lock_does_not_mutate_work(admin,monkeypatch):
@@ -959,7 +963,7 @@ def test_database_json_normalization_is_bound_before_followup(admin,monkeypatch)
 
 
 @pytest.mark.parametrize('held_by', ('attempts', 'runs', None))
-def test_legacy_triage_reads_one_bounded_allowance_query(admin, monkeypatch, held_by):
+def test_triage_no_longer_reads_separate_allowance_windows(admin, monkeypatch, held_by):
     from types import SimpleNamespace
 
     now=1_750_000_000
@@ -987,15 +991,9 @@ def test_legacy_triage_reads_one_bounded_allowance_query(admin, monkeypatch, hel
     finally:
         event.remove(engine,'before_cursor_execute',capture)
 
-    if held_by is None:
-        assert lease and lease.subject=='subject-0'
-        with lease:pass
-    else:
-        assert lease is None
-    assert len(queries)==1
-    assert queries[0].count('exists (')==2
-    assert queries[0].count(' limit ')==2
-    assert 'count(' not in queries[0]
+    assert lease and lease.subject=='subject-0'
+    with lease:pass
+    assert queries==[]
 
 
 def test_rate_throttled_triage_is_not_claimed_and_deferrals_are_spread(admin,monkeypatch):

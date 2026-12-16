@@ -270,12 +270,12 @@ def assessment_coverage(assessments, observations, runs, follow_up_subjects, ai,
             raise BenchmarkAssessmentError('Assessment persistence: final result or evidence snapshot differs.')
 
         initial = {key: value for key, value in evidence.items() if key != 'investigation'}
-        expected_inputs = [{'evidence': ai.investigation_input(initial), 'policy': policy}]
+        expected_inputs = [{'evidence': ai.investigation_input(initial), 'policy': policy, 'model': FIXTURE_MODEL}]
         if subject in follow_up_subjects:
             follow_up = evidence.get('investigation')
             if not isinstance(follow_up, dict) or follow_up.get('details') != FIXTURE_FOLLOW_UP:
                 raise BenchmarkAssessmentError('Assessment persistence: expected follow-up evidence is missing or changed.')
-            expected_inputs.append({'evidence': ai.investigation_input(evidence), 'policy': policy})
+            expected_inputs.append({'evidence': ai.investigation_input(evidence), 'policy': policy, 'model': FIXTURE_MODEL})
         elif 'investigation' in evidence:
             raise BenchmarkAssessmentError('Assessment persistence: unexpected follow-up evidence.')
         if assessment.inputs != expected_inputs:
@@ -360,8 +360,8 @@ def main():
     parser.add_argument('--persistence-delay-ms', type=int, default=0)
     parser.add_argument('--ssh-delay-ms', type=int, default=10,
                         help='simulated latency of a follow-up SSH evidence request (default: 10)')
-    parser.add_argument('--control-mode', choices=('legacy', 'unthrottled', 'daily_cap', *PACED_MODES),
-                        default='legacy', help='AI control mode for the fixture (default: legacy). '
+    parser.add_argument('--control-mode', choices=('unthrottled', 'daily_cap', *PACED_MODES),
+                        default='unthrottled', help='AI control mode for the fixture (default: unthrottled). '
                         'Capped modes use the real spend ledger with synthetic prices. '
                         'Paced modes wait for the real gate.')
     parser.add_argument('--rate-per-hour', type=int,

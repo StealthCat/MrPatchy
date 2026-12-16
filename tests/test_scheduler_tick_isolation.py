@@ -200,9 +200,9 @@ def test_optional_producer_import_failure_does_not_skip_other_producers(monkeypa
     ('missing-key-recovery', ['scoring', 'triage', 'triage', 'triage']),
     ('recovery', ['scoring', 'triage', 'triage', 'triage']),
     ('warm', ['scoring', 'triage', 'triage', 'triage']),
-    ('legacy-zero', ['triage'] * 4),
-    ('legacy-full-warm', ['triage'] * 4),
-    ('legacy-cutoff', ['triage', 'triage', 'scoring', 'triage']),
+    ('legacy-zero', ['scoring', 'triage', 'scoring', 'triage']),
+    ('legacy-full-warm', ['scoring', 'triage', 'scoring', 'triage']),
+    ('legacy-cutoff', ['scoring', 'triage', 'scoring', 'triage']),
     ('legacy-recovery', ['scoring', 'triage', 'triage', 'triage']),
 ])
 def test_serial_ai_dispatch_uses_scoring_turn_only_when_needed(admin, monkeypatch, queue, expected):

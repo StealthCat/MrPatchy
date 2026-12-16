@@ -2,8 +2,6 @@
 import time
 from decimal import Decimal, InvalidOperation
 
-from sqlalchemy import case, func, null, select, union_all
-
 from . import (ai_admission, ai_budget, ai_credential_notifications, ai_policy, ai_pricing, ai_provider_backoff,
                budget_headroom_notifications)
 from .db import Setting, config
@@ -13,13 +11,7 @@ LIMITATIONS = [
     'A call-specific conservative price quote can still refuse capped admission.',
     'Provider policy, finite concurrency, per-server pause and lifecycle checks still apply.',
 ]
-LEGACY_LIMITATION = ('Legacy per-purpose hourly allowances (triage, update scoring and automatic plans) are listed '
-                     'separately below. Each holds only its own purpose and does not change the shared gates above; '
-                     'switch to an explicit control mode for one authoritative shared throttle.')
-# Fixed legacy allowance for automatic incident/startup plans; mirrors
-# incidents.auto_plan_tick, which counts both plan actions together.
 AUTO_PLAN_HOURLY_LIMIT = 10
-WINDOW_SECONDS = 3600
 
 
 PRICING_MESSAGES = {
@@ -43,80 +35,6 @@ def _money_exhausted(value):
     except (InvalidOperation, TypeError, ValueError):
         # Malformed status must never be presented as permission to start a paid call.
         return True
-
-
-def _window_query(column, conditions, limit, now):
-    """Select a legacy window's count and the timestamp that keeps it full.
-
-    Admission counts entries with ``column > now - 3600``. Once ``count >= limit``
-    the gate reopens when the ``limit``-th newest entry leaves the window. Read
-    the count and that timestamp in the same statement. The ordered lookup is
-    bounded by the allowance even when the window is heavily overfilled.
-    """
-    start = now - WINDOW_SECONDS
-    where = (column > start, *conditions)
-    count = select(func.count().label('used')).where(*where)
-    if limit < 1:
-        return count.add_columns(null())
-    total = count.subquery()
-    pivot = (
-        select(column).where(*where)
-        .order_by(column.desc()).offset(limit - 1).limit(1).scalar_subquery()
-    )
-    return select(total.c.used, case((total.c.used >= limit, pivot)))
-
-
-def _window_result(row, limit):
-    used, timestamp = row
-    return used, used >= limit, None if timestamp is None else float(timestamp) + WINDOW_SECONDS
-
-
-def _window(session, column, conditions, limit, now):
-    return _window_result(session.execute(_window_query(column, conditions, limit, now)).one(), limit)
-
-
-def legacy_triage_allowance(session, limit, now):
-    """Return usage, the combined hold, and the earliest time both counters clear."""
-    from .ai_runs import AIRun
-    from .db import Behavior
-
-    # ai_claims.acquire refuses while either counter has reached the limit.
-    # Read both windows in one snapshot so usage and the hold describe the same state.
-    counters = union_all(
-        _window_query(Behavior.attempted, (), limit, now),
-        _window_query(AIRun.started, (AIRun.purpose == 'triage',), limit, now),
-    )
-    windows = [_window_result(row, limit) for row in session.execute(counters)]
-    openings = [opens_at for _, blocked, opens_at in windows if blocked]
-    next_at = max(openings) if openings and None not in openings else None
-    return max(used for used, _, _ in windows), bool(openings), next_at
-
-
-def _legacy_purpose_limits(session, settings, now):
-    """Return the hidden legacy hourly allowances as counts and timestamps only."""
-    from .ai_runs import AIRun
-    from .db import Job
-
-    def entry(purpose, limit, used, blocked, next_at, state=None):
-        return {'purpose': purpose, 'limit': limit, 'used': used,
-                'state': state or ('exhausted' if blocked else 'available'),
-                'next_at': next_at if blocked else None}
-
-    limit = settings['ai_hourly_limit']
-    used, blocked, next_at = legacy_triage_allowance(session, limit, now)
-    limits = [entry('triage', limit, used, blocked, next_at)]
-
-    limit = settings['ai_update_hourly_limit']
-    used, blocked, next_at = _window(session, AIRun.started, (AIRun.purpose == 'update_scoring',), limit, now)
-    if settings['ai_updates_enabled']:
-        limits.append(entry('update_scoring', limit, used, blocked, next_at))
-    else:
-        limits.append(entry('update_scoring', limit, used, False, None, state='disabled'))
-
-    used, blocked, next_at = _window(session, Job.created, (Job.action.in_(('security-plan', 'startup-plan')),),
-                                     AUTO_PLAN_HOURLY_LIMIT, now)
-    limits.append(entry('automatic_plans', AUTO_PLAN_HOURLY_LIMIT, used, blocked, next_at))
-    return limits
 
 
 def snapshot(session, now=None):
@@ -177,6 +95,6 @@ def snapshot(session, now=None):
         'next_start_at': None if indefinite or not finite else max(finite),
         'blockers': blockers,
         # Per-purpose holds only; they never widen or narrow the global gates.
-        'purpose_limits': _legacy_purpose_limits(session, settings, now) if admission['mode'] == 'legacy' else [],
-        'limitations': LIMITATIONS + ([LEGACY_LIMITATION] if admission['mode'] == 'legacy' else []),
+        'purpose_limits': [],
+        'limitations': LIMITATIONS,
     }

@@ -1910,7 +1910,7 @@ def audit_detail(entry_id:int,user=Depends(admin_user)):
         return object_dict(row)
 @app.get('/api/settings')
 def settings(user=Depends(admin_user)):
-    from . import ai_budget,ai_control_preview,ai_provider_backoff,scoring_block_notifications
+    from . import ai_budget,ai_provider_backoff,scoring_block_notifications
     with Session() as s:
         cfg=configured_settings(s)
         spool_warning,spool_critical=agent_spool_health.thresholds(cfg)
@@ -1918,7 +1918,6 @@ def settings(user=Depends(admin_user)):
             'ai_controls_revision':ai_controls_revision(cfg),'api_key_configured':s.get(Setting,'openai_key') is not None,'api_key_revision':ai_key_revision(s.get(Setting,'openai_key')),'tls':tls.public_state(),
             'ai_budget':ai_budget.status(s, settings=cfg),'ai_provider_backoff':ai_provider_backoff.status(s),
             'ai_scoring_blocked':scoring_block_notifications.blocked_count(s,cfg)[0],
-            'ai_control_migration':ai_control_preview.legacy_migration(cfg),
             'telemetry_lost_minutes':operations.telemetry_lost_minutes(cfg),
             'resource_attention_percent':resource_attention_notifications.trigger_percent(cfg),
             'integrity_sweep_stalled_minutes':integrity_sweep_notifications.stalled_minutes(cfg)}
@@ -2077,7 +2076,7 @@ class ConfigInput(BaseModel):
     ai_hourly_limit:int=Field(default=20,ge=1,le=1000)
     ai_updates_enabled:bool=True
     ai_update_hourly_limit:int=Field(default=20,ge=1,le=1000)
-    ai_control_mode:str=Field(default='legacy',pattern='^(legacy|rate|daily_cap|rate_and_daily|unthrottled)$')
+    ai_control_mode:str=Field(default='rate',pattern='^(rate|daily_cap|rate_and_daily|unthrottled)$')
     ai_rate_per_hour:int=Field(default=20,ge=1,le=1000)
     ai_daily_cap_usd:float=Field(default=10.0,gt=0,le=1_000_000,validate_default=True)
     ai_budget_timezone:str=Field(default='UTC',min_length=1,max_length=64)
@@ -2150,7 +2149,7 @@ class AISettingsInput(BaseModel):
     ai_hourly_limit:int=Field(default=20,ge=1,le=1000)
     ai_updates_enabled:bool=True
     ai_update_hourly_limit:int=Field(default=20,ge=1,le=1000)
-    ai_control_mode:str=Field(default='legacy',pattern='^(legacy|rate|daily_cap|rate_and_daily|unthrottled)$')
+    ai_control_mode:str=Field(default='rate',pattern='^(rate|daily_cap|rate_and_daily|unthrottled)$')
     ai_rate_per_hour:int=Field(default=20,ge=1,le=1000)
     ai_daily_cap_usd:float=Field(default=10.0,gt=0,le=1_000_000,validate_default=True)
     ai_budget_timezone:str=Field(default='UTC',min_length=1,max_length=64)
@@ -4869,11 +4868,6 @@ def security_plan_queue(host_id:str,incident_id:str,body:SecurityPlanInput|None=
             if row.state not in incidents.PLAN_REVIEWABLE:raise HTTPException(409,'Reopen the incident before requesting a new plan')
             pending=s.scalar(select(Job).where(Job.action.in_(['security-plan','startup-plan']),Job.host_id==host_id,Job.state.in_(['queued','running'])))
             if pending:raise HTTPException(409,'An incident plan is already queued or running for this server')
-            # Legacy installations retain this hidden allowance until their
-            # explicit shared-admission migration is saved.
-            if config(s)['ai_control_mode']=='legacy':
-                recent=s.scalar(select(func.count()).select_from(Job).where(Job.action.in_(['security-plan','startup-plan']),Job.created>time.time()-3600))
-                if recent>=10:raise HTTPException(429,'Legacy incident plan limit is 10 per hour across the fleet')
             payload={'incident_id':row.id,'review_digest':incidents.plan_revision(row)}
             if body and body.include_related:payload['include_related']=True
             # Freeze the model route so a later settings change cannot redirect this job (#1939).
@@ -5468,9 +5462,6 @@ def queue_startup_plan(host_id:str,incident_id:str,body:StartupPlanRequest,user=
         startup_ai.evidence(s,row)
         if s.scalar(select(Job.id).where(Job.host_id==host_id,Job.action.in_(['security-plan','startup-plan']),Job.state.in_(['queued','running'])).limit(1)):
             raise HTTPException(409,'An incident plan is already queued or running for this server')
-        if config(s)['ai_control_mode']=='legacy':
-            count=s.scalar(select(func.count()).select_from(Job).where(Job.action.in_(['security-plan','startup-plan']),Job.created>time.time()-3600))
-            if count>=10:raise HTTPException(429,'Legacy incident plan limit is 10 per hour across the fleet')
         payload={'incident_id':row.id,'expected_updated':repr(row.updated)}
         current=ai_connections.resolve(config(s),ai_connections.active_routes(s),'startup_plan')
         if current['ok']:

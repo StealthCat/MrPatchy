@@ -58,7 +58,7 @@ module.exports=async(page,capture)=>{
   await page.setViewportSize(originalViewport);
   mode='legacy';await card.getByRole('button',{name:'Refresh automatic plan status'}).click();
   await card.getByText('Only the first 3 opted-in servers are shown',{exact:false}).waitFor();
-  assert.match(await card.textContent(),/Legacy fleet allowance: 10 of 10 plan requests used this hour · next free /);
+  assert.doesNotMatch(await card.textContent(),/Legacy fleet allowance/);
   assert.equal(await card.locator('[data-auto-plan-gates]').count(),0);
   assert.equal(gateReads,1,'one timing snapshot for all visible servers, none in legacy mode');
   mode='empty';await card.getByRole('button',{name:'Refresh automatic plan status'}).click();

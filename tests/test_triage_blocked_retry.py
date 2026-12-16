@@ -173,7 +173,7 @@ def test_host_count_reports_the_saved_admission_mode(blocked):
             row = s.get(Setting, 'config')
             row.value = {**row.value, 'ai_control_mode': mode}
             s.commit()
-        assert blocked.get(HOST_COUNT.format('one')).json() == {'blocked': 1, 'admission_mode': mode}
+        assert blocked.get(HOST_COUNT.format('one')).json() == {'blocked': 1, 'admission_mode': 'rate' if mode == 'legacy' else mode}
 
 
 def test_host_retry_requeues_only_that_server_without_a_provider_call(blocked, monkeypatch):

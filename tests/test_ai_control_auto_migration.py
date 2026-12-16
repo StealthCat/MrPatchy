@@ -32,7 +32,7 @@ def test_implicit_legacy_moves_once_to_the_non_expanding_shared_rate(client):
     store(IMPLICIT | {'ai_hourly_limit': 6})
     with Session() as s:
         before = config(s)
-    assert before['ai_control_mode'] == 'legacy'
+    assert before['ai_control_mode'] == 'rate' and before['ai_rate_per_hour'] == 6
 
     assert migration.migrate_implicit_legacy() == 'migrated'
     value = stored()
@@ -41,7 +41,7 @@ def test_implicit_legacy_moves_once_to_the_non_expanding_shared_rate(client):
     assert value == IMPLICIT | {'ai_hourly_limit': 6, 'ai_control_mode': 'rate', 'ai_rate_per_hour': 6}
     with Session() as s:
         after = config(s)
-    compared = preview.compare(before, after)
+    compared = preview.compare(before | {'ai_control_mode': 'legacy'}, after)
     assert compared['changed'] and not compared['expands']
     for key, ceiling in compared['before']['hourly_starts'].items():
         assert compared['after']['hourly_starts'][key] <= ceiling, key
@@ -60,13 +60,13 @@ def test_defaults_include_the_hidden_automatic_plan_allowance(client):
     assert stored()['ai_rate_per_hour'] == 10  # not 20: never raises automatic plans (#878)
 
 
-def test_explicit_modes_fresh_installs_and_explicit_legacy_are_untouched(client):
+def test_modern_modes_and_fresh_installs_are_untouched(client):
     with Session() as s:
         assert s.get(Setting, 'config') is None
     assert migration.migrate_implicit_legacy() is None
     with Session() as s:
         assert s.get(Setting, 'config') is None
-    for mode in ('legacy', 'rate', 'daily_cap', 'rate_and_daily', 'unthrottled'):
+    for mode in ('rate', 'daily_cap', 'rate_and_daily', 'unthrottled'):
         value = IMPLICIT | {'ai_control_mode': mode, 'ai_rate_per_hour': 300}
         store(value)
         assert migration.migrate_implicit_legacy() is None
@@ -96,14 +96,22 @@ def test_concurrent_startups_apply_exactly_once(client):
     assert len(audits()) == 1 and stored()['ai_control_mode'] == 'rate'
 
 
-def test_settings_form_loaded_before_migration_gets_a_stale_revision_refusal(admin):
+def test_retired_mode_rejected_even_with_current_revision(admin):
     store(IMPLICIT)
     revision = admin.get('/api/settings').json()['ai_controls_revision']
     assert migration.migrate_implicit_legacy() == 'migrated'
     response = admin.put('/api/settings/ai', json={'ai_control_mode': 'legacy',
                                                   'expected_ai_controls_revision': revision})
-    assert response.status_code == 409
+    assert response.status_code == 422
     assert stored()['ai_control_mode'] == 'rate'
+
+
+def test_explicit_legacy_is_migrated_and_scoring_stays_disabled(client):
+    store(IMPLICIT | {'ai_control_mode': 'legacy', 'ai_hourly_limit': 8,
+                      'ai_updates_enabled': False, 'ai_update_hourly_limit': 2})
+    assert migration.migrate_implicit_legacy() == 'migrated'
+    assert stored()['ai_rate_per_hour'] == 8 and not stored()['ai_updates_enabled']
+    assert migration.migrate_implicit_legacy() is None
 
 
 def test_application_startup_runs_the_migration(client):

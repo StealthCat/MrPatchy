@@ -12,7 +12,6 @@ from app.db import Behavior, Session
 from test_triage_block_notifications import block_all, seed, set_config
 
 MODES = {
-    'legacy': 'legacy hourly limits',
     'rate': 'the shared rate throttle',
     'daily_cap': 'the daily spend cap',
     'rate_and_daily': 'the shared rate throttle and daily spend cap',
@@ -25,7 +24,7 @@ def test_wording_names_only_the_saved_mode_controls(mode):
     text = blocked.retry_analysis(mode)
     assert text.startswith('Retry requested by an administrator. ')
     assert all(gate in text for gate in ALWAYS)
-    assert ('hourly' in text) == (mode == 'legacy')
+    assert ('hourly' in text) is False
     assert ('rate throttle' in text) == (mode in ('rate', 'rate_and_daily'))
     assert ('daily spend cap' in text) == (mode in ('daily_cap', 'rate_and_daily'))
     if mode == 'unthrottled':
@@ -53,12 +52,12 @@ def test_single_retry_stores_and_reports_mode_wording(admin, monkeypatch, mode):
     assert reply.status_code == 200, reply.text
     detail = reply.json()['detail']
     assert detail.endswith(ai_retry_wording.still_applies(mode))
-    assert ('hourly' in detail) == (mode == 'legacy')
+    assert ('hourly' in detail) is False
     assert analyses() == {'one': blocked.retry_analysis(mode)}
 
 
 @pytest.mark.parametrize('route', ['/api/investigations/blocked/retry', '/api/hosts/one/investigations/blocked/retry'])
-@pytest.mark.parametrize('mode', ['daily_cap', 'unthrottled', 'legacy'])
+@pytest.mark.parametrize('mode', ['daily_cap', 'unthrottled'])
 def test_blocked_retry_stores_and_reports_mode_wording(admin, monkeypatch, mode, route):
     seed(('one',))
     block_all(monkeypatch)
@@ -68,13 +67,13 @@ def test_blocked_retry_stores_and_reports_mode_wording(admin, monkeypatch, mode,
     body = reply.json()
     assert body['retried'] == 1
     assert body['detail'] == '1 blocked investigation queued. ' + ai_retry_wording.still_applies(mode)
-    # daily_cap has no rate throttle; unthrottled has neither; only legacy has hourly limits.
+    # daily_cap has no rate throttle; unthrottled has neither.
     assert ('shared rate' in body['detail']) is False
-    assert ('hourly' in body['detail']) == (mode == 'legacy')
+    assert ('hourly' in body['detail']) is False
     assert analyses() == {'one': blocked.retry_analysis(mode)}
 
 
-@pytest.mark.parametrize('mode', ['legacy', 'daily_cap', 'unthrottled'])
+@pytest.mark.parametrize('mode', ['daily_cap', 'unthrottled'])
 def test_blocked_score_retry_stores_and_reports_mode_wording(admin, monkeypatch, mode):
     from app import ai, update_scores
     from app.update_scores import UpdateScore
@@ -89,7 +88,7 @@ def test_blocked_score_retry_stores_and_reports_mode_wording(admin, monkeypatch,
     expected = ai_retry_wording.still_applies(mode, data_sharing=False)
     assert body['retried'] == 1 and body['detail'].endswith(expected)
     # The evidence data-sharing setting does not gate update scoring, so it is not named.
-    assert 'data sharing' not in body['detail'] and ('hourly' in body['detail']) == (mode == 'legacy')
+    assert 'data sharing' not in body['detail'] and ('hourly' in body['detail']) is False
     with Session() as s:
         assert [r.explanation for r in s.scalars(select(UpdateScore))] == [
             scoring_block_notifications.retry_explanation(mode)]

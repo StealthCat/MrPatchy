@@ -12,7 +12,7 @@ from time import perf_counter
 from typing import NamedTuple
 from sqlalchemy import String, Text, Integer, Double, Index, select, tuple_, and_, or_, update
 from sqlalchemy.orm import Mapped, load_only, mapped_column
-from sqlalchemy import Boolean, column, func, literal, true
+from sqlalchemy import Boolean, column, func, literal
 from sqlalchemy import inspect, text
 from . import host_lifecycle
 from .db import Base, Session, Host, Package, Setting, config_from_setting
@@ -408,16 +408,6 @@ def _cold_scoring_work(session):
     return session.scalar(select(or_(_running_score_exists(), _scoring_candidates_exist())))
 
 
-def _legacy_scoring_blocked(settings, now):
-    limit = math.ceil(settings['ai_update_hourly_limit'])
-    if limit <= 0:
-        return true()
-    run = ai_runs.AIRun
-    return select(run.started).where(
-        run.purpose == 'update_scoring', run.started > now - 3600,
-    ).offset(limit - 1).limit(1).exists()
-
-
 class RouteBlocked(ValueError):
     """The batch's checked model route changed or became unsendable; nothing was sent."""
 
@@ -451,11 +441,6 @@ def needs_dispatch(session):
     settings = config_from_setting(config_row)
     if not _scoring_configured(settings, has_credential):
         return session.scalar(select(_running_score_exists()))
-    if settings['ai_control_mode'] == 'legacy':
-        work = true() if _MEMO else _scoring_candidates_exist()
-        # Reconcile interrupted runs even when no new scoring is allowed.
-        allowed_work = and_(~_legacy_scoring_blocked(settings, time.time()), work)
-        return session.scalar(select(or_(_running_score_exists(), allowed_work)))
     return bool(_MEMO) or _cold_scoring_work(session)
 
 
@@ -537,8 +522,6 @@ def run_one(*, group=None):
                 return
             model = frozen['model']
             signature=ai_retry.configuration_signature(model,secret.value)
-            if cfg['ai_control_mode'] == 'legacy' and s.scalar(select(_legacy_scoring_blocked(cfg, now))):
-                return
             admission_started = perf_counter()
             host_ids = set()
             batch=[]

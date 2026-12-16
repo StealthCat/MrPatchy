@@ -22,9 +22,9 @@ module.exports=async(page,capture)=>{
   await page.locator('[data-action="retry-investigation"][data-id="delayed"]').click();
   await page.getByRole('status').filter({hasText:'Provider Retry-After is still active'}).waitFor();assert.equal(retries,1);
   injected=false;await page.reload();await page.getByText('Retry: blocked',{exact:false}).waitFor();
-  // The queue notice names the active admission control; the legacy hourly limit applies only in legacy mode (#685).
+  // The queue notice names the active admission control (#685).
   const notice=()=>page.locator('#content .notice',{hasText:'Queue:'}).textContent();
-  assert.match(await notice(),/Queue: 3 pending · 2 \/ 20 legacy attempts · enabled/);
+  assert.match(await notice(),/Queue: 3 pending · Admission settings unavailable · enabled/);
   for(const [mode,expected] of [[{mode:'rate',rate_per_hour:60,next_at:null},'60 shared starts/hour'],[{mode:'rate_and_daily',rate_per_hour:60,next_at:null},'60 shared starts/hour + daily spend cap'],[{mode:'daily_cap'},'Daily spend cap'],[{mode:'unthrottled'},'Unthrottled by Mr Patchy']]){
    admission=mode;await page.reload();await page.getByText('Retry: blocked',{exact:false}).waitFor();
    const text=await notice();

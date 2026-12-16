@@ -35,7 +35,7 @@ from .db import Behavior, Host, Setting
 MAX_SERVERS = 50
 LIMITATIONS = (
     ('"Eligible" means retry-eligible and unclaimed. The shared AI start gates (rate throttle, daily cap, '
-     'provider backoff, legacy hourly allowance), worker capacity and the per-server investigation limit still '
+     'provider backoff), worker capacity and the per-server investigation limit still '
      'decide when an investigation starts, and nothing starts on a paused server until it is resumed.'),
     ('"Active leases" counts every unexpired claim on the server, as admission does. It can exceed "active" '
      'while an investigation that was approved or resolved in the meantime is still finishing.'),

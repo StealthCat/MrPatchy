@@ -88,7 +88,7 @@ def test_shared_rate_race_admits_only_one(admin,monkeypatch):
     with Session() as session:assert session.get(ai_admission.Admission, 'global').admitted==1
 
 
-@pytest.mark.parametrize('mode', ['legacy', 'daily_cap', 'unthrottled'])
+@pytest.mark.parametrize('mode', ['daily_cap', 'unthrottled'])
 def test_modes_without_shared_pacing_skip_the_rate_lock(admin, monkeypatch, mode):
     configure(mode)
     lock = ai_admission.Lock
@@ -140,7 +140,7 @@ def test_shared_rate_rereads_settings_after_lock(admin, monkeypatch, mode, expec
             assert row.admitted == 1 and row.next_at == next_at
 
 
-def test_existing_configuration_requires_explicit_migration(admin):
+def test_existing_configuration_uses_shared_rate(admin):
     with Session() as session:
         session.merge(Setting(key='config', value={
             'ai_enabled': False, 'ai_model': '',
@@ -148,21 +148,14 @@ def test_existing_configuration_requires_explicit_migration(admin):
         }))
         session.commit()
     state=admin.get('/api/settings').json()
-    assert state['ai_control_mode']=='legacy'
-    migration=state['ai_control_migration']
-    assert {key:migration[key] for key in ('required','suggested_rate_per_hour',
-        'legacy_investigations_per_hour','legacy_scoring_batches_per_hour','proposal_expands')}=={
-        'required': True, 'suggested_rate_per_hour': 7,
-        'legacy_investigations_per_hour': 12,
-        'legacy_scoring_batches_per_hour': 7, 'proposal_expands': False,
-    }
+    assert state['ai_control_mode']=='rate' and state['ai_rate_per_hour']==7
     saved=admin.put('/api/settings/ai', json={
         'ai_model': '', 'ai_enabled': False, 'ai_updates_enabled': True,
         'ai_hourly_limit': 12, 'ai_update_hourly_limit': 7,
         'ai_control_mode': 'rate', 'ai_rate_per_hour': 7,
     })
     assert saved.status_code==200 and saved.json()['ai_control_mode']=='rate'
-    assert admin.get('/api/settings').json()['ai_control_migration']['required'] is False
+    assert 'ai_control_migration' not in admin.get('/api/settings').json()
 
 
 def test_status_explains_shared_next_eligibility(admin,monkeypatch):

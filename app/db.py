@@ -193,12 +193,14 @@ def config_from_setting(item, *, apply_pause=True):
     result['ai_integration_paused'] = values.get('ai_integration_paused', False) is not False
     if apply_pause and result['ai_integration_paused']:
         result['ai_enabled'] = False
-    # Existing installations that never chose a mode read as legacy. Startup
-    # moves them once to the non-expanding shared rate (ai_control_migration,
-    # #1039); an explicitly saved 'legacy' is kept.
-    if item and 'ai_control_mode' not in values:
-        result['ai_control_mode']='legacy'
-        result['ai_rate_per_hour']=min(result['ai_hourly_limit'],result['ai_update_hourly_limit'])
+    # Both web and worker reads must be safe before the audited startup
+    # migration commits, including an explicitly saved old mode.
+    if item and values.get('ai_control_mode', 'legacy') == 'legacy':
+        limits = [10, result['ai_hourly_limit']]
+        if result['ai_updates_enabled']:
+            limits.append(result['ai_update_hourly_limit'])
+        result['ai_control_mode'] = 'rate'
+        result['ai_rate_per_hour'] = max(1, min(limits))
     return result
 def audit(s, action, detail): s.add(Audit(action=action, detail=detail))
 def register_models():
