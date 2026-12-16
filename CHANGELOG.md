@@ -1,3 +1,7 @@
+## 1.301.23 — 2026-12-16
+
+1. [PR #3204](https://github.com/StealthCat/MrPatchy/pull/3204) - Choose staged models from dropdowns and turn each of six AI use cases on or off in Live AI models. Switches preserve saved routes and default to on under existing workspace controls.
+
 ## 1.301.22 — 2026-12-15
 
 1. [PR #3194](https://github.com/StealthCat/MrPatchy/pull/3194) — Require at least one successful server per ring and keep unresolved outcomes from being bypassed when the ring number changes. Explain the health requirement in the rollout editor.
