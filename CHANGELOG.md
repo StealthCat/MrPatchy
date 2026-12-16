@@ -1,3 +1,7 @@
+## 1.307.1 — 2026-12-16
+
+1. [PR #3227](https://github.com/StealthCat/MrPatchy/pull/3227) — Withhold host SELinux and AppArmor assessments when Docker or Podman markers are present or inaccessible. Update the target helper and refresh inventory to apply this check.
+
 ## 1.307.0 — 2026-12-16
 
 1. [PR #3225](https://github.com/StealthCat/MrPatchy/pull/3225) — Retire separate hourly AI throttles and simplify Usage limits. Existing legacy configurations move to one shared rate at the lowest enabled allowance. Modern rates and spend caps are unchanged. The form shows only applicable fields and preserves inactive values.

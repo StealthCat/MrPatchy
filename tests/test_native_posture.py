@@ -39,7 +39,8 @@ class NativePosture(unittest.TestCase):
                 self.assertTrue(bool(current['results']))
                 self.assertIn(current['state'], posture.STATES)
                 self.assertEqual(sum(current['counts'].values()), len(current['results']))
-                if family == 'mac' and os.path.lexists('/run/systemd/container'):
+                if family == 'mac' and any(os.path.lexists(path) for path in (
+                        '/run/systemd/container', '/.dockerenv', '/run/.containerenv')):
                     self.assertEqual(raw.get('error'), 'container_scope')
                 if 'error' in raw:
                     self.assertEqual(current['state'], 'unknown')

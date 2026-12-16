@@ -440,6 +440,7 @@ def account_posture():
 # profile counts leave the target: never profile names, paths or file content.
 MAC_PATHS={
     'container':'/run/systemd/container',
+    'docker':'/.dockerenv','podman':'/run/.containerenv',
     'selinux_enforce':'/sys/fs/selinux/enforce',
     'selinux_config':'/etc/selinux/config',
     'apparmor_module':'/sys/module/apparmor',
@@ -535,13 +536,13 @@ def mac_posture():
     result={'version':1,'collected_at':time.time(),'source':'selinuxfs, /etc/selinux/config, AppArmor securityfs'}
     # Container-visible securityfs cannot establish host-wide confinement.
     # Check only marker metadata. Never follow links or read its contents.
-    try:
-        os.lstat(MAC_PATHS['container'])
-    except FileNotFoundError:
-        pass
-    except OSError:
-        return dict(result,error='collection_failed')
-    else:
+    for marker in ('container','docker','podman'):
+        try:
+            os.lstat(MAC_PATHS[marker])
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return dict(result,error='collection_failed')
         return dict(result,error='container_scope')
     try:return dict(result,selinux=mac_selinux(),apparmor=mac_apparmor())
     except Exception:return dict(result,error='collection_failed')
