@@ -114,6 +114,35 @@ def service_inventory(output):
     if len(units)>256 or any(not re.fullmatch(r'[A-Za-z0-9_.@:\\-]+\.service',unit) for unit in units):raise ValueError('Unsupported service inventory')
     return sorted(set(units))
 
+PACKAGE_NAME=r'[a-z0-9][a-z0-9+.-]{1,100}'
+UNIT_NAME=r'[A-Za-z0-9_.@:\\-]+\.service'
+UNIT_ROOTS=('/lib/systemd/system/','/usr/lib/systemd/system/','/etc/systemd/system/')
+
+def service_packages(units):
+    """The package that ships each running unit ('' when none does).
+
+    A planning hint only (#3200): it decides what the plan explains, never what may run."""
+    if not units:return {}
+    b=bridge();paths={}
+    out=b.bounded(['systemctl','show','-p','Id','-p','FragmentPath','--',*units],env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'},timeout=60)[0]
+    for block in out.split('\n\n'):
+        fields=dict(line.split('=',1) for line in block.splitlines() if '=' in line)
+        if fields.get('Id') in units and fields.get('FragmentPath','').startswith(UNIT_ROOTS):paths[fields['Id']]=fields['FragmentPath']
+    owners=b.package_owners(sorted(set(paths.values())))['owners'] if paths else {}
+    result={}
+    for unit in units:
+        owner=owners.get(paths.get(unit,'')) or {}
+        package=owner.get('package','') if isinstance(owner,dict) else ''
+        result[unit]=package if isinstance(package,str) and re.fullmatch(PACKAGE_NAME,package) else ''
+    return result
+
+def automatic_packages():
+    """Packages APT installed only as dependencies; everything else was installed on purpose."""
+    text=EXTENDED_STATES_PATH.read_text() if EXTENDED_STATES_PATH.exists() else ''
+    names={p['Package'] for p in records(text) if p.get('Auto-Installed')=='1' and re.fullmatch(PACKAGE_NAME,p.get('Package',''))}
+    if len(names)>50000:raise ValueError('Unsupported automatic package inventory')
+    return sorted(names)
+
 def inspection():
     b=bridge();inv=b.handle({'action':'inventory'});blockers=[]
     try:destination=transition(inv)
@@ -141,7 +170,12 @@ def inspection():
         except Exception:blockers.append('Install update-manager-core and enable the supported LTS upgrade before planning')
     try:files=execution_files()
     except (OSError,ValueError) as error:files={};blockers.append('Unable to bind release helpers: '+str(error)[:300])
-    return {'inventory':inv,'fingerprint':fingerprint(inv),'target':destination,'blockers':blockers,'custom_validator':custom_validator(),'services':services,'execution_files':files,'boot_id':b.boot_id(),'runner_sha256':digest(Path(__file__).read_bytes())}
+    # Coverage hints (#3200). A host that cannot answer still gets a plan; the plan says what is unknown.
+    try:owners=service_packages(services)
+    except Exception:owners=None
+    try:automatic=automatic_packages()
+    except Exception:automatic=None
+    return {'service_packages':owners,'automatic':automatic,'inventory':inv,'fingerprint':fingerprint(inv),'target':destination,'blockers':blockers,'custom_validator':custom_validator(),'services':services,'execution_files':files,'boot_id':b.boot_id(),'runner_sha256':digest(Path(__file__).read_bytes())}
 
 def package_md5(data=b''):
     # Local package format only. Try the explicit flag first on vendor backports.
@@ -193,6 +227,23 @@ def validate_plan(plan):
     for edit in plan['edits']:
         if not allowed_config(edit['path']) or len(edit['after'].encode())>131072:raise ValueError('Invalid configuration edit')
     for name in plan['sources']:bridge().repo_path(name)
+    addition_names(plan)
+    expected=plan.get('services_after',[])
+    if not isinstance(expected,list) or len(expected)>256 or any(not isinstance(unit,str) or not re.fullmatch(UNIT_NAME,unit) for unit in expected):
+        raise ValueError('Invalid service expectations')
+
+def addition_names(plan):
+    """Reviewed successor packages (#3200). Each one must be an install row of the approved transaction."""
+    additions=plan.get('additions',[])
+    if not isinstance(additions,list) or len(additions)>64:raise ValueError('Invalid package additions')
+    names=[]
+    for item in additions:
+        name=item.get('package') if isinstance(item,dict) else None
+        if not isinstance(name,str) or not re.fullmatch(PACKAGE_NAME,name) or name in names:raise ValueError('Invalid package additions')
+        if not any(row['action']=='install' and row['package']==name for row in plan['transaction']):
+            raise ValueError('Package addition is not part of the approved transaction: '+name)
+        names.append(name)
+    return names
 
 def check_drift(plan):
     inv=bridge().handle({'action':'inventory'})
@@ -295,22 +346,26 @@ def run_upgrade(identifier):
         with policy.open('xb') as stream:
             guarded=True
             stream.write(SERVICE_POLICY);stream.flush();os.fsync(stream.fileno());os.fchmod(stream.fileno(),0o755)
+        additions=addition_names(plan)
         if plan['target']['distribution']=='ubuntu':
             command(['do-release-upgrade','-f','DistUpgradeViewNonInteractive'],folder)
+            install_additions(additions,folder)
         else:
             for name,content in plan['sources'].items():bridge().atomic(name,content.encode(),0o644)
             command(['apt-get','-o','APT::Update::Error-Mode=any','update'],folder)
             # Verify the native resolver still produces the reviewed package transaction.
-            raw=bridge().bounded(['apt-get','-s','dist-upgrade'],env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'},timeout=300)[0]
+            raw=bridge().bounded(['apt-get','-s','dist-upgrade',*additions],env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'},timeout=300)[0]
             if parse_transaction(raw)!=plan['transaction']:raise ValueError('Repository candidates changed; rolling back rather than expanding approval')
-            debian_transaction(plan['transaction'],folder)
+            debian_transaction(plan['transaction'],folder,additions)
         info=os_info(OS_RELEASE.read_text())
         if info.get('ID')!=plan['target']['distribution'] or info.get('VERSION_ID')!=plan['target']['version']:raise ValueError('Expected release was not installed')
         state['state']='configuring';save(folder,state)
         for edit in plan['edits']:
             path,info=safe_file(edit['path'])
             # Conffile machinery may have replaced a file. Never overwrite an unexpected result.
-            if digest(path.read_bytes()) not in (edit['before_sha256'],edit['vendor_sha256']):raise ValueError('Unexpected post-upgrade configuration: '+edit['path'])
+            # A successor package's new file (#3200) did not exist before: only its reviewed default is expected.
+            accepted=(edit['vendor_sha256'],) if edit.get('created') else (edit['before_sha256'],edit['vendor_sha256'])
+            if digest(path.read_bytes()) not in accepted:raise ValueError('Unexpected post-upgrade configuration: '+edit['path'])
             bridge().atomic(path,edit['after'].encode(),edit['mode']);os.chown(path,edit['uid'],edit['gid'])
         validate_configs(plan,folder)
         if bridge().run(['dpkg','--audit'],timeout=60).strip():raise ValueError('dpkg audit failed before reboot')
@@ -345,7 +400,19 @@ def installed_versions():
     return {p['Package']:p['Version'] for p in records(STATUS_PATH.read_text())
             if p.get('Status','').endswith(' ok installed')}
 
-def debian_transaction(transaction,folder):
+def install_additions(names,folder):
+    """Ubuntu: install the reviewed successor packages after the vendor upgrader. Never removes a package."""
+    missing=[name for name in names if name not in installed_versions()]
+    if not missing:return
+    args=['install','--no-remove','--',*missing]
+    rows=parse_transaction(bridge().bounded(['apt-get','-s',*args],env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'},timeout=300)[0])
+    if any(row['action']!='install' for row in rows) or not all(any(row['package']==name for row in rows) for name in missing):
+        raise ValueError('Reviewed package additions cannot be installed as approved')
+    command(['apt-get','-y','-o','Dpkg::Options::=--force-confold',*args],folder)
+    after=installed_versions()
+    if any(name not in after for name in names):raise ValueError('Reviewed package additions were not installed')
+
+def debian_transaction(transaction,folder,manual=()):
     """Pin both upgrade stages and preserve APT's dependency bookkeeping."""
     before=installed_versions()
     automatic={p['Package'] for p in records(EXTENDED_STATES_PATH.read_text() if EXTENDED_STATES_PATH.exists() else '')
@@ -371,7 +438,8 @@ def debian_transaction(transaction,folder):
         raise ValueError('Installed packages do not match the approved transaction')
     # Explicit version-pinned installs otherwise turn dependencies into manual
     # packages, preventing future autoremove. Keep existing manual packages so.
-    auto=sorted((automatic | (after.keys()-before.keys())) & after.keys())
+    # Reviewed successor packages (#3200) were chosen on purpose: they stay manual.
+    auto=sorted(((automatic | (after.keys()-before.keys())) - set(manual)) & after.keys())
     if auto:command(['apt-mark','auto','--',*auto],folder,120)
 
 def verify(identifier):
@@ -384,7 +452,8 @@ def verify(identifier):
     if bridge().run(['dpkg','--audit'],timeout=60).strip():raise ValueError('dpkg audit failed after reboot')
     health=bridge().handle({'action':'health'})
     if health['failed_units'] or not health['collector_active']:raise ValueError('Services not healthy after reboot')
-    for unit in plan.get('services',[]):
+    # services_after (#3200) replaces units retired with a removed package by their successor's unit.
+    for unit in plan.get('services_after',plan.get('services',[])):
         if bridge().run(['systemctl','is-active','--',unit],timeout=15).strip()!='active':raise ValueError('Previously running service did not recover: '+unit)
     for edit in plan['edits']:
         if digest(Path(edit['path']).read_bytes())!=digest(edit['after'].encode()):raise ValueError('Applied configuration changed after reboot')
