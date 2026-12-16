@@ -11,4 +11,10 @@ Install the updated bridge through the existing reviewed agent update process to
 * Ubuntu 22.04.5 x86-64 LXC without fwupdmgr returned missing tool for both listings.
 * Tests replay the 1.9 fixtures and exercise malformed and conflicting listings. Hardware support beyond the observed setup remains unverified.
 
-The view does not store snapshots, refresh catalogs, install firmware, reboot hosts or authorize operations. See [the bridge contract](1959.md).
+## Fleet snapshots
+
+Open **Servers → Firmware** to page through saved summaries for active servers. The list and **View saved** work without SSH. Select **Collect** on one row to request a fresh device and cached-offer listing over SSH and save the result. This is a separate explicit action from the live server view. Both views require an administrator. Neither refreshes catalogs, installs firmware, reboots hosts or authorizes operations.
+
+The additive `host_firmware` table holds one latest snapshot per host plus the latest attempt. A failed device listing retains prior data with a stale warning. An incomplete offer listing is marked stale. So are future observations and those older than seven days. A device ID missing from the previous successful device list is counted only when it disappears from the next listing. The comparison grants no approval to replacement devices. A changed address, port, SSH fingerprint or lifecycle revision hides old evidence. Normalized evidence above 2 MB is refused.
+
+Admin routes include GET `/api/firmware/inventory?offset=0&limit=20` (limit 1–100) and GET or POST `/api/hosts/{host_id}/firmware/snapshot`. POST records the attempt outcome even on transport failure. Check `outcome`, `stale` and `collected` before interpreting saved results. There is no periodic collection or long-term history. See [the bridge contract](1959.md).

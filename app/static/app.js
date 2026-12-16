@@ -479,7 +479,7 @@ async function servers(revision=renderRevision,quiet=false){
  if(location.hash==='#servers/deleted')return deletedServers(revision);
  if(location.hash.startsWith('#servers/'))return serverWorkspace(revision,quiet);
  const root=$('#content'),state=serverListContext;
- root.innerHTML=heading('Server inventory','Search by name, address, architecture or package manager.','<button class="primary" data-admin data-action="add">+ Add server</button>'+(isAdmin()?'<button id="manage-asset-groups">Asset groups</button><a class="button" href="#servers/deleted">Deleted servers</a>':''))+`
+ root.innerHTML=heading('Server inventory','Search by name, address, architecture or package manager.','<button class="primary" data-admin data-action="add">+ Add server</button>'+(isAdmin()?'<button id="fleet-firmware">Firmware</button><button id="manage-asset-groups">Asset groups</button><a class="button" href="#servers/deleted">Deleted servers</a>':''))+`
  <section class="card server-directory" aria-label="Managed servers">
   <div class="toolbar" id="server-list-controls">
   <label>Find a server<input id="server-list-search" type="search" placeholder="Name or address and port" value="${esc(state.q)}"></label>
@@ -495,6 +495,7 @@ async function servers(revision=renderRevision,quiet=false){
   <section class="card" id="fleet-patch-compliance" aria-label="Patch compliance"></section>
   <section class="card" id="saved-fleet-queries"></section>`;
  if(isAdmin())$('#manage-asset-groups').onclick=assetGroupManager;
+ if(isAdmin())$('#fleet-firmware').onclick=()=>fleetFirmware();
  const sort=$('#server-list-sort');sort.value=state.sort;
  const search=$('#server-list-search'),filter=$('#server-list-state'),aiFilter=$('#server-list-ai'),upgradeFilter=$('#server-list-upgrade');filter.value=state.state;upgradeFilter.value=state.upgrade;
  // Only administrators receive ai_paused; never let a stale AI filter hide servers from other roles.

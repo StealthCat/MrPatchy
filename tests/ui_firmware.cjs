@@ -34,6 +34,26 @@ module.exports=async page=>{
   assert.equal(await body.locator('article').count(),0);
   await page.keyboard.press('Escape');
   assert.equal(calls,2);
+  await page.goto(new URL('/#servers',page.url()).href);
+  await page.locator('#fleet-firmware').click();
+  await body.getByText(/not collected/).waitFor();
+  assert(await body.getByText('View saved').isDisabled());
+  const methods=[];
+  const snapshot='**/api/hosts/*/firmware/snapshot';
+  await page.route(snapshot,route=>{
+   methods.push(route.request().method());
+   return route.fulfill({json:{stale:true,attempted:1800000000,outcome:'transport_failed',
+    evidence:{observed_at:1700000000,collection:{},classification:{devices:[device]}}}});
+  });
+  try{
+   await body.getByText('Collect',{exact:true}).click();
+   await body.getByText(/Stale or unavailable/).waitFor();
+   assert.match(await body.innerText(),/transport failed/);
+   await body.getByText('Back to fleet firmware').click();
+   await body.getByText(/not collected/).waitFor();
+   assert.deepEqual(methods,['POST']);
+   await page.keyboard.press('Escape');
+  }finally{await page.unroute(snapshot);}
  }finally{
   await page.unroute(path,handler);
   await page.setViewportSize({width:1440,height:1000});

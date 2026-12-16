@@ -298,6 +298,9 @@ def test_api_refuses_disabled_and_deleted_servers(admin, monkeypatch, state):
     monkeypatch.setattr(ssh, 'call', lambda *a, **k: pytest.fail('inactive servers are never contacted'))
     response = admin.get(f'/api/hosts/{host_id}/firmware/inventory')
     assert response.status_code == 409
+    assert admin.get(f'/api/hosts/{host_id}/firmware/snapshot').status_code == 409
+    assert admin.post(f'/api/hosts/{host_id}/firmware/snapshot').status_code == 409
+    assert not admin.get('/api/firmware/inventory').json()['items']
     assert admin.get('/api/hosts/missing/firmware/inventory').status_code == 404
 
 
@@ -309,3 +312,64 @@ def test_api_requires_administrator(admin, monkeypatch, role):
     admin.post('/api/logout')
     assert admin.post('/api/login', json={'username': 'fw-reader', 'password': 'firmware-test-password-long'}).status_code == 200
     assert admin.get(f'/api/hosts/{host_id}/firmware/inventory').status_code == 403
+    assert admin.get('/api/firmware/inventory').status_code == 403
+    assert admin.get(f'/api/hosts/{host_id}/firmware/snapshot').status_code == 403
+    assert admin.post(f'/api/hosts/{host_id}/firmware/snapshot').status_code == 403
+
+
+def test_fleet_keeps_last_inventory_across_failure_and_fences_reenrollment(admin, monkeypatch):
+    host_id = seed()
+    seed('fw-other')
+    url = f'/api/hosts/{host_id}/firmware/snapshot'
+    fleet = '/api/firmware/inventory?limit=1'
+    report = collect(monkeypatch, **{'get-devices': (DEVICES, '', 0), 'get-updates': (UPDATES, '', 0)})
+    calls = []
+
+    def listing(*args, **kwargs):
+        calls.append(args[1])
+        return report
+
+    monkeypatch.setattr(ssh, 'call', listing)
+    assert admin.get(fleet).json()['more']
+    assert admin.get(fleet + '&offset=1').json()['items'][0]['host_id'] == 'fw-other'
+    assert admin.get(url).json()['outcome'] == 'not_collected'
+    assert not calls
+    first = admin.post(url).json()
+    assert not first['stale'] and first['summary']['statuses']['update_available'] == 1
+    assert calls == [fc.REQUEST]
+    assert 'PF2XYZ01' not in json.dumps(first)
+    row, = admin.get(fleet).json()['items']
+    assert row['summary'] == first['summary'] and 'evidence' not in row
+    removed = report['devices']['payload']['Devices'].pop()
+    second = admin.post(url).json()
+    assert second['evidence']['missing_since_previous'] == [removed['DeviceId']]
+
+    def failure(*args, **kwargs):
+        raise ssh.RemoteFailure('private detail')
+
+    monkeypatch.setattr(ssh, 'call', failure)
+    failed = admin.post(url).json()
+    assert failed['stale'] and failed['outcome'] == 'transport_failed'
+    assert failed['evidence'] == second['evidence'] and 'private detail' not in json.dumps(failed)
+    assert admin.get(url).json() == failed
+    with Session() as s:
+        s.get(Host, host_id).fingerprint = 'different'
+        s.commit()
+    assert admin.get(url).json()['evidence'] is None
+    assert admin.get(fleet).json()['items'][0]['outcome'] == 'not_collected'
+    assert admin.post(url).json()['evidence'] is None
+
+
+def test_snapshot_rejects_identity_change_during_listing(admin, monkeypatch):
+    host_id = seed()
+
+    def changed(*args, **kwargs):
+        with Session() as s:
+            s.get(Host, host_id).lifecycle_revision = 'changed'
+            s.commit()
+        return {}
+
+    monkeypatch.setattr(ssh, 'call', changed)
+    url = f'/api/hosts/{host_id}/firmware/snapshot'
+    assert admin.post(url).status_code == 409
+    assert admin.get(url).json()['outcome'] == 'not_collected'

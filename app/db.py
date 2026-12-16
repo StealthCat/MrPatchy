@@ -112,6 +112,17 @@ class HostPosture(Base):
     evidence: Mapped[dict] = mapped_column(JSON)
     rule_version: Mapped[int] = mapped_column(Integer)
 
+class HostFirmware(Base):
+    __tablename__ = 'host_firmware'
+    host_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    scope: Mapped[str] = mapped_column(String(64))
+    attempted: Mapped[float] = mapped_column(Double)
+    outcome: Mapped[str] = mapped_column(String(40))
+    collected: Mapped[float] = mapped_column(Double, default=0)
+    evidence: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    summary: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 class HostWorkloads(Base):
     # Last verified container workload report plus the latest probe outcome (#2066).
     __tablename__ = 'host_workloads'
