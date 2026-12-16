@@ -1929,7 +1929,9 @@ def ai_connection_inventory(user=Depends(admin_user)):
     with Session() as session:
         credential_saved = session.scalar(select(Setting.key).where(Setting.key == 'openai_key')) is not None
         active = ai_connections.active_routes(session)
-        return ai_connections.inventory(config(session), credential_saved, active) | {
+        cfg = config(session)
+        return ai_connections.inventory(cfg, credential_saved, active) | {
+            'ai_integration_paused': cfg['ai_integration_paused'],
             'staged_feature_routes': ai_connections.staged_routes(session),
             'active_feature_routes': active,
             'model_choices': sorted(set(ai_pricing.active_catalog(session=session)['rates']) | set(ai_pricing.ALIASES)),
