@@ -1,6 +1,14 @@
-## 1.302.0 — 2026-12-16
+## 1.303.0 — 2026-12-16
 
 1. [PR #3211](https://github.com/StealthCat/MrPatchy/pull/3211) — Account for every installed package and running service in release upgrade plans. The plan counts what is upgraded, unchanged, removed or no longer provided, and matches each running service to its package. It adds replacement packages for removed or unprovided ones that were installed on purpose or run a service, such as `php8.4-fpm` for `php8.2-fpm`. Replacements come from package metadata, versioned package names or the configured AI model, and each must be offered by the new release's signed index and resolve without removing unrelated packages. Local configuration of a replaced package is carried into its replacement as a reviewed diff, and the replacement's service is expected after the reboot. Compatibility: one GO also authorizes the listed replacement packages. Plans that used to become ready are now blocked when a running service's package is removed with no replacement or a local configuration change cannot be carried over. Names, versions and service units of packages needing a replacement may be sent to the AI provider. Update the agent before planning; older runners get counts only. No schema change. Application data is not migrated. Fixes #3200.
+
+## 1.302.1 — 2026-12-16
+
+1. [PR #3215](https://github.com/StealthCat/MrPatchy/pull/3215) — Check mount restrictions for runit programs using the open file during hashing. Refresh the agent and repeat the inventory to collect this evidence.
+
+## 1.302.0 — 2026-12-16
+
+1. [PR #3212](https://github.com/StealthCat/MrPatchy/pull/3212) — Check OpenAI prices automatically before expiry and allow administrators to check now or disable network checks. Hold large changes for confirmation and report failed checks without extending the current catalog.
 
 ## 1.301.24 — 2026-12-16
 
