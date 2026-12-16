@@ -1,3 +1,7 @@
+## 1.303.0 — 2026-12-16
+
+1. [PR #3199](https://github.com/StealthCat/MrPatchy/pull/3199) — Show available distribution upgrades where operators look, and carry pending work into the upgrade plan. The fleet overview lists servers with an available upgrade, the server list can filter on it, and the server page states the status with a direct **Plan distribution upgrade** action. Ubuntu paths whose offer could not be verified are explained instead of hidden. Planning is no longer stopped by a pending reboot or, on Ubuntu, by pending updates: they are listed in the plan under **Before the upgrade** and run after the recovery snapshot, as the exact reviewed package versions followed by a reboot. One GO covers these steps, and the one rollback restores the server as it was before the first step. Pending updates that would remove packages, or more than 500 updates, still block planning. **Compatibility:** refresh target helpers; release plans prepared before this version must be prepared again.
+
 ## 1.302.0 — 2026-12-16
 
 1. [PR #3212](https://github.com/StealthCat/MrPatchy/pull/3212) — Check OpenAI prices automatically before expiry and allow administrators to check now or disable network checks. Hold large changes for confirmation and report failed checks without extending the current catalog.
