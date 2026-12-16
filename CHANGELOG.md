@@ -1,3 +1,7 @@
+## 1.305.0 — 2026-12-16
+
+1. [PR #3217](https://github.com/StealthCat/MrPatchy/pull/3217) — Show firmware inventory and pending activation in Server actions. Admins can review cached fwupd offers, urgency, source and checksums separately from release history. Refresh the agent for release IDs, protocols and activation state. This view cannot install updates or reboot a server.
+
 ## 1.304.1 — 2026-12-16
 
 1. [PR #3204](https://github.com/StealthCat/MrPatchy/pull/3204) - Choose staged models from dropdowns and turn each of six AI use cases on or off in Live AI models. Switches preserve saved routes and default to on under existing workspace controls.
