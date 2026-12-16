@@ -173,6 +173,7 @@ const assert=require('assert/strict');
     assert.deepEqual(releaseDecisions,[{decision:'go',digest:releaseDigest}]);
     await page.locator('#close-modal').click();
     await require('./ui_release_preflight.cjs')(page,ids.a);
+    await require('./ui_release_prerequisites.cjs')(page,ids.a);
     await require('./ui_release_coverage.cjs')(page,ids.a);
     // A delayed progress response must never rebind a newer plan's GO button.
     const oldId='b'.repeat(36),newId='c'.repeat(36),newDigest='c'.repeat(64);
@@ -352,6 +353,7 @@ const assert=require('assert/strict');
     await require('./ui_baseline_history.cjs')(page);
     await require('./ui_host_lifecycle.cjs')(page,capture);
     await require('./ui_spool_health.cjs')(page,capture);
+    await require('./ui_upgrade_visibility.cjs')(page,capture);
     await require('./ui_ssh_posture.cjs')(page,capture);
     await require('./ui_workloads.cjs')(page,capture);
     await require('./ui_python_dependencies.cjs')(page,capture);

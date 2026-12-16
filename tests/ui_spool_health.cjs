@@ -33,8 +33,7 @@ module.exports=async(page,capture)=>{
   const notice=page.locator('.upgrade-notice');
   const offer='Distribution upgrade available: ubuntu 22.04 to 24.04.3';
   assert.equal(await page.getByRole('img',{name:offer,exact:true}).first().getAttribute('title'),offer);
-  await notice.locator('summary').click();
-  assert.match(await notice.innerText(),/Inventory collected[\s\S]*Offer checked[\s\S]*Offered release\s*24\.04\.3/);
+  assert.match(await notice.innerText(),/Inventory collected[\s\S]*Offer checked[\s\S]*Offered release:\s*24\.04\.3/);
   assert.equal(await notice.locator('img').count(),0);
   host.os_upgrade={status:'supported',distribution:'rhel',from_version:'9.8',to_version:'10.2',
    message:'Leapp <img src=x> path',checked:now-300};

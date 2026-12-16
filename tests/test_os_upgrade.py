@@ -53,7 +53,7 @@ def test_ui_uses_one_badge_helper_in_every_server_reference():
     assert "status==='available'" in (root/'ui.js').read_text()
     assert 'PatchyUI.upgradeBadge(h)' in (root/'app.js').read_text()
     server=(root/'server.js').read_text()
-    assert 'PatchyUI.upgradeBadge(h)' in server and 'upgradeNotice' in server
+    assert 'PatchyUI.upgradeBadge(h,true)' in server and 'upgradeNotice' in server
 
 @pytest.mark.parametrize('bad',[{'collected':'not-a-timestamp'},{'collected':float('nan')},{'files':None},{'files':[]},{'files':{'a':1}},{'os':{'ID':'debian','VERSION_ID':'12'}},{'status':None}])
 def test_malformed_inventory_is_unknown_not_an_error(bad):

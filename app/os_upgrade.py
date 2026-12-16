@@ -92,7 +92,7 @@ def snapshot(inventory):
         if target['distribution']=='debian':
             item.update(status='available',message=f"Debian {target['from_version']} can move to Debian {target['version']} ({target['suite']}) through a reviewed release plan.")
         else:
-            item.update(status='supported',message=f"Ubuntu {target['from_version']} to {target['version']} is a supported path, but Ubuntu's offer is only verified when a plan is prepared.")
+            item.update(status='supported',message=f"Ubuntu {target['from_version']} to {target['version']} is a supported path. Ubuntu's offer for this server has not been checked yet.")
         result['detected']=item
     return result
 

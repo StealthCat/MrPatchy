@@ -2691,6 +2691,7 @@ def handle(req):
         if action=='release-configs':return release.configurations(req.get('paths'))
         if action=='release-status':return release.read_state(req.get('job_id'))
         if action=='release-start':return release.start(req)
+        if action=='release-continue':return release.proceed(req)
         if action=='release-verify':return release.verify(req.get('job_id'))
         if action=='release-restored':return release.restored(req['plan'])
         if action=='release-rollback':return release.rollback(req.get('job_id'))
