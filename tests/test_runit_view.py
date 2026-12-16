@@ -462,3 +462,54 @@ def test_boot_lists_are_bounded():
     b = boot(many)
     assert len(b['links']) == startup_inventory.RUNIT_MAX_BOOT_PATHS == 16 and b['links_omitted'] == 4
     assert len(b['dropins']) == 16 and b['dropins_omitted'] == 2
+
+
+def test_resolved_mount_flags_apply_to_service_log_finish_and_controls():
+    rows = debian()
+    for row in rows:
+        if row['kind'] == 'regular':
+            row['runit_noexec'] = row['path'].startswith(SV + '/ssh/')
+    report = inventory(rows)
+    persistence.validate(report)
+    view = startup_inventory.runit_view(report)
+    ssh = programs(by_name(view)['ssh'])
+    for name in ('run', 'log/run', 'control/u'):
+        assert ssh[SERVICE + '/ssh/' + name]['outcome'] == 'noexec_mount'
+    assert ssh[SERVICE + '/ssh/finish']['outcome'] == 'not_executable'
+    assert 'mount_flags_unobserved' not in codes(view)
+    assert 'supervisor_not_observed' in codes(view)
+    finish = next(row for row in rows if row['path'] == SV + '/ssh/finish')
+    finish['mode'] = 0o755
+    assert programs(by_name(startup_inventory.runit_view(report))['ssh'])[SERVICE + '/ssh/finish']['outcome'] == 'noexec_mount'
+    del finish['runit_noexec']
+    assert 'mount_flags_unobserved' in codes(startup_inventory.runit_view(report))
+
+
+@pytest.mark.parametrize('row', [dict(entry(SV + '/a/run'), runit_noexec=1),
+                                 dict(link(SV + '/a/run', 'file'), runit_noexec=True),
+                                 dict(entry('/etc/svc/run'), runit_noexec=False)])
+def test_mount_evidence_requires_a_scoped_regular_file_and_boolean(row):
+    with pytest.raises(ValueError, match='Invalid runit mount evidence'):
+        persistence.validate(inventory([row], scope=(SV, '/etc/svc')))
+
+
+@pytest.mark.parametrize('flag', [True, False, None])
+def test_agent_measures_mount_on_open_program_descriptor(tmp_path, monkeypatch, flag):
+    root = tmp_path / 'sv'
+    service = root / 'example'
+    service.mkdir(parents=True)
+    program = service / 'run'
+    program.write_text('never executed')
+    program.chmod(0o755)
+    monkeypatch.setattr(agent, 'PERSISTENCE_ROOTS', (str(root),))
+    monkeypatch.setattr(agent, 'PERSISTENCE_FILES', ())
+    monkeypatch.setattr(agent, 'RUNIT_DIRECTORY_ROOTS', (str(root),))
+    def flags(fd):
+        assert os.fstat(fd).st_ino == program.stat().st_ino
+        if flag is None:
+            raise OSError('unsupported')
+        return os.statvfs_result((0,) * 8 + (os.ST_NOEXEC if flag else 0, 0))
+    monkeypatch.setattr(os, 'fstatvfs', flags)
+    report = agent.persistence_inventory(time.monotonic() + 10, cron_jobs=True)
+    assert report['state'] == 'collected'
+    assert report['entries'][0].get('runit_noexec') is flag
