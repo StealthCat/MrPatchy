@@ -1,3 +1,7 @@
+## 1.306.0 — 2026-12-16
+
+1. [PR #3219](https://github.com/StealthCat/MrPatchy/pull/3219) — Review saved firmware snapshots across the fleet. Under Servers, administrators can collect one server at a time, compare missing devices and see stale or failed checks without contacting servers when browsing. Adds the host_firmware table.
+
 ## 1.305.0 — 2026-12-16
 
 1. [PR #3217](https://github.com/StealthCat/MrPatchy/pull/3217) — Show firmware inventory and pending activation in Server actions. Admins can review cached fwupd offers, urgency, source and checksums separately from release history. Refresh the agent for release IDs, protocols and activation state. This view cannot install updates or reboot a server.
