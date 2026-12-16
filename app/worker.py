@@ -1337,14 +1337,15 @@ def periodic_ticks(now,state):
                ('execution scans','execution_scans','schedule_tick'),
                ('trusted verification','repository_verification','tick'),
                ('plan review notifications','plan_notifications','tick'),
-               ('release plan notifications','release_notifications','tick'))
+               ('release plan notifications','release_notifications','tick'),
+               ('AI price checks','price_refresh','tick'))
     for name,module,attribute in callbacks:
         due,failures=state.get(name,(0,0))
         if now<due:continue
         try:
             callback=getattr(importlib.import_module('.'+module,__package__),attribute)
             began=time.perf_counter()
-            if module in ('repository_verification','plan_notifications','release_notifications'):
+            if module in ('repository_verification','plan_notifications','release_notifications','price_refresh'):
                 with scheduler_fence.independent():
                     callback(now)
             else:

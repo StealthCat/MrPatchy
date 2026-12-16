@@ -7,7 +7,7 @@ PR and remaining acceptance. Historical review documents (for example
 their text unchanged as checkpoints. Where they list a capability as unfinished,
 this matrix states the current position.
 
-Status through [v1.301.24](https://github.com/StealthCat/MrPatchy/pull/3209) on 2026-12-16. First
+Status through [v1.302.0](https://github.com/StealthCat/MrPatchy/pull/3212) on 2026-12-16. First
 written against `3ac8f68` (v1.37.10); the initial roadmap expansion and later
 refreshes are recorded in [#1953](https://github.com/StealthCat/MrPatchy/issues/1953).
 Tracks issue [#347](https://github.com/StealthCat/MrPatchy/issues/347).

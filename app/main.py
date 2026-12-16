@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.301.25"
+APP_VERSION = "1.302.1"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -2385,6 +2385,27 @@ class PriceCatalogConfirmInput(BaseModel):
     days:int=Field(ge=1,le=30,strict=True)
     checked_source:bool=Field(strict=True)
     confirmation:str=Field(pattern=r'^CONFIRM PRICES$')
+
+class PriceRefreshInput(BaseModel):
+    enabled:bool=Field(strict=True)
+
+@app.get('/api/settings/ai-price-refresh')
+def price_refresh_status(user=Depends(admin_user)):
+    from . import price_refresh
+    return price_refresh.status()
+
+@app.put('/api/settings/ai-price-refresh')
+def price_refresh_toggle(body:PriceRefreshInput,user=Depends(admin_user)):
+    from . import price_refresh
+    price_refresh.configure(body.enabled,user['username'])
+    return price_refresh.status()
+
+@app.post('/api/settings/ai-price-refresh')
+def price_refresh_now(user=Depends(admin_user)):
+    from . import price_refresh
+    if not price_refresh.refresh(user['username']):
+        raise HTTPException(409,'Automatic price checks are disabled.')
+    return price_refresh.status()
 
 @app.get('/api/settings/ai-price-catalog')
 def ai_price_catalog(user=Depends(admin_user)):
