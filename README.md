@@ -922,16 +922,19 @@ groups per requested day are returned, with an explicit truncation notice if hea
 configuration churn exceeds that bound. These local public-price estimates are not
 provider invoices. Administrators can filter them by the exact IANA timezone recorded with each ledger window. Filtering occurs before grouping and the window limit; clearing restores the all-timezone report without changing current or unsaved budget settings. Administrators can also download these same bounded totals as CSV using the applied period and timezone filter; formula-leading retained text is neutralized, and truncated exports are identified. The file remains a local public-price estimate, not a provider invoice.
 
-The bundled public price catalog has an exact reviewed-at and expiry window shown in
-AI Settings. Daily-cap and combined-cap admission fails closed at the expiry boundary
-before consuming smooth-rate capacity or contacting the provider. To continue past
-the bundled catalog's expiry (**2026-12-16 00:00 UTC**) without a release, an
-administrator can **Review and confirm prices** in AI Settings: an audited confirmation
-of the catalogued OpenAI token rates, after checking them against OpenAI's pricing page,
-starts a new validity window of 1 to 30 days. The newer of the bundled and confirmed
-catalogs applies; confirmation never adds models or tiers, and affects only calls admitted
-after it. If the stored catalog cannot be read, capped admission is blocked and Settings
-shows the catalog as unavailable rather than falling back to older rates. During the final seven days, administrators receive a durable medium-severity
+The controller checks public token rates automatically in the final seven days of
+catalog validity. In **Settings → AI & models → Usage limits**, administrators can use
+**Check now** or turn off both scheduled and manual network checks. Only OpenAI's
+[pricing page](https://developers.openai.com/api/docs/pricing) and, when its price
+is missing, the [GPT-5 mini page](https://developers.openai.com/api/docs/models/gpt-5-mini)
+are requested. No API key or fleet information is sent.
+
+A successful check starts a 30-day window. Changes above twice or below half the
+active price require **Review and confirm prices**. Administrators can still verify
+rates manually for 1 to 30 days, including when network checks are off. New calls
+use the newest verified catalog. In-flight requests keep their original prices.
+A failed check leaves the expiry unchanged. Daily and combined caps block admission
+when the catalog expires or cannot be read. During the final seven days, administrators receive a durable medium-severity
 operational and in-app warning; it escalates and reopens delivery at expiry, then
 directs administrators to re-confirm prices in Settings, and
 resolves after a verified refresh or confirmation, or when applicable cap enforcement is disabled.

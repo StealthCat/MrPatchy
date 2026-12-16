@@ -2354,6 +2354,27 @@ class PriceCatalogConfirmInput(BaseModel):
     checked_source:bool=Field(strict=True)
     confirmation:str=Field(pattern=r'^CONFIRM PRICES$')
 
+class PriceRefreshInput(BaseModel):
+    enabled:bool=Field(strict=True)
+
+@app.get('/api/settings/ai-price-refresh')
+def price_refresh_status(user=Depends(admin_user)):
+    from . import price_refresh
+    return price_refresh.status()
+
+@app.put('/api/settings/ai-price-refresh')
+def price_refresh_toggle(body:PriceRefreshInput,user=Depends(admin_user)):
+    from . import price_refresh
+    price_refresh.configure(body.enabled,user['username'])
+    return price_refresh.status()
+
+@app.post('/api/settings/ai-price-refresh')
+def price_refresh_now(user=Depends(admin_user)):
+    from . import price_refresh
+    if not price_refresh.refresh(user['username']):
+        raise HTTPException(409,'Automatic price checks are disabled.')
+    return price_refresh.status()
+
 @app.get('/api/settings/ai-price-catalog')
 def ai_price_catalog(user=Depends(admin_user)):
     """Effective and bundled public token rates for review (#1487). Read-only."""
