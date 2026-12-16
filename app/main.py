@@ -681,6 +681,16 @@ def notification_read_batch(body:NotificationReadBatchInput,user=Depends(self_us
         s.commit()
         return result
 
+@app.post('/api/notifications/dismiss-all')
+def notification_dismiss_all(user=Depends(self_user)):
+    with Session() as s:
+        try:
+            result=notification_events.dismiss_all(s,user['username'])
+        except PermissionError:
+            raise HTTPException(404,'Notification not found')
+        s.commit()
+        return result
+
 @app.post('/api/notifications/{event_id}/dismiss')
 def notification_dismiss(event_id:str,body:NotificationStateInput,user=Depends(self_user)):
     return _notification_state(event_id,body,user,notification_events.dismiss)
