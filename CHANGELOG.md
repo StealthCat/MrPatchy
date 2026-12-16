@@ -1,3 +1,7 @@
+## 1.302.0 — 2026-12-16
+
+1. [PR #3212](https://github.com/StealthCat/MrPatchy/pull/3212) — Check OpenAI prices automatically before expiry and allow administrators to check now or disable network checks. Hold large changes for confirmation and report failed checks without extending the current catalog.
+
 ## 1.301.24 — 2026-12-16
 
 1. [PR #3209](https://github.com/StealthCat/MrPatchy/pull/3209) — Reverify the bundled AI price catalog for 30 days and check both current and expired notices in the browser suite. Rates are unchanged.
