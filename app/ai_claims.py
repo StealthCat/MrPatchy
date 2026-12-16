@@ -355,7 +355,8 @@ def acquire(owner=None):
             model, followup = ai_retry.triage_models(cfg, active.value if active else None)
             if not model or not followup:
                 return None
-            cfg = {**cfg, 'ai_model': model, 'ai_followup_model': followup}
+            cfg = {**cfg, 'ai_model': model, 'ai_followup_model': followup,
+                   'ai_followup_disabled': bool(active and 'triage_followup' in active.value.get('disabled', ()))}
             if not owner_valid(s, owner, admission_settings=settings):
                 return None
             if cfg['ai_control_mode']=='legacy' and _legacy_allowance_reached(s,cfg['ai_hourly_limit'],now):

@@ -784,7 +784,9 @@ const AdminTools=(()=>{
  const featureLabels={triage_first:'First-pass behavior triage',triage_followup:'Follow-up triage',update_scoring:'Update scoring',incident_plan:'Incident response plans',startup_plan:'Startup-file plans',release_configuration:'Distribution upgrade planning',connection_test:'Connection test',model_discovery:'Model discovery'};
  const modelSource=f=>!f.billable?'Not billable':f.model_source==='feature'?'Feature override':f.live_routing?'Inherits default':f.scope==='host'?'Default (live routing not yet available)':'Default';
  const liveTable=data=>`<h3 id="ai-live-models-title">Live AI models</h3>
-   <div class="table-wrap" tabindex="0" role="region" aria-labelledby="ai-live-models-title"><table><thead><tr><th scope="col">Feature</th><th scope="col">Live model</th><th scope="col">Model source</th><th scope="col">Scope</th><th scope="col">Enabled</th><th scope="col">Ready</th><th scope="col">Billable</th></tr></thead><tbody>${data.features.map(f=>`<tr><td>${esc(featureLabels[f.id]||f.id)}</td><td><code>${esc(f.model||'None')}</code></td><td>${esc(modelSource(f))}</td><td>${f.scope==='host'?'Per server':'Connection'}</td><td>${f.enabled_by_settings?'Yes':'No'}</td><td>${badge(f.configuration_complete?'complete':'incomplete')}</td><td>${f.billable?'Yes':'No'}</td></tr>`).join('')}</tbody></table></div>`;
+   <p class="help">Use case switches save immediately and keep your model selections. Enabled shows whether settings allow use, including the global pause, host AI and update scoring controls. Follow-up requires first-pass triage.</p>
+   <p role="status" data-switch-status></p>
+   <div class="table-wrap" tabindex="0" role="region" aria-labelledby="ai-live-models-title"><table><thead><tr><th scope="col">Feature</th><th scope="col">Live model</th><th scope="col">Model source</th><th scope="col">Scope</th><th scope="col">Use case</th><th scope="col">Enabled</th><th scope="col">Ready</th><th scope="col">Billable</th></tr></thead><tbody>${data.features.map(f=>`<tr><td>${esc(featureLabels[f.id]||f.id)}</td><td><code>${esc(f.model||'None')}</code></td><td>${esc(modelSource(f))}</td><td>${f.scope==='host'?'Per server':'Connection'}</td><td>${f.scope==='host'?`<label class="check"><input type="checkbox" data-switch="${esc(f.id)}" aria-label="Allow ${esc(featureLabels[f.id]||f.id)}" ${(data.active_feature_routes?.disabled||[]).includes(f.id)?'':'checked'}><span>${(data.active_feature_routes?.disabled||[]).includes(f.id)?'Off':'On'}</span></label>`:'Connection tool'}</td><td data-effective="${esc(f.id)}">${f.enabled_by_settings?'Yes':'No'}</td><td>${badge(f.configuration_complete?'complete':'incomplete')}</td><td>${f.billable?'Yes':'No'}</td></tr>`).join('')}</tbody></table></div>`;
  // Live routes and the live table refresh in place; the staged editor above them
  // is never redrawn here, so unsaved staged edits and its revision survive.
  function liveRoutes(live,data,notice=''){
@@ -795,6 +797,29 @@ const AdminTools=(()=>{
    <fieldset><legend>Use the saved staged model for</legend><div class="form-grid" data-live-routes></div></fieldset>
    <div class="actions"><button class="primary" type="submit">Apply live routes</button><button type="button" id="ai-live-routes-reload" hidden>Reload routes</button></div><p class="help" role="status">${esc(notice)}</p></form>`:''}${liveTable(data)}`;
   const routes=live.querySelector('#ai-live-routes-form');
+  const switches=[...live.querySelectorAll('[data-switch]')];
+  const feedback=live.querySelector('[data-switch-status]');
+  for(const control of switches)control.onchange=async()=>{
+   const feature=control.dataset.switch,enabled=control.checked;
+   const apply=routes?.querySelector('[type=submit]');
+   const wasDisabled=apply?.disabled;
+   if(apply)apply.disabled=true;
+   switches.forEach(input=>input.disabled=true);
+   feedback.textContent='Saving use case…';
+   try{
+    const result=await api('/settings/ai-connections/feature','PUT',{expected_revision:active.revision,feature,enabled});
+    Object.assign(active,result.active_feature_routes);
+    control.nextElementSibling.textContent=enabled?'On':'Off';
+    for(const cell of live.querySelectorAll('[data-effective]'))cell.textContent=result.effective[cell.dataset.effective]?'Yes':'No';
+    feedback.textContent=featureLabels[feature]+(enabled?' allowed.':' disabled.');
+   }catch(error){
+    control.checked=!enabled;
+    feedback.textContent=error.message;
+   }finally{
+    switches.forEach(input=>input.disabled=false);
+    if(apply)apply.disabled=wasDisabled;
+   }
+  };
   const render=()=>{
    if(!routes)return;
    const grid=routes.querySelector('[data-live-routes]');
@@ -831,6 +856,7 @@ const AdminTools=(()=>{
      if(!routes.isConnected)return;
      status.textContent=error.message;
      reload.hidden=error.status!==409;
+     switches.forEach(input=>input.disabled=false);
      apply.disabled=!reload.hidden;
      return;
     }
@@ -847,9 +873,12 @@ const AdminTools=(()=>{
   const c=data.connections[0]||{};
   const staged=data.staged_feature_routes;
   const hostFeatures=data.features.filter(feature=>feature.scope==='host');
+  const choices=new Set([...(data.model_choices||[]),c.default_model,...hostFeatures.map(f=>f.model),...Object.values(staged?.overrides||{})].filter(Boolean));
+  const modelSelect=id=>`<select name="${esc(id)}"><option value="">Inherit default</option>${[...choices].sort().map(model=>
+   `<option value="${esc(model)}" ${staged.overrides[id]===model?'selected':''}>${esc(model)}</option>`).join('')}</select>`;
   root.innerHTML=`<h2>AI model configuration</h2><p>Connection: <strong>${esc(c.provider||'none')}</strong> · key ${c.credential_saved?'saved':'not saved'} · default model ${esc(c.default_model||'not set')}</p>
-   ${staged?`<form id="ai-staged-models-form" aria-labelledby="ai-staged-models-title" aria-describedby="ai-staged-models-help"><h3 id="ai-staged-models-title">Staged model overrides</h3><p class="help" id="ai-staged-models-help">Live requests continue to use the models shown below. Saving staged models changes nothing live; activate them under Live model routes. Use a model ID with verified pricing, or leave a field blank to inherit the default.</p>
-   <div class="form-grid">${hostFeatures.map(f=>`<label>${esc(featureLabels[f.id]||f.id)}<input name="${esc(f.id)}" value="${esc(staged.overrides[f.id]||'')}" placeholder="Inherit default" maxlength="100" autocomplete="off" autocapitalize="none" spellcheck="false"></label>`).join('')}</div>
+   ${staged?`<form id="ai-staged-models-form" aria-labelledby="ai-staged-models-title" aria-describedby="ai-staged-models-help"><h3 id="ai-staged-models-title">Staged model overrides</h3><p class="help" id="ai-staged-models-help">Live requests continue to use the models shown below. Saving staged models changes nothing live; activate them under Live model routes. Choose a catalog model or Inherit default. Pricing is checked on save. Model availability depends on your API key.</p>
+   <div class="form-grid">${hostFeatures.map(f=>`<label>${esc(featureLabels[f.id]||f.id)}${modelSelect(f.id)}</label>`).join('')}</div>
    <div class="actions"><button class="primary" type="submit">Save staged models</button><button type="button" id="ai-staged-models-reload" hidden>Discard edits and reload</button></div><p class="help" role="status"></p></form>`:''}
    <div data-ai-live></div>`;
   const live=root.querySelector('[data-ai-live]');
@@ -879,7 +908,7 @@ const AdminTools=(()=>{
     if(form.isConnected)save.disabled=!reload.hidden;
    }
   };
-  if(focusEditor)form.querySelector('input')?.focus();
+  if(focusEditor)form.querySelector('select')?.focus();
  }
 
  /* ---------- Incident case metadata and notes (server Security tab) ---------- */

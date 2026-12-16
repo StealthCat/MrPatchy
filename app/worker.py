@@ -1235,6 +1235,13 @@ def _assess_active_behavior(s,row,cfg,secret):
         elif reuse(s,row):
             s.commit();return
     _explain_known_good_miss(missed,cfg['ai_model'],policy_hashes)
+    from . import ai_connection_inventory as routes
+
+    def disabled(feature):
+        with Session() as lookup:
+            blocked=routes.active_routes(lookup).get('disabled', ())
+            return 'triage_first' in blocked or feature in blocked
+
     inputs=[]
     def assess(evidence,follow_up=False):
         try:prepared=ai.investigation_input(evidence)
@@ -1243,6 +1250,8 @@ def _assess_active_behavior(s,row,cfg,secret):
             if follow_up and error.cause==ai.EVIDENCE_SIZE:error.cause=ai.FOLLOW_UP_EVIDENCE_SIZE
             raise
         model=followup_model if follow_up else cfg['ai_model']
+        if disabled('triage_followup' if follow_up else 'triage_first'):
+            raise ai.AIError('This AI use case was disabled before transmission.')
         inputs.append({'evidence':prepared,'policy':policy,'model':model})
         try:return ai.investigate(prepared,model,unseal(secret.value['encrypted']))
         except ai.AIError as error:
@@ -1252,6 +1261,9 @@ def _assess_active_behavior(s,row,cfg,secret):
             raise
     result=assess(row.evidence)
     checks=result.get('requested_checks',[])
+    if checks and (cfg.get('ai_followup_disabled') or disabled('triage_followup')):
+        ai_runs.event('followup_disabled','Follow-up triage is off. Retaining the first-pass assessment.')
+        checks=[]
     if checks:
         ai_runs.event('ssh_evidence','Collecting the requested allowlisted evidence from the target.')
         with Session() as lookup:host=lookup.get(Host,row.host_id)
