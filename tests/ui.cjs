@@ -24,6 +24,7 @@ const assert=require('assert/strict');
     await require('./ui_notification_read_sync.cjs')(page,data);
     await require('./ui_notifications.cjs')(page,capture);
     await require('./ui_notifications_read_shown.cjs')(page,capture);
+    await require('./ui_notifications_fit.cjs')(page,capture);
     await require('./ui_notifications_restore.cjs')(page,capture);
     await require('./ui_notifications_sync.cjs')(page,capture);
     await require('./ui_fleet_updates.cjs')(page);
