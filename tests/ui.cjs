@@ -6,7 +6,16 @@ const path=require('path');
 const assert=require('assert/strict');
 (async()=>{
   const data=fs.mkdtempSync(path.join(os.tmpdir(),'mrpatchy-ui-'));
-  const server=spawn(process.env.PYTHON||'python',['-m','uvicorn','app.main:app','--host','127.0.0.1','--port','8097','--no-access-log'],{
+  // Keep the isolated browser server on the same fresh catalog window as pytest.
+  const serve=`
+import time
+import uvicorn
+from app import ai_pricing
+from tests.pricing_catalog import fresh_pricing_window
+ai_pricing.VERIFIED_AT, ai_pricing.EXPIRES_AT = fresh_pricing_window(time.time())
+uvicorn.run('app.main:app', host='127.0.0.1', port=8097, access_log=False)
+`;
+  const server=spawn(process.env.PYTHON||'python',['-c',serve],{
     cwd:path.resolve(__dirname,'..'),env:{...process.env,DATA_DIR:data,TLS_DIR:path.join(data,'tls'),COOKIE_SECURE:'false',ADMIN_PASSWORD:'ui-test-password-long',DISABLE_SCHEDULER:'1'},stdio:'ignore'});
   let browser;
   try{
