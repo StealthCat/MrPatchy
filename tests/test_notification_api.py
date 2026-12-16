@@ -52,6 +52,29 @@ def seed_events():
         return first.id, second.id, operator.id
 
 
+def test_dismiss_all_is_per_account_role_filtered_and_revision_scoped(admin):
+    add_user('reader', 'viewer')
+    with Session() as session:
+        ids = [publish(session, str(i)).id for i in range(105)]
+        hidden = publish(session, 'private', 'operator').id
+        session.commit()
+    login(admin, 'reader')
+    endpoint = '/api/notifications/dismiss-all'
+    assert admin.post('/api/notifications/' + ids[0] + '/read', json={'revision': 1}).is_success
+    assert admin.post(endpoint).json() == {'dismissed': 105}
+    assert admin.post(endpoint).json() == {'dismissed': 0}
+    assert admin.get('/api/notifications').json()['total'] == 0
+    assert admin.get('/api/notifications/unread-count').json() == {'unread': 0}
+    with Session() as session:
+        assert notifications.unread_count(session, 'admin') == 106
+        assert session.get(notifications.NotificationUserState, (hidden, 'reader')) is None
+        publish(session, '0', subject_revision='next')
+        session.commit()
+    assert admin.post('/api/notifications/' + ids[1] + '/restore', json={'revision': 1}).is_success
+    page = admin.get('/api/notifications').json()
+    assert {i['id']: i['read'] for i in page['items']} == {ids[0]: False, ids[1]: True}
+
+
 def test_list_count_role_filter_and_pagination_use_authenticated_identity(admin):
     add_user('reader', 'viewer')
     first, second, operator = seed_events()

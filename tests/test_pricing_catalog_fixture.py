@@ -4,6 +4,7 @@ The bundled price catalog expires on a fixed date by design (fail-closed capped
 admission). The shared `fresh_pricing_catalog` fixture in conftest.py keeps the
 test suite independent of that date without changing runtime semantics.
 """
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import pytest
@@ -63,6 +64,15 @@ def test_window_keeps_historic_pinned_clocks_after_a_catalog_refresh():
 
 def test_default_fixture_window_admits_the_historic_pinned_clock():
     assert ai_pricing.catalog_status(1793404800)['state'] == 'fresh'
+
+
+@pytest.mark.bundled_pricing_catalog
+def test_review_date_starts_a_thirty_day_utc_window():
+    catalog = ai_pricing.bundled_catalog()
+    review = datetime.strptime(catalog['version'], '%Y-%m-%d').replace(tzinfo=timezone.utc)
+    assert catalog['verified_at'] == review.timestamp()
+    assert catalog['expires_at'] == catalog['verified_at'] + 30 * DAY
+    assert ai_pricing.catalog_status(catalog['expires_at'] - 1)['state'] == 'fresh'
 
 
 @pytest.mark.bundled_pricing_catalog
