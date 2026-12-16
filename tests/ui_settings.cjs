@@ -125,7 +125,15 @@ module.exports=async(page,capture)=>{
  assert.equal(await page.locator('[name=ai_daily_cap_usd]').inputValue(),'10');
  assert.match(await page.locator('#ai-settings-form').textContent(),/remaining \$10(?:\s|$)/);
  await page.getByText('No transmitted AI calls await reconciliation.',{exact:true}).waitFor();
- assert.match(await page.locator('#ai-settings-form').textContent(),/Price catalog current.*2026-11-16.*expires/s);
+ // The bundled catalog is deliberately short-lived (#1487). Assert the state the server reports for today's date,
+ // so the suite keeps running after the bundled window ends (#3206). No clock or expiry is overridden.
+ const priced=await (await page.request.get(new URL('/api/settings/ai-price-catalog',page.url()).href)).json();
+ assert.equal(priced.origin,'bundled');assert.equal(priced.version,priced.bundled_version);assert.equal(priced.expires_at,priced.bundled_expires_at);
+ assert.match(priced.version,/^\d{4}-\d{2}-\d{2}$/);
+ assert.equal(priced.state,Date.now()/1000<priced.bundled_expires_at?'fresh':'expired');assert.equal(priced.fresh,priced.state==='fresh');
+ const pricedNotice=await page.locator('#ai-settings-form').textContent();
+ if(priced.fresh){assert.match(pricedNotice,new RegExp('Price catalog current.*'+priced.version+'.*expires','s'));assert.doesNotMatch(pricedNotice,/Price catalog expired/);}
+ else{assert.match(pricedNotice,new RegExp('Price catalog expired.*'+priced.version+'.*expires.*Re-confirm current prices in Settings','s'));assert.doesNotMatch(pricedNotice,/Price catalog current/);}
  await page.locator('[name=ai_control_mode]').selectOption('rate_and_daily');
  await page.locator('[name=ai_daily_cap_usd]').fill('12.50');
  await page.locator('[name=ai_budget_timezone]').fill('America/New_York');
