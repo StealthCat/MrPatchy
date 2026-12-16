@@ -22,7 +22,7 @@ DEFAULT_MAX_AGE = 7 * 24 * 3600
 STATUSES = (
     'verified_current', 'update_available', 'missing_tool', 'no_vendor_support',
     'no_matching_release', 'blocked_requirements', 'disconnected',
-    'collection_failed', 'stale_unknown',
+    'collection_failed', 'stale_unknown', 'pending_activation',
 )
 HEALTHY_STATUSES = frozenset({'verified_current'})
 
@@ -101,6 +101,8 @@ def normalize_release(raw: Any) -> dict[str, Any] | None:
     return {
         'version': version,
         'summary': _text(raw.get('Summary')),
+        'release_id': _text(raw.get('ReleaseId')),
+        'protocol': _text(raw.get('Protocol')),
         'remote': _text(raw.get('RemoteId')) or _text(raw.get('Remote')),
         'branch': _text(raw.get('Branch')),
         'checksums': _strings(raw.get('Checksum'), 8),
@@ -205,11 +207,13 @@ def classify_collection(result: Any, *, now: float | None = None,
     catalog_fresh = isinstance(refreshed, (int, float)) and 0 <= now - refreshed <= max_age
     out = []
     for dev in devices:
-        out.append({**dev, 'status': classify_device(
-            dev, update_ids.get(dev['device_id']) if updates_known else None,
-            fresh=fresh, updates_known=updates_known, catalog_fresh=catalog_fresh)})
+        candidates = update_ids.get(dev['device_id'], []) if updates_known else []
+        status = classify_device(dev, candidates, fresh=fresh, updates_known=updates_known,
+                                 catalog_fresh=catalog_fresh)
+        out.append({**dev, 'status': status, 'available_releases': candidates
+                    if status in ('update_available', 'blocked_requirements') else []})
     statuses = {d['status'] for d in out}
-    for status in ('collection_failed', 'blocked_requirements', 'update_available',
+    for status in ('collection_failed', 'blocked_requirements', 'pending_activation', 'update_available',
                    'stale_unknown', 'disconnected', 'no_matching_release',
                    'no_vendor_support'):
         if status in statuses:
@@ -230,6 +234,10 @@ def classify_device(device: dict[str, Any], update_releases: list[dict[str, Any]
         return 'disconnected'
     if not fresh:
         return 'stale_unknown'
+    # fwupd hides updatability during activation. A needs-reboot capability
+    # flag alone describes future updates, not a currently staged change.
+    if device.get('update_state') in ('pending', 'needs-reboot') or 'needs-activation' in device.get('flags', ()):
+        return 'pending_activation'
     if not device.get('updatable'):
         return 'no_vendor_support'
     if not updates_known:

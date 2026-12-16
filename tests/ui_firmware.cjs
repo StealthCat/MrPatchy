@@ -1,0 +1,42 @@
+const assert=require('node:assert/strict');
+module.exports=async page=>{
+ const id=await page.evaluate(async()=>(await(await fetch('/api/hosts')).json())[0].id);
+ const path='**/api/hosts/*/firmware/inventory';
+ const release={version:'2.0',remote:'lvfs',urgency:'high',flags:['trusted-metadata'],checksums:['a'.repeat(128)]};
+ const device={name:'<img src=x>',version:'1.0',flags:[],guids:[],available_releases:[release],status:'update_available',releases:[{version:'9.99'}]};
+ let calls=0;
+ const handler=route=>{
+  assert.equal(route.request().method(),'GET');
+  calls++;
+  return route.fulfill({json:{observed_at:1800000000,collection:calls===1?{}:{reason:'fwupdmgr is not installed'},classification:{devices:calls===1?[device,{...device,status:'pending_activation',update_state:'needs-reboot',available_releases:[]}]:[]}}});
+ };
+ await page.route(path,handler);
+ try{
+  await page.goto(new URL('/#servers/'+id+'/overview',page.url()).href);
+  await page.locator('.server-workbench-heading summary').click();
+  assert.equal(calls,0);
+  await page.locator('#server-firmware').click();
+  const body=page.locator('#modal-body');
+  await body.getByText('Release details').click();
+  assert.match(await body.innerText(),/2\.0 · lvfs · high urgency/);
+  assert.doesNotMatch(await body.innerText(),/9\.99/);
+  assert.match(await body.innerText(),/Reboot required to activate/);
+  assert.match(await body.innerText(),/Pending activation/);
+  assert.equal(await body.locator('img').count(),0);
+  for(const width of [1440,768,320]){
+   await page.setViewportSize({width,height:740});
+   const overflow=await body.evaluate(el=>[el.clientWidth,el.scrollWidth,...[...el.querySelectorAll('*')].filter(x=>x.scrollWidth>x.clientWidth+1&&x.clientWidth).map(x=>x.tagName+'.'+x.className)]);
+   assert(overflow[1]<=overflow[0]+1,JSON.stringify([width,overflow]));
+  }
+  await page.keyboard.press('Escape');
+  await page.locator('#server-firmware').click();
+  await body.getByText(/fwupdmgr is not installed/).waitFor();
+  assert.equal(await body.locator('article').count(),0);
+  await page.keyboard.press('Escape');
+  assert.equal(calls,2);
+ }finally{
+  await page.unroute(path,handler);
+  await page.setViewportSize({width:1440,height:1000});
+  await page.goto(new URL('/#activity',page.url()).href);
+ }
+};

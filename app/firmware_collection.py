@@ -10,6 +10,7 @@ It performs no I/O, persistence, refresh, staging or installation.
 from __future__ import annotations
 
 import time
+from collections import Counter
 from typing import Any
 
 from . import firmware_inventory
@@ -34,6 +35,7 @@ REASONS = {
     'invalid_json': 'fwupdmgr returned invalid JSON',
     'malformed_output': 'fwupdmgr JSON has no device list',
     'failed': 'fwupdmgr failed',
+    'inconsistent': 'Device and update listings are incomplete or disagree. Check connected devices and retry',
 }
 
 
@@ -54,6 +56,30 @@ def _section(raw: Any) -> dict[str, Any]:
     return {'status': status, 'exit_code': code, 'payload': None}
 
 
+def _consistent(devices, updates):
+    """Live listings must agree on identity before showing any release."""
+    rows = [firmware_inventory.normalize_device(d) for d in devices['Devices']]
+    if not all(rows) or len(rows) > firmware_inventory.MAX_DEVICES:
+        return False
+    counts = Counter(d['device_id'] for d in rows)
+    indexed = {d['device_id']: d for d in rows}
+    seen = set()
+    for raw in updates['Devices']:
+        candidate = firmware_inventory.normalize_device(raw)
+        if not candidate or candidate['malformed'] or not candidate['releases']:
+            return False
+        key = candidate['device_id']
+        if not key or counts[key] != 1 or key in seen or len(candidate['releases']) != len(raw['Releases']):
+            return False
+        seen.add(key)
+        current = indexed[key]
+        if any(candidate[k] and current[k] and candidate[k] != current[k] for k in ('plugin', 'version')):
+            return False
+        if candidate['guids'] and current['guids'] and set(candidate['guids']).isdisjoint(current['guids']):
+            return False
+    return True
+
+
 def summarize(report: Any, *, now: float | None = None) -> dict[str, Any]:
     """Classify one live bridge report. ``observed_at`` is the controller's receipt
     time, so a skewed target clock cannot make the result look fresh."""
@@ -67,6 +93,8 @@ def summarize(report: Any, *, now: float | None = None) -> dict[str, Any]:
         updates = _section(report.get('updates')) if tool_present else {'status': 'missing_tool', 'exit_code': None, 'payload': None}
     collected = devices['status'] == 'ok'
     status = 'missing_tool' if tool_present is False else devices['status']
+    if collected and updates['status'] == 'ok' and not _consistent(devices['payload'], updates['payload']):
+        updates = {**updates, 'status': 'inconsistent'}
     classification = firmware_inventory.classify_collection({
         'tool_present': tool_present is not False,
         'exit_code': 0 if collected else (devices['exit_code'] or 1),
@@ -78,7 +106,7 @@ def summarize(report: Any, *, now: float | None = None) -> dict[str, Any]:
     # Defense in depth: a release URI can carry credentials or tokens, so none is
     # returned even when an older or altered target sends one.
     for device in classification['devices']:
-        for release in device.get('releases', []):
+        for release in device['releases'] + device['available_releases']:
             release['uri'] = None
     return {
         'provider': 'fwupd',

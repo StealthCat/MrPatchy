@@ -89,6 +89,43 @@ def test_only_allowlisted_public_fields_cross_the_bridge_or_reach_the_api(monkey
     assert result['classification']['devices'][0]['status'] == 'update_available'
 
 
+def test_staged_uefi_update_with_hidden_updatability_is_pending(monkeypatch):
+    device = {'DeviceId': 'db', 'Version': '2011', 'UpdateState': 4,
+              'Flags': ['supported', 'needs-reboot', 'updatable-hidden', 'signed-payload']}
+    report = collect(monkeypatch, **{'get-devices': (json.dumps({'Devices': [device]}), '', 0),
+                                     'get-updates': ('', '', 2)})
+    result = fc.summarize(report)['classification']
+    assert result['status'] == result['devices'][0]['status'] == 'pending_activation'
+    assert result['devices'][0]['update_state'] == 'needs-reboot'
+
+
+def test_updates_are_distinct_from_history_and_retain_public_evidence(monkeypatch):
+    device = json.loads(private_listing())['Devices'][0]
+    device['UpdateState'] = 2
+    updates = dict(device, Releases=[{'ReleaseId': '42', 'Version': '3', 'Protocol': 'uefi',
+                                      'Urgency': 'high', 'Flags': ['trusted-metadata']}])
+    report = collect(monkeypatch, **{'get-devices': (json.dumps({'Devices': [device]}), '', 0),
+                                     'get-updates': (json.dumps({'Devices': [updates]}), '', 0)})
+    row = fc.summarize(report)['classification']['devices'][0]
+    assert row['update_state'] == 'success'
+    assert row['releases'][0]['version'] == '2.0'
+    release, = row['available_releases']
+    assert (release['version'], release['release_id'], release['protocol']) == ('3', '42', 'uefi')
+    assert release['flags'] == ['trusted-metadata']
+
+
+@pytest.mark.parametrize('changes', [{'DeviceId': None}, {'Guid': ['other']}, {'Version': 'new'},
+                                     {'Releases': [{}]}, {'Releases': [None]}])
+def test_ambiguous_update_is_unknown(monkeypatch, changes):
+    listing = private_listing()
+    candidate = dict(json.loads(listing)['Devices'][0], **changes)
+    for rows in ([candidate], [candidate, candidate]):
+        report = collect(monkeypatch, **{'get-devices': (listing, '', 0),
+                                         'get-updates': (json.dumps({'Devices': rows}), '', 0)})
+        row = fc.summarize(report)['classification']['devices'][0]
+        assert row['status'] == 'stale_unknown' and not row['available_releases']
+
+
 def test_controller_drops_release_uris_from_an_unprojected_target():
     payload = json.loads(private_listing())
     report = {'version': 1, 'tool_present': True,
