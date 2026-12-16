@@ -8,7 +8,7 @@ module.exports=async page=>{
  const handler=route=>{
   assert.equal(route.request().method(),'GET');
   calls++;
-  return route.fulfill({json:{observed_at:1800000000,collection:calls===1?{}:{reason:'fwupdmgr is not installed'},classification:{devices:calls===1?[device]:[]}}});
+  return route.fulfill({json:{observed_at:1800000000,collection:calls===1?{}:{reason:'fwupdmgr is not installed'},classification:{devices:calls===1?[device,{...device,status:'pending_activation',update_state:'needs-reboot',available_releases:[]}]:[]}}});
  };
  await page.route(path,handler);
  try{
@@ -20,6 +20,8 @@ module.exports=async page=>{
   await body.getByText('Release details').click();
   assert.match(await body.innerText(),/2\.0 · lvfs · high urgency/);
   assert.doesNotMatch(await body.innerText(),/9\.99/);
+  assert.match(await body.innerText(),/Reboot required to activate/);
+  assert.match(await body.innerText(),/Pending activation/);
   assert.equal(await body.locator('img').count(),0);
   for(const width of [1440,768,320]){
    await page.setViewportSize({width,height:740});
