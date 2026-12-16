@@ -95,6 +95,39 @@ def resolve(cfg,inv,additions=()):
     if any(x['action']=='remove' and x['package'].split(':')[0] in essential for x in transaction):raise ValueError('Release transaction removes a required management/essential package')
     return transaction
 
+def pending_updates(identifier,inv):
+    """Exact pending-update transaction of the installed release (#3197).
+
+    Resolved centrally from the same signed metadata as patch candidates; the
+    target is not asked to resolve anything during planning.
+    """
+    root,cfg=apt.prepare('release-current-'+identifier,inv)
+    try:
+        apt.update(cfg)
+        return parse_transaction(apt.run(cfg,['apt-get','-s','dist-upgrade']))
+    finally:
+        shutil.rmtree(root,ignore_errors=True)
+
+AUTHORIZATION='One GO authorizes this release transition, package additions/removals, the displayed configuration edits, service restarts, reboot and one snapshot rollback. Unexpected state stops for recovery.'
+PREREQUISITE_AUTHORIZATION=('One GO authorizes the steps listed under "Before the upgrade" on the installed release, then this release transition, '
+    'package additions/removals, the displayed configuration edits, service restarts, the final reboot and one snapshot rollback to the system as it was before the first step. '
+    'Unexpected state stops for recovery.')
+
+def prerequisite_steps(identifier,inv,target,reboot_required):
+    """Pending work on the installed release becomes reviewed plan steps instead of a blocker (#3197).
+
+    Ubuntu's upgrader refuses to start with pending updates, so they are
+    installed first at exactly the reviewed versions, followed by a reboot. A
+    Debian release transaction already supersedes pending updates, so only a
+    pending reboot is planned there.
+    """
+    updates=pending_updates(identifier,inv) if target['distribution']=='ubuntu' else []
+    if any(row['action']!='install' for row in updates):
+        raise ValueError('Pending updates on the installed release would remove packages; apply them through patching before release planning')
+    if len(updates)>500:raise ValueError('More than 500 updates are pending on the installed release; apply them through patching before release planning')
+    if updates:return [{'step':'updates','packages':updates},{'step':'reboot'}]
+    return [{'step':'reboot'}] if reboot_required else []
+
 class LimitedReader:
     def __init__(self,stream):self.stream=stream;self.total=0
     def read(self,n=-1):
@@ -405,13 +438,15 @@ def build(s,host,identifier,frozen=None):
     plan={'format':1,'host_id':host.id,'target':inspection['target'],'created':time.time(),'expires':time.time()+86400,
           'runner_sha256':inspection['runner_sha256'],'ai_model':checked['model'] if checked else config(s)['ai_model'],'inventory_hash':inspection['fingerprint'],'blockers':list(inspection['blockers']),'warnings':['Service starts are temporarily deferred with policy-rc.d until configuration validation; the final reboot starts services.'],
           'services':inspection.get('services',[]),'execution_files':inspection['execution_files'],'sources':{},'transaction':[],'configs':[],'edits':[],'reviews':[],'custom_validation':bool(inspection.get('custom_validator')),
-          'authorization':'One GO authorizes this release transition, package additions/removals, the displayed configuration edits, service restarts, reboot and one snapshot rollback. Unexpected state stops for recovery.'}
+          'prerequisites':[],'authorization':AUTHORIZATION}
     try:
         if not plan['target']:raise ValueError('No supported release path')
         packages=apt.installed(inv['status'])
         if any(p['held'] or p['dpkg_state']!='install ok installed' for p in packages):raise ValueError('Resolve held/broken packages before release planning')
         if inv.get('foreign_architectures'):raise ValueError('Multiarch release migrations require a dedicated adapter')
         if inv['architecture'] not in ('amd64','arm64'):raise ValueError('Autonomous release upgrades currently support amd64 and arm64')
+        plan['prerequisites']=prerequisite_steps(identifier,inv,plan['target'],inspection.get('reboot_required') is True)
+        if plan['prerequisites']:plan['authorization']=PREREQUISITE_AUTHORIZATION
         root,cfg,files,disabled,transaction=simulate(identifier,inv,plan['target'])
         plan.update(sources=files,transaction=transaction)
         plan['warnings'].append('AI reviews installed package-owned configuration files. Custom application files, databases and external volumes need a validated recovery/validation adapter; they are not automatically rewritten.')
@@ -567,7 +602,7 @@ def build(s,host,identifier,frozen=None):
     store(row,plan);row.state='blocked' if plan['blockers'] else 'ready';row.error='';s.commit()
     return {'plan_id':identifier,'state':row.state,'blockers':plan['blockers']}
 
-RECEIPT_PHASES={'accepted','snapshotting','upgrading','configuring','reboot_pending',
+RECEIPT_PHASES={'accepted','snapshotting','preparing','prepare_reboot_pending','prepared','upgrading','configuring','reboot_pending',
                 'rolling_back','rollback_reboot_pending','rolled_back','complete','recovery_required'}
 TRANSPORT_ERRORS=(OSError,RuntimeError,ValueError,ssh.paramiko.SSHException)
 
@@ -644,7 +679,7 @@ def execute(s,host,job):
             row.state=phase;s.commit();return {'outcome':phase,'release_plan':row.id}
         if phase=='recovery_required':raise RuntimeError(state.get('error','Release upgrade needs recovery'))
         if time.time()>=deadline:break
-        if phase in ('reboot_pending','rollback_reboot_pending'):
+        if phase in ('reboot_pending','rollback_reboot_pending','prepare_reboot_pending'):
             key=phase+':'+str(state.get('boot_before',''))
             health=job.payload.get('_release_health',{})
             if health.get('key')!=key:
@@ -661,6 +696,11 @@ def execute(s,host,job):
                     # A no-reboot rollback can finish with its reply lost; its receipt says so.
                     seen=ssh.call(host,{'action':'release-status','job_id':job.id},timeout=15)
                     if seen.get('state') in ('complete','rolled_back'):state=seen;continue
+                elif phase=='prepare_reboot_pending':
+                    # Reviewed prerequisite reboot (#3197). The target continues only after it sees
+                    # the new boot, and only once; an early or repeated call starts nothing.
+                    resumed=ssh.call(host,{'action':'release-continue','job_id':job.id},timeout=120)
+                    if resumed.get('state')!='prepare_reboot_pending':state=resumed;continue
                 else:
                     completed=ssh.call(host,{'action':'release-verify','job_id':job.id},timeout=600)
                     if completed.get('state')=='complete':state=completed;continue

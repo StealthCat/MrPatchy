@@ -151,13 +151,14 @@ def inspection():
     if not Path('/run/systemd/system').is_dir():blockers.append('A systemd host is required')
     if shutil.disk_usage('/').free<8*1024**3:blockers.append('At least 8 GiB free on / is required')
     if shutil.disk_usage('/boot').free<512*1024**2:blockers.append('At least 512 MiB free on /boot is required')
-    services=[]
+    services=[];reboot_required=False
     try:
         services=service_inventory(b.run(['systemctl','list-units','--type=service','--state=running','--no-legend','--plain'],timeout=30))
         if b.run(['dpkg','--audit'],timeout=30).strip():blockers.append('dpkg reports unfinished package configuration')
         health=b.handle({'action':'health'})
         if health['failed_units'] or not health['collector_active']:blockers.append('Resolve failed services before a release upgrade')
-        if health.get('reboot_required'):blockers.append('Reboot pending updates before preparing a release upgrade')
+        # A pending reboot is not a blocker: the plan carries it as a reviewed prerequisite step (#3197).
+        reboot_required=bool(health.get('reboot_required'))
     except Exception:blockers.append('Unable to verify package/service health')
     try:
         recovery=b.recovery_hook('probe','release-upgrade')
@@ -175,7 +176,7 @@ def inspection():
     except Exception:owners=None
     try:automatic=automatic_packages()
     except Exception:automatic=None
-    return {'service_packages':owners,'automatic':automatic,'inventory':inv,'fingerprint':fingerprint(inv),'target':destination,'blockers':blockers,'custom_validator':custom_validator(),'services':services,'execution_files':files,'boot_id':b.boot_id(),'runner_sha256':digest(Path(__file__).read_bytes())}
+    return {'service_packages':owners,'automatic':automatic,'inventory':inv,'fingerprint':fingerprint(inv),'target':destination,'blockers':blockers,'custom_validator':custom_validator(),'services':services,'execution_files':files,'boot_id':b.boot_id(),'runner_sha256':digest(Path(__file__).read_bytes()),'reboot_required':reboot_required}
 
 def package_md5(data=b''):
     # Local package format only. Try the explicit flag first on vendor backports.
@@ -216,8 +217,35 @@ def read_state(identifier):
 def save(folder,state):
     state['updated']=time.time();bridge().atomic(folder/'state.json',canonical(state))
 
-def validate_plan(plan):
-    if plan.get('format')!=1 or plan.get('expires',0)<time.time():raise ValueError('Release plan expired or unsupported')
+PACKAGE_NAME=re.compile(r'[a-z0-9][a-z0-9+.-]{1,127}')
+PACKAGE_VERSION=re.compile(r'[A-Za-z0-9.+:~-]{1,200}')
+
+def prerequisites(plan):
+    """Reviewed steps that run on the installed release before the transition (#3197).
+
+    Only two shapes exist: a reboot, or pending updates followed by a reboot.
+    Updates are an exact install-only transaction pinned to reviewed versions.
+    Returns ``(updates, reboot)``; anything else is refused before any change.
+    """
+    steps=plan.get('prerequisites',[])
+    if not isinstance(steps,list) or any(not isinstance(step,dict) for step in steps):raise ValueError('Unsupported release prerequisites')
+    names=[step.get('step') for step in steps]
+    if names not in ([],['reboot'],['updates','reboot']):raise ValueError('Unsupported release prerequisites')
+    if any(set(step)!=({'step','packages'} if step['step']=='updates' else {'step'}) for step in steps):raise ValueError('Unsupported release prerequisites')
+    updates=steps[0]['packages'] if names[:1]==['updates'] else []
+    if names[:1]==['updates']:
+        if (not isinstance(updates,list) or not 0<len(updates)<=500 or any(
+                not isinstance(row,dict) or set(row)!={'action','package','version'} or row['action']!='install'
+                or not isinstance(row['package'],str) or not PACKAGE_NAME.fullmatch(row['package'])
+                or not isinstance(row['version'],str) or not PACKAGE_VERSION.fullmatch(row['version']) for row in updates)
+                or updates!=sorted(updates,key=lambda x:(x['package'],x['action'],x['version']))
+                or len({row['package'] for row in updates})!=len(updates)):
+            raise ValueError('Unsupported release prerequisites')
+    return updates,bool(names)
+
+def validate_plan(plan,expiry=True):
+    # Expiry gates the start. A plan whose reviewed prerequisite reboot has already run continues without it.
+    if plan.get('format')!=1 or (expiry and plan.get('expires',0)<time.time()):raise ValueError('Release plan expired or unsupported')
     if len(canonical(plan))>3_000_000:raise ValueError('Release plan too large')
     if plan.get('blockers'):raise ValueError('Blocked release plan')
     if plan.get('runner_sha256')!=digest(Path(__file__).read_bytes()):raise ValueError('Release runner changed since planning')
@@ -227,6 +255,7 @@ def validate_plan(plan):
     for edit in plan['edits']:
         if not allowed_config(edit['path']) or len(edit['after'].encode())>131072:raise ValueError('Invalid configuration edit')
     for name in plan['sources']:bridge().repo_path(name)
+    prerequisites(plan)
     addition_names(plan)
     expected=plan.get('services_after',[])
     if not isinstance(expected,list) or len(expected)>256 or any(not isinstance(unit,str) or not re.fullmatch(UNIT_NAME,unit) for unit in expected):
@@ -245,9 +274,9 @@ def addition_names(plan):
         names.append(name)
     return names
 
-def check_drift(plan):
+def check_drift(plan,expected=None):
     inv=bridge().handle({'action':'inventory'})
-    if fingerprint(inv)!=plan['inventory_hash']:raise ValueError('Target inventory/repository/trust changed; regenerate and approve a new plan')
+    if fingerprint(inv)!=(expected or plan['inventory_hash']):raise ValueError('Target inventory/repository/trust changed; regenerate and approve a new plan')
     for entry in plan['configs']:
         path,info=safe_file(entry['path'])
         if digest(path.read_bytes())!=entry['sha256'] or [info.st_uid,info.st_gid,stat.S_IMODE(info.st_mode)]!=[entry['uid'],entry['gid'],entry['mode']]:raise ValueError('Configuration changed: '+entry['path'])
@@ -266,6 +295,20 @@ def start(req):
     try:bridge().run(['systemd-run','--unit=mrpatchy-release-'+req['job_id'],'--property=Type=exec','--property=TimeoutStartSec=infinity','/usr/bin/python3','-I',str(LIB/'release.py'),req['job_id']],timeout=30)
     except Exception:
         state['state']='recovery_required';state['error']='Service submission uncertain; inspect the target before reconciliation';save(folder,state);raise
+    return state
+
+def proceed(req):
+    """Continue an accepted job after its reviewed prerequisite reboot (#3197).
+
+    Only the observed new boot moves the receipt on, and only once: a repeated
+    or early call returns the current receipt and starts nothing.
+    """
+    identifier=req.get('job_id');folder=directory(identifier);state=read_state(identifier)
+    if state['state']!='prepare_reboot_pending' or state.get('boot_before')==bridge().boot_id():return state
+    state.update(state='prepared',boot_after=bridge().boot_id());save(folder,state)
+    try:bridge().run(['systemd-run','--unit=mrpatchy-release-continue-'+identifier,'--property=Type=exec','--property=TimeoutStartSec=infinity','/usr/bin/python3','-I',str(LIB/'release.py'),identifier],timeout=30)
+    except Exception:
+        state['state']='recovery_required';state['error']='Service submission uncertain after the prerequisite reboot; inspect the target before reconciliation';save(folder,state);raise
     return state
 
 def command(args,folder,timeout=10800):
@@ -293,9 +336,13 @@ def validate_configs(plan,folder):
         if not custom_validator():raise ValueError('Custom validation hook changed or unavailable')
         command(['/etc/mrpatchy/release-validate','validate',str(folder/'plan.json')],folder,300)
 
-def schedule(folder,state,rollback=False):
-    state.update(state='rollback_reboot_pending' if rollback else 'reboot_pending',boot_before=bridge().boot_id());save(folder,state)
-    prefix='mrpatchy-release-rollback-reboot-' if rollback else 'mrpatchy-release-reboot-'
+REBOOT_TIMERS={'reboot_pending':'mrpatchy-release-reboot-','prepare_reboot_pending':'mrpatchy-release-prepare-reboot-',
+               'rollback_reboot_pending':'mrpatchy-release-rollback-reboot-'}
+
+def schedule(folder,state,rollback=False,prepare=False):
+    phase='rollback_reboot_pending' if rollback else 'prepare_reboot_pending' if prepare else 'reboot_pending'
+    state.update(state=phase,boot_before=bridge().boot_id());save(folder,state)
+    prefix=REBOOT_TIMERS[phase]
     bridge().run(['systemd-run','--unit='+prefix+state['job'],'--on-active=15s','/usr/bin/systemctl','reboot'],timeout=30)
     return state
 
@@ -306,8 +353,8 @@ def rollback(identifier):
     plan=json.loads((folder/'plan.json').read_text());check_execution_files(plan)
     # Cancel an outstanding normal reboot before touching the snapshot. A new,
     # distinct timer is used if the rollback adapter requires a reboot.
-    if state['state']=='reboot_pending' and state.get('boot_before')==bridge().boot_id():
-        unit='mrpatchy-release-reboot-'+identifier+'.timer'
+    if state['state'] in ('reboot_pending','prepare_reboot_pending') and state.get('boot_before')==bridge().boot_id():
+        unit=REBOOT_TIMERS[state['state']]+identifier+'.timer'
         timers=bridge().run(['systemctl','list-timers','--all','--no-legend','--plain',unit],timeout=30)
         if unit in timers.split():bridge().run(['systemctl','stop',unit],timeout=30)
     state.update(state='rolling_back',rollback_attempted=True);save(folder,state)
@@ -329,18 +376,64 @@ def remove_service_guard():
     try:os.fsync(fd)
     finally:os.close(fd)
 
+def install_updates(rows,folder):
+    """Install exactly the reviewed pending updates of the installed release (#3197).
+
+    The pinned transaction is simulated first and must equal the approval: no
+    removal, no other version and no unreviewed addition. Nothing else changes.
+    """
+    before=installed_versions()
+    automatic={p['Package'] for p in records(EXTENDED_STATES_PATH.read_text() if EXTENDED_STATES_PATH.exists() else '')
+               if p.get('Auto-Installed')=='1' and p.get('Package')}
+    command(['apt-get','-o','APT::Update::Error-Mode=any','update'],folder,1800)
+    args=['--no-remove','install','--',*[row['package']+'='+row['version'] for row in rows]]
+    simulated=parse_transaction(bridge().bounded(['apt-get','-s',*args],env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'},timeout=300)[0])
+    if simulated!=rows:raise ValueError('Pending updates differ from the reviewed list; prepare a new plan')
+    command(['apt-get','-y','-o','Dpkg::Options::=--force-confold',*args],folder,3600)
+    after=installed_versions();approved={row['package']:row['version'] for row in rows}
+    if (any(after.get(name)!=version for name,version in approved.items())
+            or any(after.get(name)!=version for name,version in before.items() if name not in approved)
+            or any(name not in approved for name in after.keys()-before.keys())):
+        raise ValueError('Installed packages do not match the reviewed pending updates')
+    # Pinned installs would otherwise mark upgraded dependencies as manually installed.
+    auto=sorted((automatic | (after.keys()-before.keys())) & after.keys())
+    if auto:command(['apt-mark','auto','--',*auto],folder,120)
+
 def run_upgrade(identifier):
     folder=directory(identifier);state=read_state(identifier);plan=json.loads((folder/'plan.json').read_text())
-    if state['state']!='accepted':raise RuntimeError('Refusing to replay a release upgrade')
+    if state['state'] not in ('accepted','prepared'):raise RuntimeError('Refusing to replay a release upgrade')
     guarded=False
     try:
-        validate_plan(plan);check_drift(plan)
-        check=inspection()
-        if check['blockers']:raise ValueError('; '.join(check['blockers']))
-        state['state']='snapshotting';save(folder,state)
-        snapshot=bridge().recovery_hook('snapshot',identifier).get('snapshot')
-        if not isinstance(snapshot,str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,100}',snapshot):raise ValueError('Invalid recovery snapshot')
-        state.update(snapshot=snapshot,state='upgrading');save(folder,state)
+        if state['state']=='accepted':
+            validate_plan(plan);check_drift(plan)
+            updates,reboot=prerequisites(plan)
+            check=inspection()
+            if check['blockers']:raise ValueError('; '.join(check['blockers']))
+            if check.get('reboot_required') and not reboot:raise ValueError('A reboot became pending after planning; prepare a new plan')
+            state['state']='snapshotting';save(folder,state)
+            snapshot=bridge().recovery_hook('snapshot',identifier).get('snapshot')
+            if not isinstance(snapshot,str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,100}',snapshot):raise ValueError('Invalid recovery snapshot')
+            state['snapshot']=snapshot
+            if reboot:
+                # Reviewed prerequisites (#3197) run after the snapshot, so the one rollback restores the original system.
+                state['state']='preparing';save(folder,state)
+                if updates:install_updates(updates,folder)
+                if bridge().run(['dpkg','--audit'],timeout=60).strip():raise ValueError('dpkg audit failed after the pending updates')
+                health=bridge().handle({'action':'health'})
+                if health['failed_units'] or not health['collector_active']:raise ValueError('Services not healthy after the pending updates')
+                # Bind the prepared system: the transition continues only from exactly this inventory.
+                state['prepared_hash']=fingerprint(bridge().handle({'action':'inventory'}))
+                schedule(folder,state,prepare=True)
+                return
+        else:
+            # Second start, after the reviewed prerequisite reboot was observed by proceed().
+            validate_plan(plan,expiry=False)
+            if not isinstance(state.get('prepared_hash'),str) or not state.get('snapshot'):raise ValueError('Prerequisite receipt is incomplete')
+            check_drift(plan,state['prepared_hash'])
+            check=inspection()
+            if check['blockers']:raise ValueError('; '.join(check['blockers']))
+            if check.get('reboot_required'):raise ValueError('A reboot is still pending after the prerequisite reboot')
+        state['state']='upgrading';save(folder,state)
         # Defer maintainer-script service starts until the reviewed configuration is installed.
         policy=SERVICE_POLICY_PATH
         with policy.open('xb') as stream:

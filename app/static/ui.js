@@ -69,7 +69,24 @@ window.PatchyUI=(()=>{
   const label=upgradeLabel(h);
   return label?String(h.name)+' \u2b06 '+label:h.name;
  }
- function upgradeBadge(h){const label=upgradeLabel(h);return label?` <span class="upgrade-badge" role="img" aria-label="${esc(label)}" title="${esc(label)}">⬆</span>`:'';}
+ // ``labelled`` adds the words beside the glyph where a server is the subject of the page or card (#3196).
+ function upgradeBadge(h,labelled){const label=upgradeLabel(h);return label?` <span class="upgrade-badge${labelled?' upgrade-badge-labelled':''}" role="img" aria-label="${esc(label)}" title="${esc(label)}">⬆${labelled?' Upgrade available':''}</span>`:'';}
+ // Report-only upgrade state of one server (#3196). Only the server's own status asserts 'available'.
+ // 'unverified' and 'not_offered' describe an Ubuntu path whose offer is unchecked, unverifiable or
+ // withheld; nothing is inferred here, and other distributions keep their own report.
+ const UPGRADE_NAMES={ubuntu:'Ubuntu',debian:'Debian',fedora:'Fedora',rhel:'RHEL',almalinux:'AlmaLinux'};
+ function upgradeState(h){
+  const u=h&&h.os_upgrade;
+  if(!u||typeof u!=='object')return '';
+  if(u.status==='available')return 'available';
+  if(u.distribution!=='ubuntu'||typeof u.from_version!=='string'||typeof u.to_version!=='string')return '';
+  return u.status==='not_offered'?'not_offered':['supported','unknown'].includes(u.status)?'unverified':'';
+ }
+ // Plain text such as "Ubuntu 22.04 → 24.04.3"; callers escape it.
+ function upgradeRoute(h){
+  const u=h.os_upgrade,kind=String(u.distribution??'');
+  return `${Object.hasOwn(UPGRADE_NAMES,kind)?UPGRADE_NAMES[kind]:kind} ${u.from_version} → ${u.offered_version||u.to_version}`;
+ }
  // Recorded command output: plain text in a scrollable monospace block that keeps
  // whitespace and column alignment. The leading newline protects output that starts
  // with a line break from the HTML parser's first-newline removal inside <pre>.
@@ -77,5 +94,5 @@ window.PatchyUI=(()=>{
  // The textarea fallback (non-secure origins) is appended inside the output block: content outside an open modal dialog is inert and cannot be selected.
  async function copyText(text,host){if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(text);return;}const area=document.createElement('textarea');area.value=text;area.setAttribute('readonly','');area.style.position='fixed';area.style.opacity='0';(host||document.body).append(area);area.select();try{if(!document.execCommand('copy'))throw Error('Copy unavailable');}finally{area.remove();}}
  document.addEventListener('click',async event=>{const button=event.target.closest&&event.target.closest('[data-copy-output]');if(!button)return;const box=button.closest('.command-output');const pre=box&&box.querySelector('pre');const status=box&&box.querySelector('.command-output-status');if(!pre)return;try{await copyText(pre.textContent,box);if(status)status.textContent='Output copied.';}catch(error){if(status)status.textContent='Copy failed. Select the output and copy it manually.';}});
- return {esc,icon,mascot,portrait,heading,empty,error,loading,enrollment,pages,sectionNavigation,endpoint,upgradeBadge,upgradeLabel,upgradeOption,commandOutput};
+ return {esc,icon,mascot,portrait,heading,empty,error,loading,enrollment,pages,sectionNavigation,endpoint,upgradeBadge,upgradeLabel,upgradeOption,upgradeState,upgradeRoute,commandOutput};
 })();
