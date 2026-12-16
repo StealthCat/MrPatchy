@@ -32,7 +32,7 @@ async function serverWorkspace(revision,quiet=false){
  const previous=quiet && tab==='overview' && root.querySelector('#server-workspace-select')?.value===id
   ? root.querySelector('#server-tab-body') : null;
  root.innerHTML=`<div class="server-back"><a href="#servers">← All servers</a><label>Server<select id="server-workspace-select" aria-label="Switch server">${hosts.map(item=>`<option value="${esc(item.id)}" ${item.id===id?'selected':''}>${esc(item.name)}</option>`).join('')}</select></label></div>`+
- heading(esc(h.name)+PatchyUI.upgradeBadge(h),esc(`${PatchyUI.endpoint(h.address,h.port)} · ${h.architecture||'Architecture not reported'}`),`<span>${badge(h.state)}</span>`+(isAdmin()&&!h.deleted_at&&tab!=='settings'?`<a class="button" href="${serverLink(id,'settings')}">Server settings</a><details class="lifecycle-actions"><summary>Server actions</summary><div class="actions"><button data-host-lifecycle="${esc(h.id)}">${h.enabled===false?'Enable':'Disable'} server</button><button data-host-delete="${esc(h.id)}">Delete server</button></div></details>`:''))+
+ heading(esc(h.name)+PatchyUI.upgradeBadge(h,true),esc(`${PatchyUI.endpoint(h.address,h.port)} · ${h.architecture||'Architecture not reported'}`),`<span>${badge(h.state)}</span>`+(isAdmin()&&!h.deleted_at&&tab!=='settings'?`<a class="button" href="${serverLink(id,'settings')}">Server settings</a><details class="lifecycle-actions"><summary>Server actions</summary><div class="actions"><button data-host-lifecycle="${esc(h.id)}">${h.enabled===false?'Enable':'Disable'} server</button><button data-host-delete="${esc(h.id)}">Delete server</button></div></details>`:''))+
  (inactive?`<div class="notice">${h.deleted_at?'Deleted from the managed fleet. Local SSH credentials were removed; these records are retained for review.':'Management disabled. Polling, queued operations, scheduled work and host AI requests are suspended. Existing remote agents and services continue running.'}</div>`:'')+
  `<nav class="server-tabs section-navigation" aria-label="Server sections">${PatchyUI.sectionNavigation(tabs,tab,key=>serverLink(id,key),['overview','packages','findings','security','settings'],SERVER_SECTION_GROUPS)}</nav><section id="server-tab-content" aria-label="${entry[1]}"><h2>${entry[1]}</h2><div id="server-tab-body">${PatchyUI.loading()}</div></section>${isAdmin()&&!['startup','findings'].includes(tab)?'<section id="server-ai-policy" class="card"></section>':''}`;
  root.querySelector('.heading').classList.add('server-workbench-heading');
@@ -154,6 +154,8 @@ async function serverOverview(revision,{root,hostId,previous}){
   $('#breadcrumb').textContent+=' / '+label;
   document.title=label+' · '+document.title;
  }
+ // The upgrade notice offers the same reviewed planning dialog as Servers → Manage; it starts nothing itself.
+ root.addEventListener('click',event=>{if(event.target.closest&&event.target.closest('[data-plan-upgrade]')&&isAdmin()&&current())releasePanel(hostId);});
  root.innerHTML=`<nav class="overview-sections" aria-label="Overview pages">${sections.map(([key,label])=>`<a href="${serverLink(hostId,key==='summary'?'overview':'overview/'+key)}" ${key===section?'aria-current="page" class="active"':''}>${label}</a>`).join('')}</nav>`;
 
  // Each read owns its loading, failure and retry state. Keep the last completed
@@ -348,13 +350,16 @@ function serverOverviewDetails(data,hostId,section){
  const patching=`<section class="card"><h3>Patching status</h3><dl class="overview-job-counts">${serverFact('Running',jobs.running||0)}${serverFact('Queued',jobs.queued||0)}${serverFact('Recovery required',jobs.recovery_required||0)}</dl>${jobs.recovery_required?'<div class="notice" role="alert">Recovery is required. Review the operation outcome before starting more work.</div>':''}<p>Last repository check: ${date(h.last_repo)}</p>${h.repo_error?`<div class="notice">${esc(h.repo_error)}</div>`:''}${last_patch?`<p>Most recently submitted patch: ${badge(last_patch.state)} · ${date(last_patch.created)}</p>`:'<p class="help">No patch operations recorded yet.</p>'}<p class="help">Submission is not verified installation. Review operation outcomes and recovery holds before retrying work.</p><a href="${serverLink(hostId,'patching')}" class="button">View patching timeline →</a></section>${rebootCard}`;
  const route=h.os_upgrade?.status==='supported'&&['rhel','almalinux','fedora'].includes(h.os_upgrade.distribution)
   ?`<details class="card upgrade-path"><summary>Distribution upgrade path · offer unverified</summary><p>${esc(h.os_upgrade.message)}</p><p>Inventory collected ${esc(date(h.os_upgrade.checked))}. Mr Patchy does not start this upgrade.</p></details>`:'';
- const upgradeNotice=PatchyUI.upgradeLabel(h)?`<div class="notice upgrade-notice" role="status"><strong>${esc(PatchyUI.upgradeLabel(h))}</strong><details><summary>Upgrade details</summary>
-  <p>${esc(h.os_upgrade.message||'A distribution upgrade is available.')}</p>
-  <dl class="server-facts">${serverFact('Inventory collected',date(h.os_upgrade.checked))}
-  ${h.os_upgrade.offer_checked?serverFact('Offer checked',date(h.os_upgrade.offer_checked)):''}
-  ${h.os_upgrade.offered_version?serverFact('Offered release',h.os_upgrade.offered_version):''}</dl>
-  <p>This report starts no upgrade. ${isAdmin()?'To review a plan, open Servers → Manage → Plan distribution upgrade.':'An administrator can review the upgrade plan.'}</p>
- </details></div>`:'';
+ // Distribution upgrade status (#3196): stated in full, with the plan action for administrators. An Ubuntu
+ // path whose offer is unchecked, unverifiable or withheld is explained without claiming availability.
+ const upgradeState=PatchyUI.upgradeState(h),upgrade=h.os_upgrade||{};
+ const upgradeFacts=`<p class="help upgrade-facts">${[['Inventory collected',upgrade.checked?date(upgrade.checked):''],['Offer checked',upgrade.offer_checked?date(upgrade.offer_checked):''],['Offered release',upgrade.offered_version]].filter(([,value])=>value).map(([label,value])=>`${label}: ${esc(value)}`).join(' · ')}</p>`;
+ const planUpgrade=isAdmin()?'<div class="actions"><button type="button" class="primary" data-plan-upgrade>Plan distribution upgrade</button></div>':'';
+ const upgradeNotice=upgradeState==='available'
+  ?`<section class="notice upgrade-notice" role="status" data-upgrade-state="available"><h3>Distribution upgrade available · ${esc(PatchyUI.upgradeRoute(h))}</h3><p>${esc(upgrade.message||'A distribution upgrade is available.')}</p>${upgradeFacts}<p class="help">This report starts no upgrade. ${isAdmin()?'A plan lists every package, configuration and reboot step for one go/no-go decision.':'An administrator can review the upgrade plan.'}</p>${planUpgrade}</section>`
+  :upgradeState
+  ?`<section class="card upgrade-offer" data-upgrade-state="${upgradeState}"><h3>Distribution upgrade path · ${upgradeState==='not_offered'?'not offered yet':'offer not verified'}</h3><p><strong>${esc(PatchyUI.upgradeRoute(h))}</strong></p><p>${esc(upgrade.message||'')}</p>${upgradeFacts}<p class="help">An upgrade is reported as available only after Ubuntu's own check confirms the offer for this server. The check runs with each repository check${upgradeState==='not_offered'?'.':' and again when a plan is prepared.'} This report starts no upgrade.</p>${upgradeState==='unverified'?planUpgrade:''}</section>`
+  :'';
  return `${h.error?`<div class="notice">${esc(h.error)}</div>`:''}${upgradeNotice}${route}<div class="server-overview-page" data-overview-section="${section}">${section==='summary'?summary:section==='system'?details:patching}</div>`;
 
 }

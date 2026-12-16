@@ -601,6 +601,15 @@ button.danger { border-color: var(--red); color: var(--red); }
 .known-good-candidates td small { display:block; }
 .known-good-candidates td { overflow-wrap:anywhere; }
 .upgrade-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 6px; font-size: 12px; line-height: 18px; background: #274a40; color: #a8efd3; border: 1px solid #b5cdd91f; vertical-align: middle; }
+.upgrade-badge-labelled { padding: 2px 9px; font-size: 12px; font-weight: 650; letter-spacing: 0; white-space: nowrap; }
+.server-card-upgrade { margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.server-card-upgrade .upgrade-badge { margin-left: 0; }
+.upgrade-notice { white-space: normal; font-size: 13px; }
+.upgrade-notice h3 { margin: 0 0 6px; font-size: 15px; color: #f6e3bd; }
+.upgrade-notice p { margin: 0 0 10px; }
+.upgrade-notice .actions { margin: 4px 0 0; }
+.upgrade-offer h3 { margin-top: 0; }
+.fleet-upgrades { border-left: 3px solid var(--mint); }
 .app-coverage-grid { margin:16px 0 0; }
 .app-coverage { min-width:0; }
 .app-coverage h3 { margin:0 0 12px; }

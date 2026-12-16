@@ -6,7 +6,7 @@ const startupViewContext=new Map();
 const historyViewContext=new Map();
 const activityViewContext=new Map();const investigationListAddress=new Map();let investigationFilterFocus=null;
 const fleetReviewContext={q:'',filter:'attention',offset:0};
-const directoryDefaults={q:'',state:'all',ai:'all',sort:'default',offset:0};
+const directoryDefaults={q:'',state:'all',ai:'all',upgrade:'all',sort:'default',offset:0};
 const serverListContext={...directoryDefaults};
 let csrf='',hosts=[],selected='',page='overview',toastTimer,modalRevision=0,releaseRequest=0,renderRevision=0,sessionRevision=0,currentUser=null;
 const date=t=>t?new Date(t*1000).toLocaleString():'Not yet';
@@ -283,6 +283,7 @@ async function overview(revision=renderRevision){
   const integrityCount=integrityRows().length;
   content=`<div class="stats">${stat('Recent contact',recent,'No stored integrity findings; not readiness','servers','accent','#overview/recent')}${stat('Servers to review',attention,'Contact gaps or stored findings','investigations',attention?'warn':'','#overview/review')}${stat('Updates available',d.updates,esc(d.packages.toLocaleString())+' installed package records','packages','','#updates')}${stat('Past patch deadline',d.overdue,'Based on configured priority deadlines','schedules',d.overdue?'warn':'')}</div>
    <div class="quick-links" aria-label="Fleet shortcuts"><a href="#overview/review">${PatchyUI.icon('servers')} Review server attention ${PatchyUI.icon('arrow')}</a><a href="#updates">${PatchyUI.icon('packages')} Review updates</a><a href="#investigations">${PatchyUI.icon('investigations')} Investigate behaviors</a><a href="#schedules" data-admin>${PatchyUI.icon('schedules')} Plan patching</a></div>
+   ${fleetUpgradeCard(snapshot)}
    <div class="fleet-summary-grid"><section class="card fleet-reading"><div class="card-head"><h2>Review queue</h2><a class="mint" href="#overview/review">Review servers →</a></div><dl class="fleet-review-facts"><div><dt>Stored integrity findings</dt><dd><a class="mint" href="#overview/findings" aria-label="${integrityCount} stored integrity findings across enabled servers">${integrityCount}</a></dd></div><div><dt>Behaviors awaiting trust</dt><dd>${esc(d.investigations)}</dd></div><div><dt>Disabled servers</dt><dd><a class="mint" href="#overview/disabled" aria-label="${disabled} disabled servers">${disabled}</a></dd></div></dl><p class="help">Counts are observations, not confirmed attacks. A vulnerable version or AI opinion alone does not authorize containment.</p><a href="#overview/monitoring" class="mint">Understand collection & coverage →</a></section>
    <section class="card fleet-reading"><div class="card-head"><h2>Servers needing review</h2></div>
     ${attention ? `<ul class="attention-preview">${observations.filter(row=>!['recent','disabled'].includes(row.kind)).slice(0,3).map(row=>`<li><a href="${serverLink(row.host.id)}">${esc(row.host.name)}${PatchyUI.upgradeBadge(row.host)}</a><span>${esc(row.label)}</span></li>`).join('')}</ul><a class="mint" href="#overview/review">Review all ${attention} →</a>` : '<p class="help">No current contact gaps or stored findings among enabled servers.</p><a class="mint" href="#overview/monitoring">Review monitoring coverage →</a>'}
@@ -484,6 +485,7 @@ async function servers(revision=renderRevision,quiet=false){
   <label>Find a server<input id="server-list-search" type="search" placeholder="Name or address and port" value="${esc(state.q)}"></label>
   <label>Management<select id="server-list-state"><option value="all">All servers</option><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select></label>
   ${isAdmin()?'<label>Server AI<select id="server-list-ai"><option value="all">All servers</option><option value="paused">AI paused</option><option value="active">AI not paused</option></select></label>':''}
+  <label>Distribution upgrade<select id="server-list-upgrade"><option value="all">All servers</option><option value="available">Upgrade available</option><option value="unverified">Path not verified</option></select></label>
   <label>Sort by<select id="server-list-sort"><option value="default">Default order</option><option value="name">Name A–Z</option><option value="oldest">Oldest contact</option><option value="newest">Latest contact</option></select></label>
   <button id="server-list-clear">Reset filters</button></div>
   ${isAdmin()?'<p class="help">Server AI shows the saved pause setting. Global AI must also be enabled and configured.</p>':''}
@@ -494,29 +496,47 @@ async function servers(revision=renderRevision,quiet=false){
   <section class="card" id="saved-fleet-queries"></section>`;
  if(isAdmin())$('#manage-asset-groups').onclick=assetGroupManager;
  const sort=$('#server-list-sort');sort.value=state.sort;
- const search=$('#server-list-search'),filter=$('#server-list-state'),aiFilter=$('#server-list-ai');filter.value=state.state;
+ const search=$('#server-list-search'),filter=$('#server-list-state'),aiFilter=$('#server-list-ai'),upgradeFilter=$('#server-list-upgrade');filter.value=state.state;upgradeFilter.value=state.upgrade;
  // Only administrators receive ai_paused; never let a stale AI filter hide servers from other roles.
  if(!aiFilter)state.ai='all';else aiFilter.value=state.ai;
  const draw=()=>{
-  const q=state.q.trim().toLocaleLowerCase(),rows=hosts.filter(h=>(state.state==='all'||(state.state==='enabled'?h.enabled!==false:h.enabled===false))&&(state.ai==='all'||(state.ai==='paused')===(h.ai_paused===true))&&matchesServer(h,q,true));
+  const q=state.q.trim().toLocaleLowerCase(),rows=hosts.filter(h=>(state.state==='all'||(state.state==='enabled'?h.enabled!==false:h.enabled===false))&&(state.ai==='all'||(state.ai==='paused')===(h.ai_paused===true))&&(state.upgrade==='all'||serverUpgradeGroup(h)===state.upgrade)&&matchesServer(h,q,true));
   sortServers(rows,state.sort);
   const visible=pagedRows(state,rows,24,'#server-list');
   $('#server-list-count').textContent=rows.length+' matching of '+hosts.length+' managed servers. Status is the latest stored observation.';
   $('#server-list-cards').innerHTML=rows.length?`<div class="server-directory-grid">${visible.map(serverDirectoryCard).join('')}</div>`:empty(hosts.length?'No matching servers':'No servers enrolled yet',hosts.length?'Change or reset the filters to see your fleet.':'Add a server, prepare its target and verify installation before monitoring begins.');
-  $('#server-list-clear').disabled=!state.q&&state.state==='all'&&state.ai==='all'&&state.sort==='default'&&state.offset===0;
+  $('#server-list-clear').disabled=!state.q&&state.state==='all'&&state.ai==='all'&&state.upgrade==='all'&&state.sort==='default'&&state.offset===0;
  };
  search.oninput=()=>{state.q=search.value;state.offset=0;draw();};filter.onchange=()=>{state.state=filter.value;state.offset=0;draw();};
  sort.onchange=()=>{state.sort=sort.value;state.offset=0;draw();};
  if(aiFilter)aiFilter.onchange=()=>{state.ai=aiFilter.value;state.offset=0;draw();};
- $('#server-list-clear').onclick=()=>{Object.assign(state,directoryDefaults);search.value='';filter.value='all';if(aiFilter)aiFilter.value='all';sort.value=state.sort;draw();search.focus();};
+ upgradeFilter.onchange=()=>{state.upgrade=upgradeFilter.value;state.offset=0;draw();};
+ $('#server-list-clear').onclick=()=>{Object.assign(state,directoryDefaults);search.value='';filter.value='all';if(aiFilter)aiFilter.value='all';upgradeFilter.value='all';sort.value=state.sort;draw();search.focus();};
  bindPager(state,24,'#server-list',draw);
  draw();
  AdminTools.patchCompliance($('#fleet-patch-compliance'));
  AdminTools.savedFleetQueries($('#saved-fleet-queries'));
 }
+// Enabled servers only: 'available', or 'unverified' for an Ubuntu path whose offer is unchecked,
+// unverifiable or not offered yet (#3196). Report-only; the status comes from stored inventory.
+function serverUpgradeGroup(h){
+ if(!h||h.enabled===false||h.deleted_at)return '';
+ const state=PatchyUI.upgradeState(h);
+ return state==='available'?'available':state?'unverified':'';
+}
+function fleetUpgradeCard(rows){
+ const available=rows.filter(h=>serverUpgradeGroup(h)==='available'),unverified=rows.filter(h=>serverUpgradeGroup(h)==='unverified').length;
+ if(!available.length&&!unverified)return '';
+ const shown=available.slice(0,5);
+ const open=(group,label)=>`<a class="mint" href="#servers" data-server-upgrade-filter="${group}">${label}</a>`;
+ return `<section class="card fleet-reading fleet-upgrades" data-fleet-upgrades="${available.length}"><div class="card-head"><h2>Distribution upgrades</h2>${available.length?open('available','View all '+available.length+' →'):''}</div>
+  ${available.length?`<p><strong>${available.length} ${available.length===1?'server has':'servers have'} a distribution upgrade available.</strong></p><ul class="attention-preview">${shown.map(h=>`<li><a href="${serverLink(h.id)}">${esc(h.name)}</a><span>${esc(PatchyUI.upgradeRoute(h))}</span></li>`).join('')}</ul>${available.length>shown.length?`<p class="help">${available.length-shown.length} more not shown here.</p>`:''}`:'<p class="help">No server currently reports a distribution upgrade as available.</p>'}
+  ${unverified?`<p class="help">${unverified} more ${unverified===1?'server has':'servers have'} an upgrade path whose offer is not verified or not offered yet. ${open('unverified','Review '+(unverified===1?'it':'them')+' →')}</p>`:''}
+  <p class="help">Reported from stored inventory. Nothing is started or scheduled; an administrator prepares a reviewed plan from the server page.</p></section>`;
+}
 function serverDirectoryCard(h){
  const link=serverLink(h.id),id=esc(h.id);
- return `<article class="server-directory-card"><div class="server-card-title">${PatchyUI.icon('servers')}<div><a class="server-name" href="${link}"><strong>${esc(h.name)}</strong>${PatchyUI.upgradeBadge(h)}</a><small>${esc(PatchyUI.endpoint(h.address,h.port))}</small></div>${badge(h.enabled===false?'disabled':h.state)}</div>${h.ai_paused===true?'<p class="server-card-ai" data-server-ai="paused"><span class="badge warning">AI paused</span> <span class="help">No new provider calls for this server.</span></p>':''}<dl class="server-card-facts"><div><dt>Architecture</dt><dd>${esc(h.architecture||'Awaiting enrollment')}</dd></div><div><dt>Last contact</dt><dd>${date(h.last_seen)}</dd></div></dl>${h.error?`<p class="notice server-card-error">${esc(h.error)}</p>`:''}<div class="actions"><a class="button primary" href="${link}">Open server →</a><button data-action="inspect" data-id="${id}" ${h.enabled===false?'disabled':''}>${isAdmin()?'Manage':'Inspect'} ↗</button></div>${isAdmin()?`<details class="lifecycle-actions"><summary>Server actions</summary><div class="actions server-card-management"><button class="quiet" data-host-lifecycle="${id}">${h.enabled===false?'Enable':'Disable'} server</button><button class="quiet" data-host-delete="${id}">Delete server</button></div></details>`:''}</article>`;
+ return `<article class="server-directory-card"><div class="server-card-title">${PatchyUI.icon('servers')}<div><a class="server-name" href="${link}"><strong>${esc(h.name)}</strong></a><small>${esc(PatchyUI.endpoint(h.address,h.port))}</small></div>${badge(h.enabled===false?'disabled':h.state)}</div>${serverUpgradeGroup(h)==='available'?`<p class="server-card-upgrade" data-server-upgrade="available">${PatchyUI.upgradeBadge(h,true)} <span class="help">${esc(PatchyUI.upgradeRoute(h))}</span></p>`:''}${h.ai_paused===true?'<p class="server-card-ai" data-server-ai="paused"><span class="badge warning">AI paused</span> <span class="help">No new provider calls for this server.</span></p>':''}<dl class="server-card-facts"><div><dt>Architecture</dt><dd>${esc(h.architecture||'Awaiting enrollment')}</dd></div><div><dt>Last contact</dt><dd>${date(h.last_seen)}</dd></div></dl>${h.error?`<p class="notice server-card-error">${esc(h.error)}</p>`:''}<div class="actions"><a class="button primary" href="${link}">Open server →</a><button data-action="inspect" data-id="${id}" ${h.enabled===false?'disabled':''}>${isAdmin()?'Manage':'Inspect'} ↗</button></div>${isAdmin()?`<details class="lifecycle-actions"><summary>Server actions</summary><div class="actions server-card-management"><button class="quiet" data-host-lifecycle="${id}">${h.enabled===false?'Enable':'Disable'} server</button><button class="quiet" data-host-delete="${id}">Delete server</button></div></details>`:''}</article>`;
 }
 async function addServer(){
  modal('Enroll server · Step 1 of 3',`${PatchyUI.enrollment(1)}<p class="help">Enter the endpoint Mr Patchy will reach over SSH.</p><form id="host-form"><div class="form-grid"><label>Display name<input name="name" placeholder="Living-room Pi" required maxlength="120"></label><label>IP address or hostname<input name="address" placeholder="192.168.1.50" required pattern="[A-Za-z0-9:.\\-]+" title="Letters, digits, dots, hyphens and colons only (no underscores or spaces)"></label><label>SSH port<input type="number" name="port" value="22" min="1" max="65535"></label></div><button class="primary">Continue to preparation →</button></form>`);
@@ -1110,6 +1130,8 @@ async function operationsPanel(){
 
 // API-backed expert workflows remain explicit and reviewed.
 document.addEventListener('click',event=>{if(event.target.closest('#expert-workflows'))expertWorkflows();});
+// Links from the fleet overview open the server list on a distribution upgrade group (#3196).
+document.addEventListener('click',event=>{const link=event.target.closest('[data-server-upgrade-filter]');if(link)Object.assign(serverListContext,directoryDefaults,{upgrade:link.dataset.serverUpgradeFilter});});
 function expertWorkflows(){
  modal('Reviewed fleet workflows',`<form id="rollout-form"><label>Server IDs in rollout order (first is canary, one per line)<textarea name="hosts">${esc(hosts.map(h=>h.id).join('\n'))}</textarea></label><p class="help">${hosts.map(h=>esc(h.id+' = '+h.name)+PatchyUI.upgradeBadge(h)).join('<br>')}</p><label>Package names including architecture (one per line)<textarea name="packages" placeholder="openssl:amd64"></textarea></label><p class="help">Each server uses its current reviewed candidate. Later servers wait for successful patching and service-health checks on the preceding server. Maintenance windows apply. Review each server’s current reboot and rollback policy before submitting.</p><button class="primary">Queue staged rollout</button></form><h3>Advisory matching</h3><form id="advisory-form"><label>Server<select name="host">${hosts.map(h=>`<option value="${esc(h.id)}">${esc(PatchyUI.upgradeOption(h))}</option>`).join('')}</select></label><label>Installed package names (up to 100, one per line)<textarea name="packages"></textarea></label><p class="help">This sends selected source package names/versions and distro release to OSV. Unsupported derivatives are reported rather than assumed safe.</p><button>Query advisory IDs</button></form><div id="advisory-applicability" aria-live="polite"></div><details><summary>Raw advisory result</summary><pre id="advisory-result"></pre></details>`);
  const lines=value=>value.split('\n').map(x=>x.trim()).filter(Boolean);
