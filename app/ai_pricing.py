@@ -18,7 +18,7 @@ SOURCE = 'https://developers.openai.com/api/docs/pricing'
 # Bundled catalogs are deliberately short-lived: an old build must not silently
 # promise a spend cap using rates that have not been reverified. An
 # administrator can reverify the same rates in Settings (#1487); the newer of
-# the bundled and administrator-confirmed catalogs applies, and both expire.
+# the bundled and stored catalogs applies. Every source expires.
 VERIFIED_AT = 1797379200  # 2026-12-16T00:00:00Z
 EXPIRES_AT = 1799971200   # 2027-01-15T00:00:00Z
 # USD per million: ordinary input, cached input, output, 30-minute cache write.
@@ -41,7 +41,7 @@ ALIASES = {
 RATE_FIELDS = ('input', 'cached_input', 'output', 'cache_write')
 STORED_KEY = 'ai_price_catalog'
 MAX_CONFIRMATION_DAYS = 30
-ADMIN_VERSION = re.compile(r'admin-[0-9]{8}T[0-9]{6}Z')
+ADMIN_VERSION = re.compile(r'(?:admin|auto)-[0-9]{8}T[0-9]{6}Z')
 RATE_TEXT = re.compile(r'(?:0|[1-9][0-9]{0,4})(?:\.[0-9]{1,6})?')
 MAX_RATE = Decimal('10000')
 TOKEN_FIELDS = ('input_tokens', 'cached_tokens', 'cache_write_tokens', 'output_tokens', 'reasoning_tokens')
@@ -85,7 +85,7 @@ def normalized_rates(entry, bundled):
 
 
 def stored_catalog(value):
-    """Validate a stored administrator-confirmed catalog; return None when unusable.
+    """Validate a confirmed or automatically verified catalog; return None when unusable.
 
     Only bundled model IDs are kept. A model whose confirmed rates are missing
     or no longer match the bundled structure stays unpriced (fail closed)
@@ -100,9 +100,12 @@ def stored_catalog(value):
     for model, reference in RATES.items():
         try:confirmed[model] = normalized_rates(rates.get(model), reference)
         except ValueError:continue
+    automatic = version.startswith('auto-')
+    if automatic and set(confirmed) != set(RATES):
+        return None
     confirmed_by = value.get('confirmed_by')
     return {'version': version, 'source': SOURCE, 'verified_at': verified, 'expires_at': expires,
-            'origin': 'administrator', 'confirmed_by': confirmed_by[:64] if isinstance(confirmed_by, str) else '',
+            'origin': 'automatic' if automatic else 'administrator', 'confirmed_by': confirmed_by[:64] if isinstance(confirmed_by, str) else '',
             'rates': confirmed}
 
 
@@ -134,7 +137,7 @@ def unavailable_catalog():
 
 
 def active_catalog(stored=None, *, session=None):
-    """Return whichever of the bundled and confirmed catalogs was verified last.
+    """Return the most recently verified bundled or stored catalog.
 
     A newer release supersedes an older confirmation, and an expired
     confirmation is never replaced by older bundled rates. An unreadable
@@ -240,7 +243,7 @@ def catalog_status(now=None, catalog=None):
     now = time.time() if now is None else now
     catalog = active_catalog() if catalog is None else catalog
     administrator = catalog['origin'] == 'administrator'
-    name = 'administrator-confirmed' if administrator else 'bundled'
+    name = 'administrator-confirmed' if administrator else catalog['origin']
     if catalog['origin'] == 'unavailable':
         state = 'unavailable'
         reason = UNAVAILABLE_REASON

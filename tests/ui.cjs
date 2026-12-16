@@ -67,6 +67,7 @@ const assert=require('assert/strict');
     await require('./ui_settings_telemetry.cjs')(page,capture);
     await require('./ui_rollout_rings.cjs')(page,capture);
     await require('./ui_settings_price_catalog.cjs')(page,capture);
+    await require('./ui_price_refresh.cjs')(page);
     await require('./ui_ai_staged_models.cjs')(page,capture);
     await require('./ui_ai_live_routes.cjs')(page,capture);
     await require('./ui_settings_resource_attention.cjs')(page,capture);

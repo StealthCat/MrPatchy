@@ -426,6 +426,39 @@ function aiConnectionPage(data,revision,container){
  if(data.api_key_configured)load();
 }
 // Usage limits: whether AI work starts, and how much. Saves only these controls, with revision and expansion confirmation.
+function priceRefreshControls(notice,revision){
+ const controls=document.createElement('div');
+ controls.className='price-refresh';
+ controls.innerHTML='<div class="actions"><label class="check"><input type="checkbox" class="price-auto" disabled> Check public prices automatically</label><button type="button" class="quiet" id="price-fetch" disabled>Check now</button></div><p class="help">Checks OpenAI’s public pricing and GPT-5 mini pages in the last seven days of validity. No API key or fleet data is sent. Changes beyond double or below half require review.</p><p role="status" class="help"></p>';
+ notice.append(controls);
+ const toggle=controls.querySelector('input'),fetchButton=controls.querySelector('button'),status=controls.querySelector('[role=status]');
+ // This independent switch saves immediately. It has no form name or ID in the usage limits draft.
+ let enabled=false;
+ async function update(method='GET'){
+  toggle.disabled=fetchButton.disabled=true;
+  status.textContent=method==='POST'?'Checking published prices…':'Loading refresh status…';
+  try{
+   const state=await api('/settings/ai-price-refresh',method,method==='PUT'?{enabled:toggle.checked}:undefined);
+   if(!controls.isConnected||!currentView(revision,'settings'))return;
+   enabled=state.enabled;
+   const next=state.next_attempt==null?'Off':state.next_attempt<=Date.now()/1000?'Due now':date(state.next_attempt);
+   if(method==='POST'&&state.catalog?.origin==='automatic'&&!state.error&&!state.pending){
+    notice.querySelector('.price-summary').textContent='Price catalog current · '+state.catalog.version+' · expires '+date(state.catalog.expires_at)+' · automatically verified';
+   }
+   status.textContent=[
+    'Last verified fetch: '+(state.last_fetch?date(state.last_fetch):'Never'),
+    'Next check: '+next,state.error,
+    state.pending?'Large change held. Review and confirm prices to apply it.':'',
+    method==='POST'&&!state.error&&!state.pending?'Prices updated. Reload to refresh budget estimates.':''
+   ].filter(Boolean).join(' · ');
+  }catch(error){status.textContent=error.message;}
+  finally{toggle.checked=enabled;toggle.disabled=false;fetchButton.disabled=!enabled;}
+ }
+ toggle.onchange=()=>update('PUT');
+ fetchButton.onclick=()=>update('POST');
+ update();
+}
+
 function aiLimitsPage(data,revision,container){
  const migration=data.ai_control_migration?.required;
  const budget=data.ai_budget||{},catalog=budget.pricing_catalog||{},providerBackoff=data.ai_provider_backoff||{};
@@ -448,10 +481,12 @@ function aiLimitsPage(data,revision,container){
    budgetNotice.append(breakdown);
   }
  }
- budgetNotice.insertAdjacentHTML('beforeend',`<br><strong>Price catalog ${catalog.fresh?'current':catalog.state==='expired'?'expired':'unavailable'}</strong> · ${esc(catalog.version||'unknown version')}${catalog.expires_at?' · expires '+date(catalog.expires_at):''}${!catalog.fresh&&catalog.reason?' · '+esc(catalog.reason):''}`);
+ budgetNotice.insertAdjacentHTML('beforeend',`<br><span class="price-summary"><strong>Price catalog ${catalog.fresh?'current':catalog.state==='expired'?'expired':'unavailable'}</strong> · ${esc(catalog.version||'unknown version')}${catalog.expires_at?' · expires '+date(catalog.expires_at):''}${!catalog.fresh&&catalog.reason?' · '+esc(catalog.reason):''}</span>`);
  // Administrators reverify public token rates here instead of waiting for a release (#1487).
- budgetNotice.insertAdjacentHTML('beforeend',` · ${catalog.origin==='administrator'?'confirmed by '+esc(catalog.confirmed_by||'an administrator'):'bundled with this release'} <button type="button" id="price-catalog-review">Review and confirm prices</button>`);
+ budgetNotice.querySelector('.price-summary').insertAdjacentHTML('beforeend',` · ${catalog.origin==='automatic'?'automatically verified':catalog.origin==='administrator'?'confirmed by '+esc(catalog.confirmed_by||'an administrator'):'bundled with this release'}`);
+ budgetNotice.insertAdjacentHTML('beforeend',` <button type="button" id="price-catalog-review">Review and confirm prices</button>`);
  $('#price-catalog-review').onclick=()=>priceCatalogDialog(revision);
+ priceRefreshControls(budgetNotice,revision);
  const form=$('#ai-settings-form'),saveResult=$('#ai-save-result');
  const alive=()=>currentView(revision,'settings')&&container.isConnected;
  // Read-only scoring queue summary (#917), fetched separately so its exact-identity pass never delays Settings.
@@ -792,19 +827,21 @@ async function malwarePolicySettings(revision){
 
 const PRICE_FIELDS=[['input','Input'],['cached_input','Cached input'],['output','Output'],['cache_write','Cache write (30 min)']];
 async function priceCatalogDialog(revision){
- let catalog;try{catalog=await api('/settings/ai-price-catalog');}catch(error){toast(error.message);return;}
+ let catalog,refresh;try{catalog=await api('/settings/ai-price-catalog');refresh=await api('/settings/ai-price-refresh').catch(()=>null);}catch(error){toast(error.message);return;}
  if(!currentView(revision,'settings'))return;
+ const pending=refresh?.review_for===catalog.revision?refresh.pending:null;
  const models=Object.keys(catalog.bundled_rates).sort();
  const cell=(model,[field,label])=>{
-  const bundled=catalog.bundled_rates[model][field],value=(catalog.rates[model]||catalog.bundled_rates[model])[field];
+  const bundled=catalog.bundled_rates[model][field],value=pending?.[model]?.[PRICE_FIELDS.findIndex(([key])=>key===field)]??(catalog.rates[model]||catalog.bundled_rates[model])[field];
   if(bundled===null)return '<td class="muted">—</td>';
   const hint=value!==bundled?`<small>Release: ${esc(bundled)}</small>`:'';
   return `<td><input name="${esc(model)}:${field}" value="${esc(value)}" inputmode="decimal" pattern="(0|[1-9][0-9]{0,4})(\\.[0-9]{1,6})?" required aria-label="${esc(model)} ${esc(label)} USD per million tokens" size="8">${hint}</td>`;
  };
  const rows=models.map(model=>`<tr><td><code>${esc(model)}</code>${catalog.rates[model]?'':' <small>new in this release</small>'}</td>${PRICE_FIELDS.map(field=>cell(model,field)).join('')}</tr>`).join('');
  const state=catalog.fresh?'current':catalog.state==='expired'?'expired':'not valid';
- modal('Review AI token prices',`<p>Capped AI admission reserves spend from these public rates. The ${catalog.origin==='administrator'?'administrator-confirmed':'bundled'} catalog <strong>${esc(catalog.version)}</strong> is ${state}${catalog.expires_at?' and expires '+date(catalog.expires_at):''}.</p>
+ modal('Review AI token prices',`<p>Capped AI admission reserves spend from these public rates. The ${catalog.origin==='automatic'?'automatically verified':catalog.origin==='administrator'?'administrator-confirmed':'bundled'} catalog <strong>${esc(catalog.version)}</strong> is ${state}${catalog.expires_at?' and expires '+date(catalog.expires_at):''}.</p>
  <p class="help">Compare every rate with <a href="${esc(catalog.source)}" target="_blank" rel="noopener noreferrer">OpenAI's pricing page</a> (USD per million tokens, standard tier), then confirm to start a new validity window. When it ends, capped AI calls are refused until prices are confirmed again. Unthrottled and rate-only modes do not use these rates. Confirming sends no provider request and does not change the cap, mode or recorded spend.</p>
+ ${pending?'<p class="notice">These proposed prices include a large change and have not been applied. Verify all prefilled rates before confirming.</p>':''}
  <form id="price-catalog-form"><div class="table-wrap"><table><thead><tr><th scope="col">Model</th>${PRICE_FIELDS.map(([,label])=>`<th scope="col">${label}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>
  <label>Valid for (days)<input name="days" type="number" min="1" max="${esc(catalog.max_confirmation_days)}" value="${esc(catalog.max_confirmation_days)}" required></label>
  <label class="check"><input type="checkbox" name="checked_source" required> I checked these rates against OpenAI's pricing page today</label>
