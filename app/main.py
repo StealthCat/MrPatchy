@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.305.0"
+APP_VERSION = "1.306.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -2696,6 +2696,53 @@ def repository_backups(host_id:str,user=Depends(admin_user)):
         try: return ssh.call(h,{'action':'backups'},lifecycle_blocking=False)
         except host_lifecycle.Busy:raise
         except Exception as e: raise HTTPException(502,str(e)[:1000])
+
+@app.get('/api/firmware/inventory')
+def firmware_fleet(offset:int=Query(0,ge=0),limit:int=Query(25,ge=1,le=100),user=Depends(admin_user)):
+    from . import firmware_evidence
+    with Session() as s:
+        return firmware_evidence.fleet(s,offset,limit)
+
+
+@app.get('/api/hosts/{host_id}/firmware/snapshot')
+def firmware_snapshot(host_id:str,user=Depends(admin_user)):
+    from . import firmware_evidence
+    with Session() as s:
+        host=host_or_404(s,host_id)
+        if not host_lifecycle.active(host):raise HTTPException(409,'Server management is disabled or deleted')
+        return firmware_evidence.snapshot(s,host)
+
+
+@app.post('/api/hosts/{host_id}/firmware/snapshot')
+def firmware_snapshot_refresh(host_id:str,user=Depends(admin_user)):
+    from . import firmware_collection,firmware_evidence
+    with Session() as s:
+        host_id=host_or_404(s,host_id).id
+    with host_change(host_id):
+        with Session() as s:
+            host=host_or_404(s,host_id)
+            expected=firmware_evidence.scope(host)
+            s.expunge(host)
+        started=time.time()
+        try:
+            report=ssh.call(host,dict(firmware_collection.REQUEST),timeout=firmware_collection.TIMEOUT,lifecycle_blocking=False)
+        except (host_lifecycle.Busy,host_lifecycle.Inactive):
+            raise
+        except Exception:
+            result=None
+        else:
+            result=firmware_collection.summarize(report)
+        with Session() as s:
+            host=s.get(Host,host_id,with_for_update=True)
+            if not host_lifecycle.active(host) or firmware_evidence.scope(host)!=expected:
+                raise HTTPException(409,'Server identity changed during firmware collection')
+            firmware_evidence.record(s,host,result,started)
+            s.flush()
+            snapshot=firmware_evidence.snapshot(s,host)
+            audit(s,'firmware snapshot',host_id+' '+snapshot['outcome'])
+            s.commit()
+            return snapshot
+
 
 @app.get('/api/hosts/{host_id}/firmware/inventory')
 def firmware_inventory_collect(host_id:str,user=Depends(admin_user)):

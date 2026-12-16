@@ -1,11 +1,62 @@
 'use strict';
 const SERVER_TABS=[['overview','Overview'],['settings','Settings',true],['connection','Connection',true],['agent','Agent health',true],['packages','Packages'],['patching','Patching timeline'],['investigations','Investigations'],['ai','AI activity',true],['history','History'],['repositories','Repositories',true],['maintenance','Maintenance',true],['security','Security',true],['integrity','File integrity',true],['findings','Integrity findings'],['startup','Startup files',true],['files','File status',true]];
-async function serverFirmware(host){
+async function fleetFirmware(offset=0){
+ modal('Fleet firmware','<p role="status">Loading saved snapshots…</p>');
+ const request=modalRequest(),body=$('#modal-body');
+ try{
+  const page=await api('/firmware/inventory?limit=20&offset='+offset);
+  if(!request.active()||!$('#modal').open)return;
+  body.innerHTML=`<section class="firmware-inventory">
+   <p class="help">Active servers · Saved snapshots only. Collect contacts one server and saves its device list and cached offers. It does not refresh catalogs or install firmware.</p>
+   <div id="firmware-rows"></div>
+   <div class="actions"><button id="firmware-prev" ${offset?'':'disabled'}>Previous</button>
+   <span>Page ${offset/20+1}</span><button id="firmware-next" ${page.more?'':'disabled'}>Next</button></div></section>`;
+  const rows=body.querySelector('#firmware-rows');
+  if(!page.items.length)rows.textContent='No active servers on this page.';
+  for(const item of page.items){
+   const row=document.createElement('article'),stats=item.summary.statuses||{};
+   row.className='card';
+   row.innerHTML=`<strong>${esc(item.name)}</strong> · ${esc(item.outcome.replaceAll('_',' '))}
+    ${item.collected?`<p>${item.stale?'Stale · ':''}${date(item.collected)} · ${item.summary.devices} devices · ${stats.update_available||0} with updates · ${stats.pending_activation||0} pending activation · ${item.summary.missing_since_previous} missing since previous check</p>`:''}
+    <div class="actions"><button class="view" ${item.collected?'':'disabled'}>View saved</button><button class="collect">Collect</button></div>`;
+   async function open(collect){
+    const buttons=row.querySelectorAll('button');
+    for(const b of buttons)b.disabled=true;
+    const button=row.querySelector(collect?'.collect':'.view'),label=button.textContent;
+    button.textContent=collect?'Collecting…':'Loading…';
+    try{
+     const saved=await api('/hosts/'+encodeURIComponent(item.host_id)+'/firmware/snapshot',collect?'POST':'GET');
+     if(request.active()&&$('#modal').open)await serverFirmware({id:item.host_id,name:item.name},saved,offset);
+    }catch(error){request.error(error);}
+    finally{
+     button.textContent=label;
+     row.querySelector('.collect').disabled=false;
+     row.querySelector('.view').disabled=!item.collected;
+    }
+   }
+   row.querySelector('.view').onclick=()=>open(false);
+   row.querySelector('.collect').onclick=()=>open(true);
+   rows.append(row);
+  }
+  body.querySelector('#firmware-prev').onclick=()=>fleetFirmware(offset-20);
+  body.querySelector('#firmware-next').onclick=()=>fleetFirmware(offset+20);
+ }catch(error){if(request.active())body.textContent='Unable to load saved firmware snapshots.';}
+}
+
+async function serverFirmware(host,saved=null,offset=0){
  modal('Firmware · '+host.name,'<p role="status">Reading devices and cached updates from fwupd…</p>');
  const request=modalRequest(),body=$('#modal-body');
  try{
-  const result=await api('/hosts/'+encodeURIComponent(host.id)+'/firmware/inventory');
+  const result=saved?saved.evidence:await api('/hosts/'+encodeURIComponent(host.id)+'/firmware/inventory');
   if(!request.active()||!$('#modal').open)return;
+  function savedHeader(){
+   if(!saved)return;
+   const header=document.createElement('div');
+   header.innerHTML=`<button>Back to fleet firmware</button><p class="${saved.stale?'notice':'help'}">${saved.stale?'Stale or unavailable · ':''}Latest attempt · ${esc(saved.outcome.replaceAll('_',' '))} · ${date(saved.attempted)}</p>`;
+   header.querySelector('button').onclick=()=>fleetFirmware(offset);
+   body.prepend(header);
+  }
+  if(!result){body.textContent='No saved firmware inventory for this server.';savedHeader();return;}
   const labels={pending_activation:'Pending activation',verified_current:'Verified current',update_available:'Update available',blocked_requirements:'Blocked by requirements',disconnected:'Disconnected',no_vendor_support:'No provider support',no_matching_release:'No matching release in cache',stale_unknown:'Unknown · check the device and catalog',collection_failed:'Collection failed'};
   const {classification,collection}=result,devices=classification.devices;
   const count=devices.filter(d=>d.status==='update_available').length;
@@ -35,6 +86,7 @@ async function serverFirmware(host){
    ${devices.length?'<p>'+devices.length+' devices · '+count+' with available updates</p>':'<p>No devices reported.</p>'}
    ${devices.sort((a,b)=>Number(b.status==='pending_activation'||!!b.available_releases.length)-Number(a.status==='pending_activation'||!!a.available_releases.length)).map(device).join('')}
   </section>`;
+  savedHeader();
  }catch(error){
   if(request.active()&&$('#modal').open)body.textContent='Firmware inventory unavailable. Check the server connection and agent version.';
  }
