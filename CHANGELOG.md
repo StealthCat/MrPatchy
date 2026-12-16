@@ -1,3 +1,7 @@
+## 1.306.1 — 2026-12-16
+
+1. [PR #3222](https://github.com/StealthCat/MrPatchy/pull/3222) — Show all models listed for the saved API key in staged overrides. Filter all six dropdowns, refresh without losing edits and see which models lack a verified price. Discovery stays off when AI is paused.
+
 ## 1.306.0 — 2026-12-16
 
 1. [PR #3219](https://github.com/StealthCat/MrPatchy/pull/3219) — Review saved firmware snapshots across the fleet. Under Servers, administrators can collect one server at a time, compare missing devices and see stale or failed checks without contacting servers when browsing. Adds the host_firmware table.
