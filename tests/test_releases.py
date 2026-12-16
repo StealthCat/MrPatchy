@@ -691,3 +691,264 @@ def test_resume_after_window_with_saved_rollback_receipt_unfinished_takes_no_act
         monkeypatch.setattr(ssh,'call',call);monkeypatch.setattr(releases.time,'sleep',lambda n:None)
         with pytest.raises(RuntimeError,match='four-hour'):releases.execute(s,h,job)
         assert calls==['release-status']
+
+
+# Pending work on the installed release as reviewed plan steps (#3197).
+UPDATES=[{'action':'install','package':'libssl3','version':'3.0.2-0ubuntu1.20'},{'action':'install','package':'openssl','version':'3.0.2-0ubuntu1.20'}]
+
+def prerequisite_plan(steps):
+    plan=ready_plan();plan['prerequisites']=steps;return plan
+
+def test_prerequisites_accept_only_the_reviewed_shapes():
+    assert release.prerequisites(ready_plan())==([],False)
+    assert release.prerequisites(prerequisite_plan([{'step':'reboot'}]))==([],True)
+    assert release.prerequisites(prerequisite_plan([{'step':'updates','packages':UPDATES},{'step':'reboot'}]))==(UPDATES,True)
+    row=UPDATES[0]
+    for steps in (
+            'reboot',[None],[{'step':'updates','packages':UPDATES}],[{'step':'reboot'},{'step':'updates','packages':UPDATES}],
+            [{'step':'reboot'},{'step':'reboot'}],[{'step':'reboot','command':'id'}],[{'step':'shell'}],
+            [{'step':'updates','packages':[]},{'step':'reboot'}],[{'step':'updates','packages':[row,row]},{'step':'reboot'}],
+            [{'step':'updates','packages':UPDATES[::-1]},{'step':'reboot'}],
+            [{'step':'updates','packages':[{**row,'action':'remove'}]},{'step':'reboot'}],
+            [{'step':'updates','packages':[{**row,'version':'1 --allow-downgrades'}]},{'step':'reboot'}],
+            [{'step':'updates','packages':[{**row,'package':'-o=Dir::Etc=/tmp'}]},{'step':'reboot'}],
+            [{'step':'updates','packages':[{**row,'extra':1}]},{'step':'reboot'}],
+            [{'step':'updates','packages':[{'action':'install','package':'p%03d'%n,'version':'1'} for n in range(501)]},{'step':'reboot'}]):
+        with pytest.raises(ValueError,match='Unsupported release prerequisites'):release.prerequisites(prerequisite_plan(steps))
+
+def test_validate_plan_refuses_unreviewed_prerequisites_before_any_change(monkeypatch):
+    monkeypatch.setattr(release,'execution_files',lambda:{})
+    monkeypatch.setattr(release,'bridge',lambda:SimpleNamespace(repo_path=lambda name:name))
+    release.validate_plan(prerequisite_plan([{'step':'reboot'}]))
+    with pytest.raises(ValueError,match='Unsupported release prerequisites'):release.validate_plan(prerequisite_plan([{'step':'shell'}]))
+    expired={**ready_plan(),'expires':time.time()-1}
+    with pytest.raises(ValueError,match='expired'):release.validate_plan(expired)
+    release.validate_plan(expired,expiry=False)
+
+@pytest.mark.parametrize('pending',[False,True])
+def test_inspection_reports_a_pending_reboot_as_a_fact_not_a_blocker(monkeypatch,pending):
+    inv=inventory()
+    def handle(req):
+        return inv if req['action']=='inventory' else {'failed_units':'','collector_active':True,'reboot_required':pending}
+    monkeypatch.setattr(release,'bridge',lambda:SimpleNamespace(handle=handle,run=lambda cmd,**kw:'',boot_id=lambda:'boot',
+        recovery_hook=lambda *a:{'ready':True,'release_upgrade_ready':True}))
+    monkeypatch.setattr(release,'execution_files',lambda:{})
+    monkeypatch.setattr(release.shutil,'disk_usage',lambda path:SimpleNamespace(free=10**12))
+    result=release.inspection()
+    assert result['reboot_required'] is pending
+    assert not any('eboot' in blocker for blocker in result['blockers'])
+
+def prerequisite_runner(tmp_path,monkeypatch,steps,*,simulated=None,installs=True,boot=None):
+    """A runner fixture whose package database follows the commands it is given."""
+    monkeypatch.setattr(release,'execution_files',lambda:{})
+    monkeypatch.setattr(release,'ROOT',tmp_path)
+    monkeypatch.setattr(release,'SERVICE_POLICY_PATH',tmp_path/'policy-rc.d')
+    osfile=tmp_path/'os-release';osfile.write_text('ID=ubuntu\nVERSION_ID="24.04"\n');monkeypatch.setattr(release,'OS_RELEASE',osfile)
+    base=''.join(f'Package: {name}\nStatus: install ok installed\nArchitecture: amd64\nVersion: 3.0.2-0ubuntu1.18\n\n' for name in ('libssl3','openssl'))
+    status=tmp_path/'status';status.write_text(base);monkeypatch.setattr(release,'STATUS_PATH',status)
+    extended=tmp_path/'extended_states';extended.write_text('Package: libssl3\nAuto-Installed: 1\n\n');monkeypatch.setattr(release,'EXTENDED_STATES_PATH',extended)
+    inv=inventory('ubuntu','22.04','jammy');plan=prerequisite_plan(steps)
+    plan.update(target=release.transition(inv),inventory_hash=release.fingerprint({**inv,'status':base}))
+    identifier=str(uuid.uuid4());folder=release.directory(identifier)
+    (folder/'plan.json').write_text(json.dumps(plan))
+    (folder/'state.json').write_text(json.dumps({'state':'accepted','job':identifier,'digest':release.digest(release.canonical(plan))}))
+    log={'calls':[],'phases':[],'boot':boot or ['old'],'reboot_required':False}
+    def atomic(path,data,*args):
+        Path(path).write_bytes(data)
+        if Path(path).name=='state.json':log['phases'].append(json.loads(data)['state'])
+    def hook(action,value):
+        log['calls'].append(action)
+        return {'snapshot':'42'} if action=='snapshot' else {'reboot_required':True}
+    def run(cmd,**kw):log['calls'].append(cmd);return ''
+    def bounded(cmd,**kw):
+        log['calls'].append(cmd)
+        rows=UPDATES if simulated is None else simulated
+        return (''.join(f"Inst {row['package']} [3.0.2-0ubuntu1.18] ({row['version']} Ubuntu:22.04/jammy-updates [amd64])\n" for row in rows),'')
+    def handle(req):
+        if req['action']=='health':return {'failed_units':'','collector_active':True,'reboot_required':log['reboot_required']}
+        return {**inv,'status':status.read_text()}
+    def command(cmd,*args):
+        log['calls'].append(cmd)
+        if cmd[0]=='apt-get' and 'install' in cmd and installs:
+            status.write_text(base.replace('3.0.2-0ubuntu1.18','3.0.2-0ubuntu1.20')+(installs if isinstance(installs,str) else ''))
+        if cmd[0]=='do-release-upgrade':
+            assert (tmp_path/'policy-rc.d').read_bytes()==release.SERVICE_POLICY
+    stub=SimpleNamespace(atomic=atomic,run=run,bounded=bounded,handle=handle,recovery_hook=hook,boot_id=lambda:log['boot'][0])
+    monkeypatch.setattr(release,'bridge',lambda:stub)
+    monkeypatch.setattr(release,'inspection',lambda:{'blockers':[],'reboot_required':log['reboot_required']})
+    monkeypatch.setattr(release,'command',command)
+    return identifier,log,status
+
+def test_runner_installs_reviewed_updates_reboots_and_continues_once(tmp_path,monkeypatch):
+    identifier,log,status=prerequisite_runner(tmp_path,monkeypatch,[{'step':'updates','packages':UPDATES},{'step':'reboot'}])
+    release.run_upgrade(identifier)
+    state=release.read_state(identifier)
+    assert log['phases'][:3]==['snapshotting','preparing','prepare_reboot_pending'] and state['state']=='prepare_reboot_pending'
+    assert log['calls'][0]=='snapshot','the snapshot precedes the first change'
+    installs=[c for c in log['calls'] if isinstance(c,list) and c[0]=='apt-get' and '-y' in c]
+    assert installs==[['apt-get','-y','-o','Dpkg::Options::=--force-confold','--no-remove','install','--','libssl3=3.0.2-0ubuntu1.20','openssl=3.0.2-0ubuntu1.20']]
+    assert ['apt-mark','auto','--','libssl3'] in log['calls'],'an upgraded dependency stays automatically installed'
+    assert state['snapshot']=='42' and state['boot_before']=='old'
+    assert state['prepared_hash']==release.fingerprint({**inventory('ubuntu','22.04','jammy'),'status':status.read_text()})
+    timers=[c for c in log['calls'] if isinstance(c,list) and c[0]=='systemd-run']
+    assert len(timers)==1 and timers[0][1]=='--unit=mrpatchy-release-prepare-reboot-'+identifier
+    assert not any(isinstance(c,list) and c[0]=='do-release-upgrade' for c in log['calls']),'the transition waits for the reboot'
+    assert not (tmp_path/'policy-rc.d').exists()
+    with pytest.raises(RuntimeError,match='replay'):release.run_upgrade(identifier)
+    # The same boot starts nothing, however often the controller asks.
+    assert release.proceed({'job_id':identifier})['state']=='prepare_reboot_pending'
+    assert len([c for c in log['calls'] if isinstance(c,list) and c[0]=='systemd-run'])==1
+    # A new boot continues exactly once.
+    log['boot'][0]='new'
+    assert release.proceed({'job_id':identifier})['state']=='prepared'
+    assert release.proceed({'job_id':identifier})['state']=='prepared'
+    starts=[c for c in log['calls'] if isinstance(c,list) and c[0]=='systemd-run' and c[1]=='--unit=mrpatchy-release-continue-'+identifier]
+    assert len(starts)==1 and starts[0][-1]==identifier
+    (tmp_path/'os-release').write_text('ID=ubuntu\nVERSION_ID="24.04"\n')
+    release.run_upgrade(identifier)
+    state=release.read_state(identifier)
+    assert state['state']=='reboot_pending' and state['snapshot']=='42'
+    assert log['calls'].count('snapshot')==1,'one snapshot covers both stages'
+    assert ['do-release-upgrade','-f','DistUpgradeViewNonInteractive'] in log['calls']
+    with pytest.raises(RuntimeError,match='replay'):release.run_upgrade(identifier)
+
+def test_runner_reboots_for_a_pending_reboot_without_touching_packages(tmp_path,monkeypatch):
+    identifier,log,status=prerequisite_runner(tmp_path,monkeypatch,[{'step':'reboot'}])
+    log['reboot_required']=True;before=status.read_text()
+    release.run_upgrade(identifier)
+    assert release.read_state(identifier)['state']=='prepare_reboot_pending'
+    assert status.read_text()==before
+    assert not any(isinstance(c,list) and c[0] in ('apt-get','apt-mark','do-release-upgrade') for c in log['calls'])
+    # The continuation refuses a server that still reports a pending reboot, and uses the one rollback.
+    log['boot'][0]='new';release.proceed({'job_id':identifier})
+    release.run_upgrade(identifier)
+    state=release.read_state(identifier)
+    assert state['state']=='rollback_reboot_pending' and 'still pending' in state['error']
+    assert log['calls'].count('rollback')==1
+
+def test_runner_refuses_a_reboot_that_became_pending_after_planning(tmp_path,monkeypatch):
+    identifier,log,status=prerequisite_runner(tmp_path,monkeypatch,[])
+    log['reboot_required']=True
+    release.run_upgrade(identifier)
+    state=release.read_state(identifier)
+    assert 'became pending after planning' in state['error']
+    assert log['calls']==[],'nothing was snapshotted, installed or scheduled'
+
+@pytest.mark.parametrize(('kwargs','message'),[
+    ({'simulated':UPDATES+[{'action':'install','package':'zlib1g','version':'9'}]},'differ from the reviewed list'),
+    ({'simulated':UPDATES[:1]},'differ from the reviewed list'),
+    ({'installs':False},'do not match the reviewed pending updates'),
+    ({'installs':'Package: surprise\nStatus: install ok installed\nArchitecture: amd64\nVersion: 1\n\n'},'do not match the reviewed pending updates'),
+])
+def test_prerequisite_updates_outside_the_approval_use_the_rollback(tmp_path,monkeypatch,kwargs,message):
+    identifier,log,status=prerequisite_runner(tmp_path,monkeypatch,[{'step':'updates','packages':UPDATES},{'step':'reboot'}],**kwargs)
+    release.run_upgrade(identifier)
+    state=release.read_state(identifier)
+    assert message in state['error'] and state['state']=='rollback_reboot_pending'
+    assert log['calls'].count('snapshot')==1 and log['calls'].count('rollback')==1
+    if 'simulated' in kwargs:assert not any(isinstance(c,list) and c[0]=='apt-get' and '-y' in c for c in log['calls'])
+    assert not any(isinstance(c,list) and c[0]=='systemd-run' and 'prepare-reboot' in c[1] for c in log['calls'])
+
+def test_continuation_requires_the_prepared_inventory(tmp_path,monkeypatch):
+    identifier,log,status=prerequisite_runner(tmp_path,monkeypatch,[{'step':'updates','packages':UPDATES},{'step':'reboot'}])
+    release.run_upgrade(identifier)
+    log['boot'][0]='new';release.proceed({'job_id':identifier})
+    status.write_text(status.read_text()+'Package: drift\nStatus: install ok installed\nArchitecture: amd64\nVersion: 1\n\n')
+    release.run_upgrade(identifier)
+    state=release.read_state(identifier)
+    assert state['state']=='rollback_reboot_pending' and 'inventory' in state['error']
+    assert not any(isinstance(c,list) and c[0]=='do-release-upgrade' for c in log['calls'])
+
+def test_rollback_stops_an_outstanding_prerequisite_reboot_timer(tmp_path,monkeypatch):
+    monkeypatch.setattr(release,'ROOT',tmp_path);monkeypatch.setattr(release,'execution_files',lambda:{})
+    identifier=str(uuid.uuid4());folder=release.directory(identifier);calls=[]
+    (folder/'plan.json').write_text(json.dumps(ready_plan()))
+    (folder/'state.json').write_text(json.dumps({'state':'prepare_reboot_pending','job':identifier,'boot_before':'old','snapshot':'42'}))
+    unit='mrpatchy-release-prepare-reboot-'+identifier+'.timer'
+    def run(cmd,**kw):calls.append(cmd);return unit+' loaded active waiting\n' if cmd[:2]==['systemctl','list-timers'] else ''
+    monkeypatch.setattr(release,'bridge',lambda:SimpleNamespace(atomic=lambda p,d:Path(p).write_bytes(d),run=run,boot_id=lambda:'old',
+        recovery_hook=lambda *a:{'reboot_required':True}))
+    assert release.rollback(identifier)['state']=='rollback_reboot_pending'
+    assert ['systemctl','stop',unit] in calls
+    names={release.REBOOT_TIMERS[phase] for phase in release.REBOOT_TIMERS}
+    assert len(names)==3,'each reboot kind has its own timer'
+
+def test_bridge_dispatches_the_continuation(monkeypatch):
+    from target import bridge
+    seen=[]
+    monkeypatch.setattr(release,'proceed',lambda req:seen.append(req) or {'state':'prepared'})
+    assert bridge.handle({'action':'release-continue','job_id':'j'})=={'state':'prepared'} and seen[0]['job_id']=='j'
+
+def test_planner_turns_pending_work_into_steps(monkeypatch):
+    ubuntu=release.transition(inventory('ubuntu','22.04','jammy'));debian=release.transition(inventory())
+    pending=[]
+    monkeypatch.setattr(releases,'pending_updates',lambda identifier,inv:pending)
+    assert releases.prerequisite_steps('p',{},ubuntu,False)==[]
+    assert releases.prerequisite_steps('p',{},ubuntu,True)==[{'step':'reboot'}]
+    pending[:]=UPDATES
+    for reboot in (False,True):
+        assert releases.prerequisite_steps('p',{},ubuntu,reboot)==[{'step':'updates','packages':UPDATES},{'step':'reboot'}]
+    release.prerequisites({'prerequisites':releases.prerequisite_steps('p',{},ubuntu,True)})
+    pending[:]=UPDATES+[{'action':'remove','package':'old-kernel','version':''}]
+    with pytest.raises(ValueError,match='would remove packages'):releases.prerequisite_steps('p',{},ubuntu,False)
+    pending[:]=[{'action':'install','package':'p%03d'%n,'version':'1'} for n in range(501)]
+    with pytest.raises(ValueError,match='More than 500'):releases.prerequisite_steps('p',{},ubuntu,False)
+    # A Debian release transaction supersedes pending updates; nothing is resolved for them.
+    monkeypatch.setattr(releases,'pending_updates',lambda *a:pytest.fail('Debian pending updates are not planned separately'))
+    assert releases.prerequisite_steps('p',{},debian,False)==[]
+    assert releases.prerequisite_steps('p',{},debian,True)==[{'step':'reboot'}]
+
+@pytest.mark.parametrize('pending',[False,True])
+def test_plan_with_a_pending_reboot_is_ready_and_authorizes_the_step(admin,monkeypatch,tmp_path,pending):
+    inv=inventory();inv['status']='Package: nginx\nStatus: install ok installed\nArchitecture: amd64\nVersion: 1\n\n'
+    inspect={'inventory':inv,'fingerprint':release.fingerprint(inv),'target':release.transition(inv),'blockers':[],'reboot_required':pending,
+             'custom_validator':False,'execution_files':{},'services':[],'runner_sha256':release.digest(Path(release.__file__).read_bytes())}
+    with Session() as s:
+        h,row=saved(s,'planning')
+        monkeypatch.setattr(releases.apt,'DATA',tmp_path)
+        monkeypatch.setattr(releases,'simulate',lambda *a:(tmp_path,tmp_path/'apt.conf',{},[],[{'action':'install','package':'nginx','version':'2'}]))
+        monkeypatch.setattr(ssh,'call',lambda host,req,**kw:inspect if req['action']=='release-inspect' else {'configs':{}})
+        outcome=releases.build(s,h,row.id)
+        plan=releases.body(row)
+        assert outcome['state']=='ready' and outcome['blockers']==[]
+        assert plan['prerequisites']==([{'step':'reboot'}] if pending else [])
+        assert ('Before the upgrade' in plan['authorization']) is pending
+        assert row.digest==release.digest(release.canonical(plan)),'the steps are covered by the approved digest'
+
+def test_controller_continues_after_the_prerequisite_reboot_without_replaying(admin,monkeypatch):
+    with Session() as s:
+        h,row,job=release_job(s);calls=[]
+        receipt=lambda phase,**extra:{'state':phase,'digest':row.digest,'job':job.id,'boot_before':'old',**extra}
+        statuses=iter([receipt('prepare_reboot_pending')]*3+[receipt('upgrading'),receipt('complete')])
+        replies=iter([OSError('rebooting'),receipt('prepare_reboot_pending'),receipt('prepared',boot_after='new')])
+        def call(host,req,**kw):
+            calls.append(req['action'])
+            if req['action']=='release-continue':
+                result=next(replies)
+                if isinstance(result,Exception):raise result
+                return result
+            assert req['action']=='release-status'
+            return next(statuses)
+        job.payload={**job.payload,'_release_submitted':True};s.commit()
+        monkeypatch.setattr(ssh,'call',call);monkeypatch.setattr(releases.time,'sleep',lambda n:None)
+        assert releases.execute(s,h,job)['outcome']=='complete'
+        assert calls.count('release-continue')==3 and 'release-start' not in calls and 'release-rollback' not in calls
+        assert calls.index('release-continue')>calls.index('release-status')
+        assert job.payload['_release_receipt']['state']=='complete'
+
+def test_controller_rolls_back_when_the_prerequisite_reboot_never_returns(admin,monkeypatch):
+    with Session() as s:
+        h,row,job=release_job(s);calls=[]
+        job.payload={**job.payload,'_release_submitted':True,'_release_health':{'key':'prepare_reboot_pending:old','deadline':time.time()-1}};s.commit()
+        def call(host,req,**kw):
+            action=req['action'];calls.append(action)
+            if action=='release-status':return {'state':'prepare_reboot_pending','digest':row.digest,'job':job.id,'boot_before':'old'}
+            if action=='release-continue':return {'state':'prepare_reboot_pending','digest':row.digest,'job':job.id,'boot_before':'old'}
+            if action=='recovery-status':return {'boot_id':'restored' if 'release-rollback' in calls else 'old'}
+            if action=='release-rollback':
+                assert job.payload['_release_receipt']['state']=='rollback_reboot_pending'
+                raise OSError('connection closed by reboot')
+            assert action=='release-restored';return {'state':'rolled_back'}
+        monkeypatch.setattr(ssh,'call',call);monkeypatch.setattr(releases.time,'sleep',lambda n:None)
+        assert releases.execute(s,h,job)['outcome']=='rolled_back'
+        assert calls.count('release-rollback')==1 and 'release-verify' not in calls

@@ -81,7 +81,7 @@ def test_unknown_or_invalid_input_fails_closed_without_echo(transport, action, r
 @pytest.mark.parametrize('action', [
     'patch', 'protected-patch', 'repository', 'key', 'repair', 'deploy', 'ack',
     'authorized-keys', 'observability', 'spool-config', 'release-start',
-    'release-rollback', 'release-verify', 'complete-recovery', 'rollback-patch',
+    'release-rollback', 'release-verify', 'release-continue', 'complete-recovery', 'rollback-patch',
     'repair-publish', 'repair-stage-begin', 'repair-stage-chunk', 'repair-stage-finish',
     'quarantine-apply', 'quarantine-restore', 'process-suspend', 'process-resume',
     'evidence-preserve', 'events', 'snapshot',

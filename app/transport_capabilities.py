@@ -77,6 +77,7 @@ CAPABILITIES = MappingProxyType({
     'quarantine-status': Capability('response', False, 'medium', SSH_ONLY),
     'recovery-status': Capability('reboot', False, 'small', SSH_ONLY),
     'release-configs': Capability('release', False, 'large', SSH_ONLY),
+    'release-continue': Capability('release', True, 'medium', SSH_ONLY),
     'release-inspect': Capability('release', False, 'large', SSH_ONLY),
     'release-restored': Capability('release', False, 'large', SSH_ONLY),
     'release-rollback': Capability('release', True, 'medium', SSH_ONLY),
