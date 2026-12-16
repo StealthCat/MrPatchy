@@ -139,3 +139,29 @@ def test_staged_replacement_validates_features_and_verified_model_prices(admin, 
     assert response.status_code == 400
     assert 'Catalog expired.' in response.json()['detail']
     assert admin.get(PATH).json()['staged_feature_routes'] == {'revision': 0, 'overrides': {}}
+
+
+def test_feature_switches_are_independent_and_fenced(admin):
+    import pytest
+    from app import ai_connection_inventory as routes
+
+    path = PATH + '/feature'
+    revision = 0
+    cfg = {'ai_model': 'gpt-4.1', 'ai_enabled': True, 'ai_updates_enabled': True}
+    for feature in routes.HOST_FEATURES:
+        payload = {'feature': feature, 'enabled': False, 'expected_revision': revision}
+        saved = admin.put(path, json=payload).json()['active_feature_routes']
+        assert saved['disabled'] == [feature]
+        assert admin.put(path, json=payload).status_code == 409
+        assert admin.get(PATH).json()['active_feature_routes'] == saved
+        with pytest.raises(ValueError, match='disabled'):
+            routes.check_transmission(cfg, saved, feature)
+        if feature == 'triage_followup':
+            assert routes.triage_models(cfg, saved)[0] == cfg['ai_model']
+        if feature == 'triage_first':
+            assert routes.triage_models(cfg, saved) == (None, None)
+        payload.update(enabled=True, expected_revision=revision + 1)
+        assert admin.put(path, json=payload).json()['active_feature_routes']['disabled'] == []
+        revision += 2
+    payload.update(feature='connection_test', expected_revision=revision)
+    assert admin.put(path, json=payload).status_code == 400

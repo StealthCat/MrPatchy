@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.304.0"
+APP_VERSION = "1.304.1"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -1925,13 +1925,45 @@ def settings(user=Depends(admin_user)):
 
 @app.get('/api/settings/ai-connections')
 def ai_connection_inventory(user=Depends(admin_user)):
+    from . import ai_pricing
     with Session() as session:
         credential_saved = session.scalar(select(Setting.key).where(Setting.key == 'openai_key')) is not None
         active = ai_connections.active_routes(session)
         return ai_connections.inventory(config(session), credential_saved, active) | {
             'staged_feature_routes': ai_connections.staged_routes(session),
             'active_feature_routes': active,
+            'model_choices': sorted(set(ai_pricing.active_catalog(session=session)['rates']) | set(ai_pricing.ALIASES)),
             'live_routing_features': list(ai_connections.RUNTIME_ROUTED_FEATURES)}
+
+
+class FeatureSwitchInput(BaseModel):
+    model_config = {'extra': 'forbid'}
+    expected_revision: int = Field(ge=0, strict=True)
+    feature: str
+    enabled: bool = Field(strict=True)
+
+
+@app.put('/api/settings/ai-connections/feature')
+def set_ai_feature(body: FeatureSwitchInput, user=Depends(admin_user)):
+    if body.feature not in ai_connections.HOST_FEATURES:
+        raise HTTPException(400, 'Choose a host AI use case.')
+    with worker.Lock('settings-config'), Session() as session:
+        active = ai_connections.active_routes(session)
+        if body.expected_revision != active['revision']:
+            raise HTTPException(409, 'Live AI settings changed. Reload the page before editing.')
+        disabled = set(active.get('disabled', []))
+        if body.enabled == (body.feature in disabled):
+            if body.enabled:
+                disabled.remove(body.feature)
+            else:
+                disabled.add(body.feature)
+            active = {**active, 'revision': active['revision'] + 1, 'disabled': sorted(disabled)}
+            session.merge(Setting(key=ai_connections.ACTIVE_ROUTES_KEY, value=active))
+            action = 'enabled' if body.enabled else 'disabled'
+            audit(session, 'change AI use case', f'{user["username"]} {action} {body.feature}')
+            session.commit()
+        features = ai_connections.inventory(config(session), False, active)['features']
+        return {'active_feature_routes': active, 'effective': {f['id']: f['enabled_by_settings'] for f in features}}
 
 
 class StagedAIModelsInput(BaseModel):
@@ -1986,7 +2018,7 @@ def activate_ai_feature_models(body: ActiveAIModelsInput, user=Depends(admin_use
             raise HTTPException(400, str(error)) from error
         if overrides == previous['overrides']:
             return {'active_feature_routes': previous}
-        proposed = {'revision': previous['revision'] + 1, 'overrides': overrides}
+        proposed = {**previous, 'revision': previous['revision'] + 1, 'overrides': overrides}
         session.merge(Setting(key=ai_connections.ACTIVE_ROUTES_KEY, value=proposed))
         before = previous['overrides']
         changes = [f'{feature} ({before.get(feature, "inherit")} → {overrides.get(feature, "inherit")})'
