@@ -76,7 +76,7 @@ def test_idle_scoring_preserves_pruning_of_absent_memo_hosts(admin, monkeypatch)
 
     assert not update_scores._MEMO
 
-def test_legacy_scoring_probe_holds_at_threshold_and_reopens_on_cutoff(admin, monkeypatch):
+def test_retired_scoring_probe_does_not_query_recent_runs(admin, monkeypatch):
     from types import SimpleNamespace
 
     started=1_750_000_000
@@ -110,12 +110,11 @@ def test_legacy_scoring_probe_holds_at_threshold_and_reopens_on_cutoff(admin, mo
     event.listen(engine,'before_cursor_execute',capture)
     try:
         update_scores.run_one()
-        assert inspected==[]
+        assert inspected==[started]
         now[0]+=1
         update_scores.run_one()
     finally:
         event.remove(engine,'before_cursor_execute',capture)
 
-    assert inspected==[started+1]
-    assert len(probes)==2
-    assert all('exists (' in sql and ' limit ' in sql and 'count(' not in sql for sql in probes)
+    assert inspected==[started,started+1]
+    assert probes==[]

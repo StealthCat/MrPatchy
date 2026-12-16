@@ -7,15 +7,15 @@ from app.db import Host, Job, Session, Setting, engine
 
 @pytest.mark.parametrize(('mode', 'recent', 'expected'), [
     ('legacy', 0, 10),
-    ('legacy', 9, 1),
-    ('legacy', 10, 0),
-    ('legacy', 500, 0),
+    ('legacy', 9, 10),
+    ('legacy', 10, 10),
+    ('legacy', 500, 10),
     ('rate', 10, 10),
     ('daily_cap', 10, 10),
     ('rate_and_daily', 10, 10),
     ('unthrottled', 10, 10),
 ])
-def test_auto_plan_counts_only_a_bounded_recent_legacy_window(admin, mode, recent, expected):
+def test_auto_plan_keeps_tick_bound_without_a_legacy_window(admin, mode, recent, expected):
     now = 1_750_000_000
     with Session() as session:
         session.merge(Setting(key='config', value={
@@ -54,5 +54,4 @@ def test_auto_plan_counts_only_a_bounded_recent_legacy_window(admin, mode, recen
         queued = session.scalars(select(Job).where(Job.action == 'security-plan', Job.state == 'queued')).all()
         assert len(queued) == expected
         assert all(job.payload['automatic'] is True for job in queued)
-    assert len(history_reads) == (1 if mode == 'legacy' else 0)
-    assert all(' limit ' in query for query in history_reads)
+    assert history_reads == []

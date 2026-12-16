@@ -58,23 +58,17 @@ module.exports=async(page,capture)=>{
   }
   await page.setViewportSize({width:1440,height:1000});
 
-  // Legacy per-purpose allowances (#860) are listed apart from the shared gates.
+  // Old snapshots cannot revive retired allowance controls.
   mode='legacy';await page.reload();
-  await card.getByText('Legacy hourly allowances',{exact:false}).waitFor();
-  assert.equal(await card.locator('.badge').innerText(),'open');
-  const legacy=await card.locator('[data-ai-purpose-limits]').innerText();
-  assert.match(legacy,/Process triage · 20 of 20 in the last hour/);
-  assert.match(legacy,/Allowance used up\. Next eligible /);
-  assert.match(legacy,/Update scoring · 3 of 20 in the last hour\s+Disabled in Settings/);
-  assert.match(legacy,/Automatic incident and startup plans · 2 of 10 in the last hour\s+Allowance available/);
-  assert.match(legacy,/Unavailable of Unavailable in the last hour\s+Allowance used up\. No scheduled reopening/);
+  await card.getByText('All shared global gates are open now.',{exact:false}).waitFor();
+  assert.equal(await card.locator('[data-ai-purpose-limits]').count(),0);
   assert.equal(await page.locator('#content img[src=x]').count(),0);
   assert.equal(await page.evaluate(()=>window.__gateInjected),undefined);
   for(const width of [320,1440]){
    await page.setViewportSize({width,height:1000});
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
    await card.scrollIntoViewIfNeeded();
-   await capture('ai-control-legacy-allowances-'+width);
+   await capture('ai-control-shared-gates-'+width);
   }
   await page.setViewportSize({width:1440,height:1000});
   mode='open';await page.reload();

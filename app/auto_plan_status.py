@@ -6,10 +6,7 @@ for one server, whether that tick can currently enqueue a plan, how many open
 incidents still wait for their one automatic attempt, whether a plan job already
 occupies the server, the latest automatic attempt, and which pacing applies:
 
-- ``legacy`` mode keeps the fixed fleet-wide allowance of ten plan jobs per
-  rolling hour (counted exactly like the tick and the manual plan route);
-- every other mode has no plan-specific hourly cap. The shared AI start gates
-  (rate throttle, daily cap, provider backoff) pace the provider call instead.
+Shared rate, spending and provider backoff gates pace calls for all plans.
 
 The ``awaiting`` count uses ``incidents.awaiting_auto_plan``, the predicate the tick
 uses, and excludes YARA incidents in SQL with ``incidents.automatic_candidate_sql``
@@ -27,7 +24,7 @@ import time
 from sqlalchemy import JSON, and_, func, literal, or_, select, type_coerce, union_all
 from sqlalchemy.orm import aliased
 
-from . import ai_control_status, ai_policy, host_lifecycle, incidents
+from . import ai_policy, host_lifecycle, incidents
 from .db import Host, Job, Setting, config
 
 AWAITING_LIMIT = 500
@@ -144,12 +141,6 @@ def _plan_jobs(session, host_ids):
 
 
 def _pacing(session, cfg, now):
-    if cfg['ai_control_mode'] == 'legacy':
-        limit = ai_control_status.AUTO_PLAN_HOURLY_LIMIT
-        used, blocked, next_at = ai_control_status._window(
-            session, Job.created, (Job.action.in_(PLAN_ACTIONS),), limit, now)
-        return {'mode': 'legacy', 'limit': limit, 'used': used, 'remaining': max(limit - used, 0),
-                'next_at': next_at if blocked else None}
     return {'mode': cfg['ai_control_mode'], 'limit': None, 'used': None, 'remaining': None, 'next_at': None}
 
 

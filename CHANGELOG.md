@@ -1,3 +1,7 @@
+## 1.307.0 — 2026-12-16
+
+1. [PR #3225](https://github.com/StealthCat/MrPatchy/pull/3225) — Retire separate hourly AI throttles and simplify Usage limits. Existing legacy configurations move to one shared rate at the lowest enabled allowance. Modern rates and spend caps are unchanged. The form shows only applicable fields and preserves inactive values.
+
 ## 1.306.1 — 2026-12-16
 
 1. [PR #3222](https://github.com/StealthCat/MrPatchy/pull/3222) — Show all models listed for the saved API key in staged overrides. Filter all six dropdowns, refresh without losing edits and see which models lack a verified price. Discovery stays off when AI is paused.

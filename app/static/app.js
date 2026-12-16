@@ -681,9 +681,8 @@ function investigationFilter(cachedOnly){return `<div class="toolbar investigati
 // and again once the start-gates card above it has loaded and moved it.
 function bindInvestigationFilter(root,base){const select=root.querySelector('#investigation-filter');if(!select)return;const target=investigationFilterFocus;investigationFilterFocus=null;const refocused=target===location.hash;if(refocused)select.focus();select.onchange=()=>{const next=base+(select.value==='cached'?'/cached':'');investigationFilterFocus=next;location.hash=next;};return refocused?select:null;}
 // Name only the saved AI control mode's usage controls (#2789), in the same words
-// as the server's retry confirmation (app/ai_retry_wording.py, #2787). Hourly
-// limits exist only in legacy mode; an unknown or missing mode stays generic.
-const AI_RETRY_MODE_CONTROLS={legacy:'legacy hourly limits',rate:'the shared rate throttle',daily_cap:'the daily spend cap',rate_and_daily:'the shared rate throttle and daily spend cap'};
+// as the server's retry confirmation (app/ai_retry_wording.py, #2787). Unknown modes stay generic.
+const AI_RETRY_MODE_CONTROLS={rate:'the shared rate throttle',daily_cap:'the daily spend cap',rate_and_daily:'the shared rate throttle and daily spend cap'};
 function aiRetryStillApplies(mode){
  if(mode==='unthrottled')return 'Mr Patchy rate and spend limits are off (Unthrottled); AI pause, data sharing and provider limits still apply.';
  return `AI pause, data sharing, provider limits and ${typeof mode==='string'&&Object.hasOwn(AI_RETRY_MODE_CONTROLS,mode)?AI_RETRY_MODE_CONTROLS[mode]:'the configured AI usage limits'} still apply.`;

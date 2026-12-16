@@ -40,7 +40,7 @@ module.exports=async(page,capture)=>{
   assert.doesNotMatch(text,/ten per hour|Legacy fleet allowance/);
   // The help text no longer claims a fleet hourly cap in every mode.
   const help=await page.locator('#security-policy-form [name=auto_ai_plan]').evaluate(input=>input.closest('label').nextElementSibling.textContent);
-  assert.match(help,/Legacy AI control mode also limits plan requests to ten per hour across the fleet; other modes are paced by the shared AI start gates\./);
+  assert.match(help,/Shared AI start gates pace plan requests across the fleet\./);
   for(const width of [320,768,1440]){
    await page.setViewportSize({width,height:1000});
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
@@ -51,11 +51,11 @@ module.exports=async(page,capture)=>{
 
   status={...base,state:'paused',awaiting:500,awaiting_truncated:true,active_plan:null,latest_automatic:null,
    pacing:{mode:'legacy',limit:10,used:10,remaining:0,next_at:now+600}};
-  await page.reload();await notice.getByText('Legacy fleet allowance',{exact:false}).waitFor();
+  await page.reload();await notice.getByText('the configured AI usage limits',{exact:false}).waitFor();
   text=await notice.innerText();
   assert.match(text,/AI is paused for this server, so no automatic plan is requested\./);
   assert.match(text,/500 or more open incidents awaiting/);
-  assert.match(text,/Legacy fleet allowance: 10 of 10 plan requests used this hour · next free /);
+  assert.doesNotMatch(text,/Legacy fleet allowance/);
   assert.doesNotMatch(text,/Latest automatic attempt|A plan has been/);
   assert.equal(await notice.locator('[data-auto-plan-gates]').count(),0);
   assert.equal(gateReads,1,'legacy status does not fetch shared timing');

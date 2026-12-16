@@ -474,7 +474,7 @@ def viewer_status(s):
 
 def status(s):
     from . import (ai_retry, ai_policy, host_lifecycle, ai_claims, ai_admission, ai_budget,
-                   ai_control_status, ai_provider_backoff, worker_registry)
+                   ai_provider_backoff, worker_registry)
     from .update_scores import UpdateScore
     now=time.time(); cfg=config(s)
     signature=ai_retry.configuration(s, settings=cfg)
@@ -505,14 +505,10 @@ def status(s):
     reports=[r.value for r in s.scalars(select(Setting).where(Setting.key.startswith(worker_registry.PREFIX)))]
     capacity=sum(v['ai_capacity'] for v in reports if isinstance(v,dict) and worker_registry.report_state(v,now)[0] in ('reporting','draining','drained') and type(v.get('ai_capacity')) is int and 1<=v['ai_capacity']<=8)
     admission=ai_admission.status(s, settings=cfg)
-    legacy_blocked,legacy_next=False,None
-    if admission['mode']=='legacy':
-        used,legacy_blocked,legacy_next=ai_control_status.legacy_triage_allowance(s,cfg['ai_hourly_limit'],now)
-    else:
-        attempts=s.scalar(select(func.count()).select_from(Behavior).where(Behavior.attempted>now-3600))
-        runs=s.scalar(select(func.count()).select_from(AIRun).where(
-            AIRun.purpose=='triage',AIRun.started>now-3600))
-        used=max(attempts,runs)
+    attempts=s.scalar(select(func.count()).select_from(Behavior).where(Behavior.attempted>now-3600))
+    runs=s.scalar(select(func.count()).select_from(AIRun).where(
+        AIRun.purpose=='triage',AIRun.started>now-3600))
+    used=max(attempts,runs)
     budget=ai_budget.status(s, now, settings=cfg)
     provider_backoff=ai_provider_backoff.status(s,now)
     scoring_scope=and_(UpdateScore.host_id==Package.host_id,UpdateScore.name==Package.name,
@@ -569,8 +565,6 @@ def status(s):
         if running_stage:
             message+=f' Latest stage: {running_stage}'
     elif provider_backoff['blocked']:reason='backoff';message='Shared provider backoff is waiting for retry eligibility after a transient failure.'
-    elif legacy_blocked:
-        reason='rate_limited'; message='Legacy hourly investigation limit reached.'; retry=legacy_next
     elif admission['mode'] in ('rate','rate_and_daily') and admission['next_at'] and admission['next_at']>now: reason='rate_limited'; message='Shared smooth-rate admission is waiting for the next provider start.'
     elif budget['enabled'] and float(budget['remaining_usd'])<=0:
         reason='spend_limited'
@@ -598,7 +592,7 @@ def status(s):
     elif not ready and retry: reason='backoff'; message='Transient or interrupted investigations are waiting for retry eligibility. Configuration failures require review.'
     elif not ready: reason='blocked'; message='Investigations need configuration review, explicit retry or server AI resume. No automatic call is eligible.'
     else: reason='ready'; message='Pending behaviors are eligible; waiting for the next AI worker slot.'
-    return {'pending':pending_count,'oldest':oldest,'hourly_limit':cfg['ai_hourly_limit'],
+    return {'pending':pending_count,'oldest':oldest,'hourly_limit':None,
             'enabled':cfg['ai_enabled'],'reason':reason,'message':message,'ready':ready,'retry_at':retry,'worker_seen':seen,
             'blocked':blocked,'budget_deferred':budget_waiting,'paused':paused,'workspace_paused':cfg['ai_integration_paused'],
             'eligible_unclaimed':waiting,'oldest_eligible_unclaimed_observation_at':oldest_waiting,

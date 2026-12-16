@@ -56,7 +56,7 @@ def test_retry_requeues_blocked_investigations_without_a_provider_call(blocked, 
     assert states() == {'one': ('pending', None), 'two': ('pending', None)}
     with Session() as s:
         rows = list(s.scalars(select(Behavior)))
-        assert all(r.attempted == 0 and r.analysis == triage_block_notifications.retry_analysis('legacy') for r in rows)
+        assert all(r.attempted == 0 and r.analysis == triage_block_notifications.retry_analysis('unthrottled') for r in rows)
         entries = list(s.scalars(select(Audit).where(Audit.action == ACTION)))
         assert len(entries) == 1 and 're-queued 2 blocked investigation' in entries[0].detail
     assert blocked.get('/api/investigation-status').json()['blocked'] == 0
@@ -173,7 +173,7 @@ def test_host_count_reports_the_saved_admission_mode(blocked):
             row = s.get(Setting, 'config')
             row.value = {**row.value, 'ai_control_mode': mode}
             s.commit()
-        assert blocked.get(HOST_COUNT.format('one')).json() == {'blocked': 1, 'admission_mode': mode}
+        assert blocked.get(HOST_COUNT.format('one')).json() == {'blocked': 1, 'admission_mode': 'rate' if mode == 'legacy' else mode}
 
 
 def test_host_retry_requeues_only_that_server_without_a_provider_call(blocked, monkeypatch):

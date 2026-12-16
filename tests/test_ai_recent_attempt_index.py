@@ -77,15 +77,12 @@ def test_recent_attempt_reads_use_range_and_preserve_strict_cutoff(admin, monkey
         assert response.status_code == 200
         status = response.json()
         assert (status['recent_attempts'], status['reason'], status['retry_at']) == (
-            2, 'rate_limited', now + 1,
+            2, 'ready', None,
         )
-        assert ai_claims.acquire() is None
     finally:
         event.remove(db.engine, 'before_cursor_execute', capture)
 
-    assert len(queries) == 2
-    assert 'ORDER BY behaviors.attempted DESC' in queries[0][0]
-    assert queries[1][0].lower().count('exists (') == 2
+    assert len(queries) == 1
     with db.engine.connect() as connection:
         assert connection.scalars(select(ai_claims.Claim.subject)).all() == []
         assert connection.scalars(select(ai_runs.AIRun.id)).all() == []

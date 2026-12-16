@@ -304,7 +304,7 @@ def test_awaiting_truncation_is_carried_into_the_totals(admin, monkeypatch):
 def test_legacy_pacing_is_reported_once(admin):
     now = seed('legacy')
     result = fleet(now)
-    assert result['pacing']['mode'] == 'legacy' and result['pacing']['limit'] == 10
+    assert result['pacing']['mode'] == 'rate' and result['pacing']['limit'] is None
     assert all('pacing' not in item for item in result['items'])
 
 

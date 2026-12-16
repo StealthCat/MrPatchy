@@ -15,7 +15,7 @@ def seed(verdict='low',approved=False):
     with Session() as s:
         for id in ('one','two'):s.add(Host(id=id,name=id,address='192.0.2.1',fingerprint=''))
         s.add(Behavior(id='subject',host_id='one',verdict=verdict,approved=approved,analysis='Original retained result',evidence={'executable':'/srv/fixture','sha256':'a'*64,'uid':'1000','identity_verified':True}))
-        s.merge(Setting(key='config',value={'ai_enabled':True,'ai_model':'fixture-model'}))
+        s.merge(Setting(key='config',value={'ai_enabled':True,'ai_model':'fixture-model','ai_control_mode':'unthrottled'}))
         s.merge(Setting(key='openai_key',value={'encrypted':seal('private-key')}));s.commit()
 
 
@@ -270,10 +270,11 @@ def test_global_pause_hourly_limit_and_follow_up_pause_do_not_bypass_admission(a
     monkeypatch.setattr(ai.transport,'post',lambda *a,**k:calls.append(1) or provider('low',['executable']))
     worker.investigate_one();assert calls==[]
     with Session() as s:
-        cfg=s.get(Setting,'config');cfg.value={**cfg.value,'ai_enabled':True,'ai_hourly_limit':1}
-        s.add(ai_runs.AIRun(id='existing',purpose='triage',state='complete',host_id='one',finished=time.time()));s.commit()
+        from app.ai_admission import Admission
+        cfg=s.get(Setting,'config');cfg.value={**cfg.value,'ai_enabled':True,'ai_control_mode':'rate','ai_rate_per_hour':1}
+        s.add(Admission(id='global',next_at=time.time()+3600));s.commit()
     worker.investigate_one();assert calls==[]
-    with Session() as s:s.delete(s.get(ai_runs.AIRun,'existing'));s.commit()
+    with Session() as s:s.delete(s.get(Admission,'global'));s.commit()
     def followup(*a,**k):
         with Session() as s:s.add(Setting(key='server-ai:one',value={'paused':True}));s.commit()
         return {'identity_verified':True,'sha256':'a'*64}
@@ -313,7 +314,7 @@ def seed_many(verdicts=('low','unknown','high'),approved=()):
         for index,verdict in enumerate(verdicts):
             s.add(Behavior(id=f'subject-{index}',host_id=('one','two')[index%2],verdict=verdict,approved=index in approved,
                 analysis='Original retained result',evidence={'executable':f'/srv/fixture-{index}','sha256':'a'*64,'uid':'1000','identity_verified':True}))
-        s.merge(Setting(key='config',value={'ai_enabled':True,'ai_model':'fixture-model'}))
+        s.merge(Setting(key='config',value={'ai_enabled':True,'ai_model':'fixture-model','ai_control_mode':'unthrottled'}))
         s.merge(Setting(key='openai_key',value={'encrypted':seal('private-key')}));s.commit()
 
 

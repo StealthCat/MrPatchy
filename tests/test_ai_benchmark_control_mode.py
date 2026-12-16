@@ -77,7 +77,7 @@ def test_unknown_or_malformed_modes_are_refused(value):
 
 def test_comparator_modes_match_the_benchmark_choices():
     help_text = run('--help', timeout=30).stdout
-    assert '--control-mode {legacy,unthrottled,daily_cap,rate,rate_and_daily}' in help_text
+    assert '--control-mode {unthrottled,daily_cap,rate,rate_and_daily}' in help_text
     assert compare_ai_benchmarks.CONTROL_MODES == ('legacy', 'unthrottled', 'daily_cap', 'rate', 'rate_and_daily')
 
 
@@ -105,9 +105,9 @@ def _benchmark(concurrency, *mode):
     return json.loads(result.stdout)
 
 
-def test_default_run_records_the_legacy_mode_it_applied():
+def test_default_run_records_unthrottled_fixture():
     report_ = _benchmark(1)
-    assert report_['ai_control_mode'] == 'legacy'
+    assert report_['ai_control_mode'] == 'unthrottled'
     assert report_['provider_calls'] == 6 and report_['errors'] == 0
     assert not {'budget_reservation', 'budget_reconciliation'} & report_['stages'].keys()
 
@@ -122,7 +122,7 @@ def assert_budget_timings(sample):
 def test_unthrottled_serial_and_parallel_pair_is_equivalent_and_keeps_the_workload():
     serial = _benchmark(1, '--control-mode', 'unthrottled')
     parallel = _benchmark(4, '--control-mode', 'unthrottled')
-    legacy = _benchmark(4, '--control-mode', 'legacy')
+    default = _benchmark(4)
     for item in (serial, parallel):
         assert item['ai_control_mode'] == 'unthrottled'
         assert item['runs'] == item['completed_subjects'] == 4 and item['approved_subjects'] == 0
@@ -132,9 +132,9 @@ def test_unthrottled_serial_and_parallel_pair_is_equivalent_and_keeps_the_worklo
     assert result['capability_equivalent'] is True
     assert result['baseline']['ai_control_mode'] == result['candidate']['ai_control_mode'] == 'unthrottled'
     # Removing Mr Patchy's pacing does not change what reaches the provider or SSH fixtures.
-    assert legacy['workload_fingerprint'] == parallel['workload_fingerprint']
+    assert default['workload_fingerprint'] == parallel['workload_fingerprint']
     with pytest.raises(ComparisonError, match='ai_control_mode differs'):
-        compare(serial, legacy)
+        compare(serial, {**parallel, 'ai_control_mode':'legacy'})
 
 
 def capped_budget():

@@ -141,7 +141,7 @@ def test_mysql_mode_refuses_a_database_that_already_has_tables(empty_mysql):
 
 @needs_mysql
 @pytest.mark.parametrize('servers', [4, 1, 2], ids=['cross-server', 'same-server', 'shared-servers'])
-@pytest.mark.parametrize('mode', ['legacy', 'daily_cap'])
+@pytest.mark.parametrize('mode', ['unthrottled', 'daily_cap'])
 def test_mysql_serial_and_parallel_reports_are_equivalent_and_leave_no_tables(empty_mysql, servers, mode):
     workload = ['--runs', '4', '--provider-delay-ms', '250' if servers < 4 else '40',
                 '--ssh-delay-ms', '1', '--retained-history-rows', '25', '--control-mode', mode]
@@ -175,7 +175,7 @@ def test_mysql_serial_and_parallel_reports_are_equivalent_and_leave_no_tables(em
         else:
             assert not {'budget_reservation', 'budget_reconciliation'} & report['stages'].keys()
     assert serial['peak_provider_requests'] == 1
-    if mode == 'legacy':
+    if mode == 'unthrottled':
         assert parallel['peak_provider_requests'] > 1
     comparison = compare(serial, parallel)
     assert comparison['capability_equivalent'] is True

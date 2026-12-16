@@ -14,10 +14,10 @@ def test_legacy_put_settings_keeps_omitted_fields(admin):
         raw=s.get(Setting, 'config').value
         assert raw['history_days'] == 365 and raw['ai_hourly_limit'] == 5
         assert 'ai_control_mode' not in raw and raw['repo_minutes'] == 90
-        assert config(s)['ai_control_mode'] == 'legacy'
+        assert config(s)['ai_control_mode'] == 'rate' and config(s)['ai_rate_per_hour'] == 5
         detail=s.query(Audit).filter_by(action='update settings').one().detail
         assert 'repo_minutes' in detail and 'history_days' not in detail
-    assert admin.get('/api/settings').json()['ai_control_migration']['required'] is True
+    assert 'ai_control_migration' not in admin.get('/api/settings').json()
 
 
 def test_legacy_put_settings_applies_sent_fields(admin):

@@ -38,7 +38,7 @@ CHUNK = 200
 CLASSES = ('eligible', 'retry_wait', 'deferred', 'blocked', 'running', 'complete')
 LIMITATIONS = (
     ('Counts cover current pending updates on active, unpaused servers. Shared AI start gates (rate throttle, '
-     'daily cap, provider backoff, legacy hourly allowance) and per-server pause still decide when a batch '
+     'daily cap, provider backoff) and per-server pause still decide when a batch '
      'starts, so "eligible now" is not a promise that scoring starts immediately.'),
     ('"Waiting for daily-cap headroom" counts deferred updates whose batch reservation was larger than the '
      'remaining daily cap when admitted. A cap with nothing left, rate throttling and provider backoff keep the '

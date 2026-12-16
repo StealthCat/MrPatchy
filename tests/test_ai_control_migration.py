@@ -56,18 +56,13 @@ def test_previous_default_suggestion_expanded_automatic_plans():
                for text in old['expansions'])
 
 
-def test_settings_route_returns_non_expanding_proposal_without_saving(admin):
+def test_settings_route_reports_effective_shared_rate_without_saving(admin):
     with Session() as session:
         session.merge(Setting(key='config', value={'ai_enabled': False, 'ai_model': '',
                                                    'ai_hourly_limit': 20, 'ai_update_hourly_limit': 20}))
         session.commit()
     state = admin.get('/api/settings').json()
-    migration = state['ai_control_migration']
-    assert state['ai_control_mode'] == 'legacy'
-    assert migration['required'] is True and migration['suggested_rate_per_hour'] == 10
-    assert migration['proposal'] == {'ai_control_mode': 'rate', 'ai_rate_per_hour': 10}
-    assert migration['proposal_expands'] is False
-    previewed = admin.post('/api/settings/ai/preview', json=migration['proposal']).json()
-    assert previewed['changed'] and not previewed['expands']
-    # Reading the proposal never switches the mode.
-    assert admin.get('/api/settings').json()['ai_control_mode'] == 'legacy'
+    assert state['ai_control_mode'] == 'rate' and state['ai_rate_per_hour'] == 10
+    assert 'ai_control_migration' not in state
+    with Session() as session:
+        assert 'ai_control_mode' not in session.get(Setting, 'config').value

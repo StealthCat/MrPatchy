@@ -16,7 +16,7 @@ from app.security import seal
 
 def setup():
     with Session() as s:
-        s.merge(Setting(key='config',value={'ai_enabled':True,'ai_model':'fixture','ai_hourly_limit':20}))
+        s.merge(Setting(key='config',value={'ai_enabled':True,'ai_model':'fixture','ai_control_mode':'unthrottled'}))
         s.merge(Setting(key='openai_key',value={'encrypted':seal('private-key')}))
         s.add(Host(id='host',name='Fixture',address='192.0.2.1',fingerprint=''))
         s.add(Behavior(id='subject',host_id='host',evidence={'executable':'/srv/fixture','sha256':'a'*64,'identity_verified':True}))

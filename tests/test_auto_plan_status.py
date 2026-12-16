@@ -82,21 +82,14 @@ def test_non_legacy_modes_claim_no_plan_hourly_cap(admin, mode):
     assert status(now)['pacing'] == {'mode': mode, 'limit': None, 'used': None, 'remaining': None, 'next_at': None}
 
 
-def test_legacy_mode_reports_the_fleet_allowance_and_when_it_frees(admin):
+def test_old_mode_uses_shared_pacing(admin):
     now = seed('legacy')
     with Session() as s:
         s.add_all(Job(id=f'recent-{n}', host_id='other', action='startup-plan' if n % 2 else 'security-plan',
                       state='failed', created=now - 3000 + n) for n in range(10))
         s.commit()
     pacing = status(now)['pacing']
-    assert pacing['mode'] == 'legacy' and pacing['limit'] == 10 and pacing['used'] == 10
-    assert pacing['remaining'] == 0 and pacing['next_at'] == pytest.approx(now - 3000 + 3600)
-    with Session() as s:
-        for job in s.scalars(select(Job).where(Job.id.in_(['recent-0', 'recent-1']))):
-            job.created = now - 4000
-        s.commit()
-    pacing = status(now)['pacing']
-    assert pacing['used'] == 8 and pacing['remaining'] == 2 and pacing['next_at'] is None
+    assert pacing == {'mode': 'rate', 'limit': None, 'used': None, 'remaining': None, 'next_at': None}
 
 
 def test_state_precedence_explains_why_nothing_is_enqueued(admin):

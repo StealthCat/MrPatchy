@@ -189,15 +189,13 @@ function installationCell(value){
  if(!value)return '—';
  return `<strong>${value.at?date(value.at):esc(value.state==='unscheduled'?'Not scheduled':value.state==='installing'?'In progress':value.state==='blocked'?'Blocked':'Waiting')}</strong><small>${esc(value.schedule||value.state)}</small><details><summary>Timing details</summary><p class="help">${esc(value.reason)}</p>${value.at?'<p class="help">Estimated earliest start, not a guaranteed completion time.</p>':''}</details>`;
 }
-// Describes the admission control that actually gates new AI work. The legacy
-// hourly limit applies only in legacy mode; other modes must not advertise it.
 function aiAdmissionControl(status){
  const count=value=>Number.isSafeInteger(value)&&value>=0?value:'Unavailable';
- const admission=status?.admission||{mode:'legacy'};
+ const admission=status?.admission||{};
  if(['rate','rate_and_daily'].includes(admission.mode))return `${count(admission.rate_per_hour)} shared starts/hour`+(admission.mode==='rate_and_daily'?' + daily spend cap':'');
  if(admission.mode==='unthrottled')return 'Unthrottled by Mr Patchy';
  if(admission.mode==='daily_cap')return 'Daily spend cap';
- return `${count(status?.recent_attempts||0)} / ${count(status?.hourly_limit)} legacy attempts`;
+ return 'Admission settings unavailable';
 }
 // Shared AI start gates (#727): renders the administrator-only control snapshot
 // from /api/settings/ai-control-status (#546). Display-only; never a promise that
@@ -223,31 +221,13 @@ function aiControlGates(snapshot){
  }
  const limitations=Array.isArray(snapshot.limitations)&&snapshot.limitations.length?`<ul class="help">${snapshot.limitations.map(item=>`<li>${esc(item)}</li>`).join('')}</ul>`:'';
  const refresh=`<div class="actions"><button type="button" data-ai-control-retry>Refresh start gates</button></div>`;
- const purposes=aiPurposeLimits(snapshot.purpose_limits,aiGateTime);
  if(snapshot.can_start_now&&!snapshot.blockers.length){
-  return head('open')+`<p>All shared global gates are open now. Queued work can start when a worker slot is free, subject to the remaining checks below.</p>${purposes}${limitations}${refresh}`;
+  return head('open')+`<p>All shared global gates are open now. Queued work can start when a worker slot is free, subject to the remaining checks below.</p>${limitations}${refresh}`;
  }
  const items=aiGateItems(snapshot.blockers);
  const nextStart=aiGateTime(snapshot.next_start_at);
  const summary=nextStart?`<p><strong>Next eligible start:</strong> ${nextStart}. This is the latest time among the blocking gates. Work may still wait after it.</p>`:`<p><strong>No automatic next start.</strong> At least one hold has no scheduled end, or its time is only a recheck boundary.</p>`;
- return head('blocked')+`<p>New AI provider calls are held by ${snapshot.blockers.length} shared ${snapshot.blockers.length===1?'gate':'gates'}. Queued work stays queued until the gates open.</p><ul>${items}</ul>${summary}${purposes}${limitations}${refresh}`;
-}
-// Legacy per-purpose hourly allowances (#860). Each holds only its own purpose.
-const AI_PURPOSE_LABELS={triage:'Process triage',update_scoring:'Update scoring',automatic_plans:'Automatic incident and startup plans'};
-function aiPurposeLimits(limits,when){
- if(!Array.isArray(limits)||!limits.length)return '';
- const count=value=>Number.isSafeInteger(value)&&value>=0?String(value):'Unavailable';
- const rows=limits.map(item=>{
-  const purpose=typeof item?.purpose==='string'?item.purpose:'unknown';
-  const label=AI_PURPOSE_LABELS[purpose]||purpose.replaceAll('_',' ');
-  const used=`${count(item?.used)} of ${count(item?.limit)} in the last hour`;
-  let state;
-  if(item?.state==='disabled')state='Disabled in Settings, so this allowance is not in use';
-  else if(item?.state==='available')state='Allowance available';
-  else{const next=when(item?.next_at);state=next?`Allowance used up. Next eligible ${next}`:'Allowance used up. No scheduled reopening';}
-  return `<li><strong>${esc(label)}</strong> · ${esc(used)}<br><small>${esc(state)}.</small></li>`;
- }).join('');
- return `<h3>Legacy hourly allowances</h3><p class="help">This installation still uses the legacy per-purpose hourly limits. Each one holds only its own purpose and is not one of the shared gates above.</p><ul data-ai-purpose-limits>${rows}</ul>`;
+ return head('blocked')+`<p>New AI provider calls are held by ${snapshot.blockers.length} shared ${snapshot.blockers.length===1?'gate':'gates'}. Queued work stays queued until the gates open.</p><ul>${items}</ul>${summary}${limitations}${refresh}`;
 }
 async function loadAiControlGates(root,revision,view='investigations'){
  const section=root.querySelector('#ai-control-gates');if(!section)return;
@@ -828,7 +808,7 @@ function fleetAutoPlansContent(data){
  const limits='<p class="help">Each server opts in on its Security tab. Plans are proposals for review and never execute automatically. Ready means a plan can be requested, not that one will start: AI pause, response holds and the shared AI start gates still decide.</p>';
  if(!data||typeof data!=='object'||!Array.isArray(data.items)||!data.totals||!data.pacing)return '<div class="notice" role="status"><p>Automatic AI plan status is unavailable in this response. This never means a plan will start.</p></div>'+limits+refresh;
  const t=data.totals,p=data.pacing;
- const pacing=p.mode==='legacy'?'Legacy fleet allowance: '+count(p.used)+' of '+count(p.limit)+' plan requests used this hour'+(typeof p.next_at==='number'?' · next free '+esc(time(p.next_at)):'')+'.':esc(automaticPlanPacing(p.mode));
+ const pacing=esc(automaticPlanPacing(p.mode));
  const summary='<div class="status-facts" role="status"><span><strong>'+count(t.servers)+'</strong>Servers opted in</span><span><strong>'+count(t.ready)+'</strong>Ready</span><span><strong>'+count(t.awaiting)+(t.awaiting_truncated?'+':'')+'</strong>Incidents awaiting an attempt</span><span><strong>'+count(t.active_plans)+'</strong>Plan jobs queued or running</span></div><p class="help">'+pacing+'</p>'+automaticPlanGateSlot(p.mode,true);
  const truncated=data.truncated===true?'<div class="notice">Only the first '+count(data.items.length)+' opted-in servers are shown, ordered by name. The totals count the listed servers only.</div>':'';
  if(!data.items.length)return summary+'<p>No server has automatic AI plans enabled. Turn them on from a server\'s Security tab.</p>'+limits+refresh;

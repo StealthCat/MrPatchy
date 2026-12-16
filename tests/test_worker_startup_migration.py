@@ -65,7 +65,7 @@ def start_worker(monkeypatch):
 def test_worker_start_migrates_implicit_legacy_before_scheduling(client, monkeypatch):
     store(IMPLICIT)
     with Session() as s:
-        assert config(s)['ai_control_mode'] == 'legacy'
+        assert config(s)['ai_control_mode'] == 'rate'
 
     steps = start_worker(monkeypatch)
 
@@ -90,7 +90,7 @@ def test_second_worker_start_writes_nothing(client, monkeypatch):
 
 
 def test_worker_start_leaves_explicit_modes_untouched(client, monkeypatch):
-    for mode in ('legacy', 'rate', 'daily_cap', 'rate_and_daily', 'unthrottled'):
+    for mode in ('rate', 'daily_cap', 'rate_and_daily', 'unthrottled'):
         value = IMPLICIT | {'ai_control_mode': mode, 'ai_rate_per_hour': 300}
         store(value)
         steps = start_worker(monkeypatch)

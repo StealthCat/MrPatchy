@@ -290,18 +290,14 @@ async function settings(revision=renderRevision){
 function modelPicker(data){
  return `<label>Model ID<select name="ai_model" id="ai-model" aria-label="Model ID"><option value="">Choose an available model</option>${data.ai_model?`<option value="${esc(data.ai_model)}" selected>${esc(data.ai_model)} · saved, not verified</option>`:''}<option value="__manual__">Enter a model ID manually…</option></select></label><label id="ai-manual-label" hidden>Exact model ID<input id="ai-model-manual" maxlength="100" autocomplete="off" placeholder="API model ID, not a ChatGPT display label"></label><button type="button" id="ai-model-refresh">Refresh available models</button><p id="ai-model-status" class="help" role="status">Load models using your saved API key, or enter an exact model ID manually. Discovery and test failures do not prevent saving.</p>`;
 }
-function migrationNotice(m){
- const rate=n=>n?`${esc(n)}/hour`:'off',legacy=m.legacy_hourly_starts||{};
- return `<div class="notice ai-migration" id="ai-migration"><strong>Admission migration review required.</strong> Existing separate limits remain active until saved. Suggested shared rate: ${esc(m.suggested_rate_per_hour)} work starts/hour, no accumulated burst.<br><small>Current hidden allowances: process triage ${rate(legacy.triage)} · update scoring ${rate(legacy.update_scoring)} · automatic incident/startup plans ${rate(legacy.automatic_plans)}. ${m.proposal_expands?'This suggestion would raise an allowance; review the effects before saving.':'The suggested rate is the lowest enabled allowance, so no purpose can start more work per hour than it does now. All purposes then share it.'}</small><br><button type="button" id="ai-migration-apply">Use suggested shared rate</button> <small>Fills the form only. Review “Effects of this change”, then save.</small></div>`;
-}
 // The AI section is split into focused pages (#513). Routes are #settings/ai[/<page>].
 const AI_SETTINGS_PAGES={
  '':['Connection & model','API key, model choice and connection test.','openai api key model test connection provider'],
- limits:['Usage limits','Turn AI work on and set admission, rate and daily spend limits.','enable investigations scoring admission mode rate throttle daily cap budget timezone warning backoff legacy hourly price catalog'],
+ limits:['Usage limits','Choose which AI tasks run and how much they can spend.','enable investigations scoring admission mode rate throttle daily cap budget timezone warning backoff hourly price catalog'],
  spend:['Spend reports','Retained spend history and current-window spend by activity.','spend history csv download cost activity purpose budget window invoice'],
  usage:['Where AI is used','Which features use the AI connection and whether each is ready.','inventory features feature model ready billable routing']
 };
-const AI_CONTROL_MODES={legacy:'Legacy separate hourly limits',rate:'Shared smooth rate throttle',daily_cap:'Daily spend cap',rate_and_daily:'Rate throttle + daily spend cap',unthrottled:'Unthrottled by Mr Patchy'};
+const AI_CONTROL_MODES={rate:'Shared smooth rate throttle',daily_cap:'Daily spend cap',rate_and_daily:'Rate throttle + daily spend cap',unthrottled:'Unthrottled by Mr Patchy'};
 function renderAISettings(data,revision,container,page=''){
  if(page==='limits')return aiLimitsPage(data,revision,container);
  if(page==='spend')return aiSpendPage(revision,container);
@@ -460,12 +456,21 @@ function priceRefreshControls(notice,revision){
 }
 
 function aiLimitsPage(data,revision,container){
- const migration=data.ai_control_migration?.required;
  const budget=data.ai_budget||{},catalog=budget.pricing_catalog||{},providerBackoff=data.ai_provider_backoff||{};
  const budgetRecheck=budget.next_reset_authoritative===false;
  const budgetBoundary=budget.next_reset?` · ${budgetRecheck?'recheck at':'resets'} ${esc(date(budget.next_reset))}`:'';
  const budgetCarryover=budget.next_reset&&budgetRecheck?'<br>Spend from an earlier budget window may still count after this time.':'';
- container.innerHTML=`<form class="card" id="ai-settings-form"><h2>Usage limits</h2><p class="help">These controls decide whether Mr Patchy starts AI work and how much. They require a saved API key and model on <a href="#settings/ai">Connection &amp; model</a>.</p><fieldset><label class="check"><input name="ai_enabled" type="checkbox" ${data.ai_enabled?'checked':''}>Enable central OpenAI API investigations</label><p class="help">Sends executable paths, SHA-256 hashes, UIDs, and network endpoint metadata. Investigations may request fixed read-only package, executable and service checks. Arguments, environment variables and arbitrary file contents are excluded. Each investigation uses up to two calls. Responses use store: false; your API organization’s data policies still apply.</p>${migration?migrationNotice(data.ai_control_migration):''}<label>Mr Patchy admission mode<select name="ai_control_mode"><option value="legacy" ${data.ai_control_mode==='legacy'?'selected':''}>Legacy separate hourly limits</option><option value="rate" ${data.ai_control_mode==='rate'?'selected':''}>Shared smooth rate throttle</option><option value="daily_cap" ${data.ai_control_mode==='daily_cap'?'selected':''}>Daily spend cap</option><option value="rate_and_daily" ${data.ai_control_mode==='rate_and_daily'?'selected':''}>Rate throttle + daily spend cap</option><option value="unthrottled" ${data.ai_control_mode==='unthrottled'?'selected':''}>Unthrottled by Mr Patchy</option></select></label><label>Shared AI work starts per hour<input name="ai_rate_per_hour" type="number" min="1" max="1000" value="${data.ai_rate_per_hour}" required></label><div class="form-grid"><label>Daily AI cap · USD<input name="ai_daily_cap_usd" type="number" min="0.01" max="1000000" step="0.01" value="${esc(data.ai_daily_cap_usd)}" required></label><label>Budget reset · IANA timezone<input name="ai_budget_timezone" maxlength="64" value="${esc(data.ai_budget_timezone)}" required placeholder="America/New_York"></label><label>Advance cap warning · % of cap<input name="ai_daily_cap_warning_percent" type="number" min="0" max="99" step="1" value="${esc(data.ai_daily_cap_warning_percent??80)}" required aria-describedby="ai-cap-warning-help"></label></div><p class="help" id="ai-cap-warning-help">Administrators get one in-app notification per budget day when counted spend reaches this share of the cap. Enter 0 to turn the advance warning off; the cap-reached notification and admission are unchanged.</p><div class="notice"><strong>Current budget window</strong><br>Counted $${esc(budget.counted_usd||'0')} · settled $${esc(budget.settled_usd||'0')} · reserved $${esc(budget.reserved_usd||'0')} · uncertain $${esc(budget.uncertain_usd||'0')} · remaining $${esc(budget.remaining_usd||data.ai_daily_cap_usd)}${budgetBoundary}${budgetCarryover}${providerBackoff.blocked?`<br><strong>Provider backoff active</strong> · ${esc(providerBackoff.failures)} consecutive transient failure(s) · recorded ${date(providerBackoff.updated_at)} · next eligible ${date(providerBackoff.next_at)}<br>${esc(providerBackoff.reason)}<br><button type="button" id="provider-backoff-clear">Review and clear provider backoff</button>`:''}</div><p class="help">Capped modes reserve a conservative ceiling before every provider call and reconcile valid usage receipts. Unknown model/tier pricing is blocked, never treated as free. Sent calls without reliable usage retain the full reservation after timeout or restart. Provider Retry-After and transient backoff are shared across workers and purposes. Clearing a reviewed provider floor sends no request and does not bypass rate, budget, retry, pause, lifecycle or concurrency controls. Estimates use a versioned public price catalog and are not provider invoices. Unthrottled removes Mr Patchy rate/spend controls only; finite concurrency, provider limits, global/per-server pause, roles and data sharing still apply.</p><label>Legacy maximum investigations per hour<input name="ai_hourly_limit" type="number" min="1" max="1000" value="${data.ai_hourly_limit}" required></label><label class="check"><input name="ai_updates_enabled" type="checkbox" ${data.ai_updates_enabled?'checked':''}>Automatically score pending updates</label><p class="help">Sends package names, versions, OS release and priority classification. Scores are advisory estimates, not verified CVSS ratings, and never authorize installation.</p><label>Legacy maximum scoring batches per hour · up to 5 updates each<input name="ai_update_hourly_limit" type="number" min="1" max="1000" value="${data.ai_update_hourly_limit}" required></label><div class="actions ai-save-actions"><button type="submit" class="primary">Save usage limits</button></div><p id="ai-save-result" class="help" role="status"></p></fieldset><a class="mint" href="#ai-logs">Inspect AI run logs →</a></form>`;
+ container.innerHTML=`<form class="card" id="ai-settings-form"><h2>AI activity</h2>
+  <p class="help">Manage your API key and default model in <a href="#settings/ai">Connection &amp; model</a>.</p>
+  <fieldset>
+   <div class="form-grid ai-work-options"><div><label class="check"><input name="ai_enabled" type="checkbox" ${data.ai_enabled?'checked':''}>Enable AI investigations</label><p class="help">Shares executable paths, hashes, user IDs and network endpoints.</p><details><summary>What gets sent</summary><p class="help">Hashes use SHA-256. Investigations may request fixed read-only package, executable and service checks. Arguments, environment variables and arbitrary file contents are excluded. Each investigation uses up to two calls. Responses use store: false; your API organization’s data policies still apply.</p></details></div><div><label class="check"><input name="ai_updates_enabled" type="checkbox" ${data.ai_updates_enabled?'checked':''}>Automatically score pending updates</label><p class="help">Shares package names, versions, OS release and priority. Scores are estimates and never authorize installation.</p></div></div>
+   <h3>Rate and spending</h3>
+   <div class="form-grid"><label>Limit type<select name="ai_control_mode"><option value="rate" ${data.ai_control_mode==='rate'?'selected':''}>Shared smooth rate throttle</option><option value="daily_cap" ${data.ai_control_mode==='daily_cap'?'selected':''}>Daily spend cap</option><option value="rate_and_daily" ${data.ai_control_mode==='rate_and_daily'?'selected':''}>Rate throttle + daily spend cap</option><option value="unthrottled" ${data.ai_control_mode==='unthrottled'?'selected':''}>Unthrottled by Mr Patchy</option></select></label><label>Shared AI work starts per hour<input name="ai_rate_per_hour" type="number" min="1" max="1000" value="${data.ai_rate_per_hour}" required></label></div>
+   <div data-cap-fields><div class="form-grid"><label>Daily AI cap · USD<input name="ai_daily_cap_usd" type="number" min="0.01" max="1000000" step="0.01" value="${esc(data.ai_daily_cap_usd)}" required></label><label>Budget reset · IANA timezone<input name="ai_budget_timezone" maxlength="64" value="${esc(data.ai_budget_timezone)}" required placeholder="America/New_York"></label><label>Advance cap warning · % of cap<input name="ai_daily_cap_warning_percent" type="number" min="0" max="99" step="1" value="${esc(data.ai_daily_cap_warning_percent??80)}" required aria-describedby="ai-cap-warning-help"></label></div><p class="help" id="ai-cap-warning-help">Administrators get one in-app notification per budget day when counted spend reaches this share of the cap. Enter 0 to turn the advance warning off; the cap-reached notification and admission are unchanged.</p></div>
+   <p class="help" data-limit-summary></p>
+   <div class="actions ai-save-actions"><button type="submit" class="primary">Save usage limits</button></div><p id="ai-save-result" class="help" role="status"></p></fieldset>
+   <h3>Budget and pricing</h3><div class="notice"><strong>Current budget window</strong><br>Counted $${esc(budget.counted_usd||'0')} · settled $${esc(budget.settled_usd||'0')} · reserved $${esc(budget.reserved_usd||'0')} · uncertain $${esc(budget.uncertain_usd||'0')} · remaining $${esc(budget.remaining_usd||data.ai_daily_cap_usd)}${budgetBoundary}${budgetCarryover}${providerBackoff.blocked?`<br><strong>Provider backoff active</strong> · ${esc(providerBackoff.failures)} consecutive transient failure(s) · recorded ${date(providerBackoff.updated_at)} · next eligible ${date(providerBackoff.next_at)}<br>${esc(providerBackoff.reason)}<br><button type="button" id="provider-backoff-clear">Review and clear provider backoff</button>`:''}</div><details><summary>How limits work</summary><p class="help">Daily caps reserve estimated costs before each call. Missing prices block capped calls. Unconfirmed charges keep their reservation until reconciled. Estimates use public prices and may differ from invoices.</p><p class="help">Provider limits, retries, worker capacity, permissions, data sharing rules and pauses apply in every mode.</p></details><a class="mint" href="#ai-logs">Inspect AI run logs →</a></form>`;
+
  const notices=container.querySelectorAll('.notice'),budgetNotice=notices[notices.length-1];
  if(budget.enabled&&Number.isInteger(budget.unreconciled_call_count)){
   const count=budget.unreconciled_call_count;
@@ -491,12 +496,12 @@ function aiLimitsPage(data,revision,container){
  const alive=()=>currentView(revision,'settings')&&container.isConnected;
  // Read-only scoring queue summary (#917), fetched separately so its exact-identity pass never delays Settings.
  // Counts and times only; never a promise that a batch starts now.
- container.querySelector('input[name=ai_updates_enabled]')?.closest('label')?.nextElementSibling?.insertAdjacentHTML('afterend','<div class="notice" id="scoring-queue" role="status" aria-live="polite"><strong>Scoring queue</strong> · Loading…</div>');
+ form.querySelector('fieldset').insertAdjacentHTML('afterend','<div class="notice" id="scoring-queue" role="status" aria-live="polite"><strong>Scoring queue</strong> · Loading…</div>');
  (async()=>{const target=$('#scoring-queue');if(!target)return;let q;try{q=await api('/update-scores/status');}catch{q=null;}
   if(!currentView(revision,'settings')||!target.isConnected)return;
   target.innerHTML=scoringQueueSummary(q);})();
  // Inserted after the budget notice lookup so this notice never receives budget details.
- if(data.ai_scoring_blocked>0)container.querySelector('input[name=ai_updates_enabled]')?.closest('label')?.nextElementSibling?.insertAdjacentHTML('afterend',`<div class="notice" id="scoring-blocked"><strong>${esc(data.ai_scoring_blocked)} update ${data.ai_scoring_blocked===1?'score is':'scores are'} blocked</strong> by a non-transient AI provider failure under the saved model and key. No automatic retry is scheduled. After resolving the cause (for example restored quota or access), retry them; changing the saved model or key also makes them eligible.<br><button type="button" id="scoring-blocked-retry">Retry blocked scores</button><span id="scoring-blocked-result" class="help" role="status"></span></div>`);
+ if(data.ai_scoring_blocked>0)form.querySelector('fieldset').insertAdjacentHTML('afterend',`<div class="notice" id="scoring-blocked"><strong>${esc(data.ai_scoring_blocked)} update ${data.ai_scoring_blocked===1?'score is':'scores are'} blocked</strong> by a non-transient AI provider failure under the saved model and key. No automatic retry is scheduled. After resolving the cause (for example restored quota or access), retry them; changing the saved model or key also makes them eligible.<br><button type="button" id="scoring-blocked-retry">Retry blocked scores</button><span id="scoring-blocked-result" class="help" role="status"></span></div>`);
  const retryScoring=$('#scoring-blocked-retry');
  if(retryScoring)retryScoring.onclick=async()=>{
   const result=$('#scoring-blocked-result');retryScoring.disabled=true;result.textContent=' Queuing…';
@@ -513,13 +518,30 @@ function aiLimitsPage(data,revision,container){
    finally{if(button.isConnected)button.disabled=false;}
   };
  };
+ const mode=form.elements.ai_control_mode;
+ function showLimits(){
+  const rate=['rate','rate_and_daily'].includes(mode.value),cap=['daily_cap','rate_and_daily'].includes(mode.value);
+  const rateField=form.elements.ai_rate_per_hour,capFields=form.querySelector('[data-cap-fields]');
+  rateField.closest('label').hidden=!rate;
+  capFields.hidden=!cap;
+  rateField.disabled=!rate;
+  capFields.querySelectorAll('input').forEach(input=>input.disabled=!cap);
+  form.querySelector('[data-limit-summary]').textContent=({
+   rate:'AI work starts are spaced evenly across the hour. No daily spending cap applies.',
+   daily_cap:'Spending stops at the daily cap. No hourly rate applies.',
+   rate_and_daily:'Work starts are spaced across the hour and stop at the daily cap.',
+   unthrottled:'No hourly rate or daily spending cap applies. Provider limits and pauses still apply.'
+  })[mode.value];
+ }
+ mode.addEventListener('change',showLimits);
+ showLimits();
  let controlsRevision=data.ai_controls_revision||'',busy=false;
  form.addEventListener('input',()=>{saveResult.textContent='Unsaved changes.';});trackSettingsForm(form);
  const setBusy=value=>{busy=value;form.querySelector('fieldset').disabled=value;};
  // Effects of this change (#871): read-only preview of admission/spend ceilings before save.
  $('#ai-save-result').insertAdjacentHTML('afterend','<div class="notice ai-control-effects" id="ai-control-effects" role="status" aria-live="polite" hidden></div>');
- const effectsPanel=$('#ai-control-effects'),CONTROL_KEYS=['ai_enabled','ai_control_mode','ai_rate_per_hour','ai_daily_cap_usd','ai_budget_timezone','ai_hourly_limit','ai_update_hourly_limit','ai_updates_enabled'];
- const controlBody=()=>{const f=new FormData(form);return {ai_enabled:f.has('ai_enabled'),ai_control_mode:f.get('ai_control_mode'),ai_rate_per_hour:+f.get('ai_rate_per_hour'),ai_daily_cap_usd:+f.get('ai_daily_cap_usd'),ai_budget_timezone:String(f.get('ai_budget_timezone')||'').trim(),ai_hourly_limit:+f.get('ai_hourly_limit'),ai_update_hourly_limit:+f.get('ai_update_hourly_limit'),ai_updates_enabled:f.has('ai_updates_enabled')};};
+ const effectsPanel=$('#ai-control-effects'),CONTROL_KEYS=['ai_enabled','ai_control_mode','ai_rate_per_hour','ai_daily_cap_usd','ai_budget_timezone','ai_updates_enabled'];
+ const controlBody=()=>{const f=new FormData(form);return {ai_enabled:f.has('ai_enabled'),ai_control_mode:f.get('ai_control_mode'),ai_rate_per_hour:+(f.get('ai_rate_per_hour')??data.ai_rate_per_hour),ai_daily_cap_usd:+(f.get('ai_daily_cap_usd')??data.ai_daily_cap_usd),ai_budget_timezone:String(f.get('ai_budget_timezone')??data.ai_budget_timezone).trim(),ai_updates_enabled:f.has('ai_updates_enabled')};};
  const controlsValid=()=>CONTROL_KEYS.every(name=>{const field=form.elements[name];return !field||field.checkValidity();});
  // Concrete budget-window boundaries before and after a capped timezone or mode change (#1267).
  const resetHtml=result=>{const r=result.budget_reset;if(!r)return '';const hours=Math.floor(r.seconds_until_proposed_reset/3600),minutes=Math.floor(r.seconds_until_proposed_reset%3600/60);
@@ -545,7 +567,6 @@ function aiLimitsPage(data,revision,container){
  };
  const onControlEdit=event=>{if(CONTROL_KEYS.includes(event.target?.name))refreshEffects();};
  form.addEventListener('input',onControlEdit);form.addEventListener('change',onControlEdit);
- $('#ai-migration-apply')?.addEventListener('click',()=>{const proposal=data.ai_control_migration?.proposal;if(!proposal)return;form.elements.ai_control_mode.value=proposal.ai_control_mode;form.elements.ai_rate_per_hour.value=proposal.ai_rate_per_hour;form.elements.ai_control_mode.dispatchEvent(new Event('change',{bubbles:true}));form.elements.ai_rate_per_hour.dispatchEvent(new Event('input',{bubbles:true}));form.elements.ai_rate_per_hour.focus();});
  const confirmExpansion=async body=>{
   const controls=Object.fromEntries(CONTROL_KEYS.map(key=>[key,body[key]]));
   let result;
@@ -566,7 +587,7 @@ function aiLimitsPage(data,revision,container){
  };
  form.onsubmit=async event=>{
   event.preventDefault();if(busy)return;
-  const body={...controlBody(),ai_daily_cap_warning_percent:+new FormData(form).get('ai_daily_cap_warning_percent')};
+  const body={...controlBody(),ai_daily_cap_warning_percent:+(new FormData(form).get('ai_daily_cap_warning_percent')??data.ai_daily_cap_warning_percent??80)};
   if(controlsRevision)body.expected_ai_controls_revision=controlsRevision;
   const confirmed=await confirmExpansion(body);
   if(!confirmed){if(alive()&&!saveResult.textContent.startsWith('Usage limits were not saved'))saveResult.textContent='Save cancelled. Nothing was saved; your entries are still in the form.';return;}
@@ -575,7 +596,12 @@ function aiLimitsPage(data,revision,container){
   try{
    const response=await api('/settings/ai','PUT',body);if(!alive())return;
    if(response.ai_controls_revision)controlsRevision=response.ai_controls_revision;
+   clearTimeout(effectsTimer);effectsGeneration++;
    effectsPanel.hidden=true;effectsPanel.textContent='';
+   for(const key of [...CONTROL_KEYS,'ai_daily_cap_warning_percent']){
+    data[key]=body[key];
+    if(form.elements[key].disabled&&form.elements[key].type!=='checkbox')form.elements[key].value=body[key];
+   }
    saveResult.textContent='Usage limits saved.';settingsFormSaved(form);
   }catch(error){if(alive())saveResult.textContent='Usage limits were not saved. '+error.message+(error.status===409?' Your entries are still in the form; reload Settings to compare them with the current saved controls.':'');}
   finally{if(alive())setBusy(false);}
