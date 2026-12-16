@@ -8122,6 +8122,12 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 sha256,_=bounded_fd_sha256(fd,1024*1024,TimeoutError,'Hash budget exhausted',deadline=deadline,
                                            sink=content.extend if content is not None else None)
                 row.update(kind='regular',sha256=sha256)
+                if cron_jobs and any(str(path).startswith(root + '/') for root in RUNIT_DIRECTORY_ROOTS):
+                    # Observe the mount of the file we hashed. Never reopen a path or follow a service link.
+                    try:
+                        row['runit_noexec'] = bool(os.fstatvfs(fd).f_flag & os.ST_NOEXEC)
+                    except (OSError, AttributeError):
+                        pass  # Older reports and unreadable flags remain unknown.
                 after=os.fstat(fd)
                 if (before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=(after.st_size,after.st_mtime_ns,after.st_ctime_ns):
                     raise ValueError('File changed')
