@@ -234,7 +234,8 @@ def test_real_bridge_output_round_trips_through_the_projection(monkeypatch,tmp_p
     from target import bridge
     enforce=tmp_path/"enforce";enforce.write_text("1\n")
     config=tmp_path/"config";config.write_text("SELINUX=enforcing\n")
-    monkeypatch.setitem(bridge.MAC_PATHS,"container",str(tmp_path/"container"))
+    for marker in ("container","docker","podman"):
+        monkeypatch.setitem(bridge.MAC_PATHS,marker,str(tmp_path/marker))
     monkeypatch.setitem(bridge.MAC_PATHS,"selinux_enforce",str(enforce))
     monkeypatch.setitem(bridge.MAC_PATHS,"selinux_config",str(config))
     monkeypatch.setitem(bridge.MAC_PATHS,"apparmor_module",str(tmp_path/"missing"))

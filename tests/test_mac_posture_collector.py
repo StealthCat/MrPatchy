@@ -42,12 +42,25 @@ def collect():
     return result
 
 
-def test_container_marker_withholds_host_assessment(fs):
-    fs('container','lxc')
+@pytest.mark.parametrize('marker',['container','docker','podman'])
+def test_container_marker_withholds_host_assessment(fs,marker):
+    fs(marker,'')
     apparmor(fs,'a (enforce)\n')
     raw=bridge.handle({'action':'mac-posture'})
     assert raw['error']=='container_scope'
     assert 'apparmor' not in raw and 'selinux' not in raw
+    assert evaluate(raw)['state']=='unknown'
+
+
+def test_inaccessible_marker_prevents_host_assessment(fs,monkeypatch):
+    original=os.lstat
+    def denied(path,*args,**kwargs):
+        if path==fs.paths['podman']:
+            raise PermissionError
+        return original(path,*args,**kwargs)
+    monkeypatch.setattr(os,'lstat',denied)
+    raw=bridge.handle({'action':'mac-posture'})
+    assert raw['error']=='collection_failed'
     assert evaluate(raw)['state']=='unknown'
 
 
@@ -228,6 +241,7 @@ def test_collection_runs_no_command_and_writes_nothing(fs,monkeypatch,tmp_path):
 def test_paths_are_the_fixed_kernel_and_config_locations():
     assert bridge.MAC_PATHS=={
         'container':'/run/systemd/container',
+        'docker':'/.dockerenv','podman':'/run/.containerenv',
         'selinux_enforce':'/sys/fs/selinux/enforce','selinux_config':'/etc/selinux/config',
         'apparmor_module':'/sys/module/apparmor','apparmor_enabled':'/sys/module/apparmor/parameters/enabled',
         'lsm':'/sys/kernel/security/lsm','apparmor_profiles':'/sys/kernel/security/apparmor/profiles',
