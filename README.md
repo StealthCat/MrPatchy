@@ -46,7 +46,7 @@ follow [CONTRIBUTING.md](CONTRIBUTING.md).
 | Safe patch operations | Maintenance windows, staged/canary rollouts, reviewed loopback application probes that gate rollout stages, reviewed reboot/rollback policies, post-reboot health retries, durable recovery states and interrupted-host quarantine |
 | Patch preflight | Read-only agent telemetry warns about low space and inodes on separate `/boot`, `/boot/efi` and `/var` file systems alongside existing root, memory and clock warnings; older agents show these mounts as not checked. Warnings are advisory and do not authorize or block installation. |
 | Monitoring | 30-second process/connection sampling, five-minute integrity sweeps, network namespaces, script and mapped-library provenance, optional eBPF exec capture; read-only spool health with oldest queued observation age at agent report, fleet maximum age and freshness coverage, cumulative loss and capacity pressure; Fleet Overview labels warning/critical pressure counts with the effective thresholds (70%/90% by default), omitting percentages when the pair is unavailable or invalid |
-| Investigations | Optional two-stage OpenAI triage, persistent redacted run logs, worker health/backoff diagnostics, live lease expiry with recovery and billing caveats, bounded manual retry, fixed read-only evidence checks, explicit known-good approvals and a saved-settings connection test; administrator page-spanning **Select all matching** for eligible completed investigations in the current fleet/server and All/Cached filter, adding up to 50 revision-bound items to the existing all-or-nothing fresh AI triage selection; excess matches are disclosed, and selection is read-only until submitted; selections drop when a returning row's verdict or revision changes, approval withdrawal and per-item audit; cached known-good verdicts receive a display-only mark and administrator source links (other roles see only the mark); administrators can retry up to 200 fleet investigations blocked by non-transient AI configuration failures in one audited batch, with normal scheduler admission controlling execution and no provider request at queue time; the legacy triage status shows the later reopening time across active attempt and run windows |
+| Investigations | Optional two-stage OpenAI triage, persistent redacted run logs, worker health/backoff diagnostics, live lease expiry with recovery and billing caveats, bounded manual retry, fixed read-only evidence checks, explicit known-good approvals and a saved-settings connection test; administrator page-spanning **Select all matching** for eligible completed investigations in the current fleet/server and All/Cached filter, adding up to 50 revision-bound items to the existing all-or-nothing fresh AI triage selection; excess matches are disclosed, and selection is read-only until submitted; selections drop when a returning row's verdict or revision changes, approval withdrawal and per-item audit; cached known-good verdicts receive a display-only mark and administrator source links (other roles see only the mark); administrators can retry up to 200 fleet investigations blocked by non-transient AI configuration failures in one audited batch, with normal scheduler admission controlling execution and no provider request at queue time |
 | Fleet analysis | **Available patches** view of every pending package update across the fleet, opened from navigation or the Overview **Updates available** card, with server-side paging, search and server, priority, status and disabled-server filters; saved server queries (Servers → Saved queries) for OS, package, state, enabled and overdue updates, with paginated host/package evidence, query versions and freshness indicators (up to 100 hosts and 20 matching packages per host); read-only Patch compliance summary (Servers → Patch compliance) classifies enabled servers as compliant, overdue or unknown, shows the denominator and freshness window, and links fresh-evidence overdue-age buckets (0–7, 8–30, over 30 days) to matching server/package results; stale overdue servers remain unknown and are not included in age buckets; download a per-server compliance CSV (viewer and above, evaluated at download, capped at 10,000 servers with a truncation notice, and blank overdue counts for unknown servers) or download the same displayed aggregate snapshot as CSV with evaluation, freshness and deadline metadata; CSV text is escaped and formula-like values are neutralized; The viewer-only read API `GET /api/python-dependency-coverage` reports fleet-wide complete, partial, stale, unavailable and uncollected evidence from stored host reports; missing evidence stays unknown and no probe or write occurs. No fleet UI yet; host and package exports remain out of scope; the viewer-only read API `GET /api/python-packages?name=<name>[&version=<version>]` searches stored host reports for package matches. Missing or unverified evidence remains unknown, and stale evidence is labelled; no probe or write occurs. API-only; collection evidence is not enriched with advisory matching or a max-age coverage rule |
 | Identity | Local administrator password-reset script, dedicated Users page, named administrator/operator/viewer accounts, self-service passwords, administrator-assisted MFA recovery, TOTP MFA, session revocation, OIDC SSO with manageable explicit issuer/subject bindings, verified SSH-key rotation |
 | Service credentials | Named tokens have bounded expiry, hashed secrets and audited viewer reads. Administrators can restrict server visibility and grant repository refresh on selected servers. No patch, approval or browser-cookie authority. |
@@ -89,7 +89,7 @@ Select **Available patches** in the navigation, or the **Updates available** car
 
 Security scan forms use cards, related evidence and pager actions have consistent spacing, and the File integrity startup-browser action appears below its baseline heading.
 
-Under **Servers → a server → Security → Scheduled scanning**, administrators can inspect a read-only **Automatic AI plans** status for that server: the current policy state, open incidents awaiting an automatic attempt, queued/running plan status, latest automatic attempt, and applicable pacing. Legacy mode shows the fleet ten-per-hour allowance; other modes use the shared AI start gates. In explicit shared-gate modes, this view and fleet **Security** also show recorded shared holds and the latest eligibility time, reset-only recheck, or absence of a scheduled release. Failed or mode-mismatched timing reads remain unavailable while preserving the rest of the plan status. This timing is a page-load or refresh snapshot, not a promise that work will start: worker capacity, server readiness, plan-specific checks and call-specific budget quotes still apply. The server view reads at most 500 eligible incidents (and marks a larger backlog as truncated); it does not enqueue or approve plans, which remain manual-only. Fleet **Security** lists every server opted into automatic AI response proposals, with readiness, pending detections and pacing, from the administrator-only, read-only `GET /api/security/auto-plan-status`.
+Under **Servers → a server → Security → Scheduled scanning**, administrators can inspect a read-only **Automatic AI plans** status for that server: the current policy state, open incidents awaiting an automatic attempt, queued/running plan status, latest automatic attempt, and applicable pacing. Shared AI start gates pace all plans. This view and fleet **Security** also show recorded shared holds and the latest eligibility time, reset-only recheck, or absence of a scheduled release. Failed or mode-mismatched timing reads remain unavailable while preserving the rest of the plan status. This timing is a page-load or refresh snapshot, not a promise that work will start: worker capacity, server readiness, plan-specific checks and call-specific budget quotes still apply. The server view reads at most 500 eligible incidents (and marks a larger backlog as truncated); it does not enqueue or approve plans, which remain manual-only. Fleet **Security** lists every server opted into automatic AI response proposals, with readiness, pending detections and pacing, from the administrator-only, read-only `GET /api/security/auto-plan-status`.
 
 Startup → Files also lists individual Debian-family `at` jobs from hashed `/var/spool/cron/atjobs` files, showing the queue, scheduled time, owner and bounded, redacted commands, and `/etc/anacrontab` jobs with period, delay, identifier, scheduling settings and bounded, redacted commands. Older agents show “not reported.” Only valid `START_HOURS_RANGE` and `RANDOM_DELAY` values are stored; other environment assignments are counted, not stored. Comparisons remain metadata-only. The view does not evaluate whether atd or anacron runs, inspect referenced or run-parts scripts, read `/var/spool/anacron` timestamps or cover the RHEL-family `/var/spool/at` spool.
 
@@ -846,16 +846,15 @@ restarts and shown in AI worker status. Competing SQLite/MySQL workers serialize
 reservation before any provider request or usage receipt is created. A refused start
 does not call the provider or consume a triage retry attempt.
 
-Existing installations initially retain their separate investigation, scoring and
-incident-plan hourly allowances. Settings → AI lists the current per-purpose limits,
-including automatic incident/startup plans, and suggests the lowest enabled hourly
-allowance as the shared rate. An administrator can apply it to the form; the usual
-preview, confirmation, revision check and audit flow applies when saving. The proposal
-never raises a purpose's hourly ceiling, though it may lower higher legacy limits.
-Fresh installations use shared rate mode. Legacy limits remain until an administrator
-saves the migration.
-
-Administrators using legacy mode can inspect process-triage, update-scoring and automatic incident/startup-plan hourly allowances in Investigations → Shared AI start gates, including prior-hour usage and the next eligibility time when an allowance is exhausted. These per-purpose holds are displayed separately and do not change the shared global gates or admission behavior.
+**Settings → AI & models → Usage limits** shows the rate and budget inputs
+for the selected mode. Changing modes preserves saved inactive values. Fresh
+installations use a shared rate. On upgrade, configurations with no saved mode
+or a saved legacy mode move to the lowest of the old investigation limit, the
+scoring limit when scoring is enabled, and ten starts per hour. All purposes
+share this rate. Startup records the change once. The old per-purpose fields
+remain readable for compatibility and have no effect on migrated installations.
+The API rejects attempts to select the retired mode. Existing shared rates,
+daily caps, combined limits and unthrottled settings are unchanged.
 
 **Unthrottled by Mr Patchy** removes this application pacing only. Finite AI worker
 concurrency, provider limits, global/per-server pause, lifecycle checks, roles and
@@ -872,8 +871,8 @@ Unknown models, tiers, tool fees, output bounds or long-context pricing fail clo
 they are never admitted as free. Rate-plus-cap work reserves budget before consuming
 a smooth-rate start.
 
-Changes to the admission mode, shared rate, daily cap, reset timezone, legacy hourly
-limits and update-scoring opt-in are revision-checked. A save made from a stale Settings
+Changes to the admission mode, shared rate, daily cap, reset timezone
+and update-scoring opt-in are revision-checked. A save made from a stale Settings
 view is refused with a conflict, and the entered values stay in the form, instead of
 overwriting another administrator's change. Partial `PUT /api/settings/ai` requests
 keep omitted stored values rather than resetting them to defaults.
@@ -942,7 +941,7 @@ when the catalog expires or cannot be read. During the final seven days, adminis
 operational and in-app warning; it escalates and reopens delivery at expiry, then
 directs administrators to re-confirm prices in Settings, and
 resolves after a verified refresh or confirmation, or when applicable cap enforcement is disabled.
-Rate-only, unthrottled, legacy and globally disabled AI modes retain their existing
+Rate-only, unthrottled and globally disabled AI modes retain their existing
 controls and do not receive this spend-guard alert.
 
 Daily accounting returns at most five exact-money status totals without loading
@@ -1474,7 +1473,7 @@ does not yet publish or hit this cache; complete synthetic acceptance proves the
 boundary without weakening those gaps.
 
 Lookup currently runs after the existing process-triage claim, AI enablement/pause,
-key/model and configured shared/legacy admission gates. Complete native evidence
+key/model and configured shared admission gates. Complete native evidence
 collection, administrator-origin classifications, broader budget concurrency and
 SQLite/MySQL runtime acceptance remain planned. No target-helper or endpoint-agent
 update is introduced after v1.27.0.
