@@ -15,7 +15,34 @@ window.NotificationShell=(()=>{
  let liveState='',lastSync=0,syncDelayed=false,streamRetryAt=0,streamRetryDelay=0,replayGap='';
  const STREAM_RETRY_MIN_MS=POLL_MS,STREAM_RETRY_MAX_MS=600000;
  const liveLabels={connecting:'Connecting',live:'Live',reconnecting:'Reconnecting',unavailable:'Unavailable, polling only',polling:'Polling only'};
- let centerFocus=null;
+ let centerFocus=null,dismissing=false;
+ // Keep the newest complete rows. The center always has the full messages.
+ function preview(){
+  return items.filter((_,i)=>node('notification-list').children[i]?.hidden===false);
+ }
+ function fitPreview(){
+  if(!open)return;
+  const box=panel(),rows=node('notification-list').children;
+  box.style.setProperty('--preview-height',Math.floor(window.innerHeight-box.getBoundingClientRect().top-12)+'px');
+  for(const row of rows)row.hidden=false;
+  for(let i=rows.length-1;i>=0&&box.scrollHeight>box.clientHeight;i--)rows[i].hidden=true;
+  syncReadShown(node('notification-read-shown'),preview());
+ }
+ async function dismissAll(){
+  if(dismissing||!items.length)return;
+  const run=generation,control=node('notification-dismiss-all');
+  const cards=Array.from(node('notification-toasts')?.children||[]);
+  dismissing=true;control.disabled=true;requestRevision++;
+  try{
+   const result=await api('/notifications/dismiss-all','POST',{});
+   if(run!==generation||!started)return;
+   for(const card of cards)if(card.isConnected)removeToast(card);
+   status(result.dismissed+' dismissed for your account. Restore from notification history.');
+   await refresh({keepStatus:true});
+   if(open&&document.activeElement===document.body)node('notification-close').focus();
+  }catch(error){if(run===generation)status(error.message);}
+  finally{if(run===generation){dismissing=false;control.disabled=!items.length;fitPreview();}}
+ }
  const centerContext={offset:0,unreadOnly:false,includeDismissed:false,severity:'',source:'',hostId:'',lifecycle:''};
  let centerDrawnRevision=null,pendingCenterRefresh=null;
  const node=id=>document.getElementById(id);
@@ -42,10 +69,9 @@ window.NotificationShell=(()=>{
  function readableSource(value){return String(value||'notification').replace(/[._-]+/g,' ');}
  function syncNode(){
   let target=node('notification-sync');if(target)return target;
-  const anchor=panel().querySelector('.notification-coverage');if(!anchor)return null;
   target=element('p','notification-sync help');target.id='notification-sync';
   target.append(element('span','notification-sync-state'),element('span','notification-sync-time'),element('span','notification-sync-note','Shows notification delivery only, not collector, agent or AI health.'),element('span','notification-sync-gap'));
-  anchor.before(target);return target;
+  panel().append(target);return target;
  }
  function renderSync(){
   const target=syncNode();if(!target)return;
@@ -61,11 +87,16 @@ window.NotificationShell=(()=>{
  function setLive(state){if(liveState!==state){liveState=state;renderSync();}}
  function render(){
   const list=node('notification-list');list.replaceChildren();
+  node('notification-dismiss-all').disabled=dismissing||!items.length;
   if(!items.length){const empty=element('div','notification-empty');empty.append(element('strong','', 'All caught up.'),element('p','help','No current notifications are available for your account.'));list.append(empty);return;}
   for(const item of items){
    const article=element('article','notification-item'+(item.read?' is-read':''));article.dataset.severity=item.severity||'info';
    const meta=element('div','notification-meta');meta.append(element('span','notification-severity',item.severity||'info'),element('span','',readableSource(item.source)));
-   if(item.host_id)meta.append(element('span','','server '+item.host_id));
+   if(item.host_id){
+    const host=typeof hosts!=='undefined'&&Array.isArray(hosts)&&hosts.find(h=>h.id===item.host_id);
+    const label=element('span','notification-host','Server '+(host?.name||item.host_id));
+    label.title=item.host_id;meta.append(label);
+   }
    if(item.lifecycle==='resolved')meta.append(element('span','notification-resolved','resolved'));
    const stamp=element('time','',Number.isFinite(item.created)?new Date(item.created*1000).toLocaleString():'Time unavailable');if(Number.isFinite(item.created))stamp.dateTime=new Date(item.created*1000).toISOString();meta.append(stamp);
    const reason=element('p','notification-reason',item.reason||'Reason unavailable');
@@ -318,11 +349,12 @@ window.NotificationShell=(()=>{
   try{
    const [count,page,arrivals]=await Promise.all([api('/notifications/unread-count'),api('/notifications?limit=8'),toastArrivals().catch(()=>null)]);
    if(run!==generation||request!==requestRevision)return;
-   items=Array.isArray(page.items)?page.items.slice(0,8):[];setCount(count.unread,items);render();syncReadShown(node('notification-read-shown'),items);noteToasts(items,arrivals);
+   items=Array.isArray(page.items)?page.items.slice(0,8):[];setCount(count.unread,items);render();noteToasts(items,arrivals);
    lastSync=Date.now();syncDelayed=false;renderSync();
    // Bounded retry of a refused stream, only after an authoritative refresh succeeds.
    if(!stream&&liveState==='unavailable'&&Date.now()>=streamRetryAt)connect(run);
-   if(!keepStatus)status(page.more?'Showing the 8 most recent notifications. More remain available through the API.':`${page.total||0} recent notification${page.total===1?'':'s'}.`);
+   if(!keepStatus)status(page.total?`Dismiss all applies to ${page.total} notification${page.total===1?'':'s'} for your account.`:'');
+   fitPreview();
    if(isCenterHash())await refreshCenterList(renderRevision);
   }catch(error){
    if(run!==generation||request!==requestRevision)return;
@@ -337,7 +369,7 @@ window.NotificationShell=(()=>{
    await api(`/notifications/${encodeURIComponent(item.id)}/${action}`,'POST',{revision:item.revision});
    if(run!==generation||!started)return;
    if(action==='dismiss')items=items.filter(candidate=>candidate!==item);else item.read=true;
-   render();syncReadShown(node('notification-read-shown'),items);
+   render();fitPreview();
    status(action==='dismiss'?'Notification dismissed for your account.':'Notification marked read for your account.');
    const count=await api('/notifications/unread-count');
    if(run!==generation||!started)return;
@@ -348,17 +380,23 @@ window.NotificationShell=(()=>{
  function close({focus=false}={}){open=false;panel().hidden=true;button().setAttribute('aria-expanded','false');if(focus)button().focus();}
  function toggle(){
   if(open){close();return;}
-  open=true;panel().hidden=false;button().setAttribute('aria-expanded','true');refresh();
+  open=true;panel().hidden=false;button().setAttribute('aria-expanded','true');fitPreview();refresh();
  }
  function reset(){
   generation++;requestRevision++;centerRequestRevision++;centerDrawnRevision=null;pendingCenterRefresh=null;started=false;clearTimeout(timer);timer=0;items=[];open=false;toastSeen=null;clearToasts();clearToastClaims();
   if(stream){stream.close();stream=null;}
   panel().hidden=true;button().setAttribute('aria-expanded','false');setCount(null,[]);
   liveState='';lastSync=0;syncDelayed=false;streamRetryAt=0;streamRetryDelay=0;replayGap='';renderSync();
-  status('');node('notification-list').replaceChildren();node('notification-read-shown').disabled=true;centerItems=[];Object.assign(centerContext,{offset:0,unreadOnly:false,includeDismissed:false,severity:'',source:'',hostId:'',lifecycle:''});
+  dismissing=false;node('notification-dismiss-all').disabled=true;status('');node('notification-list').replaceChildren();node('notification-read-shown').disabled=true;centerItems=[];Object.assign(centerContext,{offset:0,unreadOnly:false,includeDismissed:false,severity:'',source:'',hostId:'',lifecycle:''});
  }
  function start(){generation++;requestRevision++;started=true;clearTimeout(timer);connect(generation);refresh();}
- button().addEventListener('click',toggle);node('notification-close').addEventListener('click',()=>close({focus:true}));node('notification-panel').querySelector('.notification-center-link').addEventListener('click',()=>close());node('notification-read-shown').addEventListener('click',event=>readShown(items,event.currentTarget));
+ button().addEventListener('click',toggle);node('notification-close').addEventListener('click',()=>close({focus:true}));node('notification-panel').querySelector('.notification-center-link').addEventListener('click',()=>close());node('notification-read-shown').addEventListener('click',event=>readShown(preview(),event.currentTarget));
+ node('notification-dismiss-all').addEventListener('click',dismissAll);
+ window.addEventListener('resize',fitPreview);
+ const observer=new ResizeObserver(fitPreview);
+ observer.observe(panel());
+ observer.observe(node('notification-status'));
+ observer.observe(syncNode());
  document.addEventListener('click',event=>{if(open&&!event.target.closest('.notification-shell'))close();});
  document.addEventListener('keydown',event=>{if(open&&event.key==='Escape'){close({focus:true});event.preventDefault();}});
  document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(timer);else if(started)refresh();});
@@ -472,7 +510,7 @@ window.NotificationShell=(()=>{
   const request=++centerRequestRevision,root=node('content'),page=await fetchCenterPage(revision,request);
   if(!page||!root.isConnected)return;
   const hostOptions=hosts.map(host=>`<option value="${esc(host.id)}" ${centerContext.hostId===host.id?'selected':''}>${esc(PatchyUI.upgradeOption(host))}</option>`).join('');
-  root.innerHTML=PatchyUI.heading('notifications','Notification history','Permission-filtered attention and recovery notes, kept separate from operational acknowledgement.')+`<section class="card notification-center-controls"><form id="notification-filters"><div class="form-grid"><label>Severity<select name="severity"><option value="">All severities</option>${['critical','high','medium','low','info'].map(value=>`<option value="${value}" ${centerContext.severity===value?'selected':''}>${value}</option>`).join('')}</select></label><label>Source<input name="source" value="${esc(centerContext.source)}" maxlength="40" pattern="[a-z0-9][a-z0-9_.-]*" placeholder="All sources"></label><label>Server<select name="host_id"><option value="">All servers</option>${hostOptions}</select></label></div><div class="actions"><label class="check"><input name="unread_only" type="checkbox" ${centerContext.unreadOnly?'checked':''}>Unread only</label><label class="check"><input name="include_dismissed" type="checkbox" ${centerContext.includeDismissed?'checked':''}>Include dismissed</label><button type="submit">Apply filters</button><button type="button" class="quiet" id="notification-filters-clear">Clear</button><button type="button" class="quiet" id="notification-center-read-shown" disabled>Mark shown read</button></div></form><p class="help">Read, Mark shown read, Dismiss and Restore affect only your account. Include dismissed shows what you dismissed; Restore returns it to your default history without marking it unread. Mark shown read covers only this page; anything that changes after it loaded stays unread. They never acknowledge an alert, resolve an incident, approve AI work or run remediation.</p></section><section id="notification-center-list" aria-label="Notification history"></section><div class="actions notification-center-pages"><button id="notification-center-prev">Previous</button><span class="help" id="notification-center-range"></span><button id="notification-center-next">Next</button></div><p class="help notification-center-coverage">Authenticated server push refreshes this page from durable, permission-filtered history. A 30-second polling fallback remains active. New notifications also appear as toasts: info, low and medium toasts hide after a few seconds (pausing while you hover or focus them), and high and critical toasts stay until you hide them, read or dismiss the notification, or sign out. Hiding a toast leaves the notification unread. Complete failover acceptance remains planned.</p>`;
+  root.innerHTML=PatchyUI.heading('notifications','Notification history','Permission-filtered attention and recovery notes, kept separate from operational acknowledgement.')+`<section class="card notification-center-controls"><form id="notification-filters"><div class="form-grid"><label>Severity<select name="severity"><option value="">All severities</option>${['critical','high','medium','low','info'].map(value=>`<option value="${value}" ${centerContext.severity===value?'selected':''}>${value}</option>`).join('')}</select></label><label>Source<input name="source" value="${esc(centerContext.source)}" maxlength="40" pattern="[a-z0-9][a-z0-9_.-]*" placeholder="All sources"></label><label>Server<select name="host_id"><option value="">All servers</option>${hostOptions}</select></label></div><div class="actions"><label class="check"><input name="unread_only" type="checkbox" ${centerContext.unreadOnly?'checked':''}>Unread only</label><label class="check"><input name="include_dismissed" type="checkbox" ${centerContext.includeDismissed?'checked':''}>Include dismissed</label><button type="submit">Apply filters</button><button type="button" class="quiet" id="notification-filters-clear">Clear</button><button type="button" class="quiet" id="notification-center-read-shown" disabled>Mark shown read</button></div></form><p class="help">Read, Mark shown read, Dismiss, Dismiss all and Restore affect only your account. Include dismissed shows what you dismissed; Restore returns it to your default history without marking it unread. Mark shown read covers only this page; anything that changes after it loaded stays unread. They never acknowledge an alert, resolve an incident, approve AI work or run remediation.</p></section><section id="notification-center-list" aria-label="Notification history"></section><div class="actions notification-center-pages"><button id="notification-center-prev">Previous</button><span class="help" id="notification-center-range"></span><button id="notification-center-next">Next</button></div><p class="help notification-center-coverage">Authenticated server push refreshes this page from durable, permission-filtered history. A 30-second polling fallback remains active. New notifications also appear as toasts: info, low and medium toasts hide after a few seconds (pausing while you hover or focus them), and high and critical toasts stay until you hide them, read or dismiss the notification, or sign out. Hiding a toast leaves the notification unread. Complete failover acceptance remains planned.</p>`;
   applyCenterPage(page,false);
   node('notification-filters').querySelector('.form-grid').insertAdjacentHTML('beforeend',statusFilterField());
   node('notification-filters').onsubmit=event=>{event.preventDefault();const form=new FormData(event.currentTarget);navigateCenter({offset:0,severity:String(form.get('severity')||''),source:String(form.get('source')||'').trim(),hostId:String(form.get('host_id')||''),lifecycle:lifecycleFilter(form.get('lifecycle')),unreadOnly:form.has('unread_only'),includeDismissed:form.has('include_dismissed')},revision);};
