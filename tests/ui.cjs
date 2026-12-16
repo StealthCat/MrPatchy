@@ -69,6 +69,7 @@ const assert=require('assert/strict');
     await require('./ui_settings_price_catalog.cjs')(page,capture);
     await require('./ui_price_refresh.cjs')(page);
     await require('./ui_ai_staged_models.cjs')(page,capture);
+    await require('./ui_ai_staged_discovery.cjs')(page);
     await require('./ui_ai_live_routes.cjs')(page,capture);
     await require('./ui_settings_resource_attention.cjs')(page,capture);
     await require('./ui_settings_hash_sweep.cjs')(page,capture);

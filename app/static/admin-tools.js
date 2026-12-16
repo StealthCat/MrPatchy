@@ -865,19 +865,82 @@ const AdminTools=(()=>{
   }
   live.stagedSaved=next=>{staged=next;render();};
  }
+ function stagedModelDiscovery(form,choices,priced,canLoad){
+  const refresh=form.querySelector('[data-model-refresh]'),notice=form.querySelector('[data-model-notice]');
+  const fields=[...form.querySelectorAll('select')];
+  const filter=form.querySelector('[data-model-filter]');
+  let listed=null;
+  function render(){
+   const query=filter.value.trim().toLowerCase();
+   const all=new Set([...choices,...(listed||[])]);
+   const matching=[...all].filter(id=>id.toLowerCase().includes(query)).sort();
+   const groups=[
+    ['Listed for this key · in price catalog',matching.filter(id=>listed?.has(id)&&priced.has(id))],
+    ['Listed for this key · no verified price',matching.filter(id=>listed?.has(id)&&!priced.has(id))],
+    [listed?'Catalog or saved · not listed for this key':'Catalog or saved',matching.filter(id=>!listed?.has(id))]
+   ];
+   const options=document.createDocumentFragment();
+   options.append(new Option('Inherit default',''));
+   for(const [label,models] of groups){
+    if(!models.length)continue;
+    const group=document.createElement('optgroup');
+    group.label=label;
+    for(const id of models)group.append(new Option(id,id));
+    options.append(group);
+   }
+   for(const select of fields){
+    const current=select.value;
+    select.replaceChildren(options.cloneNode(true));
+    if(current&&!matching.includes(current))select.add(new Option(current+' · current selection',current));
+    select.value=current;
+   }
+   form.querySelector('[data-model-count]').textContent=query?matching.length+' matching models':'';
+   showPricing();
+  }
+  function showPricing(){
+   const missing=[...new Set(fields.map(field=>field.value).filter(id=>id&&!priced.has(id)))];
+   form.querySelector('[data-model-pricing]').textContent=missing.length?'No verified price for '+missing.join(', ')+'. Choose a priced model or inherit the default before saving.':'';
+  }
+  filter.oninput=render;
+  filter.onkeydown=event=>{if(event.key==='Enter')event.preventDefault();};
+  fields.forEach(field=>field.addEventListener('change',showPricing));
+  showPricing();
+  if(!canLoad)return;
+  async function load(){
+   refresh.disabled=true;
+   notice.textContent='Loading models for the saved API key…';
+   try{
+    const response=await api('/settings/ai-models');
+    if(!form.isConnected)return;
+    listed=new Set(response.models);
+    render();
+    const count=[...listed].filter(id=>priced.has(id)).length;
+    notice.textContent=listed.size+' models listed for this key · '+count+' in the price catalog. Listing does not confirm structured output support.';
+   }catch(error){
+    if(form.isConnected)notice.textContent='Could not refresh models. Existing choices and edits are preserved. Check the saved key and connection.';
+   }finally{if(form.isConnected)refresh.disabled=false;}
+  }
+  refresh.onclick=load;
+  load();
+ }
  async function aiConnections(root,focusEditor=false){
   root.innerHTML='<h2>Where AI is used</h2><p class="help">Loading connection inventory…</p>';
   let data;
   try{data=await api('/settings/ai-connections');}catch(error){if(root.isConnected)root.innerHTML='<h2>Where AI is used</h2>'+PatchyUI.error('Unable to load the connection inventory',esc(error.message));return;}
   if(!root.isConnected)return;
-  const c=data.connections[0]||{};
+  const c=data.connections[0]||{},paused=Boolean(data.ai_integration_paused);
   const staged=data.staged_feature_routes;
   const hostFeatures=data.features.filter(feature=>feature.scope==='host');
   const choices=new Set([...(data.model_choices||[]),c.default_model,...hostFeatures.map(f=>f.model),...Object.values(staged?.overrides||{})].filter(Boolean));
   const modelSelect=id=>`<select name="${esc(id)}"><option value="">Inherit default</option>${[...choices].sort().map(model=>
    `<option value="${esc(model)}" ${staged.overrides[id]===model?'selected':''}>${esc(model)}</option>`).join('')}</select>`;
   root.innerHTML=`<h2>AI model configuration</h2><p>Connection: <strong>${esc(c.provider||'none')}</strong> · key ${c.credential_saved?'saved':'not saved'} · default model ${esc(c.default_model||'not set')}</p>
-   ${staged?`<form id="ai-staged-models-form" aria-labelledby="ai-staged-models-title" aria-describedby="ai-staged-models-help"><h3 id="ai-staged-models-title">Staged model overrides</h3><p class="help" id="ai-staged-models-help">Live requests continue to use the models shown below. Saving staged models changes nothing live; activate them under Live model routes. Choose a catalog model or Inherit default. Pricing is checked on save. Model availability depends on your API key.</p>
+   ${staged?`<form id="ai-staged-models-form" aria-labelledby="ai-staged-models-title" aria-describedby="ai-staged-models-help"><h3 id="ai-staged-models-title">Staged model overrides</h3><p class="help" id="ai-staged-models-help">Live requests continue to use the models shown below. Saving staged models changes nothing live; activate them under Live model routes. Only models with a verified price can be saved. Choose Inherit default to clear an override.</p>
+   <div class="actions"><label>Filter models<input type="search" data-model-filter placeholder="Model ID" autocomplete="off"></label>
+   <button type="button" data-model-refresh ${paused||!c.credential_saved?'disabled':''}>Refresh models</button>
+   <span class="help" data-model-count></span></div>
+   <p class="help" aria-live="polite" data-model-notice>${paused?'AI is paused. Showing catalog and saved models only.':!c.credential_saved?'Save an API key under Connection &amp; model to load available models.':''}</p>
+   <p class="help" aria-live="polite" data-model-pricing></p>
    <div class="form-grid">${hostFeatures.map(f=>`<label>${esc(featureLabels[f.id]||f.id)}${modelSelect(f.id)}</label>`).join('')}</div>
    <div class="actions"><button class="primary" type="submit">Save staged models</button><button type="button" id="ai-staged-models-reload" hidden>Discard edits and reload</button></div><p class="help" role="status"></p></form>`:''}
    <div data-ai-live></div>`;
@@ -887,6 +950,7 @@ const AdminTools=(()=>{
   const form=root.querySelector('#ai-staged-models-form'),status=form.querySelector('[role=status]');
   const save=form.querySelector('[type=submit]'),reload=form.querySelector('#ai-staged-models-reload');
   let revision=staged.revision;
+  stagedModelDiscovery(form,choices,new Set(data.model_choices||[]),c.credential_saved&&!paused);
   reload.onclick=()=>aiConnections(root,true);
   form.onsubmit=async event=>{
    event.preventDefault();
