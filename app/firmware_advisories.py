@@ -40,7 +40,7 @@ COVERAGE = (
 TRUSTED_FLAG = 'trusted-metadata'
 # fwupd version formats that are not ordered dotted numbers.
 UNORDERED_FORMATS = frozenset({'plain', 'hex', 'base64', 'unknown'})
-_UNKNOWN_DEVICE_STATUSES = frozenset({'collection_failed', 'stale_unknown', 'disconnected'})
+_UNKNOWN_DEVICE_STATUSES = frozenset({'collection_failed', 'stale_unknown', 'disconnected', 'pending_activation'})
 _CVE = re.compile(r'^CVE-\d{4}-\d{4,7}$')
 _VENDOR = re.compile(r'^[A-Z][A-Z0-9]{1,15}-[A-Za-z0-9][A-Za-z0-9._:-]{0,47}$')
 _BLOCKED = frozenset({'blocked-version', 'blocked-approval', 'trusted-report-missing'})

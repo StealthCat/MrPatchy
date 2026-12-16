@@ -1,5 +1,45 @@
 'use strict';
 const SERVER_TABS=[['overview','Overview'],['settings','Settings',true],['connection','Connection',true],['agent','Agent health',true],['packages','Packages'],['patching','Patching timeline'],['investigations','Investigations'],['ai','AI activity',true],['history','History'],['repositories','Repositories',true],['maintenance','Maintenance',true],['security','Security',true],['integrity','File integrity',true],['findings','Integrity findings'],['startup','Startup files',true],['files','File status',true]];
+async function serverFirmware(host){
+ modal('Firmware · '+host.name,'<p role="status">Reading devices and cached updates from fwupd…</p>');
+ const request=modalRequest(),body=$('#modal-body');
+ try{
+  const result=await api('/hosts/'+encodeURIComponent(host.id)+'/firmware/inventory');
+  if(!request.active()||!$('#modal').open)return;
+  const labels={pending_activation:'Pending activation',verified_current:'Verified current',update_available:'Update available',blocked_requirements:'Blocked by requirements',disconnected:'Disconnected',no_vendor_support:'No provider support',no_matching_release:'No matching release in cache',stale_unknown:'Unknown · check the device and catalog',collection_failed:'Collection failed'};
+  const {classification,collection}=result,devices=classification.devices;
+  const count=devices.filter(d=>d.status==='update_available').length;
+  const problems=[collection.reason||classification.reason,!collection.reason&&collection.updates_reason].filter(Boolean);
+  function release(r){
+   return `<li><strong>${esc(r.version)}</strong> · ${esc(r.remote||'Unknown source')} · ${esc(r.urgency||'Unknown')} urgency
+    ${r.requires_reboot?' · Reboot required':''}
+    <div>${esc(r.summary||'')}</div>
+    <details><summary>Release details</summary>
+    <p>Release ID ${esc(r.release_id||'unknown')} · Branch ${esc(r.branch||'unknown')} · Protocol ${esc(r.protocol||'unknown')}</p>
+    <p>Flags · ${esc(r.flags.join(', ')||'None reported')}</p>
+    <p>Checksums · ${esc(r.checksums.join(', ')||'None reported')}</p></details></li>`;
+  }
+  function device(d){
+   return `<article class="card">
+    <strong>${esc(d.name||d.plugin||'Unnamed device')}</strong> <span class="badge">${esc(labels[d.status]||'Unknown')}</span>
+    <p>${esc(d.vendor||'Unknown vendor')} · Installed ${esc(d.version||'unknown')} · ${esc(d.plugin||'Unknown plugin')}${d.update_state?' · '+esc(d.update_state):''}</p>
+    ${d.update_state==='needs-reboot'?'<p>Reboot required to activate. Verify the running version afterward.</p>':d.flags.includes('needs-reboot')?'<p>Updates to this device require a reboot.</p>':''}
+    ${d.available_releases.length?'<ul>'+d.available_releases.map(release).join('')+'</ul>':''}
+    <details><summary>Device details</summary><p>Device ID · ${esc(d.device_id||'Unknown')}</p>
+    ${d.parent_id?'<p>Parent · '+esc(d.parent_id)+'</p>':''}
+    <p>GUIDs · ${esc(d.guids.join(', ')||'None reported')}</p><p>Flags · ${esc(d.flags.join(', ')||'None reported')}</p></details></article>`;
+  }
+  body.innerHTML=`<section class="firmware-inventory">
+   <p class="help">fwupd · Observed ${date(result.observed_at)} · Read only. Catalog age unknown. This check uses cached metadata and cannot confirm all devices are current.</p>
+   ${problems.length?'<p class="notice">'+esc(problems.join(' · '))+'. Check fwupd availability and permissions on this server.</p>':''}
+   ${devices.length?'<p>'+devices.length+' devices · '+count+' with available updates</p>':'<p>No devices reported.</p>'}
+   ${devices.sort((a,b)=>Number(b.status==='pending_activation'||!!b.available_releases.length)-Number(a.status==='pending_activation'||!!a.available_releases.length)).map(device).join('')}
+  </section>`;
+ }catch(error){
+  if(request.active()&&$('#modal').open)body.textContent='Firmware inventory unavailable. Check the server connection and agent version.';
+ }
+}
+
 const SERVER_SECTION_GROUPS=[
  {title:'Updates & history',ids:['patching','history','repositories']},
  {title:'Investigations & evidence',ids:['investigations','ai','integrity','startup','files']},
@@ -32,10 +72,12 @@ async function serverWorkspace(revision,quiet=false){
  const previous=quiet && tab==='overview' && root.querySelector('#server-workspace-select')?.value===id
   ? root.querySelector('#server-tab-body') : null;
  root.innerHTML=`<div class="server-back"><a href="#servers">← All servers</a><label>Server<select id="server-workspace-select" aria-label="Switch server">${hosts.map(item=>`<option value="${esc(item.id)}" ${item.id===id?'selected':''}>${esc(item.name)}</option>`).join('')}</select></label></div>`+
- heading(esc(h.name)+PatchyUI.upgradeBadge(h,true),esc(`${PatchyUI.endpoint(h.address,h.port)} · ${h.architecture||'Architecture not reported'}`),`<span>${badge(h.state)}</span>`+(isAdmin()&&!h.deleted_at&&tab!=='settings'?`<a class="button" href="${serverLink(id,'settings')}">Server settings</a><details class="lifecycle-actions"><summary>Server actions</summary><div class="actions"><button data-host-lifecycle="${esc(h.id)}">${h.enabled===false?'Enable':'Disable'} server</button><button data-host-delete="${esc(h.id)}">Delete server</button></div></details>`:''))+
+ heading(esc(h.name)+PatchyUI.upgradeBadge(h,true),esc(`${PatchyUI.endpoint(h.address,h.port)} · ${h.architecture||'Architecture not reported'}`),`<span>${badge(h.state)}</span>`+(isAdmin()&&!h.deleted_at&&tab!=='settings'?`<a class="button" href="${serverLink(id,'settings')}">Server settings</a><details class="lifecycle-actions"><summary>Server actions</summary><div class="actions">${inactive?'':'<button id="server-firmware">Firmware inventory</button>'}<button data-host-lifecycle="${esc(h.id)}">${h.enabled===false?'Enable':'Disable'} server</button><button data-host-delete="${esc(h.id)}">Delete server</button></div></details>`:''))+
  (inactive?`<div class="notice">${h.deleted_at?'Deleted from the managed fleet. Local SSH credentials were removed; these records are retained for review.':'Management disabled. Polling, queued operations, scheduled work and host AI requests are suspended. Existing remote agents and services continue running.'}</div>`:'')+
  `<nav class="server-tabs section-navigation" aria-label="Server sections">${PatchyUI.sectionNavigation(tabs,tab,key=>serverLink(id,key),['overview','packages','findings','security','settings'],SERVER_SECTION_GROUPS)}</nav><section id="server-tab-content" aria-label="${entry[1]}"><h2>${entry[1]}</h2><div id="server-tab-body">${PatchyUI.loading()}</div></section>${isAdmin()&&!['startup','findings'].includes(tab)?'<section id="server-ai-policy" class="card"></section>':''}`;
  root.querySelector('.heading').classList.add('server-workbench-heading');
+ const firmware=root.querySelector('#server-firmware');
+ if(firmware)firmware.onclick=()=>serverFirmware(h);
  if(tab==='overview'){const panel=document.createElement('section');panel.className='card';panel.dataset.serverAsset='';$('#server-tab-content').insertBefore(panel,$('#server-tab-body'));serverAssetPanel(panel,h);}
  $('#server-workspace-select').onchange=event=>{const detail=(tab==='overview'&&['system','patching'].includes(parts[3])||tab==='startup'&&['files','coverage'].includes(parts[3])||tab==='history'&&['inventory','observations'].includes(parts[3]))?'/'+parts[3]:'';location.hash=serverLink(event.target.value,tab+detail);};
  const body=$('#server-tab-body'),context={root:body,hostId:id,host:h,previous};

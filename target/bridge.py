@@ -2038,7 +2038,7 @@ FIRMWARE_COMMANDS={'devices':('get-devices','--json'),'updates':('get-updates','
 # the target. Names match fwupd JSON and what firmware_inventory.normalize_* reads.
 FIRMWARE_DEVICE_TEXT=('DeviceId','Name','Vendor','Plugin','Version','VersionFormat','VersionLowest','ParentDeviceId')
 FIRMWARE_DEVICE_LISTS=(('Guid',32),('Flags',64))
-FIRMWARE_RELEASE_TEXT=('Version','Summary','RemoteId','Remote','Branch','Urgency')
+FIRMWARE_RELEASE_TEXT=('ReleaseId','Protocol','Version','Summary','RemoteId','Remote','Branch','Urgency')
 FIRMWARE_RELEASE_LISTS=(('Checksum',8),('Flags',64),('TrustFlags',64))
 FIRMWARE_MAX_DEVICES=512
 FIRMWARE_MAX_RELEASES=64
@@ -2060,8 +2060,10 @@ def _firmware_project(payload):
     for raw in payload['Devices'][:FIRMWARE_MAX_DEVICES]:
         if not isinstance(raw,dict):continue
         device=_firmware_fields(raw,FIRMWARE_DEVICE_TEXT,FIRMWARE_DEVICE_LISTS)
+        if type(raw.get('UpdateState')) in (str,int):
+            device['UpdateState']=str(raw['UpdateState'])[:32] if isinstance(raw['UpdateState'],str) else raw['UpdateState']
         releases=raw.get('Releases')
-        if isinstance(releases,list):
+        if isinstance(releases,list) and len(releases)<=FIRMWARE_MAX_RELEASES and all(isinstance(r,dict) for r in releases):
             device['Releases']=[dict(_firmware_fields(release,FIRMWARE_RELEASE_TEXT,FIRMWARE_RELEASE_LISTS),
                 **({'InstallDuration':release['InstallDuration']} if type(release.get('InstallDuration')) is int else {}))
                 for release in releases[:FIRMWARE_MAX_RELEASES] if isinstance(release,dict)]
@@ -2091,6 +2093,10 @@ def _firmware_section(binary,kind):
     try:payload=json.loads(out)
     except ValueError:return {'status':'invalid_json','exit_code':code,'payload':None}
     if not isinstance(payload,dict) or not isinstance(payload.get('Devices'),list):
+        return {'status':'malformed_output','exit_code':code,'payload':None}
+    if len(payload['Devices'])>FIRMWARE_MAX_DEVICES:
+        return {'status':'output_limit','exit_code':code,'payload':None}
+    if any(not isinstance(row,dict) for row in payload['Devices']):
         return {'status':'malformed_output','exit_code':code,'payload':None}
     return {'status':'ok','exit_code':code,'payload':_firmware_project(payload)}
 
