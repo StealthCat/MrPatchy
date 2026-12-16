@@ -2703,6 +2703,9 @@ def validate(inventory,*,entry_limit=None):
         elif row.get('kind')=='symlink':
             if not isinstance(row.get('target'),str) or not 1<=len(row['target'])<=4096 or '\x00' in row['target']:raise ValueError('Invalid persistence link')
         else:raise ValueError('Invalid persistence entry type')
+        if 'runit_noexec' in row and (row['kind'] != 'regular' or type(row['runit_noexec']) is not bool
+                or not any(root in scope and path.startswith(root + '/') for root in RUNIT_DIRECTORY_ROOTS)):
+            raise ValueError('Invalid runit mount evidence')
         if 'cron' in row:
             if row['kind']!='regular':raise ValueError('Cron jobs require a regular file')
             jobs+=validate_cron(row['cron'])

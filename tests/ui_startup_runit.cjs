@@ -6,7 +6,8 @@ module.exports=async(page,capture)=>{
  const view={directory:'/etc/service',resolved_directory:'/etc/runit/runsvdir/default',runs:3,complete:false,origin:'not_assessed',authorizes_response:false,contract_version:1,
   services:[{name:'ssh',path:'/etc/service/ssh',outcome:'supervised',reason:'s',wanted_down:false,has_log:true,
     programs:[prog('/etc/service/ssh/run','run','runs'),prog('/etc/service/ssh/finish','finish','not_executable'),prog('/etc/service/ssh/log/run','log_run','runs'),
-     prog('/etc/service/ssh/control/t','control','runs',{letter:'t',automatic:false})]},
+     prog('/etc/service/ssh/control/t','control','runs',{letter:'t',automatic:false}),
+     prog('/etc/service/ssh/control/u','control','noexec_mount',{letter:'u',automatic:false})]},
    {name:'<img src=x onerror=window.__runitInjected=true>',path:'/etc/service/x',outcome:'supervised',reason:'s',wanted_down:true,has_log:false,programs:[]},
    {name:'gone',path:'/etc/service/gone',outcome:'stat_failed',reason:'The entry cannot be followed (for example a dangling symlink), so runsvdir skips it.',programs:[]}],
   gaps:[{code:'supervisor_not_observed',blocking:true,detail:'Whether runsvdir runs is not observed.'},{code:'mount_flags_unobserved',blocking:false,detail:'noexec'},
@@ -24,6 +25,8 @@ module.exports=async(page,capture)=>{
   await page.getByRole('heading',{name:'runit service programs (3 entries · 3 runnable)',exact:true}).waitFor();
   await page.getByText('This list is incomplete (2 blocking gaps) and is not a safety verdict.',{exact:false}).waitFor();
   const text=await page.locator('.startup-runit-services').innerText();
+  assert.match(text,/No: noexec mount/);
+  await page.getByText('A noexec result describes the mount seen by the agent.',{exact:false}).waitFor();
   assert.match(text,/\/etc\/service\/ssh\/run\s+Runs · Unknown: runsvdir not observed/);assert.match(text,/\/etc\/service\/ssh\/finish\s+No: not executable/);
   assert.match(text,/\/etc\/service\/ssh\/control\/t\s+Runs · Only on an sv command or shutdown/);
   assert.match(text,/<img src=x onerror=window\.__runitInjected=true>\s+Wanted down/);assert.match(text,/dangling symlink/);

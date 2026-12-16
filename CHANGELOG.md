@@ -1,3 +1,7 @@
+## 1.302.1 — 2026-12-16
+
+1. [PR #3215](https://github.com/StealthCat/MrPatchy/pull/3215) — Check mount restrictions for runit programs using the open file during hashing. Refresh the agent and repeat the inventory to collect this evidence.
+
 ## 1.302.0 — 2026-12-16
 
 1. [PR #3212](https://github.com/StealthCat/MrPatchy/pull/3212) — Check OpenAI prices automatically before expiry and allow administrators to check now or disable network checks. Hold large changes for confirmation and report failed checks without extending the current catalog.
