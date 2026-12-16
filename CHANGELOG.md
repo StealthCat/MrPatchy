@@ -1,3 +1,7 @@
+## 1.301.23 — 2026-12-16
+
+1. [PR #3203](https://github.com/StealthCat/MrPatchy/pull/3203) — Fit recent notifications to the available space and keep the notification center within reach. Dismiss all clears the current account’s backlog, including items outside the preview. Restore individual items in the notification center.
+
 ## 1.301.22 — 2026-12-15
 
 1. [PR #3194](https://github.com/StealthCat/MrPatchy/pull/3194) — Require at least one successful server per ring and keep unresolved outcomes from being bypassed when the ring number changes. Explain the health requirement in the rollout editor.
