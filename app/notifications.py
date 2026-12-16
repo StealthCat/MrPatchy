@@ -447,6 +447,31 @@ def dismiss(session, username, event_id, revision, *, now=None):
     return state
 
 
+def dismiss_all(session, username, *, now=None):
+    """Dismiss one snapshot of the account's current, role-visible revisions."""
+    query = _query(session, username)
+    if query is None:
+        raise PermissionError('Notification unavailable')
+    # Fetch just the revision keys and own state, never the messages. A later
+    # publication has a higher revision and will still appear as unread.
+    rows = session.execute(query.with_only_columns(
+        NotificationEvent.id, NotificationEvent.revision, NotificationUserState))
+    stamp = time.time() if now is None else now
+    count = 0
+    for event_id, revision, state in rows:
+        if state is None:
+            state = NotificationUserState(event_id=event_id, username=username,
+                                          read_revision=0)
+            session.add(state)
+        state.read_revision = max(state.read_revision, revision)
+        state.dismissed_revision = revision
+        state.updated = stamp
+        count += 1
+    if count:
+        audit(session, 'dismiss notifications', f'{username} dismissed {count} notification revision(s)')
+    return {'dismissed': count}
+
+
 def restore(session, username, event_id, revision, *, now=None):
     """Clear this account's dismissal of the current revision.
 

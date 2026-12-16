@@ -1,6 +1,10 @@
-## 1.301.23 — 2026-12-16
+## 1.301.24 — 2026-12-16
 
 1. [PR #3204](https://github.com/StealthCat/MrPatchy/pull/3204) - Choose staged models from dropdowns and turn each of six AI use cases on or off in Live AI models. Switches preserve saved routes and default to on under existing workspace controls.
+
+## 1.301.23 — 2026-12-16
+
+1. [PR #3203](https://github.com/StealthCat/MrPatchy/pull/3203) — Fit recent notifications to the available space and keep the notification center within reach. Dismiss all clears the current account’s backlog, including items outside the preview. Restore individual items in the notification center.
 
 ## 1.301.22 — 2026-12-15
 

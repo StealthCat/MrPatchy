@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.301.23"
+APP_VERSION = "1.301.24"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -678,6 +678,16 @@ def notification_read_batch(body:NotificationReadBatchInput,user=Depends(self_us
             raise HTTPException(404,'Notification not found')
         except ValueError as error:
             raise HTTPException(400,str(error))
+        s.commit()
+        return result
+
+@app.post('/api/notifications/dismiss-all')
+def notification_dismiss_all(user=Depends(self_user)):
+    with Session() as s:
+        try:
+            result=notification_events.dismiss_all(s,user['username'])
+        except PermissionError:
+            raise HTTPException(404,'Notification not found')
         s.commit()
         return result
 
