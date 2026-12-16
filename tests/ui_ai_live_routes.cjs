@@ -30,7 +30,7 @@ module.exports=async(page,capture)=>{
 
  // Saving a staged model enables its activation without changing live routing.
  const staged=page.locator('#ai-staged-models-form');
- await staged.getByRole('textbox',{name:'Startup-file plans'}).fill('gpt-4.1-mini');
+ await staged.getByRole('combobox',{name:'Startup-file plans'}).selectOption('gpt-4.1-mini');
  await staged.getByRole('button',{name:'Save staged models'}).click();
  await staged.getByRole('status').filter({hasText:'Staged models saved'}).waitFor();
  assert.equal(await startup.isEnabled(),true);
@@ -38,8 +38,8 @@ module.exports=async(page,capture)=>{
  assert.deepEqual((await request()).active_feature_routes,baseline.active_feature_routes);
 
  // An unsaved staged draft survives a successful apply and is not activated.
- const draft=staged.getByRole('textbox',{name:'Startup-file plans'});
- await draft.fill('gpt-4.1');
+ const draft=staged.getByRole('combobox',{name:'Startup-file plans'});
+ await draft.selectOption('gpt-4.1');
  await startup.check();
  await apply.click();
  await status.filter({hasText:'Live routes applied.'}).waitFor();

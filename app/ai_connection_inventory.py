@@ -80,6 +80,8 @@ def check_transmission(config, active, feature, frozen=None):
     A frozen route must still resolve to exactly the same route; any change
     fails safe instead of sending to another model. A feature override must have
     a verified price."""
+    if feature in (active or {}).get('disabled', ()):
+        raise ValueError(f'AI is disabled for {feature}. No AI call sent.')
     current = resolve(config, active, feature)
     if frozen is not None:
         checked = ai_routing.revalidate(frozen, routing_config(config, active))
@@ -117,7 +119,11 @@ def triage_models(config, active):
             raise ValueError('Invalid active triage model override')
         return route['model']
 
-    return selected('triage_first'), selected('triage_followup')
+    disabled = active.get('disabled', ())
+    if 'triage_first' in disabled:
+        return None, None
+    first = selected('triage_first')
+    return first, first if 'triage_followup' in disabled else selected('triage_followup')
 
 
 def validated_overrides(overrides):
@@ -152,6 +158,9 @@ def inventory(config, credential_saved, active=None):
         enabled = not config.get('ai_integration_paused') and (not host_feature or bool(config['ai_enabled']))
         if feature == 'update_scoring':
             enabled = enabled and bool(config['ai_updates_enabled'])
+        disabled = (active or {}).get('disabled', ())
+        enabled = enabled and feature not in disabled and not (
+            feature == 'triage_followup' and 'triage_first' in disabled)
         override = active_overrides.get(feature) if feature in RUNTIME_ROUTED_FEATURES else None
         effective = (override or model) if requires_model else None
         features.append({

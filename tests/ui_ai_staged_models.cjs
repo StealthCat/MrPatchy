@@ -7,25 +7,31 @@ module.exports=async(page,capture)=>{
  await page.goto(url);
  const form=page.locator('#ai-staged-models-form');
  await form.waitFor({timeout:5000});
- const field=form.getByRole('textbox',{name:'First-pass behavior triage'});
+ const field=form.getByRole('combobox',{name:'First-pass behavior triage'});
  const status=form.getByRole('status');
  const save=form.getByRole('button',{name:'Save staged models'});
- assert.equal(await form.getByRole('textbox').count(),6);
+ assert.equal(await form.getByRole('combobox').count(),6);
  assert.match(await form.textContent(),/Live requests continue to use/);
  const liveRow=page.getByRole('row').filter({has:page.getByRole('cell',{name:'First-pass behavior triage',exact:true})});
  const liveModel=baseline.features.find(feature=>feature.id==='triage_first').model||'None';
  assert.equal(await liveRow.locator('code').textContent(),liveModel);
 
- await field.fill('unpriced-example');
+ const toggle=liveRow.getByRole('checkbox',{name:'Allow First-pass behavior triage'});
+ await toggle.uncheck();
+ await page.locator('[data-switch-status]').filter({hasText:'disabled'}).waitFor();
+ assert.ok((await request()).active_feature_routes.disabled.includes('triage_first'));
+ await toggle.check();
+ await page.locator('[data-switch-status]').filter({hasText:'allowed'}).waitFor();
+ await field.evaluate(select=>select.add(new Option('unpriced-example','unpriced-example')));
+ await field.selectOption('unpriced-example');
  await save.click();
  await status.filter({hasText:'no verified price'}).waitFor();
  assert.equal(await field.inputValue(),'unpriced-example');
  assert.deepEqual((await request()).staged_feature_routes,baseline.staged_feature_routes);
 
- await field.fill('gpt-4.1-mini');
- await field.press('Enter');
+ await field.selectOption('gpt-4.1-mini');
+ await save.click();
  await status.filter({hasText:'Staged models saved'}).waitFor();
- assert.equal(await field.evaluate(input=>document.activeElement===input),true);
  const saved=await request();
  assert.equal(saved.staged_feature_routes.overrides.triage_first,'gpt-4.1-mini');
  assert.deepEqual(saved.features,baseline.features);
@@ -37,7 +43,7 @@ module.exports=async(page,capture)=>{
  // must keep the attempted value visible and leave the newer selection intact.
  await request('PUT',{expected_revision:saved.staged_feature_routes.revision,
   overrides:{...saved.staged_feature_routes.overrides,triage_first:'gpt-4o-mini'}});
- await field.fill('gpt-4.1');
+ await field.selectOption('gpt-4.1');
  await save.click();
  await status.filter({hasText:'The staged model overrides changed'}).waitFor();
  assert.equal(await field.inputValue(),'gpt-4.1');
@@ -52,7 +58,7 @@ module.exports=async(page,capture)=>{
   assert.ok(await field.isVisible());
   await capture?.('settings-staged-ai-models-'+width);
  }
- await field.fill('');
+ await field.selectOption('');
  await save.click();
  await status.filter({hasText:'Staged models saved'}).waitFor();
  assert.deepEqual((await request()).staged_feature_routes.overrides,baseline.staged_feature_routes.overrides);
