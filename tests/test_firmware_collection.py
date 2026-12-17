@@ -324,6 +324,7 @@ def test_api_requires_administrator(admin, monkeypatch, role):
     admin.post('/api/logout')
     assert admin.post('/api/login', json={'username': 'fw-reader', 'password': 'firmware-test-password-long'}).status_code == 200
     assert admin.get(f'/api/hosts/{host_id}/firmware/inventory').status_code == 403
+    assert admin.get(f'/api/hosts/{host_id}/firmware/security').status_code == 403
     assert admin.get('/api/firmware/inventory').status_code == 403
     assert admin.put(f'/api/hosts/{host_id}/firmware/daily',json={'enabled':True,'scope':'0'*64}).status_code == 403
     assert admin.get(f'/api/hosts/{host_id}/firmware/history').status_code == 403

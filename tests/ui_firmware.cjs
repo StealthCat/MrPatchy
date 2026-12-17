@@ -17,6 +17,22 @@ module.exports=async page=>{
   assert.equal(calls,0);
   await page.locator('#server-firmware').click();
   const body=page.locator('#modal-body');
+  const hsi='**/api/hosts/*/firmware/security';
+  const requests=[];
+  await page.route(hsi,route=>{
+   requests.push(route.request().method());
+   return route.fulfill({json:{hsi:'HSI:1!',fwupd_version:'2.0.1',observed_at:1800000000,
+    summary:{counts:{failed:1},disclaimer:'Measurements only.'},attributes:[
+     {name:'<img src=x>',appstream_id:'org.fwupd.hsi.Example',status:'failed',result:'not-enabled',rule_version:'2.0'}]}});
+  });
+  try{
+   await body.getByText('Host security',{exact:true}).click();
+   assert.deepEqual(requests,[]);
+   await body.getByText('Read security attributes').click();
+   await body.getByText('<img src=x> · failed').click();
+   assert.match(await body.innerText(),/HSI:1![\s\S]*1 failed[\s\S]*Rule version · 2.0/);
+   assert.deepEqual(requests,['GET']);
+  }finally{await page.unroute(hsi);}
   await body.getByText('Catalog age at collection').click();
   assert.match(await body.innerText(),/lvfs · download · stale · 192 h/);
   assert.match(await body.innerText(),/Signature format · jcat · Review required/);

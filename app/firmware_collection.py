@@ -17,6 +17,36 @@ from typing import Any
 
 from . import firmware_inventory
 
+def security_report(report, *, now=None):
+    """Revalidate the fixed bridge projection without forwarding remote errors."""
+    from . import firmware_hsi
+    from target.bridge import firmware_security_fields
+    if not isinstance(report, dict) or type(report.get('version')) is not int or report['version'] != 1:
+        report = {}
+    observed = report.get('observed_at')
+    if type(observed) not in (int, float) or not 0 < observed < 2**53:
+        observed = None
+    data = {'tool_present': report.get('tool_present'), 'observed_at': observed,
+            'permission_denied': report.get('permission_denied') is True}
+    payload = report.get('payload')
+    projected = None
+    if report.get('failure') == 'timeout':
+        data['error'] = 'The fwupd host security query timed out.'
+    elif (report.get('tool_present') is True and type(report.get('exit_code')) is int
+          and report['exit_code'] == 0 and 'failure' not in report and isinstance(payload, dict)
+          and 'Error' not in payload):
+        projected = firmware_security_fields(payload)
+        data.update(exit_code=0, output=json.dumps(projected), fwupd_version=report.get('fwupd_version'),
+                    hsi=report.get('hsi'))
+    else:
+        data['error'] = 'The helper could not read fwupd security attributes.'
+    result = firmware_hsi.classify_collection(data, now=now)
+    if projected:
+        for attr, row in zip(result['attributes'], projected['SecurityAttributes']):
+            attr['rule_version'] = row.get('Version')
+    return {**result, 'authorizes_change': False}
+
+
 REQUEST = {'action': 'firmware-inventory'}
 PASSIVE_REQUEST = {'action': 'firmware-inventory-passive'}
 # Two 30-second listings, up to 14 seconds of context and 15 of optional checks, plus transport.
