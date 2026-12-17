@@ -106,7 +106,7 @@ def test_automatic_plans_are_opt_in_bounded_and_do_not_retry_same_evidence(admin
     with Session() as s:assert len(list(s.scalars(select(Job).where(Job.action=='security-plan'))))==2
 
 
-def test_automatic_plan_fleet_hourly_limit(admin,recorded):
+def test_failed_plan_history_does_not_replace_shared_provider_pacing(admin,recorded):
     from app.db import Job
     with Session() as s:
         s.add(Setting(key='openai_key',value={'encrypted':seal('fixture')}))
@@ -115,7 +115,13 @@ def test_automatic_plan_fleet_hourly_limit(admin,recorded):
         for n in range(10):s.add(Job(id='plan-'+str(n),host_id='b',action='security-plan',state='failed'))
         s.commit()
     incidents.auto_plan_tick()
-    with Session() as s:assert len(list(s.scalars(select(Job).where(Job.action=='security-plan'))))==10
+    # A tick is bounded separately. Only actual provider starts spend the shared rate.
+    from app.ai_admission import Admission
+    with Session() as s:
+        jobs=list(s.scalars(select(Job).where(Job.action=='security-plan')))
+        assert len([j for j in jobs if j.state=='failed' and j.host_id=='b'])==10
+        assert [(j.host_id,j.state) for j in jobs if j.state!='failed']==[('a','queued')]
+        assert s.get(Admission,'global') is None
 
 
 def test_automatic_plan_batches_host_and_occupancy_reads(admin):

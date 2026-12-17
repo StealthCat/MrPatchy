@@ -96,8 +96,11 @@ def test_change_during_evidence_stops_send(configured,monkeypatch):
 @pytest.mark.parametrize('related',[False,True])
 @pytest.mark.parametrize('change',['expired','revision','closed','scan'])
 def test_approval_rechecks_receipt(admin,configured,monkeypatch,related,change):
-    pid,checksum,content=generate(configured,monkeypatch,related=related)
+    pid,checksum,_=generate(configured,monkeypatch,related=related)
     with Session() as s:
+        # Compare persisted receipts across the refusal. MySQL may print
+        # fractional JSON times differently from the pre-commit Python dict.
+        content=s.get(incidents.Plan,pid).content
         row=s.get(incidents.Incident,configured)
         if change=='expired':s.get(incidents.Plan,pid).created-=86401
         if change=='revision':row.updated+=1

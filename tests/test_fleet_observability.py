@@ -35,7 +35,10 @@ def completed(data):return response({'status':'completed','output':[{'content':[
 
 def test_triage_persists_stages_error_and_redacts_provider(admin,monkeypatch):
     with Session() as s:
-        setup_ai(s);h=host(s);s.add(Behavior(id='b'*64,host_id=h.id,evidence={'executable':'/private/process','sha256':'a'*64,'connections':[]}));s.commit()
+        setup_ai(s);s.flush()
+        config_row=s.get(Setting,'config')
+        config_row.value={**config_row.value,'ai_control_mode':'unthrottled'}
+        h=host(s);s.add(Behavior(id='b'*64,host_id=h.id,evidence={'executable':'/private/process','sha256':'a'*64,'connections':[]}));s.commit()
     monkeypatch.setattr(ai.transport,'post',lambda *a,**kw:response({'error':{'code':'invalid_api_key','message':'secret-api-key /private/process'}},401,headers={'x-request-id':'req_test'}))
     worker.investigate_one();ai_runs.heartbeat()
     data=admin.get('/api/ai/runs').json()['items'];assert len(data)==1 and data[0]['state']=='error' and data[0]['calls']==1

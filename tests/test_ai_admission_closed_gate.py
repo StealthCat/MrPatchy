@@ -74,7 +74,17 @@ def test_closed_gate_rejects_while_another_worker_holds_the_lock(admin, monkeypa
         assert row.admitted == 1 and row.next_at == pytest.approx(7180)
 
 
-@pytest.mark.parametrize('mode', ['legacy', 'daily_cap', 'unthrottled'])
+def test_retired_legacy_mode_uses_shared_pacing(admin, monkeypatch):
+    configure('legacy')
+    monkeypatch.setattr(ai_admission.time, 'time', lambda: 7000.0)
+    decision = ai_admission.admit('fixture-model')
+    assert decision['mode'] == 'rate' and decision['next_at'] > 7000
+    with pytest.raises(ai.AIError) as error:
+        ai_admission.admit('fixture-model')
+    assert error.value.policy_wait and error.value.rate_wait_until == decision['next_at']
+
+
+@pytest.mark.parametrize('mode', ['daily_cap', 'unthrottled'])
 def test_unpaced_admission_opens_one_session_and_no_lock(admin, monkeypatch, mode):
     configure(mode)
     opened = []

@@ -9,7 +9,7 @@ BASE='/api/hosts/one/security/ai-policy'
 @pytest.fixture
 def managed(admin):
     with Session() as s:
-        s.add_all([Host(id=x,name=x,address='192.0.2.1',fingerprint='') for x in ('one','two')]);s.add(Setting(key='config',value={'ai_enabled':True}));s.commit()
+        s.add_all([Host(id=x,name=x,address='192.0.2.1',fingerprint='') for x in ('one','two')]);s.add(Setting(key='config',value={'ai_enabled':True,'ai_control_mode':'unthrottled'}));s.commit()
     return admin
 
 def pause(client,**changes):
@@ -141,7 +141,7 @@ def test_manual_entry_points_reject_before_mocked_provider(managed,monkeypatch):
     pause(managed)
     monkeypatch.setattr(ai,'request',lambda *a,**k:pytest.fail('provider bypass'))
     with Session() as s:
-        for fn in (lambda:incidents.generate(s,SimpleNamespace(host_id='one')),lambda:startup_ai.generate(s,SimpleNamespace(host_id='one',updated=0),0),lambda:releases.ai_review(s,'','','','','',host_id='one'),lambda:worker._assess_behavior(s,SimpleNamespace(host_id='one'),{},None)):
+        for fn in (lambda:incidents.generate(s,SimpleNamespace(host_id='one',id='i',state='open',scan_id='s',updated=1,evidence={})),lambda:startup_ai.generate(s,SimpleNamespace(host_id='one',updated=0),0),lambda:releases.ai_review(s,'','','','','',host_id='one'),lambda:worker._assess_behavior(s,SimpleNamespace(host_id='one'),{},None)):
             with pytest.raises(ai.AIError,match='paused'):fn()
 
 

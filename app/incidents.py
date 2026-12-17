@@ -605,7 +605,7 @@ def _auto_plan_enabled_hosts(s):
 def auto_plan_tick(now=None):
     """Opt-in proposals only. One automatic attempt per incident evidence revision."""
     from .coordination import Lock
-    from .db import Session,Host,Job,config
+    from .db import Session,Host,config
     from .worker import enqueue
     now=time.time() if now is None else now
     with Lock('security-plan-queue'):
