@@ -1,8 +1,8 @@
 """Pure offline firmware bundle inspection contract (#2488, part of #398).
 
-A future reader lists an archive's members, computes each regular member's
+The local reader lists archive members, computes each regular member's
 SHA-256 and passes the manifest bytes here. This module performs no file,
-archive, network or database I/O and nothing imports it yet. Inspecting a
+archive, network or database I/O. Inspecting a
 bundle never extracts, stages, installs or changes source trust. A ``valid``
 result means only that the listed contents exactly match a well-formed
 manifest within bounded limits; it carries no signature trust and no staging
@@ -164,7 +164,7 @@ def parse_manifest(raw) -> tuple[dict | None, list[str]]:
         reasons.add('manifest_source_invalid')
     created = data['created_at']
     if (not isinstance(created, (int, float)) or isinstance(created, bool)
-            or not math.isfinite(created) or created < 0):
+            or created < 0 or created >= 253402300800 or not math.isfinite(created)):
         reasons.add('manifest_created_at_invalid')
     metadata = _file_entry(data['metadata'], FILE_KEYS, reasons, 'manifest_metadata_invalid')
     signature = _file_entry(data['signature'], FILE_KEYS, reasons, 'manifest_signature_invalid')
