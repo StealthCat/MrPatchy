@@ -291,7 +291,9 @@ def _device(dev: dict[str, Any], catalog: _Listing | None, offered: _Listing | N
     if duplicate:
         record['reasons'].append('duplicate_device_id')
         return record
-    if dev['status'] in _UNKNOWN_DEVICE_STATUSES or not device_id or catalog is None:
+    # Retain references from incomplete evidence solely as unknown findings.
+    malformed = bool(catalog and catalog.gap(device_id) or offered and offered.gap(device_id))
+    if (dev['status'] in _UNKNOWN_DEVICE_STATUSES and not malformed) or not device_id or catalog is None:
         record['reasons'].append('device_evidence_unknown')
         return record
     if dev['status'] == 'no_vendor_support':
@@ -308,7 +310,6 @@ def _device(dev: dict[str, Any], catalog: _Listing | None, offered: _Listing | N
     has_releases = bool(catalog.releases.get(device_id)) or bool(
         offered and offered.releases.get(device_id))
     # A malformed or truncated row could hide a release, its fix or its advisory.
-    malformed = catalog.gap(device_id) or (offered is not None and offered.gap(device_id))
     if malformed:
         record['reasons'].append('malformed_release_rows')
     record['rejected_references'] = min(counts['rejected'], MAX_REJECTED)

@@ -1,3 +1,4 @@
+import base64
 import hashlib
 
 from app import security
@@ -72,7 +73,11 @@ def test_cookie_secret_is_derived_not_the_fernet_key():
     derived = derive_key('oidc-flow-cookie')
     assert len(derived) == 32 and derived != key
     assert derived != derive_key('other-purpose')
-    assert hashlib.sha256(security.cipher()._signing_key).digest() != derived
+    # The first 128 bits of the decoded Fernet key sign tokens. Newer
+    # cryptography releases no longer expose the private Python attribute.
+    raw = base64.urlsafe_b64decode(key)
+    assert len(raw) == 32 and raw != derived
+    assert hashlib.sha256(raw[:16]).digest() != derived
     middleware = [m for m in app.user_middleware if m.cls.__name__ == 'SessionMiddleware'][0]
     assert middleware.kwargs['secret_key'] == derived.hex()
 

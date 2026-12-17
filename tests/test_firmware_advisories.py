@@ -236,11 +236,17 @@ def test_malformed_and_truncated_rows_in_both_listings():
 def test_valid_empty_updates_and_no_references_stay_complete():
     out = evaluate(result([dev('1.0', [rel('1.0')])], {'Devices': []}))
     assert only(out)['coverage'] == 'no_published_advisories' and out['complete'] is True
-    upd = {'Devices': [{'DeviceId': 'dev1'}, {'DeviceId': 'dev1', 'Releases': []}]}
+    upd = {'Devices': [{'DeviceId': 'dev1', 'Releases': []}]}
     out = evaluate(result([dev('1.0', [rel('1.0')])], upd))
     d = only(out)
     assert d['coverage'] == 'no_published_advisories' and not d['partial'] and d['reasons'] == []
     assert out['complete'] is True and out['authorization'] is False
+
+
+def test_duplicate_update_rows_do_not_certify_absence_of_advisories():
+    upd = {'Devices': [{'DeviceId': 'dev1'}, {'DeviceId': 'dev1', 'Releases': []}]}
+    out = evaluate(result([dev('1.0', [rel('1.0')])], upd))
+    assert not out['complete'] and only(out)['coverage'] == 'unknown'
 
 
 def test_unidentified_rows_without_releases_and_null_releases_are_gaps():

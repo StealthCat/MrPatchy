@@ -245,7 +245,7 @@ async function serverFirmware(host,saved=null,offset=0){
    let count=0;
    for(const row of rows){
     row.hidden=!row.textContent.toLowerCase().includes(term);
-    if(!row.hidden)count++;
+    if(!row.hidden)count+=1;
    }
    body.querySelector('[data-plugin-count]').textContent=count+' of '+rows.length+' plugins';
   };

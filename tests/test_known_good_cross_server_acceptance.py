@@ -83,7 +83,7 @@ class Provider:
 
 
 def configure(capped=False):
-    value = {'ai_enabled': True, 'ai_model': MODEL, 'ai_hourly_limit': 50, 'ai_updates_enabled': False}
+    value = {'ai_enabled': True, 'ai_model': MODEL, 'ai_control_mode': 'unthrottled', 'ai_updates_enabled': False}
     if capped:
         value.update(ai_control_mode='daily_cap', ai_daily_cap_usd=5.0, ai_budget_timezone='UTC')
     with Session() as s:

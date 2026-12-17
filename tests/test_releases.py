@@ -372,7 +372,7 @@ def test_release_plan_deferral_resumes_only_exact_completed_reviews(admin,monkey
         host=Host(id='release-resume-host',name='Release resume host',address='192.0.2.40',fingerprint='fixture')
         row=releases.ReleasePlan(id=str(uuid.uuid4()),host_id=host.id)
         job=Job(id=str(uuid.uuid4()),host_id=host.id,action='release-plan',payload={'plan_id':row.id})
-        session.merge(Setting(key='config', value={'ai_enabled':True, 'ai_model':'fixture-model'}))
+        session.merge(Setting(key='config', value={'ai_enabled':True, 'ai_model':'fixture-model', 'ai_control_mode':'unthrottled'}))
         session.merge(Setting(key='openai_key', value={'encrypted':seal('fixture-key')}))
         row.job_id=job.id;session.add_all([host,row,job]);session.commit();job_id=job.id;plan_id=row.id
     worker.execute(job_id)
