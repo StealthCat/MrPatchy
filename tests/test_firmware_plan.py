@@ -237,3 +237,50 @@ def test_module_reuses_contracts_and_performs_no_io():
                  'firmware_operation.preflight_blockers', 'firmware_operation.bind_operation',
                  'firmware_inventory.STATUSES'):
         assert name in source
+
+
+@pytest.mark.parametrize('section,changes', [
+    ('device', {'version': '1.0.1'}), ('device', {'guids': ['replacement']}),
+    ('device', {'parent_id': 'other'}), ('device', {'requirements': ['needs-shutdown']}),
+    ('device', {'plugin': 'different'}), ('release', {'requires_reboot': False}),
+    ('release', {'branch': 'other'}), ('release', {'dependencies': ['other']}),
+    ('release', {'install_duration': 30}), ('source', {'metadata_verified_at': NOW - 30}),
+    ('artifact', {'signature_revision': 'other'}), ('preflight', {'battery_threshold': 55}),
+])
+def test_recheck_rejects_review_drift_without_returning_dispatch_data(section, changes):
+    approved = fp.build_plan(**_inputs())['operation_id']
+    inputs = _with(section, **changes)
+    assert fp.build_plan(**inputs)['ok']
+    assert fp.recheck_plan(approved, **inputs) == {
+        'ok': False, 'blockers': ['reviewed_plan_changed'], 'request': None,
+        'operation_id': None, 'policy_digest': None}
+
+
+def test_recheck_rebuilds_eligibility_and_policy_at_use():
+    plan = fp.build_plan(**_inputs())
+    approved = plan['operation_id']
+    assert fp.recheck_plan(approved, **_inputs(now=NOW + 60)) == plan
+    expired = fp.recheck_plan(approved, **_inputs(now=NOW + 30 * 86400))
+    assert 'trust_metadata_stale' in expired['blockers'] and expired['request'] is None
+    restricted = fp.recheck_plan(approved, **_inputs(trust_policy={'allowed_sources': ['lvfs']}))
+    assert restricted['blockers'] == ['reviewed_plan_changed']
+    assert fp.recheck_plan(None, **_inputs())['request'] is None
+
+
+def test_recheck_requires_review_for_unattended_mode():
+    args = _inputs(action='install', policy_layers=_unattended_layers())
+    approved = fp.build_plan(**args)['operation_id']
+    assert fp.recheck_plan(approved, **args, unattended=True)['blockers'] == ['reviewed_plan_changed']
+
+
+@pytest.mark.parametrize('section,changes,reason', [
+    ('device', {'version': ''}, 'inventory_version_unknown'),
+    ('source', {'trust_revision': None}, 'trust_revision_missing'),
+    ('source', {'id': ' '}, 'source_id_missing'),
+    ('release', {'id': None}, 'release_id_missing'),
+    ('device', {'requirements': object()}, 'review_evidence_malformed'),
+    ('source', {'metadata_verified_at': float('nan')}, 'review_evidence_malformed'),
+])
+def test_review_needs_identifiable_normalized_inputs(section, changes, reason):
+    plan = fp.build_plan(**_with(section, **changes))
+    assert not plan['ok'] and reason in plan['blockers'] and plan['request'] is None
