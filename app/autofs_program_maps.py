@@ -13,8 +13,9 @@ The rules follow ``daemon/lookup.c`` and ``modules/lookup_program.c`` in autofs
 5.1.9 as built by Ubuntu 24.04 (``autofs_5.1.9-1ubuntu4.1``, ``--with-mapdir=/etc``):
 
 - An entry with an explicit ``program`` type runs its map name only when the
-  name is an absolute path and ``access(X_OK)`` succeeds, which for root means a
-  regular file with any execute bit. Otherwise the program module refuses the
+  name is an absolute path and ``access(X_OK)`` succeeds, which normally requires a
+  regular file with an execute bit for root with DAC override. An explicit
+  provider-context access observation can further restrict this. Otherwise the program module refuses the
   map and nothing runs.
 - An explicit ``file`` type is always read as a text map, never executed. A
   relative name is looked up as ``/etc/<name>``.
@@ -72,7 +73,7 @@ REMOTE_TYPES = frozenset({'yp', 'nis', 'nisplus', 'ldap', 'ldaps', 'sss', 'hesio
 STAT_KINDS = ('regular', 'directory', 'other', 'missing')
 
 BLOCKING = frozenset({
-    'stat_not_observed', 'remote_source_unobserved', 'amd_search_path_unobserved', 'multi_map_not_modelled',
+    'stat_not_observed', 'execute_access_unknown', 'remote_source_unobserved', 'amd_search_path_unobserved', 'multi_map_not_modelled',
     'map_text_not_observed', 'nested_map_unresolved', 'over_limit', 'invalid_entry', 'gaps_truncated',
 })
 
@@ -149,6 +150,19 @@ def _resolve_entry(entry: Mapping[str, Any], stats: Mapping[str, Any], texts: Ma
         return out
 
     def program(path: str) -> None:
+        # Mode selects the module. Access under the actual automounter's
+        # credentials can still prevent the program module from opening it.
+        observed = stats[path]
+        if 'execute_access' in observed:
+            access = observed['execute_access']
+            if type(access) is not bool:
+                _gap(gaps, 'execute_access_unknown', 'Map execution access could not be confirmed.',
+                     path=path, mount_point=mount)
+                out.update(resolved='unknown', path=path)
+                return
+            if not access:
+                out.update(resolved='refused', path=path)
+                return
         out.update(resolved='program', path=path,
                    program={'path': path, 'argv': [path, '<key>'], 'user': RUN_AS, 'cwd': mount,
                             'trigger': 'every lookup of a key under the mount point'})
@@ -248,6 +262,9 @@ def evaluate(entries: Iterable[Mapping[str, Any]], stats: Mapping[str, Any] | No
     ``entries`` holds ``{'mount_point', 'type', 'format', 'map'}`` for each map
     source in master-map order. ``stats`` maps a path to ``{'kind': 'regular' |
     'directory' | 'other' | 'missing', 'mode': int}`` (``stat`` follows symlinks).
+    Optional ``execute_access`` on a regular file records an independent X_OK
+    result under the automounter's credentials. False vetoes execution. An
+    indeterminate value leaves a gap. Omission retains the mode-only model.
     ``map_texts`` maps a text-map path to its captured contents. ``nss_sources``
     is the ``automount:`` nsswitch source list, or ``None`` when nsswitch has no
     ``automount`` entry.
