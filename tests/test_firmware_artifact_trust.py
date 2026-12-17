@@ -68,3 +68,43 @@ def test_recheck_detects_drift_and_never_mutates():
     assert r == {'state': 'replan', 'reasons': ['trust_revision_changed']}
     c = case()
     assert ft.recheck(bound, *c, None, NOW + 30 * 86400)['state'] == 'replan'
+
+
+def test_trust_exceptions_require_explicit_boolean_true():
+    c = case()
+    c[2]['testing'] = True
+    c[3]['signature_verified'] = False
+    bound = ft.evaluate(*case(), None, NOW)['binding']
+    for key in ('allow_unsigned', 'allow_testing'):
+        for value in ('false', 'true', 0, 1, None, [], {}):
+            policy = {'allow_unsigned': True, 'allow_testing': True, key: value}
+            result = ft.evaluate(*c, policy, NOW)
+            assert result == {'state': 'not_installable', 'reasons': ['invalid_trust_policy']}
+            assert ft.recheck(bound, *c, policy, NOW)['state'] == 'replan'
+    explicit = {'allow_unsigned': True, 'allow_testing': True}
+    assert ft.evaluate(*c, explicit, NOW)['state'] == 'installable'
+    c[3]['signature_verified'] = 'false'
+    assert ft.evaluate(*c, explicit, NOW)['state'] == 'not_installable'
+
+
+def test_unusable_times_never_pass_freshness_checks():
+    for value in (True, '0', -1, None, float('nan'), float('inf'), 10**600):
+        c = case()
+        assert ft.evaluate(*c, None, value)['state'] == 'not_installable'
+        assert ft.evaluate(*c, {'max_metadata_age': value}, NOW)['state'] == 'not_installable'
+        c[2]['metadata_verified_at'] = value
+        assert ft.evaluate(*c, None, NOW)['state'] == 'not_installable'
+
+
+def test_invalid_lists_and_bindings_never_produce_eligibility():
+    for policy in (False, [], {'allowed_sources': 's1'}, {'approved_checksums': []},
+                   {'blocked_releases': 7}, {'approved_checksums': [D, 'oops']}, {'typo': True}):
+        assert ft.evaluate(*case(), policy, NOW)['state'] == 'not_installable'
+    for index, key, value in ((1, 'compatible_device_ids', 'dev1'), (2, 'testing', 'false'),
+                              (2, 'kind', []), (2, 'trust_revision', ''), (3, 'sha256', D + ' ')):
+        c = case()
+        c[index][key] = value
+        assert ft.evaluate(*c, None, NOW)['state'] == 'not_installable'
+    bound = ft.evaluate(*case(), None, NOW)['binding']
+    bound['binding_sha256'] = '0' * 64
+    assert ft.recheck(bound, *case(), None, NOW)['state'] == 'replan'

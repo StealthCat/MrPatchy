@@ -279,8 +279,17 @@ def test_recheck_requires_review_for_unattended_mode():
     ('source', {'id': ' '}, 'source_id_missing'),
     ('release', {'id': None}, 'release_id_missing'),
     ('device', {'requirements': object()}, 'review_evidence_malformed'),
-    ('source', {'metadata_verified_at': float('nan')}, 'review_evidence_malformed'),
+    ('source', {'metadata_verified_at': float('nan')}, 'trust_metadata_unverified'),
 ])
 def test_review_needs_identifiable_normalized_inputs(section, changes, reason):
     plan = fp.build_plan(**_with(section, **changes))
     assert not plan['ok'] and reason in plan['blockers'] and plan['request'] is None
+
+
+def test_malformed_trust_policy_blocks_planning_and_recheck():
+    inputs = _with('artifact', signature_verified=False)
+    inputs['trust_policy'] = {'allow_unsigned': 'false'}
+    approved = fp.build_plan(**_inputs())['operation_id']
+    for plan in (fp.build_plan(**inputs), fp.recheck_plan(approved, **inputs)):
+        assert 'trust_invalid_trust_policy' in plan['blockers']
+        assert not plan['ok'] and plan['request'] is None
