@@ -1,3 +1,7 @@
+## 1.307.2 — 2026-12-17
+
+1. [PR #3229](https://github.com/StealthCat/MrPatchy/pull/3229) — Verify the six read-only posture checks on physical Ubuntu and four Linux guests. Strengthen native tests for account and key evidence, rule versions and unknown results on invalid observations.
+
 ## 1.307.1 — 2026-12-16
 
 1. [PR #3227](https://github.com/StealthCat/MrPatchy/pull/3227) — Withhold host SELinux and AppArmor assessments when Docker or Podman markers are present or inaccessible. Update the target helper and refresh inventory to apply this check.
