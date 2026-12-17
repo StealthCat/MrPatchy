@@ -96,6 +96,33 @@ async function firmwareHistory(host,offset){
  }catch(error){if(request.active())body.textContent='Unable to load firmware history.';}
 }
 
+function savedFirmwareReview(form,review,host,request){
+ const result=form.nextElementSibling,button=form.querySelector('button');
+ let revision=0;
+ form.onchange=()=>{revision+=1;result.textContent='';button.disabled=false;};
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  revision+=1;
+  const current=revision,params=new URLSearchParams(new FormData(form));
+  params.set('saved_review',review.token);
+  params.set('host_id',host.id);
+  button.disabled=true;result.textContent='Checking saved version…';
+  try{
+   const data=await api('/firmware/policies/preview?'+params);
+   if(!request.active()||current!==revision||!form.isConnected)return;
+   const record=data.assessment,policy=data.effective;
+   const requirements=[policy.min_version&&'Minimum '+policy.min_version,policy.pin_version&&'Pinned '+policy.pin_version].filter(Boolean);
+   const labels={verified_compliant:'Meets version policy',noncompliant:'Does not meet policy',no_policy:'No version requirement',policy_conflict:'Policy conflict',exempt:'Exempt',unsupported:'Unsupported device',pending_activation:'Pending activation',stale_unknown:'Cannot verify'};
+   const reasons=[...record.reasons,...data.conflicts].map(text=>text.replaceAll('_',' '));
+   result.innerHTML=`<p><strong>${esc(labels[record.category]||'Cannot verify')}</strong> · Installed ${esc(record.installed_version||'unknown')}</p>
+    ${requirements.length?'<p>'+esc(requirements.join(' · '))+'</p>':''}
+    ${reasons.length?'<p>'+esc(reasons.join(' · '))+'</p>':''}
+    <p class="help">Applied layers · ${esc(data.layers_applied.map(layer=>layer.layer).join(' → ')||'None')}</p>`;
+  }catch(error){if(current===revision)result.textContent=error.message;}
+  finally{if(current===revision)button.disabled=false;}
+ };
+}
+
 async function serverFirmware(host,saved=null,offset=0){
  modal('Firmware · '+host.name,'<p role="status">Reading devices and cached updates from fwupd…</p>');
  const request=modalRequest(),body=$('#modal-body');
@@ -229,16 +256,24 @@ async function serverFirmware(host,saved=null,offset=0){
     <p>Device inventory · ${label('enumerate')}<br>Cached updates · ${label('discover')}</p>
     <p class="help">Pending history · ${label('history')}. This view cannot stage or install updates.</p></details>`;
   }
+  const review=saved&&!saved.id&&!saved.stale?saved.policy_review:null;
+  const reviewForm=review?`<details class="firmware-policy-review"><summary>Review installed firmware against policy</summary>
+   <p class="help">Choose a saved device. The selected class applies only to this preview. This check cannot approve or install an update.</p>
+   <form><label>Saved device<select name="device_index">${devices.map((d,i)=>`<option value="${i}">${esc(d.name||'Device')} · ${esc(d.version||'Unknown version')} · ${esc(d.device_id)}</option>`).join('')}</select></label>
+   <label>Apply policy<select name="device_class"><option value="">Fleet and server only</option>${review.classes.map(c=>`<option value="${esc(c)}">Include class · ${esc(c)}</option>`).join('')}</select></label>
+   <button type="submit">Check version</button></form><div role="status"></div></details>`:'';
   body.innerHTML=`<section class="firmware-inventory">
    <p class="help">fwupd · Observed ${date(result.observed_at)} · Read only. Observation age describes the device scan. Catalog freshness is unverified.</p>
+   ${reviewForm}
    ${observationChanges()}
    ${catalogs()}
    ${operationChecks()}
    ${result.missing_since_previous?.length?'<details><summary>Missing since previous observation ('+result.missing_since_previous.length+')</summary><p>'+esc(result.missing_since_previous.join(', '))+'</p></details>':''}
    ${problems.length?'<p class="notice">'+esc(problems.join(' · '))+'. Check fwupd availability and permissions on this server.</p>':''}
    ${devices.length?'<p>'+devices.length+' devices · '+count+' with available updates</p>':'<p>No devices reported.</p>'}
-   ${devices.sort((a,b)=>Number(b.status==='pending_activation'||!!b.available_releases.length)-Number(a.status==='pending_activation'||!!a.available_releases.length)).map(device).join('')}
+   ${[...devices].sort((a,b)=>Number(b.status==='pending_activation'||!!b.available_releases.length)-Number(a.status==='pending_activation'||!!a.available_releases.length)).map(device).join('')}
   </section>`;
+  if(review)savedFirmwareReview(body.querySelector('.firmware-policy-review form'),review,host,request);
   const filter=body.querySelector('[data-plugin-filter]');
   if(filter)filter.oninput=()=>{
    const rows=body.querySelectorAll('[data-plugin-list] li'),term=filter.value.trim().toLowerCase();

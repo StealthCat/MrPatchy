@@ -209,7 +209,36 @@ def fleet(session, offset, limit):
                       for h, r in rows[:limit]], 'more': len(rows) > limit}
 
 
+def review_context(host, row, layers, revision, now):
+    """Bind a read-only preview to one enrollment, saved device list and policy revision."""
+    if layers is None or describe(host, row, now)['stale'] or not isinstance(row.evidence, dict):
+        return None
+    classification = row.evidence.get('classification')
+    devices = classification.get('devices') if isinstance(classification, dict) else None
+    if not isinstance(devices, list) or not devices:
+        return None
+    ids = set()
+    for device in devices:
+        key = device.get('device_id') if isinstance(device, dict) else None
+        if not isinstance(key, str) or not key.strip() or key in ids or device.get('malformed'):
+            return None
+        ids.add(key)
+    classes = sorted({layer['device_class'] for layer in layers
+                      if 'device_class' in layer and layer.get('host_id', host.id) == host.id})
+    binding = [row.scope, float(row.collected).hex(), devices, revision, layers]
+    token = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
+    return {'token': token, 'classes': classes}
+
+
 def snapshot(session, host):
     row = session.get(HostFirmware, host.id)
     info = describe(host, row, time.time())
-    return {**info, 'evidence': row.evidence if info['collected'] else None}
+    result = {**info, 'evidence': row.evidence if info['collected'] else None}
+    if not info['stale']:
+        from . import firmware_policy_store as store
+        try:
+            layers = store.load(session)
+            result['policy_review'] = review_context(host, row, layers, store.revision(session), time.time())
+        except ValueError:
+            result['policy_review'] = None
+    return result

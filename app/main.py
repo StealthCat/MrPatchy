@@ -3069,15 +3069,37 @@ def save_firmware_policies(body:FirmwarePolicyInput,user=Depends(admin_user)):
         return firmware_policy_view(s)
 @app.get('/api/firmware/policies/preview')
 def preview_firmware_policy(host_id:str=Query(max_length=36),device_class:str=Query(default='',max_length=64),
-                            installed_version:str|None=Query(default=None,max_length=128),user=Depends(admin_user)):
+                            installed_version:str|None=Query(default=None,max_length=128),user=Depends(admin_user),
+                            saved_review:str|None=Query(default=None,pattern='^[0-9a-f]{64}$'),
+                            device_index:int|None=Query(default=None,ge=0,lt=512)):
     """Effective firmware policy for one server and device class; read-only and never authorizing."""
     device_class=device_class.strip().lower() or None
     with Session() as s:
-        if host_or_404(s,host_id).deleted_at:raise HTTPException(404,'Server not found')
+        host=host_or_404(s,host_id)
+        if host.deleted_at:raise HTTPException(404,'Server not found')
         try: layers=firmware_policy_store.load(s)
         except ValueError: layers=None
-        return {'revision':firmware_policy_store.revision(s),
-                **firmware_policy_store.preview(layers,host_id,device_class,installed_version,time.time())}
+        revision=firmware_policy_store.revision(s)
+        now=time.time()
+        if saved_review is not None or device_index is not None:
+            from . import firmware_evidence,firmware_compliance
+            from .db import HostFirmware
+            if saved_review is None or device_index is None or installed_version is not None:
+                raise HTTPException(422,'Select a saved device without overriding its installed version.')
+            row=s.get(HostFirmware,host.id)
+            context=firmware_evidence.review_context(host,row,layers,revision,now)
+            if not host_lifecycle.active(host) or not context or context['token']!=saved_review:
+                raise HTTPException(409,'The inventory or policy changed or expired. Reopen the saved inventory.')
+            devices=row.evidence['classification']['devices']
+            if device_index>=len(devices) or (device_class and device_class not in context['classes']):
+                raise HTTPException(422,'Select an available device and policy class.')
+            device=devices[device_index]
+            preview=firmware_policy_store.preview(layers,host.id,device_class,device.get('version'),now)
+            policy=preview['effective'] if preview['layers_applied'] else None
+            return {'revision':revision,'collected':row.collected,
+                    'assessment':firmware_compliance.evaluate_device(device,policy,now),**preview}
+        return {'revision':revision,
+                **firmware_policy_store.preview(layers,host_id,device_class,installed_version,now)}
 
 class HolidayInput(BaseModel):
     model_config={'extra':'forbid'}

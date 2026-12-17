@@ -112,6 +112,10 @@ module.exports=async page=>{
   const snapshot='**/api/hosts/*/firmware/snapshot';
   await page.route(snapshot,route=>{
    methods.push(route.request().method());
+   if(methods.length===2)return route.fulfill({json:{stale:false,attempted:1800000000,outcome:'ok',
+    policy_review:{token:'a'.repeat(64),classes:['nvme']},
+    evidence:{observed_at:1800000000,collection:{},classification:{devices:[
+     {...device,device_id:'first',name:'a'.repeat(190),available_releases:[]},device]}}}});
    return route.fulfill({json:{stale:true,attempted:1800000000,outcome:'transport_failed',
     evidence:{observed_at:1700000000,collection:{},classification:{devices:[device]}}}});
   });
@@ -123,6 +127,31 @@ module.exports=async page=>{
    await body.getByText('Back to fleet firmware').click();
    await body.getByText(/not collected/).waitFor();
    assert.deepEqual(methods,['POST']);
+   const preview='**/api/firmware/policies/preview?*';
+   await page.route(preview,route=>{
+    const params=new URL(route.request().url()).searchParams;
+    assert.equal(route.request().method(),'GET');
+    assert.equal(params.get('device_index'),'1');
+    assert.equal(params.get('device_class'),'nvme');
+    assert.equal(params.has('installed_version'),false);
+    assert.equal(params.get('saved_review'),'a'.repeat(64));
+    return route.fulfill({json:{assessment:{category:'noncompliant',installed_version:'1.0',reasons:['below_minimum']},
+     effective:{min_version:'2.0'},layers_applied:[{layer:'class:nvme'}],conflicts:[]}});
+   });
+   try{
+    await body.getByText('Collect',{exact:true}).click();
+    const review=body.locator('.firmware-policy-review');
+    await review.locator('summary').click();
+    await review.locator('[name=device_index]').selectOption('1');
+    await review.locator('[name=device_class]').selectOption('nvme');
+    await review.getByText('Check version').click();
+    await review.getByText('Does not meet policy').waitFor();
+    assert.match(await review.innerText(),/Minimum 2.0[\s\S]*class:nvme/);
+    assert.equal(await body.locator('img').count(),0);
+    assert(await body.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await review.locator('[name=device_index]').selectOption('0');
+    assert.equal(await review.locator('[role=status]').innerText(),'');
+   }finally{await page.unroute(preview);}
    await page.keyboard.press('Escape');
   }finally{await page.unroute(snapshot);}
  }finally{
