@@ -1042,6 +1042,16 @@ def fleet_spool_health(user=Depends(viewer_user)):
         rows=s.scalars(readable_host_records(query,Host.id,user).execution_options(yield_per=32))
         return agent_spool_health.fleet(rows,limits=limits)
 
+@app.get('/api/patch-attention')
+def fleet_patch_attention(user=Depends(viewer_user)):
+    """Servers whose newest finished patch attempt failed, was blocked or was missed (#3283). Read-only."""
+    from . import patch_attention
+    with Session() as s:
+        scope=host_lifecycle.active_ids()
+        allowed=user.get('service_hosts')
+        if allowed is not None:scope=scope.where(Host.id.in_(allowed))
+        return patch_attention.current(s,scope)
+
 def workload_coverage_max_age(cfg):
     """Container evidence freshness: collection runs with the repository check, so reuse its rule (#2669)."""
     from . import workload_coverage
