@@ -8,7 +8,7 @@ module.exports=async page=>{
  const handler=route=>{
   assert.equal(route.request().method(),'GET');
   calls++;
-  return route.fulfill({json:{observed_at:1800000000,context:{version:1,id:'ubuntu',version_id:'26.04',architecture:'x86_64',environment:'container',service:'inactive'},operation_checks:{version:1,operations:{enumerate:'ok',discover:'ok'}},collection:calls===1?{}:{reason:'fwupdmgr is not installed'},classification:{devices:calls===1?[device,{...device,status:'pending_activation',update_state:'needs-reboot',available_releases:[]}]:[]}}});
+  return route.fulfill({json:{observed_at:1800000000,runtime:{version:1,daemon:'2.1.6',runtime:'2.1.5',compile:'2.1.4',plugins:{uefi_capsule:['ready'],test:['disabled','test-only']}},context:{version:1,id:'ubuntu',version_id:'26.04',architecture:'x86_64',environment:'container',service:'inactive'},operation_checks:{version:1,operations:{enumerate:'ok',discover:'ok'}},collection:calls===1?{}:{reason:'fwupdmgr is not installed'},classification:{devices:calls===1?[device,{...device,status:'pending_activation',update_state:'needs-reboot',available_releases:[]}]:[]}}});
  };
  await page.route(path,handler);
  try{
@@ -22,6 +22,13 @@ module.exports=async page=>{
   assert.match(await body.innerText(),/ubuntu 26.04 · x86_64 · Container/);
   assert.match(await body.innerText(),/fwupd service before collection · inactive/);
   assert.match(await body.innerText(),/Device plugins · uefi_capsule/);
+  assert.match(await body.innerText(),/fwupd daemon · 2.1.6/);
+  await body.getByText('Reported plugins (2)').click();
+  await body.getByLabel('Filter plugins').fill('DISABLED');
+  assert.match(await body.innerText(),/1 of 2 plugins/);
+  assert.equal(await body.locator('[data-plugin-list] li:visible').count(),1);
+  await body.getByLabel('Filter plugins').fill('');
+  assert.equal(await body.locator('[data-plugin-list] li:visible').count(),2);
   assert.equal(calls,1);
   await body.getByText('Release details').click();
   assert.match(await body.innerText(),/2\.0 · lvfs · high urgency/);

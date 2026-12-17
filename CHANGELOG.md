@@ -1,3 +1,7 @@
+## 1.307.5 — 2026-12-17
+
+1. [PR #3235](https://github.com/StealthCat/MrPatchy/pull/3235) — Show fwupd build, runtime library and daemon versions separately. Filter the reported plugin inventory by name or flag. Update the helper and recollect to see these fields.
+
 ## 1.307.4 — 2026-12-17
 
 1. [PR #3233](https://github.com/StealthCat/MrPatchy/pull/3233) — Show platform and fwupd service context with firmware checks and recognize structured daemon errors. Update the server helper and collect again for platform details.

@@ -47,7 +47,7 @@ the listing. They do not establish the full set of installed plugins.
 
 The bridge queries systemd-detect-virt for the container and, if needed,
 the VM. Each call has two seconds. The systemctl show query for fwupd.service
-has ten seconds. The controller still limits the whole SSH call to 90 seconds.
+has ten seconds. The controller limits the whole SSH call to 100 seconds.
 A structured fwupd error overrides any accompanying device list. Only
 the failure category leaves the target. Older bridges and snapshots remain
 readable without context. Update the helper and collect again to see it.
@@ -58,5 +58,25 @@ Ubuntu 26.04 with fwupd 2.1.6 reported an inactive service before the
 call. The listing returned a structured daemon connection error. The
 bridge reported daemon unavailable and skipped the update listing.
 These results do not establish hardware support in those distributions.
-Client and daemon versions, a full plugin inventory and periodic history
-remain open.
+## Runtime and plugin details
+
+On a successful device listing, the updated helper reads the client
+build and runtime library versions with `fwupdmgr --version --json`.
+It reads the daemon's own version with a system bus property query
+that disables service activation. It requests the plugin list with
+`fwupdmgr get-plugins --json`. Each optional call has a three-second
+deadline and a 128 KiB response limit. Client versions never stand in
+for a missing daemon version. Older helpers and providers can leave
+these observations unavailable without invalidating device evidence.
+
+Under **Operation checks at collection**, open **Reported plugins**.
+Type a plugin name or flag to filter locally. The list includes disabled,
+test-only and hardware-inapplicable entries when reported. Up to 512
+unique names and 32 flags per plugin are accepted. An invalid entry
+withholds the list. A plugin entry cannot authorize any action.
+
+The three metadata calls ran without elevated privileges on physical
+x86-64 Ubuntu 26.04 with fwupd 2.1.6 active. Build, library and daemon
+versions matched and all 145 plugin records passed validation. This
+observation describes one platform. Periodic history and broader device
+acceptance remain open.

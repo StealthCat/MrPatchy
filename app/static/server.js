@@ -80,6 +80,19 @@ async function serverFirmware(host,saved=null,offset=0){
     ${d.parent_id?'<p>Parent · '+esc(d.parent_id)+'</p>':''}
     <p>GUIDs · ${esc(d.guids.join(', ')||'None reported')}</p><p>Flags · ${esc(d.flags.join(', ')||'None reported')}</p></details></article>`;
   }
+  function runtimeDetails(){
+   const info=result.runtime;
+   if(info?.version!==1)return '<p class="help">Runtime details unavailable for this observation.</p>';
+   const entries=info.plugins?Object.entries(info.plugins).sort(([a],[b])=>a.localeCompare(b)):null;
+   const versions=`<p>fwupd daemon · ${esc(info.daemon||'Unknown')}<br>Client library · ${esc(info.runtime||'Unknown')}<br>Client build · ${esc(info.compile||'Unknown')}</p>`;
+   if(!entries)return versions+'<p>Plugin inventory unavailable.</p>';
+   if(!entries.length)return versions+'<p>No plugins listed.</p>';
+   return versions+`<details><summary>Reported plugins (${entries.length})</summary>
+    <p class="help">Includes disabled and test plugins. A listed plugin does not establish hardware support.</p>
+    <label>Filter plugins <input type="search" data-plugin-filter placeholder="Name or flag"></label>
+    <p role="status" data-plugin-count>${entries.length} of ${entries.length} plugins</p>
+    <ul data-plugin-list>${entries.map(([name,flags])=>'<li><strong>'+esc(name)+'</strong> · '+esc(flags.join(', ')||'No flags')+'</li>').join('')}</ul></details>`;
+  }
   function operationChecks(){
    const checks=result.operation_checks;
    if(checks?.version!==1||!checks.operations)return '<p class="help">Operation checks unavailable for this observation.</p>';
@@ -96,6 +109,7 @@ async function serverFirmware(host,saved=null,offset=0){
    const label=op=>Object.hasOwn(states,ops[op])?states[ops[op]]:'Unknown';
    return `<details><summary>Operation checks at collection</summary>
     ${platform}
+    ${runtimeDetails()}
     <p>Device plugins · ${esc(plugins.join(', ')||'None reported')}</p>
     <p>Device inventory · ${label('enumerate')}<br>Cached updates · ${label('discover')}</p>
     <p class="help">History and operation status were not checked. This view cannot stage or install updates.</p></details>`;
@@ -107,6 +121,16 @@ async function serverFirmware(host,saved=null,offset=0){
    ${devices.length?'<p>'+devices.length+' devices · '+count+' with available updates</p>':'<p>No devices reported.</p>'}
    ${devices.sort((a,b)=>Number(b.status==='pending_activation'||!!b.available_releases.length)-Number(a.status==='pending_activation'||!!a.available_releases.length)).map(device).join('')}
   </section>`;
+  const filter=body.querySelector('[data-plugin-filter]');
+  if(filter)filter.oninput=()=>{
+   const rows=body.querySelectorAll('[data-plugin-list] li'),term=filter.value.trim().toLowerCase();
+   let count=0;
+   for(const row of rows){
+    row.hidden=!row.textContent.toLowerCase().includes(term);
+    if(!row.hidden)count++;
+   }
+   body.querySelector('[data-plugin-count]').textContent=count+' of '+rows.length+' plugins';
+  };
   savedHeader();
  }catch(error){
   if(request.active()&&$('#modal').open)body.textContent='Firmware inventory unavailable. Check the server connection and agent version.';

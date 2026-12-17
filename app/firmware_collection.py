@@ -1,7 +1,7 @@
 """Read-only fwupd collection result for one server (#1959, part of #397).
 
-The ``firmware-inventory`` bridge action runs only ``fwupdmgr get-devices`` and
-``fwupdmgr get-updates`` without a metadata refresh. This module validates that
+The ``firmware-inventory`` bridge action reads devices, cached updates and
+runtime metadata without a metadata refresh. This module validates that
 untrusted target report and passes it to the pure
 ``firmware_inventory.classify_collection`` contract. Every collection failure keeps
 its own status, and missing or empty output is never classified as current.
@@ -17,8 +17,8 @@ from typing import Any
 from . import firmware_inventory
 
 REQUEST = {'action': 'firmware-inventory'}
-# Two 30-second listings, up to 14 seconds of local context checks and transport overhead.
-TIMEOUT = 90
+# Two 30-second listings, up to 14 seconds of context and 9 of runtime checks, plus transport.
+TIMEOUT = 100
 SECTION_STATUSES = (
     'ok', 'nothing_to_do', 'permission_denied', 'daemon_unavailable', 'timeout',
     'output_limit', 'empty_output', 'invalid_json', 'malformed_output', 'failed',
@@ -104,6 +104,28 @@ def _context(raw):
     return result
 
 
+def _runtime(raw):
+    if not isinstance(raw, dict) or type(raw.get('version')) is not int or raw['version'] != 1:
+        return None
+    result = {'version': 1}
+    for key in ('compile', 'runtime', 'daemon'):
+        value = raw.get(key)
+        if isinstance(value, str) and re.fullmatch(r'[0-9][0-9A-Za-z._+~-]{0,47}', value):
+            result[key] = value
+    plugins = raw.get('plugins')
+    if isinstance(plugins, dict) and len(plugins) <= 512:
+        for name, flags in plugins.items():
+            if not isinstance(name, str) or not re.fullmatch('[a-zA-Z0-9_-]{1,80}', name):
+                break
+            if not isinstance(flags, list) or len(flags) > 32:
+                break
+            if not all(isinstance(f, str) and re.fullmatch('[a-z0-9_-]{1,64}', f) for f in flags):
+                break
+        else:
+            result['plugins'] = plugins
+    return result
+
+
 def _operation_checks(devices, updates, classification):
     """Receipt-time observations, never an authorization or a declaration of freshness."""
     checks = {op: 'not_probed' if supported else 'unsupported'
@@ -157,6 +179,7 @@ def summarize(report: Any, *, now: float | None = None) -> dict[str, Any]:
     return {
         'provider': 'fwupd',
         'context': _context(report.get('context')) if tool_present is not None else None,
+        'runtime': _runtime(report.get('runtime')) if collected else None,
         'observed_at': now,
         'collection': {
             'status': status,
