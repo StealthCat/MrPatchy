@@ -152,7 +152,8 @@ def test_only_fixed_listing_commands_run_with_pinned_environment(monkeypatch):
         ['/usr/bin/fwupdmgr', '--version', '--json'],
         ['/usr/bin/busctl', '--system', '--json=short', '--auto-start=no', 'get-property',
          'org.freedesktop.fwupd', '/', 'org.freedesktop.fwupd', 'DaemonVersion'],
-        ['/usr/bin/fwupdmgr', 'get-plugins', '--json']]
+        ['/usr/bin/fwupdmgr', 'get-plugins', '--json'],
+        ['/usr/bin/fwupdmgr', 'get-remotes', '--json']]
     for args, kwargs in fake.calls:
         assert kwargs['env'] == {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C'}
         assert kwargs['stdin'] is subprocess.DEVNULL
@@ -738,3 +739,45 @@ def test_battery_threshold_is_bounded(value, expected):
     release = {'Version':'2', 'BatteryThreshold': value, 'Size': 12345}
     saved = fc.firmware_inventory.normalize_release(release)
     assert saved['battery_threshold'] == expected and saved['size_bytes'] == 12345
+
+
+@pytest.mark.parametrize('parent,expected', [(None,'resolved'),('missing','unresolved'),('child','cycle')])
+def test_component_relationships_do_not_infer_order(monkeypatch, parent, expected):
+    devices = [{'DeviceId':'board','CompositeId':'private-token','ParentDeviceId':parent},
+               {'DeviceId':'child','CompositeId':'private-token','ParentDeviceId':'board',
+                'Flags':['internal','install-all-releases','require-ac']},
+               {'DeviceId':'other','CompositeId':'secret-singleton','Flags':['locked']}]
+    report = collect(monkeypatch, **{'get-devices': (json.dumps({'Devices': devices}), '', 0),
+                                     'get-updates': ('{"Devices":[]}', '', 0)})
+    assert 'private-token' not in json.dumps(report) and 'secret-singleton' not in json.dumps(report)
+    board, child, other = fc.summarize(report)['classification']['devices']
+    assert child['parent_state'] == expected
+    assert child['composite_group'] == board['composite_group'] == 1
+    assert other['composite_group'] is None and other['status'] == 'blocked_requirements'
+    assert child['requirements'] == ['install-all-releases', 'require-ac']
+
+
+def test_parent_conflict_refuses_offers(monkeypatch):
+    raw = json.loads(private_listing())['Devices'][0]
+    report = collect(monkeypatch, **{
+        'get-devices': (json.dumps({'Devices': [dict(raw, ParentDeviceId='one')]}), '', 0),
+        'get-updates': (json.dumps({'Devices': [dict(raw, ParentDeviceId='two')]}), '', 0)})
+    result = fc.summarize(report)
+    assert result['collection']['updates'] == 'inconsistent'
+    assert not result['classification']['devices'][0]['available_releases']
+
+
+@pytest.mark.parametrize('mtime,status', [
+    (int(NOW)-3600,'fresh'), (int(NOW)-8*86400,'stale'), (-1,'never_refreshed'), (int(NOW)+1,'unknown'),
+])
+def test_catalog_timestamps_do_not_imply_currency(monkeypatch, mtime, status):
+    remote = {'Id': 'lvfs', 'Enabled': True, 'Kind': 'download', 'Mtime': mtime,
+              'MetadataUri': 'https://private.invalid/', 'FilenameCache': '/private'}
+    report = collect(monkeypatch, **{'get-devices': (DEVICES, '', 0), 'get-updates': ('{"Devices":[]}', '', 2),
+                                     'get-remotes': (json.dumps({'Remotes':[remote]}), '', 0)})
+    assert 'private' not in json.dumps(report['catalogs'])
+    result = fc.summarize(report, now=NOW)
+    assert result['catalogs'][0]['metadata_status'] == status
+    assert all(d['status'] != 'verified_current' for d in result['classification']['devices'])
+    report['catalogs'] = [remote,remote]
+    assert fc.summarize(report, now=NOW)['catalogs'] is None

@@ -1,6 +1,6 @@
 # Live server firmware inventory
 
-An administrator can open **Server actions → Firmware inventory** on an active server. The controller requests two bounded fwupd listings over SSH only when the dialog opens. The time is when the controller received the results. Catalog age is unknown. A missing offer cannot establish that a device is current. Check the tool, service, connection and user permissions if collection fails. Reopen the dialog to collect again.
+An administrator can open **Server actions → Firmware inventory** on an active server. The controller requests two bounded fwupd listings over SSH only when the dialog opens. The time is when the controller received the results. Catalog age requires a current helper and usable provider timestamps. A missing offer cannot establish that a device is current. Check the tool, service, connection and user permissions if collection fails. Reopen the dialog to collect again.
 
 Install the updated bridge through the existing reviewed agent update process to include release IDs, protocols and activation state. Older bridges omit those fields. A reboot capability alone does not mean an update is pending. If activation is pending, follow the provider's instructions and verify the running version after activation.
 
@@ -173,3 +173,31 @@ The matching tests use recorded field shapes with simulated pending and
 conflicting entries. Physical validation covered the earlier UEFI
 transition and the history response shape, without staging another update.
 The listings do not provide a general cross-device prerequisite graph.
+
+## Device relationships and cache evidence
+
+Open **Device details** to see the observed parent and related components.
+The controller checks for missing parents, duplicates and cycles before
+resolving the parent. A conflicting parent in the update listing prevents
+a match. The bridge replaces composite identifiers with group numbers
+valid only in this observation. These relationships do not convey an
+installation order. Explicit provider flags identify requirements such
+as external power, bootloader mode, backup or every intermediate release.
+Missing prerequisites stay unverified. Locked devices and reported
+problems are distinguished from absent vendor support.
+
+Open **Catalog age at collection** for the source type and cache status.
+One three-second, 128 KiB `get-remotes --json` read supplies IDs, kinds,
+enablement and timestamps for up to 128 sources. The helper excludes
+paths, locations and credentials. Duplicate sources, missing data and
+future timestamps cannot establish freshness. The seven-day age check
+uses controller receipt time. A recent file does not prove a successful
+verified refresh. The controller therefore reserves verified-current
+status for separately verified fresh catalog evidence with the installed
+version present. Trust and controlled refresh belong to #398.
+
+The physical Ubuntu check preserved fourteen reported parent links and
+fourteen component group memberships across 22 devices, with no raw group
+IDs or serials in the projected listing. The source query returned four
+entries. Fixtures cover parent conflicts, duplicate identities, missing
+ancestors, cycles and stale timestamps.
