@@ -104,13 +104,15 @@ def save_inventory(s,h,inv):
     posture_evidence.store_checks(s,h.id,inv.get('posture_checks'))
     boot_observations.observe(s,h,inv,inv.get('boot_digest'),time.time())
     inv={key:value for key,value in inv.items() if key not in ('ssh_posture','mac_posture','posture_checks','boot_digest')}
+    kernel_digest=inv.get('kernel_release_digest')
+    if not isinstance(kernel_digest,str) or not re.fullmatch('[0-9a-f]{64}',kernel_digest) or kernel_digest=='0'*64:
+        inv.pop('kernel_release_digest',None)
     items=package_backend.installed(inv)
     if h.inventory and any(h.inventory.get(key)!=inv.get(key) for key in ('status','files','keys','architecture','foreign_architectures','machine_id','package_manager','rpm_vars','module_platform_id')):
         h.last_repo=0
-    # The pending-reboot flag is current state, not inventory history: flipping it alone
-    # does not retain another full inventory revision.
-    previous={k:v for k,v in h.inventory.items() if k not in ('collected','reboot')}
-    current={k:v for k,v in inv.items() if k not in ('collected','reboot')}
+    # Reboot and running kernel observations alone do not create a full inventory revision.
+    previous={k:v for k,v in h.inventory.items() if k not in ('collected','reboot','kernel_release_digest')}
+    current={k:v for k,v in inv.items() if k not in ('collected','reboot','kernel_release_digest')}
     old={p.name:p for p in s.scalars(select(Package).where(Package.host_id==h.id))}
     package_history.record(s,h,inv,old,items)
     if previous!=current or not s.scalar(select(InventoryRevision.id).where(InventoryRevision.host_id==h.id).limit(1)):
