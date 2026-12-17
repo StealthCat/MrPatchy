@@ -1,3 +1,7 @@
+## 1.323.0 — 2026-12-17
+
+1. [PR #3298](https://github.com/StealthCat/MrPatchy/pull/3298) — Filter known firmware and microcode packages in the existing package review.
+
 ## 1.322.0 — 2026-12-17
 
 1. [PR #3296](https://github.com/StealthCat/MrPatchy/pull/3296) — Show Raspberry Pi boot EEPROM status on demand and reject ambiguous or truncated status reports.
