@@ -155,6 +155,7 @@ async function serverFirmware(host,saved=null,offset=0){
     ${d.status==='pending_activation'?'<p>Staged version · '+esc(d.staged_version||'Unconfirmed')+'</p>':''}
     ${d.update_state==='needs-reboot'?'<p>Reboot required to activate. Verify the running version afterward.</p>':d.flags.includes('needs-reboot')?'<p>Updates to this device require a reboot.</p>':''}
     ${steps.length?'<p>Requirements · '+esc(steps.join(' · '))+'</p>':''}
+    ${d.flags.includes('locked')?'<p class="notice">Device locked. Check with the vendor before planning an update.</p>':''}
     ${d.problems?.length?'<p class="notice">Provider blockers · '+esc(d.problems.join(', '))+'</p>':''}
     ${d.flags.includes('needs-shutdown')?'<p>Power off after updating to activate.</p>':''}
     ${d.flags.includes('needs-activation')?'<p>Separate activation required.</p>':''}

@@ -1,3 +1,7 @@
+## 1.316.1 — 2026-12-17
+
+1. [PR #3264](https://github.com/StealthCat/MrPatchy/pull/3264) — Show locked firmware devices and provider blockers even when the cached update list is empty.
+
 ## 1.316.0 — 2026-12-17
 
 1. [PR #3261](https://github.com/StealthCat/MrPatchy/pull/3261) — Verify both signatures in a dual-signed offline catalog with distinct reviewed keys. Reject partial verification and duplicate keys.

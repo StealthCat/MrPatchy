@@ -252,16 +252,17 @@ def classify_device(device: dict[str, Any], update_releases: list[dict[str, Any]
     # flag alone describes future updates, not a currently staged change.
     if device.get('update_state') in ('pending', 'needs-reboot') or 'needs-activation' in device.get('flags', ()):
         return 'pending_activation'
+    # A device-level restriction can itself suppress every offer.
+    if device.get('problems') or 'locked' in device.get('flags', ()):
+        return 'blocked_requirements'
     if not device.get('updatable'):
-        if device.get('problems') or 'locked' in device.get('flags', ()):
-            return 'blocked_requirements'
         if 'updatable-hidden' in device.get('flags', ()):
             return 'stale_unknown'
         return 'no_vendor_support'
     if not updates_known:
         return 'stale_unknown'
     if update_releases:
-        if device.get('problems') or any(set(r['flags']) & _BLOCKED_RELEASE_FLAGS for r in update_releases):
+        if any(set(r['flags']) & _BLOCKED_RELEASE_FLAGS for r in update_releases):
             return 'blocked_requirements'
         return 'update_available'
     # No applicable upgrade: only current when a fresh catalog lists the

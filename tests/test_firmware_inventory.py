@@ -108,3 +108,18 @@ def test_nonzero_or_missing_exit_code_is_never_healthy():
         assert r['devices'] == []
     r = classify(result(current, updates={'Devices': []}, exit_code=1, error='boom'))
     assert r['reason'] == 'boom'
+
+
+def test_device_blockers_precede_available_and_current_but_not_stale_or_pending():
+    for fields in ({'Flags': ['updatable', 'locked']}, {'Problems': ['require-ac-power']}):
+        device = dev(Releases=[{'Version': '1.0'}], **fields)
+        for offers in ([], [dev(Releases=[{'Version': '2.0'}])]):
+            data = result([device], updates={'Devices': offers})
+            row = classify(data)
+            assert row['status'] == row['devices'][0]['status'] == 'blocked_requirements'
+            assert len(row['devices'][0]['available_releases']) == len(offers)
+        assert classify(dict(data, observed_at=0))['status'] == 'stale_unknown'
+        device['UpdateState'] = 'pending'
+        assert classify(data)['status'] == 'pending_activation'
+        device['Flags'].append('unreachable')
+        assert classify(data)['status'] == 'disconnected'
