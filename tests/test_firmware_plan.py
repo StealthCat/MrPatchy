@@ -31,8 +31,18 @@ def _inputs(**overrides):
         'preflight': dict(GOOD_FACTS),
         'now': NOW,
     }
+    _refresh_offer(base)
     base.update(overrides)
     return base
+
+
+def _refresh_offer(inputs):
+    release = inputs['release']
+    inputs['device']['available_releases'] = [fp.firmware_inventory.normalize_release({
+        'ReleaseId': release['id'], 'Version': release['version'], 'RemoteId': inputs['source']['id'],
+        'Checksum': ['a' * 40, inputs['artifact']['sha256'].upper()], 'Branch': release.get('branch'),
+        'Flags': ['needs-reboot'] if release.get('requires_reboot') else [],
+    })]
 
 
 def _with(name, **changes):
@@ -67,9 +77,51 @@ def test_every_bound_input_changes_the_operation_id(name, changes):
     inputs = _with(name, **changes)
     if name == 'device':
         inputs['release']['compatible_device_ids'] = ['dev-2']
+    _refresh_offer(inputs)
     changed = fp.build_plan(**inputs)
     assert changed['ok'] is True, changed['blockers']
     assert changed['operation_id'] != baseline['operation_id']
+
+
+@pytest.mark.parametrize('action', ['upgrade', 'install', 'stage'])
+@pytest.mark.parametrize('changes,code', [
+    ({'remote': 'other'}, 'release_not_offered'),
+    ({'release_id': 'other'}, 'release_not_offered'),
+    ({'version': '1.3.0'}, 'offer_mismatch'),
+    ({'branch': 'testing'}, 'offer_mismatch'),
+    ({'protocol': 'other'}, 'offer_mismatch'),
+    ({'checksums': [OTHER_SHA]}, 'offer_checksum_mismatch'),
+    ({'checksums': [SHA, OTHER_SHA]}, 'offer_checksum_mismatch'),
+    ({'checksums': ['a' * 40]}, 'offer_checksum_mismatch'),
+    ({'checksums': SHA}, 'offer_malformed'),
+    ({'flags': [[]]}, 'offer_malformed'),
+    ({'flags': ['blocked-approval']}, 'offer_blocked'),
+    ({'flags': ['Blocked-Version']}, 'offer_blocked'),
+    ({'requires_reboot': 'yes'}, 'offer_malformed'),
+])
+def test_selected_offer_required_before_review_and_recheck(action, changes, code):
+    inputs = _inputs(action=action)
+    approved = fp.build_plan(**inputs)['operation_id']
+    assert approved
+    inputs['device']['available_releases'][0].update(changes)
+    for result in (fp.build_plan(**inputs), fp.recheck_plan(approved, **inputs)):
+        assert 'inventory_' + code in result['blockers']
+        assert not result['ok'] and result['request'] is result['operation_id'] is None
+
+
+def test_missing_duplicate_and_multiple_offers():
+    args = _inputs()
+    device = args['device']
+    offer, = device.pop('available_releases')
+    assert 'inventory_offers_missing' in fp.build_plan(**args)['blockers']
+    device['available_releases'] = [offer, None]
+    assert 'inventory_offer_malformed' in fp.build_plan(**args)['blockers']
+    device['available_releases'] = [offer, dict(offer, version='other')]
+    assert 'inventory_offer_ambiguous' in fp.build_plan(**args)['blockers']
+    device['available_releases'] = [dict(offer, release_id='other'), offer]
+    assert fp.build_plan(**args)['ok']
+    args['release']['requires_reboot'] = False
+    assert 'inventory_offer_reboot_required' in fp.build_plan(**args)['blockers']
 
 
 def test_effective_policy_change_changes_the_operation_id():
@@ -250,6 +302,7 @@ def test_module_reuses_contracts_and_performs_no_io():
 def test_recheck_rejects_review_drift_without_returning_dispatch_data(section, changes):
     approved = fp.build_plan(**_inputs())['operation_id']
     inputs = _with(section, **changes)
+    _refresh_offer(inputs)
     assert fp.build_plan(**inputs)['ok']
     assert fp.recheck_plan(approved, **inputs) == {
         'ok': False, 'blockers': ['reviewed_plan_changed'], 'request': None,

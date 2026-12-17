@@ -39,11 +39,11 @@ def _inventory_blockers(device: Any, action: Any) -> list[str]:
             or not device['device_id'].strip():
         return ['inventory_unknown_device']
     status = device.get('status')
-    if status not in firmware_inventory.STATUSES:
+    if not isinstance(status, str) or status not in firmware_inventory.STATUSES:
         return ['inventory_unclassified']
     if status in _INVENTORY_BLOCKING:
         return [f'inventory_{status}']
-    if action in _NEEDS_OFFERED_UPDATE and status != 'update_available':
+    if isinstance(action, str) and action in _NEEDS_OFFERED_UPDATE and status != 'update_available':
         return ['inventory_no_offered_update']
     return []
 
@@ -109,7 +109,7 @@ def build_plan(*, host_id: Any, enrollment_id: Any, action: Any, device: Any,
     """Return a bound operation request, or every named blocker.
 
     ``device`` is a ``firmware_inventory`` device carrying its classified
-    ``status``. ``release`` is a normalized release with its catalog ``id``
+    ``status`` and fresh ``available_releases`` for offered updates. ``release`` is a normalized release with its catalog ``id``
     and ``compatible_device_ids``. ``source``, ``artifact`` and
     ``trust_policy`` are the ``firmware_artifact_trust.evaluate`` inputs.
     ``policy_layers`` are passed to ``firmware_policy.resolve_effective_policy``
@@ -125,7 +125,8 @@ def build_plan(*, host_id: Any, enrollment_id: Any, action: Any, device: Any,
         blockers.append('unattended_malformed')
     if action not in firmware_operation.ACTIONS:
         blockers.append('unsupported_action')
-    blockers += _inventory_blockers(device, action)
+    inventory_errors = _inventory_blockers(device, action)
+    blockers += inventory_errors
     inputs_ok = True
     for name, value in (('release', release), ('source', source), ('artifact', artifact)):
         if not isinstance(value, dict):
@@ -150,6 +151,8 @@ def build_plan(*, host_id: Any, enrollment_id: Any, action: Any, device: Any,
     policy = firmware_policy.resolve_effective_policy(policy_layers, now)
     trust: dict[str, Any] = {'state': 'not_installable', 'reasons': []}
     if inputs_ok:
+        if not inventory_errors and isinstance(action, str) and action in _NEEDS_OFFERED_UPDATE:
+            blockers += firmware_inventory.offer_blockers(device, release, source, artifact)
         trust = firmware_artifact_trust.evaluate(
             {'id': device_id}, release, source, artifact, trust_policy, now)
         blockers += [f'trust_{reason}' for reason in trust['reasons']]

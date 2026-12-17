@@ -92,6 +92,44 @@ def update_state(value: Any) -> str | None:
     return None
 
 
+def offer_blockers(device, release, source, artifact) -> list[str]:
+    """Check the selected catalog release against the device's fresh update list."""
+    offers = device.get('available_releases')
+    if not isinstance(offers, list) or not offers:
+        return ['inventory_offers_missing']
+    matches = []
+    for offer in offers:
+        if not isinstance(offer, dict) or not all(
+                isinstance(offer.get(k), str) and offer[k].strip() for k in ('release_id', 'remote', 'version')):
+            return ['inventory_offer_malformed']
+        if offer['release_id'] == release.get('id') and offer['remote'] == source.get('id'):
+            matches.append(offer)
+    if not matches:
+        return ['inventory_release_not_offered']
+    if len(matches) != 1:
+        return ['inventory_offer_ambiguous']
+    offer = matches[0]
+    if any(offer.get(k) != release.get(k) for k in ('version', 'branch', 'protocol')):
+        return ['inventory_offer_mismatch']
+    flags, checksums = offer.get('flags'), offer.get('checksums')
+    if not all(isinstance(items, list) and all(isinstance(x, str) for x in items)
+               for items in (flags, checksums)):
+        return ['inventory_offer_malformed']
+    if type(offer.get('requires_reboot')) is not bool:
+        return ['inventory_offer_malformed']
+    flags = {flag.strip().lower() for flag in flags}
+    if _BLOCKED_RELEASE_FLAGS.intersection(flags):
+        return ['inventory_offer_blocked']
+    if (offer['requires_reboot'] or 'needs-reboot' in flags) and release.get('requires_reboot') is not True:
+        return ['inventory_offer_reboot_required']
+    digest = artifact.get('sha256')
+    # Older providers also list SHA-1. Only a unique SHA-256 can bind the payload.
+    digests = {value.lower() for value in checksums if len(value) == 64}
+    if not isinstance(digest, str) or digests != {digest.lower()}:
+        return ['inventory_offer_checksum_mismatch']
+    return []
+
+
 def normalize_release(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
