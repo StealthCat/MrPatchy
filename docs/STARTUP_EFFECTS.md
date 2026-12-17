@@ -104,6 +104,26 @@ request idempotency and firmware operation records. These tables share the
 existing startup DDL race. Prepare the controller schema before starting strict
 workers. A successful admission check does not serialize concurrent DDL.
 
+### Startup review for #3271
+
+The database now registers `host_firmware` for the latest device list and
+`firmware_observation` for its bounded history. The latter adds indexes on
+host and observation ID, and on attempt time. Existing metadata creation can
+create these tables on both backends. It does not repair a missing index on
+an existing table. The worker prunes observations in its recurring loop.
+
+Both controller and worker migration paths now cover saved legacy AI modes
+as well as settings that omitted the mode. Configuration reads use the
+conservative shared rate before migration commits. Migration still runs under
+the settings lock and records a notification when the conversion is refused.
+
+Controller import registers firmware, certificate, resource history, AI and
+notification routes. Handler registration performs no remote collection.
+Notification dismissal is a request action. The updated OS transition data,
+AI scoring dispatch logic, package validation helper and recurring worker
+polls add no startup write calls. The audit found no new raw DDL statements
+or changes to entrypoint commands.
+
 The inventory includes placement and eligibility helpers used by controller
 registration. Two new HTTP DELETE decorators register routes at import time.
 Database mutations in their request handlers remain outside startup.

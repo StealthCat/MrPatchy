@@ -8,7 +8,7 @@
   "scopes": [
     {
       "location": "app/db.py:<module>",
-      "sha256": "6f4784c410ce6333de691a3a89719a15006b7f3f0f0c0330fb1f7a95c2664698",
+      "sha256": "ec7d6dcc4b9c947573859be38509419d48b90c1921bb7133c5da7d82efc2360f",
       "roles": [
         "controller",
         "worker"
@@ -57,77 +57,77 @@
       "race": "Both roles call init. Catalog checks and checkfirst are not an atomic replica claim; parallel CREATE/ALTER/index replacement or backfill can fail or duplicate. MySQL DDL commits implicitly.",
       "effects": [
         {
-          "line": 211,
+          "line": 238,
           "call": "connection.execute(text('SELECT name FROM sqlite_master LIMIT 1'))",
           "kind": "read_only"
         },
         {
-          "line": 212,
+          "line": 239,
           "call": "Base.metadata.create_all(connection)",
           "kind": "additive_ddl"
         },
         {
-          "line": 217,
+          "line": 244,
           "call": "connection.execute(seed.on_duplicate_key_update(role=SchedulerOwnership.role))",
           "kind": "data_write"
         },
         {
-          "line": 221,
+          "line": 248,
           "call": "connection.execute(text('ALTER TABLE hosts ADD COLUMN ' + name + ' ' + definition))",
           "kind": "additive_ddl"
         },
         {
-          "line": 226,
+          "line": 253,
           "call": "connection.execute(text(\"ALTER TABLE packages ADD COLUMN dpkg_state VARCHAR(80) NOT NULL DEFAULT 'install ok installed'\"))",
           "kind": "additive_ddl"
         },
         {
-          "line": 228,
+          "line": 255,
           "call": "connection.execute(text(\"ALTER TABLE packages ADD COLUMN repository_priority VARCHAR(20) NOT NULL DEFAULT ''\"))",
           "kind": "additive_ddl"
         },
         {
-          "line": 231,
+          "line": 258,
           "call": "connection.execute(text('ALTER TABLE update_scores ADD COLUMN next_at DOUBLE NOT NULL DEFAULT 0'))",
           "kind": "additive_ddl"
         },
         {
-          "line": 233,
+          "line": 260,
           "call": "connection.execute(text(\"ALTER TABLE update_scores ADD COLUMN configuration VARCHAR(64) NOT NULL DEFAULT ''\"))",
           "kind": "additive_ddl"
         },
         {
-          "line": 236,
+          "line": 263,
           "call": "connection.execute(text('ALTER TABLE jobs ADD COLUMN next_at DOUBLE NOT NULL DEFAULT 0'))",
           "kind": "additive_ddl"
         },
         {
-          "line": 240,
+          "line": 267,
           "call": "index.create(connection, checkfirst=True)",
           "kind": "additive_ddl"
         },
         {
-          "line": 241,
+          "line": 268,
           "call": "ACTIVE_RUN_INDEX.create(connection, checkfirst=True)",
           "kind": "additive_ddl"
         },
         {
-          "line": 242,
+          "line": 269,
           "call": "RECENT_RUN_INDEX.create(connection, checkfirst=True)",
           "kind": "additive_ddl"
         },
         {
-          "line": 244,
+          "line": 271,
           "call": "SCORE_HISTORY_INDEX.create(connection, checkfirst=True)",
           "kind": "additive_ddl"
         },
         {
-          "line": 245,
+          "line": 272,
           "call": "SCORE_RUN_HOST_INDEX.create(connection, checkfirst=True)",
           "kind": "additive_ddl"
         },
         {
-          "line": 258,
+          "line": 285,
           "call": "connection.execute(text(f'ALTER TABLE `{table_name}` MODIFY COLUMN `{column_name}` DOUBLE NOT NULL'))",
           "kind": "destructive_ddl"
         }
@@ -173,7 +173,7 @@
       "race": "Audit rows are append-only per call; repeated successful registration/migration events can append separate records; caller locks determine serialization.",
       "effects": [
         {
-          "line": 186,
+          "line": 219,
           "call": "s.add(Audit(action=action, detail=detail))",
           "kind": "data_write"
         }
@@ -335,7 +335,7 @@
     },
     {
       "location": "app/main.py:<module>",
-      "sha256": "d421f1716e34f547cf7c3d17266ce3fa6e3dfd4edfdc8499b7d34af89310a1c0",
+      "sha256": "d20d80afda7c61468fc07411b00dfdb511614a0d1b50e1ba4040f69a6c83835f",
       "roles": [
         "controller"
       ],
@@ -347,25 +347,25 @@
       "race": "Repeated first controllers can race DDL, receipt and admin inserts before presence identity checks. Shared runtime guard does not serialize these writes. Scheduler disable does not skip controller bootstrap.",
       "effects": [
         {
-          "line": 739,
+          "line": 782,
           "call": "app.delete('/api/settings/service-tokens/{token_id}')",
           "kind": "config_publication",
           "note": "In-memory HTTP route registration, not database deletion or target action."
         },
         {
-          "line": 803,
+          "line": 856,
           "call": "app.delete('/api/fleet/queries/{query_id}')",
           "kind": "config_publication",
           "note": "In-memory HTTP route registration, not database deletion or target action."
         },
         {
-          "line": 866,
+          "line": 920,
           "call": "app.delete('/api/hosts/{host_id}')",
           "kind": "config_publication",
           "note": "In-memory HTTP route registration, not database deletion or target action."
         },
         {
-          "line": 2633,
+          "line": 2941,
           "call": "app.delete('/api/identity/sessions')",
           "kind": "config_publication",
           "note": "In-memory HTTP route registration, not database deletion or target action."
@@ -373,23 +373,23 @@
         {
           "kind": "config_publication",
           "note": "In-memory HTTP route registration, not database deletion or target action.",
-          "line": 2869,
+          "line": 3232,
           "call": "app.delete('/api/operations/deferrals/{deferral_id}')"
         },
         {
-          "line": 3137,
+          "line": 3528,
           "call": "app.delete('/api/operations/rollout-ring-definitions/{ring_id}', status_code=204)",
           "kind": "config_publication",
           "note": "In-memory HTTP route registration, not database deletion or target action."
         },
         {
-          "line": 3279,
+          "line": 3678,
           "call": "app.delete('/api/operations/sso-bindings/{digest}')",
           "kind": "config_publication",
           "note": "In-memory HTTP route registration, not database deletion or target action."
         },
         {
-          "line": 3588,
+          "line": 3999,
           "call": "app.delete('/api/schedules/{schedule_id}')",
           "kind": "config_publication",
           "note": "In-memory HTTP route registration, not database deletion or target action."
@@ -397,7 +397,7 @@
         {
           "kind": "config_publication",
           "note": "In-memory HTTP route registration, not database deletion or target action.",
-          "line": 4684,
+          "line": 5131,
           "call": "app.delete('/api/hosts/{host_id}/security/incidents/{incident_id}/case/links/{link_id}')"
         }
       ]
@@ -416,22 +416,22 @@
       "race": "Repeated first controllers can race DDL, receipt and admin inserts before presence identity checks. Shared runtime guard does not serialize these writes. Scheduler disable does not skip controller bootstrap.",
       "effects": [
         {
-          "line": 63,
+          "line": 64,
           "call": "s.add(Setting(key='admin', value={'hash': password_hash(password)}))",
           "kind": "config_publication"
         },
         {
-          "line": 63,
+          "line": 64,
           "call": "s.commit()",
           "kind": "config_publication"
         },
         {
-          "line": 66,
+          "line": 67,
           "call": "s.add(User(username='admin', password=s.get(Setting, 'admin').value['hash'], role='admin'))",
           "kind": "config_publication"
         },
         {
-          "line": 66,
+          "line": 67,
           "call": "s.commit()",
           "kind": "config_publication"
         }
@@ -535,7 +535,7 @@
     },
     {
       "location": "app/ai_control_migration.py:migrate_implicit_legacy",
-      "sha256": "d4f7f9b23ebabdf47b57f7d421782bee311fdca9ddf26f87ac328764d97cc139",
+      "sha256": "67af91711e00c125aadb09b7056a362a19d1809e068e3bdcc33b916df30f5988",
       "roles": [
         "controller",
         "worker"
@@ -544,21 +544,21 @@
         "sqlite",
         "mysql"
       ],
-      "purpose": "Migrate implicit legacy AI controls without expanding spend bounds and publish an administrator notification or refusal.",
+      "purpose": "Migrate implicit or explicitly saved legacy AI controls without expanding spend bounds and publish an administrator notification or refusal.",
       "race": "settings-config Lock serializes this settings mutation on a correctly shared lock backend. Receipt/audit/notification writes use the caller transaction; no provider calls occur.",
       "effects": [
         {
-          "line": 107,
+          "line": 85,
           "call": "s.commit()",
           "kind": "config_publication"
         },
         {
-          "line": 110,
+          "line": 88,
           "call": "s.merge(Setting(key='config', value=stored | plan['proposal']))",
           "kind": "config_publication"
         },
         {
-          "line": 122,
+          "line": 100,
           "call": "s.commit()",
           "kind": "config_publication"
         }
@@ -575,7 +575,7 @@
         "sqlite",
         "mysql"
       ],
-      "purpose": "Migrate implicit legacy AI controls without expanding spend bounds and publish an administrator notification or refusal.",
+      "purpose": "Migrate implicit or explicitly saved legacy AI controls without expanding spend bounds and publish an administrator notification or refusal.",
       "race": "settings-config Lock serializes this settings mutation on a correctly shared lock backend. Receipt/audit/notification writes use the caller transaction; no provider calls occur.",
       "effects": []
     },
@@ -612,7 +612,7 @@
     },
     {
       "location": "app/worker.py:<module>",
-      "sha256": "b34985b05ef841c9147ebb784d4098fc982df75b36591c83ccc91d468521f25a",
+      "sha256": "c340336eeaee4f80706c6a723a80b6d9ad14b7c050f497b73dc5230bea97ba2c",
       "roles": [
         "controller",
         "worker"
@@ -1292,6 +1292,7 @@
       "Index:Index('ix_ai_runs_purpose_started', AIRun.purpose, AIRun.started)": "67c2e112cbc33d53f8fa88bd74c4bfe8e9edb353fbbe8e899625240652aba8e4"
     },
     "app/db.py": {
+      "SchedulerOwnership": "913b1c490c87aaffc24c6ddce64cf1516f422733fdb8bbf29f8c161585a18826",
       "Setting": "398474659843ed526c05ff004fca338c94f786bc38a158b47942eef3c7866879",
       "Host": "99a8e67e708ffa08bbdad45348dc974f3505372afbba4c0d9be45580bcf0f9c8",
       "Package": "2b01132e31f60bc358a0697e8cebd5f65d1b0962d194dab60d99f4f872d6a640",
@@ -1299,6 +1300,8 @@
       "Job": "33f1d35b8a372e87315a2f5fa3d0599c0afe9d96a58a6d37766d937ceac3626c",
       "Audit": "6d71496fced39f272c1c65bf308c6942576838a62fd7cae6315b85d01a8a60e5",
       "HostPosture": "3b30ff769fd19a8d007f5e8079d1905fdf4397a56634ca0ab34b526ef30dbdfd",
+      "HostFirmware": "6a3899bede0eae392e8b7a2a0e69938f7250d63b6e2d99023c605aefeab3bba0",
+      "FirmwareObservation": "f651c7c5cce6debe8631caa2b4988162b42776dc3e782088f57ebcd1e03d4b90",
       "HostWorkloads": "ee324e01774519aa0720b86d57d395bf7528f6502b06c3d1f8900094eed59556",
       "HostPythonDependencies": "1e610f8e7391f8e55251b33077341145abc0fd63d57319e570e756f0c75ee376",
       "HostJarDependencies": "223089016c7c079c8aef03de671246d6f6c4152ff51c6d81e7d4e42b059c8eef",
@@ -1314,7 +1317,8 @@
       "Index:Index('ix_jobs_host_history', host_id, created.desc(), id.asc())": "6e18b55c4280097df223342d57d6aa2d26caafe7b87f1f48a68abbe913906d00",
       "Index:Index('ix_jobs_history', created.desc(), id.asc())": "931b10763d6854a01a95d7db3e249c26f43ef0ebdbe87a487d7d1c75aedd31aa",
       "Index:Index('ix_jobs_state_created', 'state', 'created')": "1ab8f5b8d857bb43437c4e8b80f31fc43e2370dd93e5e60bd4bfdcdb29c5b77c",
-      "SchedulerOwnership": "913b1c490c87aaffc24c6ddce64cf1516f422733fdb8bbf29f8c161585a18826"
+      "Index:Index('ix_firmware_observation_host', 'host_id', 'id')": "325dba5c249e2472210ca7bd28a51730ecd046fad4a3248c8ec339eb681abf61",
+      "Index:Index('ix_firmware_observation_age', 'attempted')": "d7893e8c3d90bb1854f1e27bfdbb8a04c4f3504cbe35b20aedaf1cd9774b0340"
     },
     "app/evidence_vault.py": {
       "EvidenceCopy": "3744e111e153cee60928ed81ee07803d65d70a1f91b761ec9aaa77df674f079e",
@@ -1439,17 +1443,17 @@
     }
   },
   "support_modules": {
-    "app/ai_control_migration.py": "42db37fa9cdfa783f32a2871712e34adff2f7d66f832914b96ce59dabf3d7f02",
+    "app/ai_control_migration.py": "b65c2a6a37d400329d6df10b6270e38dbf06ca7a83e5c2d126191b2e27a051af",
     "app/controller_registry.py": "2833597ac952fcb67166d63623c26995f78079477a847f613995de1a46ecc840",
     "app/coordination.py": "092c74f7ac944e9a6d5389ca567bc9156f123fdecd8b6f6a679cd7dd89a2e9ab",
     "app/database_config.py": "036f7dbe6aef40708a73965f1459eeddcf5c991029b5abc4cc76bc44d4eb1c21",
-    "app/db.py": "b41e5c5838478db27fc85d3b749c7f267f22b20562e21a3a734f4f6904a8f8fd",
+    "app/db.py": "39ce01fb9260e40f34cf6d202c83b4d81e215135892e9c4cd434b4438f9f96e2",
     "app/host_assets.py": "c3e8d645b435d35b16a7cf0925fe30f8ef876aa3ed7345acb0f5926e04baa96a",
-    "app/notifications.py": "7bbfc070a44077c3ef36eb0d2b0ce60592fc8e81d728ae71796b4a2e86b07ea6",
-    "app/os_upgrade.py": "505819aab5cf540dac2d3206d4a12b9b436aa05272bb768b6e65151bc70e5f2a",
+    "app/notifications.py": "5c206f6598065bca4e9b3c7728237e552fd0f1aa3684901dbb7d083808a703bd",
+    "app/os_upgrade.py": "ff737b9a8c48f57a720f143888dcec23592b7f8cdd5c1f5c793769629a622c97",
     "app/security.py": "1cf0194a6b56a238637c45a4c56fbdcf023deb9c7ba798fdb1dbde876d686982",
     "app/tls.py": "504cc044fb331f0f842b2e112fa5e4149bd0a0fcf2c11ce5a822ec8f92dc3099",
-    "app/update_scores.py": "18cb47ebe17f1d91c502879999e6b8fe49918fa14c00bd028d194f3e7e410dac",
+    "app/update_scores.py": "fe53cee75643dfcf1079e249245cee75007f64fcdcc3a3f3526051347dfd163c",
     "app/worker_health.py": "67d4f5a7c45bb4a32c44bf0c14176e95785207f26d084699a48456cdba883a72",
     "app/worker_preflight.py": "25aee882e12fc7dc0561873afef69d2bed4f5670a5d4c024173ba5676ba898e4",
     "app/worker_registry.py": "0d49b825029a50d9d3c07697d8808026c827b3ee130ef1bd53e19cfeac9ba9c3",
