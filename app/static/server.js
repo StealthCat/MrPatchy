@@ -120,6 +120,8 @@ async function serverFirmware(host,saved=null,offset=0){
     ${r.issues?.length?'<p>Provider references · '+r.issues.map(reference).join(', ')+'</p>':''}
     ${r.update_message?'<p>Update instructions · '+esc(r.update_message)+'</p>':''}
     ${r.detach_caption?'<p>Device instructions · '+esc(r.detach_caption)+'</p>':''}
+    ${r.battery_threshold?'<p>Minimum battery · '+esc(r.battery_threshold)+'%</p>':''}
+    ${r.size_bytes?'<p>Release size · '+esc(Number(r.size_bytes).toLocaleString())+' bytes</p>':''}
     ${r.install_duration>0?'<p>Estimated installation · '+esc(r.install_duration)+' seconds</p>':''}
     <p>Flags · ${esc(r.flags.join(', ')||'None reported')}</p>
     <p class="help">Dependencies are unverified. Check vendor requirements before installation.</p>
@@ -129,6 +131,7 @@ async function serverFirmware(host,saved=null,offset=0){
    return `<article class="card">
     <strong>${esc(d.name||d.plugin||'Unnamed device')}</strong> <span class="badge">${esc(labels[d.status]||'Unknown')}</span>
     <p>${esc(d.vendor||'Unknown vendor')} · Installed ${esc(d.version||'unknown')} · ${esc(d.plugin||'Unknown plugin')}${d.update_state?' · '+esc(d.update_state):''}</p>
+    ${d.status==='pending_activation'?'<p>Staged version · '+esc(d.staged_version||'Unconfirmed')+'</p>':''}
     ${d.update_state==='needs-reboot'?'<p>Reboot required to activate. Verify the running version afterward.</p>':d.flags.includes('needs-reboot')?'<p>Updates to this device require a reboot.</p>':''}
     ${d.problems?.length?'<p class="notice">Provider blockers · '+esc(d.problems.join(', '))+'</p>':''}
     ${d.flags.includes('needs-shutdown')?'<p>Power off after updating to activate.</p>':''}
@@ -160,7 +163,7 @@ async function serverFirmware(host,saved=null,offset=0){
    const plugins=[...new Set(devices.map(d=>d.plugin).filter(Boolean))].sort();
    const platform=ctx?.version===1?`<p>${esc([ctx.id,ctx.version_id].filter(Boolean).join(' ')||'Unknown OS')} · ${esc(ctx.architecture||'Unknown architecture')} · ${Object.hasOwn(environments,ctx.environment)?environments[ctx.environment]:'Unknown environment'}</p>
     <p>fwupd service before collection · ${esc(ctx.service||'Unknown')}</p>`:'<p>Platform details unavailable for this observation.</p>';
-   const states={ok:'Listing received',empty:'Empty listing',missing_tool:'Tool missing',permission_denied:'Permission denied',
+   const states={no_match:'No unique pending match',not_probed:'Not checked',ok:'Listing received',empty:'Empty listing',missing_tool:'Tool missing',permission_denied:'Permission denied',
     daemon_unavailable:'Service unavailable',not_collected:'Not run',nothing_to_do:'No listing returned',
     incomplete_inventory:'Incomplete device identities',inconsistent:'Listings disagree',timeout:'Timed out',
     output_limit:'Response too large',invalid_json:'Invalid response',malformed_output:'Invalid listing',
@@ -171,7 +174,7 @@ async function serverFirmware(host,saved=null,offset=0){
     ${runtimeDetails()}
     <p>Device plugins · ${esc(plugins.join(', ')||'None reported')}</p>
     <p>Device inventory · ${label('enumerate')}<br>Cached updates · ${label('discover')}</p>
-    <p class="help">History and operation status were not checked. This view cannot stage or install updates.</p></details>`;
+    <p class="help">Pending history · ${label('history')}. This view cannot stage or install updates.</p></details>`;
   }
   body.innerHTML=`<section class="firmware-inventory">
    <p class="help">fwupd · Observed ${date(result.observed_at)} · Read only. Catalog age unknown. This check uses cached metadata and cannot confirm all devices are current.</p>

@@ -151,3 +151,25 @@ can omit prerequisite versions, vendor-specific approval constraints or
 the staged version of a pending activation. Consult the vendor before
 installing. The controller does not derive a fix or installed version
 from an offer, and never authorizes an installation through this view.
+
+## Staged version and prerequisites
+
+When a listing reports a pending update or reboot state, the updated
+helper makes one additional read-only `get-history --json` call. It uses
+the same three-second timeout and 128 KiB limit as the version queries.
+The helper and controller both require a unique device ID in each list,
+identical GUID sets, plugin, current version and pending state, and exactly
+one historical release. Only the matching fields and version cross the
+bridge. The history entry's host details, boot arguments, logs and release
+metadata stay local. A mismatch leaves the staged version unconfirmed.
+
+An available release is never used to guess the staged version. The
+firmware view keeps the installed version until a new observation confirms
+a change. Battery thresholds from 1 to 100 percent and positive release
+sizes are shown where reported. A battery threshold is a provider
+prerequisite and does not establish the current charge level.
+
+The matching tests use recorded field shapes with simulated pending and
+conflicting entries. Physical validation covered the earlier UEFI
+transition and the history response shape, without staging another update.
+The listings do not provide a general cross-device prerequisite graph.

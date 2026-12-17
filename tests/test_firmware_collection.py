@@ -695,3 +695,46 @@ def test_notes_revalidated_at_both_boundaries(changes):
     release.update(changes)
     assert 'Description' not in bridge.firmware_release_details(release)
     assert fc.firmware_inventory.normalize_release(release)['notes'] is None
+
+
+@pytest.mark.parametrize('change', ['match', 'duplicate', 'success', 'plugin', 'version', 'guid', 'ambiguous', 'bad', 'missing'])
+def test_staged_version_requires_exact_pending_history(monkeypatch, change):
+    device = {'DeviceId': 'db', 'Version': '2011', 'Plugin': 'uefi_db', 'Guid': ['a','b'], 'UpdateState': 4}
+    previous = dict(device, Guid=['b','a'], Serial='private', Releases=[{'Version': '2023', 'KernelCmdline':'private'}])
+    history = [previous]
+    if change == 'duplicate':
+        history.append(previous)
+    elif change == 'success':
+        previous['UpdateState'] = 2
+    elif change == 'plugin':
+        previous['Plugin'] = 'other'
+    elif change == 'version':
+        previous['Version'] = '2022'
+    elif change == 'guid':
+        previous['Guid'] = ['a']
+    elif change == 'ambiguous':
+        previous['Releases'].append({'Version': '2024'})
+    elif change == 'bad':
+        previous['Releases'][0]['Version'] = '<private>'
+    elif change == 'missing':
+        history = None
+    report = collect(monkeypatch, **{
+        'get-devices': (json.dumps({'Devices': [device]}), '', 0),
+        'get-updates': (json.dumps({'Devices': []}), '', 0),
+        'get-history': (json.dumps({'Devices': history}), '', 0)})
+    assert 'private' not in json.dumps(report)
+    result = fc.summarize(report)
+    saved = result['classification']['devices'][0]
+    assert saved['version'] == '2011' and saved['status'] == 'pending_activation'
+    assert saved['staged_version'] == ('2023' if change == 'match' else None)
+    assert not saved['available_releases']
+    if change == 'match':
+        report['pending_history'][0]['Guid'] = ['other']
+        assert fc.summarize(report)['classification']['devices'][0]['staged_version'] is None
+
+
+@pytest.mark.parametrize('value,expected', [(30,30), (101,None), (True,None), ('50',None), (0,None), (-1,None)])
+def test_battery_threshold_is_bounded(value, expected):
+    release = {'Version':'2', 'BatteryThreshold': value, 'Size': 12345}
+    saved = fc.firmware_inventory.normalize_release(release)
+    assert saved['battery_threshold'] == expected and saved['size_bytes'] == 12345
