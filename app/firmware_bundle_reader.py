@@ -177,7 +177,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('archive')
     parser.add_argument('--device', action='append', default=[])
-    parser.add_argument('--metadata-signer', help='Verify the metadata against a separately reviewed PEM signer certificate')
+    parser.add_argument('--metadata-signer', action='append', help='One reviewed PEM certificate per signature (up to two)')
     parser.add_argument('--target-guid', help='Compare each artifact with a signed release for this device GUID')
     args = parser.parse_args()
     result = inspect_file(args.archive, args.device, metadata_signer=args.metadata_signer, target_guid=args.target_guid)
