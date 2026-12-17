@@ -101,6 +101,8 @@ def normalize_release(raw: Any) -> dict[str, Any] | None:
     from target.bridge import firmware_release_details
     details = firmware_release_details(raw)
     return {
+        'battery_threshold': details.get('BatteryThreshold'),
+        'size_bytes': details.get('Size'),
         'issues': details.get('Issues', []),
         'notes': details.get('Description'),
         'update_message': details.get('UpdateMessage'),

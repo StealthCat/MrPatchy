@@ -2058,6 +2058,9 @@ def _firmware_fields(raw,text,lists):
 def firmware_release_details(raw):
     """Only catalog references and plain text. Never forward raw markup, links or arbitrary metadata."""
     result={}
+    for key in ('BatteryThreshold','Size'):
+        value=raw.get(key)
+        if type(value) is int and 0<value<=(100 if key=='BatteryThreshold' else 2**53-1):result[key]=value
     issues=raw.get('Issues')
     if isinstance(issues,list) and len(issues)<=64:
         result['Issues']=[v for v in issues if isinstance(v,str)
@@ -2211,6 +2214,42 @@ def _firmware_runtime(binary):
     return result
 
 
+def _firmware_pending(row):
+    state=row.get('UpdateState')
+    return type(state) in (int,str) and state in (1,4,'pending','needs-reboot')
+
+
+def firmware_staged_records(devices,history):
+    """Correlate only unique pending devices. Never copy a history row or infer from offers."""
+    if not isinstance(history,list) or len(history)>FIRMWARE_MAX_DEVICES:return None
+    indexed={}
+    for row in history:
+        if not isinstance(row,dict) or not isinstance(row.get('DeviceId'),str):return None
+        key=row['DeviceId']
+        indexed[key]=None if key in indexed else row
+    matches=[]
+    ids=[row.get('DeviceId') for row in devices]
+    for current in devices:
+        key=current.get('DeviceId')
+        if not isinstance(key,str) or not key or ids.count(key)!=1 or not _firmware_pending(current):continue
+        past=indexed.get(key)
+        if not past or not _firmware_pending(past) or past['UpdateState']!=current['UpdateState']:continue
+        if any(not isinstance(current.get(k),str) or not current[k] or past.get(k)!=current[k]
+               for k in ('Version','Plugin')):continue
+        guids=current.get('Guid')
+        previous=past.get('Guid')
+        if not all(isinstance(group,list) and 0<len(group)<=32 and
+                   all(isinstance(g,str) and 0<len(g)<=256 for g in group) for group in (guids,previous)):continue
+        if set(guids)!=set(previous):continue
+        offers=past.get('Releases')
+        if not isinstance(offers,list) or len(offers)!=1 or not isinstance(offers[0],dict):continue
+        version=offers[0].get('Version')
+        if not isinstance(version,str) or not re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9._+~-]{0,127}',version):continue
+        matches.append({k:current[k] for k in ('DeviceId','Version','Plugin','Guid','UpdateState')}
+                       | {'Releases':[{'Version':version}]})
+    return matches
+
+
 def firmware_inventory(*,passive=False):
     """Fixed read-only fwupd listing for ``firmware_collection.summarize`` (#1959).
 
@@ -2230,6 +2269,10 @@ def firmware_inventory(*,passive=False):
     if report['devices']['status']=='ok':
         report['updates']=_firmware_section(binary,'updates')
         report['runtime']=_firmware_runtime(binary)
+        devices=report['devices']['payload']['Devices']
+        if any(_firmware_pending(row) for row in devices):
+            history=_firmware_json([binary,'get-history','--json']).get('Devices')
+            report['pending_history']=firmware_staged_records(devices,history)
     return report
 def rpm_backend():
     return not Path('/var/lib/dpkg/status').exists()

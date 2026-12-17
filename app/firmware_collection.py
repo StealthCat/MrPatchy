@@ -18,7 +18,7 @@ from . import firmware_inventory
 
 REQUEST = {'action': 'firmware-inventory'}
 PASSIVE_REQUEST = {'action': 'firmware-inventory-passive'}
-# Two 30-second listings, up to 14 seconds of context and 9 of runtime checks, plus transport.
+# Two 30-second listings, up to 14 seconds of context and 12 of runtime checks, plus transport.
 TIMEOUT = 100
 SECTION_STATUSES = (
     'ok', 'service_not_active', 'nothing_to_do', 'permission_denied', 'daemon_unavailable', 'timeout',
@@ -173,9 +173,17 @@ def summarize(report: Any, *, now: float | None = None) -> dict[str, Any]:
         'observed_at': now,
         'error': None if collected else 'collection ' + status + ': ' + REASONS.get(status, 'failed'),
     }, now=now)
+    checks = _operation_checks(devices, updates, classification)
+    staged = {}
+    if collected and 'pending_history' in report:
+        from target.bridge import firmware_staged_records
+        matches = firmware_staged_records(devices['payload']['Devices'], report['pending_history'])
+        checks['operations']['history'] = 'failed' if matches is None else 'ok' if matches else 'no_match'
+        staged = {r['DeviceId']: r['Releases'][0]['Version'] for r in matches or []}
     # Defense in depth: a release URI can carry credentials or tokens, so none is
     # returned even when an older or altered target sends one.
     for device in classification['devices']:
+        device['staged_version'] = staged.get(device['device_id']) if device['status'] == 'pending_activation' else None
         for release in device['releases'] + device['available_releases']:
             release['uri'] = None
     return {
@@ -191,6 +199,6 @@ def summarize(report: Any, *, now: float | None = None) -> dict[str, Any]:
             'updates_reason': None if updates['status'] == 'ok' else REASONS.get(updates['status'], REASONS['failed']),
         },
         'classification': classification,
-        'operation_checks': _operation_checks(devices, updates, classification),
+        'operation_checks': checks,
         'capabilities': firmware_inventory.provider_capabilities('fwupd'),
     }
