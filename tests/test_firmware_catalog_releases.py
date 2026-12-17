@@ -85,3 +85,40 @@ def test_bounded_gzip_and_invalid_target(monkeypatch):
         assert catalog.compare(data, items, TARGET)['status'] == 'invalid_metadata'
     monkeypatch.setattr(catalog, 'MAX_XML', len(XML) - 1)
     assert catalog.compare(raw, items, TARGET)['status'] == 'invalid_metadata'
+
+
+BINARY = ('<artifact type="binary"><filename>file.cab</filename>'
+          f'<checksum type="sha256">{sha(FW)}</checksum></artifact>')
+
+
+@pytest.mark.parametrize('entry', [
+    BINARY * 2, BINARY.replace('.cab', '.bin'), BINARY.replace('binary', 'source'),
+    BINARY.replace('sha256', 'sha1'), BINARY.replace('checksum type', 'checksum target="content" type'),
+    BINARY.replace('</filename>', '</filename><filename>other.cab</filename>'),
+])
+def test_unsupported_binary_layout(entry):
+    data = XML.replace(CHECK, '<artifacts>' + entry + '</artifacts>').encode()
+    assert catalog.compare(data, manifest()['artifacts'], TARGET)['status'] == 'unconfirmed'
+
+
+def test_large_zstd_catalog(monkeypatch):
+    zstd = pytest.importorskip('compression.zstd')
+    xml = XML.replace(CHECK, '<artifacts>' + BINARY + '</artifacts>')
+    data = xml.replace('<components>', '<components>' + '<component type="firmware"><id>x</id></component>' * 26000)
+    compressed = zstd.compress(data.encode())
+    items = manifest()['artifacts']
+    assert catalog.compare(compressed, items, TARGET)['status'] == 'matched'
+    for raw in (compressed + compressed, compressed[:-1], compressed + b'x'):
+        assert catalog.compare(raw, items, TARGET)['status'] == 'invalid_metadata'
+    monkeypatch.setattr(catalog, 'MAX_XML', 1024)
+    assert catalog.compare(compressed, items, TARGET)['status'] == 'invalid_metadata'
+
+
+def test_component_and_total_bounds(monkeypatch):
+    data = XML.replace(CHECK, '<artifacts>' + BINARY + '</artifacts>').encode()
+    assert catalog.compare(data, manifest()['artifacts'], TARGET)['status'] == 'matched'
+    monkeypatch.setattr(catalog, 'MAX_COMPONENT_ELEMENTS', 4)
+    assert catalog.compare(data, manifest()['artifacts'], TARGET)['status'] == 'invalid_metadata'
+    monkeypatch.setattr(catalog, 'MAX_ELEMENTS', 3)
+    assert catalog.compare(b'<components><component/><component/><component/></components>',
+                           manifest()['artifacts'], TARGET)['status'] == 'invalid_metadata'
