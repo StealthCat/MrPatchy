@@ -1,3 +1,7 @@
+## 1.322.0 — 2026-12-17
+
+1. [PR #3296](https://github.com/StealthCat/MrPatchy/pull/3296) — Show Raspberry Pi boot EEPROM status on demand and reject ambiguous or truncated status reports.
+
 ## 1.321.0 — 2026-12-17
 
 1. [PR #3294](https://github.com/StealthCat/MrPatchy/pull/3294) — Show current fwupd host security measurements on request. Update the target helper to enable this administrator check.
