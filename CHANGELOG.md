@@ -1,3 +1,7 @@
+## 1.311.1 — 2026-12-17
+
+1. [PR #3251](https://github.com/StealthCat/MrPatchy/pull/3251) — Reject firmware listings that would shorten device identifiers or drop update restrictions. Refresh helpers to apply the checks before sending results.
+
 ## 1.311.0 — 2026-12-17
 
 1. [PR #3249](https://github.com/StealthCat/MrPatchy/pull/3249) — Show source signing hints and provider approval and reporting settings in firmware inventory. Refresh endpoint helpers to collect these fields. No reports are sent.
