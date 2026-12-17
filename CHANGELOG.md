@@ -1,3 +1,7 @@
+## 1.319.0 — 2026-12-17
+
+1. [PR #3288](https://github.com/StealthCat/MrPatchy/pull/3288) — Show failed, blocked and missed patch attempts on the dashboard, in Server attention and on each affected server. A later successful attempt or scheduled check with no eligible updates clears the notice.
+
 ## 1.318.6 — 2026-12-17
 
 1. [PR #3289](https://github.com/StealthCat/MrPatchy/pull/3289) — Validate manual patches in batches, preserve exact retry checks across MySQL JSON rounding and restore regression coverage.

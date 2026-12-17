@@ -89,8 +89,9 @@ async function render(){
  if(requested.startsWith('servers/'))requested='servers';
  if(!['files','security','overview','servers','packages','updates','repositories','investigations','triage-queue','activity','schedules','settings','history','users','ai-logs','notifications'].includes(requested))requested='overview';
  try{
-  const [me,list]=await Promise.all([api('/identity'),api('/hosts')]);
+  const [me,list,patching]=await Promise.all([api('/identity'),api('/hosts'),['overview','servers'].includes(requested)?loadPatchAttention(revision).catch(()=>null):null]);
   if(revision!==renderRevision)return;
+  setPatchAttention(patching);
   currentUser=me;document.body.dataset.role=me.role;hosts=list;
   $('#application-version').textContent=me.version?'v'+me.version:'SELF-HOSTED';
   if(!isAdmin()&&['files','security','settings','repositories','schedules','users','ai-logs'].includes(requested)){
@@ -200,7 +201,33 @@ function appCoverageSummary(workloads,python,hostRows){
  }</div><p class="help">Container images are listed by immutable ID only; their contents are not scanned. Open a server's System section for its collected details.</p></section>`;
 }
 // Fleet contact is an observation, never a component readiness or protection claim.
-function fleetObservation(host,now){
+// Newest finished patch outcome per server that needs attention (#3283). Read-only; null when it could not be loaded.
+let patchAttention=new Map(),patchAttentionState=null;
+async function loadPatchAttention(revision){
+ const first=await api('/patch-attention');
+ if(!first.more)return first;
+ const items=[...first.items];
+ // Bound follow-up requests by the original count. A moving fleet can
+ // otherwise duplicate or omit a server while the pages load.
+ while(items.length<first.total){
+  if(revision!==renderRevision||!items.length)return null;
+  const next=await api('/patch-attention?offset='+items.length);
+  if(next.total!==first.total||!next.items.length)return null;
+  items.push(...next.items);
+ }
+ if(items.length!==first.total||new Set(items.map(item=>item.host_id)).size!==first.total)return null;
+ return {items,total:first.total,more:0};
+}
+function setPatchAttention(data){
+ const valid=data&&Array.isArray(data.items);
+ patchAttentionState=valid?{total:Number.isSafeInteger(data.total)?data.total:data.items.length,more:Number.isSafeInteger(data.more)?data.more:0}:null;
+ patchAttention=new Map(valid?data.items.filter(item=>item&&typeof item.host_id==='string').map(item=>[item.host_id,item]):[]);
+}
+function patchAttentionSource(item){return item.source==='schedule'?'Schedule'+(item.schedule_name?' “'+item.schedule_name+'”':''):'Manual patch';}
+function patchAttentionNotice(item){
+ return `<div class="notice patch-attention" role="status" data-patch-attention="${esc(item.state)}"><strong>${esc(item.label)}</strong> · ${esc(patchAttentionSource(item))} · ${date(item.at)}<br>${esc(item.summary)}${item.units?.length?`<br>Failed units named: ${item.units.map(unit=>'<code>'+esc(unit)+'</code>').join(', ')}`:''}<details><summary>Recorded reason</summary><pre>${esc(item.detail)}</pre></details><span class="help">Shown until a later patch attempt on this server completes. This notice starts and retries nothing.</span></div>`;
+}
+function fleetContactObservation(host,now){
  if(host.enabled===false)return {kind:'disabled',label:'Management disabled',reason:'Automatic management is paused; retained observations may be old.'};
  const seen=host.last_seen,age=now-seen;
  if(typeof seen!=='number'||!Number.isFinite(seen)||seen<=0)return {kind:'unknown',label:'No contact recorded',reason:'Enrollment or collection has not produced a usable contact timestamp.'};
@@ -208,6 +235,20 @@ function fleetObservation(host,now){
  if(age>=120)return {kind:'stale',label:'Contact expired',reason:'No contact in the last two minutes. Current outcomes are unknown.'};
  if((host.integrity||[]).length||host.error||host.state!=='online')return {kind:'attention',label:'Review stored findings',reason:host.error||'Recent contact includes findings or a reported state that needs review.'};
  return {kind:'recent',label:'Recent contact',reason:'Contact within two minutes and no stored integrity findings. Individual collectors may still be stale.'};
+}
+function fleetObservation(host,now){
+ const base=fleetContactObservation(host,now),patching=patchAttention.get(host.id);
+ if(!patching||base.kind==='disabled')return base;
+ // A contact gap stays the headline; the patch outcome is added so it is never hidden behind it.
+ if(base.kind==='recent')return {kind:'attention',label:patching.label,reason:patching.summary};
+ return {...base,reason:base.reason+' Latest patch outcome: '+patching.summary};
+}
+function patchAttentionCard(snapshot){
+ if(!patchAttentionState)return '<section class="card fleet-reading" data-fleet-patching="unavailable"><h2>Patching attention</h2><p class="help">Patch outcomes could not be loaded. Absence of a notice is not evidence that patching succeeded.</p></section>';
+ const known=new Map(snapshot.map(host=>[host.id,host])),rows=[...patchAttention.values()].filter(item=>known.has(item.host_id));
+ if(!rows.length)return '<section class="card fleet-reading" data-fleet-patching="ok"><h2>Patching attention</h2><p class="help">No enabled server has a failed, blocked or missed patch attempt as its latest recorded outcome.</p></section>';
+ const total=Math.max(patchAttentionState.total,rows.length);
+ return `<section class="card fleet-reading" data-fleet-patching="review"><div class="card-head"><h2>Patching attention</h2><span class="badge warning">${esc(total)} server${total===1?'':'s'}</span></div><p class="help">Servers whose latest recorded patch attempt failed, was blocked or was missed. Review the recorded reason before retrying.</p><ul class="fleet-patching-list">${rows.slice(0,8).map(item=>`<li><a href="${serverLink(item.host_id)}">${esc(known.get(item.host_id).name)}</a> ${badge(item.state)} <span>${esc(item.summary)}</span> <span class="help">${esc(patchAttentionSource(item))} · ${date(item.at)}</span></li>`).join('')}</ul>${total>8?`<p class="help">${esc(total-8)} more server(s) not listed. <a class="mint" href="#overview/review">Review all →</a></p>`:''}</section>`;
 }
 async function overview(revision=renderRevision){
  let requested=location.hash.slice(1)||'overview';
@@ -284,6 +325,7 @@ async function overview(revision=renderRevision){
   content=`<div class="stats">${stat('Recent contact',recent,'No stored integrity findings; not readiness','servers','accent','#overview/recent')}${stat('Servers to review',attention,'Contact gaps or stored findings','investigations',attention?'warn':'','#overview/review')}${stat('Updates available',d.updates,esc(d.packages.toLocaleString())+' installed package records','packages','','#updates')}${stat('Past patch deadline',d.overdue,'Based on configured priority deadlines','schedules',d.overdue?'warn':'')}</div>
    <div class="quick-links" aria-label="Fleet shortcuts"><a href="#overview/review">${PatchyUI.icon('servers')} Review server attention ${PatchyUI.icon('arrow')}</a><a href="#updates">${PatchyUI.icon('packages')} Review updates</a><a href="#investigations">${PatchyUI.icon('investigations')} Investigate behaviors</a><a href="#schedules" data-admin>${PatchyUI.icon('schedules')} Plan patching</a></div>
    ${fleetUpgradeCard(snapshot)}
+   ${patchAttentionCard(snapshot)}
    <div class="fleet-summary-grid"><section class="card fleet-reading"><div class="card-head"><h2>Review queue</h2><a class="mint" href="#overview/review">Review servers →</a></div><dl class="fleet-review-facts"><div><dt>Stored integrity findings</dt><dd><a class="mint" href="#overview/findings" aria-label="${integrityCount} stored integrity findings across enabled servers">${integrityCount}</a></dd></div><div><dt>Behaviors awaiting trust</dt><dd>${esc(d.investigations)}</dd></div><div><dt>Disabled servers</dt><dd><a class="mint" href="#overview/disabled" aria-label="${disabled} disabled servers">${disabled}</a></dd></div></dl><p class="help">Counts are observations, not confirmed attacks. A vulnerable version or AI opinion alone does not authorize containment.</p><a href="#overview/monitoring" class="mint">Understand collection & coverage →</a></section>
    <section class="card fleet-reading"><div class="card-head"><h2>Servers needing review</h2></div>
     ${attention ? `<ul class="attention-preview">${observations.filter(row=>!['recent','disabled'].includes(row.kind)).slice(0,3).map(row=>`<li><a href="${serverLink(row.host.id)}">${esc(row.host.name)}${PatchyUI.upgradeBadge(row.host)}</a><span>${esc(row.label)}</span></li>`).join('')}</ul><a class="mint" href="#overview/review">Review all ${attention} →</a>` : '<p class="help">No current contact gaps or stored findings among enabled servers.</p><a class="mint" href="#overview/monitoring">Review monitoring coverage →</a>'}
@@ -537,7 +579,7 @@ function fleetUpgradeCard(rows){
 }
 function serverDirectoryCard(h){
  const link=serverLink(h.id),id=esc(h.id);
- return `<article class="server-directory-card"><div class="server-card-title">${PatchyUI.icon('servers')}<div><a class="server-name" href="${link}"><strong>${esc(h.name)}</strong></a><small>${esc(PatchyUI.endpoint(h.address,h.port))}</small></div>${badge(h.enabled===false?'disabled':h.state)}</div>${serverUpgradeGroup(h)==='available'?`<p class="server-card-upgrade" data-server-upgrade="available">${PatchyUI.upgradeBadge(h,true)} <span class="help">${esc(PatchyUI.upgradeRoute(h))}</span></p>`:''}${h.ai_paused===true?'<p class="server-card-ai" data-server-ai="paused"><span class="badge warning">AI paused</span> <span class="help">No new provider calls for this server.</span></p>':''}<dl class="server-card-facts"><div><dt>Architecture</dt><dd>${esc(h.architecture||'Awaiting enrollment')}</dd></div><div><dt>Last contact</dt><dd>${date(h.last_seen)}</dd></div></dl>${h.error?`<p class="notice server-card-error">${esc(h.error)}</p>`:''}<div class="actions"><a class="button primary" href="${link}">Open server →</a><button data-action="inspect" data-id="${id}" ${h.enabled===false?'disabled':''}>${isAdmin()?'Manage':'Inspect'} ↗</button></div>${isAdmin()?`<details class="lifecycle-actions"><summary>Server actions</summary><div class="actions server-card-management"><button class="quiet" data-host-lifecycle="${id}">${h.enabled===false?'Enable':'Disable'} server</button><button class="quiet" data-host-delete="${id}">Delete server</button></div></details>`:''}</article>`;
+ return `<article class="server-directory-card"><div class="server-card-title">${PatchyUI.icon('servers')}<div><a class="server-name" href="${link}"><strong>${esc(h.name)}</strong></a><small>${esc(PatchyUI.endpoint(h.address,h.port))}</small></div>${badge(h.enabled===false?'disabled':h.state)}</div>${serverUpgradeGroup(h)==='available'?`<p class="server-card-upgrade" data-server-upgrade="available">${PatchyUI.upgradeBadge(h,true)} <span class="help">${esc(PatchyUI.upgradeRoute(h))}</span></p>`:''}${patchAttention.has(h.id)&&h.enabled!==false?`<p class="server-card-patch" data-server-patch="${esc(patchAttention.get(h.id).state)}"><span class="badge warning">${esc(patchAttention.get(h.id).label)}</span> <span class="help">${esc(patchAttention.get(h.id).summary)}</span></p>`:''}${h.ai_paused===true?'<p class="server-card-ai" data-server-ai="paused"><span class="badge warning">AI paused</span> <span class="help">No new provider calls for this server.</span></p>':''}<dl class="server-card-facts"><div><dt>Architecture</dt><dd>${esc(h.architecture||'Awaiting enrollment')}</dd></div><div><dt>Last contact</dt><dd>${date(h.last_seen)}</dd></div></dl>${h.error?`<p class="notice server-card-error">${esc(h.error)}</p>`:''}<div class="actions"><a class="button primary" href="${link}">Open server →</a><button data-action="inspect" data-id="${id}" ${h.enabled===false?'disabled':''}>${isAdmin()?'Manage':'Inspect'} ↗</button></div>${isAdmin()?`<details class="lifecycle-actions"><summary>Server actions</summary><div class="actions server-card-management"><button class="quiet" data-host-lifecycle="${id}">${h.enabled===false?'Enable':'Disable'} server</button><button class="quiet" data-host-delete="${id}">Delete server</button></div></details>`:''}</article>`;
 }
 async function addServer(){
  modal('Enroll server · Step 1 of 3',`${PatchyUI.enrollment(1)}<p class="help">Enter the endpoint Mr Patchy will reach over SSH.</p><form id="host-form"><div class="form-grid"><label>Display name<input name="name" placeholder="Living-room Pi" required maxlength="120"></label><label>IP address or hostname<input name="address" placeholder="192.168.1.50" required pattern="[A-Za-z0-9:.\\-]+" title="Letters, digits, dots, hyphens and colons only (no underscores or spaces)"></label><label>SSH port<input type="number" name="port" value="22" min="1" max="65535"></label></div><button class="primary">Continue to preparation →</button></form>`);

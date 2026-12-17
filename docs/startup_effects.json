@@ -335,7 +335,7 @@
     },
     {
       "location": "app/main.py:<module>",
-      "sha256": "d20d80afda7c61468fc07411b00dfdb511614a0d1b50e1ba4040f69a6c83835f",
+      "sha256": "01ddbda945e9949edd86765eeb1d245b14d57d9f1474e5684d714c3c61599680",
       "roles": [
         "controller"
       ],
@@ -612,7 +612,7 @@
     },
     {
       "location": "app/worker.py:<module>",
-      "sha256": "c340336eeaee4f80706c6a723a80b6d9ad14b7c050f497b73dc5230bea97ba2c",
+      "sha256": "94a2ccaf97f830b743f9ebfe3d6929bc731aa040ba880036d839fedfaaee8ef3",
       "roles": [
         "controller",
         "worker"
