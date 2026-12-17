@@ -1,3 +1,7 @@
+## 1.315.0 — 2026-12-17
+
+1. [PR #3259](https://github.com/StealthCat/MrPatchy/pull/3259) — Read bounded Zstandard firmware catalogs and compare a single binary CAB checksum with each offline image.
+
 ## 1.314.0 — 2026-12-17
 
 1. [PR #3257](https://github.com/StealthCat/MrPatchy/pull/3257) — Compare saved device identities and firmware versions within each enrollment. The size limit now covers the full observation including missing devices and comparison details.
