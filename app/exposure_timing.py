@@ -1,6 +1,7 @@
 """Bounded read-only projection of advisory version-resolution times for administrators."""
 import hashlib
 import json
+import re
 import time
 
 from fastapi import HTTPException
@@ -58,8 +59,20 @@ def installed_source(item, inventory, fresh):
     version = versions.pop()
     if version != item['resolved_version']:
         return {'state': 'different_version', 'version': version, 'binary_count': len(binaries)}
-    return {'state': 'matches_resolution', 'version': version, 'binary_count': len(binaries),
-            'reboot_marker': _reboot_marker(inventory, binaries)}
+    result = {'state': 'matches_resolution', 'version': version, 'binary_count': len(binaries),
+              'reboot_marker': _reboot_marker(inventory, binaries)}
+    releases = set()
+    for name, _ in binaries:
+        match = re.fullmatch(r'linux-image-(?:unsigned-)?([0-9][a-z0-9.+-]{0,63})', name)
+        if match:
+            releases.add(match[1])
+    if releases:
+        digest = inventory.get('kernel_release_digest')
+        result['kernel_release'] = 'unknown'
+        if isinstance(digest, str) and re.fullmatch('[0-9a-f]{64}', digest) and digest != '0' * 64:
+            matches = any(hashlib.sha256(r.encode('ascii')).hexdigest() == digest for r in releases)
+            result['kernel_release'] = 'name_matches' if matches else 'name_differs'
+    return result
 
 
 def _reboot_marker(inventory, binaries):

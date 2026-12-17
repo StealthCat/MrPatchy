@@ -198,6 +198,13 @@ const AdminTools=(()=>{
    ['no_marker','No reboot marker was reported. A service restart may still be needed.'],
    ['unknown','Reboot evidence is unavailable.']
   ]);
+  const kernelLabels=new Map([
+   ['name_matches','The running kernel release matches an installed image name. The build and fix remain unverified.'],
+   ['name_differs','The running kernel release differs from the installed image names for this source. Containers may share a host kernel.'],
+   ['unknown','Running kernel release unavailable.']
+  ]);
+  const kernelDetail=s=>s?.state==='matches_resolution'&&kernelLabels.has(s.kernel_release)?
+   `<small class="kernel-attribution">${esc(kernelLabels.get(s.kernel_release))}</small>`:'';
   const markerDetail=s=>s?.state==='matches_resolution'&&markerLabels.has(s.reboot_marker)?
    `<small class="reboot-attribution">${esc(markerLabels.get(s.reboot_marker))}</small>`:'';
   const sourceDetail=s=>s?`<small class="installed-source">${esc(evidenceLabels[s.state]||'Unverified')}${s.version?' · '+esc(s.version):''}${s.binary_count?' · '+esc(s.binary_count)+' binary records':''}</small>`:'';
@@ -227,7 +234,7 @@ const AdminTools=(()=>{
       <td>${labels[i.category]}<small>${esc(i.first_affected_version||'Unknown')} · ${esc(when(i.first_affected_at))}</small>
       ${i.resolved_at?`<small>${esc(i.resolved_version||'Unknown')} · ${esc(when(i.resolved_at))}</small>`:''}
       ${i.category==='fixed'?elapsed(i.duration_seconds):''}
-      ${['fixed','resolved_after_reopen'].includes(i.category)?`<div><button data-installed="${esc(i.id)}" aria-pressed="${!!i.installed_source}">${i.installed_source?'Recheck':'Check'} installed source</button></div>${sourceDetail(i.installed_source)}${markerDetail(i.installed_source)}${bootDetail(i)}`:''}</td>
+      ${['fixed','resolved_after_reopen'].includes(i.category)?`<div><button data-installed="${esc(i.id)}" aria-pressed="${!!i.installed_source}">${i.installed_source?'Recheck':'Check'} installed source</button></div>${sourceDetail(i.installed_source)}${markerDetail(i.installed_source)}${kernelDetail(i.installed_source)}${bootDetail(i)}`:''}</td>
       <td>${esc(when(i.last_observed_at))}</td><td>${esc(i.reboot_state.replaceAll('_',' '))}<small>${esc(when(i.reboot_observed))}</small></td></tr>`).join('')}</tbody></table></div>`:'<p>No matching exposure records.</p>'}
      <div class="actions"><button id="timing-prev" ${offset?'':'disabled'}>Previous</button><button id="timing-next" ${offset+data.limit>=data.matching_rows?'disabled':''}>Next</button>
      <button id="timing-download">Export summary and this page</button></div>
