@@ -1,3 +1,7 @@
+## 1.313.0 — 2026-12-17
+
+1. [PR #3255](https://github.com/StealthCat/MrPatchy/pull/3255) — Compare firmware files with signed catalog releases for a target device GUID. Review declared firmware prerequisites without authorizing installation.
+
 ## 1.312.0 — 2026-12-17
 
 1. [PR #3253](https://github.com/StealthCat/MrPatchy/pull/3253) — Check a single offline JCat metadata signature against a separately reviewed signer certificate. The optional preview check grants no staging or installation permission.

@@ -207,3 +207,7 @@ ancestors, cycles and stale timestamps.
 A refreshed helper checks identity fields and bounded lists before reducing the provider output. The controller repeats the check on received listings. A shortened device ID could otherwise match a different device, and a flag beyond the limit could hide a restriction. A rejected device listing fails collection. A rejected update listing supplies no candidate releases. Refresh older helpers because the controller cannot reconstruct fields already truncated by an older sender.
 
 The Ubuntu firmware and transport suites passed 797 cases, including 20 new cases for both listings. A passive hardware check accepted the 22-device listing and empty cached update listing. Neither result proves catalog freshness.
+
+## Offline dependency review
+
+The [signed catalog comparison](398.md#compare-a-signed-release-with-a-device) displays explicit cross-device firmware GUID and version requirements for a matching release. It does not infer dependencies from parent links or evaluate version ordering. The live inventory still needs independently verified source freshness and dependency information tied to each observation.
