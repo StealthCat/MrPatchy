@@ -78,5 +78,31 @@ def test_service_state_reported_not_changed_and_no_execute_capability():
     assert caps['status'] and not any(caps[k] for k in ('stage', 'execute', 'recovery', 'settings'))
 
 
+def test_never_certify_ambiguous_negative_or_unreviewed_results():
+    for output in (UP.replace('up to date', 'not up to date'), UP + UP,
+                   UP.replace('CURRENT:', 'CURRENT: other (1619712686)\n   CURRENT:'),
+                   UP.replace('RELEASE: default', 'RELEASE: latest'),
+                   UP.replace('default (', 'default/unstable ('),
+                   UP.replace('default (', 'default+ ('),
+                   UP.replace('RELEASE:', 'UNRECOGNIZED:'),
+                   UP.replace('1619712685', '1619712686', 1), UP + 'x' * rpi.MAX_OUTPUT):
+        assert not cls(res(output))['healthy']
+    for code in (1, 2):
+        assert not cls(res(exit_code=code))['healthy']
+
+
 def test_output_is_bounded():
     assert rpi.parse_status('x' * 10**6 + '\nBOOTLOADER: up to date')['bootloader_state'] is None
+
+
+def test_running_build_must_agree_when_available():
+    from app import rpi_eeprom_collection as rc
+    report = {'version': 1, 'supported_model': True, 'tool_present': True,
+              'status': {'status': 'completed', 'exit_code': 0, 'output': UP}}
+    for epoch, expected in [(1705327657, False), (1619712685, True)]:
+        report['bootloader_version'] = {'status': 'completed', 'exit_code': 0,
+                                        'output': f"version {'a' * 40} (release)\ntimestamp {epoch}\n"}
+        state = rc.summarize(report, now=NOW)['classification']
+        assert state['healthy'] is expected
+        if not expected:
+            assert state['status'] == 'stale_unknown' and 'different build times' in state['reason']

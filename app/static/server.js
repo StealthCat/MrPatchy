@@ -96,6 +96,33 @@ async function firmwareHistory(host,offset){
  }catch(error){if(request.active())body.textContent='Unable to load firmware history.';}
 }
 
+function addPiStatus(body,host,request){
+ const section=document.createElement('details');
+ section.className='firmware-inventory';
+ section.innerHTML='<summary>Raspberry Pi boot EEPROM</summary><p class="help">Read the native bootloader status independently of fwupd. This does not change the release stream, stage firmware or reboot the server.</p><button type="button">Check EEPROM</button><div role="status"></div>';
+ body.append(section);
+ const button=section.querySelector('button'),output=button.nextElementSibling;
+ button.onclick=async()=>{
+  button.disabled=true;output.textContent='Reading EEPROM status…';
+  try{
+   const data=await api('/hosts/'+encodeURIComponent(host.id)+'/firmware/rpi-eeprom');
+   if(!request.active()||!section.isConnected)return;
+   const state=data.classification,detail=state.detail,service=data.auto_update_service,boot=data.bootloader_version;
+   const labels={verified_current:'Matches the selected stream',update_available:'Update available',pending_reboot:'Staged update awaits reboot',unsupported_model:'No supported board detected',missing_tool:'EEPROM tool missing',collection_failed:'Check failed',stale_unknown:'Cannot verify version'};
+   const stamp=t=>Number.isSafeInteger(t)&&t>0?date(t):'Unknown';
+   output.innerHTML=`<p><strong>${esc(labels[state.status]||'Unknown')}</strong> · ${esc(data.model||'Model unavailable')}</p>
+    ${state.reason?'<p>'+esc(state.reason)+'</p>':''}
+    ${detail?`<p>Release stream · ${esc(detail.release||'Unknown')}</p>
+     <p>Current build · ${stamp(detail.current_epoch)}<br>Candidate build · ${stamp(detail.latest_epoch)}</p>
+     ${state.release_requires_review?'<p class="notice">Review this release stream before planning a change.</p>':''}`:''}
+    ${state.status!=='unsupported_model'?`<p>Running bootloader · ${esc(boot.version||'Unknown')}${boot.build?' · '+esc(boot.build):''}</p>
+    <p>Auto-update service · ${esc(service.enabled||'Enablement unknown')} · ${esc(service.active||'Activity unknown')}</p>`:''}
+    <p class="help">Checked ${stamp(data.observed_at)}. This check does not verify the firmware image.</p>`;
+  }catch(error){if(request.active())output.textContent=error.message;}
+  finally{button.disabled=false;}
+ };
+}
+
 async function showFirmwareSecurity(button,host,request){
  const output=button.nextElementSibling;
  button.disabled=true;output.textContent='Reading fwupd security attributes…';
@@ -312,6 +339,8 @@ async function serverFirmware(host,saved=null,offset=0){
   savedHeader();
  }catch(error){
   if(request.active()&&$('#modal').open)body.textContent='Firmware inventory unavailable. Check the server connection and agent version.';
+ }finally{
+  if(!saved&&request.active()&&$('#modal').open)addPiStatus(body,host,request);
  }
 }
 
