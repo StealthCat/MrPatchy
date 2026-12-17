@@ -81,18 +81,22 @@ module.exports=async page=>{
    assert.equal(calls,2);
   }finally{await page.unroute(schedule);}
   const reads=[],historyRoute='**/api/hosts/*/firmware/history*';
-  const entry={id:3,attempted:1800000000,collected:1800000001,outcome:'ok',summary:{devices:1,statuses:{},missing_since_previous:0}};
+  const entry={id:3,attempted:1800000000,collected:1800000001,outcome:'ok',summary:{devices:1,statuses:{},missing_since_previous:0,changes:{version_changed:1}}};
   await page.route(historyRoute,route=>{
    const detail=route.request().url().endsWith('?observation_id=3');
    reads.push([route.request().method(),detail]);
-   return route.fulfill({json:detail?{...entry,evidence:{observed_at:1800000001,missing_since_previous:['<img>'],collection:{},classification:{devices:[device]}}}:
+   return route.fulfill({json:detail?{...entry,evidence:{observed_at:1800000001,missing_since_previous:['<img>'],comparison:{observed_at:1799999900,changes:[{device_id:'child',kind:'version_changed',before:'<img>',after:'1.0'}]},collection:{},classification:{devices:[device]}}}:
     {limit:10,items:[{id:4,attempted:1800001000,outcome:'transport_failed',summary:{}},entry]}});
   });
   try{
    await body.getByText('History',{exact:true}).click();
    await body.getByText(/No device list saved/).waitFor();
+   assert.match(await body.innerText(),/1 version change\b/);
    await body.getByText('View observation').click();
    await body.getByText(/Historical attempt/).waitFor();
+   await body.getByText(/Changes since/).click();
+   assert.match(await body.innerText(),/<img> → 1.0/);
+   assert.match(await body.innerText(),/Catalog freshness is unverified/);
    await body.getByText(/Missing since previous observation/).click();
    assert.match(await body.innerText(),/<img>/);
    assert.equal(await body.locator('img').count(),0);

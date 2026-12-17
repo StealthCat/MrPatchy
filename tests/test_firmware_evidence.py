@@ -56,3 +56,53 @@ def test_older_attempt_and_oversized_evidence_never_replace_good_data(monkeypatc
     monkeypatch.setattr(evidence, 'MAX_BYTES', 10)
     evidence.record(s, h, report('b'), 104)
     assert row.outcome == 'output_limit' and row.evidence == previous
+
+
+def versioned(version, **overrides):
+    data = report('a')
+    device = data['classification']['devices'][0]
+    device.update(version=version, plugin='test', guids=['g1', 'g2'], protocols=['a', 'b'])
+    device.update(overrides)
+    return data
+
+
+@pytest.mark.parametrize('fields,kind', [
+    ({'guids': ['g2','g1'], 'protocols': ['b','a']}, 'version_changed'),
+    ({'guids': ['g3']}, 'identity_changed'), ({'plugin': 'new'}, 'identity_changed'),
+    ({'parent_id': 'other'}, 'identity_changed'), ({'version_format': 'quad'}, 'version_uncertain'),
+    ({'device_id': 'new'}, 'new_id'),
+])
+def test_compare_saved_devices_without_joining_across_ids(fields, kind):
+    s, h, row = saved()
+    evidence.record(s, h, versioned('2.0'), 101)
+    evidence.record(s, h, None, 102)
+    data = versioned('1.1', **fields)
+    evidence.record(s, h, data, 103)
+    change, = row.evidence['comparison']['changes']
+    assert 'comparison' not in data
+    assert row.summary['changes'] == {kind: 1}
+    assert change['kind'] == kind
+    if kind == 'version_changed':
+        assert change['before'] == '2.0' and change['after'] == '1.1'
+    else:
+        assert 'before' not in change and 'after' not in change
+    if kind == 'new_id':
+        assert row.evidence['missing_since_previous'] == ['a']
+
+
+def test_enrollment_change_resets_comparison():
+    s, h, row = saved()
+    h.lifecycle_revision = 'next'
+    evidence.record(s, h, versioned('1'), 110)
+    assert 'comparison' not in row.evidence and 'changes' not in row.summary
+    assert row.evidence['missing_since_previous'] == []
+
+
+def test_full_evidence_bound_includes_comparison(monkeypatch):
+    import json
+    s, h, row = saved()
+    old = row.evidence
+    new = report('b')
+    monkeypatch.setattr(evidence, 'MAX_BYTES', len(json.dumps(new).encode()) + 1)
+    evidence.record(s, h, new, 110)
+    assert row.outcome == 'output_limit' and row.evidence == old
