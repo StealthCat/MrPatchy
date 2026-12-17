@@ -20,7 +20,18 @@ STATUS_PATH=Path('/var/lib/dpkg/status')
 EXTENDED_STATES_PATH=Path('/var/lib/apt/extended_states')
 PATHS=('/etc/nginx/','/etc/apache2/','/etc/postfix/','/etc/dovecot/','/etc/chrony/')
 FORBIDDEN=('/etc/apt/','/etc/sudoers','/etc/pam.d/','/etc/systemd/','/etc/init','/etc/cron','/etc/mrpatchy/','/etc/ld.so','/etc/profile','/etc/bash','/etc/ssh/ssh_host_')
-TRANSITIONS={'debian':{'11':('12','bullseye','bookworm'),'12':('13','bookworm','trixie')},'ubuntu':{'22.04':('24.04','jammy','noble'),'24.04':('26.04','noble','resolute')}}
+TRANSITIONS={
+    'debian':{'11':('12','bullseye','bookworm'),'12':('13','bookworm','trixie')},
+    # The same allowlist drives inventory, planning and target-side validation.
+    # Never change Prompt or use development releases to force an offer.
+    'ubuntu':{
+        '20.04':('22.04','focal','jammy'),
+        '22.04':('24.04','jammy','noble'),
+        '24.04':('26.04','noble','resolute'),
+        '25.10':('26.04','questing','resolute'),
+        '26.04':('26.10','resolute','stonking'),
+    },
+}
 
 def _bridge_module():
     # Imported as the target package (controller, tests): never widen sys.path.
@@ -167,8 +178,8 @@ def inspection():
     if destination.get('distribution')=='ubuntu':
         try:
             offer=b.run(['do-release-upgrade','-c'],timeout=180)
-            if not re.search(r"['\"]"+re.escape(destination['version'])+r"(?:\.\d+)?(?: LTS)?['\"]",offer):blockers.append('Ubuntu has not offered the expected stable LTS upgrade')
-        except Exception:blockers.append('Install update-manager-core and enable the supported LTS upgrade before planning')
+            if not re.search(r"['\"]"+re.escape(destination['version'])+r"(?:\.\d+)?(?: LTS)?['\"]",offer):blockers.append('Ubuntu has not offered the expected stable upgrade')
+        except Exception:blockers.append('Install update-manager-core and enable the supported stable upgrade before planning')
     try:files=execution_files()
     except (OSError,ValueError) as error:files={};blockers.append('Unable to bind release helpers: '+str(error)[:300])
     # Coverage hints (#3200). A host that cannot answer still gets a plan; the plan says what is unknown.

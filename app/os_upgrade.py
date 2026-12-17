@@ -31,7 +31,7 @@ OFFER_REASONS={
     'malformed_output':'the offer check output was not recognised',
     'unsupported':'this server does not use APT',
     'probe_failed':'the offer check could not be run on the server',
-    'unexpected_version':'Ubuntu offered a release other than the supported next LTS',
+    'unexpected_version':'Ubuntu offered a release other than the reviewed stable destination',
 }
 # Reviewed Fedora in-place paths whose target has reached general availability
 # (Fedora 45: 2026-11-03). Kept apart from target.release.TRANSITIONS, which the

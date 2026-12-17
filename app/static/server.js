@@ -286,11 +286,15 @@ async function serverWorkspace(revision,quiet=false){
  $('#breadcrumb').textContent='Workspace / Servers / '+h.name+' / '+entry[1];document.title=h.name+' · '+entry[1]+' · Mr Patchy';
  const previous=quiet && tab==='overview' && root.querySelector('#server-workspace-select')?.value===id
   ? root.querySelector('#server-tab-body') : null;
- root.innerHTML=`<div class="server-back"><a href="#servers">← All servers</a><label>Server<select id="server-workspace-select" aria-label="Switch server">${hosts.map(item=>`<option value="${esc(item.id)}" ${item.id===id?'selected':''}>${esc(item.name)}</option>`).join('')}</select></label></div>`+
- heading(esc(h.name)+PatchyUI.upgradeBadge(h,true),esc(`${PatchyUI.endpoint(h.address,h.port)} · ${h.architecture||'Architecture not reported'}`),`<span>${badge(h.state)}</span>`+(isAdmin()&&!h.deleted_at&&tab!=='settings'?`<a class="button" href="${serverLink(id,'settings')}">Server settings</a><details class="lifecycle-actions"><summary>Server actions</summary><div class="actions">${inactive?'':'<button id="server-firmware">Firmware inventory</button>'}<button data-host-lifecycle="${esc(h.id)}">${h.enabled===false?'Enable':'Disable'} server</button><button data-host-delete="${esc(h.id)}">Delete server</button></div></details>`:''))+
+ root.innerHTML=`<div class="server-back"><a href="#servers">← All servers</a></div>`+
+ heading(esc(h.name)+PatchyUI.upgradeBadge(h,true),esc(`${PatchyUI.endpoint(h.address,h.port)} · ${h.architecture||'Architecture not reported'}`),`<span>${badge(h.state)}</span><label class="server-switch"><select id="server-workspace-select" aria-label="Switch server">${hosts.map(item=>`<option value="${esc(item.id)}" ${item.id===id?'selected':''}>${esc(item.name)}</option>`).join('')}</select></label>`+(isAdmin()&&!h.deleted_at&&tab!=='settings'?`<a class="button" href="${serverLink(id,'settings')}">Server settings</a><details class="lifecycle-actions server-command"><summary>Server actions</summary><div class="actions">${inactive?'':'<button id="server-firmware">Firmware inventory</button>'}<button data-host-lifecycle="${esc(h.id)}">${h.enabled===false?'Enable':'Disable'} server</button><button data-host-delete="${esc(h.id)}">Delete server</button></div></details>`:''))+
  (inactive?`<div class="notice">${h.deleted_at?'Deleted from the managed fleet. Local SSH credentials were removed; these records are retained for review.':'Management disabled. Polling, queued operations, scheduled work and host AI requests are suspended. Existing remote agents and services continue running.'}</div>`:'')+
  `<nav class="server-tabs section-navigation" aria-label="Server sections">${PatchyUI.sectionNavigation(tabs,tab,key=>serverLink(id,key),['overview','packages','findings','security','settings'],SERVER_SECTION_GROUPS)}</nav><section id="server-tab-content" aria-label="${entry[1]}"><h2>${entry[1]}</h2><div id="server-tab-body">${PatchyUI.loading()}</div></section>${isAdmin()&&!['startup','findings'].includes(tab)?'<section id="server-ai-policy" class="card"></section>':''}`;
  root.querySelector('.heading').classList.add('server-workbench-heading');
+ const menu=root.querySelector('.server-command');
+ if(menu)menu.onkeydown=event=>{
+  if(event.key==='Escape'&&menu.open){event.preventDefault();menu.open=false;menu.querySelector('summary').focus();}
+ };
  const firmware=root.querySelector('#server-firmware');
  if(firmware)firmware.onclick=()=>serverFirmware(h);
  if(tab==='overview'){const panel=document.createElement('section');panel.className='card';panel.dataset.serverAsset='';$('#server-tab-content').insertBefore(panel,$('#server-tab-body'));serverAssetPanel(panel,h);}
@@ -1372,6 +1376,8 @@ async function editHostLifecycle(host,deleting=false){
 }
 
 document.addEventListener('click',event=>{
+ const serverMenu=document.querySelector('.server-command[open]');
+ if(serverMenu&&(!serverMenu.contains(event.target)||event.target.closest('button')))serverMenu.open=false;
  const control=event.target.closest('[data-host-lifecycle],[data-host-delete]');if(!control||!isAdmin())return;
  const id=control.dataset.hostLifecycle||control.dataset.hostDelete,host=hosts.find(item=>item.id===id);
  if(host)editHostLifecycle(host,Boolean(control.dataset.hostDelete));

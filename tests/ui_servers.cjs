@@ -58,6 +58,15 @@ module.exports=async(page,capture)=>{
   const originalSeen=hosts[0].last_seen;hosts[0].last_seen=now+3600;
   await page.locator('#refresh-page').click();await page.getByText('Server contact is stale, missing or future-dated',{exact:true}).waitFor();
   hosts[0].last_seen=originalSeen;await page.locator('#refresh-page').click();await page.getByText('Recent server contact',{exact:true}).waitFor();
+  const commands=page.locator('.server-command');
+
+  const beforeMenu=await page.locator('.server-tabs').boundingBox();
+  await commands.locator('summary').click();
+  await commands.locator('#server-firmware').waitFor();
+  assert.deepEqual(await page.locator('.server-tabs').boundingBox(),beforeMenu);
+  await commands.locator('#server-firmware').press('Escape');
+  assert.equal(await commands.locator('[data-host-delete]').isVisible(),false);
+  assert.equal(await commands.locator('summary:focus').count(),1);
   await capture('server-overview');
   await page.getByRole('link',{name:'System & collector',exact:true}).click();
   await page.getByRole('heading',{name:'Collector & freshness',exact:true}).waitFor();
