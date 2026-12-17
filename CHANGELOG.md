@@ -1,3 +1,7 @@
+## 1.318.3 — 2026-12-17
+
+1. [PR #3278](https://github.com/StealthCat/MrPatchy/pull/3278) — Report invalid signed digest lengths when verifying firmware metadata. A rejected signature still blocks release comparison.
+
 ## 1.318.2 — 2026-12-17
 
 1. [PR #3276](https://github.com/StealthCat/MrPatchy/pull/3276) — Respect supplied execution access when evaluating autofs program maps. Record native Ubuntu comparisons under different privileges.
