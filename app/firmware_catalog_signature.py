@@ -95,6 +95,10 @@ def _leaf(path):
         cert.public_bytes(serialization.Encoding.DER)).hexdigest()
 
 
+class _InvalidDigestLength(Exception):
+    """OpenSSL rejected the length of the signed messageDigest attribute."""
+
+
 def _matches(metadata, signature, pem, deadline):
     # Only canonicalized pin bytes are eligible to supply the signer.
     # Never search the CMS certificate bag or system CA directories.
@@ -110,8 +114,11 @@ def _matches(metadata, signature, pem, deadline):
                    '-partial_chain', '-no-CAstore', '-no-CApath', '-purpose', 'any',
                    '-auth_level', '2', '-content', f'/proc/self/fd/{content.fileno()}']
         run = subprocess.run(command, input=signature, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, env={'OPENSSL_CONF': '/dev/null'},
+                             stderr=subprocess.PIPE, env={'OPENSSL_CONF': '/dev/null', 'LC_ALL': 'C'},
                              timeout=max(0, deadline - time.monotonic()), pass_fds=(cert.fileno(), content.fileno()), check=False)
+    # Report only this fixed reason. Unknown OpenSSL diagnostics stay generic.
+    if run.returncode and b':CMS_SignerInfo_verify_content:messagedigest attribute wrong length:' in run.stderr:
+        raise _InvalidDigestLength
     return run.returncode == 0
 
 
@@ -148,6 +155,8 @@ def verify(metadata, catalog, name, signer_path):
             if len(matches) != 1:
                 return {'status': 'verification_failed'}
             remaining.remove(matches[0])
+    except _InvalidDigestLength:
+        return {'status': 'invalid_signed_digest_length'}
     except (OSError, subprocess.TimeoutExpired):
         return {'status': 'verifier_unavailable'}
     evidence = {'status': 'verified', 'metadata_sha256': digest,
