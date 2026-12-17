@@ -1,7 +1,9 @@
-"""Offline verification of a single JCat item against an operator-pinned leaf."""
+"""Offline verification of a single JCat item against operator-pinned certificates."""
 import hashlib
 import json
 import os
+import re
+import time
 import stat
 import subprocess
 import zlib
@@ -13,10 +15,10 @@ MAX_SIGNATURE = 1024 * 1024
 MAX_CERT = 65536
 
 
-def _signature(data, name, digest):
+def _signatures(data, name, digest):
     decoder = zlib.decompressobj(31)
     raw = decoder.decompress(data, MAX_SIGNATURE + 1)
-    if not decoder.eof or decoder.unused_data or len(raw) > MAX_SIGNATURE:
+    if not decoder.eof or decoder.unused_data not in (b'', b'IHATECDN') or len(raw) > MAX_SIGNATURE:
         raise ValueError
     doc = json.loads(raw.decode('utf8'), object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
     if not isinstance(doc, dict) or set(doc) != {'JcatVersionMajor', 'JcatVersionMinor', 'Items'}:
@@ -25,26 +27,41 @@ def _signature(data, name, digest):
     if version != (0, 1) or any(type(n) is not int for n in version) or not isinstance(doc['Items'], list):
         raise ValueError
     item, = doc['Items']
-    if not isinstance(item, dict) or set(item) != {'Id', 'Blobs'} or item['Id'] != name:
+    if (not isinstance(item, dict) or set(item) - {'Id', 'AliasIds', 'Blobs'}
+            or not isinstance(item.get('Id'), str) or not item['Id']):
         raise ValueError
-    blobs = item['Blobs']
-    if not isinstance(blobs, list) or not 1 <= len(blobs) <= 2:
+    aliases = item.get('AliasIds', [])
+    if (not isinstance(aliases, list) or len(aliases) > 8
+            or not all(isinstance(v, str) and 0 < len(v) <= 255 for v in aliases)
+            or [item['Id'], *aliases].count(name) != 1):
         raise ValueError
-    signature = None
+    blobs = item.get('Blobs')
+    if not isinstance(blobs, list) or not 1 <= len(blobs) <= 4:
+        raise ValueError
+    signatures, checksums = [], set()
     for blob in blobs:
         if (not isinstance(blob, dict) or set(blob) - {'Kind', 'Flags', 'Timestamp', 'Data'}
                 or type(blob.get('Flags')) is not int or blob['Flags'] != 1
                 or type(blob.get('Kind')) is not int or not isinstance(blob.get('Data'), str)):
             raise ValueError
-        if blob['Kind'] == 1 and blob['Data'] == digest:
-            continue
-        if blob['Kind'] != 3 or signature is not None:
+        kind, value = blob['Kind'], blob['Data']
+        if kind in checksums:
             raise ValueError
-        signature = blob['Data'].strip()
-    if (not signature or len(signature) > 65536 or not signature.startswith('-----BEGIN PKCS7-----')
-            or not signature.endswith('-----END PKCS7-----') or signature.count('-----BEGIN') != 1):
+        if kind == 1 and value == digest:
+            checksums.add(kind)
+            continue
+        # Legacy SHA-1 is informational only. Require a matching SHA-256 alongside it.
+        if kind == 4 and re.fullmatch('[0-9a-f]{40}', value):
+            checksums.add(kind)
+            continue
+        signature = value.strip()
+        if (kind != 3 or len(signature) > 65536 or not signature.startswith('-----BEGIN PKCS7-----')
+                or not signature.endswith('-----END PKCS7-----') or signature.count('-----BEGIN') != 1):
+            raise ValueError
+        signatures.append(signature.encode('ascii') + b'\n')
+    if not 1 <= len(signatures) <= 2 or (4 in checksums and 1 not in checksums):
         raise ValueError
-    return signature.encode('ascii') + b'\n'
+    return signatures
 
 
 def _leaf(path):
@@ -70,8 +87,32 @@ def _leaf(path):
             raise ValueError
     except x509.ExtensionNotFound:
         pass
-    return cert.public_bytes(serialization.Encoding.PEM), hashlib.sha256(
+    try:
+        key = cert.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    except UnsupportedAlgorithm as exc:
+        raise ValueError from exc
+    return key, cert.public_bytes(serialization.Encoding.PEM), hashlib.sha256(
         cert.public_bytes(serialization.Encoding.DER)).hexdigest()
+
+
+def _matches(metadata, signature, pem, deadline):
+    # Only canonicalized pin bytes are eligible to supply the signer.
+    # Never search the CMS certificate bag or system CA directories.
+    with os.fdopen(os.memfd_create('pin'), 'w+b') as cert, os.fdopen(
+            os.memfd_create('catalog'), 'w+b') as content:
+        cert.write(pem)
+        cert.seek(0)
+        content.write(metadata)
+        content.seek(0)
+        pin_path = f'/proc/self/fd/{cert.fileno()}'
+        command = ['/usr/bin/openssl', 'cms', '-verify', '-binary', '-inform', 'PEM',
+                   '-nointern', '-certfile', pin_path, '-CAfile', pin_path,
+                   '-partial_chain', '-no-CAstore', '-no-CApath', '-purpose', 'any',
+                   '-auth_level', '2', '-content', f'/proc/self/fd/{content.fileno()}']
+        run = subprocess.run(command, input=signature, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, env={'OPENSSL_CONF': '/dev/null'},
+                             timeout=max(0, deadline - time.monotonic()), pass_fds=(cert.fileno(), content.fileno()), check=False)
+    return run.returncode == 0
 
 
 def verify(metadata, catalog, name, signer_path):
@@ -80,37 +121,40 @@ def verify(metadata, catalog, name, signer_path):
         return {'status': 'size_limit'}
     digest = hashlib.sha256(metadata).hexdigest()
     try:
-        signature = _signature(catalog, name, digest)
+        signatures = _signatures(catalog, name, digest)
     except (ValueError, RecursionError, zlib.error):
         return {'status': 'invalid_jcat'}
     if not hasattr(os, 'memfd_create'):
         return {'status': 'verifier_unavailable'}
     try:
-        pem, pin = _leaf(signer_path)
+        paths = signer_path if isinstance(signer_path, (tuple, list)) else [signer_path]
+        if len(paths) != len(signatures):
+            return {'status': 'signer_count_mismatch'}
+        pins = {}
+        for path in paths:
+            key, pem, fingerprint = _leaf(path)
+            if key in pins:
+                return {'status': 'duplicate_signer'}
+            pins[key] = (pem, fingerprint)
     except ImportError:
         return {'status': 'verifier_unavailable'}
     except (ValueError, OSError, OverflowError):
         return {'status': 'invalid_signer'}
     try:
-        # Only canonicalized pin bytes are eligible to supply the signer.
-        # Never search the CMS certificate bag or system CA directories.
-        with os.fdopen(os.memfd_create('pin'), 'w+b') as cert, os.fdopen(
-                os.memfd_create('catalog'), 'w+b') as content:
-            cert.write(pem)
-            cert.seek(0)
-            content.write(metadata)
-            content.seek(0)
-            pin_path = f'/proc/self/fd/{cert.fileno()}'
-            command = ['/usr/bin/openssl', 'cms', '-verify', '-binary', '-inform', 'PEM',
-                       '-nointern', '-certfile', pin_path, '-CAfile', pin_path,
-                       '-partial_chain', '-no-CAstore', '-no-CApath', '-purpose', 'any',
-                       '-auth_level', '2', '-content', f'/proc/self/fd/{content.fileno()}']
-            run = subprocess.run(command, input=signature, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL, env={'OPENSSL_CONF': '/dev/null'},
-                                 timeout=10, pass_fds=(cert.fileno(), content.fileno()), check=False)
+        remaining = list(pins.values())
+        deadline = time.monotonic() + 10
+        for signature in signatures:
+            matches = [pin for pin in remaining if _matches(metadata, signature, pin[0], deadline)]
+            if len(matches) != 1:
+                return {'status': 'verification_failed'}
+            remaining.remove(matches[0])
     except (OSError, subprocess.TimeoutExpired):
         return {'status': 'verifier_unavailable'}
-    if run.returncode:
-        return {'status': 'verification_failed'}
-    return {'status': 'verified', 'signer_sha256': pin, 'metadata_sha256': digest,
-            'jcat_sha256': hashlib.sha256(catalog).hexdigest()}
+    evidence = {'status': 'verified', 'metadata_sha256': digest,
+                'jcat_sha256': hashlib.sha256(catalog).hexdigest()}
+    fingerprints = sorted(pin[1] for pin in pins.values())
+    if len(fingerprints) == 1:
+        evidence['signer_sha256'] = fingerprints[0]
+    else:
+        evidence['signers_sha256'] = fingerprints
+    return evidence

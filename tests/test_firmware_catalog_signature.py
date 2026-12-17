@@ -124,3 +124,40 @@ def test_unavailable_verifier_fails_closed(keys, monkeypatch):
 
     monkeypatch.setattr(subprocess, 'run', timeout)
     assert check.verify(META, jcat(sig), 'firmware.xml', pin) == {'status': 'verifier_unavailable'}
+
+
+def dual(first, second, digest=sha(META)):
+    blobs = [{'Kind': 4, 'Flags': 1, 'Data': 'a' * 40},
+             {'Kind': 1, 'Flags': 1, 'Data': digest},
+             {'Kind': 3, 'Flags': 1, 'Data': first},
+             {'Kind': 3, 'Flags': 1, 'Data': second}]
+    item = {'Id': 'versioned.xml', 'AliasIds': ['firmware.xml'], 'Blobs': blobs}
+    return gzip.compress(json.dumps({'JcatVersionMajor': 0, 'JcatVersionMinor': 1, 'Items': [item]}).encode()) + b'IHATECDN'
+
+
+@pytest.mark.parametrize('case', ['valid', 'one_pin', 'duplicate_pin', 'duplicate_signature', 'swapped_data',
+                                  'bad_digest', 'extra_footer'])
+def test_every_signature_needs_its_own_pin(keys, case, tmp_path, monkeypatch, capsys):
+    pin, first, other, _ = keys
+    second = openssl('smime', '-sign', '-binary', '-outform', 'PEM', '-md', 'sha256',
+                     '-signer', other, '-inkey', other.with_suffix('.key'),
+                     source=b'other' if case == 'swapped_data' else META).decode()
+    catalog = dual(first, first if case == 'duplicate_signature' else second,
+                   '0' * 64 if case == 'bad_digest' else sha(META))
+    if case == 'extra_footer':
+        catalog += b'x'
+    args = ['preview', str(archive(tmp_path, catalog, META)), '--metadata-signer', str(other)]
+    if case != 'one_pin':
+        args.extend(['--metadata-signer', str(other if case == 'duplicate_pin' else pin)])
+    monkeypatch.setattr(sys, 'argv', args)
+    assert reader.main() == (0 if case == 'valid' else 2)
+    result = json.loads(capsys.readouterr().out)
+    evidence = result['metadata_signature']
+    if case == 'valid':
+        assert evidence['status'] == 'verified'
+        assert len(set(evidence['signers_sha256'])) == 2
+    else:
+        assert evidence == {'status': {'one_pin': 'signer_count_mismatch', 'duplicate_pin': 'duplicate_signer',
+                                       'bad_digest': 'invalid_jcat', 'extra_footer': 'invalid_jcat'}.get(
+                                           case, 'verification_failed')}
+    assert not result['signature_verified'] and not result['staging_authorized']
