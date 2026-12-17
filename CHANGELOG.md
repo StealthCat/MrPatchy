@@ -1,3 +1,7 @@
+## 1.324.0 — 2026-12-17
+
+1. [PR #3306](https://github.com/StealthCat/MrPatchy/pull/3306) — Compare the running kernel release with installed image names in exposure details and exports.
+
 ## 1.323.3 — 2026-12-17
 
 1. [PR #3304](https://github.com/StealthCat/MrPatchy/pull/3304) — Require explicit firmware write evidence and consistent activation history.
