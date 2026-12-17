@@ -1,3 +1,7 @@
+## 1.320.0 — 2026-12-17
+
+1. [PR #3292](https://github.com/StealthCat/MrPatchy/pull/3292) — Check a saved device against firmware version policies and see which layers applied. A changed policy or outdated inventory requires a new preview.
+
 ## 1.319.0 — 2026-12-17
 
 1. [PR #3288](https://github.com/StealthCat/MrPatchy/pull/3288) — Show failed, blocked and missed patch attempts on the dashboard, in Server attention and on each affected server. A later successful attempt or scheduled check with no eligible updates clears the notice.
