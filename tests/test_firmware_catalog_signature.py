@@ -46,14 +46,15 @@ def jcat(signature, name='firmware.xml', **options):
     return gzip.compress(json.dumps({'JcatVersionMajor': 0, 'JcatVersionMinor': 1, 'Items': [item]}).encode())
 
 
-def archive(tmp_path, catalog, metadata):
+def archive(tmp_path, catalog, metadata, image=FW):
     path = tmp_path / 'bundle.zip'
     data = manifest()
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:
         for role, content in [('metadata', metadata), ('signature', catalog)]:
             data[role].update(size=len(content), sha256=sha(content))
             z.writestr(data[role]['path'], content)
-        z.writestr(data['artifacts'][0]['path'], FW)
+        data['artifacts'][0].update(size=len(image), sha256=sha(image))
+        z.writestr(data['artifacts'][0]['path'], image)
         z.writestr('manifest.json', json.dumps(data))
     return path
 

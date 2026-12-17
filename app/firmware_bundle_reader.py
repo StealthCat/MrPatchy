@@ -109,7 +109,7 @@ def _digest(stream, item, boundary, *, capture=False):
     return digest.hexdigest(), content
 
 
-def _verify_metadata(stream, entries, directory, preview, signer):
+def _verify_metadata(stream, entries, directory, preview, signer, target_guid):
     from . import firmware_catalog_signature as verifier
     metadata, signature = preview['contents'][:2]
     if metadata['size'] > verifier.MAX_METADATA or signature['size'] > verifier.MAX_SIGNATURE:
@@ -124,13 +124,18 @@ def _verify_metadata(stream, entries, directory, preview, signer):
         expected = metadata if item.filename == metadata['path'] else signature
         _require(digest == expected['sha256'], 'archive_changed')
         captured[item.filename] = content
-    return verifier.verify(captured[metadata['path']], captured[signature['path']],
-                           metadata['path'].rsplit('/', 1)[-1], signer)
+    raw = captured[metadata['path']]
+    evidence = verifier.verify(raw, captured[signature['path']], metadata['path'].rsplit('/', 1)[-1], signer)
+    if target_guid is not None and evidence['status'] == 'verified':
+        from . import firmware_catalog_releases
+        preview['catalog_releases'] = firmware_catalog_releases.compare(raw, preview['contents'][2:], target_guid)
+    return evidence
 
 
-def inspect_file(path, device_ids=(), *, metadata_signer=None):
+def inspect_file(path, device_ids=(), *, metadata_signer=None, target_guid=None):
     """Return a manifest preview. Invalid archives never produce trust inputs."""
     try:
+        _require(target_guid is None or metadata_signer is not None, 'metadata_signer_required')
         _require(hasattr(os, 'O_NOFOLLOW') and hasattr(os, 'O_CLOEXEC'), 'unsupported_platform')
         _require(len(device_ids) <= contract.MAX_DEVICE_IDS and all(
             isinstance(d, str) and 0 < len(d) <= contract.MAX_TEXT for d in device_ids), 'invalid_targets')
@@ -154,7 +159,7 @@ def inspect_file(path, device_ids=(), *, metadata_signer=None):
                         manifest = content
             result = contract.inspect(members, digests, manifest, device_ids)
             if metadata_signer is not None and result['state'] == 'valid':
-                result['metadata_signature'] = _verify_metadata(stream, entries, directory, result, metadata_signer)
+                result['metadata_signature'] = _verify_metadata(stream, entries, directory, result, metadata_signer, target_guid)
             after = os.fstat(stream.fileno())
             _require((before.st_size, before.st_mtime_ns, before.st_ctime_ns) ==
                      (after.st_size, after.st_mtime_ns, after.st_ctime_ns), 'archive_changed')
@@ -173,13 +178,16 @@ def main():
     parser.add_argument('archive')
     parser.add_argument('--device', action='append', default=[])
     parser.add_argument('--metadata-signer', help='Verify the metadata against a separately reviewed PEM signer certificate')
+    parser.add_argument('--target-guid', help='Compare each artifact with a signed release for this device GUID')
     args = parser.parse_args()
-    result = inspect_file(args.archive, args.device, metadata_signer=args.metadata_signer)
+    result = inspect_file(args.archive, args.device, metadata_signer=args.metadata_signer, target_guid=args.target_guid)
     print(json.dumps(result, sort_keys=True))
     if result['state'] != 'valid':
         return 1
     if args.metadata_signer is not None and result['metadata_signature']['status'] != 'verified':
         return 2
+    if args.target_guid is not None and result['catalog_releases']['status'] != 'matched':
+        return 3
     return 0
 
 
