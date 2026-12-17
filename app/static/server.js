@@ -96,6 +96,27 @@ async function firmwareHistory(host,offset){
  }catch(error){if(request.active())body.textContent='Unable to load firmware history.';}
 }
 
+async function showFirmwareSecurity(button,host,request){
+ const output=button.nextElementSibling;
+ button.disabled=true;output.textContent='Reading fwupd security attributes…';
+ try{
+  const report=await api('/hosts/'+encodeURIComponent(host.id)+'/firmware/security');
+  if(!request.active()||!output.isConnected)return;
+  const counts=report.summary.counts,order=['failed','unknown','stale','unsupported','not_applicable','passed'];
+  const totals=order.filter(state=>counts[state]).map(state=>counts[state]+' '+state.replaceAll('_',' '));
+  output.innerHTML=`<p><strong>${esc(report.hsi||'HSI unavailable')}</strong> · fwupd ${esc(report.fwupd_version||'version unknown')}${report.observed_at?' · '+date(report.observed_at):''}</p>
+   ${report.reason?'<p class="notice">'+esc(report.reason)+'</p>':''}
+   ${totals.length?'<p>'+esc(totals.join(' · '))+'</p>':''}
+   <p class="help">${esc(report.summary.disclaimer)}</p>
+   ${report.attributes.slice().sort((a,b)=>order.indexOf(a.status)-order.indexOf(b.status)).map(attr=>`
+    <details><summary>${esc(attr.name||attr.appstream_id)} · ${esc(attr.status.replaceAll('_',' '))}</summary>
+    <p>${esc(attr.appstream_id)} · Level ${esc(attr.hsi_level??'unknown')}</p>
+    <p>Reported · ${esc(attr.result||'unknown')} · Expected · ${esc(attr.result_success||'unknown')}</p>
+    <p>Plugin · ${esc(attr.plugin||'unknown')} · Rule version · ${esc(attr.rule_version||'unknown')}</p></details>`).join('')}`;
+ }catch(error){if(request.active())output.textContent=error.message;}
+ finally{button.disabled=false;}
+}
+
 function savedFirmwareReview(form,review,host,request){
  const result=form.nextElementSibling,button=form.querySelector('button');
  let revision=0;
@@ -265,6 +286,8 @@ async function serverFirmware(host,saved=null,offset=0){
   body.innerHTML=`<section class="firmware-inventory">
    <p class="help">fwupd · Observed ${date(result.observed_at)} · Read only. Observation age describes the device scan. Catalog freshness is unverified.</p>
    ${reviewForm}
+   ${!saved?`<details><summary>Host security</summary><p class="help">Read current fwupd measurements. This does not apply fixes or submit a report.</p>
+    <button type="button" data-read-hsi>Read security attributes</button><div role="status"></div></details>`:''}
    ${observationChanges()}
    ${catalogs()}
    ${operationChecks()}
@@ -273,6 +296,8 @@ async function serverFirmware(host,saved=null,offset=0){
    ${devices.length?'<p>'+devices.length+' devices · '+count+' with available updates</p>':'<p>No devices reported.</p>'}
    ${[...devices].sort((a,b)=>Number(b.status==='pending_activation'||!!b.available_releases.length)-Number(a.status==='pending_activation'||!!a.available_releases.length)).map(device).join('')}
   </section>`;
+  const security=body.querySelector('[data-read-hsi]');
+  if(security)security.onclick=()=>showFirmwareSecurity(security,host,request);
   if(review)savedFirmwareReview(body.querySelector('.firmware-policy-review form'),review,host,request);
   const filter=body.querySelector('[data-plugin-filter]');
   if(filter)filter.oninput=()=>{

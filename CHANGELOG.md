@@ -1,3 +1,7 @@
+## 1.321.0 — 2026-12-17
+
+1. [PR #3294](https://github.com/StealthCat/MrPatchy/pull/3294) — Show current fwupd host security measurements on request. Update the target helper to enable this administrator check.
+
 ## 1.320.0 — 2026-12-17
 
 1. [PR #3292](https://github.com/StealthCat/MrPatchy/pull/3292) — Check a saved device against firmware version policies and see which layers applied. A changed policy or outdated inventory requires a new preview.

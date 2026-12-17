@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.320.0"
+APP_VERSION = "1.321.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -2791,6 +2791,19 @@ def firmware_snapshot_refresh(host_id:str,user=Depends(admin_user)):
             audit(s,'firmware snapshot',host_id+' '+snapshot['outcome'])
             s.commit()
             return snapshot
+
+
+@app.get('/api/hosts/{host_id}/firmware/security')
+def firmware_security_read(host_id:str,user=Depends(admin_user)):
+    """Fetch current host security attributes without fixing or storing them."""
+    from . import firmware_collection
+    with Session() as s:
+        host=host_or_404(s,host_id)
+        if not host_lifecycle.active(host):raise HTTPException(409,'Server management is disabled or deleted')
+        try:report=ssh.call(host,{'action':'firmware-security'},timeout=50,lifecycle_blocking=False)
+        except (host_lifecycle.Busy,host_lifecycle.Inactive):raise
+        except Exception:raise HTTPException(502,'Host security query failed. Check connectivity and the server helper version.') from None
+    return firmware_collection.security_report(report)
 
 
 @app.get('/api/hosts/{host_id}/firmware/inventory')
