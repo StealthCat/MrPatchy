@@ -141,7 +141,7 @@ def daily_check(host_id):
                 return
             s.expunge(host)
         try:
-            raw = ssh.call(host, dict(firmware_collection.REQUEST), timeout=firmware_collection.TIMEOUT,
+            raw = ssh.call(host, dict(firmware_collection.PASSIVE_REQUEST), timeout=firmware_collection.TIMEOUT,
                            lifecycle_blocking=False)
             result = firmware_collection.summarize(raw)
         except (host_lifecycle.Busy, host_lifecycle.Inactive):

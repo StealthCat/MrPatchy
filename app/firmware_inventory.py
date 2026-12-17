@@ -98,7 +98,13 @@ def normalize_release(raw: Any) -> dict[str, Any] | None:
     version = _text(raw.get('Version'))
     if not version:
         return None
+    from target.bridge import firmware_release_details
+    details = firmware_release_details(raw)
     return {
+        'issues': details.get('Issues', []),
+        'notes': details.get('Description'),
+        'update_message': details.get('UpdateMessage'),
+        'detach_caption': details.get('DetachCaption'),
         'version': version,
         'summary': _text(raw.get('Summary')),
         'release_id': _text(raw.get('ReleaseId')),
@@ -135,6 +141,8 @@ def normalize_device(raw: Any, *, include_private: bool = False) -> dict[str, An
         'name': _text(raw.get('Name')),
         'vendor': _text(raw.get('Vendor')),
         'plugin': _text(raw.get('Plugin')),
+        'problems': _strings(raw.get('Problems'), 32),
+        'protocols': _strings(raw.get('Protocol'), 16),
         'version': _text(raw.get('Version')),
         'version_format': _text(raw.get('VersionFormat')),
         'version_lowest': _text(raw.get('VersionLowest')),
@@ -243,7 +251,7 @@ def classify_device(device: dict[str, Any], update_releases: list[dict[str, Any]
     if not updates_known:
         return 'stale_unknown'
     if update_releases:
-        if any(set(r['flags']) & _BLOCKED_RELEASE_FLAGS for r in update_releases):
+        if device.get('problems') or any(set(r['flags']) & _BLOCKED_RELEASE_FLAGS for r in update_releases):
             return 'blocked_requirements'
         return 'update_available'
     # No applicable upgrade: only current when a fresh catalog lists the

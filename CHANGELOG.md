@@ -1,3 +1,7 @@
+## 1.309.1 — 2026-12-17
+
+1. [PR #3241](https://github.com/StealthCat/MrPatchy/pull/3241) — Skip automatic firmware listings unless the service is active. Show provider blockers, advisory references and filtered release notes. Install the updated server helper before scheduling checks.
+
 ## 1.309.0 — 2026-12-17
 
 1. [PR #3239](https://github.com/StealthCat/MrPatchy/pull/3239) — Allow administrators to enable daily firmware inventory per server. Collection waits for a successful full poll and uses cached offers without refreshing metadata.

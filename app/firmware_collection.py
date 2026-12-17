@@ -17,15 +17,17 @@ from typing import Any
 from . import firmware_inventory
 
 REQUEST = {'action': 'firmware-inventory'}
+PASSIVE_REQUEST = {'action': 'firmware-inventory-passive'}
 # Two 30-second listings, up to 14 seconds of context and 9 of runtime checks, plus transport.
 TIMEOUT = 100
 SECTION_STATUSES = (
-    'ok', 'nothing_to_do', 'permission_denied', 'daemon_unavailable', 'timeout',
+    'ok', 'service_not_active', 'nothing_to_do', 'permission_denied', 'daemon_unavailable', 'timeout',
     'output_limit', 'empty_output', 'invalid_json', 'malformed_output', 'failed',
 )
 COLLECTION_STATUSES = ('missing_tool', 'not_collected', *SECTION_STATUSES)
 REASONS = {
     'missing_tool': 'fwupdmgr is not installed',
+    'service_not_active': 'Automatic check skipped because the fwupd service was not confirmed active',
     'not_collected': 'the listing did not run',
     'nothing_to_do': 'fwupdmgr reported nothing to do without a listing',
     'permission_denied': 'fwupdmgr was refused permission',

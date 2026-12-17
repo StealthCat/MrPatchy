@@ -107,13 +107,22 @@ async function serverFirmware(host,saved=null,offset=0){
   const {classification,collection}=result,devices=classification.devices;
   const count=devices.filter(d=>d.status==='update_available').length;
   const problems=[collection.reason||classification.reason,!collection.reason&&collection.updates_reason].filter(Boolean);
+  function reference(id){
+   return /^CVE-[0-9]{4}-[0-9]{4,7}$/.test(id)?'<a href="https://nvd.nist.gov/vuln/detail/'+encodeURIComponent(id)+'" target="_blank" rel="noopener noreferrer">'+esc(id)+'</a>':esc(id);
+  }
   function release(r){
    return `<li><strong>${esc(r.version)}</strong> · ${esc(r.remote||'Unknown source')} · ${esc(r.urgency||'Unknown')} urgency
     ${r.requires_reboot?' · Reboot required':''}
     <div>${esc(r.summary||'')}</div>
     <details><summary>Release details</summary>
     <p>Release ID ${esc(r.release_id||'unknown')} · Branch ${esc(r.branch||'unknown')} · Protocol ${esc(r.protocol||'unknown')}</p>
+    ${r.notes?'<p>Release notes · '+esc(r.notes)+'</p>':''}
+    ${r.issues?.length?'<p>Provider references · '+r.issues.map(reference).join(', ')+'</p>':''}
+    ${r.update_message?'<p>Update instructions · '+esc(r.update_message)+'</p>':''}
+    ${r.detach_caption?'<p>Device instructions · '+esc(r.detach_caption)+'</p>':''}
+    ${r.install_duration>0?'<p>Estimated installation · '+esc(r.install_duration)+' seconds</p>':''}
     <p>Flags · ${esc(r.flags.join(', ')||'None reported')}</p>
+    <p class="help">Dependencies are unverified. Check vendor requirements before installation.</p>
     <p>Checksums · ${esc(r.checksums.join(', ')||'None reported')}</p></details></li>`;
   }
   function device(d){
@@ -121,9 +130,13 @@ async function serverFirmware(host,saved=null,offset=0){
     <strong>${esc(d.name||d.plugin||'Unnamed device')}</strong> <span class="badge">${esc(labels[d.status]||'Unknown')}</span>
     <p>${esc(d.vendor||'Unknown vendor')} · Installed ${esc(d.version||'unknown')} · ${esc(d.plugin||'Unknown plugin')}${d.update_state?' · '+esc(d.update_state):''}</p>
     ${d.update_state==='needs-reboot'?'<p>Reboot required to activate. Verify the running version afterward.</p>':d.flags.includes('needs-reboot')?'<p>Updates to this device require a reboot.</p>':''}
+    ${d.problems?.length?'<p class="notice">Provider blockers · '+esc(d.problems.join(', '))+'</p>':''}
+    ${d.flags.includes('needs-shutdown')?'<p>Power off after updating to activate.</p>':''}
+    ${d.flags.includes('needs-activation')?'<p>Separate activation required.</p>':''}
     ${d.available_releases.length?'<ul>'+d.available_releases.map(release).join('')+'</ul>':''}
     <details><summary>Device details</summary><p>Device ID · ${esc(d.device_id||'Unknown')}</p>
     ${d.parent_id?'<p>Parent · '+esc(d.parent_id)+'</p>':''}
+    <p>Version format · ${esc(d.version_format||'Unknown')} · Update protocols · ${esc(d.protocols?.join(', ')||'Unknown')}</p>
     <p>GUIDs · ${esc(d.guids.join(', ')||'None reported')}</p><p>Flags · ${esc(d.flags.join(', ')||'None reported')}</p></details></article>`;
   }
   function runtimeDetails(){
@@ -163,6 +176,7 @@ async function serverFirmware(host,saved=null,offset=0){
   body.innerHTML=`<section class="firmware-inventory">
    <p class="help">fwupd · Observed ${date(result.observed_at)} · Read only. Catalog age unknown. This check uses cached metadata and cannot confirm all devices are current.</p>
    ${operationChecks()}
+   ${result.missing_since_previous?.length?'<details><summary>Missing since previous observation ('+result.missing_since_previous.length+')</summary><p>'+esc(result.missing_since_previous.join(', '))+'</p></details>':''}
    ${problems.length?'<p class="notice">'+esc(problems.join(' · '))+'. Check fwupd availability and permissions on this server.</p>':''}
    ${devices.length?'<p>'+devices.length+' devices · '+count+' with available updates</p>':'<p>No devices reported.</p>'}
    ${devices.sort((a,b)=>Number(b.status==='pending_activation'||!!b.available_releases.length)-Number(a.status==='pending_activation'||!!a.available_releases.length)).map(device).join('')}
