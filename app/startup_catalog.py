@@ -198,7 +198,7 @@ _MECHANISMS: tuple[dict[str, Any], ...] = (
                                                             # Hook directories (#1538 increment 4).
                                                             _loc('/etc/kdump', ('rpm',)))},
     {'id': 'autofs', 'label': 'autofs master map and program maps', 'trigger': 'event', 'scope': 'system',
-     'parse': 'metadata', 'locations': (_loc('/etc/auto.master'), _loc('/etc/autofs.conf'),
+     'parse': 'metadata', 'locations': (_loc('/etc/auto.master'), _loc('/etc/autofs.conf'), _loc('/etc/nsswitch.conf'),
                                          _loc('/etc/default/autofs', ('debian',)),
                                          _loc('/etc/sysconfig/autofs', ('rpm',)))},
     {'id': 'request_key', 'label': 'keyutils request-key upcall programs', 'trigger': 'event', 'scope': 'system',

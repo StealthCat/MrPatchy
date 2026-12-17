@@ -206,7 +206,8 @@ def test_catalogs_label_paths_and_state_the_gap():
     assert rows['autofs_sysconfig']['observed_files'] == 0
     mechanism = next(m for m in startup_catalog._MECHANISMS if m['id'] == 'autofs')
     assert [(loc['path'], loc['families']) for loc in mechanism['locations']] == [
-        ('/etc/auto.master', ('debian', 'rpm')), (CONF, ('debian', 'rpm')), (DEFAULTS, ('debian',)), (SYSCONFIG, ('rpm',))]
+        ('/etc/auto.master', ('debian', 'rpm')), (CONF, ('debian', 'rpm')),
+        ('/etc/nsswitch.conf', ('debian', 'rpm')), (DEFAULTS, ('debian',)), (SYSCONFIG, ('rpm',))]
     assert CONF in startup_catalog._all_locations('debian') and CONF in startup_catalog._all_locations('rpm')
     assert DEFAULTS in startup_catalog._all_locations('debian') and DEFAULTS not in startup_catalog._all_locations('rpm')
     assert SYSCONFIG in startup_catalog._all_locations('rpm') and SYSCONFIG not in startup_catalog._all_locations('debian')

@@ -1698,7 +1698,7 @@ PERSISTENCE_FILES = ('/etc/crontab','/etc/rc.local','/etc/ld.so.preload','/etc/a
                      '/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf','/etc/gitconfig',
                      '/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf','/etc/freshclam.conf',
                      '/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf',
-                     '/etc/autofs.conf','/etc/default/autofs','/etc/sysconfig/autofs',
+                     '/etc/autofs.conf','/etc/default/autofs','/etc/sysconfig/autofs','/etc/nsswitch.conf',
                      '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
                      '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                      '/etc/collectd.conf',
@@ -1752,7 +1752,7 @@ NESTED_PERSISTENCE_ROOTS = ('/etc/security/namespace.d',)
 PROMOTED_PERSISTENCE_FILES = ('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','/etc/rsnapshot.conf',
                               '/etc/gitconfig','/etc/kdump.conf','/etc/auto.master','/etc/request-key.conf',
                               '/etc/freshclam.conf','/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf',
-                              '/etc/autofs.conf','/etc/default/autofs','/etc/sysconfig/autofs',
+                              '/etc/autofs.conf','/etc/default/autofs','/etc/sysconfig/autofs','/etc/nsswitch.conf',
                               '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
                               '/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',
                               '/etc/collectd.conf',
@@ -4250,6 +4250,24 @@ def parse_haproxy_conf(data,path=None):
 # non-triggering lookup boundary (symlinks, nested automount points and the live mount topology), and a
 # lookup at or below an automount point can make automount mount a map or run a program map. Every map
 # path therefore stays unobserved and is a blocking gap in the controller view (app/autofs_program_maps).
+AUTOFS_NSS='/etc/nsswitch.conf'
+AUTOFS_NSS_NAMES=('files','yp','nis','ldap','nisplus','hesiod','sss')
+
+
+def reduce_autofs_nss(data):
+    """Report only a plain automount source order. Never transmit unrelated lines."""
+    if len(data)>65536:return {'state':'over_limit'}
+    if b'\0' in data:return {'state':'binary'}
+    lines=[line for line in data.split(b'\n') if line[:10].lower()==b'automount:']
+    if not lines:return {'state':'default'}
+    if len(lines)!=1 or not data.endswith(b'\n'):return {'state':'unsupported'}
+    line=lines[0][10:]
+    if not line.isascii() or any(c!=9 and c<32 for c in line):return {'state':'unsupported'}
+    names=line.decode('ascii').split()
+    if not 1<=len(names)<=16 or any(n not in AUTOFS_NSS_NAMES for n in names):return {'state':'unsupported'}
+    return {'state':'reported','sources':names}
+
+
 AUTOFS_MASTER='/etc/auto.master'
 AUTOFS_TEXT_LIMIT=65536
 
@@ -8049,7 +8067,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
         dovecot=cron_jobs and dovecot_reads(str(path))
         if dovecot and content is None:content=bytearray()
         autofs_config=cron_jobs and autofs_config_reads(str(path))
-        if autofs_config and content is None:content=bytearray()
+        autofs_nss=cron_jobs and str(path)==AUTOFS_NSS
+        if (autofs_config or autofs_nss) and content is None:content=bytearray()
         ifplugd_defaults=cron_jobs and str(path)==IFPLUGD_DEFAULTS
         if ifplugd_defaults and content is None:content=bytearray()
         swanctl=cron_jobs and swanctl_reads(str(path))
@@ -8155,6 +8174,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 row['request_key']=parse_request_key(bytes(content))
             if autofs and row['kind']=='regular':
                 row['autofs']=parse_autofs_master(bytes(content))
+            if autofs_nss and row['kind']=='regular':
+                row['autofs_nss']=reduce_autofs_nss(bytes(content))
             if autofs_config and row['kind']=='regular':
                 row['autofs_config']=reduce_autofs_config(bytes(content),str(path)!=AUTOFS_CONF)
             if ifplugd_defaults and row['kind']=='regular':

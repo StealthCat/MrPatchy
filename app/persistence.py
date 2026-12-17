@@ -483,6 +483,20 @@ def validate_clamav(report,path):
     return sum(name in CLAMAV_COMMANDS for name in values)
 
 
+AUTOFS_NSS='/etc/nsswitch.conf'
+
+
+def validate_autofs_nss(data,path):
+    if path!=AUTOFS_NSS or not isinstance(data,dict):raise ValueError('Invalid automount source file')
+    if data.get('state')=='reported':
+        names=data.get('sources')
+        if (set(data)!={'state','sources'} or not isinstance(names,list) or not 1<=len(names)<=16
+                or any(n not in ('files','yp','nis','ldap','nisplus','hesiod','sss') for n in names)):
+            raise ValueError('Invalid automount sources')
+    elif set(data)!={'state'} or data.get('state') not in ('default','unsupported','binary','over_limit'):
+        raise ValueError('Invalid automount source state')
+
+
 AUTOFS_MASTER='/etc/auto.master'
 AUTOFS_KEYS={'text','error'}
 AUTOFS_TEXT_LIMIT=65536
@@ -2437,7 +2451,7 @@ def validate_fail2ban(report,path,*,action=False):
 
 def metadata(row):
     """Entry metadata without parsed cron/at/anacron/TCP wrappers/kdump/request-key/autofs/autofs configuration/ClamAV/Dovecot/strongSwan/lighttpd/LVM/PostgreSQL/dhcpd/dhcpd defaults/rsnapshot/Samba/collectd/CUPS/pam_namespace/Squid/HAProxy/DKMS/git/D-Bus service/fail2ban and syslog-ng option detail, for comparisons and incident evidence."""
-    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','ifplugd_defaults','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_includes','dhcpd_defaults','rsnapshot','rsnapshot_includes','rsnapshot_nested','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','git_config_includes','dbus_service','fail2ban','syslog_ng_options','syslog_ng')} if row is not None else None
+    return {k:v for k,v in row.items() if k not in ('cron','at','anacron','tcp_wrappers','kdump','request_key','autofs','autofs_config','autofs_nss','ifplugd_defaults','clamav','dovecot','strongswan','ipsec_conf','lighttpd','lvm','postgresql','dhcpd','dhcpd_includes','dhcpd_defaults','rsnapshot','rsnapshot_includes','rsnapshot_nested','samba','collectd','cups','pam_namespace','squid','haproxy','dkms','git_config','git_config_includes','dbus_service','fail2ban','syslog_ng_options','syslog_ng')} if row is not None else None
 
 
 def validate_systemctl_release(report):
@@ -2727,6 +2741,9 @@ def validate(inventory,*,entry_limit=None):
         if 'autofs' in row:
             if row['kind']!='regular':raise ValueError('autofs master map requires a regular file')
             validate_autofs(row['autofs'],path)
+        if 'autofs_nss' in row:
+            if row['kind']!='regular':raise ValueError('Automount sources require a regular file')
+            validate_autofs_nss(row['autofs_nss'],path)
         if 'autofs_config' in row:
             if row['kind']!='regular':raise ValueError('autofs configuration requires a regular file')
             validate_autofs_config(row['autofs_config'],path)
@@ -3065,7 +3082,7 @@ ADDITIVE_BUILTIN_SCOPE=('/etc/anacrontab','/etc/hosts.allow','/etc/hosts.deny','
                         '/usr/share/dovecot/protocols.d',
                         '/etc/swanctl','/etc/strongswan','/etc/strongswan.conf','/etc/strongswan.d','/etc/ipsec.conf','/etc/ipsec.d','/etc/service','/etc/runit','/etc/sv','/etc/lighttpd',
                         '/etc/lvm/lvm.conf','/etc/lvm/lvmlocal.conf','/etc/lvm',
-                        '/etc/autofs.conf','/etc/default/autofs','/etc/sysconfig/autofs',
+                        '/etc/autofs.conf','/etc/default/autofs','/etc/sysconfig/autofs','/etc/nsswitch.conf',
                         '/etc/postgresql','/var/lib/postgresql','/var/lib/pgsql','/var/lib/cloud/scripts',
                         '/etc/dhcp/dhcpd.conf','/etc/dhcp/dhcpd6.conf','/etc/default/isc-dhcp-server','/etc/ltsp/dhcpd.conf',
                         '/etc/syslog-ng','/etc/default/syslog-ng','/etc/sysconfig/syslog-ng',

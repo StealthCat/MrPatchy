@@ -3,7 +3,7 @@ const assert=require('assert/strict');
 module.exports=async(page,capture)=>{
  const host=await page.evaluate(async()=>(await(await fetch('/api/hosts')).json())[0].id);
  const gap=(code,detail,extra)=>({code,detail,blocking:true,...extra});
- const autofs={complete:false,origin:'not_assessed',authorizes_response:false,contract_version:1,
+ const autofs={nsswitch:{state:'reported',sources:['files','sss']},complete:false,origin:'not_assessed',authorizes_response:false,contract_version:1,
   programs:[],
   entries:[{mount_point:'/net',type:'hosts',format:null,map:null,resolved:'hosts',path:null},
    {mount_point:'/prog',type:'program',format:null,map:'/usr/lib/autofs/prog',resolved:'unknown',path:null},
@@ -36,6 +36,7 @@ module.exports=async(page,capture)=>{
   await page.getByRole('heading',{name:'autofs master-map entries (1 · 0 confirmed program maps)',exact:true}).waitFor();
   await page.getByText('incomplete (3 blocking gaps) and is not a safety verdict',{exact:false}).waitFor();
   await page.getByText('The agent never looks up the map paths named here',{exact:false}).first().waitFor();
+  await page.getByText(/Automount lookup order · files → sss/).first().waitFor();
   const text=await page.locator('.startup-autofs-maps').first().innerText();
   assert.match(text,/Built-in hosts map/);assert.match(text,/program:\/usr\/lib\/autofs\/prog/);assert.match(text,/Unknown/);assert.match(text,/auto\.misc/);
   assert.doesNotMatch(text,/Program map/);assert.doesNotMatch(text,/\troot/);
