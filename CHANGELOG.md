@@ -1,3 +1,7 @@
+## 1.318.4 — 2026-12-17
+
+1. [PR #3280](https://github.com/StealthCat/MrPatchy/pull/3280) — Require firmware plans and rechecks to match a unique provider offer for the selected device and artifact.
+
 ## 1.318.3 — 2026-12-17
 
 1. [PR #3278](https://github.com/StealthCat/MrPatchy/pull/3278) — Report invalid signed digest lengths when verifying firmware metadata. A rejected signature still blocks release comparison.
