@@ -37,7 +37,7 @@ REASONS = {
     'output_limit': 'fwupdmgr output exceeded its size limit',
     'empty_output': 'fwupdmgr returned no output',
     'invalid_json': 'fwupdmgr returned invalid JSON',
-    'malformed_output': 'fwupdmgr JSON has no device list',
+    'malformed_output': 'fwupdmgr listing is missing, malformed or exceeds a field limit',
     'failed': 'fwupdmgr failed',
     'inconsistent': 'Device and update listings are incomplete or disagree. Check connected devices and retry',
 }
@@ -59,7 +59,9 @@ def _section(raw: Any, *, updates=False) -> dict[str, Any]:
             return {'status': 'malformed_output', 'exit_code': code, 'payload': None}
         if len(payload['Devices']) > firmware_inventory.MAX_DEVICES:
             return {'status': 'output_limit', 'exit_code': code, 'payload': None}
-        if any(not isinstance(row, dict) for row in payload['Devices']):
+        from target.bridge import firmware_listing_in_bounds
+        if (any(not isinstance(row, dict) for row in payload['Devices'])
+                or not firmware_listing_in_bounds(payload['Devices'])):
             return {'status': 'malformed_output', 'exit_code': code, 'payload': None}
         return {'status': status, 'exit_code': code, 'payload': payload}
     return {'status': status, 'exit_code': code, 'payload': None}

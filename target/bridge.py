@@ -2078,6 +2078,33 @@ def firmware_release_details(raw):
     return result
 
 
+def firmware_listing_in_bounds(rows):
+    """Never shorten correlation keys or drop restrictions during projection."""
+    def fits(row, keys, lists):
+        for key in keys:
+            value=row.get(key)
+            if isinstance(value,str) and len(value)>FIRMWARE_TEXT:return False
+        for key,limit in lists:
+            values=row.get(key)
+            if values is None:continue
+            if isinstance(values,str):values=[values]
+            if not isinstance(values,list) or len(values)>limit:return False
+            if any(not isinstance(v,str) or len(v)>FIRMWARE_TEXT for v in values):return False
+        return True
+
+    for row in rows:
+        if not fits(row,('DeviceId','ParentDeviceId','Plugin','Version','VersionFormat','VersionLowest'),
+                    FIRMWARE_DEVICE_LISTS):return False
+        releases=row.get('Releases')
+        if not isinstance(releases,list):continue  # handled as malformed by the device classifier
+        if len(releases)>FIRMWARE_MAX_RELEASES:return False
+        for release in releases:
+            if isinstance(release,dict) and not fits(release,
+                    ('ReleaseId','Version','Protocol','RemoteId','Remote','Branch'),FIRMWARE_RELEASE_LISTS):
+                return False
+    return True
+
+
 def _firmware_project(payload):
     """Typed public-field projection of one fwupd listing, including nested releases."""
     devices=[]
@@ -2172,6 +2199,8 @@ def _firmware_section(binary,kind):
     if len(payload['Devices'])>FIRMWARE_MAX_DEVICES:
         return {'status':'output_limit','exit_code':code,'payload':None}
     if any(not isinstance(row,dict) for row in payload['Devices']):
+        return {'status':'malformed_output','exit_code':code,'payload':None}
+    if not firmware_listing_in_bounds(payload['Devices']):
         return {'status':'malformed_output','exit_code':code,'payload':None}
     return {'status':'ok','exit_code':code,'payload':_firmware_project(payload)}
 
