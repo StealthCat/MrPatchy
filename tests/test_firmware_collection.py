@@ -299,6 +299,7 @@ def test_api_reports_missing_tool_and_transport_failures(admin, monkeypatch):
     monkeypatch.setattr(ssh, 'call', broken)
     response = admin.get(f'/api/hosts/{host_id}/firmware/inventory')
     assert response.status_code == 502 and 'Firmware inventory collection failed' in response.json()['detail']
+    assert 'Unsupported action' not in response.text
 
 
 @pytest.mark.parametrize('state', [{'enabled': False}, {'deleted_at': 1}])
@@ -596,7 +597,7 @@ def test_daily_firmware_is_scoped_opt_in_and_rate_limited(admin, monkeypatch):
     assert not calls
     evidence.daily_check(host_id)
     evidence.daily_check(host_id)
-    assert calls == [(host_id, fc.REQUEST, {'timeout': fc.TIMEOUT, 'lifecycle_blocking': False})]
+    assert calls == [(host_id, fc.PASSIVE_REQUEST, {'timeout': fc.TIMEOUT, 'lifecycle_blocking': False})]
     assert admin.get(path + 'history').json()['items'][0]['outcome'] == 'transport_failed'
     with Session() as s:
         s.get(HostFirmware, host_id).attempted -= 86401
@@ -648,3 +649,49 @@ def test_daily_only_after_successful_full_poll(admin, monkeypatch):
     monkeypatch.setattr(worker, 'drain_events', lambda *a, **kw: 'backlog')
     worker.poll_host(host_id)
     assert calls == [host_id]
+
+
+@pytest.mark.parametrize('state', ['inactive', 'masked', 'failed', None, 'active'])
+def test_automatic_checks_skip_unconfirmed_service(monkeypatch, state):
+    fake = Fwupd(monkeypatch, responses={'get-devices': (DEVICES, '', 0), 'get-updates': (UPDATES, '', 0)})
+    monkeypatch.setattr(bridge, '_firmware_context', lambda: {'version': 1, 'service': state})
+    with pytest.raises(ValueError):
+        bridge.handle(dict(fc.PASSIVE_REQUEST, command='start'))
+    report = bridge.handle(fc.PASSIVE_REQUEST)
+    result = fc.summarize(report)
+    if state == 'active':
+        assert result['collection']['status'] == 'ok' and fake.calls
+    else:
+        assert result['collection']['status'] == 'service_not_active' and not fake.calls
+        assert result['classification']['status'] == 'collection_failed'
+
+
+def test_release_notes_references_and_blockers(monkeypatch):
+    devices = json.loads(DEVICES)
+    devices['Devices'][0].update(Problems=['require-ac-power'], Protocol=['uefi_capsule'])
+    updates = json.loads(UPDATES)
+    release = updates['Devices'][0]['Releases'][0]
+    release.update(Description='<p>Fixes the power controller.</p>', UpdateMessage='Connect AC power.',
+                   DetachCaption='Disconnect after shutdown.', Issues=['CVE-2026-12345', 'VENDOR-12', 'https://private'])
+    report = collect(monkeypatch, **{'get-devices': (json.dumps(devices), '', 0), 'get-updates': (json.dumps(updates), '', 0)})
+    assert 'https://private' not in json.dumps(report)
+    device = fc.summarize(report)['classification']['devices'][0]
+    assert device['status'] == 'blocked_requirements'
+    assert device['protocols'] == ['uefi_capsule']
+    offer = device['available_releases'][0]
+    assert offer['issues'] == ['CVE-2026-12345', 'VENDOR-12']
+    assert offer['notes'] == 'Fixes the power controller.'
+    assert offer['update_message'] == 'Connect AC power.'
+    assert offer['detach_caption'] == 'Disconnect after shutdown.'
+
+
+@pytest.mark.parametrize('changes', [
+    {'Flags': []}, {'RemoteId': 'private'}, {'Description': 'https://example.invalid/token'},
+    {'Description': '<script>bad</script>'}, {'Description': 'Bearer private'},
+    {'Description': 'x'*4097}, {'Description': 'serial 12345'},
+])
+def test_notes_revalidated_at_both_boundaries(changes):
+    release = dict(Version='2', Description='Notes', RemoteId='lvfs', Flags=['trusted-metadata'])
+    release.update(changes)
+    assert 'Description' not in bridge.firmware_release_details(release)
+    assert fc.firmware_inventory.normalize_release(release)['notes'] is None

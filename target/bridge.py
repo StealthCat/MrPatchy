@@ -2038,7 +2038,7 @@ FIRMWARE_COMMANDS={'devices':('get-devices','--json'),'updates':('get-updates','
 # Public fields only: serials, instance IDs, URIs and every other provider field stay on
 # the target. Names match fwupd JSON and what firmware_inventory.normalize_* reads.
 FIRMWARE_DEVICE_TEXT=('DeviceId','Name','Vendor','Plugin','Version','VersionFormat','VersionLowest','ParentDeviceId')
-FIRMWARE_DEVICE_LISTS=(('Guid',32),('Flags',64))
+FIRMWARE_DEVICE_LISTS=(('Guid',32),('Flags',64),('Problems',32),('Protocol',16))
 FIRMWARE_RELEASE_TEXT=('ReleaseId','Protocol','Version','Summary','RemoteId','Remote','Branch','Urgency')
 FIRMWARE_RELEASE_LISTS=(('Checksum',8),('Flags',64),('TrustFlags',64))
 FIRMWARE_MAX_DEVICES=512
@@ -2055,6 +2055,26 @@ def _firmware_fields(raw,text,lists):
     return item
 
 
+def firmware_release_details(raw):
+    """Only catalog references and plain text. Never forward raw markup, links or arbitrary metadata."""
+    result={}
+    issues=raw.get('Issues')
+    if isinstance(issues,list) and len(issues)<=64:
+        result['Issues']=[v for v in issues if isinstance(v,str)
+            and re.fullmatch(r'[A-Z][A-Z0-9]{1,15}-[A-Za-z0-9][A-Za-z0-9._:-]{0,47}',v)]
+    # Do not expose descriptions from custom remotes or unverified updates.
+    if raw.get('RemoteId')!='lvfs' or not any(isinstance(raw.get(k),list) and
+            'trusted-metadata' in raw[k][:64] for k in ('Flags','TrustFlags')):
+        return result
+    for key in ('Description','UpdateMessage','DetachCaption'):
+        text=raw.get(key)
+        if not isinstance(text,str) or len(text)>4096:continue
+        text=' '.join(re.sub(r'</?(?:p|ul|ol|li|em|strong|code)>',' ',text).split())
+        if not text or re.search(r'[<>&@/\\]|(?i:\b(?:token|password|serial|secret|bearer)\b)',text):continue
+        result[key]=text
+    return result
+
+
 def _firmware_project(payload):
     """Typed public-field projection of one fwupd listing, including nested releases."""
     devices=[]
@@ -2066,6 +2086,7 @@ def _firmware_project(payload):
         releases=raw.get('Releases')
         if isinstance(releases,list) and len(releases)<=FIRMWARE_MAX_RELEASES and all(isinstance(r,dict) for r in releases):
             device['Releases']=[dict(_firmware_fields(release,FIRMWARE_RELEASE_TEXT,FIRMWARE_RELEASE_LISTS),
+                **firmware_release_details(release),
                 **({'InstallDuration':release['InstallDuration']} if type(release.get('InstallDuration')) is int else {}))
                 for release in releases[:FIRMWARE_MAX_RELEASES] if isinstance(release,dict)]
         elif releases is not None:device['Releases']='malformed'
@@ -2190,7 +2211,7 @@ def _firmware_runtime(binary):
     return result
 
 
-def firmware_inventory():
+def firmware_inventory(*,passive=False):
     """Fixed read-only fwupd listing for ``firmware_collection.summarize`` (#1959).
 
     Device, cached update, version and plugin listings do not refresh metadata.
@@ -2201,6 +2222,9 @@ def firmware_inventory():
     binary=next((name for name in FIRMWARE_BINARIES if Path(name).is_file()),None)
     if binary is None:return report
     report['tool_present']=True
+    if passive and report['context'].get('service')!='active':
+        report['devices']={'status':'service_not_active','exit_code':None,'payload':None}
+        return report
     report['devices']=_firmware_section(binary,'devices')
     # Updates are only meaningful for a device list the target actually produced.
     if report['devices']['status']=='ok':
@@ -2820,6 +2844,9 @@ def handle(req):
     if action=='jar-dependencies':
         if set(req)!={'action'}:raise ValueError('JAR dependency inventory accepts no arguments')
         return jar_dependencies()
+    if action=='firmware-inventory-passive':
+        if set(req)!={'action'}:raise ValueError('Passive firmware inventory accepts no arguments')
+        return firmware_inventory(passive=True)
     if action=='firmware-inventory':
         if set(req)!={'action'}:raise ValueError('Firmware inventory accepts no arguments')
         return firmware_inventory()

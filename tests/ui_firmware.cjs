@@ -2,7 +2,7 @@ const assert=require('node:assert/strict');
 module.exports=async page=>{
  const id=await page.evaluate(async()=>(await(await fetch('/api/hosts')).json())[0].id);
  const path='**/api/hosts/*/firmware/inventory';
- const release={version:'2.0',remote:'lvfs',urgency:'high',flags:['trusted-metadata'],checksums:['a'.repeat(128)]};
+ const release={version:'2.0',issues:['CVE-2026-12345','VENDOR-123'],notes:'Safer wake-up.',update_message:'Connect AC power.',remote:'lvfs',urgency:'high',flags:['trusted-metadata'],checksums:['a'.repeat(128)]};
  const device={plugin:'uefi_capsule',name:'<img src=x>',version:'1.0',flags:[],guids:[],available_releases:[release],status:'update_available',releases:[{version:'9.99'}]};
  let calls=0;
  const handler=route=>{
@@ -33,6 +33,9 @@ module.exports=async page=>{
   await body.getByText('Release details').click();
   assert.match(await body.innerText(),/2\.0 · lvfs · high urgency/);
   assert.doesNotMatch(await body.innerText(),/9\.99/);
+  assert.match(await body.innerText(),/Safer wake-up/);
+  assert.match(await body.innerText(),/Connect AC power/);
+  assert.equal(await body.getByRole('link',{name:'CVE-2026-12345'}).getAttribute('href'),'https://nvd.nist.gov/vuln/detail/CVE-2026-12345');
   assert.match(await body.innerText(),/Reboot required to activate/);
   assert.match(await body.innerText(),/Pending activation/);
   assert.equal(await body.locator('img').count(),0);
@@ -70,7 +73,7 @@ module.exports=async page=>{
   await page.route(historyRoute,route=>{
    const detail=route.request().url().endsWith('?observation_id=3');
    reads.push([route.request().method(),detail]);
-   return route.fulfill({json:detail?{...entry,evidence:{observed_at:1800000001,collection:{},classification:{devices:[device]}}}:
+   return route.fulfill({json:detail?{...entry,evidence:{observed_at:1800000001,missing_since_previous:['<img>'],collection:{},classification:{devices:[device]}}}:
     {limit:10,items:[{id:4,attempted:1800001000,outcome:'transport_failed',summary:{}},entry]}});
   });
   try{
@@ -78,6 +81,8 @@ module.exports=async page=>{
    await body.getByText(/No device list saved/).waitFor();
    await body.getByText('View observation').click();
    await body.getByText(/Historical attempt/).waitFor();
+   await body.getByText(/Missing since previous observation/).click();
+   assert.match(await body.innerText(),/<img>/);
    assert.equal(await body.locator('img').count(),0);
    await body.getByText('Back to firmware history').click();
    await body.getByText('Back to fleet firmware').click();

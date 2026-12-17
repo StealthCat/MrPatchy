@@ -2789,7 +2789,7 @@ def firmware_inventory_collect(host_id:str,user=Depends(admin_user)):
         if not host_lifecycle.active(h):raise HTTPException(409,'Server management is disabled or deleted')
         try:report=ssh.call(h,dict(firmware_collection.REQUEST),timeout=firmware_collection.TIMEOUT,lifecycle_blocking=False)
         except (host_lifecycle.Busy,host_lifecycle.Inactive):raise
-        except Exception as e:raise HTTPException(502,('Firmware inventory collection failed: '+str(e))[:1000])
+        except Exception:raise HTTPException(502,'Firmware inventory collection failed. Check the connection and server helper version.') from None
     return firmware_collection.summarize(report)
 
 class RepositoryAccess(BaseModel):

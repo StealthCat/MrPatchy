@@ -28,6 +28,13 @@ Choose **Disable daily collection** to stop future checks. Changes and
 attempt results are audited. Changing the connection or enrollment
 identity invalidates the saved opt-in.
 
+Install the updated bridge before enabling the schedule. Automatic checks use
+the separate `firmware-inventory-passive` action. If the helper cannot confirm
+an active fwupd service it skips both fwupd listings. A missing tool has a
+separate outcome. There is no fallback to the interactive inventory action
+on an older bridge. The service state is a point-in-time observation and
+can change during a check.
+
 The worker checks eligibility after a successful full poll has drained
 pending events. It requires an online server, a managed baseline, no
 integrity findings, no quarantine and the host lock. Each worker allows
@@ -121,3 +128,26 @@ The three metadata calls ran without elevated privileges on physical
 x86-64 Ubuntu 26.04 with fwupd 2.1.6 active. Build, library and daemon
 versions matched and all 145 plugin records passed validation. This
 observation describes one platform. Broader device acceptance remains open.
+
+## Release evidence and hardware coverage
+
+Release details show provider issue IDs and link syntactically valid CVE
+references to NVD. These are provider references, not independent findings.
+For LVFS offers marked trusted-metadata by the provider, the helper can
+include bounded plain-text notes and device instructions. It withholds
+unrecognized markup and links. Device problems block applicable offers.
+Flags distinguish activation, reboot and power-off needs. Missing devices
+appear on the saved observation. Their IDs convey no approval.
+
+| Platform | Provider | Evidence |
+| --- | --- | --- |
+| Ubuntu 26.04 x86-64, physical UEFI | fwupd 2.1.6 | Passive listing read 22 devices and 145 plugins. The active service retained its process, activation time and enablement state. See the UEFI signature database check above. |
+| Ubuntu 26.04 x86-64, LXC | fwupd 2.1.6 | Inactive daemon. Scheduled check skipped both listings. |
+| Debian 13, AlmaLinux 9.9 and Ubuntu 22.04, x86-64 LXC | Tool absent | Missing tool. No listing attempted. |
+| Recorded fwupd 1.9 fixtures | Simulated | Applicable release, historical release separation, malformed input and identity conflict tests. |
+
+No catalog freshness or complete dependency graph is assumed. A listing
+can omit prerequisite versions, vendor-specific approval constraints or
+the staged version of a pending activation. Consult the vendor before
+installing. The controller does not derive a fix or installed version
+from an offer, and never authorizes an installation through this view.
