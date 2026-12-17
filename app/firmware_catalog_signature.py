@@ -1,4 +1,5 @@
 """Offline verification of a single JCat item against operator-pinned certificates."""
+import base64
 import hashlib
 import json
 import os
@@ -32,8 +33,9 @@ def _signatures(data, name, digest):
         raise ValueError
     aliases = item.get('AliasIds', [])
     if (not isinstance(aliases, list) or len(aliases) > 8
-            or not all(isinstance(v, str) and 0 < len(v) <= 255 for v in aliases)
-            or [item['Id'], *aliases].count(name) != 1):
+            or not all(isinstance(v, str) and 0 < len(v) <= 255 and v.isprintable() and v == v.strip()
+                       for v in [item['Id'], *aliases])
+            or len({item['Id'], *aliases}) != len(aliases) + 1 or name not in [item['Id'], *aliases]):
         raise ValueError
     blobs = item.get('Blobs')
     if not isinstance(blobs, list) or not 1 <= len(blobs) <= 4:
@@ -54,11 +56,17 @@ def _signatures(data, name, digest):
         if kind == 4 and re.fullmatch('[0-9a-f]{40}', value):
             checksums.add(kind)
             continue
-        signature = value.strip()
-        if (kind != 3 or len(signature) > 65536 or not signature.startswith('-----BEGIN PKCS7-----')
-                or not signature.endswith('-----END PKCS7-----') or signature.count('-----BEGIN') != 1):
+        # Accept one PEM object only. OpenSSL can stop after the first footer.
+        if kind != 3 or len(value) > 65536:
             raise ValueError
-        signatures.append(signature.encode('ascii') + b'\n')
+        lines = value.replace('\r\n', '\n').strip('\n').split('\n')
+        if (len(lines) < 3 or lines[0] != '-----BEGIN PKCS7-----'
+                or lines[-1] != '-----END PKCS7-----' or not all(lines[1:-1])):
+            raise ValueError
+        body = ''.join(lines[1:-1]).encode('ascii')
+        if base64.b64encode(base64.b64decode(body, validate=True)) != body:
+            raise ValueError
+        signatures.append(('\n'.join(lines) + '\n').encode('ascii'))
     if not 1 <= len(signatures) <= 2 or (4 in checksums and 1 not in checksums):
         raise ValueError
     return signatures
