@@ -1,3 +1,7 @@
+## 1.309.3 — 2026-12-17
+
+1. [PR #3245](https://github.com/StealthCat/MrPatchy/pull/3245) — Show firmware parent devices, component groups and update requirements. Report cached source age without assuming fresh or trusted coverage. Update the helper to collect the new fields.
+
 ## 1.309.2 — 2026-12-17
 
 1. [PR #3243](https://github.com/StealthCat/MrPatchy/pull/3243) — Match pending firmware versions to a unique device history entry. Show available battery prerequisites and release sizes. Update the server helper to collect these details.
