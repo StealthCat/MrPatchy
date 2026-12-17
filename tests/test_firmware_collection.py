@@ -23,6 +23,7 @@ class Fwupd:
 
     def __init__(self, monkeypatch, installed=True, responses=None):
         monkeypatch.setattr(bridge, '_firmware_context', lambda: {'version': 1})
+        monkeypatch.setattr(bridge, 'audit_binary', lambda name: '/usr/bin/' + name)
         self.calls = []
         self.responses = responses or {}
         real_is_file = Path.is_file
@@ -147,11 +148,18 @@ def test_only_fixed_listing_commands_run_with_pinned_environment(monkeypatch):
     bridge.firmware_inventory()
     assert [args for args, _ in fake.calls] == [
         ['/usr/bin/fwupdmgr', 'get-devices', '--json'],
-        ['/usr/bin/fwupdmgr', 'get-updates', '--json', '--no-metadata-check']]
-    for _, kwargs in fake.calls:
+        ['/usr/bin/fwupdmgr', 'get-updates', '--json', '--no-metadata-check'],
+        ['/usr/bin/fwupdmgr', '--version', '--json'],
+        ['/usr/bin/busctl', '--system', '--json=short', '--auto-start=no', 'get-property',
+         'org.freedesktop.fwupd', '/', 'org.freedesktop.fwupd', 'DaemonVersion'],
+        ['/usr/bin/fwupdmgr', 'get-plugins', '--json']]
+    for args, kwargs in fake.calls:
         assert kwargs['env'] == {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C'}
         assert kwargs['stdin'] is subprocess.DEVNULL
-        assert kwargs['timeout'] == bridge.FIRMWARE_TIMEOUT and kwargs['limit'] == bridge.FIRMWARE_LIMIT
+        if args[1] in ('get-devices', 'get-updates'):
+            assert kwargs['timeout'] == bridge.FIRMWARE_TIMEOUT and kwargs['limit'] == bridge.FIRMWARE_LIMIT
+        else:
+            assert kwargs['timeout'] == 3 and kwargs['limit'] == 131072
     # No command anywhere in the action can refresh, download, install or upload.
     words = {word for command in bridge.FIRMWARE_COMMANDS.values() for word in command}
     assert not words & {'refresh', 'update', 'install', 'download', 'upgrade', 'report-history', 'activate', 'switch-branch', 'reinstall', 'downgrade'}
@@ -463,3 +471,36 @@ def test_context_is_optional_and_only_known_values_leave_controller():
     assert fc.summarize(report)['context'] == {'version': 1, 'architecture': 'aarch64'}
     report['context']['version'] = True
     assert fc.summarize(report)['context'] is None
+
+
+def test_runtime_observations_are_independent_and_public(monkeypatch):
+    versions = [{'Type': kind, 'AppstreamId': 'org.freedesktop.fwupd', 'Version': value}
+                for kind, value in [('compile', '2.1.5'), ('runtime', '2.1.6')]]
+    versions.append({'Type': 'runtime', 'AppstreamId': 'org.kernel', 'Version': 'private'})
+    plugin = {'Name': 'uefi_capsule', 'Flags': ['disabled', 'no-hardware'], 'Path': 'private'}
+    report = collect(monkeypatch, **{
+        'get-devices': (DEVICES, '', 0), 'get-updates': (UPDATES, '', 0),
+        '--version': (json.dumps({'Versions': versions}), '', 0),
+        '--system': (json.dumps({'type': 's', 'data': '2.1.4'}), '', 0),
+        'get-plugins': (json.dumps({'Plugins': [plugin]}), '', 0)})
+    assert 'private' not in json.dumps(report['runtime'])
+    runtime = fc.summarize(report)['runtime']
+    assert runtime == {'version': 1, 'compile': '2.1.5', 'runtime': '2.1.6', 'daemon': '2.1.4',
+                       'plugins': {'uefi_capsule': ['disabled', 'no-hardware']}}
+    report['runtime']['plugins']['unsafe'] = ['<img>']
+    assert 'plugins' not in fc.summarize(report)['runtime']
+    report['tool_present'] = False
+    assert fc.summarize(report)['runtime'] is None
+
+
+@pytest.mark.parametrize('plugins', [
+    [{'Name': 'dup', 'Flags': []}] * 2, [{'Name': 'bad/path', 'Flags': []}],
+    [{'Name': 'invalid', 'Flags': 'ready'}], [{}] * 513, None,
+])
+def test_bad_plugin_evidence_never_hides_devices(monkeypatch, plugins):
+    report = collect(monkeypatch, **{
+        'get-devices': (DEVICES, '', 0), 'get-updates': (UPDATES, '', 0),
+        '--version': TimeoutError(), '--system': ('invalid', '', 0),
+        'get-plugins': (json.dumps({'Plugins': plugins}), '', 0)})
+    assert report['runtime'] == {'version': 1}
+    assert fc.summarize(report)['classification']['status'] == 'update_available'

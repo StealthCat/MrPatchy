@@ -2147,11 +2147,54 @@ def _firmware_section(binary,kind):
     return {'status':'ok','exit_code':code,'payload':_firmware_project(payload)}
 
 
+def _firmware_json(args):
+    try:
+        out,_,code=bounded(args,timeout=3,limit=131072,env=dict(AUDIT_ENV),
+            allowed_codes=tuple(range(256)),return_status=True,stdin=subprocess.DEVNULL)
+        if code:return {}
+        data=json.loads(out)
+        return data if isinstance(data,dict) and 'Error' not in data else {}
+    except (OSError,RuntimeError,ValueError,TimeoutError,subprocess.TimeoutExpired,RecursionError):
+        return {}
+
+
+def _firmware_runtime(binary):
+    """Independent metadata probes. Never infer a daemon version from a library."""
+    result={'version':1}
+    versions=_firmware_json([binary,'--version','--json']).get('Versions')
+    if isinstance(versions,list) and len(versions)<=128:
+        for kind in ('compile','runtime'):
+            values=[row.get('Version') for row in versions if isinstance(row,dict)
+                    and row.get('Type')==kind and row.get('AppstreamId')=='org.freedesktop.fwupd']
+            if len(values)==1:result[kind]=values[0]
+    bus=audit_binary('busctl')
+    if bus:
+        reply=_firmware_json([bus,'--system','--json=short','--auto-start=no','get-property',
+                              'org.freedesktop.fwupd','/','org.freedesktop.fwupd','DaemonVersion'])
+        if reply.get('type')=='s':result['daemon']=reply.get('data')
+    for key in ('compile','runtime','daemon'):
+        value=result.get(key)
+        if not isinstance(value,str) or not re.fullmatch(r'[0-9][0-9A-Za-z._+~-]{0,47}',value):
+            result.pop(key,None)
+    rows=_firmware_json([binary,'get-plugins','--json']).get('Plugins')
+    if isinstance(rows,list) and len(rows)<=512:
+        plugins={}
+        for row in rows:
+            if not isinstance(row,dict):break
+            name,flags=row.get('Name'),row.get('Flags')
+            if not isinstance(name,str) or not re.fullmatch('[a-zA-Z0-9_-]{1,80}',name) or name in plugins:break
+            if not isinstance(flags,list) or len(flags)>32:break
+            if not all(isinstance(f,str) and re.fullmatch('[a-z0-9_-]{1,64}',f) for f in flags):break
+            plugins[name]=flags
+        else:result['plugins']=plugins
+    return result
+
+
 def firmware_inventory():
     """Fixed read-only fwupd listing for ``firmware_collection.summarize`` (#1959).
 
-    Only ``get-devices`` and ``get-updates`` run, without a metadata refresh, so
-    nothing is downloaded, staged or installed. Only allowlisted public fields leave the target.
+    Device, cached update, version and plugin listings do not refresh metadata.
+    Nothing is downloaded, staged or installed. Only allowlisted public fields leave the target.
     """
     report={'version':1,'collected_at':time.time(),'tool_present':False,'devices':None,'updates':None}
     report['context']=_firmware_context()
@@ -2160,7 +2203,9 @@ def firmware_inventory():
     report['tool_present']=True
     report['devices']=_firmware_section(binary,'devices')
     # Updates are only meaningful for a device list the target actually produced.
-    if report['devices']['status']=='ok':report['updates']=_firmware_section(binary,'updates')
+    if report['devices']['status']=='ok':
+        report['updates']=_firmware_section(binary,'updates')
+        report['runtime']=_firmware_runtime(binary)
     return report
 def rpm_backend():
     return not Path('/var/lib/dpkg/status').exists()
