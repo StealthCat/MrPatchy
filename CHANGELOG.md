@@ -1,3 +1,7 @@
+## 1.314.0 — 2026-12-17
+
+1. [PR #3257](https://github.com/StealthCat/MrPatchy/pull/3257) — Compare saved device identities and firmware versions within each enrollment. The size limit now covers the full observation including missing devices and comparison details.
+
 ## 1.313.0 — 2026-12-17
 
 1. [PR #3255](https://github.com/StealthCat/MrPatchy/pull/3255) — Compare firmware files with signed catalog releases for a target device GUID. Review declared firmware prerequisites without authorizing installation.
