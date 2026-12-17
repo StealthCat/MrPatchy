@@ -51,6 +51,20 @@ module.exports=async page=>{
   await page.locator('#fleet-firmware').click();
   await body.getByText(/not collected/).waitFor();
   assert(await body.getByText('View saved').isDisabled());
+  const changes=[],schedule='**/api/hosts/*/firmware/daily';
+  await page.route(schedule,route=>{
+   const data=route.request().postDataJSON();
+   assert.match(data.scope,/^[a-f0-9]{64}$/);
+   changes.push([route.request().method(),data.enabled]);
+   return route.fulfill({json:{enabled:data.enabled}});
+  });
+  try{
+   await body.getByText('Enable daily collection').click();
+   await body.getByText('Disable daily collection').click();
+   await body.getByText('Enable daily collection').waitFor();
+   assert.deepEqual(changes,[['PUT',true],['PUT',false]]);
+   assert.equal(calls,2);
+  }finally{await page.unroute(schedule);}
   const reads=[],historyRoute='**/api/hosts/*/firmware/history*';
   const entry={id:3,attempted:1800000000,collected:1800000001,outcome:'ok',summary:{devices:1,statuses:{},missing_since_previous:0}};
   await page.route(historyRoute,route=>{

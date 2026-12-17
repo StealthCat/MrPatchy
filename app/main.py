@@ -2714,6 +2714,30 @@ def firmware_snapshot(host_id:str,user=Depends(admin_user)):
         return firmware_evidence.snapshot(s,host)
 
 
+class FirmwareDaily(BaseModel):
+    enabled:bool=Field(strict=True)
+    scope:str=Field(pattern='^[0-9a-f]{64}$')
+
+
+@app.put('/api/hosts/{host_id}/firmware/daily')
+def firmware_daily(host_id:str,body:FirmwareDaily,user=Depends(admin_user)):
+    from . import firmware_evidence
+    with host_change(host_id,allow_quarantined=not body.enabled):
+        with Session() as s:
+            host=s.get(Host,host_id,with_for_update=True)
+            if not host_lifecycle.active(host) or firmware_evidence.scope(host)!=body.scope:
+                raise HTTPException(409,'Server identity changed. Reload firmware inventory.')
+            key=firmware_evidence.daily_key(host_id)
+            if body.enabled:
+                s.merge(Setting(key=key,value=body.model_dump()))
+            else:
+                entry=s.get(Setting,key)
+                if entry:s.delete(entry)
+            audit(s,'daily firmware schedule',f"{user['username']} {host_id} enabled={body.enabled}")
+            s.commit()
+            return {'enabled':body.enabled}
+
+
 @app.get('/api/hosts/{host_id}/firmware/history')
 def firmware_history(host_id:str,observation_id:int|None=Query(None,ge=1,le=2147483647),user=Depends(admin_user)):
     from . import firmware_evidence
