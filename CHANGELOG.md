@@ -1,3 +1,7 @@
+## 1.310.0 — 2026-12-17
+
+1. [PR #3247](https://github.com/StealthCat/MrPatchy/pull/3247) — Inspect local firmware ZIP bundles without extraction. The preview compares member digests and declared device compatibility and does not verify signatures or authorize staging.
+
 ## 1.309.3 — 2026-12-17
 
 1. [PR #3245](https://github.com/StealthCat/MrPatchy/pull/3245) — Show firmware parent devices, component groups and update requirements. Report cached source age without assuming fresh or trusted coverage. Update the helper to collect the new fields.
