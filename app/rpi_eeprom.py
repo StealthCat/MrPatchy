@@ -29,7 +29,7 @@ OPERATIONS = {
 }
 _STATE_RE = re.compile(r'^\s*(BOOTLOADER|VL805):\s*(.+?)\s*$', re.IGNORECASE)
 _STAMP_RE = re.compile(r'^\s*(CURRENT|LATEST):\s*(.*?)\s*(?:\((\d{1,12})\))?\s*$', re.IGNORECASE)
-_RELEASE_RE = re.compile(r'^\s*RELEASE:\s*([A-Za-z0-9_.-]{1,64})\b')
+_RELEASE_RE = re.compile(r'^\s*RELEASE:\s*([A-Za-z0-9_.-]{1,64})(?:\s+\(/[^()\r\n]+\))?\s*$')
 _PENDING_RE = re.compile(r'(update pending|installing eeprom|reboot to apply|reboot to complete)', re.IGNORECASE)
 _UNSUPPORTED_RE = re.compile(r'(unsupported|not supported|does not have a boot eeprom|no boot eeprom)', re.IGNORECASE)
 
@@ -46,7 +46,15 @@ def parse_status(output: Any) -> dict[str, Any]:
         'latest_epoch': None, 'release': None, 'pending': False, 'unsupported': False,
     }
     section = None
+    seen = set()
     for line in text.splitlines():
+        # Do not combine sections or let a later timestamp overwrite a prior value.
+        field = line.partition(':')[0].strip().upper()
+        if ':' in line and (field in ('BOOTLOADER', 'RELEASE') or
+                            section == 'BOOTLOADER' and field in ('CURRENT', 'LATEST')):
+            if field in seen:
+                out['ambiguous'] = True
+            seen.add(field)
         if _PENDING_RE.search(line):
             out['pending'] = True
         if _UNSUPPORTED_RE.search(line):
@@ -91,7 +99,11 @@ def classify_collection(result: Any, *, now: float | None = None,
     output = result.get('output')
     if result.get('timed_out') or not isinstance(exit_code, int) or isinstance(exit_code, bool):
         return {**base, 'reason': 'collection timed out or returned no exit status'}
+    if isinstance(output, str) and len(output.encode('utf-8', errors='replace')) > MAX_OUTPUT:
+        return {**base, 'reason': 'rpi-eeprom-update output exceeded its size limit'}
     parsed = parse_status(output)
+    if parsed.get('ambiguous'):
+        return {**base, 'reason': 'duplicate bootloader fields in rpi-eeprom-update output'}
     base['detail'] = parsed
     if parsed['unsupported']:
         return {**base, 'status': 'unsupported_model', 'reason': 'board has no supported boot EEPROM'}
@@ -111,8 +123,8 @@ def classify_collection(result: Any, *, now: float | None = None,
     if cur is not None and lat is not None:
         if lat > cur:
             return {**base, 'status': 'update_available', 'reason': 'newer bootloader in the release stream'}
-        if 'up to date' in state:
+        if state == 'up to date' and exit_code == 0 and cur == lat and cur > 0 and release in SAFE_RELEASES:
             return {**base, 'status': 'verified_current', 'healthy': True}
-    if 'update available' in state:
+    if state == 'update available':
         return {**base, 'status': 'update_available', 'reason': 'tool reports an update'}
     return {**base, 'status': 'stale_unknown', 'reason': 'versions could not be compared'}

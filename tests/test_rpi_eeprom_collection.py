@@ -15,6 +15,7 @@ FIXTURES = ROOT / 'tests/fixtures'
 PI4_CURRENT = (FIXTURES / 'rpi_eeprom_update_pi4_current.txt').read_text()
 PI5_AVAILABLE = (FIXTURES / 'rpi_eeprom_update_pi5_available.txt').read_text()
 VERSION = (FIXTURES / 'vcgencmd_bootloader_version_pi5.txt').read_text()
+MATCHING_VERSION = VERSION.replace('1705327657', '1619712685')
 NOW = 1_800_000_000.0
 TOOL = bridge.RPI_EEPROM_BINARIES[0]
 VCGENCMD = bridge.RPI_VCGENCMD_BINARIES[0]
@@ -43,7 +44,7 @@ class Board:
         self.calls.append((tuple(args), kwargs))
         key = args[1] if args[0] == SYSTEMCTL else ('bootloader_version' if args[0] == VCGENCMD else 'status')
         result = self.responses.get(key, {'is-active': ('inactive\n', '', 3), 'is-enabled': ('enabled\n', '', 0),
-                                          'bootloader_version': (VERSION, '', 0), 'status': (PI4_CURRENT, '', 0)}[key])
+                                          'bootloader_version': (MATCHING_VERSION, '', 0), 'status': (PI4_CURRENT, '', 0)}[key])
         if isinstance(result, BaseException):
             raise result
         return result
@@ -70,7 +71,7 @@ def test_recorded_pi4_status_is_current_and_runs_only_fixed_reads(monkeypatch, t
     assert result['auto_update_service'] == {'active': 'inactive', 'enabled': 'enabled'}
     assert result['classification']['auto_update_service_active'] is False
     assert result['bootloader_version'] == {'status': 'ok', 'version': '46cb2c4a9b47d5ab3b74ee6de5bbffa9fe4ab64a',
-                                            'build': 'release', 'timestamp': 1705327657, 'update_time': 1705408423}
+                                            'build': 'release', 'timestamp': 1619712685, 'update_time': 1705408423}
     caps = result['capabilities']
     assert caps['status'] is True and not any(caps[op] for op in ('stage', 'execute', 'plan', 'settings', 'recovery'))
 
@@ -190,8 +191,15 @@ def seed(host_id='rpi-host', **kwargs):
 def report_for(output=PI4_CURRENT, code=0):
     return {'version': 1, 'collected_at': 1, 'model': 'Raspberry Pi 4 Model B Rev 1.4', 'supported_model': True,
             'tool_present': True, 'status': {'status': 'completed', 'exit_code': code, 'output': output},
-            'bootloader_version': {'status': 'completed', 'exit_code': 0, 'output': VERSION},
+            'bootloader_version': {'status': 'completed', 'exit_code': 0, 'output': MATCHING_VERSION},
             'service': {'active': 'inactive', 'enabled': 'enabled'}}
+
+
+def test_truncation_cannot_hide_a_pending_update_or_failed_status():
+    report = report_for(PI4_CURRENT + ' ' * 16384 + 'UPDATE PENDING')
+    result = rc.summarize(report, now=NOW)['classification']
+    assert not result['healthy'] and 'size limit' in result['reason']
+    assert not rc.summarize(dict(report_for(), version=True), now=NOW)['classification']['healthy']
 
 
 def test_api_returns_classified_live_status_without_storing(admin, monkeypatch):
@@ -218,10 +226,11 @@ def test_api_reports_unsupported_board_and_transport_failures(admin, monkeypatch
     assert body['classification']['status'] == 'unsupported_model'
 
     def broken(*a, **k):
-        raise ssh.RemoteFailure('Unsupported action')
+        raise ssh.RemoteFailure('private transport details')
     monkeypatch.setattr(ssh, 'call', broken)
     response = admin.get(f'/api/hosts/{host_id}/firmware/rpi-eeprom')
     assert response.status_code == 502 and 'Raspberry Pi EEPROM status collection failed' in response.json()['detail']
+    assert 'private transport details' not in response.text
 
 
 @pytest.mark.parametrize('state', [{'enabled': False}, {'deleted_at': 1}])

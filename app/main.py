@@ -3504,7 +3504,7 @@ def rpi_eeprom_status(host_id:str,user=Depends(admin_user)):
         if not host_lifecycle.active(h):raise HTTPException(409,'Server management is disabled or deleted')
         try:report=ssh.call(h,dict(rpi_eeprom_collection.REQUEST),timeout=rpi_eeprom_collection.TIMEOUT,lifecycle_blocking=False)
         except (host_lifecycle.Busy,host_lifecycle.Inactive):raise
-        except Exception as e:raise HTTPException(502,('Raspberry Pi EEPROM status collection failed: '+str(e))[:1000])
+        except Exception:raise HTTPException(502,'Raspberry Pi EEPROM status collection failed. Check the connection and server helper version.') from None
     return rpi_eeprom_collection.summarize(report)
 
 @app.get('/api/audit/export')

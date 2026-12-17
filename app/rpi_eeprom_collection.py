@@ -35,6 +35,8 @@ def _section(raw: Any) -> dict[str, Any] | None:
         return None
     code = raw.get('exit_code')
     output = raw.get('output')
+    if isinstance(output, str) and len(output.encode('utf-8', errors='replace')) > rpi_eeprom.MAX_OUTPUT:
+        return {'status': 'output_limit', 'exit_code': None, 'output': None}
     return {'status': raw['status'], 'exit_code': code if type(code) is int else None,
             'output': output[:rpi_eeprom.MAX_OUTPUT] if isinstance(output, str) else None}
 
@@ -73,7 +75,7 @@ def summarize(report: Any, *, now: float | None = None) -> dict[str, Any]:
     """Classify one live bridge report. ``observed_at`` is the controller's receipt
     time, so a skewed target clock cannot make the result look fresh."""
     now = time.time() if now is None else now
-    valid = (isinstance(report, dict) and report.get('version') == 1
+    valid = (isinstance(report, dict) and type(report.get('version')) is int and report['version'] == 1
              and isinstance(report.get('supported_model'), bool) and isinstance(report.get('tool_present'), bool))
     model = report.get('model') if valid and isinstance(report.get('model'), str) else None
     service = report.get('service') if valid and isinstance(report.get('service'), dict) else {}
@@ -108,6 +110,10 @@ def summarize(report: Any, *, now: float | None = None) -> dict[str, Any]:
         'service_active': _ACTIVE.get(service_state['active']),
         'timed_out': status['status'] == 'timeout',
     }, now=now)
+    running = result['bootloader_version']['timestamp']
+    if classification['healthy'] and running is not None and running != classification['detail']['current_epoch']:
+        classification.update(status='stale_unknown', healthy=False,
+                              reason='running bootloader and EEPROM tool report different build times')
     if status['status'] == 'output_limit':
         classification['reason'] = 'rpi-eeprom-update output exceeded its size limit'
     return {**result, 'classification': classification}

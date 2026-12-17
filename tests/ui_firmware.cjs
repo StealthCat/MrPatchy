@@ -76,6 +76,24 @@ module.exports=async page=>{
   await page.locator('#server-firmware').click();
   await body.getByText(/fwupdmgr is not installed/).waitFor();
   assert.equal(await body.locator('article').count(),0);
+  const pi='**/api/hosts/*/firmware/rpi-eeprom',piReads=[];
+  await page.route(pi,route=>{
+   piReads.push(route.request().method());
+   return route.fulfill({json:{observed_at:1800000000,model:'Raspberry Pi 5 <img src=x>',
+    classification:{status:'pending_reboot',release_requires_review:true,
+     detail:{release:'latest',current_epoch:1705327657,latest_epoch:1726077525}},
+    bootloader_version:{version:'1234567',build:'release'},auto_update_service:{enabled:'enabled',active:'inactive'}}});
+  });
+  try{
+   await body.getByText('Raspberry Pi boot EEPROM',{exact:true}).click();
+   assert.deepEqual(piReads,[]);
+   await body.getByText('Check EEPROM',{exact:true}).click();
+   await body.getByText('Staged update awaits reboot').waitFor();
+   assert.match(await body.innerText(),/Review this release stream[\s\S]*1234567[\s\S]*enabled · inactive/);
+   assert.deepEqual(piReads,['GET']);
+   assert.equal(await body.locator('img').count(),0);
+   assert(await body.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  }finally{await page.unroute(pi);}
   await page.keyboard.press('Escape');
   assert.equal(calls,2);
   await page.goto(new URL('/#servers',page.url()).href);
