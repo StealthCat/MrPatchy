@@ -24,7 +24,7 @@ from typing import Any
 
 from . import firmware_artifact_trust, firmware_inventory, firmware_operation, firmware_policy
 
-CONTRACT_VERSION = 1
+CONTRACT_VERSION = 2
 
 # Inventory classifications that mean the device state is stale, unknown or
 # unusable, so nothing can be planned from it.
@@ -77,18 +77,29 @@ def _policy_blockers(policy: dict[str, Any], release: dict[str, Any], now: float
     return blockers
 
 
-def policy_digest(policy: dict[str, Any], trust_binding: dict[str, Any]) -> str:
-    """Digest binding the effective policy to the exact trusted artifact.
+def policy_digest(policy: dict[str, Any], trust_binding: dict[str, Any], *,
+                  device, release, artifact, source, trust_policy, preflight, unattended) -> str:
+    """Bind the reviewed inputs without copying inventory or policy into a dispatch request.
 
-    ``trust_binding`` is ``firmware_artifact_trust.binding`` output, which
-    covers device, release, source, source trust revision and artifact
-    digest. Changing any of them, or the effective policy, changes this
-    digest and therefore the operation ID.
+    A new observation, changed trust decision or reordered prerequisite list
+    requires a new review. Wall clock time itself is not a planning input.
     """
-    body = {'v': CONTRACT_VERSION, 'policy': policy,
-            'trust_binding': trust_binding.get('binding_sha256')}
-    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(',', ':'),
-                                     default=str).encode()).hexdigest()
+    body = {'v': CONTRACT_VERSION, 'policy': policy, 'trust_binding': trust_binding['binding_sha256'],
+            'device': device, 'release': release, 'artifact': artifact, 'source': source,
+            'trust_policy': trust_policy or {}, 'preflight': preflight, 'unattended': unattended}
+    encoded = json.dumps(body, sort_keys=True, separators=(',', ':'), allow_nan=False)
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def recheck_plan(approved_operation_id, **current):
+    """Rebuild from current facts before dispatch or use. Never return a stale request."""
+    plan = build_plan(**current)
+    if not plan['ok']:
+        return plan
+    if not firmware_operation.approval_valid(approved_operation_id, plan['request']):
+        return {'ok': False, 'blockers': ['reviewed_plan_changed'], 'request': None,
+                'operation_id': None, 'policy_digest': None}
+    return plan
 
 
 def build_plan(*, host_id: Any, enrollment_id: Any, action: Any, device: Any,
@@ -110,6 +121,8 @@ def build_plan(*, host_id: Any, enrollment_id: Any, action: Any, device: Any,
     ``ok`` is True only with no blockers; the request then has no flags.
     """
     blockers: list[str] = []
+    if type(unattended) is not bool:
+        blockers.append('unattended_malformed')
     if action not in firmware_operation.ACTIONS:
         blockers.append('unsupported_action')
     blockers += _inventory_blockers(device, action)
@@ -123,6 +136,16 @@ def build_plan(*, host_id: Any, enrollment_id: Any, action: Any, device: Any,
         inputs_ok = False
     device_id = device.get('device_id') if isinstance(device, dict) else None
     device_id = device_id.strip() if isinstance(device_id, str) else ''
+
+    if isinstance(device, dict):
+        version = device.get('version')
+        if not isinstance(version, str) or not version.strip():
+            blockers.append('inventory_version_unknown')
+    if inputs_ok:
+        for name, value in (('release_id', release.get('id')), ('source_id', source.get('id')),
+                            ('trust_revision', source.get('trust_revision'))):
+            if not isinstance(value, str) or not value.strip():
+                blockers.append(name + '_missing')
 
     policy = firmware_policy.resolve_effective_policy(policy_layers, now)
     trust: dict[str, Any] = {'state': 'not_installable', 'reasons': []}
@@ -139,7 +162,13 @@ def build_plan(*, host_id: Any, enrollment_id: Any, action: Any, device: Any,
 
     request = digest = operation_id = None
     if not blockers and trust.get('state') == 'installable':
-        digest = policy_digest(policy, trust['binding'])
+        try:
+            digest = policy_digest(policy, trust['binding'], device=device, release=release,
+                                   artifact=artifact, source=source, trust_policy=trust_policy,
+                                   preflight=preflight, unattended=unattended)
+        except (TypeError, ValueError, RecursionError):
+            return {'ok': False, 'blockers': ['review_evidence_malformed'], 'request': None,
+                    'operation_id': None, 'policy_digest': None}
         request = {
             'host_id': host_id, 'enrollment_id': enrollment_id, 'device_id': device_id,
             'action': action, 'release_version': release.get('version'),
