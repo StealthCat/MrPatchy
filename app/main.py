@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.308.0"
+APP_VERSION = "1.309.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -2712,6 +2712,30 @@ def firmware_snapshot(host_id:str,user=Depends(admin_user)):
         host=host_or_404(s,host_id)
         if not host_lifecycle.active(host):raise HTTPException(409,'Server management is disabled or deleted')
         return firmware_evidence.snapshot(s,host)
+
+
+class FirmwareDaily(BaseModel):
+    enabled:bool=Field(strict=True)
+    scope:str=Field(pattern='^[0-9a-f]{64}$')
+
+
+@app.put('/api/hosts/{host_id}/firmware/daily')
+def firmware_daily(host_id:str,body:FirmwareDaily,user=Depends(admin_user)):
+    from . import firmware_evidence
+    with host_change(host_id,allow_quarantined=not body.enabled):
+        with Session() as s:
+            host=s.get(Host,host_id,with_for_update=True)
+            if not host_lifecycle.active(host) or firmware_evidence.scope(host)!=body.scope:
+                raise HTTPException(409,'Server identity changed. Reload firmware inventory.')
+            key=firmware_evidence.daily_key(host_id)
+            if body.enabled:
+                s.merge(Setting(key=key,value=body.model_dump()))
+            else:
+                entry=s.get(Setting,key)
+                if entry:s.delete(entry)
+            audit(s,'daily firmware schedule',f"{user['username']} {host_id} enabled={body.enabled}")
+            s.commit()
+            return {'enabled':body.enabled}
 
 
 @app.get('/api/hosts/{host_id}/firmware/history')

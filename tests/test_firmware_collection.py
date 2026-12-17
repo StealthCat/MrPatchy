@@ -323,6 +323,7 @@ def test_api_requires_administrator(admin, monkeypatch, role):
     assert admin.post('/api/login', json={'username': 'fw-reader', 'password': 'firmware-test-password-long'}).status_code == 200
     assert admin.get(f'/api/hosts/{host_id}/firmware/inventory').status_code == 403
     assert admin.get('/api/firmware/inventory').status_code == 403
+    assert admin.put(f'/api/hosts/{host_id}/firmware/daily',json={'enabled':True,'scope':'0'*64}).status_code == 403
     assert admin.get(f'/api/hosts/{host_id}/firmware/history').status_code == 403
     assert admin.get(f'/api/hosts/{host_id}/firmware/snapshot').status_code == 403
     assert admin.post(f'/api/hosts/{host_id}/firmware/snapshot').status_code == 403
@@ -567,3 +568,83 @@ def test_history_is_bounded_passive_and_scoped(admin, monkeypatch):
     assert admin.get(path + 'snapshot').json()['evidence']
     assert admin.post(path + 'snapshot').status_code == 200
     assert admin.get(history, params={'observation_id': retained['id']}).status_code == 404
+
+
+def test_daily_firmware_is_scoped_opt_in_and_rate_limited(admin, monkeypatch):
+    from app import firmware_evidence as evidence, operations
+    from app.db import HostFirmware
+    host_id = seed(baseline={'managed': 'digest'})
+    calls = []
+    def broken(host, request, **options):
+        calls.append((host.id, request, options))
+        raise RuntimeError('private failure')
+    monkeypatch.setattr(ssh, 'call', broken)
+    path = f'/api/hosts/{host_id}/firmware/'
+    item = admin.get('/api/firmware/inventory').json()['items'][0]
+    assert not item['daily']
+    evidence.daily_check(host_id)
+    change = {'enabled': True, 'scope': item['scope']}
+    assert admin.put(path + 'daily', json=dict(change, enabled='false')).status_code == 422
+    assert admin.put(path + 'daily', json=dict(change, scope='0'*64)).status_code == 409
+    assert admin.put(path + 'daily', json=change).json() == {'enabled': True}
+    assert admin.get('/api/firmware/inventory').json()['items'][0]['daily']
+    with monkeypatch.context() as patch:
+        patch.setattr(operations, 'host_quarantined', lambda *a: True)
+        evidence.daily_check(host_id)
+    with evidence._daily_slot:
+        evidence.daily_check(host_id)
+    assert not calls
+    evidence.daily_check(host_id)
+    evidence.daily_check(host_id)
+    assert calls == [(host_id, fc.REQUEST, {'timeout': fc.TIMEOUT, 'lifecycle_blocking': False})]
+    assert admin.get(path + 'history').json()['items'][0]['outcome'] == 'transport_failed'
+    with Session() as s:
+        s.get(HostFirmware, host_id).attempted -= 86401
+        s.get(Host, host_id).integrity = [{'issue': 'changed'}]
+        s.commit()
+    evidence.daily_check(host_id)
+    assert len(calls) == 1
+    with Session() as s:
+        s.get(Host, host_id).integrity = []
+        s.commit()
+    evidence.daily_check(host_id)
+    assert len(calls) == 2
+    with Session() as s:
+        s.get(Host, host_id).fingerprint = 'replacement'
+        s.commit()
+    evidence.daily_check(host_id)
+    assert len(calls) == 2
+    new = admin.get('/api/firmware/inventory').json()['items'][0]
+    assert not new['daily']
+    assert admin.put(path + 'daily', json=change).status_code == 409
+    assert admin.put(path + 'daily', json=dict(change, scope=new['scope'])).status_code == 200
+    report = collect(monkeypatch, **{'get-devices': (DEVICES, '', 0), 'get-updates': (UPDATES, '', 0)})
+    monkeypatch.setattr(ssh, 'call', lambda *args, **kw: report)
+    evidence.daily_check(host_id)
+    assert admin.get(path + 'history').json()['items'][0]['outcome'] == 'ok'
+    assert admin.get(path + 'snapshot').json()['summary']['statuses']['update_available'] == 1
+    monkeypatch.setattr(ssh, 'call', broken)
+    assert admin.put(path + 'daily', json={'enabled': False, 'scope': new['scope']}).json() == {'enabled': False}
+    evidence.daily_check(host_id)
+    assert len(calls) == 2
+
+
+def test_daily_only_after_successful_full_poll(admin, monkeypatch):
+    import time
+    from app import worker, firmware_evidence as evidence
+    from app.db import Setting
+    host_id = seed(baseline={'managed': 'digest'})
+    with Session() as s:
+        s.add(Setting(key='agent-status:'+host_id, value={'checked':time.time(), 'state':'current'}))
+        s.commit()
+    calls = []
+    monkeypatch.setattr(worker, 'ingest', lambda *a, **kw: [])
+    monkeypatch.setattr(ssh, 'call', lambda *a, **kw: {})
+    monkeypatch.setattr(evidence, 'daily_check', calls.append)
+    worker.poll_host(host_id, events_only=True)
+    assert not calls
+    worker.poll_host(host_id)
+    assert calls == [host_id]
+    monkeypatch.setattr(worker, 'drain_events', lambda *a, **kw: 'backlog')
+    worker.poll_host(host_id)
+    assert calls == [host_id]

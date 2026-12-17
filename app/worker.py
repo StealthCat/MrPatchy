@@ -586,6 +586,10 @@ def _poll_active_host(host_id,events_only=False):
                 status=s.get(Setting,'agent-status:'+host_id)
                 if not status or time.time()-status.value.get('checked',0)>=300:
                     agent_maintenance.inspect(s,h)
+        if locked and outcome=='caught_up':
+            from . import firmware_evidence
+            try:firmware_evidence.daily_check(host_id)
+            except Exception:log.exception('Daily firmware collection failed')
     finally:
         if locked: lock.release()
     return outcome

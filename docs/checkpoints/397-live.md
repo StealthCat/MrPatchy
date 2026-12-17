@@ -17,7 +17,27 @@ Open **Servers → Firmware** to page through saved summaries for active servers
 
 The additive `host_firmware` table holds one latest snapshot per host plus the latest attempt. A failed device listing retains prior data with a stale warning. An incomplete offer listing is marked stale. So are future observations and those older than seven days. A device ID missing from the previous successful device list is counted only when it disappears from the next listing. The comparison grants no approval to replacement devices. A changed address, port, SSH fingerprint or lifecycle revision hides old evidence. Normalized evidence above 2 MB is refused.
 
-Admin routes include GET `/api/firmware/inventory?offset=0&limit=20` (limit 1–100) and GET or POST `/api/hosts/{host_id}/firmware/snapshot`. POST records the attempt outcome even on transport failure. Check `outcome`, `stale` and `collected` before interpreting saved results. Collection is explicit. Saved attempts are subject to the history limits below. See [the bridge contract](1959.md).
+Admin routes include GET `/api/firmware/inventory?offset=0&limit=20` (limit 1–100) and GET or POST `/api/hosts/{host_id}/firmware/snapshot`. POST records the attempt outcome even on transport failure. Check `outcome`, `stale` and `collected` before interpreting saved results. Collection is manual unless an administrator enables daily checks. Saved attempts are subject to the history limits below. See [the bridge contract](1959.md).
+
+## Daily collection
+
+In **Servers → Firmware**, select **Enable daily collection** on an active
+server. It starts off. Enabling it authorizes read-only SSH collection on
+this enrollment. It does not refresh the catalog or authorize updates.
+Choose **Disable daily collection** to stop future checks. Changes and
+attempt results are audited. Changing the connection or enrollment
+identity invalidates the saved opt-in.
+
+The worker checks eligibility after a successful full poll has drained
+pending events. It requires an online server, a managed baseline, no
+integrity findings, no quarantine and the host lock. Each worker allows
+one daily collection at a time without queuing requests. A busy server
+waits for a later poll. A recorded manual or automatic attempt, including
+a failure, defers automatic collection for 24 hours. Manual collection
+remains available. An unavailable provider never marks the server offline.
+
+Administrators can PUT `enabled` (boolean) and the matching `scope` value
+from the fleet inventory to `/api/hosts/{host_id}/firmware/daily`.
 
 ## Observation history
 
@@ -28,7 +48,7 @@ list of its own. An incomplete update check can still have device evidence.
 The freshness warning uses the original observation time and outcome.
 Viewing history does not contact the server.
 
-Each explicit collection stores one attempt in the additive
+Each manual or scheduled collection stores one attempt in the additive
 `firmware_observation` table. Retention is at most ten attempts per server
 and the configured history duration, enforced by hourly cleanup. The latest
 snapshot remains available separately even when history expires. Previous
@@ -100,5 +120,4 @@ withholds the list. A plugin entry cannot authorize any action.
 The three metadata calls ran without elevated privileges on physical
 x86-64 Ubuntu 26.04 with fwupd 2.1.6 active. Build, library and daemon
 versions matched and all 145 plugin records passed validation. This
-observation describes one platform. Periodic collection and broader device
-acceptance remain open.
+observation describes one platform. Broader device acceptance remains open.

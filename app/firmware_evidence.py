@@ -2,12 +2,13 @@
 import hashlib
 import json
 import time
+import threading
 from collections import Counter
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import load_only
 
-from .db import FirmwareObservation, Host, HostFirmware
+from .db import FirmwareObservation, Host, HostFirmware, Session, Setting, audit
 from .firmware_inventory import DEFAULT_MAX_AGE, reconcile_disconnected
 
 MAX_BYTES = 2_000_000
@@ -105,6 +106,61 @@ def describe(host, row, now):
             'collected': row.collected or None, 'stale': not fresh, 'summary': row.summary}
 
 
+DAILY_INTERVAL = 86400
+_daily_slot = threading.BoundedSemaphore(1)
+
+
+def daily_key(host_id):
+    return 'firmware-daily:' + host_id
+
+
+def enabled(host, value):
+    return isinstance(value, dict) and value.get('enabled') is True and value.get('scope') == scope(host)
+
+
+def daily_check(host_id):
+    """Only after a successful full poll, with host lock and lifecycle guard held."""
+    from . import firmware_collection, host_lifecycle, operations, ssh
+    if not _daily_slot.acquire(False):
+        return
+    try:
+        started = time.time()
+        with Session() as s:
+            setting = s.get(Setting, daily_key(host_id))
+            if not setting:
+                return
+            host = s.get(Host, host_id)
+            if (not host_lifecycle.active(host) or not enabled(host, setting.value)
+                    or host.state != 'online' or not host.baseline or host.integrity
+                    or operations.host_quarantined(s, host_id)):
+                return
+            key = scope(host)
+            last = s.scalar(select(HostFirmware.attempted).where(
+                HostFirmware.host_id == host_id, HostFirmware.scope == key))
+            if last is not None and started - last < DAILY_INTERVAL:
+                return
+            s.expunge(host)
+        try:
+            raw = ssh.call(host, dict(firmware_collection.REQUEST), timeout=firmware_collection.TIMEOUT,
+                           lifecycle_blocking=False)
+            result = firmware_collection.summarize(raw)
+        except (host_lifecycle.Busy, host_lifecycle.Inactive):
+            return
+        except Exception:
+            result = None
+        with Session() as s:
+            host = s.get(Host, host_id, with_for_update=True)
+            setting = s.get(Setting, daily_key(host_id))
+            if (not host_lifecycle.active(host) or scope(host) != key or not setting
+                    or not enabled(host, setting.value) or operations.host_quarantined(s, host_id)):
+                return
+            record_attempt(s, host, result, started)
+            audit(s, 'daily firmware snapshot', host_id + ' ' + s.get(HostFirmware, host_id).outcome)
+            s.commit()
+    finally:
+        _daily_slot.release()
+
+
 def fleet(session, offset, limit):
     # Never load multi-megabyte device reports for the list.
     query = (select(Host, HostFirmware).outerjoin(HostFirmware, Host.id == HostFirmware.host_id)
@@ -115,7 +171,11 @@ def fleet(session, offset, limit):
              .order_by(Host.name, Host.id).offset(offset).limit(limit + 1))
     rows = session.execute(query).all()
     now = time.time()
-    return {'items': [describe(h, r, now) for h, r in rows[:limit]], 'more': len(rows) > limit}
+    settings = dict(session.execute(select(Setting.key, Setting.value).where(
+        Setting.key.in_([daily_key(h.id) for h, _ in rows[:limit]]))).all())
+    return {'items': [{**describe(h, r, now), 'scope': scope(h),
+                       'daily': enabled(h, settings.get(daily_key(h.id)))}
+                      for h, r in rows[:limit]], 'more': len(rows) > limit}
 
 
 def snapshot(session, host):

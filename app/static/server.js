@@ -7,7 +7,7 @@ async function fleetFirmware(offset=0){
   const page=await api('/firmware/inventory?limit=20&offset='+offset);
   if(!request.active()||!$('#modal').open)return;
   body.innerHTML=`<section class="firmware-inventory">
-   <p class="help">Active servers · Saved snapshots only. Collect contacts one server and saves its device list and cached offers. It does not refresh catalogs or install firmware.</p>
+   <p class="help">Active servers · Saved snapshots only. Collect contacts one server and saves its device list and cached offers. Daily collection checks cached offers after a successful full poll, at most once every 24 hours. Neither action refreshes catalogs or installs firmware.</p>
    <div id="firmware-rows"></div>
    <div class="actions"><button id="firmware-prev" ${offset?'':'disabled'}>Previous</button>
    <span>Page ${offset/20+1}</span><button id="firmware-next" ${page.more?'':'disabled'}>Next</button></div></section>`;
@@ -18,7 +18,7 @@ async function fleetFirmware(offset=0){
    row.className='card';
    row.innerHTML=`<strong>${esc(item.name)}</strong> · ${esc(item.outcome.replaceAll('_',' '))}
     ${item.collected?`<p>${item.stale?'Stale · ':''}${date(item.collected)} · ${item.summary.devices} devices · ${stats.update_available||0} with updates · ${stats.pending_activation||0} pending activation · ${item.summary.missing_since_previous} missing since previous check</p>`:''}
-    <div class="actions"><button class="view" ${item.collected?'':'disabled'}>View saved</button><button class="history">History</button><button class="collect">Collect</button></div>`;
+    <div class="actions"><button class="view" ${item.collected?'':'disabled'}>View saved</button><button class="history">History</button><button class="collect">Collect</button><button class="daily">${item.daily?'Disable daily collection':'Enable daily collection'}</button></div>`;
    async function open(collect){
     const buttons=row.querySelectorAll('button');
     for(const b of buttons)b.disabled=true;
@@ -31,12 +31,24 @@ async function fleetFirmware(offset=0){
     finally{
      button.textContent=label;
      row.querySelector('.history').disabled=false;
+     row.querySelector('.daily').disabled=false;
      row.querySelector('.collect').disabled=false;
      row.querySelector('.view').disabled=!item.collected;
     }
    }
    row.querySelector('.view').onclick=()=>open(false);
    row.querySelector('.history').onclick=()=>firmwareHistory({id:item.host_id,name:item.name},offset);
+   row.querySelector('.daily').onclick=async()=>{
+    const button=row.querySelector('.daily');
+    button.disabled=true;
+    try{
+     const result=await api('/hosts/'+encodeURIComponent(item.host_id)+'/firmware/daily','PUT',{enabled:!item.daily,scope:item.scope});
+     if(!request.active()||!$('#modal').open)return;
+     item.daily=result.enabled;
+     button.textContent=item.daily?'Disable daily collection':'Enable daily collection';
+    }catch(error){request.error(error);}
+    finally{button.disabled=false;}
+   };
    row.querySelector('.collect').onclick=()=>open(true);
    rows.append(row);
   }
