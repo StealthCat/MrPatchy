@@ -126,6 +126,25 @@ def test_unavailable_verifier_fails_closed(keys, monkeypatch):
     assert check.verify(META, jcat(sig), 'firmware.xml', pin) == {'status': 'verifier_unavailable'}
 
 
+@pytest.mark.parametrize('reason,status', [
+    (b':CMS_SignerInfo_verify_content:messagedigest attribute wrong length:', 'invalid_signed_digest_length'),
+    (b':unrelated:messagedigest attribute wrong length:', 'verification_failed'),
+    (b'', 'verification_failed'),
+])
+def test_preview_limits_openssl_diagnostics(keys, tmp_path, monkeypatch, capsys, reason, status):
+    signer, sig, _, _ = keys
+    path = archive(tmp_path, jcat(sig), META)
+    monkeypatch.setattr(sys, 'argv', ['preview', str(path), '--metadata-signer', str(signer)])
+    monkeypatch.setattr(subprocess, 'run', lambda cmd, **kw: subprocess.CompletedProcess(
+        cmd, 4, stderr=b'private diagnostic' + reason))
+    assert reader.main() == 2
+    captured = capsys.readouterr()
+    assert 'private diagnostic' not in captured.out + captured.err
+    result = json.loads(captured.out)
+    assert result['metadata_signature'] == {'status': status}
+    assert not result['signature_verified'] and not result['staging_authorized']
+
+
 def dual(first, second, digest=sha(META)):
     blobs = [{'Kind': 4, 'Flags': 1, 'Data': 'a' * 40},
              {'Kind': 1, 'Flags': 1, 'Data': digest},
