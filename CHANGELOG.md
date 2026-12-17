@@ -1,3 +1,7 @@
+## 1.317.1 — 2026-12-17
+
+1. [PR #3269](https://github.com/StealthCat/MrPatchy/pull/3269) — Reject malformed firmware trust policies and invalid verification times. Explicitly empty allowlists approve no matches.
+
 ## 1.317.0 — 2026-12-17
 
 1. [PR #3266](https://github.com/StealthCat/MrPatchy/pull/3266) — Invalidate firmware plan approvals when inventory, release details, trust policy or requirements change. Previous plan IDs require fresh review.
