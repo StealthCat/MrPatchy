@@ -1,3 +1,7 @@
+## 1.323.1 — 2026-12-17
+
+1. [PR #3300](https://github.com/StealthCat/MrPatchy/pull/3300) — Reject ambiguous catalog names and malformed PKCS7 blocks in offline firmware previews.
+
 ## 1.323.0 — 2026-12-17
 
 1. [PR #3298](https://github.com/StealthCat/MrPatchy/pull/3298) — Filter known firmware and microcode packages in the existing package review.
