@@ -1,3 +1,7 @@
+## 1.318.2 — 2026-12-17
+
+1. [PR #3276](https://github.com/StealthCat/MrPatchy/pull/3276) — Respect supplied execution access when evaluating autofs program maps. Record native Ubuntu comparisons under different privileges.
+
 ## 1.318.1 — 2026-12-17
 
 1. [PR #3274](https://github.com/StealthCat/MrPatchy/pull/3274) — Reconcile startup records with firmware tables, worker registration and the legacy AI settings migration. The startup checks remain unchanged.
