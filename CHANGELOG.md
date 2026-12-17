@@ -1,3 +1,7 @@
+## 1.309.0 — 2026-12-17
+
+1. [PR #3239](https://github.com/StealthCat/MrPatchy/pull/3239) — Allow administrators to enable daily firmware inventory per server. Collection waits for a successful full poll and uses cached offers without refreshing metadata.
+
 ## 1.308.0 — 2026-12-17
 
 1. [PR #3237](https://github.com/StealthCat/MrPatchy/pull/3237) — Save up to ten firmware collection attempts per server and browse them without making a new connection. History respects the configured retention period and changes to enrollment identity.
