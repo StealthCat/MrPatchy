@@ -9,6 +9,7 @@ It performs no I/O, persistence, refresh, staging or installation.
 """
 from __future__ import annotations
 
+import re
 import time
 from collections import Counter
 from typing import Any
@@ -16,7 +17,7 @@ from typing import Any
 from . import firmware_inventory
 
 REQUEST = {'action': 'firmware-inventory'}
-# Two bounded 30-second listings on the target, plus transport overhead.
+# Two 30-second listings, up to 14 seconds of local context checks and transport overhead.
 TIMEOUT = 90
 SECTION_STATUSES = (
     'ok', 'nothing_to_do', 'permission_denied', 'daemon_unavailable', 'timeout',
@@ -87,6 +88,22 @@ def _consistent(devices, updates):
     return True
 
 
+def _context(raw):
+    if not isinstance(raw, dict) or type(raw.get('version')) is not int or raw['version'] != 1:
+        return None
+    result = {'version': 1}
+    for key in ('id', 'version_id', 'architecture'):
+        value = raw.get(key)
+        pattern = r'[a-zA-Z0-9_][-a-zA-Z0-9_]{0,31}' if key == 'architecture' else r'[a-z0-9][a-z0-9._-]{0,47}'
+        if isinstance(value, str) and re.fullmatch(pattern, value):
+            result[key] = value
+    if raw.get('service') in ('masked', 'not-found', 'active', 'inactive', 'failed', 'activating', 'deactivating'):
+        result['service'] = raw['service']
+    if raw.get('environment') in ('container', 'vm', 'none_detected'):
+        result['environment'] = raw['environment']
+    return result
+
+
 def _operation_checks(devices, updates, classification):
     """Receipt-time observations, never an authorization or a declaration of freshness."""
     checks = {op: 'not_probed' if supported else 'unsupported'
@@ -139,6 +156,7 @@ def summarize(report: Any, *, now: float | None = None) -> dict[str, Any]:
             release['uri'] = None
     return {
         'provider': 'fwupd',
+        'context': _context(report.get('context')) if tool_present is not None else None,
         'observed_at': now,
         'collection': {
             'status': status,

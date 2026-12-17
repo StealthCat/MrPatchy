@@ -3,12 +3,12 @@ module.exports=async page=>{
  const id=await page.evaluate(async()=>(await(await fetch('/api/hosts')).json())[0].id);
  const path='**/api/hosts/*/firmware/inventory';
  const release={version:'2.0',remote:'lvfs',urgency:'high',flags:['trusted-metadata'],checksums:['a'.repeat(128)]};
- const device={name:'<img src=x>',version:'1.0',flags:[],guids:[],available_releases:[release],status:'update_available',releases:[{version:'9.99'}]};
+ const device={plugin:'uefi_capsule',name:'<img src=x>',version:'1.0',flags:[],guids:[],available_releases:[release],status:'update_available',releases:[{version:'9.99'}]};
  let calls=0;
  const handler=route=>{
   assert.equal(route.request().method(),'GET');
   calls++;
-  return route.fulfill({json:{observed_at:1800000000,operation_checks:{version:1,operations:{enumerate:'ok',discover:'ok'}},collection:calls===1?{}:{reason:'fwupdmgr is not installed'},classification:{devices:calls===1?[device,{...device,status:'pending_activation',update_state:'needs-reboot',available_releases:[]}]:[]}}});
+  return route.fulfill({json:{observed_at:1800000000,context:{version:1,id:'ubuntu',version_id:'26.04',architecture:'x86_64',environment:'container',service:'inactive'},operation_checks:{version:1,operations:{enumerate:'ok',discover:'ok'}},collection:calls===1?{}:{reason:'fwupdmgr is not installed'},classification:{devices:calls===1?[device,{...device,status:'pending_activation',update_state:'needs-reboot',available_releases:[]}]:[]}}});
  };
  await page.route(path,handler);
  try{
@@ -19,6 +19,9 @@ module.exports=async page=>{
   const body=page.locator('#modal-body');
   await body.getByText('Operation checks at collection').click();
   assert.match(await body.innerText(),/Cached updates · Listing received/);
+  assert.match(await body.innerText(),/ubuntu 26.04 · x86_64 · Container/);
+  assert.match(await body.innerText(),/fwupd service before collection · inactive/);
+  assert.match(await body.innerText(),/Device plugins · uefi_capsule/);
   assert.equal(calls,1);
   await body.getByText('Release details').click();
   assert.match(await body.innerText(),/2\.0 · lvfs · high urgency/);

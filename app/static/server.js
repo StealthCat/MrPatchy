@@ -83,7 +83,11 @@ async function serverFirmware(host,saved=null,offset=0){
   function operationChecks(){
    const checks=result.operation_checks;
    if(checks?.version!==1||!checks.operations)return '<p class="help">Operation checks unavailable for this observation.</p>';
-   const ops=checks.operations;
+   const ops=checks.operations,ctx=result.context;
+   const environments={container:'Container',vm:'Virtual machine',none_detected:'No virtualization detected'};
+   const plugins=[...new Set(devices.map(d=>d.plugin).filter(Boolean))].sort();
+   const platform=ctx?.version===1?`<p>${esc([ctx.id,ctx.version_id].filter(Boolean).join(' ')||'Unknown OS')} · ${esc(ctx.architecture||'Unknown architecture')} · ${Object.hasOwn(environments,ctx.environment)?environments[ctx.environment]:'Unknown environment'}</p>
+    <p>fwupd service before collection · ${esc(ctx.service||'Unknown')}</p>`:'<p>Platform details unavailable for this observation.</p>';
    const states={ok:'Listing received',empty:'Empty listing',missing_tool:'Tool missing',permission_denied:'Permission denied',
     daemon_unavailable:'Service unavailable',not_collected:'Not run',nothing_to_do:'No listing returned',
     incomplete_inventory:'Incomplete device identities',inconsistent:'Listings disagree',timeout:'Timed out',
@@ -91,6 +95,8 @@ async function serverFirmware(host,saved=null,offset=0){
     empty_output:'No output',failed:'Failed'};
    const label=op=>Object.hasOwn(states,ops[op])?states[ops[op]]:'Unknown';
    return `<details><summary>Operation checks at collection</summary>
+    ${platform}
+    <p>Device plugins · ${esc(plugins.join(', ')||'None reported')}</p>
     <p>Device inventory · ${label('enumerate')}<br>Cached updates · ${label('discover')}</p>
     <p class="help">History and operation status were not checked. This view cannot stage or install updates.</p></details>`;
   }
