@@ -69,6 +69,33 @@ def test_unknown_fields_ignored_and_bounds_applied():
     assert fw.normalize_release({'Summary': 'no version'}) is None
 
 
+def test_incomplete_or_ambiguous_inventory_never_looks_current():
+    current = dev(Releases=[{'Version': '1.0'}])
+    for rows in ([current, current], [current, None], [dev(DeviceId=None)], [dev(DeviceId=' abc')],
+                 [dev(Releases=[{'Version': '1.0'}, {}])], [dev(Releases=None)],
+                 [dev(Releases=[{'Version': '1.0'}] * (fw.MAX_RELEASES + 1))],
+                 [dev(DeviceId=str(i)) for i in range(fw.MAX_DEVICES + 1)]):
+        state = classify(result(rows, updates={'Devices': []}))
+        assert state['status'] == 'collection_failed'
+        assert all(row['status'] == 'collection_failed' for row in state['devices'])
+
+
+def test_invalid_offers_cannot_overwrite_or_hide_updates():
+    current = dev(Releases=[{'Version': '1.0'}])
+    offer = dev(Releases=[{'Version': '2.0'}])
+    blocked = dev(Releases=[{'Version': '2.0', 'Flags': ['blocked-version']}])
+    for rows in ([offer, blocked], [blocked, offer], [offer, None], [offer, dev()],
+                 [dict(offer, DeviceId=None)], [dict(offer, DeviceId='other')],
+                 [dict(offer, Releases=[{'Version': '2', 'Flags': ['safe'] * 64 + ['blocked-version']}])],
+                 [dict(offer, Releases=[{'Version': '2', 'ReleaseId': 'x' * (fw.MAX_TEXT + 1)}])],
+                 [dict(offer, Version='0.8')], [dict(offer, Guid=['unrelated'])],
+                 [dict(offer, Releases=[{}, {'Version': '2.0'}])],
+                 [dict(offer, Releases=[{'Version': '2.0'}] * (fw.MAX_RELEASES + 1))]):
+        state = classify(result([current], updates={'Devices': rows}))
+        assert state['status'] == 'stale_unknown'
+        assert state['devices'][0]['available_releases'] == []
+
+
 def test_serial_redacted_by_default():
     assert 'serial' not in fw.normalize_device(dev())
     assert fw.normalize_device(dev(), include_private=True)['serial'] == 'SN123'

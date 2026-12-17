@@ -1,3 +1,7 @@
+## 1.318.5 — 2026-12-17
+
+1. [PR #3284](https://github.com/StealthCat/MrPatchy/pull/3284) — Reject ambiguous firmware inventory and count both copies of duplicate device IDs as unknown in compliance reports.
+
 ## 1.318.4 — 2026-12-17
 
 1. [PR #3280](https://github.com/StealthCat/MrPatchy/pull/3280) — Require firmware plans and rechecks to match a unique provider offer for the selected device and artifact.

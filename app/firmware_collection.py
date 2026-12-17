@@ -86,9 +86,7 @@ def _consistent(devices, updates):
             return False
         seen.add(key)
         current = indexed[key]
-        if any(candidate[k] and current[k] and candidate[k] != current[k] for k in ('plugin', 'version', 'parent_id')):
-            return False
-        if candidate['guids'] and current['guids'] and set(candidate['guids']).isdisjoint(current['guids']):
+        if firmware_inventory.identity_conflicts(current, candidate):
             return False
     return True
 

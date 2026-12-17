@@ -175,6 +175,8 @@ def normalize_device(raw: Any, *, include_private: bool = False) -> dict[str, An
     malformed = raw_releases is not None and not isinstance(raw_releases, list)
     releases = [] if malformed else [
         r for r in (normalize_release(x) for x in (raw_releases or [])[:MAX_RELEASES]) if r]
+    if 'Releases' in raw and (not isinstance(raw_releases, list) or len(releases) != len(raw_releases)):
+        malformed = True
     device = {
         'device_id': device_id,
         'guids': guids,
@@ -210,7 +212,27 @@ def _device_list(payload: Any, *, include_private: bool = False) -> list[dict[st
         return None
     devices = [d for d in (normalize_device(x, include_private=include_private)
                for x in payload['Devices'][:MAX_DEVICES]) if d]
+    if len(devices) != len(payload['Devices']):
+        for device in devices:
+            device['malformed'] = True
+        return devices or None
+    from target.bridge import firmware_listing_in_bounds
+    seen = {}
+    for device, raw in zip(devices, payload['Devices']):
+        key = device['device_id']
+        if not key or raw.get('DeviceId') != key or key in seen or not firmware_listing_in_bounds([raw]):
+            device['malformed'] = True
+            if key in seen:
+                seen[key]['malformed'] = True
+        seen[key] = device
     return devices
+
+
+def identity_conflicts(current, candidate) -> bool:
+    """Compare common fields after matching by device ID."""
+    return (any(candidate[k] and current[k] and candidate[k] != current[k]
+                for k in ('plugin', 'version', 'parent_id'))
+            or bool(candidate['guids'] and current['guids'] and set(candidate['guids']).isdisjoint(current['guids'])))
 
 
 def classify_collection(result: Any, *, now: float | None = None,
@@ -244,23 +266,34 @@ def classify_collection(result: Any, *, now: float | None = None,
         return {'status': 'no_vendor_support', 'devices': [],
                 'reason': 'no firmware-capable devices reported'}
     observed = result.get('observed_at')
-    fresh = isinstance(observed, (int, float)) and 0 <= now - observed <= max_age
+    fresh = type(observed) in (int, float) and 0 <= now - observed <= max_age
     updates = result.get('updates')
     updates_known = updates is not None
     update_ids = {}
+    unmatched = False
     if updates_known:
         listed = _device_list(updates)
-        if listed is None or any(dev['malformed'] for dev in listed):
+        if listed is None:
             updates_known = False
         else:
+            indexed = {d['device_id']: d for d in devices}
             for dev in listed:
+                current = indexed.get(dev['device_id'])
+                if not current and dev['device_id']:
+                    # Unmatched rows cannot establish that an unlisted device is current.
+                    unmatched = True
+                    continue
+                if not current or dev['malformed'] or identity_conflicts(current, dev):
+                    updates_known = False
+                    break
                 update_ids[dev['device_id']] = dev['releases']
     refreshed = result.get('catalog_refreshed_at')
-    catalog_fresh = isinstance(refreshed, (int, float)) and 0 <= now - refreshed <= max_age
+    catalog_fresh = type(refreshed) in (int, float) and 0 <= now - refreshed <= max_age
     out = []
     for dev in devices:
         candidates = update_ids.get(dev['device_id'], []) if updates_known else []
-        status = classify_device(dev, candidates, fresh=fresh, updates_known=updates_known,
+        status = classify_device(dev, candidates, fresh=fresh,
+                                 updates_known=updates_known and (not unmatched or bool(candidates)),
                                  catalog_fresh=catalog_fresh)
         out.append({**dev, 'status': status, 'available_releases': candidates
                     if status in ('update_available', 'blocked_requirements') else []})
