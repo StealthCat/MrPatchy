@@ -42,6 +42,14 @@ module.exports=async(page,host)=>{
   assert.equal(await page.evaluate(()=>window.patchInjected),undefined,'recorded text was interpreted as markup');
   assert.equal(await page.locator('[data-patch-attention] img, [data-fleet-patching] img').count(),0);
 
+  // A failure outside the first results page must still reach the server.
+  body={items:[{...item,host_id:'first'}],total:2,more:1};
+  const second=r=>r.fulfill({json:{items:[item],total:2,more:0}});
+  await page.route('**/api/patch-attention?offset=1',second);
+  try{
+   await go('#servers/'+host);
+   await page.locator('[data-patch-attention="failed"]').waitFor();
+  }finally{await page.unroute('**/api/patch-attention?offset=1',second);}
   // A clean fleet says so; a server page shows no notice.
   body={items:[],total:0,more:0};
   await go('#overview');await page.locator('[data-fleet-patching="ok"]').waitFor();

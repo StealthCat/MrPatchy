@@ -89,7 +89,7 @@ def latest_runs(s, scope):
             for host_id, run_id, state, due, job_id, schedule_id in rows}
 
 
-def current(s, scope, limit=LIMIT):
+def current(s, scope, limit=LIMIT, *, offset=0):
     """Servers in ``scope`` (a select of host ids) whose newest finished patch outcome needs attention."""
     jobs, runs = latest_jobs(s, scope), latest_runs(s, scope)
     chosen = {}
@@ -104,7 +104,7 @@ def current(s, scope, limit=LIMIT):
         return {'items': [], 'total': 0, 'more': 0}
     names = dict(s.execute(select(Host.id, Host.name).where(Host.id.in_(list(chosen)))).all())
     ordered = sorted(chosen, key=lambda host_id: (-chosen[host_id]['at'], names.get(host_id, ''), host_id))
-    shown = ordered[:limit]
+    shown = ordered[offset:offset + limit]
     job_ids = [chosen[h]['job_id'] for h in shown if not chosen[h]['run_id']]
     run_ids = [chosen[h]['run_id'] for h in shown if chosen[h]['run_id']]
     outputs = dict(s.execute(select(Job.id, tail(Job.output)).where(Job.id.in_(job_ids))).all()) if job_ids else {}
@@ -127,4 +127,4 @@ def current(s, scope, limit=LIMIT):
             'schedule_id': schedule_id, 'schedule_name': schedules.get(schedule_id, ''),
             'job_id': entry['job_id'], 'summary': summary(entry['state'], detail),
             'detail': detail or 'No reason was recorded for this attempt.', 'units': units(detail)})
-    return {'items': items, 'total': len(ordered), 'more': len(ordered) - len(shown)}
+    return {'items': items, 'total': len(ordered), 'more': max(0, len(ordered) - offset - len(shown))}

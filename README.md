@@ -319,6 +319,8 @@ Update-score eligibility is read in bounded ordered chunks, and candidate discov
 
 ## Scheduled and out-of-cycle patching
 
+The dashboard and server page flag the latest failed, blocked or missed patch attempt and show its recorded reason. A later completed attempt or a scheduled check that finds no updates clears the notice.
+
 Administrators can open **Patch schedules → Patch readiness** to review server blockers, historical installation times, recovery evidence, queue and scheduler performance, and daily compliance trends. Schedule review shows conflicts over the next 62 days. Missed start windows appear in administrator notifications. Paused or deferred queued AI plans no longer delay scheduled patches. Active work and recovery holds still apply. See [patch readiness and restore checks](docs/PATCH_READINESS.md) for scoring and sampling details.
 
 Open **Patch schedules** in the main menu to configure daily, weekly or monthly patching for all configured servers (including future enrollments) or a selected group. Set an IANA timezone, start time, allowed start-window length and regular priorities. The month calendar and hourly day view show upcoming windows and recorded urgent runs; times in the calendar use your browser’s timezone. Administrators can also manage stored package patch deferrals in **Patch schedules → Package deferrals**, with expiry and review history; these records do not change dispatch.

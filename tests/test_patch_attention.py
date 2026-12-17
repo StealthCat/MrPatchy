@@ -110,6 +110,20 @@ def test_disabled_and_deleted_servers_are_excluded(admin):
     assert set(items(admin)) == {'on'}
 
 
+def test_restricted_scope_filters_before_pagination(admin, monkeypatch):
+    from app.main import app, viewer_user
+    with Session() as s:
+        for i in range(3):
+            host(s, str(i))
+            job(s, 'job-' + str(i), str(i), 'failed', 100 + i, 'reason-' + str(i))
+        s.commit()
+    monkeypatch.setitem(app.dependency_overrides, viewer_user, lambda: {'role': 'viewer', 'service_hosts': ['0']})
+    assert set(items(admin)) == {'0'}
+    assert admin.get('/api/patch-attention?offset=1').json() == {'items': [], 'total': 1, 'more': 0}
+    monkeypatch.setitem(app.dependency_overrides, viewer_user, lambda: {'role': 'viewer', 'service_hosts': []})
+    assert items(admin) == {}
+
+
 def test_listing_is_bounded_and_counts_the_rest(admin):
     with Session() as s:
         for index in range(5):
@@ -117,6 +131,11 @@ def test_listing_is_bounded_and_counts_the_rest(admin):
         s.commit()
         result = patch_attention.current(s, patch_attention.select(Host.id), limit=2)
     assert result['total'] == 5 and result['more'] == 3
+    last = admin.get('/api/patch-attention?offset=4').json()
+    assert last['total'] == 5 and last['more'] == 0
+    assert [item['host_id'] for item in last['items']] == ['h0']
+    assert admin.get('/api/patch-attention?offset=6').json() == {'items': [], 'total': 5, 'more': 0}
+    assert admin.get('/api/patch-attention?offset=-1').status_code == 422
     assert [item['host_id'] for item in result['items']] == ['h4', 'h3']
     assert all(len(item['detail']) == 1000 and item['detail'].endswith('END') for item in result['items'])
 

@@ -89,7 +89,7 @@ async function render(){
  if(requested.startsWith('servers/'))requested='servers';
  if(!['files','security','overview','servers','packages','updates','repositories','investigations','triage-queue','activity','schedules','settings','history','users','ai-logs','notifications'].includes(requested))requested='overview';
  try{
-  const [me,list,patching]=await Promise.all([api('/identity'),api('/hosts'),api('/patch-attention').catch(()=>null)]);
+  const [me,list,patching]=await Promise.all([api('/identity'),api('/hosts'),['overview','servers'].includes(requested)?loadPatchAttention(revision).catch(()=>null):null]);
   if(revision!==renderRevision)return;
   setPatchAttention(patching);
   currentUser=me;document.body.dataset.role=me.role;hosts=list;
@@ -203,6 +203,21 @@ function appCoverageSummary(workloads,python,hostRows){
 // Fleet contact is an observation, never a component readiness or protection claim.
 // Newest finished patch outcome per server that needs attention (#3283). Read-only; null when it could not be loaded.
 let patchAttention=new Map(),patchAttentionState=null;
+async function loadPatchAttention(revision){
+ const first=await api('/patch-attention');
+ if(!first.more)return first;
+ const items=[...first.items];
+ // Bound follow-up requests by the original count. A moving fleet can
+ // otherwise duplicate or omit a server while the pages load.
+ while(items.length<first.total){
+  if(revision!==renderRevision||!items.length)return null;
+  const next=await api('/patch-attention?offset='+items.length);
+  if(next.total!==first.total||!next.items.length)return null;
+  items.push(...next.items);
+ }
+ if(items.length!==first.total||new Set(items.map(item=>item.host_id)).size!==first.total)return null;
+ return {items,total:first.total,more:0};
+}
 function setPatchAttention(data){
  const valid=data&&Array.isArray(data.items);
  patchAttentionState=valid?{total:Number.isSafeInteger(data.total)?data.total:data.items.length,more:Number.isSafeInteger(data.more)?data.more:0}:null;
@@ -233,7 +248,7 @@ function patchAttentionCard(snapshot){
  const known=new Map(snapshot.map(host=>[host.id,host])),rows=[...patchAttention.values()].filter(item=>known.has(item.host_id));
  if(!rows.length)return '<section class="card fleet-reading" data-fleet-patching="ok"><h2>Patching attention</h2><p class="help">No enabled server has a failed, blocked or missed patch attempt as its latest recorded outcome.</p></section>';
  const total=Math.max(patchAttentionState.total,rows.length);
- return `<section class="card fleet-reading" data-fleet-patching="review"><div class="card-head"><h2>Patching attention</h2><span class="badge warning">${esc(total)} server${total===1?'':'s'}</span></div><p class="help">Servers whose latest recorded patch attempt failed, was blocked or was missed. They are not receiving updates until this is resolved.</p><ul class="fleet-patching-list">${rows.slice(0,8).map(item=>`<li><a href="${serverLink(item.host_id)}">${esc(known.get(item.host_id).name)}</a> ${badge(item.state)} <span>${esc(item.summary)}</span> <span class="help">${esc(patchAttentionSource(item))} · ${date(item.at)}</span></li>`).join('')}</ul>${total>8?`<p class="help">${esc(total-8)} more server(s) not listed. <a class="mint" href="#overview/review">Review all →</a></p>`:''}</section>`;
+ return `<section class="card fleet-reading" data-fleet-patching="review"><div class="card-head"><h2>Patching attention</h2><span class="badge warning">${esc(total)} server${total===1?'':'s'}</span></div><p class="help">Servers whose latest recorded patch attempt failed, was blocked or was missed. Review the recorded reason before retrying.</p><ul class="fleet-patching-list">${rows.slice(0,8).map(item=>`<li><a href="${serverLink(item.host_id)}">${esc(known.get(item.host_id).name)}</a> ${badge(item.state)} <span>${esc(item.summary)}</span> <span class="help">${esc(patchAttentionSource(item))} · ${date(item.at)}</span></li>`).join('')}</ul>${total>8?`<p class="help">${esc(total-8)} more server(s) not listed. <a class="mint" href="#overview/review">Review all →</a></p>`:''}</section>`;
 }
 async function overview(revision=renderRevision){
  let requested=location.hash.slice(1)||'overview';
