@@ -1,3 +1,7 @@
+## 1.318.0 — 2026-12-17
+
+1. [PR #3272](https://github.com/StealthCat/MrPatchy/pull/3272) — Show the automount source order in Startup Files. Updated agents report recognized sources without reading named maps.
+
 ## 1.317.1 — 2026-12-17
 
 1. [PR #3269](https://github.com/StealthCat/MrPatchy/pull/3269) — Reject malformed firmware trust policies and invalid verification times. Explicitly empty allowlists approve no matches.
