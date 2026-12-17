@@ -307,6 +307,7 @@ def test_api_refuses_disabled_and_deleted_servers(admin, monkeypatch, state):
     monkeypatch.setattr(ssh, 'call', lambda *a, **k: pytest.fail('inactive servers are never contacted'))
     response = admin.get(f'/api/hosts/{host_id}/firmware/inventory')
     assert response.status_code == 409
+    assert admin.get(f'/api/hosts/{host_id}/firmware/history').status_code == 409
     assert admin.get(f'/api/hosts/{host_id}/firmware/snapshot').status_code == 409
     assert admin.post(f'/api/hosts/{host_id}/firmware/snapshot').status_code == 409
     assert not admin.get('/api/firmware/inventory').json()['items']
@@ -322,6 +323,7 @@ def test_api_requires_administrator(admin, monkeypatch, role):
     assert admin.post('/api/login', json={'username': 'fw-reader', 'password': 'firmware-test-password-long'}).status_code == 200
     assert admin.get(f'/api/hosts/{host_id}/firmware/inventory').status_code == 403
     assert admin.get('/api/firmware/inventory').status_code == 403
+    assert admin.get(f'/api/hosts/{host_id}/firmware/history').status_code == 403
     assert admin.get(f'/api/hosts/{host_id}/firmware/snapshot').status_code == 403
     assert admin.post(f'/api/hosts/{host_id}/firmware/snapshot').status_code == 403
 
@@ -504,3 +506,64 @@ def test_bad_plugin_evidence_never_hides_devices(monkeypatch, plugins):
         'get-plugins': (json.dumps({'Plugins': plugins}), '', 0)})
     assert report['runtime'] == {'version': 1}
     assert fc.summarize(report)['classification']['status'] == 'update_available'
+
+
+def test_history_is_bounded_passive_and_scoped(admin, monkeypatch):
+    from app import firmware_evidence as evidence
+    from app.db import FirmwareObservation
+    from sqlalchemy import select
+    host_id = seed()
+    seed('other')
+    path = f'/api/hosts/{host_id}/firmware/'
+    history = path + 'history'
+    report = collect(monkeypatch, **{'get-devices': (DEVICES, '', 0), 'get-updates': (UPDATES, '', 0)})
+    calls = []
+    def listing(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError('private transport failure')
+        return report
+    monkeypatch.setattr(ssh, 'call', listing)
+    assert admin.get(history).json()['items'] == []
+    first = admin.post(path + 'snapshot').json()
+    second = admin.post(path + 'snapshot').json()
+    assert second['stale'] and second['evidence'] == first['evidence']
+    page = admin.get(history).json()
+    failed, saved = page['items']
+    assert not failed['summary'] and not failed['collected'] and failed['outcome'] == 'transport_failed'
+    assert all('evidence' not in item for item in page['items'])
+    assert admin.get(history, params={'observation_id': failed['id']}).json()['evidence'] is None
+    key = {'observation_id': saved['id']}
+    detail = admin.get(history, params=key)
+    assert detail.json()['evidence'] == first['evidence']
+    assert 'PF2XYZ01' not in detail.text
+    assert admin.get('/api/hosts/other/firmware/history', params=key).status_code == 404
+    assert len(calls) == 2
+    with Session() as s:
+        h = s.get(Host, host_id)
+        for n in range(evidence.HISTORY_LIMIT):
+            evidence.record_attempt(s, h, None, failed['attempted'] + n + 1)
+        s.commit()
+    assert len(admin.get(history).json()['items']) == page['limit'] == evidence.HISTORY_LIMIT
+    assert admin.get(history, params=key).status_code == 404
+    with Session() as s:
+        h = s.get(Host, host_id)
+        h.fingerprint = 'replaced'
+        s.commit()
+    assert not admin.get(history).json()['items']
+    assert admin.post(path + 'snapshot').status_code == 200
+    with Session() as s:
+        assert len(s.scalars(select(FirmwareObservation).where(FirmwareObservation.host_id == host_id)).all()) == 1
+    from app import worker
+    retained = admin.get(history).json()['items'][0]
+    with Session() as s:
+        worker.prune_history(s, retained['attempted'])
+        s.commit()
+    assert admin.get(history).json()['items'] == [retained]
+    with Session() as s:
+        worker.prune_history(s, retained['attempted'] + 1)
+        s.commit()
+    assert admin.get(history).json()['items'] == []
+    assert admin.get(path + 'snapshot').json()['evidence']
+    assert admin.post(path + 'snapshot').status_code == 200
+    assert admin.get(history, params={'observation_id': retained['id']}).status_code == 404

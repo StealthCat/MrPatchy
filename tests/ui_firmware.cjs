@@ -51,6 +51,26 @@ module.exports=async page=>{
   await page.locator('#fleet-firmware').click();
   await body.getByText(/not collected/).waitFor();
   assert(await body.getByText('View saved').isDisabled());
+  const reads=[],historyRoute='**/api/hosts/*/firmware/history*';
+  const entry={id:3,attempted:1800000000,collected:1800000001,outcome:'ok',summary:{devices:1,statuses:{},missing_since_previous:0}};
+  await page.route(historyRoute,route=>{
+   const detail=route.request().url().endsWith('?observation_id=3');
+   reads.push([route.request().method(),detail]);
+   return route.fulfill({json:detail?{...entry,evidence:{observed_at:1800000001,collection:{},classification:{devices:[device]}}}:
+    {limit:10,items:[{id:4,attempted:1800001000,outcome:'transport_failed',summary:{}},entry]}});
+  });
+  try{
+   await body.getByText('History',{exact:true}).click();
+   await body.getByText(/No device list saved/).waitFor();
+   await body.getByText('View observation').click();
+   await body.getByText(/Historical attempt/).waitFor();
+   assert.equal(await body.locator('img').count(),0);
+   await body.getByText('Back to firmware history').click();
+   await body.getByText('Back to fleet firmware').click();
+   await body.getByText(/not collected/).waitFor();
+   assert.deepEqual(reads,[['GET',false],['GET',true],['GET',false]]);
+   assert.equal(calls,2);
+  }finally{await page.unroute(historyRoute);}
   const methods=[];
   const snapshot='**/api/hosts/*/firmware/snapshot';
   await page.route(snapshot,route=>{

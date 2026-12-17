@@ -2714,6 +2714,17 @@ def firmware_snapshot(host_id:str,user=Depends(admin_user)):
         return firmware_evidence.snapshot(s,host)
 
 
+@app.get('/api/hosts/{host_id}/firmware/history')
+def firmware_history(host_id:str,observation_id:int|None=Query(None,ge=1,le=2147483647),user=Depends(admin_user)):
+    from . import firmware_evidence
+    with Session() as s:
+        host=host_or_404(s,host_id)
+        if not host_lifecycle.active(host):raise HTTPException(409,'Server management is disabled or deleted')
+        result=firmware_evidence.history(s,host,observation_id)
+        if result is None:raise HTTPException(404,'Firmware observation unavailable')
+        return result
+
+
 @app.post('/api/hosts/{host_id}/firmware/snapshot')
 def firmware_snapshot_refresh(host_id:str,user=Depends(admin_user)):
     from . import firmware_collection,firmware_evidence
@@ -2737,7 +2748,7 @@ def firmware_snapshot_refresh(host_id:str,user=Depends(admin_user)):
             host=s.get(Host,host_id,with_for_update=True)
             if not host_lifecycle.active(host) or firmware_evidence.scope(host)!=expected:
                 raise HTTPException(409,'Server identity changed during firmware collection')
-            firmware_evidence.record(s,host,result,started)
+            firmware_evidence.record_attempt(s,host,result,started)
             s.flush()
             snapshot=firmware_evidence.snapshot(s,host)
             audit(s,'firmware snapshot',host_id+' '+snapshot['outcome'])

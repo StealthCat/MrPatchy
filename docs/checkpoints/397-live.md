@@ -17,7 +17,29 @@ Open **Servers → Firmware** to page through saved summaries for active servers
 
 The additive `host_firmware` table holds one latest snapshot per host plus the latest attempt. A failed device listing retains prior data with a stale warning. An incomplete offer listing is marked stale. So are future observations and those older than seven days. A device ID missing from the previous successful device list is counted only when it disappears from the next listing. The comparison grants no approval to replacement devices. A changed address, port, SSH fingerprint or lifecycle revision hides old evidence. Normalized evidence above 2 MB is refused.
 
-Admin routes include GET `/api/firmware/inventory?offset=0&limit=20` (limit 1–100) and GET or POST `/api/hosts/{host_id}/firmware/snapshot`. POST records the attempt outcome even on transport failure. Check `outcome`, `stale` and `collected` before interpreting saved results. There is no periodic collection or long-term history. See [the bridge contract](1959.md).
+Admin routes include GET `/api/firmware/inventory?offset=0&limit=20` (limit 1–100) and GET or POST `/api/hosts/{host_id}/firmware/snapshot`. POST records the attempt outcome even on transport failure. Check `outcome`, `stale` and `collected` before interpreting saved results. Collection is explicit. Saved attempts are subject to the history limits below. See [the bridge contract](1959.md).
+
+## Observation history
+
+In **Servers → Firmware**, open **History** beside a server. The newest
+attempt appears first. Select **View observation** to inspect that attempt's
+device inventory and cached offers. A failed device listing has no device
+list of its own. An incomplete update check can still have device evidence.
+The freshness warning uses the original observation time and outcome.
+Viewing history does not contact the server.
+
+Each explicit collection stores one attempt in the additive
+`firmware_observation` table. Retention is at most ten attempts per server
+and the configured history duration, enforced by hourly cleanup. The latest
+snapshot remains available separately even when history expires. Previous
+snapshots are not backfilled. Replacement enrollment or a changed connection
+identity hides prior observations immediately and removes them on the next
+recorded attempt. This history conveys no approval for operations.
+
+Administrators can list summaries with GET
+`/api/hosts/{host_id}/firmware/history`. Supply `observation_id` on the same
+route for one detailed observation. Requests for another server's evidence
+or an expired record return 404. Disabled or deleted servers cannot be queried.
 
 ## Operation checks at collection
 
@@ -78,5 +100,5 @@ withholds the list. A plugin entry cannot authorize any action.
 The three metadata calls ran without elevated privileges on physical
 x86-64 Ubuntu 26.04 with fwupd 2.1.6 active. Build, library and daemon
 versions matched and all 145 plugin records passed validation. This
-observation describes one platform. Periodic history and broader device
+observation describes one platform. Periodic collection and broader device
 acceptance remain open.
