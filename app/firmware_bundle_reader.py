@@ -74,7 +74,7 @@ def _members(entries):
     return members
 
 
-def _digest(stream, item, boundary):
+def _digest(stream, item, boundary, *, capture=False):
     # Verify the local and central descriptions independently. Reject truncated
     # deflate streams even if their declared prefix happens to match the manifest.
     _require(stream.tell() == item.header_offset)
@@ -86,7 +86,7 @@ def _digest(stream, item, boundary):
     _require(stream.tell() + packed == boundary)
     inflater = zlib.decompressobj(-15) if method == 8 else None
     digest, observed_crc, observed = hashlib.sha256(), 0, 0
-    manifest = bytearray() if item.filename == contract.MANIFEST_NAME else None
+    content = bytearray() if capture or item.filename == contract.MANIFEST_NAME else None
     while packed:
         data = stream.read(min(packed, CHUNK))
         _require(data)
@@ -102,14 +102,33 @@ def _digest(stream, item, boundary):
             _require(observed <= size, 'expanded_size_mismatch')
             digest.update(block)
             observed_crc = zlib.crc32(block, observed_crc)
-            if manifest is not None:
-                manifest.extend(block)
+            if content is not None:
+                content.extend(block)
     _require(not inflater or inflater.eof, 'truncated_stream')
     _require(observed == size and observed_crc == crc, 'integrity_mismatch')
-    return digest.hexdigest(), manifest
+    return digest.hexdigest(), content
 
 
-def inspect_file(path, device_ids=()):
+def _verify_metadata(stream, entries, directory, preview, signer):
+    from . import firmware_catalog_signature as verifier
+    metadata, signature = preview['contents'][:2]
+    if metadata['size'] > verifier.MAX_METADATA or signature['size'] > verifier.MAX_SIGNATURE:
+        return {'status': 'size_limit'}
+    captured = {}
+    for i, item in enumerate(entries):
+        if item.filename not in (metadata['path'], signature['path']):
+            continue
+        end = entries[i+1].header_offset if i+1 < len(entries) else directory
+        stream.seek(item.header_offset)
+        digest, content = _digest(stream, item, end, capture=True)
+        expected = metadata if item.filename == metadata['path'] else signature
+        _require(digest == expected['sha256'], 'archive_changed')
+        captured[item.filename] = content
+    return verifier.verify(captured[metadata['path']], captured[signature['path']],
+                           metadata['path'].rsplit('/', 1)[-1], signer)
+
+
+def inspect_file(path, device_ids=(), *, metadata_signer=None):
     """Return a manifest preview. Invalid archives never produce trust inputs."""
     try:
         _require(hasattr(os, 'O_NOFOLLOW') and hasattr(os, 'O_CLOEXEC'), 'unsupported_platform')
@@ -133,10 +152,13 @@ def inspect_file(path, device_ids=()):
                         digests[item.filename] = digest
                     if content is not None:
                         manifest = content
+            result = contract.inspect(members, digests, manifest, device_ids)
+            if metadata_signer is not None and result['state'] == 'valid':
+                result['metadata_signature'] = _verify_metadata(stream, entries, directory, result, metadata_signer)
             after = os.fstat(stream.fileno())
             _require((before.st_size, before.st_mtime_ns, before.st_ctime_ns) ==
                      (after.st_size, after.st_mtime_ns, after.st_ctime_ns), 'archive_changed')
-        return contract.inspect(members, digests, manifest, device_ids)
+        return result
     except InvalidBundle as exc:
         reason = str(exc)
     except (OSError, ValueError, OverflowError, struct.error, zlib.error, zipfile.BadZipFile,
@@ -150,10 +172,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('archive')
     parser.add_argument('--device', action='append', default=[])
+    parser.add_argument('--metadata-signer', help='Verify the metadata against a separately reviewed PEM signer certificate')
     args = parser.parse_args()
-    result = inspect_file(args.archive, args.device)
+    result = inspect_file(args.archive, args.device, metadata_signer=args.metadata_signer)
     print(json.dumps(result, sort_keys=True))
-    return 0 if result['state'] == 'valid' else 1
+    if result['state'] != 'valid':
+        return 1
+    if args.metadata_signer is not None and result['metadata_signature']['status'] != 'verified':
+        return 2
+    return 0
 
 
 if __name__ == '__main__':
