@@ -1,3 +1,7 @@
+## 1.316.0 — 2026-12-17
+
+1. [PR #3261](https://github.com/StealthCat/MrPatchy/pull/3261) — Verify both signatures in a dual-signed offline catalog with distinct reviewed keys. Reject partial verification and duplicate keys.
+
 ## 1.315.0 — 2026-12-17
 
 1. [PR #3259](https://github.com/StealthCat/MrPatchy/pull/3259) — Read bounded Zstandard firmware catalogs and compare a single binary CAB checksum with each offline image.
