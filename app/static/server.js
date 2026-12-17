@@ -17,7 +17,7 @@ async function fleetFirmware(offset=0){
    const row=document.createElement('article'),stats=item.summary.statuses||{};
    row.className='card';
    row.innerHTML=`<strong>${esc(item.name)}</strong> · ${esc(item.outcome.replaceAll('_',' '))}
-    ${item.collected?`<p>${item.stale?'Stale · ':''}${date(item.collected)} · ${item.summary.devices} devices · ${stats.update_available||0} with updates · ${stats.pending_activation||0} pending activation · ${item.summary.missing_since_previous} missing since previous check</p>`:''}
+    ${item.collected?`<p>${item.stale?'Stale · ':''}${date(item.collected)} · ${item.summary.devices} devices · ${stats.update_available||0} with updates · ${stats.pending_activation||0} pending activation · ${item.summary.missing_since_previous} missing since previous check${firmwareChangeCounts(item.summary)}</p>`:''}
     <div class="actions"><button class="view" ${item.collected?'':'disabled'}>View saved</button><button class="history">History</button><button class="collect">Collect</button><button class="daily">${item.daily?'Disable daily collection':'Enable daily collection'}</button></div>`;
    async function open(collect){
     const buttons=row.querySelectorAll('button');
@@ -57,6 +57,13 @@ async function fleetFirmware(offset=0){
  }catch(error){if(request.active())body.textContent='Unable to load saved firmware snapshots.';}
 }
 
+function firmwareChangeCounts(summary){
+ const c=summary.changes;
+ if(!c)return '';
+ const counts=[[c.new_id,'new ID'],[c.identity_changed,'identity change'],[c.version_changed,'version change'],[c.version_uncertain,'uncertain version change']];
+ return counts.filter(([n])=>Number.isSafeInteger(n)&&n>0).map(([n,label])=>' · '+n+' '+label+(n===1?'':'s')).join('');
+}
+
 async function firmwareHistory(host,offset){
  modal('Firmware history · '+host.name,'<p role="status">Loading collection attempts…</p>');
  const request=modalRequest(),body=$('#modal-body'),url='/hosts/'+encodeURIComponent(host.id)+'/firmware/history';
@@ -73,7 +80,7 @@ async function firmwareHistory(host,offset){
    const row=document.createElement('article'),stats=item.summary.statuses||{};
    row.className='card';
    row.innerHTML=`<strong>${date(item.attempted)}</strong> · ${esc(item.outcome.replaceAll('_',' '))}
-    ${item.collected?`<p>${item.stale?'Stale · ':''}${item.summary.devices} devices · ${stats.update_available||0} with updates · ${stats.pending_activation||0} pending activation · ${item.summary.missing_since_previous} missing</p>
+    ${item.collected?`<p>${item.stale?'Stale · ':''}${item.summary.devices} devices · ${stats.update_available||0} with updates · ${stats.pending_activation||0} pending activation · ${item.summary.missing_since_previous} missing${firmwareChangeCounts(item.summary)}</p>
     <button>View observation</button>`:'<p>No device list saved for this attempt.</p>'}`;
    rows.append(row);
    const button=row.querySelector('button');
@@ -171,6 +178,22 @@ async function serverFirmware(host,saved=null,offset=0){
     <p role="status" data-plugin-count>${entries.length} of ${entries.length} plugins</p>
     <ul data-plugin-list>${entries.map(([name,flags])=>'<li><strong>'+esc(name)+'</strong> · '+esc(flags.join(', ')||'No flags')+'</li>').join('')}</ul></details>`;
   }
+  function observationChanges(){
+   const comparison=result.comparison;
+   if(!comparison?.changes?.length)return '';
+   const names=new Map(devices.map(d=>[d.device_id,d.name]));
+   const descriptions={new_id:'New device ID',identity_changed:'Identity details changed. Check the device before comparing versions.',
+    version_uncertain:'Version evidence changed. Device or version details are incomplete.'};
+   return `<details><summary>Changes since ${date(comparison.observed_at)} (${comparison.changes.length})</summary>
+    <p class="help">Compared with the previous saved device list. A changed version does not confirm a successful update.</p>
+    <ul>${comparison.changes.map(change=>{
+     const name=names.get(change.device_id);
+     const text=change.kind==='version_changed'?esc(change.before)+' → '+esc(change.after):
+      Object.hasOwn(descriptions,change.kind)?descriptions[change.kind]:'Review device details';
+     return '<li><strong>'+esc(name||change.device_id)+'</strong> · '+text+
+      (name?'<br><small>'+esc(change.device_id)+'</small>':'')+'</li>';
+    }).join('')}</ul></details>`;
+  }
   function catalogs(){
    if(!result.catalogs?.length)return '<p class="help">Catalog age unknown.</p>';
    return `<details><summary>Catalog age at collection</summary><ul>${result.catalogs.map(c=>{
@@ -206,7 +229,8 @@ async function serverFirmware(host,saved=null,offset=0){
     <p class="help">Pending history · ${label('history')}. This view cannot stage or install updates.</p></details>`;
   }
   body.innerHTML=`<section class="firmware-inventory">
-   <p class="help">fwupd · Observed ${date(result.observed_at)} · Read only. This check uses cached metadata and cannot confirm all devices are current.</p>
+   <p class="help">fwupd · Observed ${date(result.observed_at)} · Read only. Observation age describes the device scan. Catalog freshness is unverified.</p>
+   ${observationChanges()}
    ${catalogs()}
    ${operationChecks()}
    ${result.missing_since_previous?.length?'<details><summary>Missing since previous observation ('+result.missing_since_previous.length+')</summary><p>'+esc(result.missing_since_previous.join(', '))+'</p></details>':''}

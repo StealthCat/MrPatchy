@@ -35,6 +35,31 @@ def record(session, host, result, started):
     return row
 
 
+def _changes(previous, devices):
+    """Compare observations within one enrollment. Never join across device IDs."""
+    changes = []
+    for device in devices:
+        key = device['device_id']
+        prior = previous.get(key)
+        change = {'device_id': key}
+        if prior is None:
+            change['kind'] = 'new_id'
+        elif (set(prior.get('guids') or []) != set(device.get('guids') or [])
+              or set(prior.get('protocols') or []) != set(device.get('protocols') or [])
+              or any(prior.get(k) != device.get(k) for k in ('plugin', 'parent_id', 'vendor'))):
+            change['kind'] = 'identity_changed'
+        elif prior.get('version') != device.get('version'):
+            if (not device.get('guids') or not device.get('plugin') or not prior.get('version')
+                    or not device.get('version') or prior.get('version_format') != device.get('version_format')):
+                change['kind'] = 'version_uncertain'
+            else:
+                change.update(kind='version_changed', before=prior['version'], after=device['version'])
+        else:
+            continue
+        changes.append(change)
+    return changes
+
+
 def _apply(row, result, started):
     row.attempted = started
     row.outcome = 'transport_failed'
@@ -49,15 +74,21 @@ def _apply(row, result, started):
     if not devices or not all(ids) or len(ids) != len(set(ids)) or any(d['malformed'] for d in devices):
         row.outcome = 'incomplete_inventory'
         return
-    if len(json.dumps(result).encode()) > MAX_BYTES:
+    old = (row.evidence or {}).get('classification', {}).get('devices', [])
+    previous = {d['device_id']: d for d in old}
+    missing = reconcile_disconnected(set(previous), devices)
+    snapshot = {**result, 'missing_since_previous': sorted(missing)}
+    if previous:
+        snapshot['comparison'] = {'observed_at': row.collected, 'changes': _changes(previous, devices)}
+    if len(json.dumps(snapshot).encode()) > MAX_BYTES:
         row.outcome = 'output_limit'
         return
-    old = (row.evidence or {}).get('classification', {}).get('devices', [])
-    missing = reconcile_disconnected({d['device_id'] for d in old}, devices)
-    row.evidence = {**result, 'missing_since_previous': sorted(missing)}
+    row.evidence = snapshot
     row.collected = result['observed_at']
     row.summary = {'devices': len(ids), 'statuses': dict(Counter(d['status'] for d in devices)),
                    'missing_since_previous': len(missing)}
+    if previous:
+        row.summary['changes'] = dict(Counter(c['kind'] for c in snapshot['comparison']['changes']))
     if collection['updates'] != 'ok':
         row.outcome = 'updates_' + collection['updates']
 

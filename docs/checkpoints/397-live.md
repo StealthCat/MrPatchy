@@ -211,3 +211,11 @@ The Ubuntu firmware and transport suites passed 797 cases, including 20 new case
 ## Offline dependency review
 
 The [signed catalog comparison](398.md#compare-a-signed-release-with-a-device) displays explicit cross-device firmware GUID and version requirements for a matching release. It does not infer dependencies from parent links or evaluate version ordering. The live inventory still needs independently verified source freshness and dependency information tied to each observation.
+
+## Comparing saved device lists
+
+The fleet and history summaries show counts of new IDs, changed identity details and version changes. Open **Changes since** in a saved observation for the comparison with the preceding saved device list in the same enrollment. Failed scans with no usable inventory do not replace the baseline. A new ID stays separate from a missing ID even when GUIDs overlap.
+
+For an unchanged device ID, differences in GUIDs, plugin, vendor, parent or protocols prompt identity review. A version difference with incomplete identifiers or incompatible formats is uncertain. A before-and-after display reports observed values only. It does not establish physical continuity, upgrade direction, authorization or installation success. Observation age and catalog freshness are separate. The saved size limit includes missing IDs and comparison details.
+
+Ubuntu passed 834 firmware and transport tests. The Chrome history fixture checked summary counts, navigation and escaped version text.
