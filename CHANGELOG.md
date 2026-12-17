@@ -1,3 +1,7 @@
+## 1.311.0 — 2026-12-17
+
+1. [PR #3249](https://github.com/StealthCat/MrPatchy/pull/3249) — Show source signing hints and provider approval and reporting settings in firmware inventory. Refresh endpoint helpers to collect these fields. No reports are sent.
+
 ## 1.310.0 — 2026-12-17
 
 1. [PR #3247](https://github.com/StealthCat/MrPatchy/pull/3247) — Inspect local firmware ZIP bundles without extraction. The preview compares member digests and declared device compatibility and does not verify signatures or authorize staging.
