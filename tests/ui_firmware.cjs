@@ -8,7 +8,7 @@ module.exports=async page=>{
  const handler=route=>{
   assert.equal(route.request().method(),'GET');
   calls++;
-  return route.fulfill({json:{observed_at:1800000000,catalogs:[{id:'lvfs',kind:'download',metadata_status:'stale',metadata_age_seconds:691200}],runtime:{version:1,daemon:'2.1.6',runtime:'2.1.5',compile:'2.1.4',plugins:{uefi_capsule:['ready'],test:['disabled','test-only']}},context:{version:1,id:'ubuntu',version_id:'26.04',architecture:'x86_64',environment:'container',service:'inactive'},operation_checks:{version:1,operations:{enumerate:'ok',discover:'ok'}},collection:calls===1?{}:{reason:'fwupdmgr is not installed'},classification:{devices:calls===1?[device,{...device,device_id:'board',parent_id:null,name:'Main board',status:'pending_activation',staged_version:'2.1',update_state:'needs-reboot',available_releases:[]}]:[]}}});
+  return route.fulfill({json:{observed_at:1800000000,catalogs:[{id:'lvfs',kind:'download',metadata_status:'stale',metadata_age_seconds:691200,signing:'jcat',trust:'review_required',automatic_reports:false,automatic_security_reports:true,approval_required:true},{id:'older',kind:'local',metadata_status:'disabled'}],runtime:{version:1,daemon:'2.1.6',runtime:'2.1.5',compile:'2.1.4',plugins:{uefi_capsule:['ready'],test:['disabled','test-only']}},context:{version:1,id:'ubuntu',version_id:'26.04',architecture:'x86_64',environment:'container',service:'inactive'},operation_checks:{version:1,operations:{enumerate:'ok',discover:'ok'}},collection:calls===1?{}:{reason:'fwupdmgr is not installed'},classification:{devices:calls===1?[device,{...device,device_id:'board',parent_id:null,name:'Main board',status:'pending_activation',staged_version:'2.1',update_state:'needs-reboot',available_releases:[]}]:[]}}});
  };
  await page.route(path,handler);
  try{
@@ -19,6 +19,10 @@ module.exports=async page=>{
   const body=page.locator('#modal-body');
   await body.getByText('Catalog age at collection').click();
   assert.match(await body.innerText(),/lvfs · download · stale · 192 h/);
+  assert.match(await body.innerText(),/Signature format · jcat · Review required/);
+  assert.match(await body.innerText(),/Approval required · on/);
+  assert.match(await body.innerText(),/Automatic reports · off · Automatic security reports · on/);
+  assert.match(await body.innerText(),/Automatic reports · unknown · Automatic security reports · unknown/);
   await body.getByText('Operation checks at collection').click();
   assert.match(await body.innerText(),/Cached updates · Listing received/);
   assert.match(await body.innerText(),/ubuntu 26.04 · x86_64 · Container/);

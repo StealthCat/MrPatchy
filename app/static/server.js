@@ -176,8 +176,13 @@ async function serverFirmware(host,saved=null,offset=0){
    return `<details><summary>Catalog age at collection</summary><ul>${result.catalogs.map(c=>{
     const age=c.metadata_age_seconds;
     const elapsed=age==null?'':age<3600?' · under an hour':' · '+Math.floor(age/3600)+' h';
-    return '<li>'+esc(c.id)+' · '+esc(c.kind)+' · '+esc(c.metadata_status.replaceAll('_',' '))+elapsed+'</li>';
-   }).join('')}</ul><p>Cache timestamps do not verify source trust or a successful refresh.</p></details>`;
+    const setting=value=>value===true?'on':value===false?'off':'unknown';
+    const trust=c.trust==='review_required'?'Review required':c.trust==='untrusted'?'Untrusted':'Trust unknown';
+    return '<li><strong>'+esc(c.id)+'</strong> · '+esc(c.kind)+' · '+esc(c.metadata_status.replaceAll('_',' '))+elapsed+
+     '<br>Signature format · '+esc(c.signing||'unknown')+' · '+trust+
+     '<br>Approval required · '+setting(c.approval_required)+
+     '<br>Automatic reports · '+setting(c.automatic_reports)+' · Automatic security reports · '+setting(c.automatic_security_reports)+'</li>';
+   }).join('')}</ul><p>These settings describe fwupd at collection time. Mr Patchy has not verified these signatures or confirmed a successful refresh.</p></details>`;
   }
   function operationChecks(){
    const checks=result.operation_checks;

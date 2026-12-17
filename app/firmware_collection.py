@@ -132,8 +132,17 @@ def _catalogs(raw, now):
     inventory = firmware_remotes.classify_collection(json.dumps({'Remotes': fields}), now=int(now))
     if inventory['status'] not in ('collected', 'empty'):
         return None
-    return [{key: row[key] for key in ('id', 'kind', 'enabled', 'metadata_age_seconds', 'metadata_status')}
-            for row in inventory['remotes']]
+    settings = {item['Id']: item for item in fields}
+    result = []
+    for row in inventory['remotes']:
+        item = settings[row['id']]
+        source = {key: row[key] for key in ('id', 'kind', 'enabled', 'metadata_age_seconds',
+                                            'metadata_status', 'signing', 'trust')}
+        source.update(approval_required=item.get('ApprovalRequired'),
+                      automatic_reports=item.get('AutomaticReports'),
+                      automatic_security_reports=item.get('AutomaticSecurityReports'))
+        result.append(source)
+    return result
 
 
 def _context(raw):
