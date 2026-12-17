@@ -89,7 +89,9 @@ def record_observation(operation_id, expected, observation):
         if isinstance(observation, dict):
             observation = dict(observation, expected_version=row.release_version)
             if expected in ('writing', 'pending_activation', 'verifying'):
-                observation['write_started'] = True
+                # Entering the write phase establishes risk, not proof of execution.
+                if observation.get('write_started') is not True:
+                    observation['write_started'] = None
         result = contract.classify_outcome(observation)
         _move(session, operation_id, expected, result['state'], result['reason'])
         return result

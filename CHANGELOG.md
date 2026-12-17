@@ -1,3 +1,7 @@
+## 1.323.3 — 2026-12-17
+
+1. [PR #3304](https://github.com/StealthCat/MrPatchy/pull/3304) — Require explicit firmware write evidence and consistent activation history.
+
 ## 1.323.2 — 2026-12-17
 
 1. [PR #3302](https://github.com/StealthCat/MrPatchy/pull/3302) — Reject incompatible firmware offers and flag uncertain version comparisons.

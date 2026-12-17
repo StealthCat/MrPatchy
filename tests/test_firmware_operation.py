@@ -64,13 +64,18 @@ def test_transitions_and_cancellation():
 def test_outcome_never_treats_staging_or_exit_code_as_success():
     ok = {'receipt_valid': True, 'device_present': True, 'expected_version': '2.0',
           'running_version': '2.0', 'history_confirms': True, 'write_started': True}
+    assert op.classify_outcome(ok)['state'] == 'recovery_required'
+    ok['activation_pending'] = False
     assert op.classify_outcome(ok)['state'] == 'succeeded'
+    for invalid in (None, 0, 'false'):
+        assert op.classify_outcome(dict(ok, activation_pending=invalid))['state'] == 'recovery_required'
+        assert op.classify_outcome(dict(ok, write_started=invalid))['state'] == 'recovery_required'
     assert op.classify_outcome({**ok, 'activation_pending': True})['state'] == 'pending_activation'
     assert op.classify_outcome({**ok, 'running_version': '1.0'})['state'] == 'recovery_required'
     assert op.classify_outcome({**ok, 'history_confirms': False})['state'] == 'recovery_required'
     assert op.classify_outcome({**ok, 'device_present': False})['state'] == 'recovery_required'
     assert op.classify_outcome({**ok, 'receipt_valid': False})['state'] == 'recovery_required'
-    assert op.classify_outcome({'receipt_valid': False})['state'] == 'failed'
+    assert op.classify_outcome({'receipt_valid': False})['state'] == 'recovery_required'
     assert op.classify_outcome({**ok, 'write_started': False, 'running_version': '1.0'})['state'] == 'failed'
     assert op.classify_outcome(None)['state'] == 'recovery_required'
     assert 'succeeded' not in op.NOT_COMPLETE_STATES
