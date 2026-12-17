@@ -122,6 +122,13 @@ def host_hold_exists(host_id):
 def recovery_policy(s,host_id):
     return _recovery_flags(s.get(Setting,'recovery:'+host_id))
 
+def patch_configuration(s,host_id):
+    """Read global settings and the reviewed recovery policy in one snapshot."""
+    from .db import config_from_setting
+    key='recovery:'+host_id
+    rows={row.key:row for row in s.scalars(select(Setting).where(Setting.key.in_(['config',key])))}
+    return config_from_setting(rows.get('config')),_recovery_flags(rows.get(key))
+
 def recovery_policies(s,host_ids):
     """Recovery policies for many hosts using one Setting query."""
     host_ids=list(host_ids)

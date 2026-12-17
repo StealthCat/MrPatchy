@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.318.5"
+APP_VERSION = "1.318.6"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -1433,8 +1433,8 @@ class PatchInput(BaseModel):
     expected_versions:dict[str,str]|None=None
     expected_recovery_policy:dict[str,bool]|None=None
 
-def reviewed_policy(s,host_id,expected):
-    policy=operations.recovery_policy(s,host_id)
+def reviewed_policy(s,host_id,expected,*,policy=None):
+    if policy is None:policy=operations.recovery_policy(s,host_id)
     if expected is None:
         if any(policy.values()):raise HTTPException(409,'Review the current reboot and rollback policy before submitting')
     elif expected!=policy:raise HTTPException(409,'Recovery policy changed; reopen the patch confirmation')
@@ -1479,21 +1479,24 @@ def patch_health_policy(host_id:str,body:PatchHealthInput,user=Depends(admin_use
 def patch(host_id:str,body:PatchInput,user=Depends(operator_user)):
     with Session() as s:
         h=host_or_404(s,host_id)
-        policy=reviewed_policy(s,host_id,body.expected_recovery_policy)
-        cfg=config(s)
+        cfg,policy=operations.patch_configuration(s,host_id)
+        reviewed_policy(s,host_id,body.expected_recovery_policy,policy=policy)
         try: worker.validate_patch(s,h,[],cfg)
         except ValueError as e: raise HTTPException(409,str(e))
         specs=[]
         if len(set(body.packages))!=len(body.packages): raise HTTPException(400,'Duplicate package selections')
         if body.expected_versions is not None and set(body.expected_versions)!=set(body.packages): raise HTTPException(400,'Expected versions must match selected packages')
+        package_ids=[host_id+':'+name for name in body.packages]
+        packages={row.id:row for row in s.scalars(select(Package).where(
+            Package.host_id==host_id,Package.id.in_(package_ids)))}
         for name in body.packages:
-            p=s.get(Package,host_id+':'+name)
+            p=packages.get(host_id+':'+name)
             if not p or not p.candidate: raise HTTPException(400,'Package missing, held, broken, or has no available update: '+name)
             spec=p.name+'='+p.candidate
-            try: worker.validate_packages(s,h,[spec])
-            except ValueError: raise HTTPException(400,'Package missing, held, broken, or has no available update: '+name)
             if body.expected_versions is not None and body.expected_versions[name]!=p.candidate: raise HTTPException(409,'Candidate changed; reload and review '+name)
             specs.append(spec)
+        try: worker.validate_packages(s,h,specs)
+        except ValueError as error: raise HTTPException(400,str(error))
         return {'job_id':worker.enqueue(s,host_id,'patch',{'packages':specs,'_recovery_policy':policy,'_actor':user['username']})}
 @app.get('/api/hosts/{host_id}/repositories')
 def repositories(host_id:str,user=Depends(admin_user)):

@@ -286,6 +286,11 @@ def test_enforcement_at_selection_and_worker_validation(admin):
         worker.validate_patch(s, host, ['openssl=2'], {'repo_minutes': 60})
     response = admin.put(endpoint, json=mode).json()
     assert response['applied_by_scheduler'] and not response['authorizes_dispatch']
+    with Session() as s:
+        s.add(Package(id='db1:curl', host_id='db1', name='curl', installed='1', candidate='2'))
+        s.commit()
+    blocked = admin.post('/api/hosts/db1/patch', json={'packages': ['curl', 'openssl']})
+    assert blocked.status_code == 400 and 'Active package deferral for openssl' in blocked.text
     assert admin.put(endpoint, json=mode).status_code == 409
     assert admin.put(endpoint, json={**mode, 'enabled': 'false'}).status_code == 422
     assert audits('package deferral enforcement')[0]['previous_revision'] == record['revision']

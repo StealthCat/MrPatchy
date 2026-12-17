@@ -54,6 +54,9 @@ controller: package-ownership lookups and their failure backoff
 | `app/ai_claims.py` | `_free_hit_cursor` | global | safe_per_process | Rotating scan position for exact known-good hits while the provider gate is closed | Fairness hint only; each pass still re-applies the shared claim, pause and retry filters in the database |
 | `app/ai_claims.py` | `_free_hit_candidates` | global | safe_per_process | Candidate count seen when the free-hit cursor was recorded | Detects new publications for this process's rotation; claims stay atomic in the database |
 | `app/ai_claims.py` | `_free_hit_sweep` | global | safe_per_process | Catch-up sweep position after a new known-good publication | Same as the cursor: ordering hint, bounded per pass, no authority |
+| `app/autofs_service.py` | `_SHORT` | dict | safe_per_process | Short option argument types | Built deterministically at import and only read during parsing |
+| `app/firmware_evidence.py` | `_daily_slot` | lock | safe_per_process | One daily snapshot at a time per worker process | Host lock, lifecycle guard and persisted due time protect each host. Aggregate concurrency scales with workers |
+| `app/price_refresh.py` | `_task` | global | safe_per_process | Local price refresh thread | Suppresses duplicate threads in the elected scheduler. The shared catalog lock and stored due time govern refresh |
 | `app/ai_transport.py` | `_condition` | lock | safe_per_process | Pooled HTTP client lifecycle and in-flight count | Guards this process's own client object; provider admission is shared in the database |
 | `app/ai_transport.py` | `_client` | global | safe_per_process | Pooled provider HTTP client | A connection pool is per process by nature; total connections scale with the number of processes |
 | `app/ai_transport.py` | `_active` | global | safe_per_process | In-flight request count for graceful client close | Counts only this process's requests, which is what close must wait for |

@@ -59,7 +59,7 @@ def scanner(monkeypatch,during=None,**changes):
 def test_opt_in_future_verified_spool_events_only_no_backfill(managed):
     old=emit();assert not rows()
     assert configure(managed).status_code==200
-    emit(event_id=old['id']);assert not rows()
+    emit(old['processes'],old['observed'],old['id']);assert not rows()
     for item in [process(capture='sample'),process(identity_verified=False),process(executable='/elsewhere/file'),process(sha256='invalid')]:emit([item])
     emit(observed=time.time()-121);emit(observed=time.time()+6)
     assert not rows()
@@ -139,7 +139,7 @@ def test_policy_replacement_cancels_old_work_without_replaying_observations(mana
     assert all(row.state=='skipped' for row in rows())
     worker.execute(job.id);assert calls==[]
     assert configure(managed,expected_revision=old).status_code==400
-    configure(managed);emit(event_id=event['id']);assert len(rows())==1
+    configure(managed);emit(event['processes'],event['observed'],event['id']);assert len(rows())==1
     emit();assert len(rows())==2
 
 

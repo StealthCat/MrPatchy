@@ -267,6 +267,21 @@ def collector_time(value):
     +/-inf fail the comparison. Existing int/float type checks (including bool) are kept."""
     return isinstance(value,(int,float)) and -MAX_COLLECTED_AT<value<MAX_COLLECTED_AT
 
+def same_observation(s,existing,event):
+    # MySQL's JSON printer may round a fractional epoch even though the
+    # separate DOUBLE column preserves it. Require exact column equality
+    # before comparing the server's own JSON rendering of that one field.
+    if existing.observed != event['observed']:
+        return False
+    if existing.evidence == event:
+        return True
+    if s.get_bind().dialect.name != 'mysql' or not isinstance(existing.evidence,dict):
+        return False
+    from sqlalchemy import JSON, cast, literal
+    rendered=s.scalar(select(cast(literal(json.dumps({'observed':event['observed']})),JSON)))
+    return existing.evidence == {**event,'observed':rendered['observed']}
+
+
 def ingest_events(s,h,snapshot):
     from . import execution_scans
     execution_policy=execution_scans.policy(s,h.id)
@@ -284,7 +299,7 @@ def ingest_events(s,h,snapshot):
             s.add(Observation(id=key,host_id=h.id,observed=observed,evidence=event))
             execution_scans.observe(s,h,key,event.get('processes',[]),observed,execution_policy)
             s.flush()
-        elif existing.host_id!=h.id or existing.evidence!=event:
+        elif existing.host_id!=h.id or not same_observation(s,existing,event):
             # A reused UUID with different evidence is not a successful retry.
             raise ValueError('Observation identity conflict. Retain the pending batch for reconciliation.')
         elif eid not in ids:
@@ -1073,7 +1088,7 @@ def validate_packages(s,h,specs):
         name,version=spec.rsplit('=',1)
         p=s.get(Package,h.id+':'+name)
         selected.append(p)
-        if not p or p.held or p.dpkg_state.split()[-1]!='installed' or not p.candidate or p.candidate!=version:
+        if not p or p.held or (p.dpkg_state or '').split()[-1:]!=['installed'] or not p.candidate or p.candidate!=version:
             raise ValueError('Queued patch is no longer valid; review package '+name)
     if selected:
         from . import patch_deferral_store as store

@@ -154,7 +154,7 @@ def test_uncapped_modes_report_no_cap_and_no_groups(admin):
     for mode in ('legacy', 'rate', 'unthrottled'):
         configure(mode=mode)
         data = admin.get('/api/settings/ai-spend-by-purpose').json()
-        assert data['mode'] == mode and not data['enabled']
+        assert data['mode'] == ('rate' if mode == 'legacy' else mode) and not data['enabled']
         assert data['groups'] == [] and data['counted_usd'] == '0' and data['call_count'] == 0
         assert data['timezone'] is None and data['window_start'] is None and data['next_reset'] is None
         assert data['next_reset_authoritative'] is False

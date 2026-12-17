@@ -1,3 +1,7 @@
+## 1.318.6 — 2026-12-17
+
+1. [PR #3289](https://github.com/StealthCat/MrPatchy/pull/3289) — Validate manual patches in batches, preserve exact retry checks across MySQL JSON rounding and restore regression coverage.
+
 ## 1.318.5 — 2026-12-17
 
 1. [PR #3284](https://github.com/StealthCat/MrPatchy/pull/3284) — Reject ambiguous firmware inventory and count both copies of duplicate device IDs as unknown in compliance reports.

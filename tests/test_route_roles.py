@@ -69,6 +69,8 @@ EXPECTED_ROLES = {
     ('GET','/api/hosts/{host_id}/backups'):'admin',
     ('GET','/api/firmware/inventory'):'admin',
     ('GET','/api/hosts/{host_id}/firmware/snapshot'):'admin',
+    ('GET','/api/hosts/{host_id}/firmware/history'):'admin',
+    ('PUT','/api/hosts/{host_id}/firmware/daily'):'admin',
     ('POST','/api/hosts/{host_id}/firmware/snapshot'):'admin',
     ('GET','/api/hosts/{host_id}/firmware/inventory'):'admin',
     ('GET','/api/hosts/{host_id}/connection'):'admin',

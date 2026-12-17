@@ -17,7 +17,7 @@ def seed(verdict='pending'):
                        evidence={'executable': '/srv/\x1bfixture<script>', 'sha256': 'a' * 64,
                                  'uid': '1000', 'identity_verified': True}))
         s.add(User(username='viewer', password='x', role='viewer'))
-        s.merge(Setting(key='config', value={'ai_enabled': True, 'ai_model': 'fixture-model'}))
+        s.merge(Setting(key='config', value={'ai_enabled': True, 'ai_model': 'fixture-model', 'ai_control_mode': 'unthrottled'}))
         s.merge(Setting(key='openai_key', value={'encrypted': seal('private-key')}))
         s.commit()
 
