@@ -22,6 +22,7 @@ class Fwupd:
     """Fake fixed fwupdmgr binary: records every argument list and keyword."""
 
     def __init__(self, monkeypatch, installed=True, responses=None):
+        monkeypatch.setattr(bridge, '_firmware_context', lambda: {'version': 1})
         self.calls = []
         self.responses = responses or {}
         real_is_file = Path.is_file
@@ -413,3 +414,52 @@ def test_operation_check_rejects_contradictory_listings(monkeypatch, section, co
     ops = result['operation_checks']['operations']
     assert ops['enumerate' if section == 'devices' else 'discover'] == expected
     assert not any(row['available_releases'] for row in result['classification']['devices'])
+
+
+@pytest.mark.parametrize('code', [0, 1, 2])
+def test_structured_error_is_not_a_listing(monkeypatch, code):
+    data = json.dumps({'Error': {'Domain': 'g-io-error-quark', 'Code': 24,
+                       'Message': 'Failed to connect to daemon: private-detail'}, 'Devices': []})
+    report = collect(monkeypatch, **{'get-devices': (data, '', code)})
+    assert report['devices']['status'] == 'daemon_unavailable'
+    assert report['updates'] is None
+    assert 'private-detail' not in json.dumps(report)
+
+
+@pytest.mark.parametrize('replies,expected', [
+    ([('lxc', '', 0)], 'container'),
+    ([('none', '', 1), ('kvm', '', 0)], 'vm'),
+    ([('none', '', 1), ('none', '', 1)], 'none_detected'),
+    ([('none', '', 0)], None), ([('', '', 1)], None), ([TimeoutError()], None),
+])
+def test_context_probes_are_fixed_and_bounded(monkeypatch, replies, expected):
+    calls = []
+    def command(args, **kwargs):
+        calls.append(args)
+        assert kwargs['timeout'] == 2 and kwargs['limit'] == 256
+        assert kwargs['stdin'] == subprocess.DEVNULL
+        value = replies[len(calls)-1]
+        if isinstance(value, Exception):
+            raise value
+        return value
+    monkeypatch.setattr(bridge, 'bounded', command)
+    monkeypatch.setattr(bridge, 'audit_binary', lambda name: '/usr/bin/' + name)
+    monkeypatch.setattr(bridge, 'audit_units', lambda names: [
+        {'Id': names[0], 'LoadState': 'loaded', 'ActiveState': 'inactive'}])
+    monkeypatch.setattr(bridge.os.path, 'islink', lambda path: False)
+    monkeypatch.setattr(bridge, 'account_read', lambda path, limit: (b'ID=ubuntu\nVERSION_ID="26.04"\nHOME_URL=private', None))
+    context = bridge._firmware_context()
+    assert context.get('environment') == expected
+    assert context['service'] == 'inactive' and context['id'] == 'ubuntu'
+    assert context['version_id'] == '26.04' and 'private' not in str(context)
+    assert calls == [['/usr/bin/systemd-detect-virt', option] for option in ('--container', '--vm')[:len(replies)]]
+
+
+def test_context_is_optional_and_only_known_values_leave_controller():
+    report = {'version': 1, 'tool_present': False}
+    assert fc.summarize(report)['context'] is None
+    report['context'] = {'version': 1, 'architecture': 'aarch64', 'id': '<host>', 'version_id': 'x'*200,
+                         'hostname': 'secret', 'service': {}, 'environment': 'private'}
+    assert fc.summarize(report)['context'] == {'version': 1, 'architecture': 'aarch64'}
+    report['context']['version'] = True
+    assert fc.summarize(report)['context'] is None

@@ -1,3 +1,7 @@
+## 1.307.4 — 2026-12-17
+
+1. [PR #3233](https://github.com/StealthCat/MrPatchy/pull/3233) — Show platform and fwupd service context with firmware checks and recognize structured daemon errors. Update the server helper and collect again for platform details.
+
 ## 1.307.3 — 2026-12-17
 
 1. [PR #3231](https://github.com/StealthCat/MrPatchy/pull/3231) — Show the device and cached update checks behind each firmware inventory. Reject contradictory listings and distinguish an empty response from an untested operation.

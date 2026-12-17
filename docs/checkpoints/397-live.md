@@ -35,4 +35,28 @@ and inconsistent listings cannot establish applicable offers. History
 and status remain `not_probed`. Unsupported operations include staging
 and execution. These observations grant no permission to act. Old saved
 snapshots have no operation checks until the next successful collection.
-Runtime version, service and plugin probes remain separate work.
+## Platform and service checks
+
+The updated bridge reads the distribution ID and version, kernel
+architecture, virtualization category and fwupd service state before the
+first listing. The service can activate on demand. An inactive unit at
+that point does not establish failure. Missing helpers or unclear answers
+leave the observation unknown. No virtualization detected does not prove
+the machine is physical. Device plugins are the distinct plugin names in
+the listing. They do not establish the full set of installed plugins.
+
+The bridge queries systemd-detect-virt for the container and, if needed,
+the VM. Each call has two seconds. The systemctl show query for fwupd.service
+has ten seconds. The controller still limits the whole SSH call to 90 seconds.
+A structured fwupd error overrides any accompanying device list. Only
+the failure category leaves the target. Older bridges and snapshots remain
+readable without context. Update the helper and collect again to see it.
+
+On December 17 the native checks identified all four x86-64 LXC guests.
+Debian 13, AlmaLinux 9.9 and Ubuntu 22.04 reported no unit or tool.
+Ubuntu 26.04 with fwupd 2.1.6 reported an inactive service before the
+call. The listing returned a structured daemon connection error. The
+bridge reported daemon unavailable and skipped the update listing.
+These results do not establish hardware support in those distributions.
+Client and daemon versions, a full plugin inventory and periodic history
+remain open.

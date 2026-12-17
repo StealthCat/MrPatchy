@@ -2080,6 +2080,45 @@ def _firmware_failure(errors):
     return 'failed'
 
 
+def _firmware_context():
+    """Fixed local probes before fwupd can activate the daemon. No catalog access."""
+    context={'version':1}
+    for path in ('/etc/os-release','/usr/lib/os-release'):
+        try:
+            if path=='/etc/os-release' and os.path.islink(path):
+                if os.path.realpath(path)!='/usr/lib/os-release':break
+                continue
+            release=os_release(account_read(path,16384)[0].decode('utf-8'))
+        except FileNotFoundError:continue
+        except (ValueError,OSError):break
+        for key in ('ID','VERSION_ID'):
+            value=release.get(key,'')
+            if re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,47}',value):context[key.lower()]=value
+        break
+    arch=os.uname().machine
+    if re.fullmatch(r'[a-zA-Z0-9_][-a-zA-Z0-9_]{0,31}',arch):context['architecture']=arch
+    detect=audit_binary('systemd-detect-virt')
+    if detect:
+        for flag,label in (('--container','container'),('--vm','vm')):
+            try:
+                output,errors,code=bounded([detect,flag],timeout=2,limit=256,allowed_codes=(0,1),
+                    return_status=True,stdin=subprocess.DEVNULL,env=dict(AUDIT_ENV))
+            except (OSError,RuntimeError,ValueError,TimeoutError,subprocess.TimeoutExpired):break
+            if errors:break
+            if code==0 and output.strip()!='none' and re.fullmatch('[a-z0-9_-]+',output.strip()):
+                context['environment']=label
+                break
+            if code!=1 or output.strip()!='none':break
+        else:context['environment']='none_detected'
+    units=audit_units(('fwupd.service',))
+    if units and units[0]['Id']=='fwupd.service':
+        unit=units[0]
+        if unit['LoadState'] in ('masked','not-found'):context['service']=unit['LoadState']
+        elif unit['LoadState']=='loaded' and unit['ActiveState'] in ('active','inactive','failed','activating','deactivating'):
+            context['service']=unit['ActiveState']
+    return context
+
+
 def _firmware_section(binary,kind):
     """Run one fixed listing; return its status, exit code and projected public payload."""
     env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'}
@@ -2089,10 +2128,16 @@ def _firmware_section(binary,kind):
     except RuntimeError as error:return {'status':'output_limit' if 'exceeded' in str(error) else 'failed','exit_code':None,'payload':None}
     except OSError:return {'status':'failed','exit_code':None,'payload':None}
     # fwupdmgr exits 2 ("nothing to do") when no update applies; that is still a listing.
+    try:payload=json.loads(out) if out.strip() else None
+    except (ValueError,RecursionError):
+        if code==0 or (kind=='updates' and code==2):return {'status':'invalid_json','exit_code':code,'payload':None}
+        payload=None
+    if isinstance(payload,dict) and 'Error' in payload:
+        error=payload['Error']
+        message=error.get('Message') if isinstance(error,dict) else None
+        return {'status':_firmware_failure(message if isinstance(message,str) else err),'exit_code':code,'payload':None}
     if code!=0 and not (kind=='updates' and code==2):return {'status':_firmware_failure(err),'exit_code':code,'payload':None}
     if not out.strip():return {'status':'nothing_to_do' if code==2 else 'empty_output','exit_code':code,'payload':None}
-    try:payload=json.loads(out)
-    except ValueError:return {'status':'invalid_json','exit_code':code,'payload':None}
     if not isinstance(payload,dict) or not isinstance(payload.get('Devices'),list):
         return {'status':'malformed_output','exit_code':code,'payload':None}
     if len(payload['Devices'])>FIRMWARE_MAX_DEVICES:
@@ -2109,6 +2154,7 @@ def firmware_inventory():
     nothing is downloaded, staged or installed. Only allowlisted public fields leave the target.
     """
     report={'version':1,'collected_at':time.time(),'tool_present':False,'devices':None,'updates':None}
+    report['context']=_firmware_context()
     binary=next((name for name in FIRMWARE_BINARIES if Path(name).is_file()),None)
     if binary is None:return report
     report['tool_present']=True
