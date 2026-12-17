@@ -1,3 +1,7 @@
+## 1.307.3 — 2026-12-17
+
+1. [PR #3231](https://github.com/StealthCat/MrPatchy/pull/3231) — Show the device and cached update checks behind each firmware inventory. Reject contradictory listings and distinguish an empty response from an untested operation.
+
 ## 1.307.2 — 2026-12-17
 
 1. [PR #3229](https://github.com/StealthCat/MrPatchy/pull/3229) — Verify the six read-only posture checks on physical Ubuntu and four Linux guests. Strengthen native tests for account and key evidence, rule versions and unknown results on invalid observations.
