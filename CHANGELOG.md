@@ -1,3 +1,7 @@
+## 1.323.2 — 2026-12-17
+
+1. [PR #3302](https://github.com/StealthCat/MrPatchy/pull/3302) — Reject incompatible firmware offers and flag uncertain version comparisons.
+
 ## 1.323.1 — 2026-12-17
 
 1. [PR #3300](https://github.com/StealthCat/MrPatchy/pull/3300) — Reject ambiguous catalog names and malformed PKCS7 blocks in offline firmware previews.

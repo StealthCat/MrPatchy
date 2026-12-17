@@ -96,6 +96,19 @@ def test_invalid_offers_cannot_overwrite_or_hide_updates():
         assert state['devices'][0]['available_releases'] == []
 
 
+def test_matching_id_does_not_override_conflicting_offer_evidence():
+    current = dev(Vendor='A', Protocol=['alpha', 'beta'], VersionFormat='pair')
+    offer = dict(current, Releases=[{'Version': '2.0'}])
+    for invalid in (dict(offer, Vendor='B'), dict(offer, VersionFormat='quad'),
+                    dict(offer, Protocol=['other']), dict(offer, Vendor='A' * (fw.MAX_TEXT + 1))):
+        state = classify(result([current], updates={'Devices': [invalid]}))
+        assert state['status'] == 'stale_unknown'
+        assert not state['devices'][0]['available_releases']
+    for protocol in (['beta'], ['other', 'alpha'], None):
+        state = classify(result([current], updates={'Devices': [dict(offer, Protocol=protocol)]}))
+        assert state['devices'][0]['available_releases']
+
+
 def test_serial_redacted_by_default():
     assert 'serial' not in fw.normalize_device(dev())
     assert fw.normalize_device(dev(), include_private=True)['serial'] == 'SN123'
