@@ -2220,7 +2220,7 @@ def _firmware_runtime(binary):
 
 
 def firmware_catalog_fields(rows):
-    """Retain source identity and cache times only. Never export endpoints or paths."""
+    """Retain bounded source settings only. Never export endpoints or paths."""
     if not isinstance(rows,list) or len(rows)>128:return None
     result=[]
     for row in rows:
@@ -2229,6 +2229,23 @@ def firmware_catalog_fields(rows):
         if not isinstance(key,str) or not re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.-]{0,127}',key):return None
         if type(row.get('Enabled')) is not bool or row.get('Kind') not in ('download','directory','local'):return None
         item={k:row[k] for k in ('Id','Kind','Enabled')}
+        for field in ('ApprovalRequired','AutomaticReports','AutomaticSecurityReports'):
+            if type(row.get(field)) is bool:item[field]=row[field]
+        if row.get('KeyringKind') in ('jcat','gpg','pkcs7','none'):
+            item['KeyringKind']=row['KeyringKind']
+        elif 'KeyringKind' not in row:
+            # Newer fwupd versions omit the keyring. Reduce signature locations
+            # to a format hint on the endpoint before sending the observation.
+            from urllib.parse import urlsplit
+            for field in ('MetadataUriSig','FilenameCacheSig'):
+                value=row.get(field)
+                if isinstance(value,str) and len(value)<=4096:
+                    try:
+                        if urlsplit(value).path.endswith('.jcat'):
+                            item['KeyringKind']='jcat'
+                            break
+                    except ValueError:
+                        continue
         if type(row.get('Mtime')) is int and -1<=row['Mtime']<2**64:item['Mtime']=row['Mtime']
         result.append(item)
     return result

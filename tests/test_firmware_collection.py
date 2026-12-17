@@ -781,3 +781,38 @@ def test_catalog_timestamps_do_not_imply_currency(monkeypatch, mtime, status):
     assert all(d['status'] != 'verified_current' for d in result['classification']['devices'])
     report['catalogs'] = [remote,remote]
     assert fc.summarize(report, now=NOW)['catalogs'] is None
+
+
+@pytest.mark.parametrize('fields,signing,trust', [
+    ({'FilenameCacheSig':'/private/foo.jcat'}, 'jcat', 'review_required'),
+    ({'MetadataUriSig':'https://private:password@example.org/a.jcat?private'}, 'jcat', 'review_required'),
+    ({'KeyringKind':'gpg'}, 'gpg', 'review_required'),
+    ({'KeyringKind':'none','FilenameCacheSig':'/private/foo.jcat'}, 'none', 'untrusted'),
+    ({'KeyringKind':[], 'FilenameCacheSig':'/private/foo.jcat'}, 'unknown', 'untrusted'),
+    ({'MetadataUriSig':'https://[private.jcat'}, 'unknown', 'untrusted'),
+    ({'MetadataUriSig':'https://private/a?file=.jcat'}, 'unknown', 'untrusted'),
+    ({}, 'unknown', 'untrusted'),
+])
+def test_catalog_settings_are_redacted_and_rechecked(fields, signing, trust):
+    remote = dict(fields, Id='lvfs', Enabled=True, Kind='download', ReportUri='https://private',
+                  ApprovalRequired=True, AutomaticReports=False, AutomaticSecurityReports=True)
+    projected = bridge.firmware_catalog_fields([remote])
+    assert 'private' not in json.dumps(projected)
+    assert bridge.firmware_catalog_fields(projected) == projected
+    result = fc._catalogs(projected, NOW)[0]
+    assert result == fc._catalogs([remote], NOW)[0]
+    assert (result['signing'], result['trust']) == (signing, trust)
+    assert result['approval_required'] is True
+    assert result['automatic_reports'] is False
+    assert result['automatic_security_reports'] is True
+    assert 'private' not in json.dumps(result)
+
+
+def test_testing_catalog_stays_untrusted_and_missing_flags_are_unknown():
+    remote = dict(Id='lvfs-testing', Kind='download', Enabled=True, KeyringKind='jcat',
+                  ApprovalRequired=0, AutomaticReports='false', trust='trusted')
+    result = fc._catalogs([remote], NOW)[0]
+    assert result['trust'] == 'untrusted'
+    assert result['approval_required'] is None
+    assert result['automatic_reports'] is None
+    assert result['automatic_security_reports'] is None
