@@ -1,3 +1,7 @@
+## 1.318.1 — 2026-12-17
+
+1. [PR #3274](https://github.com/StealthCat/MrPatchy/pull/3274) — Reconcile startup records with firmware tables, worker registration and the legacy AI settings migration. The startup checks remain unchanged.
+
 ## 1.318.0 — 2026-12-17
 
 1. [PR #3272](https://github.com/StealthCat/MrPatchy/pull/3272) — Show the automount source order in Startup Files. Updated agents report recognized sources without reading named maps.
