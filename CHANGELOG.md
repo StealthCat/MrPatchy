@@ -1,3 +1,7 @@
+## 1.309.2 — 2026-12-17
+
+1. [PR #3243](https://github.com/StealthCat/MrPatchy/pull/3243) — Match pending firmware versions to a unique device history entry. Show available battery prerequisites and release sizes. Update the server helper to collect these details.
+
 ## 1.309.1 — 2026-12-17
 
 1. [PR #3241](https://github.com/StealthCat/MrPatchy/pull/3241) — Skip automatic firmware listings unless the service is active. Show provider blockers, advisory references and filtered release notes. Install the updated server helper before scheduling checks.
