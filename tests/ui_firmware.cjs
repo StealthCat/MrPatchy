@@ -3,12 +3,12 @@ module.exports=async page=>{
  const id=await page.evaluate(async()=>(await(await fetch('/api/hosts')).json())[0].id);
  const path='**/api/hosts/*/firmware/inventory';
  const release={version:'2.0',issues:['CVE-2026-12345','VENDOR-123'],battery_threshold:45,size_bytes:4096,notes:'Safer wake-up.',update_message:'Connect AC power.',remote:'lvfs',urgency:'high',flags:['trusted-metadata'],checksums:['a'.repeat(128)]};
- const device={plugin:'uefi_capsule',name:'<img src=x>',version:'1.0',flags:[],guids:[],available_releases:[release],status:'update_available',releases:[{version:'9.99'}]};
+ const device={device_id:'child',parent_id:'board',parent_state:'resolved',composite_group:1,requirements:['require-ac','install-all-releases'],plugin:'uefi_capsule',name:'<img src=x>',version:'1.0',flags:[],guids:[],available_releases:[release],status:'update_available',releases:[{version:'9.99'}]};
  let calls=0;
  const handler=route=>{
   assert.equal(route.request().method(),'GET');
   calls++;
-  return route.fulfill({json:{observed_at:1800000000,runtime:{version:1,daemon:'2.1.6',runtime:'2.1.5',compile:'2.1.4',plugins:{uefi_capsule:['ready'],test:['disabled','test-only']}},context:{version:1,id:'ubuntu',version_id:'26.04',architecture:'x86_64',environment:'container',service:'inactive'},operation_checks:{version:1,operations:{enumerate:'ok',discover:'ok'}},collection:calls===1?{}:{reason:'fwupdmgr is not installed'},classification:{devices:calls===1?[device,{...device,status:'pending_activation',staged_version:'2.1',update_state:'needs-reboot',available_releases:[]}]:[]}}});
+  return route.fulfill({json:{observed_at:1800000000,catalogs:[{id:'lvfs',kind:'download',metadata_status:'stale',metadata_age_seconds:691200}],runtime:{version:1,daemon:'2.1.6',runtime:'2.1.5',compile:'2.1.4',plugins:{uefi_capsule:['ready'],test:['disabled','test-only']}},context:{version:1,id:'ubuntu',version_id:'26.04',architecture:'x86_64',environment:'container',service:'inactive'},operation_checks:{version:1,operations:{enumerate:'ok',discover:'ok'}},collection:calls===1?{}:{reason:'fwupdmgr is not installed'},classification:{devices:calls===1?[device,{...device,device_id:'board',parent_id:null,name:'Main board',status:'pending_activation',staged_version:'2.1',update_state:'needs-reboot',available_releases:[]}]:[]}}});
  };
  await page.route(path,handler);
  try{
@@ -17,6 +17,8 @@ module.exports=async page=>{
   assert.equal(calls,0);
   await page.locator('#server-firmware').click();
   const body=page.locator('#modal-body');
+  await body.getByText('Catalog age at collection').click();
+  assert.match(await body.innerText(),/lvfs · download · stale · 192 h/);
   await body.getByText('Operation checks at collection').click();
   assert.match(await body.innerText(),/Cached updates · Listing received/);
   assert.match(await body.innerText(),/ubuntu 26.04 · x86_64 · Container/);
@@ -40,6 +42,10 @@ module.exports=async page=>{
   assert.match(await body.innerText(),/Pending activation/);
   assert.match(await body.innerText(),/Staged version · 2.1/);
   assert.match(await body.innerText(),/Minimum battery · 45%/);
+  assert.match(await body.innerText(),/Install every intermediate release/);
+  await body.locator('article').filter({hasText:'2.0 · lvfs'}).getByText('Device details').click();
+  assert.match(await body.innerText(),/Parent · Main board/);
+  assert.match(await body.innerText(),/Related components/);
   assert.equal(await body.locator('img').count(),0);
   for(const width of [1440,768,320]){
    await page.setViewportSize({width,height:740});

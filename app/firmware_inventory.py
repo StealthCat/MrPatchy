@@ -150,6 +150,10 @@ def normalize_device(raw: Any, *, include_private: bool = False) -> dict[str, An
         'version_lowest': _text(raw.get('VersionLowest')),
         'parent_id': _text(raw.get('ParentDeviceId')),
         'flags': flags,
+        'requirements': [flag for flag in flags if flag in (
+            'require-ac', 'needs-bootloader', 'install-all-releases', 'backup-before-install',
+            'only-version-upgrade', 'only-explicit-updates', 'wait-for-replug',
+            'needs-shutdown', 'needs-reboot', 'needs-activation', 'another-write-required')],
         'updatable': 'updatable' in flags,
         'unreachable': 'unreachable' in flags,
         'update_state': update_state(raw.get('UpdateState')),
@@ -249,6 +253,10 @@ def classify_device(device: dict[str, Any], update_releases: list[dict[str, Any]
     if device.get('update_state') in ('pending', 'needs-reboot') or 'needs-activation' in device.get('flags', ()):
         return 'pending_activation'
     if not device.get('updatable'):
+        if device.get('problems') or 'locked' in device.get('flags', ()):
+            return 'blocked_requirements'
+        if 'updatable-hidden' in device.get('flags', ()):
+            return 'stale_unknown'
         return 'no_vendor_support'
     if not updates_known:
         return 'stale_unknown'

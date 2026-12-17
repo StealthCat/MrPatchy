@@ -2081,9 +2081,14 @@ def firmware_release_details(raw):
 def _firmware_project(payload):
     """Typed public-field projection of one fwupd listing, including nested releases."""
     devices=[]
+    groups={}
     for raw in payload['Devices'][:FIRMWARE_MAX_DEVICES]:
         if not isinstance(raw,dict):continue
         device=_firmware_fields(raw,FIRMWARE_DEVICE_TEXT,FIRMWARE_DEVICE_LISTS)
+        # Group numbers identify relationships inside this listing only.
+        composite=raw.get('CompositeId')
+        if isinstance(composite,str) and composite.strip() and len(composite)<=FIRMWARE_TEXT:
+            device['CompositeGroup']=groups.setdefault(composite,len(groups)+1)
         if type(raw.get('UpdateState')) in (str,int):
             device['UpdateState']=str(raw['UpdateState'])[:32] if isinstance(raw['UpdateState'],str) else raw['UpdateState']
         releases=raw.get('Releases')
@@ -2214,6 +2219,21 @@ def _firmware_runtime(binary):
     return result
 
 
+def firmware_catalog_fields(rows):
+    """Retain source identity and cache times only. Never export endpoints or paths."""
+    if not isinstance(rows,list) or len(rows)>128:return None
+    result=[]
+    for row in rows:
+        if not isinstance(row,dict):return None
+        key=row.get('Id')
+        if not isinstance(key,str) or not re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.-]{0,127}',key):return None
+        if type(row.get('Enabled')) is not bool or row.get('Kind') not in ('download','directory','local'):return None
+        item={k:row[k] for k in ('Id','Kind','Enabled')}
+        if type(row.get('Mtime')) is int and -1<=row['Mtime']<2**64:item['Mtime']=row['Mtime']
+        result.append(item)
+    return result
+
+
 def _firmware_pending(row):
     state=row.get('UpdateState')
     return type(state) in (int,str) and state in (1,4,'pending','needs-reboot')
@@ -2269,6 +2289,8 @@ def firmware_inventory(*,passive=False):
     if report['devices']['status']=='ok':
         report['updates']=_firmware_section(binary,'updates')
         report['runtime']=_firmware_runtime(binary)
+        remotes=_firmware_json([binary,'get-remotes','--json'])
+        report['catalogs']=firmware_catalog_fields(remotes.get('Remotes'))
         devices=report['devices']['payload']['Devices']
         if any(_firmware_pending(row) for row in devices):
             history=_firmware_json([binary,'get-history','--json']).get('Devices')

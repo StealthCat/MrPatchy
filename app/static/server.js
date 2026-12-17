@@ -124,21 +124,37 @@ async function serverFirmware(host,saved=null,offset=0){
     ${r.size_bytes?'<p>Release size · '+esc(Number(r.size_bytes).toLocaleString())+' bytes</p>':''}
     ${r.install_duration>0?'<p>Estimated installation · '+esc(r.install_duration)+' seconds</p>':''}
     <p>Flags · ${esc(r.flags.join(', ')||'None reported')}</p>
-    <p class="help">Dependencies are unverified. Check vendor requirements before installation.</p>
+    <p class="help">Check vendor requirements before installation. The provider may omit prerequisite versions.</p>
     <p>Checksums · ${esc(r.checksums.join(', ')||'None reported')}</p></details></li>`;
   }
+  const byId=new Map(devices.map(d=>[d.device_id,d]));
+  const groups=new Map();
+  for(const d of devices)if(d.composite_group){
+   if(!groups.has(d.composite_group))groups.set(d.composite_group,[]);
+   groups.get(d.composite_group).push(d.name||d.device_id);
+  }
+  const requirements={'require-ac':'Connect external power','needs-bootloader':'Bootloader mode required',
+   'install-all-releases':'Install every intermediate release in provider order',
+   'backup-before-install':'Back up device firmware before updating',
+   'only-version-upgrade':'Upgrade only','only-explicit-updates':'Explicit version selection required',
+   'wait-for-replug':'Reconnect the device when prompted','another-write-required':'Another write is required'};
   function device(d){
+   const parent=d.parent_state==='resolved'?byId.get(d.parent_id):null;
+   const group=groups.get(d.composite_group);
+   const steps=(d.requirements||[]).filter(k=>Object.hasOwn(requirements,k)).map(k=>requirements[k]);
    return `<article class="card">
     <strong>${esc(d.name||d.plugin||'Unnamed device')}</strong> <span class="badge">${esc(labels[d.status]||'Unknown')}</span>
     <p>${esc(d.vendor||'Unknown vendor')} · Installed ${esc(d.version||'unknown')} · ${esc(d.plugin||'Unknown plugin')}${d.update_state?' · '+esc(d.update_state):''}</p>
     ${d.status==='pending_activation'?'<p>Staged version · '+esc(d.staged_version||'Unconfirmed')+'</p>':''}
     ${d.update_state==='needs-reboot'?'<p>Reboot required to activate. Verify the running version afterward.</p>':d.flags.includes('needs-reboot')?'<p>Updates to this device require a reboot.</p>':''}
+    ${steps.length?'<p>Requirements · '+esc(steps.join(' · '))+'</p>':''}
     ${d.problems?.length?'<p class="notice">Provider blockers · '+esc(d.problems.join(', '))+'</p>':''}
     ${d.flags.includes('needs-shutdown')?'<p>Power off after updating to activate.</p>':''}
     ${d.flags.includes('needs-activation')?'<p>Separate activation required.</p>':''}
     ${d.available_releases.length?'<ul>'+d.available_releases.map(release).join('')+'</ul>':''}
     <details><summary>Device details</summary><p>Device ID · ${esc(d.device_id||'Unknown')}</p>
-    ${d.parent_id?'<p>Parent · '+esc(d.parent_id)+'</p>':''}
+    ${d.parent_id?'<p>Parent · '+esc(parent?.name||d.parent_id)+(parent?' · '+esc(parent.version||'Unknown version'):d.parent_state==='cycle'?' · Cycle detected':' · Unresolved')+'</p>':''}
+    ${group?'<p>Related components · '+esc(group.slice(0,12).join(', '))+(group.length>12?' and '+(group.length-12)+' more':'')+'</p><p class="help">This group does not determine installation order.</p>':''}
     <p>Version format · ${esc(d.version_format||'Unknown')} · Update protocols · ${esc(d.protocols?.join(', ')||'Unknown')}</p>
     <p>GUIDs · ${esc(d.guids.join(', ')||'None reported')}</p><p>Flags · ${esc(d.flags.join(', ')||'None reported')}</p></details></article>`;
   }
@@ -154,6 +170,14 @@ async function serverFirmware(host,saved=null,offset=0){
     <label>Filter plugins <input type="search" data-plugin-filter placeholder="Name or flag"></label>
     <p role="status" data-plugin-count>${entries.length} of ${entries.length} plugins</p>
     <ul data-plugin-list>${entries.map(([name,flags])=>'<li><strong>'+esc(name)+'</strong> · '+esc(flags.join(', ')||'No flags')+'</li>').join('')}</ul></details>`;
+  }
+  function catalogs(){
+   if(!result.catalogs?.length)return '<p class="help">Catalog age unknown.</p>';
+   return `<details><summary>Catalog age at collection</summary><ul>${result.catalogs.map(c=>{
+    const age=c.metadata_age_seconds;
+    const elapsed=age==null?'':age<3600?' · under an hour':' · '+Math.floor(age/3600)+' h';
+    return '<li>'+esc(c.id)+' · '+esc(c.kind)+' · '+esc(c.metadata_status.replaceAll('_',' '))+elapsed+'</li>';
+   }).join('')}</ul><p>Cache timestamps do not verify source trust or a successful refresh.</p></details>`;
   }
   function operationChecks(){
    const checks=result.operation_checks;
@@ -177,7 +201,8 @@ async function serverFirmware(host,saved=null,offset=0){
     <p class="help">Pending history · ${label('history')}. This view cannot stage or install updates.</p></details>`;
   }
   body.innerHTML=`<section class="firmware-inventory">
-   <p class="help">fwupd · Observed ${date(result.observed_at)} · Read only. Catalog age unknown. This check uses cached metadata and cannot confirm all devices are current.</p>
+   <p class="help">fwupd · Observed ${date(result.observed_at)} · Read only. This check uses cached metadata and cannot confirm all devices are current.</p>
+   ${catalogs()}
    ${operationChecks()}
    ${result.missing_since_previous?.length?'<details><summary>Missing since previous observation ('+result.missing_since_previous.length+')</summary><p>'+esc(result.missing_since_previous.join(', '))+'</p></details>':''}
    ${problems.length?'<p class="notice">'+esc(problems.join(' · '))+'. Check fwupd availability and permissions on this server.</p>':''}

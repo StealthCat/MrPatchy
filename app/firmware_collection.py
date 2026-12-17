@@ -9,6 +9,7 @@ It performs no I/O, persistence, refresh, staging or installation.
 """
 from __future__ import annotations
 
+import json
 import re
 import time
 from collections import Counter
@@ -18,7 +19,7 @@ from . import firmware_inventory
 
 REQUEST = {'action': 'firmware-inventory'}
 PASSIVE_REQUEST = {'action': 'firmware-inventory-passive'}
-# Two 30-second listings, up to 14 seconds of context and 12 of runtime checks, plus transport.
+# Two 30-second listings, up to 14 seconds of context and 15 of optional checks, plus transport.
 TIMEOUT = 100
 SECTION_STATUSES = (
     'ok', 'service_not_active', 'nothing_to_do', 'permission_denied', 'daemon_unavailable', 'timeout',
@@ -83,11 +84,56 @@ def _consistent(devices, updates):
             return False
         seen.add(key)
         current = indexed[key]
-        if any(candidate[k] and current[k] and candidate[k] != current[k] for k in ('plugin', 'version')):
+        if any(candidate[k] and current[k] and candidate[k] != current[k] for k in ('plugin', 'version', 'parent_id')):
             return False
         if candidate['guids'] and current['guids'] and set(candidate['guids']).isdisjoint(current['guids']):
             return False
     return True
+
+
+def _relationships(devices, raw):
+    """Derive only links within one observation. Avoid returning quadratic lists of siblings."""
+    indexed = {d['device_id']: d for d in devices if d['device_id']}
+    unique = len(indexed) == len(devices) == len(raw)
+    groups = {}
+    if unique:
+        for item in raw:
+            group = item.get('CompositeGroup')
+            if type(group) is int and 1 <= group <= firmware_inventory.MAX_DEVICES:
+                groups.setdefault(group, []).append(item.get('DeviceId'))
+    # Assign fresh numbers to groups with observed peers. Ignore raw group tokens.
+    membership = {}
+    for group, ids in enumerate(groups.values(), 1):
+        if len(ids) > 1 and all(isinstance(key, str) and key in indexed for key in ids):
+            membership.update(dict.fromkeys(ids, group))
+    for device in devices:
+        device['composite_group'] = membership.get(device['device_id'])
+        parent = device['parent_id']
+        state = 'resolved' if parent else 'not_reported'
+        seen = {device['device_id']}
+        while parent:
+            if not unique or parent not in indexed:
+                state = 'unresolved'
+                break
+            if parent in seen:
+                state = 'cycle'
+                break
+            seen.add(parent)
+            parent = indexed[parent]['parent_id']
+        device['parent_state'] = state
+
+
+def _catalogs(raw, now):
+    from target.bridge import firmware_catalog_fields
+    from . import firmware_remotes
+    fields = firmware_catalog_fields(raw)
+    if fields is None or not 1 <= now < 2**63:
+        return None
+    inventory = firmware_remotes.classify_collection(json.dumps({'Remotes': fields}), now=int(now))
+    if inventory['status'] not in ('collected', 'empty'):
+        return None
+    return [{key: row[key] for key in ('id', 'kind', 'enabled', 'metadata_age_seconds', 'metadata_status')}
+            for row in inventory['remotes']]
 
 
 def _context(raw):
@@ -173,6 +219,8 @@ def summarize(report: Any, *, now: float | None = None) -> dict[str, Any]:
         'observed_at': now,
         'error': None if collected else 'collection ' + status + ': ' + REASONS.get(status, 'failed'),
     }, now=now)
+    if collected:
+        _relationships(classification['devices'], devices['payload']['Devices'])
     checks = _operation_checks(devices, updates, classification)
     staged = {}
     if collected and 'pending_history' in report:
@@ -190,6 +238,7 @@ def summarize(report: Any, *, now: float | None = None) -> dict[str, Any]:
         'provider': 'fwupd',
         'context': _context(report.get('context')) if tool_present is not None else None,
         'runtime': _runtime(report.get('runtime')) if collected else None,
+        'catalogs': _catalogs(report.get('catalogs'), now) if collected else None,
         'observed_at': now,
         'collection': {
             'status': status,
