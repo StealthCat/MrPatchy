@@ -192,15 +192,17 @@ def evaluate_host(host_id: Any, collection: Any, policies: Any, now: float, *,
     if not isinstance(policies, Mapping):
         reasons.append('policies_malformed')
         policies = {}
-    seen: set[str] = set()
+    counts = {}
+    for device in devices:
+        key = device.get('device_id') if isinstance(device, Mapping) else None
+        if isinstance(key, str):
+            counts[key] = counts.get(key, 0) + 1
     records = []
     for device in devices:
         device_id = device.get('device_id') if isinstance(device, Mapping) else None
-        if isinstance(device_id, str) and device_id in seen:
+        if isinstance(device_id, str) and counts[device_id] > 1:
             records.append(_record(device, 'stale_unknown', ['duplicate_device_id']))
             continue
-        if isinstance(device_id, str):
-            seen.add(device_id)
         policy = policies.get(device_id) if isinstance(device_id, str) else None
         records.append(evaluate_device(device, policy, now))
     categories = [r['category'] for r in records]
