@@ -2093,7 +2093,7 @@ def firmware_listing_in_bounds(rows):
         return True
 
     for row in rows:
-        if not fits(row,('DeviceId','ParentDeviceId','Plugin','Version','VersionFormat','VersionLowest'),
+        if not fits(row,('DeviceId','ParentDeviceId','Plugin','Vendor','Version','VersionFormat','VersionLowest'),
                     FIRMWARE_DEVICE_LISTS):return False
         releases=row.get('Releases')
         if not isinstance(releases,list):continue  # handled as malformed by the device classifier

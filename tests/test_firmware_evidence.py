@@ -61,7 +61,7 @@ def test_older_attempt_and_oversized_evidence_never_replace_good_data(monkeypatc
 def versioned(version, **overrides):
     data = report('a')
     device = data['classification']['devices'][0]
-    device.update(version=version, plugin='test', guids=['g1', 'g2'], protocols=['a', 'b'])
+    device.update(version=version, version_format='pair', plugin='test', guids=['g1', 'g2'], protocols=['a', 'b'])
     device.update(overrides)
     return data
 
@@ -88,6 +88,14 @@ def test_compare_saved_devices_without_joining_across_ids(fields, kind):
         assert 'before' not in change and 'after' not in change
     if kind == 'new_id':
         assert row.evidence['missing_since_previous'] == ['a']
+
+
+@pytest.mark.parametrize('old,new,version', [(None, None, '2'), ('unknown', 'unknown', '2'), ('pair', 'quad', '1')])
+def test_version_comparison_requires_stable_known_format(old, new, version):
+    s, h, row = saved()
+    evidence.record(s, h, versioned('1', version_format=old), 101)
+    evidence.record(s, h, versioned(version, version_format=new), 102)
+    assert row.summary['changes'] == {'version_uncertain': 1}
 
 
 def test_enrollment_change_resets_comparison():

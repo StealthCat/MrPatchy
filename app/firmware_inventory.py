@@ -231,8 +231,9 @@ def _device_list(payload: Any, *, include_private: bool = False) -> list[dict[st
 def identity_conflicts(current, candidate) -> bool:
     """Compare common fields after matching by device ID."""
     return (any(candidate[k] and current[k] and candidate[k] != current[k]
-                for k in ('plugin', 'version', 'parent_id'))
-            or bool(candidate['guids'] and current['guids'] and set(candidate['guids']).isdisjoint(current['guids'])))
+                for k in ('plugin', 'version', 'parent_id', 'vendor', 'version_format'))
+            or any(candidate[k] and current[k] and set(candidate[k]).isdisjoint(current[k])
+                   for k in ('guids', 'protocols')))
 
 
 def classify_collection(result: Any, *, now: float | None = None,

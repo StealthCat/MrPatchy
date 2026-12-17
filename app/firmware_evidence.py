@@ -48,9 +48,11 @@ def _changes(previous, devices):
               or set(prior.get('protocols') or []) != set(device.get('protocols') or [])
               or any(prior.get(k) != device.get(k) for k in ('plugin', 'parent_id', 'vendor'))):
             change['kind'] = 'identity_changed'
+        elif prior.get('version_format') != device.get('version_format'):
+            change['kind'] = 'version_uncertain'
         elif prior.get('version') != device.get('version'):
             if (not device.get('guids') or not device.get('plugin') or not prior.get('version')
-                    or not device.get('version') or prior.get('version_format') != device.get('version_format')):
+                    or not device.get('version') or device.get('version_format') in (None, '', 'unknown')):
                 change['kind'] = 'version_uncertain'
             else:
                 change.update(kind='version_changed', before=prior['version'], after=device['version'])
