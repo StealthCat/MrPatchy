@@ -816,3 +816,28 @@ def test_testing_catalog_stays_untrusted_and_missing_flags_are_unknown():
     assert result['approval_required'] is None
     assert result['automatic_reports'] is None
     assert result['automatic_security_reports'] is None
+
+
+@pytest.mark.parametrize('override', [
+    {'DeviceId': 'd' * 257}, {'ParentDeviceId': 'p' * 257}, {'Guid': ['a'] * 33},
+    {'Flags': ['updatable'] * 64 + ['locked']}, {'Problems': ['a'] * 32 + ['low-power']},
+    {'Version': '1' * 257}, {'Releases': [{'Version': '2', 'Checksum': ['a'] * 9}]},
+    {'Releases': [{'Version': '2', 'Flags': ['trusted-metadata'] * 64 + ['blocked-version']}]},
+    {'Releases': [{'Version': '2', 'TrustFlags': [False]}]},
+    {'Releases': [{'Version': '2', 'RemoteId': 'r' * 257}]},
+])
+@pytest.mark.parametrize('section', ['devices', 'updates'])
+def test_oversized_keys_and_restrictions_are_never_truncated(monkeypatch, override, section):
+    row = {'DeviceId': 'd', 'Version': '1', 'Flags': ['updatable'], 'Releases': [{'Version': '2'}]}
+    payload = {'Devices': [{**row, **override}]}
+    responses = {'get-devices': (json.dumps({'Devices': [row]}), '', 0),
+                 'get-updates': (json.dumps({'Devices': [row]}), '', 0)}
+    responses['get-' + section] = (json.dumps(payload), '', 0)
+    report = collect(monkeypatch, **responses)
+    assert report[section]['status'] == 'malformed_output'
+    assert report[section]['payload'] is None
+    report[section] = {'status': 'ok', 'exit_code': 0, 'payload': payload}
+    result = fc.summarize(report, now=NOW)
+    assert result['collection'][section] == 'malformed_output'
+    assert result['classification']['status'] in ('collection_failed', 'stale_unknown')
+    assert all(not d['available_releases'] for d in result['classification']['devices'])

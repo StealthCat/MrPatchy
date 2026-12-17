@@ -201,3 +201,9 @@ fourteen component group memberships across 22 devices, with no raw group
 IDs or serials in the projected listing. The source query returned four
 entries. Fixtures cover parent conflicts, duplicate identities, missing
 ancestors, cycles and stale timestamps.
+
+## Listing limits
+
+A refreshed helper checks identity fields and bounded lists before reducing the provider output. The controller repeats the check on received listings. A shortened device ID could otherwise match a different device, and a flag beyond the limit could hide a restriction. A rejected device listing fails collection. A rejected update listing supplies no candidate releases. Refresh older helpers because the controller cannot reconstruct fields already truncated by an older sender.
+
+The Ubuntu firmware and transport suites passed 797 cases, including 20 new cases for both listings. A passive hardware check accepted the 22-device listing and empty cached update listing. Neither result proves catalog freshness.
