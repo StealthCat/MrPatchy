@@ -1,3 +1,7 @@
+## 1.312.0 — 2026-12-17
+
+1. [PR #3253](https://github.com/StealthCat/MrPatchy/pull/3253) — Check a single offline JCat metadata signature against a separately reviewed signer certificate. The optional preview check grants no staging or installation permission.
+
 ## 1.311.1 — 2026-12-17
 
 1. [PR #3251](https://github.com/StealthCat/MrPatchy/pull/3251) — Reject firmware listings that would shorten device identifiers or drop update restrictions. Refresh helpers to apply the checks before sending results.
