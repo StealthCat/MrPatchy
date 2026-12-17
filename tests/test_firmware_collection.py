@@ -338,6 +338,10 @@ def test_fleet_keeps_last_inventory_across_failure_and_fences_reenrollment(admin
     assert not first['stale'] and first['summary']['statuses']['update_available'] == 1
     assert calls == [fc.REQUEST]
     assert 'PF2XYZ01' not in json.dumps(first)
+    checks = first['evidence']['operation_checks']
+    assert checks['operations']['discover'] == 'ok'
+    assert admin.get(url).json()['evidence']['operation_checks'] == checks
+    assert calls == [fc.REQUEST]
     row, = admin.get(fleet).json()['items']
     assert row['summary'] == first['summary'] and 'evidence' not in row
     removed = report['devices']['payload']['Devices'].pop()
@@ -373,3 +377,39 @@ def test_snapshot_rejects_identity_change_during_listing(admin, monkeypatch):
     url = f'/api/hosts/{host_id}/firmware/snapshot'
     assert admin.post(url).status_code == 409
     assert admin.get(url).json()['outcome'] == 'not_collected'
+
+
+def test_operation_checks_are_observed_not_declared(monkeypatch):
+    report = collect(monkeypatch, **{'get-devices': (DEVICES, '', 0), 'get-updates': (UPDATES, '', 0)})
+    result = fc.summarize(report)
+    checks = result['operation_checks']
+    assert checks['version'] == 1
+    ops = checks['operations']
+    assert ops.keys() == result['capabilities'].keys()
+    assert ops['enumerate'] == ops['discover'] == 'ok'
+    assert ops['history'] == ops['status'] == 'not_probed'
+    assert ops['execute'] == ops['stage'] == 'unsupported'
+    report['devices']['status'] = 'permission_denied'
+    report['operation_checks'] = checks
+    ops = fc.summarize(report)['operation_checks']['operations']
+    assert ops['enumerate'] == 'permission_denied'
+    assert ops['discover'] == 'inconsistent'
+    report['tool_present'] = False
+    ops = fc.summarize(report)['operation_checks']['operations']
+    assert ops['enumerate'] == ops['discover'] == 'missing_tool'
+
+
+@pytest.mark.parametrize('section,code,rows,expected', [
+    ('devices', 2, [], 'malformed_output'), ('devices', 0, [], 'empty'),
+    ('devices', 0, [None], 'malformed_output'),
+    ('devices', 0, [{'DeviceId': 'same'}] * 2, 'incomplete_inventory'),
+    ('updates', 2, [], 'empty'), ('updates', 2, [{'DeviceId': 'fake'}], 'malformed_output'),
+    ('updates', 0, [{}] * (fc.firmware_inventory.MAX_DEVICES + 1), 'output_limit'),
+])
+def test_operation_check_rejects_contradictory_listings(monkeypatch, section, code, rows, expected):
+    report = collect(monkeypatch, **{'get-devices': (DEVICES, '', 0), 'get-updates': (UPDATES, '', 0)})
+    report[section].update(exit_code=code, payload={'Devices': rows})
+    result = fc.summarize(report)
+    ops = result['operation_checks']['operations']
+    assert ops['enumerate' if section == 'devices' else 'discover'] == expected
+    assert not any(row['available_releases'] for row in result['classification']['devices'])

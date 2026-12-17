@@ -39,7 +39,7 @@ REASONS = {
 }
 
 
-def _section(raw: Any) -> dict[str, Any]:
+def _section(raw: Any, *, updates=False) -> dict[str, Any]:
     """Return one section's status and payload; anything unexpected fails closed."""
     if raw is None:
         return {'status': 'not_collected', 'exit_code': None, 'payload': None}
@@ -50,7 +50,12 @@ def _section(raw: Any) -> dict[str, Any]:
     payload = raw.get('payload')
     status = raw['status']
     if status == 'ok':
-        if code not in (0, 2) or not isinstance(payload, dict) or not isinstance(payload.get('Devices'), list):
+        if (code not in ((0, 2) if updates else (0,)) or not isinstance(payload, dict)
+                or not isinstance(payload.get('Devices'), list) or (code == 2 and payload['Devices'])):
+            return {'status': 'malformed_output', 'exit_code': code, 'payload': None}
+        if len(payload['Devices']) > firmware_inventory.MAX_DEVICES:
+            return {'status': 'output_limit', 'exit_code': code, 'payload': None}
+        if any(not isinstance(row, dict) for row in payload['Devices']):
             return {'status': 'malformed_output', 'exit_code': code, 'payload': None}
         return {'status': status, 'exit_code': code, 'payload': payload}
     return {'status': status, 'exit_code': code, 'payload': None}
@@ -59,9 +64,11 @@ def _section(raw: Any) -> dict[str, Any]:
 def _consistent(devices, updates):
     """Live listings must agree on identity before showing any release."""
     rows = [firmware_inventory.normalize_device(d) for d in devices['Devices']]
-    if not all(rows) or len(rows) > firmware_inventory.MAX_DEVICES:
+    if any(not row or row['malformed'] or not row['device_id'] for row in rows):
         return False
     counts = Counter(d['device_id'] for d in rows)
+    if len(counts) != len(rows):
+        return False
     indexed = {d['device_id']: d for d in rows}
     seen = set()
     for raw in updates['Devices']:
@@ -80,18 +87,40 @@ def _consistent(devices, updates):
     return True
 
 
+def _operation_checks(devices, updates, classification):
+    """Receipt-time observations, never an authorization or a declaration of freshness."""
+    checks = {op: 'not_probed' if supported else 'unsupported'
+              for op, supported in firmware_inventory.provider_capabilities('fwupd').items()}
+    checks['enumerate'] = devices['status']
+    checks['discover'] = updates['status']
+    if devices['status'] == 'ok':
+        rows = classification['devices']
+        ids = {row['device_id'] for row in rows}
+        if not devices['payload']['Devices']:
+            checks['enumerate'] = 'empty'
+        elif (len(ids) != len(devices['payload']['Devices']) or not all(ids)
+              or any(row['malformed'] for row in rows)):
+            checks['enumerate'] = 'incomplete_inventory'
+    if updates['status'] == 'ok' and not updates['payload']['Devices']:
+        checks['discover'] = 'empty'
+    return {'version': 1, 'operations': checks}
+
+
 def summarize(report: Any, *, now: float | None = None) -> dict[str, Any]:
     """Classify one live bridge report. ``observed_at`` is the controller's receipt
     time, so a skewed target clock cannot make the result look fresh."""
     now = time.time() if now is None else now
-    if not isinstance(report, dict) or report.get('version') != 1 or not isinstance(report.get('tool_present'), bool):
+    if (not isinstance(report, dict) or type(report.get('version')) is not int
+            or report['version'] != 1 or not isinstance(report.get('tool_present'), bool)):
         devices = updates = {'status': 'malformed_output', 'exit_code': None, 'payload': None}
         tool_present = None
     else:
         tool_present = report['tool_present']
         devices = _section(report.get('devices')) if tool_present else {'status': 'missing_tool', 'exit_code': None, 'payload': None}
-        updates = _section(report.get('updates')) if tool_present else {'status': 'missing_tool', 'exit_code': None, 'payload': None}
+        updates = _section(report.get('updates'), updates=True) if tool_present else {'status': 'missing_tool', 'exit_code': None, 'payload': None}
     collected = devices['status'] == 'ok'
+    if not collected and updates['status'] == 'ok':
+        updates = {'status': 'inconsistent', 'exit_code': None, 'payload': None}
     status = 'missing_tool' if tool_present is False else devices['status']
     if collected and updates['status'] == 'ok' and not _consistent(devices['payload'], updates['payload']):
         updates = {**updates, 'status': 'inconsistent'}
@@ -119,5 +148,6 @@ def summarize(report: Any, *, now: float | None = None) -> dict[str, Any]:
             'updates_reason': None if updates['status'] == 'ok' else REASONS.get(updates['status'], REASONS['failed']),
         },
         'classification': classification,
+        'operation_checks': _operation_checks(devices, updates, classification),
         'capabilities': firmware_inventory.provider_capabilities('fwupd'),
     }

@@ -8,7 +8,7 @@ module.exports=async page=>{
  const handler=route=>{
   assert.equal(route.request().method(),'GET');
   calls++;
-  return route.fulfill({json:{observed_at:1800000000,collection:calls===1?{}:{reason:'fwupdmgr is not installed'},classification:{devices:calls===1?[device,{...device,status:'pending_activation',update_state:'needs-reboot',available_releases:[]}]:[]}}});
+  return route.fulfill({json:{observed_at:1800000000,operation_checks:{version:1,operations:{enumerate:'ok',discover:'ok'}},collection:calls===1?{}:{reason:'fwupdmgr is not installed'},classification:{devices:calls===1?[device,{...device,status:'pending_activation',update_state:'needs-reboot',available_releases:[]}]:[]}}});
  };
  await page.route(path,handler);
  try{
@@ -17,6 +17,9 @@ module.exports=async page=>{
   assert.equal(calls,0);
   await page.locator('#server-firmware').click();
   const body=page.locator('#modal-body');
+  await body.getByText('Operation checks at collection').click();
+  assert.match(await body.innerText(),/Cached updates · Listing received/);
+  assert.equal(calls,1);
   await body.getByText('Release details').click();
   assert.match(await body.innerText(),/2\.0 · lvfs · high urgency/);
   assert.doesNotMatch(await body.innerText(),/9\.99/);
@@ -49,6 +52,7 @@ module.exports=async page=>{
    await body.getByText('Collect',{exact:true}).click();
    await body.getByText(/Stale or unavailable/).waitFor();
    assert.match(await body.innerText(),/transport failed/);
+   assert.match(await body.innerText(),/Operation checks unavailable/);
    await body.getByText('Back to fleet firmware').click();
    await body.getByText(/not collected/).waitFor();
    assert.deepEqual(methods,['POST']);

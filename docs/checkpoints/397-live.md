@@ -18,3 +18,21 @@ Open **Servers → Firmware** to page through saved summaries for active servers
 The additive `host_firmware` table holds one latest snapshot per host plus the latest attempt. A failed device listing retains prior data with a stale warning. An incomplete offer listing is marked stale. So are future observations and those older than seven days. A device ID missing from the previous successful device list is counted only when it disappears from the next listing. The comparison grants no approval to replacement devices. A changed address, port, SSH fingerprint or lifecycle revision hides old evidence. Normalized evidence above 2 MB is refused.
 
 Admin routes include GET `/api/firmware/inventory?offset=0&limit=20` (limit 1–100) and GET or POST `/api/hosts/{host_id}/firmware/snapshot`. POST records the attempt outcome even on transport failure. Check `outcome`, `stale` and `collected` before interpreting saved results. There is no periodic collection or long-term history. See [the bridge contract](1959.md).
+
+## Operation checks at collection
+
+Expand **Operation checks at collection** in a live or saved inventory to
+see whether the device and cached update listings ran successfully.
+Opening this section makes no request. An empty listing never establishes
+that firmware is current. A saved result describes the time shown beside
+the inventory. Check the latest attempt and stale warning separately.
+
+The provider's `capabilities` field describes its interface. The controller
+derives `operation_checks.version` 1 and `operation_checks.operations` from
+the two bounded replies. Enumeration and discovery report the observed
+outcomes. An empty valid list is `empty`. Incomplete device identities
+and inconsistent listings cannot establish applicable offers. History
+and status remain `not_probed`. Unsupported operations include staging
+and execution. These observations grant no permission to act. Old saved
+snapshots have no operation checks until the next successful collection.
+Runtime version, service and plugin probes remain separate work.

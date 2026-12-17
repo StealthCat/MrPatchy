@@ -80,8 +80,23 @@ async function serverFirmware(host,saved=null,offset=0){
     ${d.parent_id?'<p>Parent · '+esc(d.parent_id)+'</p>':''}
     <p>GUIDs · ${esc(d.guids.join(', ')||'None reported')}</p><p>Flags · ${esc(d.flags.join(', ')||'None reported')}</p></details></article>`;
   }
+  function operationChecks(){
+   const checks=result.operation_checks;
+   if(checks?.version!==1||!checks.operations)return '<p class="help">Operation checks unavailable for this observation.</p>';
+   const ops=checks.operations;
+   const states={ok:'Listing received',empty:'Empty listing',missing_tool:'Tool missing',permission_denied:'Permission denied',
+    daemon_unavailable:'Service unavailable',not_collected:'Not run',nothing_to_do:'No listing returned',
+    incomplete_inventory:'Incomplete device identities',inconsistent:'Listings disagree',timeout:'Timed out',
+    output_limit:'Response too large',invalid_json:'Invalid response',malformed_output:'Invalid listing',
+    empty_output:'No output',failed:'Failed'};
+   const label=op=>Object.hasOwn(states,ops[op])?states[ops[op]]:'Unknown';
+   return `<details><summary>Operation checks at collection</summary>
+    <p>Device inventory · ${label('enumerate')}<br>Cached updates · ${label('discover')}</p>
+    <p class="help">History and operation status were not checked. This view cannot stage or install updates.</p></details>`;
+  }
   body.innerHTML=`<section class="firmware-inventory">
    <p class="help">fwupd · Observed ${date(result.observed_at)} · Read only. Catalog age unknown. This check uses cached metadata and cannot confirm all devices are current.</p>
+   ${operationChecks()}
    ${problems.length?'<p class="notice">'+esc(problems.join(' · '))+'. Check fwupd availability and permissions on this server.</p>':''}
    ${devices.length?'<p>'+devices.length+' devices · '+count+' with available updates</p>':'<p>No devices reported.</p>'}
    ${devices.sort((a,b)=>Number(b.status==='pending_activation'||!!b.available_releases.length)-Number(a.status==='pending_activation'||!!a.available_releases.length)).map(device).join('')}
