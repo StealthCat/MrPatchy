@@ -85,7 +85,7 @@ module.exports=async page=>{
   await page.route(historyRoute,route=>{
    const detail=route.request().url().endsWith('?observation_id=3');
    reads.push([route.request().method(),detail]);
-   return route.fulfill({json:detail?{...entry,evidence:{observed_at:1800000001,missing_since_previous:['<img>'],comparison:{observed_at:1799999900,changes:[{device_id:'child',kind:'version_changed',before:'<img>',after:'1.0'}]},collection:{},classification:{devices:[device]}}}:
+   return route.fulfill({json:detail?{...entry,evidence:{observed_at:1800000001,missing_since_previous:['<img>'],comparison:{observed_at:1799999900,changes:[{device_id:'child',kind:'version_changed',before:'<img>',after:'1.0'}]},collection:{},classification:{devices:[{...device,status:'blocked_requirements',flags:['locked'],available_releases:[]}]}}}:
     {limit:10,items:[{id:4,attempted:1800001000,outcome:'transport_failed',summary:{}},entry]}});
   });
   try{
@@ -94,6 +94,8 @@ module.exports=async page=>{
    assert.match(await body.innerText(),/1 version change\b/);
    await body.getByText('View observation').click();
    await body.getByText(/Historical attempt/).waitFor();
+   await body.getByText('Blocked by requirements').waitFor();
+   await body.getByText(/Device locked/).waitFor();
    await body.getByText(/Changes since/).click();
    assert.match(await body.innerText(),/<img> → 1.0/);
    assert.match(await body.innerText(),/Catalog freshness is unverified/);

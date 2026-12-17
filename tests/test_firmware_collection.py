@@ -841,3 +841,13 @@ def test_oversized_keys_and_restrictions_are_never_truncated(monkeypatch, overri
     assert result['collection'][section] == 'malformed_output'
     assert result['classification']['status'] in ('collection_failed', 'stale_unknown')
     assert all(not d['available_releases'] for d in result['classification']['devices'])
+
+
+@pytest.mark.parametrize('fields', [{'Flags': ['updatable', 'locked']}, {'Problems': ['low-power']}])
+def test_device_restrictions_without_cached_offers(monkeypatch, fields):
+    devices = json.loads(DEVICES)
+    devices['Devices'][0].update(fields)
+    report = collect(monkeypatch, **{'get-devices': (json.dumps(devices), '', 0),
+                                     'get-updates': ('{"Devices":[]}', '', 2)})
+    device = fc.summarize(report)['classification']['devices'][0]
+    assert device['status'] == 'blocked_requirements' and device['available_releases'] == []
