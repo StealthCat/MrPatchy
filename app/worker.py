@@ -1085,6 +1085,8 @@ def prune_history(s,cutoff):
     events, call receipts and host links. Running AI runs, retained AI
     assessments, the fleet known-good cache and the spend ledger are kept.
     """
+    from .db import FirmwareObservation
+    s.execute(delete(FirmwareObservation).where(FirmwareObservation.attempted<cutoff))
     s.execute(delete(Observation).where(Observation.received<cutoff))
     s.execute(delete(InventoryRevision).where(InventoryRevision.created<cutoff))
     ai_runs.prune_history(s,cutoff)

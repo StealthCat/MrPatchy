@@ -123,6 +123,20 @@ class HostFirmware(Base):
     summary: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class FirmwareObservation(Base):
+    __tablename__ = 'firmware_observation'
+    __table_args__ = (Index('ix_firmware_observation_host', 'host_id', 'id'),
+                      Index('ix_firmware_observation_age', 'attempted'), {'sqlite_autoincrement': True})
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    host_id: Mapped[str] = mapped_column(String(36))
+    scope: Mapped[str] = mapped_column(String(64))
+    attempted: Mapped[float] = mapped_column(Double)
+    outcome: Mapped[str] = mapped_column(String(40))
+    collected: Mapped[float] = mapped_column(Double)
+    summary: Mapped[dict] = mapped_column(JSON)
+    evidence: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
 class HostWorkloads(Base):
     # Last verified container workload report plus the latest probe outcome (#2066).
     __tablename__ = 'host_workloads'

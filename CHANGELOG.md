@@ -1,3 +1,7 @@
+## 1.308.0 — 2026-12-17
+
+1. [PR #3237](https://github.com/StealthCat/MrPatchy/pull/3237) — Save up to ten firmware collection attempts per server and browse them without making a new connection. History respects the configured retention period and changes to enrollment identity.
+
 ## 1.307.5 — 2026-12-17
 
 1. [PR #3235](https://github.com/StealthCat/MrPatchy/pull/3235) — Show fwupd build, runtime library and daemon versions separately. Filter the reported plugin inventory by name or flag. Update the helper and recollect to see these fields.

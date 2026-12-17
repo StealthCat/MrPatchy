@@ -4,13 +4,14 @@ import json
 import time
 from collections import Counter
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import load_only
 
-from .db import Host, HostFirmware
+from .db import FirmwareObservation, Host, HostFirmware
 from .firmware_inventory import DEFAULT_MAX_AGE, reconcile_disconnected
 
 MAX_BYTES = 2_000_000
+HISTORY_LIMIT = 10
 
 
 def scope(host):
@@ -29,6 +30,11 @@ def record(session, host, result, started):
         return
     if row.scope != key:
         row.scope, row.evidence, row.summary, row.collected = key, None, {}, 0
+    _apply(row, result, started)
+    return row
+
+
+def _apply(row, result, started):
     row.attempted = started
     row.outcome = 'transport_failed'
     if result is None:
@@ -53,6 +59,40 @@ def record(session, host, result, started):
                    'missing_since_previous': len(missing)}
     if collection['updates'] != 'ok':
         row.outcome = 'updates_' + collection['updates']
+
+
+def record_attempt(session, host, result, started):
+    """Serialize under the same host lock as the latest snapshot. Failed attempts own no evidence."""
+    row = record(session, host, result, started)
+    if row is None:
+        return
+    obs = FirmwareObservation
+    accepted = row.outcome == 'ok' or row.outcome.startswith('updates_')
+    session.add(obs(host_id=host.id, scope=row.scope, attempted=started, outcome=row.outcome,
+                    collected=row.collected if accepted else 0, summary=row.summary if accepted else {},
+                    evidence=row.evidence if accepted else None))
+    session.flush()
+    cutoff = session.scalar(select(obs.id).where(obs.host_id == host.id)
+                            .order_by(obs.id.desc()).offset(HISTORY_LIMIT).limit(1))
+    expired = obs.scope != row.scope
+    if cutoff is not None:
+        expired = expired | (obs.id <= cutoff)
+    session.execute(delete(obs).where(obs.host_id == host.id, expired))
+
+
+def history(session, host, observation_id=None):
+    obs = FirmwareObservation
+    query = select(obs).where(obs.host_id == host.id, obs.scope == scope(host))
+    now = time.time()
+    if observation_id is not None:
+        row = session.scalar(query.where(obs.id == observation_id))
+        if row is None:
+            return None
+        return {**describe(host, row, now), 'id': row.id, 'evidence': row.evidence}
+    query = query.options(load_only(obs.id, obs.scope, obs.attempted, obs.collected, obs.outcome,
+                                    obs.summary)).order_by(obs.id.desc()).limit(HISTORY_LIMIT)
+    return {'limit': HISTORY_LIMIT, 'items': [
+        {**describe(host, row, now), 'id': row.id} for row in session.scalars(query)]}
 
 
 def describe(host, row, now):
