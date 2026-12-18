@@ -1,3 +1,7 @@
+## 1.353.16 — 2026-12-18
+
+1. [PR #3473](https://github.com/StealthCat/MrPatchy/pull/3473) — Require correlated device and history evidence for firmware journal success.
+
 ## 1.353.15 — 2026-12-18
 
 1. [PR #3471](https://github.com/StealthCat/MrPatchy/pull/3471) — Recheck required application probe evidence before the next rollout installation.
