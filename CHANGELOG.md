@@ -1,3 +1,7 @@
+## 1.347.0 — 2026-12-18
+
+1. [PR #3399](https://github.com/StealthCat/MrPatchy/pull/3399) — Report ClamAV service accounts and activation in Startup Files.
+
 ## 1.346.1 — 2026-12-18
 
 1. [PR #3397](https://github.com/StealthCat/MrPatchy/pull/3397) — Classify runit program changes in requested startup reviews.
