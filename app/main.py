@@ -938,7 +938,7 @@ def server_ai_policy(host_id:str,user=Depends(admin_user)):
     from . import ai_policy,ai_claims
     with Session() as s:
         host_or_404(s,host_id)
-        return ai_policy.status(s,host_id)|ai_claims.occupancy(s,host_id)
+        return ai_policy.status(s,host_id)|ai_claims.occupancy(s,host_id)|{'workspace_paused':config(s)['ai_integration_paused']}
 
 @app.put('/api/hosts/{host_id}/security/ai-policy')
 def save_server_ai_policy(host_id:str,body:ServerAIInput,user=Depends(admin_user)):
@@ -1944,6 +1944,7 @@ def ai_connection_inventory(user=Depends(admin_user)):
         cfg = config(session)
         return ai_connections.inventory(cfg, credential_saved, active) | {
             'ai_integration_paused': cfg['ai_integration_paused'],
+            'server_ai_enabled': bool(cfg['ai_enabled']),
             'staged_feature_routes': ai_connections.staged_routes(session),
             'active_feature_routes': active,
             'model_choices': sorted(set(ai_pricing.active_catalog(session=session)['rates']) | set(ai_pricing.ALIASES)),
@@ -3925,6 +3926,46 @@ def reconcile_job(job_id:str,body:ReconcileInput,user=Depends(admin_user)):
 
 # Administrator-only release plans expose configuration diffs and authorize reboots.
 from . import releases
+
+@app.get('/api/hosts/{host_id}/release-blockers')
+def release_blockers(host_id:str,user=Depends(admin_user)):
+    """Only the fields needed to resolve a release conflict, never job output or payloads."""
+    with Session() as s:
+        host_or_404(s,host_id)
+        jobs=s.scalars(select(Job).where(Job.host_id==host_id,Job.state.in_(('queued','running')))
+                      .order_by(Job.state.desc(),Job.created,Job.id).limit(101)).all()
+        busy=any(job.state=='running' for job in jobs)
+        rows=[]
+        waiting=set()
+        cfg=config(s)
+        reason='workspace_paused' if cfg['ai_integration_paused'] else 'server_ai_off' if not cfg['ai_enabled'] else 'server_paused'
+        now=time.time()
+        for job in jobs[:100]:
+            queued=job.state=='queued'
+            paused=queued and worker.ai_plan_waiting(s,job,waiting)
+            priority=queued and job.next_at==worker.RUN_NEXT
+            rows.append({'id':job.id,'action':job.action,'state':job.state,'created':job.created,
+                         'ai_wait':reason if paused else None,'priority':priority,
+                         'next_at':job.next_at if queued and job.next_at>now else None,
+                         'can_prioritize':queued and not busy and not paused and not priority and job.next_at<=now})
+        return {'jobs':rows,'more':len(jobs)>100,'busy':busy}
+
+
+@app.post('/api/hosts/{host_id}/release-blockers/{job_id}/run-next')
+def prioritize_release_blocker(host_id:str,job_id:str,user=Depends(admin_user)):
+    """Promote an existing eligible job. Only the regular worker can claim it."""
+    with host_change(host_id),Session() as s:
+        job=s.get(Job,job_id)
+        if not job or job.host_id!=host_id:raise HTTPException(404,'Operation not found on this server')
+        if job.state!='queued' or job.next_at>time.time() or worker.ai_plan_waiting(s,job):
+            raise HTTPException(409,'This operation is running, finished or waiting for policy. Refresh the queue.')
+        changed=s.execute(update(Job).where(Job.host_id==host_id,Job.id==job_id,
+                          Job.state=='queued',Job.next_at==job.next_at).values(next_at=worker.RUN_NEXT)).rowcount
+        if changed!=1:raise HTTPException(409,'Queue changed. Refresh the queue.')
+        audit(s,'prioritize queued operation',user['username']+' '+host_id+' '+job_id)
+        s.commit()
+    return {'ok':True}
+
 
 @app.get('/api/hosts/{host_id}/releases')
 def release_plans(host_id:str,user=Depends(admin_user)):

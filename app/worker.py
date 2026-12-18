@@ -733,7 +733,7 @@ def execute_locked(job_id):
             from . import freeze_reviews
             blocked,applied_reviews=freeze_reviews.dispatch(s,job.host_id,job.action,time.time())
             if blocked:return
-        claimed=1 if resuming else s.execute(update(Job).where(Job.id==job_id,Job.state=='queued',Job.next_at<=time.time()).values(state='running')).rowcount
+        claimed=1 if resuming else s.execute(update(Job).where(Job.id==job_id,Job.state=='queued',Job.next_at<=time.time()).values(state='running',next_at=0)).rowcount
         if claimed==1 and applied_reviews:
             audit(s,'freeze exceptions used',json.dumps({'job':job.id,'server':job.host_id,
                   'operation':job.action,'exceptions':applied_reviews}))
@@ -1331,6 +1331,11 @@ def _assess_active_behavior(s,row,cfg,secret):
             with lease.mutation() as (write,saved):save(write,saved)
         else:save(s,row);s.commit()
 
+# next_at normally holds zero or a positive eligibility timestamp. This due
+# marker changes sort order only. Every dispatch and claim gate still applies.
+RUN_NEXT=-1
+
+
 def ai_plan_waiting(s,job,waiting_hosts=None):
     """True for queued AI planning jobs that must wait for AI to be enabled/resumed (no retry time)."""
     if job.action not in ('release-plan','security-plan','startup-plan'):
@@ -1514,7 +1519,7 @@ def _loop(reporter):
                     hold_cache={};window_cache={};closed_patch_windows=set()
                     # Recheck each scan and never cache permission to start an AI plan.
                     waiting_plan_hosts=set()
-                    for j in s.scalars(select(Job).where(Job.state=='queued',Job.next_at<=now,Job.host_id.not_in(busy_hosts),Job.host_id.in_(host_lifecycle.active_ids())).order_by(Job.created)):
+                    for j in s.scalars(select(Job).where(Job.state=='queued',Job.next_at<=now,Job.host_id.not_in(busy_hosts),Job.host_id.in_(host_lifecycle.active_ids())).order_by((Job.next_at==RUN_NEXT).desc(),Job.created)):
                         if len(active_jobs)>=capacity['jobs']: break
                         if j.host_id in busy_hosts:continue
                         if j.host_id in closed_patch_windows and j.action in ('patch','repair','release-upgrade') and not j.payload.get('_schedule'):continue

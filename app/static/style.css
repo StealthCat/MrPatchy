@@ -981,3 +981,16 @@ tbody tr:hover { background-color: #a2c8d309; }
     width: 100%; max-width: none; min-width: 0; justify-content: center; padding-inline: 6px; font-size: 13px;
   }
 }
+
+.release-blockers { margin: 0 0 18px; border-color: var(--line); }
+.release-blockers .toolbar { justify-content: space-between; margin: 0; }
+.release-blockers h3, .release-blockers .help { margin: 4px 0; }
+.release-blockers ul { list-style: none; margin: 12px 0; padding: 0; }
+.release-blockers li {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px; padding: 12px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere;
+}
+.release-blockers li strong { text-transform: capitalize; }
+.release-blockers .actions { margin: 0; gap: 8px; }
+.release-blockers [data-clear], .release-blockers [data-clear-all] { color: var(--red); }
+.release-blockers [data-confirm]:not(:empty) { margin-top: 14px; }

@@ -1271,14 +1271,115 @@ async function advancedControls(){
 }
 
 
-async function releasePanel(id){
+// Resolve conflicts in the original dialog. No timer can approve or retry a plan.
+async function showReleaseBlockers(id,anchor,originalError,notice=''){
+ const view=modalRevision,body=$('#modal-body');
+ const current=()=>view===modalRevision&&anchor.isConnected&&$('#modal').open;
+ if(!current())return;
+ const panel=document.createElement('section');
+ panel.className='card release-blockers';
+ panel.setAttribute('aria-label','Blocking operations');
+ panel.innerHTML='<p role="status">Checking pending operations…</p>';
+ body.querySelector('.release-blockers')?.remove();
+ body.prepend(panel);
+ const active=()=>current()&&panel.isConnected;
+ const refresh=message=>showReleaseBlockers(id,anchor,'',message);
+ const url=`/hosts/${encodeURIComponent(id)}/release-blockers`;
+ let result;
+ try{result=await api(url);}catch(error){
+  if(active()){
+   if(originalError||notice)panel.textContent=(notice||originalError)+' '+error.message;
+   else panel.remove();
+  }
+  return;
+ }
+ if(!active())return;
+ const jobs=result.jobs||[],queued=jobs.filter(j=>j.state==='queued');
+ if(!jobs.length&&!notice){panel.remove();if(originalError)toast(originalError);return;}
+ const label=j=>j.action.replaceAll('-',' ')+' · '+j.id.slice(0,8);
+ const status=j=>j.state==='running'?'In progress. Wait for completion.':
+  j.ai_wait==='workspace_paused'?'AI is paused across the workspace.':
+  j.ai_wait==='server_ai_off'?'Server AI is off in Usage limits. This job cannot start.':
+  j.ai_wait==='server_paused'?'AI is paused on this server.':
+  j.next_at?'Eligible after '+date(j.next_at):j.priority?'Prioritized for the next eligible worker.':'Queued';
+ const row=(j,i)=>`<li><div><strong>${esc(label(j))}</strong> ${badge(j.state)}
+  <p class="help">${esc(date(j.created))} · ${esc(status(j))}</p></div>
+  ${j.state==='queued'&&!result.busy?`<div class="actions">${j.can_prioritize?`<button type="button" data-prioritize="${i}">Run next</button>`:''}
+  <button type="button" data-clear="${i}">Clear</button></div>`:''}</li>`;
+ panel.innerHTML=`<div class="toolbar"><h3>${jobs.length?'Pending operations':'No pending operations'}</h3>
+  <button type="button" data-refresh>Refresh queue</button></div>
+  <p role="status">${esc(notice||originalError)}</p>
+  ${jobs.length?`<p class="help">${result.busy?'An operation holds the server lock. Refresh after it finishes to manage queued work.':'Run next gives a queued operation priority. Maintenance windows, freezes, dependencies and AI limits still apply. Clear cancels pending work and any linked plan.'}</p>
+  ${jobs.some(j=>j.ai_wait==='server_ai_off')?'<p><a href="#settings/ai/limits" data-ai-link>Review server AI under Usage limits →</a> Enabling it can start other queued AI work.</p>':''}
+  <ul>${jobs.map(row).join('')}</ul>
+  ${result.more?'<p>Showing the first 100 operations. Refresh after clearing.</p>':''}
+  ${queued.length>1&&!result.more&&!result.busy?`<button type="button" data-clear-all>Clear all queued (${queued.length})</button>`:''}`:
+  '<p>Retry the original action below. If it is still blocked, check the server requirements.</p>'}
+  <div data-confirm></div>`;
+ panel.scrollIntoView({block:'nearest'});
+ const aiLink=panel.querySelector('[data-ai-link]');
+ if(aiLink)aiLink.onclick=()=>$('#close-modal').click();
+ panel.querySelector('[data-refresh]').onclick=()=>refresh('Queue refreshed.');
+ function confirmAction(items,run){
+  const box=panel.querySelector('[data-confirm]');
+  const description=run?'Prioritize this operation for the next eligible worker?':
+   'Cancel the listed operations? Linked plans will need to be prepared again. Running operations will be left alone.';
+  box.innerHTML=`<div class="notice"><strong>${esc(hostName(id))}</strong><p>${description}</p>
+   <p>${items.map(j=>esc(label(j))).join(', ')}</p><div class="actions">
+   <button type="button" data-back>Back</button><button type="button" class="primary" data-commit>${run?'Confirm run next':'Confirm cancellation'}</button></div></div>`;
+  box.querySelector('[data-back]').onclick=()=>box.replaceChildren();
+  box.querySelector('[data-back]').focus();
+  box.querySelector('[data-commit]').onclick=async()=>{
+   if(!active())return;
+   panel.querySelectorAll('button').forEach(b=>b.disabled=true);
+   const locked=[...body.querySelectorAll('button:enabled')];
+   locked.forEach(b=>b.disabled=true);
+   let done=0,message='';
+   try{
+    for(const job of items){
+     if(!active())return;
+     const key=encodeURIComponent(job.id);
+     await api(run?`${url}/${key}/run-next`:`/operations/jobs/${key}/cancel`,'POST');
+     done++;
+    }
+    message=run?'Priority requested. Refresh to check completion.':`Cancelled ${done} queued operation${done===1?'':'s'}.`;
+   }catch(error){message=(done?`Cancelled ${done}. `:'')+error.message;}
+   finally{if(active())locked.forEach(b=>b.disabled=false);}
+   if(!active())return;
+   if(!run&&done&&$('#build-release'))return releasePanel(id,message);
+   await refresh(message);
+  };
+ }
+ panel.querySelectorAll('[data-clear]').forEach(b=>b.onclick=()=>confirmAction([jobs[Number(b.dataset.clear)]],false));
+ panel.querySelectorAll('[data-prioritize]').forEach(b=>b.onclick=()=>confirmAction([jobs[Number(b.dataset.prioritize)]],true));
+ const all=panel.querySelector('[data-clear-all]');
+ if(all)all.onclick=()=>confirmAction(queued,false);
+}
+
+async function releasePanel(id,queueNotice=''){
  const request=++releaseRequest,revision=modalRevision;
  try{
   const rows=await api(`/hosts/${id}/releases`);
   if(request!==releaseRequest||revision!==modalRevision)return;
   modal(hostName(id)+' · Distribution upgrades',`<p>Prepare a release plan, review the package changes, replacement packages and configuration diffs, then make one go/no-go decision.</p><div class="notice">Planning sends eligible configuration text and authenticated vendor defaults to the configured OpenAI API. For packages that need a replacement it also sends their names, versions and service unit names. Potential secrets are blocked, but detection is heuristic. Use this only for hosts whose configuration may be processed by your API provider. No system upgrade runs during planning.</div><p class="help">GO authorizes package additions/removals, the displayed edits, service interruptions, reboot and one snapshot rollback. A tested release-capable recovery adapter is required. Unsupported migrations appear as blockers.</p><button class="primary" id="build-release">Prepare upgrade plan</button><h3>Saved plans</h3>${rows.map(r=>`<p>${badge(r.state)} ${date(r.created)} <button class="open-release" data-id="${r.id}">Review plan</button></p>`).join('')||'<p class="help">No release plans yet.</p>'}`);
   document.querySelectorAll('.open-release').forEach(b=>b.onclick=()=>reviewRelease(id,b.dataset.id));
-  $('#build-release').onclick=async e=>{e.target.disabled=true;try{const r=await api(`/hosts/${id}/releases`,'POST',{});if(e.target.isConnected&&$('#modal').open)await reviewRelease(id,r.plan_id);}catch(error){toast(error.message);e.target.disabled=false;}};
+  const build=$('#build-release');
+  if(queueNotice||rows.some(r=>r.state==='planning')){
+   build.disabled=true;
+   await showReleaseBlockers(id,build,'',queueNotice);
+   build.disabled=false;
+  }
+  build.onclick=async()=>{
+   build.disabled=true;
+   try{
+    const r=await api(`/hosts/${id}/releases`,'POST',{});
+    if(build.isConnected&&$('#modal').open)await reviewRelease(id,r.plan_id);
+   }catch(error){
+    if(!build.isConnected||!$('#modal').open)return;
+    if(error.status===409)await showReleaseBlockers(id,build,error.message);
+    else toast(error.message);
+   }finally{build.disabled=false;}
+  };
  }catch(error){toast(error.message);}
 }
 // Reviewed steps that run on the installed release before the transition (#3197). They are part of the
@@ -1341,7 +1442,12 @@ async function reviewRelease(id,planId,poll){
   const controls=['#approve-release','#decline-release'].map(selector=>$(selector)).filter(Boolean);
   for(const [selector,decision] of [['#approve-release','go'],['#decline-release','no-go']]){
    const control=$(selector);if(!control)continue;
-   control.onclick=async()=>{if(!current())return;controls.forEach(x=>x.disabled=true);try{await api(`/hosts/${id}/releases/${planId}/decision`,'POST',{decision,digest:r.digest});if(current())await reviewRelease(id,planId);}catch(error){toast(error.message);if(current())controls.forEach(x=>x.disabled=x.id==='approve-release'&&r.state!=='ready');}};
+   control.onclick=async()=>{if(!current())return;controls.forEach(x=>x.disabled=true);try{await api(`/hosts/${id}/releases/${planId}/decision`,'POST',{decision,digest:r.digest});if(current())await reviewRelease(id,planId);}catch(error){
+    if(!current())return;
+    if(error.status===409&&decision==='go')await showReleaseBlockers(id,panel,error.message);
+    else toast(error.message);
+    if(current())controls.forEach(x=>x.disabled=x.id==='approve-release'&&r.state!=='ready');
+   }};
   }
   await updateReleaseProgress(r,view);
   if(pending)setTimeout(()=>{if(current())reviewRelease(id,planId,{view,state:r.state});},5000);
