@@ -13,7 +13,7 @@ Policy:
   it is unread again and links to the newest failed operation.
 - A later ``complete`` job of the same action on that server resolves an active
   event. A success with no active event publishes nothing.
-- Scheduled patch runs are covered by the ``scheduled patching`` operational
+- Scheduled patch failures are covered by the ``scheduled patching`` operational
   alert, and ``recovery_required`` jobs by the ``recovery`` alert, so neither
   publishes here. Other actions publish nothing.
 - A ``failed`` AI response-plan job (``security-plan``/``startup-plan``,
@@ -98,7 +98,9 @@ def eligible(job):
         return False
     if job.action in PLAN_ACTIONS:
         return _plan_incident(job) is not None and not _skipped_automatic_plan(job)
-    return job.action in ACTIONS and not (job.action == 'patch' and (job.payload or {}).get('_schedule'))
+    if job.action == 'patch' and (job.payload or {}).get('_schedule'):
+        return job.state == 'complete'
+    return job.action in ACTIONS
 
 
 def publish_outcome(session, job, *, now=None):
