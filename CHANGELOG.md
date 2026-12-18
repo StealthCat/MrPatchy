@@ -1,3 +1,7 @@
+## 1.337.0 — 2026-12-17
+
+1. [PR #3351](https://github.com/StealthCat/MrPatchy/pull/3351) — Show current resource and clock evidence, coverage gaps and corrective guidance beside pending reboots.
+
 ## 1.336.0 — 2026-12-17
 
 1. [PR #3325](https://github.com/StealthCat/MrPatchy/pull/3325) — Show upgrade destinations and recovery links beside lifecycle and fleet warnings. Keep accessible patch score labels within narrow tables.
