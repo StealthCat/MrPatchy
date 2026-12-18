@@ -232,6 +232,8 @@ function hostErrorNotice(h,card=false){
 function patchAttentionLinks(id){
  return `<a href="${serverLink(id,'patching')}">Review patching timeline →</a> <a href="${serverLink(id,'packages')}">Review packages →</a>`;
 }
+// A failed read is stated wherever a notice would have been; an absent notice alone would read as a clean server (#3421).
+function patchAttentionUnavailable(){return patchAttentionState?'':'<p class="notice" role="status" data-patch-outcomes="unavailable">Patch outcomes could not be loaded. Absence of a notice is not evidence that patching succeeded.</p>';}
 function patchAttentionNotice(item,id){
  return `<div class="notice patch-attention" role="status" data-patch-attention="${esc(item.state)}"><strong>${esc(item.label)}</strong> · ${esc(patchAttentionSource(item))} · ${date(item.at)}<br>${esc(item.summary)}${item.units?.length?`<br>Failed units named: ${item.units.map(unit=>'<code>'+esc(unit)+'</code>').join(', ')}`:''}<details open><summary>Recorded reason</summary><pre>${esc(item.detail)}</pre></details><span class="help">Shown until a later patch attempt on this server completes. This notice starts and retries nothing.</span><div class="actions">${patchAttentionLinks(id)}</div></div>`;
 }
@@ -539,7 +541,7 @@ async function servers(revision=renderRevision,quiet=false){
   <label>Sort by<select id="server-list-sort"><option value="default">Default order</option><option value="name">Name A–Z</option><option value="oldest">Oldest contact</option><option value="newest">Latest contact</option></select></label>
   <button id="server-list-clear">Reset filters</button></div>
   ${isAdmin()?'<p class="help">Server AI shows the saved pause setting. Global AI must also be enabled and configured.</p>':''}
-  <p class="help" id="server-list-count" tabindex="-1" aria-describedby="server-list-page" role="status"></p>
+  <p class="help" id="server-list-count" tabindex="-1" aria-describedby="server-list-page" role="status"></p>${patchAttentionUnavailable()}
   <div id="server-list-cards"></div>
   <div class="actions server-list-pagination"><button id="server-list-prev">Previous</button><span id="server-list-page" class="help"></span><button id="server-list-next">Next</button></div></section>
   <section class="card" id="fleet-patch-compliance" aria-label="Patch compliance"></section>
