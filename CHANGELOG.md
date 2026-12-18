@@ -1,3 +1,19 @@
+## 1.339.6 — 2026-12-18
+
+1. [PR #3382](https://github.com/StealthCat/MrPatchy/pull/3382) — Exclude confirmed on-demand services from patch and release recovery requirements.
+
+## 1.339.5 — 2026-12-18
+
+1. [PR #3380](https://github.com/StealthCat/MrPatchy/pull/3380) — Bound controller shutdown and reject out-of-range database pagination values.
+
+## 1.339.4 — 2026-12-18
+
+1. [PR #3378](https://github.com/StealthCat/MrPatchy/pull/3378) — Release worker locks on errors, retain job evidence and resolve patch failures after scheduled success.
+
+## 1.339.3 — 2026-12-18
+
+1. [PR #3374](https://github.com/StealthCat/MrPatchy/pull/3374) — Show the recorded reason by default in server patch notices and keep the option to collapse it.
+
 ## 1.339.2 — 2026-12-18
 
 1. [PR #3369](https://github.com/StealthCat/MrPatchy/pull/3369) — Keep the recorded patch failure reason and affected services visible when a long receipt follows.

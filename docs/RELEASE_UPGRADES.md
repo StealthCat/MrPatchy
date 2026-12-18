@@ -41,7 +41,7 @@ The target runner verifies inventory, repository keys, configuration hashes/owne
 - Distribution source rewrites; third-party sources/backports are disabled rather than blindly redirected. Pinning, aliases such as `stable`, mixed vendor stanzas and unsupported mirrors require preparation.
 - Package-owned conffiles for changed installed packages, current SHA-256/metadata, authenticated new package defaults and available packaged `NEWS` material.
 - AI-proposed complete configuration content, reasons, blockers and unified diffs. The AI cannot choose commands, target paths or validators.
-- The set of previously running services required to recover after reboot; transient login/SSH session units are excluded.
+- The set of previously running services required to recover after reboot. Release plans and patch recovery exclude transient login and SSH sessions. They also exclude a static or disabled service with no recorded reverse dependency (WantedBy, RequiredBy, BoundBy or UpheldBy) when a socket, timer or path triggers it or the system bus lists its bus name for activation. Boot-enabled services and services with unknown persistence remain required. This filter does not override failed-unit or agent health checks. Refresh the target helper and prepare a new plan to capture updated evidence.
 - Hashes and metadata of the bridge, rollback adapter and optional site-validation hook.
 - Explicit authorization for reboot and one snapshot rollback, independent of routine patch settings.
 
