@@ -612,7 +612,7 @@
     },
     {
       "location": "app/worker.py:<module>",
-      "sha256": "94a2ccaf97f830b743f9ebfe3d6929bc731aa040ba880036d839fedfaaee8ef3",
+      "sha256": "7ed3be3e457153618e8c2d1725f1332e9ec494f055f6b31c245c4bb9feba3fb7",
       "roles": [
         "controller",
         "worker"
