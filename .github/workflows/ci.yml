@@ -128,10 +128,18 @@ jobs:
       - name: Coordinator version and PR traceability
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          git fetch --no-tags --depth=1 origin "refs/heads/$BASE_REF"
+          git fetch --no-tags --depth=2 origin "refs/heads/$BASE_REF"
           VERSION_BASE="$(git rev-parse FETCH_HEAD)"
+          # A delayed job can see its own merge at the tip. Check the actual
+          # increase over its first parent only for the exact reviewed merge.
+          if [ "$(git show -s --format=%P FETCH_HEAD)" = "$PR_BASE $PR_HEAD" ] &&
+             [ "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$(git rev-parse 'HEAD^{tree}')" ]; then
+            VERSION_BASE="$PR_BASE"
+          fi
           python tools/check_version.py --base-ref "$VERSION_BASE" --pr-number "$PR_NUMBER"
 
   tests:
