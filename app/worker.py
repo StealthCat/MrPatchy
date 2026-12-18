@@ -1340,6 +1340,11 @@ def ai_plan_waiting(s,job,waiting_hosts=None):
     """True for queued AI planning jobs that must wait for AI to be enabled/resumed (no retry time)."""
     if job.action not in ('release-plan','security-plan','startup-plan'):
         return False
+    if job.action=='release-plan':
+        host=s.get(Host,job.host_id)
+        if host and package_backend.is_rpm(host.inventory or {}):
+            # Vendor plans never request AI. build() rejects a changed package backend.
+            return False
     if waiting_hosts is not None and job.host_id in waiting_hosts:
         return True
     waiting = not config(s)['ai_enabled'] or ai_policy.status(s,job.host_id)['paused']

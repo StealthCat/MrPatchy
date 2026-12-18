@@ -457,7 +457,10 @@ def build(s,host,identifier,frozen=None):
     from .worker import save_inventory
     row=s.get(ReleasePlan,identifier)
     inspection=ssh.call(host,{'action':'release-inspect'},timeout=300)
-    inv=inspection['inventory'];save_inventory(s,host,inv);s.commit()
+    inv=inspection['inventory']
+    if ((host.inventory or {}).get('package_manager')=='rpm')!=(inv.get('package_manager')=='rpm'):
+        raise ValueError('Package manager changed. Refresh inventory before planning a release.')
+    save_inventory(s,host,inv);s.commit()
     if inv.get('package_manager')=='rpm' or inspection['target'].get('executor'):
         plan=native_plan(host.id,inspection)
         store(row,plan)

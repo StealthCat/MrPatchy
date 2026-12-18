@@ -59,7 +59,13 @@ def test_rpm_api_allows_release_planning_with_installed_runner(admin,monkeypatch
     result=admin.post(f'/api/hosts/{host_id}/releases')
     assert result.status_code==200
     with Session() as s:
-        assert s.get(Job,result.json()['job_id']).action=='release-plan'
+        job=s.get(Job,result.json()['job_id'])
+        assert job.action=='release-plan'
+        assert not worker.ai_plan_waiting(s,job,{host_id})
+        monkeypatch.setattr(ssh,'call',lambda *args,**kwargs:{'inventory':{'package_manager':'apt'}})
+        with pytest.raises(ValueError,match='Package manager changed'):
+            releases.build(s,s.get(Host,host_id),job.payload['plan_id'])
+        assert packages.is_rpm(s.get(Host,host_id).inventory)
 
 
 def test_bridge_dispatch_avoids_apt_and_blocks_invalid_rpm_paths(monkeypatch):

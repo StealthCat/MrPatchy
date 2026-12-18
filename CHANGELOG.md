@@ -1,3 +1,7 @@
+## 1.329.0 — 2026-12-17
+
+1. [PR #3309](https://github.com/StealthCat/MrPatchy/pull/3309) — Add experimental native RPM and site-managed image migrations with explicit approval and recovery checks.
+
 ## 1.328.0 — 2026-12-17
 
 1. [PR #3319](https://github.com/StealthCat/MrPatchy/pull/3319) — Show blocking release jobs, support audited queue actions and simplify the Enable AI control.
