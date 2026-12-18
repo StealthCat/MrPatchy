@@ -32,6 +32,20 @@ authority. It does not establish safe multi-controller operation. The pure
 | `app/worker_health.py:touch` | Create/touch liveness file on scheduler heartbeat. | Shared touches are repeatable but cannot attest individual readiness. |
 | `app/tls.py:bootstrap` | Read saved profiles, copy private material into a unique generation, write profiles/pending Caddyfile, replace current Caddyfile and fsync. Preparation failure removes its own generation. | Unique folders do not serialize publication. Bootstrap neither contacts a CA nor reloads live Caddy nor prunes prior generations. |
 
+### Controller restarts
+
+The container gives Uvicorn five seconds to drain active requests before
+cancelling remaining ones, including open notification streams. Lifespan
+cleanup then records the controller as stopped. For a direct Uvicorn launch,
+include `--timeout-graceful-shutdown 5` to use the same drain limit. This
+limit applies to all requests. Check operation status before retrying any
+interrupted change.
+
+After a crash, the previous registration can appear fresh for 120 seconds.
+A new coordinator waits one freshness window before publishing an overlap
+warning. The status view still reports observed overlap immediately and an
+existing notification can resolve during this window.
+
 ## Database boundaries
 
 `Base.metadata.create_all` covers registered tables, not just a literal SQL string.

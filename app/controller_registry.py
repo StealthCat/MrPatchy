@@ -340,7 +340,8 @@ def publish_notifications(now=None, started=None):
             published += created
         rows, truncated = _scan_registrations(s)
         overlap = _overlap(rows, truncated, now)
-        if overlap['state'] == 'multiple':
+        # A crashed predecessor can still look live for one freshness window.
+        if overlap['state'] == 'multiple' and not grace:
             signature = hashlib.sha256(overlap['reason'].encode()).hexdigest()
             emit(NOTIFY_OVERLAP_KIND, 'deployment-config', NOTIFY_OVERLAP_SUBJECT, signature, 'medium',
                  overlap['reason'])
