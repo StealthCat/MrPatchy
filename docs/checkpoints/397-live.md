@@ -219,3 +219,15 @@ The fleet and history summaries show counts of new IDs, changed identity details
 For an unchanged device ID, differences in GUIDs, plugin, vendor, parent or protocols prompt identity review. A version difference with incomplete identifiers or incompatible formats is uncertain. A before-and-after display reports observed values only. It does not establish physical continuity, upgrade direction, authorization or installation success. Observation age and catalog freshness are separate. The saved size limit includes missing IDs and comparison details.
 
 Ubuntu passed 834 firmware and transport tests. The Chrome history fixture checked summary counts, navigation and escaped version text.
+
+## 2026-12-17 · Ambiguous inventory and offers
+
+The shared classifier rejects duplicate device identities, incomplete lists and releases lost during normalization. It checks the same field limits and identity conflicts as live collection. A duplicate in the update listing cannot replace a blocked release with an allowed one. An unmatched row prevents a claim that an unlisted device is current. The live collector still rejects the entire inconsistent update listing.
+
+Both copies of a duplicate device count as unknown in compliance, including when the caller supplies preclassified rows. The advisory report can retain individual references from malformed rows as unknown findings. An unambiguous advisory for one device survives an unrelated identified device's malformed release. None of these results grants permission to update firmware.
+
+## Comparing version formats and offer identity
+
+A change in the reported format prompts version review even when the version strings match. A version difference with absent or unknown formats stays uncertain. This comparison applies to new observations and does not rewrite previous history.
+
+When both inventory and update listings supply a vendor or version format, the values must agree. If both give protocols, they must share at least one. Missing optional fields do not prove a match. The target also rejects vendor values beyond its text limit before shortening a name can hide a mismatch. Refresh the target helper to apply that limit at collection.

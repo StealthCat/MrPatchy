@@ -1,3 +1,47 @@
+## 1.324.0 — 2026-12-17
+
+1. [PR #3306](https://github.com/StealthCat/MrPatchy/pull/3306) — Compare the running kernel release with installed image names in exposure details and exports.
+
+## 1.323.3 — 2026-12-17
+
+1. [PR #3304](https://github.com/StealthCat/MrPatchy/pull/3304) — Require explicit firmware write evidence and consistent activation history.
+
+## 1.323.2 — 2026-12-17
+
+1. [PR #3302](https://github.com/StealthCat/MrPatchy/pull/3302) — Reject incompatible firmware offers and flag uncertain version comparisons.
+
+## 1.323.1 — 2026-12-17
+
+1. [PR #3300](https://github.com/StealthCat/MrPatchy/pull/3300) — Reject ambiguous catalog names and malformed PKCS7 blocks in offline firmware previews.
+
+## 1.323.0 — 2026-12-17
+
+1. [PR #3298](https://github.com/StealthCat/MrPatchy/pull/3298) — Filter known firmware and microcode packages in the existing package review.
+
+## 1.322.0 — 2026-12-17
+
+1. [PR #3296](https://github.com/StealthCat/MrPatchy/pull/3296) — Show Raspberry Pi boot EEPROM status on demand and reject ambiguous or truncated status reports.
+
+## 1.321.0 — 2026-12-17
+
+1. [PR #3294](https://github.com/StealthCat/MrPatchy/pull/3294) — Show current fwupd host security measurements on request. Update the target helper to enable this administrator check.
+
+## 1.320.0 — 2026-12-17
+
+1. [PR #3292](https://github.com/StealthCat/MrPatchy/pull/3292) — Check a saved device against firmware version policies and see which layers applied. A changed policy or outdated inventory requires a new preview.
+
+## 1.319.0 — 2026-12-17
+
+1. [PR #3288](https://github.com/StealthCat/MrPatchy/pull/3288) — Show failed, blocked and missed patch attempts on the dashboard, in Server attention and on each affected server. A later successful attempt or scheduled check with no eligible updates clears the notice.
+
+## 1.318.6 — 2026-12-17
+
+1. [PR #3289](https://github.com/StealthCat/MrPatchy/pull/3289) — Validate manual patches in batches, preserve exact retry checks across MySQL JSON rounding and restore regression coverage.
+
+## 1.318.5 — 2026-12-17
+
+1. [PR #3284](https://github.com/StealthCat/MrPatchy/pull/3284) — Reject ambiguous firmware inventory and count both copies of duplicate device IDs as unknown in compliance reports.
+
 ## 1.318.4 — 2026-12-17
 
 1. [PR #3280](https://github.com/StealthCat/MrPatchy/pull/3280) — Require firmware plans and rechecks to match a unique provider offer for the selected device and artifact.

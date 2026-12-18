@@ -1,4 +1,22 @@
 const assert=require('assert/strict');
+async function checkFirmwareFilter(page,fixture){
+ fixture.push(...['linux-firmware:all','microcode_ctl:x86_64','intel-microcode:amd64','linux-firmware-tools:amd64','firmware-iwlwifi:all','amd64-microcode:amd64'].map((name,i)=>({...fixture[1],name,held:i===2||i===4,installation:null,candidate:'2'})));
+ await page.locator('#clear-updates').click();
+ await page.locator('#updates-only').check();
+ await page.locator('.pkg-check[value="linux-firmware:all"]').waitFor();
+ await page.locator('.pkg-check[value="openssl:amd64"]').check();
+ await page.locator('#firmware-only').check();
+ assert.match(await page.locator('#selection-summary').innerText(),/1 hidden by filter/);
+ assert.match(await page.locator('#firmware-package-help').innerText(),/files on disk/);
+ assert.equal(await page.locator('.pkg-check').count(),5);
+ assert.equal(await page.locator('.pkg-check[value="intel-microcode:amd64"]').isDisabled(),true);
+ await page.locator('#select-all-updates').click();
+ assert.deepEqual(await page.locator('.pkg-check:checked').evaluateAll(items=>items.map(item=>item.value)),['linux-firmware:all','microcode_ctl:x86_64','amd64-microcode:amd64']);
+ await page.locator('#firmware-only').uncheck();
+ assert.equal(await page.locator('.pkg-check:checked').count(),3);
+ await page.locator('#clear-updates').click();
+ await page.locator('#updates-only').uncheck();
+}
 module.exports=async(page,capture)=>{
  const now=Date.now()/1000;
  const fixture=[
@@ -74,6 +92,7 @@ module.exports=async(page,capture)=>{
    assert.equal(await page.locator('#confirm-patch').isEnabled(),true);
    assert.match(await page.locator('#modal-body').innerText(),/Approved recovery policy/);await page.keyboard.press('Escape');
   }finally{releaseHeld();await page.unroute('**/api/hosts/*/patch-preflight',held);}
+  await checkFirmwareFilter(page,fixture);
  }finally{await page.unroute('**/api/hosts/*/packages?*',packages);}
  let planEligibility=now+1500;
  const status=route=>route.fulfill({json:{pending:4,ready:0,hourly_limit:20,recent_attempts:2,worker_seen:now,reason:'backoff',message:'Failed investigations are waiting for the retry interval.',retry_at:now+1200,scoring_deferred:2,scoring_ready:1,scoring_next_at:now+1200,plan_deferred:2,plan_next_at:now+900,plan_next_eligible_at:planEligibility,plan_deferred_by_action:{'release-plan':{deferred:0,ready:0,next_at:null},'security-plan':{deferred:1,ready:1,next_at:null},'startup-plan':{deferred:1,ready:0,next_at:now+900}},per_server_limit:2,per_server_limit_min:1,per_server_limit_max:4,last_error:'OpenAI API HTTP 429 (insufficient_quota)'}});

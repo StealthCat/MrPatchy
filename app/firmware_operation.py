@@ -170,17 +170,21 @@ def classify_outcome(observation: Any) -> dict[str, Any]:
     if not isinstance(observation, dict):
         return {'state': 'recovery_required', 'reason': 'no_receipt'}
     if observation.get('receipt_valid') is not True:
-        return {'state': 'recovery_required' if observation.get('write_started') else 'failed',
+        return {'state': 'failed' if observation.get('write_started') is False else 'recovery_required',
                 'reason': 'receipt_missing_or_malformed'}
     if observation.get('device_present') is not True:
         return {'state': 'recovery_required', 'reason': 'device_missing'}
-    if observation.get('activation_pending') is True:
+    if type(observation.get('write_started')) is not bool:
+        return {'state': 'recovery_required', 'reason': 'write_started_unknown'}
+    if observation['write_started'] is False:
+        return {'state': 'failed', 'reason': 'not_executed'}
+    if type(observation.get('activation_pending')) is not bool:
+        return {'state': 'recovery_required', 'reason': 'activation_unknown'}
+    if observation['activation_pending']:
         return {'state': 'pending_activation', 'reason': 'activation_or_manual_action_pending'}
     expected = _text(observation.get('expected_version'))
     running = _text(observation.get('running_version'))
     if (isinstance(expected, str) and running == expected
             and observation.get('history_confirms') is True):
         return {'state': 'succeeded', 'reason': 'verified'}
-    if observation.get('write_started'):
-        return {'state': 'recovery_required', 'reason': 'unverified_after_write'}
-    return {'state': 'failed', 'reason': 'not_executed'}
+    return {'state': 'recovery_required', 'reason': 'unverified_after_write'}

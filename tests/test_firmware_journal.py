@@ -68,9 +68,19 @@ def test_uncertain_or_wrong_release_is_terminal_even_on_resubmission(client, rec
     assert snapshot() == before
 
 
+@pytest.mark.parametrize('started', [False, None, 1])
+def test_write_phase_does_not_override_contradictory_receipt(client, started):
+    writing()
+    journal.advance(key(), 'writing', 'verifying')
+    result = journal.record_observation(key(), 'verifying', {
+        'write_started': started, 'receipt_valid': True, 'device_present': True,
+        'activation_pending': False, 'running_version': '2.0', 'history_confirms': True})
+    assert result['state'] == 'recovery_required'
+
+
 def test_only_verified_activation_can_succeed(client):
     writing()
-    receipt = {'receipt_valid': True, 'device_present': True, 'activation_pending': True}
+    receipt = {'receipt_valid': True, 'device_present': True, 'activation_pending': True, 'write_started': True}
     journal.record_observation(key(), 'writing', receipt)
     assert snapshot()[0] == 'pending_activation'
     journal.advance(key(), 'pending_activation', 'verifying')

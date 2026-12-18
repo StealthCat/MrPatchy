@@ -200,7 +200,7 @@ def coverage_fixture(monkeypatch, tmp_path, s, *, ai=True, proposals=None, trans
                               request=httpx.Request('POST', releases.ai.URL))
     monkeypatch.setattr(releases.ai.transport, 'post', post)
     if ai:
-        s.merge(Setting(key='config', value={'ai_enabled': True, 'ai_model': 'fixture-model'}))
+        s.merge(Setting(key='config', value={'ai_enabled': True, 'ai_model': 'fixture-model', 'ai_control_mode': 'unthrottled'}))
         s.merge(Setting(key='openai_key', value={'encrypted': seal('fixture-key')}))
         s.commit()
     config_sha = release.digest(content.encode())

@@ -280,6 +280,17 @@ def inventory_boot(bridge):
     return None
 
 
+def inventory_kernel_release():
+    """Compare kernel image names without sending custom kernel release strings."""
+    try:
+        release = os.uname().release
+    except (AttributeError, OSError):
+        return None
+    if isinstance(release, str) and re.fullmatch(r'[0-9][a-zA-Z0-9.+_-]{0,63}', release):
+        return hashlib.sha256(release.encode('ascii')).hexdigest()
+    return None
+
+
 def inventory():
     # The bridge holds the one rpm/dpkg detection and rpm_support loader (#190).
     bridge=_bridge()
@@ -304,7 +315,7 @@ def inventory():
                 keys[name]=base64.b64encode(p.read_bytes()).decode()
     arch = subprocess.check_output(['dpkg', '--print-architecture'], text=True).strip()
     foreign = subprocess.check_output(['dpkg', '--print-foreign-architectures'], text=True).split()
-    return {'os': read('/etc/os-release'), 'architecture': arch, 'foreign_architectures': foreign, 'status': read('/var/lib/dpkg/status'), 'boot_digest': inventory_boot(bridge), 'files': files, 'keys': keys, 'machine_id': read('/etc/machine-id').strip(), 'reboot': reboot_state(), 'collected': time.time(), 'ssh_posture':inventory_posture(bridge), 'mac_posture':inventory_mac_posture(bridge),'posture_checks':inventory_posture_checks(bridge)}
+    return {'os': read('/etc/os-release'), 'architecture': arch, 'foreign_architectures': foreign, 'status': read('/var/lib/dpkg/status'), 'boot_digest': inventory_boot(bridge), 'kernel_release_digest': inventory_kernel_release(), 'files': files, 'keys': keys, 'machine_id': read('/etc/machine-id').strip(), 'reboot': reboot_state(), 'collected': time.time(), 'ssh_posture':inventory_posture(bridge), 'mac_posture':inventory_mac_posture(bridge),'posture_checks':inventory_posture_checks(bridge)}
 def address(value, ipv6):
     ip, port = value.split(':')
     raw = bytes.fromhex(ip)

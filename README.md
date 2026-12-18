@@ -41,6 +41,7 @@ follow [CONTRIBUTING.md](CONTRIBUTING.md).
 | Repositories | Central native APT/DNF verification; `.list`, Deb822 `.sources` and RPM `.repo`; signing keys, scoped credentials, private CAs, proxies, pinning and mirror mappings |
 | Distribution upgrades | Report-only Debian availability and read-only Ubuntu release-offer checks with a fleet-overview summary, server-list filter, server-page notice with a planning action and admin-only alerts; adjacent Ubuntu LTS/Debian release plans that carry pending updates and a pending reboot as reviewed steps, AI configuration diffs, one go/no-go approval, detached execution and verified recovery |
 | Endpoint transport capabilities | Read-only metadata maps all dispatched bridge actions to categories, conservative host-mutation flags, descriptive payload classes and explicit SSH/AWS SSM/GCP/Azure support; SSH is the only implemented transport, and the catalog does not authorize dispatch |
+| Firmware inventory | Administrators can compare a fresh saved device with version policies. On the live firmware page, expand **Host security** to read fwupd security attributes. This optional check requires an updated target helper, makes no repairs and stores no security report. |
 | Firmware policy | Administrators manage audited, revision-checked fleet, device-class and per-server policy layers and preview inheritance/conflicts through the admin API. Explicit unattended settings are stored but do not schedule, dispatch or authorize firmware operations. Campaigns, UI, alerts and compliance integration remain in #400 |
 | Saved rollout ring definitions | Administrators manage reusable definitions in Settings or through the operations API. Viewers and operators have read access through the API. |
 | Safe patch operations | Maintenance windows, staged/canary rollouts, reviewed loopback application probes that gate rollout stages, reviewed reboot/rollback policies, post-reboot health retries, durable recovery states and interrupted-host quarantine |
@@ -318,6 +319,8 @@ Update-score eligibility is read in bounded ordered chunks, and candidate discov
 ![Package change ledger](docs/screenshots/package-history.jpg)
 
 ## Scheduled and out-of-cycle patching
+
+The dashboard and server page flag the latest failed, blocked or missed patch attempt and show its recorded reason. A later completed attempt or a scheduled check that finds no updates clears the notice.
 
 Administrators can open **Patch schedules → Patch readiness** to review server blockers, historical installation times, recovery evidence, queue and scheduler performance, and daily compliance trends. Schedule review shows conflicts over the next 62 days. Missed start windows appear in administrator notifications. Paused or deferred queued AI plans no longer delay scheduled patches. Active work and recovery holds still apply. See [patch readiness and restore checks](docs/PATCH_READINESS.md) for scoring and sampling details.
 

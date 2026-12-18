@@ -20,6 +20,8 @@ def test_pager_buttons_are_grouped_in_actions():
 
 def test_incident_and_startup_buttons_are_grouped():
     assert '<div class="actions"><button data-preserve-incident=' in SERVER
-    assert 'Generate AI response plan</button></div>' in SERVER
+    assert "Prepare evidence copy</button>'+incidentPlanAction(r)+'</div>" in SERVER
+    assert "incidentPlanAction=r=>activeIncident(r)?" in SERVER
+    assert "Generate AI response plan</button>':'<p" in SERVER
     heading = SERVER.index('<h3>Reviewed startup baseline')
     assert heading < SERVER.index('id="browse-startup-files"')

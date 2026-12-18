@@ -105,6 +105,21 @@ def test_append_owns_write_snapshot_before_reading_capacity(tmp_path, monkeypatc
     assert stats['pending_observations']+stats['acknowledged_observations'] == 50
 
 
+def test_retry_checks_exact_epoch_even_when_mysql_rounds_json(admin, monkeypatch):
+    host = SimpleNamespace(id='mysql-replay')
+    event = {'id': str(uuid.uuid4()), 'observed': 1797528882.7040033, 'processes': []}
+    monkeypatch.setattr(worker.time, 'time', lambda: 1797528883.0)
+    with Session() as s:
+        assert worker.ingest_events(s, host, {'events': [event]}) == [event['id']]
+        s.commit()
+    with Session() as s:
+        assert worker.ingest_events(s, host, {'events': [event]}) == [event['id']]
+        for changed in (dict(event, observed=1797528882.704003), dict(event, processes=[{}])):
+            with pytest.raises(ValueError, match='identity conflict'):
+                worker.ingest_events(s, host, {'events': [changed]})
+        assert s.query(Observation).count() == 1
+
+
 def test_no_ack_for_failed_commit_mismatched_identity_or_stale_receipt(admin, monkeypatch):
     snapshot = {'events':[{'id':str(uuid.uuid4()), 'observed':time.time(), 'processes':[]}]}
     host = SimpleNamespace(id='replay')

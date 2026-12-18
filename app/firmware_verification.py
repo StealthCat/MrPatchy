@@ -83,7 +83,17 @@ def _string_set(value: Any, limit: int) -> frozenset[str]:
 def _checksums(value: Any) -> frozenset[str]:
     if isinstance(value, str):
         value = [value]
-    return frozenset(c for c in _string_set(value, MAX_CHECKSUMS) if _CHECKSUM.fullmatch(c))
+    if not isinstance(value, list) or len(value) > MAX_CHECKSUMS:
+        return frozenset()
+    if any(not isinstance(c, str) or not _CHECKSUM.fullmatch(c.lower()) for c in value):
+        return frozenset()
+    checksums = _string_set(value, MAX_CHECKSUMS)
+    return checksums if _consistent_checksums(checksums) else frozenset()
+
+
+def _consistent_checksums(checksums):
+    # A matching legacy digest must not mask two conflicting SHA-256 values.
+    return len({len(c) for c in checksums}) == len(checksums)
 
 
 def update_state(value: Any) -> str | None:
@@ -101,6 +111,14 @@ def _device(raw: Any) -> dict[str, Any] | None:
     """The identity and state fields of one fwupd device object."""
     if not isinstance(raw, dict):
         return None
+    for key, bound in (('Guid', MAX_GUIDS), ('Flags', MAX_FLAGS)):
+        if key in raw:
+            values = raw[key]
+            if not isinstance(values, list) or len(values) > bound or any(not _text(v) for v in values):
+                return None
+    for key in ('DeviceId', 'Plugin'):
+        if raw.get(key) is not None and not _text(raw[key]):
+            return None
     device_id = _text(raw.get('DeviceId'))
     guids = _string_set(raw.get('Guid'), MAX_GUIDS)
     if not device_id and not guids:
@@ -130,6 +148,7 @@ def _history_entry(raw: Any) -> dict[str, Any] | None:
         **device,
         'update_state': update_state(raw.get('UpdateState', 0)),
         'update_error': _text(raw.get('UpdateError'), MAX_ERROR),
+        'error_reported': raw.get('UpdateError') not in (None, ''),
         'modified': modified,
         'release_version': _text(release.get('Version')),
         'release_checksums': _checksums(release.get('Checksum')),
@@ -158,7 +177,12 @@ def _collection(result: Any, *, submitted_at: float, now: float,
     payload = result.get('devices')
     if not isinstance(payload, dict) or not isinstance(payload.get('Devices'), list):
         return None, 'malformed'
-    return payload['Devices'][:MAX_DEVICES], None
+    rows = payload['Devices']
+    if len(rows) > MAX_DEVICES:
+        return None, 'output_limit'
+    if any(_device(row) is None for row in rows):
+        return None, 'malformed'
+    return rows, None
 
 
 def _same_device(before: dict[str, Any], candidate: dict[str, Any]) -> bool:
@@ -167,9 +191,14 @@ def _same_device(before: dict[str, Any], candidate: dict[str, Any]) -> bool:
                 and before['plugin'] == candidate['plugin'])
 
 
+def _conflicts(a, b):
+    return bool((a['plugin'] and b['plugin'] and a['plugin'] != b['plugin'])
+                or (a['guids'] and b['guids'] and a['guids'].isdisjoint(b['guids'])))
+
+
 def match_device(before: dict[str, Any], candidates: list[dict[str, Any]]
                  ) -> tuple[dict[str, Any] | None, str]:
-    """Return ``(device, method)``; method is device_id, guid, ambiguous or missing.
+    """Return ``(device, method)``; method is device_id, guid, conflict, ambiguous or missing.
 
     The native ID is tried first. When it changed, for example in bootloader
     mode or after a re-enumeration, exactly one device sharing a GUID and the
@@ -179,6 +208,8 @@ def match_device(before: dict[str, Any], candidates: list[dict[str, Any]]
     if before.get('device_id'):
         by_id = [c for c in candidates if c['device_id'] == before['device_id']]
         if len(by_id) == 1:
+            if _conflicts(before, by_id[0]):
+                return None, 'conflict'
             return by_id[0], 'device_id'
         if len(by_id) > 1:
             return None, 'ambiguous'
@@ -210,10 +241,8 @@ def _operation(operation: Any) -> tuple[dict[str, Any] | None, list[str]]:
         errors.append('submitted_at_missing')
     write_started = operation.get('write_started')
     if not isinstance(write_started, bool):
-        # Unknown is treated as started: a write that may have begun must
-        # never be reported as merely not executed.
         errors.append('write_started_unknown')
-        write_started = True
+        write_started = None
     return {
         'expected_version': expected,
         'artifact_checksums': checksums,
@@ -282,7 +311,10 @@ def verify_activation(operation: Any, before: Any, after: Any, history: Any, *,
         # the same version is not evidence for this one.
         current = [e for e in for_device
                    if e['modified'] is not None and e['modified'] >= submitted]
-        if len(current) == 1:
+        if any(e['modified'] is None for e in for_device):
+            history_match = 'ambiguous'
+            reasons.append('history_time_unknown')
+        elif len(current) == 1:
             entry, history_match = current[0], 'current'
         elif current:
             history_match = 'ambiguous'
@@ -296,16 +328,25 @@ def verify_activation(operation: Any, before: Any, after: Any, history: Any, *,
     history_pending = False
     if entry is not None:
         state = entry['update_state']
-        if state in PENDING_HISTORY_STATES:
+        if _conflicts(before_device, entry) or (after_device and _conflicts(after_device, entry)):
+            reasons.append('history_identity_conflict')
+        elif entry['modified'] > history['observed_at']:
+            reasons.append('history_timestamp_conflict')
+        elif state in PENDING_HISTORY_STATES:
             history_pending = True
             reasons.append(f'history_{state}')
         elif state in FAILED_HISTORY_STATES:
             reasons.append(f'history_{state}')
         elif state != 'success':
             reasons.append('history_state_unknown')
+        elif entry['error_reported']:
+            reasons.append('history_error_reported')
+        elif not before_device['version'] or entry['version'] != before_device['version']:
+            reasons.append('history_previous_version_mismatch')
         elif entry['release_version'] != op['expected_version']:
             reasons.append('history_version_mismatch')
-        elif not entry['release_checksums'] & op['artifact_checksums']:
+        elif (not entry['release_checksums'] & op['artifact_checksums']
+              or not _consistent_checksums(entry['release_checksums'] | op['artifact_checksums'])):
             reasons.append('history_checksum_mismatch')
         else:
             history_confirms = True

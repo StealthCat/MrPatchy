@@ -57,6 +57,27 @@ def verify(op=None, before=None, after=None, history=None, **kw):
         now=NOW, **kw)
 
 
+def test_matching_versions_do_not_prove_a_write():
+    for value, status in [(False, 'failed'), (None, 'recovery_required'), (1, 'recovery_required')]:
+        assert verify(op=operation(write_started=value))['outcome']['state'] == status
+
+
+def test_native_id_cannot_override_conflicting_evidence():
+    for fields in ({'Plugin': 'dfu'}, {'Guid': ['other']}):
+        assert 'after_device_conflict' in verify(after=after_collection(**fields))['reasons']
+        result = verify(history=collection([history_row(**fields)]))
+        assert 'history_identity_conflict' in result['reasons']
+        assert result['outcome']['state'] == 'recovery_required'
+    assert 'history_timestamp_conflict' in verify(history=collection([history_row(Modified=NOW)]))['reasons']
+
+
+def test_truncation_cannot_hide_pending_flags_or_duplicate_rows():
+    for after in (after_collection(Flags=['internal'] * fv.MAX_FLAGS + ['needs-activation']),
+                  collection([before_device(Version='2.0'), None]),
+                  collection([before_device(Version='2.0')] * (fv.MAX_DEVICES + 1))):
+        assert verify(after=after)['outcome']['state'] == 'recovery_required'
+
+
 def test_fresh_history_success_and_running_version_verify():
     result = verify()
     assert result['outcome'] == {'state': 'succeeded', 'reason': 'verified'}
@@ -73,6 +94,18 @@ def test_update_state_accepts_enum_integers_and_names_only():
     assert fv.update_state('Needs-Reboot') == 'needs-reboot'
     for bad in (6, -1, True, None, 'done', 2.0):
         assert fv.update_state(bad) is None
+
+
+def test_history_needs_consistent_prior_version_time_status_and_digest():
+    for row in (history_row(Version='0.9'), history_row(UpdateError='x' * 600),
+                history_row(release={'Checksum': [SHA1, 'c' * 64]}),
+                history_row(release={'Checksum': [SHA1] * (fv.MAX_CHECKSUMS + 1)})):
+        result = verify(history=collection([row]))
+        assert not result['observation']['history_confirms']
+        assert result['outcome']['state'] == 'recovery_required'
+    result = verify(history=collection([history_row(), history_row(Modified=None)]))
+    assert 'history_time_unknown' in result['reasons']
+    assert result['outcome']['state'] == 'recovery_required'
 
 
 def test_earlier_install_of_same_version_does_not_confirm():

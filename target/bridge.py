@@ -2093,7 +2093,7 @@ def firmware_listing_in_bounds(rows):
         return True
 
     for row in rows:
-        if not fits(row,('DeviceId','ParentDeviceId','Plugin','Version','VersionFormat','VersionLowest'),
+        if not fits(row,('DeviceId','ParentDeviceId','Plugin','Vendor','Version','VersionFormat','VersionLowest'),
                     FIRMWARE_DEVICE_LISTS):return False
         releases=row.get('Releases')
         if not isinstance(releases,list):continue  # handled as malformed by the device classifier
@@ -2314,6 +2314,71 @@ def firmware_staged_records(devices,history):
         matches.append({k:current[k] for k in ('DeviceId','Version','Plugin','Guid','UpdateState')}
                        | {'Releases':[{'Version':version}]})
     return matches
+
+
+def firmware_security_fields(data):
+    """Keep current HSI attributes only. No events, serials, GUIDs, URIs or firmware settings."""
+    keys=[key for key in ('SecurityAttributes','HostSecurityAttributes') if key in data]
+    if len(keys)!=1:return None
+    rows=data[keys[0]]
+    if not isinstance(rows,list) or len(rows)>256:return None
+    result=[]
+    seen=set()
+    for row in rows:
+        if not isinstance(row,dict):return None
+        key=row.get('AppstreamId')
+        if not isinstance(key,str) or not re.fullmatch(r'org\.fwupd\.hsi\.[a-zA-Z0-9._-]{1,230}',key) or key in seen:return None
+        seen.add(key)
+        record={'AppstreamId':key}
+        for field,limit in (('Name',256),('Plugin',64),('HsiResult',64),('HsiResultSuccess',64),('Version',64)):
+            if field not in row:continue
+            value=row[field]
+            if not isinstance(value,str) or len(value)>limit or not value.isprintable():return None
+            record[field]=value
+        for field in ('Created','HsiLevel'):
+            if field in row:
+                value=row[field]
+                if type(value) is not int or not 0<=value<=2**53-1:return None
+                record[field]=value
+        flags=row.get('Flags',[])
+        if not isinstance(flags,list) or len(flags)>32 or not all(
+                isinstance(f,str) and re.fullmatch('[a-z0-9_-]{1,64}',f) for f in flags):return None
+        if 'success' in flags and 'missing-data' in flags:return None
+        record['Flags']=flags
+        result.append(record)
+    return {'SecurityAttributes':result}
+
+
+def firmware_security():
+    """Explicit read with all repair, authentication and reporting prompts disabled."""
+    binary=next((name for name in FIRMWARE_BINARIES if Path(name).is_file()),None)
+    report={'version':1,'observed_at':time.time(),'tool_present':bool(binary)}
+    if not binary:return report
+    command=[binary,'security','--json','--no-security-fix','--no-unreported-check','--no-metadata-check','--no-authenticate']
+    try:
+        out,err,code=bounded(command,timeout=FIRMWARE_TIMEOUT,limit=1048576,env=dict(AUDIT_ENV),
+            allowed_codes=tuple(range(256)),return_status=True,stdin=subprocess.DEVNULL)
+    except (TimeoutError,subprocess.TimeoutExpired):return {**report,'failure':'timeout'}
+    except (OSError,RuntimeError):return {**report,'failure':'failed'}
+    report['exit_code']=code
+    try:data=json.loads(out)
+    except (ValueError,RecursionError):data=None
+    if code or not isinstance(data,dict) or 'Error' in data:
+        message=(err+' '+out).lower()
+        report['permission_denied']=any(x in message for x in ('permission denied','not authorized','not authorised',
+            'polkit','authentication is required','access denied','operation not permitted'))
+        return {**report,'failure':'failed'}
+    report['payload']=firmware_security_fields(data) or {}
+    bus=audit_binary('busctl')
+    if bus:
+        for prop,key,pattern in [('DaemonVersion','fwupd_version',r'v?[0-9]+(?:\.[0-9]+){1,3}'),
+                                 ('HostSecurityId','hsi',r'HSI:[0-9A-Za-z!UA*:._() -]+')]:
+            reply=_firmware_json([bus,'--system','--json=short','--auto-start=no','get-property',
+                                  'org.freedesktop.fwupd','/','org.freedesktop.fwupd',prop])
+            value=reply.get('data')
+            if reply.get('type')=='s' and isinstance(value,str) and len(value)<=96 and re.fullmatch(pattern,value):
+                report[key]=value
+    return report
 
 
 def firmware_inventory(*,passive=False):
@@ -2955,6 +3020,9 @@ def handle(req):
     if action=='jar-dependencies':
         if set(req)!={'action'}:raise ValueError('JAR dependency inventory accepts no arguments')
         return jar_dependencies()
+    if action=='firmware-security':
+        if set(req)!={'action'}:raise ValueError('Host security accepts no arguments')
+        return firmware_security()
     if action=='firmware-inventory-passive':
         if set(req)!={'action'}:raise ValueError('Passive firmware inventory accepts no arguments')
         return firmware_inventory(passive=True)

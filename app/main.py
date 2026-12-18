@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.318.4"
+APP_VERSION = "1.324.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -1042,6 +1042,16 @@ def fleet_spool_health(user=Depends(viewer_user)):
         rows=s.scalars(readable_host_records(query,Host.id,user).execution_options(yield_per=32))
         return agent_spool_health.fleet(rows,limits=limits)
 
+@app.get('/api/patch-attention')
+def fleet_patch_attention(offset:int=Query(0,ge=0),user=Depends(viewer_user)):
+    """Servers whose newest finished patch attempt failed, was blocked or was missed (#3283). Read-only."""
+    from . import patch_attention
+    with Session() as s:
+        scope=host_lifecycle.active_ids()
+        allowed=user.get('service_hosts')
+        if allowed is not None:scope=scope.where(Host.id.in_(allowed))
+        return patch_attention.current(s,scope,offset=offset)
+
 def workload_coverage_max_age(cfg):
     """Container evidence freshness: collection runs with the repository check, so reuse its rule (#2669)."""
     from . import workload_coverage
@@ -1433,8 +1443,8 @@ class PatchInput(BaseModel):
     expected_versions:dict[str,str]|None=None
     expected_recovery_policy:dict[str,bool]|None=None
 
-def reviewed_policy(s,host_id,expected):
-    policy=operations.recovery_policy(s,host_id)
+def reviewed_policy(s,host_id,expected,*,policy=None):
+    if policy is None:policy=operations.recovery_policy(s,host_id)
     if expected is None:
         if any(policy.values()):raise HTTPException(409,'Review the current reboot and rollback policy before submitting')
     elif expected!=policy:raise HTTPException(409,'Recovery policy changed; reopen the patch confirmation')
@@ -1479,21 +1489,24 @@ def patch_health_policy(host_id:str,body:PatchHealthInput,user=Depends(admin_use
 def patch(host_id:str,body:PatchInput,user=Depends(operator_user)):
     with Session() as s:
         h=host_or_404(s,host_id)
-        policy=reviewed_policy(s,host_id,body.expected_recovery_policy)
-        cfg=config(s)
+        cfg,policy=operations.patch_configuration(s,host_id)
+        reviewed_policy(s,host_id,body.expected_recovery_policy,policy=policy)
         try: worker.validate_patch(s,h,[],cfg)
         except ValueError as e: raise HTTPException(409,str(e))
         specs=[]
         if len(set(body.packages))!=len(body.packages): raise HTTPException(400,'Duplicate package selections')
         if body.expected_versions is not None and set(body.expected_versions)!=set(body.packages): raise HTTPException(400,'Expected versions must match selected packages')
+        package_ids=[host_id+':'+name for name in body.packages]
+        packages={row.id:row for row in s.scalars(select(Package).where(
+            Package.host_id==host_id,Package.id.in_(package_ids)))}
         for name in body.packages:
-            p=s.get(Package,host_id+':'+name)
+            p=packages.get(host_id+':'+name)
             if not p or not p.candidate: raise HTTPException(400,'Package missing, held, broken, or has no available update: '+name)
             spec=p.name+'='+p.candidate
-            try: worker.validate_packages(s,h,[spec])
-            except ValueError: raise HTTPException(400,'Package missing, held, broken, or has no available update: '+name)
             if body.expected_versions is not None and body.expected_versions[name]!=p.candidate: raise HTTPException(409,'Candidate changed; reload and review '+name)
             specs.append(spec)
+        try: worker.validate_packages(s,h,specs)
+        except ValueError as error: raise HTTPException(400,str(error))
         return {'job_id':worker.enqueue(s,host_id,'patch',{'packages':specs,'_recovery_policy':policy,'_actor':user['username']})}
 @app.get('/api/hosts/{host_id}/repositories')
 def repositories(host_id:str,user=Depends(admin_user)):
@@ -2780,6 +2793,19 @@ def firmware_snapshot_refresh(host_id:str,user=Depends(admin_user)):
             return snapshot
 
 
+@app.get('/api/hosts/{host_id}/firmware/security')
+def firmware_security_read(host_id:str,user=Depends(admin_user)):
+    """Fetch current host security attributes without fixing or storing them."""
+    from . import firmware_collection
+    with Session() as s:
+        host=host_or_404(s,host_id)
+        if not host_lifecycle.active(host):raise HTTPException(409,'Server management is disabled or deleted')
+        try:report=ssh.call(host,{'action':'firmware-security'},timeout=50,lifecycle_blocking=False)
+        except (host_lifecycle.Busy,host_lifecycle.Inactive):raise
+        except Exception:raise HTTPException(502,'Host security query failed. Check connectivity and the server helper version.') from None
+    return firmware_collection.security_report(report)
+
+
 @app.get('/api/hosts/{host_id}/firmware/inventory')
 def firmware_inventory_collect(host_id:str,user=Depends(admin_user)):
     """Live read-only fwupd device and update listing; nothing is stored, refreshed or installed."""
@@ -3056,15 +3082,37 @@ def save_firmware_policies(body:FirmwarePolicyInput,user=Depends(admin_user)):
         return firmware_policy_view(s)
 @app.get('/api/firmware/policies/preview')
 def preview_firmware_policy(host_id:str=Query(max_length=36),device_class:str=Query(default='',max_length=64),
-                            installed_version:str|None=Query(default=None,max_length=128),user=Depends(admin_user)):
+                            installed_version:str|None=Query(default=None,max_length=128),user=Depends(admin_user),
+                            saved_review:str|None=Query(default=None,pattern='^[0-9a-f]{64}$'),
+                            device_index:int|None=Query(default=None,ge=0,lt=512)):
     """Effective firmware policy for one server and device class; read-only and never authorizing."""
     device_class=device_class.strip().lower() or None
     with Session() as s:
-        if host_or_404(s,host_id).deleted_at:raise HTTPException(404,'Server not found')
+        host=host_or_404(s,host_id)
+        if host.deleted_at:raise HTTPException(404,'Server not found')
         try: layers=firmware_policy_store.load(s)
         except ValueError: layers=None
-        return {'revision':firmware_policy_store.revision(s),
-                **firmware_policy_store.preview(layers,host_id,device_class,installed_version,time.time())}
+        revision=firmware_policy_store.revision(s)
+        now=time.time()
+        if saved_review is not None or device_index is not None:
+            from . import firmware_evidence,firmware_compliance
+            from .db import HostFirmware
+            if saved_review is None or device_index is None or installed_version is not None:
+                raise HTTPException(422,'Select a saved device without overriding its installed version.')
+            row=s.get(HostFirmware,host.id)
+            context=firmware_evidence.review_context(host,row,layers,revision,now)
+            if not host_lifecycle.active(host) or not context or context['token']!=saved_review:
+                raise HTTPException(409,'The inventory or policy changed or expired. Reopen the saved inventory.')
+            devices=row.evidence['classification']['devices']
+            if device_index>=len(devices) or (device_class and device_class not in context['classes']):
+                raise HTTPException(422,'Select an available device and policy class.')
+            device=devices[device_index]
+            preview=firmware_policy_store.preview(layers,host.id,device_class,device.get('version'),now)
+            policy=preview['effective'] if preview['layers_applied'] else None
+            return {'revision':revision,'collected':row.collected,
+                    'assessment':firmware_compliance.evaluate_device(device,policy,now),**preview}
+        return {'revision':revision,
+                **firmware_policy_store.preview(layers,host_id,device_class,installed_version,now)}
 
 class HolidayInput(BaseModel):
     model_config={'extra':'forbid'}
@@ -3456,7 +3504,7 @@ def rpi_eeprom_status(host_id:str,user=Depends(admin_user)):
         if not host_lifecycle.active(h):raise HTTPException(409,'Server management is disabled or deleted')
         try:report=ssh.call(h,dict(rpi_eeprom_collection.REQUEST),timeout=rpi_eeprom_collection.TIMEOUT,lifecycle_blocking=False)
         except (host_lifecycle.Busy,host_lifecycle.Inactive):raise
-        except Exception as e:raise HTTPException(502,('Raspberry Pi EEPROM status collection failed: '+str(e))[:1000])
+        except Exception:raise HTTPException(502,'Raspberry Pi EEPROM status collection failed. Check the connection and server helper version.') from None
     return rpi_eeprom_collection.summarize(report)
 
 @app.get('/api/audit/export')

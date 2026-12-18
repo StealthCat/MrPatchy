@@ -63,7 +63,7 @@ def assessment_fixture():
     assessment = SimpleNamespace(
         subject=observation.id, host_id=observation.host_id, run_id=run.id, source='ai',
         model=FIXTURE_MODEL, result=deepcopy(FIXTURE_RESULT), snapshot=deepcopy(snapshot),
-        inputs=[{'evidence': deepcopy(evidence), 'policy': policy} for evidence in (initial, snapshot)],
+        inputs=[{'evidence': deepcopy(evidence), 'policy': policy, 'model': FIXTURE_MODEL} for evidence in (initial, snapshot)],
     )
     ai = SimpleNamespace(investigation_policy=lambda: policy, investigation_input=deepcopy)
     return assessment, observation, run, ai

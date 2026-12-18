@@ -125,6 +125,55 @@ def test_invalid_writes_return_field_errors_and_leave_policy_unchanged(admin):
         assert len(list(s.scalars(select(Audit).where(Audit.action == 'firmware policy')))) == 1
 
 
+def test_saved_device_preview_checks_enrollment_age_and_policy_revision(admin):
+    from app import firmware_evidence
+    from app.db import HostFirmware
+    from tests.test_firmware_evidence import report
+
+    seed(HOST, OTHER)
+    layers = [{'scope': 'fleet', 'policy': {'min_version': '1.0'}},
+              {'scope': 'device_class', 'device_class': 'nvme', 'policy': {'min_version': '2.0'}},
+              {'scope': 'host_device_class', 'host_id': OTHER, 'device_class': 'hidden',
+               'policy': {'min_version': '3.0'}}]
+    assert save(admin, layers).status_code == 200
+    with Session() as s:
+        sample = report('dev-a', 'dev-b')
+        sample['observed_at'] = time.time()
+        first, second = sample['classification']['devices']
+        first.update(version='1.3', flags=[], status='update_available')
+        second.update(version='2.5', flags=[], status='pending_activation', update_state='pending')
+        firmware_evidence.record(s, s.get(Host, HOST), sample, time.time())
+        s.commit()
+    url = '/api/hosts/' + HOST + '/firmware/snapshot'
+    context = admin.get(url).json()['policy_review']
+    assert context['classes'] == ['nvme']
+    params = dict(host_id=HOST, saved_review=context['token'], device_index=0)
+
+    def check(**changes):
+        return admin.get(PATH + '/preview', params={**params, **changes})
+
+    assert check().json()['assessment']['category'] == 'verified_compliant'
+    result = check(device_class='nvme').json()
+    assert result['assessment']['category'] == 'noncompliant'
+    assert result['installed_version'] == '1.3'
+    assert check(device_index=1).json()['assessment']['category'] == 'pending_activation'
+    assert check(host_id=OTHER).status_code == 409
+    for changes in ({'device_index': 2}, {'device_index': -1}, {'installed_version': '9.0'},
+                    {'device_class': 'hidden'}, {'saved_review': ''}):
+        assert check(**changes).status_code == 422
+    assert save(admin, [], result['revision']).status_code == 200
+    assert check().status_code == 409
+    params['saved_review'] = admin.get(url).json()['policy_review']['token']
+    assert check().json()['assessment']['category'] == 'no_policy'
+    with Session() as s:
+        assert not s.scalar(select(Job))
+        row = s.get(HostFirmware, HOST)
+        row.collected -= 10 * DAY
+        s.commit()
+    assert check().status_code == 409
+    assert not admin.get(url).json().get('policy_review')
+
+
 def test_preview_shows_inheritance_conflicts_and_unrecognized_versions(admin):
     seed(HOST, OTHER)
     layers = [

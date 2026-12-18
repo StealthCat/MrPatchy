@@ -176,8 +176,8 @@ def test_expired_exception_falls_back_to_noncompliant():
 def test_duplicate_device_ids_and_malformed_inputs_fail_closed():
     collection = collect(dev('a', '2.1', releases=['2.1']), dev('a', '2.1', releases=['2.1']))
     report = fc.evaluate_host('h1', collection, {'a': MIN_2}, NOW)
-    assert [d['category'] for d in report['devices']] == ['verified_compliant', 'stale_unknown']
-    assert report['devices'][1]['reasons'] == ['duplicate_device_id']
+    assert [d['category'] for d in report['devices']] == ['stale_unknown', 'stale_unknown']
+    assert all(d['reasons'] == ['duplicate_device_id'] for d in report['devices'])
     assert report['category'] == 'stale_unknown'
     assert fc.evaluate_host('h1', None, {}, NOW)['category'] == 'stale_unknown'
     assert fc.evaluate_host('h1', {'status': 'verified_current', 'devices': 'x'},

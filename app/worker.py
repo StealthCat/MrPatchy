@@ -104,13 +104,15 @@ def save_inventory(s,h,inv):
     posture_evidence.store_checks(s,h.id,inv.get('posture_checks'))
     boot_observations.observe(s,h,inv,inv.get('boot_digest'),time.time())
     inv={key:value for key,value in inv.items() if key not in ('ssh_posture','mac_posture','posture_checks','boot_digest')}
+    kernel_digest=inv.get('kernel_release_digest')
+    if not isinstance(kernel_digest,str) or not re.fullmatch('[0-9a-f]{64}',kernel_digest) or kernel_digest=='0'*64:
+        inv.pop('kernel_release_digest',None)
     items=package_backend.installed(inv)
     if h.inventory and any(h.inventory.get(key)!=inv.get(key) for key in ('status','files','keys','architecture','foreign_architectures','machine_id','package_manager','rpm_vars','module_platform_id')):
         h.last_repo=0
-    # The pending-reboot flag is current state, not inventory history: flipping it alone
-    # does not retain another full inventory revision.
-    previous={k:v for k,v in h.inventory.items() if k not in ('collected','reboot')}
-    current={k:v for k,v in inv.items() if k not in ('collected','reboot')}
+    # Reboot and running kernel observations alone do not create a full inventory revision.
+    previous={k:v for k,v in h.inventory.items() if k not in ('collected','reboot','kernel_release_digest')}
+    current={k:v for k,v in inv.items() if k not in ('collected','reboot','kernel_release_digest')}
     old={p.name:p for p in s.scalars(select(Package).where(Package.host_id==h.id))}
     package_history.record(s,h,inv,old,items)
     if previous!=current or not s.scalar(select(InventoryRevision.id).where(InventoryRevision.host_id==h.id).limit(1)):
@@ -267,6 +269,21 @@ def collector_time(value):
     +/-inf fail the comparison. Existing int/float type checks (including bool) are kept."""
     return isinstance(value,(int,float)) and -MAX_COLLECTED_AT<value<MAX_COLLECTED_AT
 
+def same_observation(s,existing,event):
+    # MySQL's JSON printer may round a fractional epoch even though the
+    # separate DOUBLE column preserves it. Require exact column equality
+    # before comparing the server's own JSON rendering of that one field.
+    if existing.observed != event['observed']:
+        return False
+    if existing.evidence == event:
+        return True
+    if s.get_bind().dialect.name != 'mysql' or not isinstance(existing.evidence,dict):
+        return False
+    from sqlalchemy import JSON, cast, literal
+    rendered=s.scalar(select(cast(literal(json.dumps({'observed':event['observed']})),JSON)))
+    return existing.evidence == {**event,'observed':rendered['observed']}
+
+
 def ingest_events(s,h,snapshot):
     from . import execution_scans
     execution_policy=execution_scans.policy(s,h.id)
@@ -284,7 +301,7 @@ def ingest_events(s,h,snapshot):
             s.add(Observation(id=key,host_id=h.id,observed=observed,evidence=event))
             execution_scans.observe(s,h,key,event.get('processes',[]),observed,execution_policy)
             s.flush()
-        elif existing.host_id!=h.id or existing.evidence!=event:
+        elif existing.host_id!=h.id or not same_observation(s,existing,event):
             # A reused UUID with different evidence is not a successful retry.
             raise ValueError('Observation identity conflict. Retain the pending batch for reconciliation.')
         elif eid not in ids:
@@ -1073,7 +1090,7 @@ def validate_packages(s,h,specs):
         name,version=spec.rsplit('=',1)
         p=s.get(Package,h.id+':'+name)
         selected.append(p)
-        if not p or p.held or p.dpkg_state.split()[-1]!='installed' or not p.candidate or p.candidate!=version:
+        if not p or p.held or (p.dpkg_state or '').split()[-1:]!=['installed'] or not p.candidate or p.candidate!=version:
             raise ValueError('Queued patch is no longer valid; review package '+name)
     if selected:
         from . import patch_deferral_store as store

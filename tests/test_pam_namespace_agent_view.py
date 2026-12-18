@@ -271,6 +271,9 @@ def test_agent_walk_attaches_lines_and_never_runs_scripts(tmp_path, monkeypatch)
     for name, value in (('PERSISTENCE_ROOTS', roots), ('PERSISTENCE_FILES', files), ('NESTED_PERSISTENCE_FILES', files),
                         ('NESTED_PERSISTENCE_ROOTS', roots), ('PAM_NAMESPACE_CONF', files[0]), ('PAM_NAMESPACE_D', roots[0])):
         monkeypatch.setattr(agent, name, value)
+    # The agent also recognizes the absolute /etc/security/namespace.init path.
+    original = agent.pam_evidence_path
+    monkeypatch.setattr(agent, 'pam_evidence_path', lambda path: path == files[1] or original(path))
     result = agent.persistence_inventory(time.monotonic() + 5, cron_jobs=True)
     assert not marker.exists() and result['state'] == 'collected'
     rows = {r['path']: r for r in result['entries']}
@@ -283,6 +286,11 @@ def test_agent_walk_attaches_lines_and_never_runs_scripts(tmp_path, monkeypatch)
     real['missing_roots'] = ['/etc/crontab']
     for entry in real['entries']:
         entry['path'] = entry['path'].replace(str(security), '/etc/security')
+    # Package receipts must refer to the same remapped files as the inventory.
+    packages = real.get('pam_stack', {}).get('packages')
+    if packages:
+        for item in packages['files']:
+            item['path'] = item['path'].replace(str(security), '/etc/security')
     persistence.validate(real)
     view_result = si.pam_namespace_view(real)
     assert [c['script'] for c in view_result['commands']] == [INIT, D + '/planted']

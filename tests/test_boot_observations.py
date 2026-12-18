@@ -22,6 +22,35 @@ def test_agent_never_returns_boot_id(value):
     assert agent.inventory_boot(None) is None
 
 
+def test_kernel_name_comparison_is_fresh_private_and_not_a_fix(admin, monkeypatch):
+    seed()
+    release = '6.1.0-28-amd64'
+    monkeypatch.setattr(agent.os, 'uname', lambda: SimpleNamespace(release=release))
+    digest = agent.inventory_kernel_release()
+    assert digest and release not in digest
+    with Session() as s:
+        h = s.get(Host, '0')
+        row = s.get(ExposureHistory, '0')
+        row.ecosystem, row.package = 'Debian:12', 'linux'
+        for suffix, reported, expected in [('generic', digest, None), (release, digest, 'name_matches'),
+                                           ('unsigned-' + release, digest, 'name_matches'),
+                                           ('6.1.0-29-amd64', digest, 'name_differs'),
+                                           (release, None, 'unknown'), (release, '0'*64, 'unknown')]:
+            status = STATUS.replace('libc-bin', 'linux-image-' + suffix).replace('libc (2)', 'linux (2)')
+            h.inventory = dict(h.inventory, os='ID=debian\nVERSION_ID=12', status=status,
+                               kernel_release_digest=reported)
+            s.commit()
+            response = admin.get(URL, params={'inspect_id': '0'})
+            assert response.status_code == 200
+            assert digest not in response.text and release not in response.text
+            data = response.json()
+            assert data['items'][0]['installed_source']['state'] == 'matches_resolution'
+            assert data['items'][0]['installed_source'].get('kernel_release') == expected
+            assert data['effective_fix_verified'] == 0
+    for release in ('private', '6.2.0/foo', '1' * 65, None):
+        assert agent.inventory_kernel_release() is None
+
+
 def test_post_resolution_change_requires_same_source_and_identity(admin):
     seed()
     now = time.time()
@@ -66,10 +95,12 @@ def test_worker_strips_agent_digest_and_older_inventory_breaks_chain(admin):
     from test_review_regressions import create_host
     with Session() as s:
         h = create_host(s)
-        inv = dict(h.inventory, os='ID=debian', machine_id='c'*32, collected=time.time(), boot_digest='d'*64)
+        inv = dict(h.inventory, os='ID=debian', machine_id='c'*32, collected=time.time(), boot_digest='d'*64,
+                   kernel_release_digest='malformed')
         worker.save_inventory(s, h, inv)
         s.commit()
         assert 'boot_digest' not in h.inventory
+        assert 'kernel_release_digest' not in h.inventory
         assert s.get(Setting, 'boot-change:'+h.id)
         worker.save_inventory(s, h, h.inventory)
         s.commit()

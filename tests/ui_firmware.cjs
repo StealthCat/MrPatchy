@@ -17,6 +17,22 @@ module.exports=async page=>{
   assert.equal(calls,0);
   await page.locator('#server-firmware').click();
   const body=page.locator('#modal-body');
+  const hsi='**/api/hosts/*/firmware/security';
+  const requests=[];
+  await page.route(hsi,route=>{
+   requests.push(route.request().method());
+   return route.fulfill({json:{hsi:'HSI:1!',fwupd_version:'2.0.1',observed_at:1800000000,
+    summary:{counts:{failed:1},disclaimer:'Measurements only.'},attributes:[
+     {name:'<img src=x>',appstream_id:'org.fwupd.hsi.Example',status:'failed',result:'not-enabled',rule_version:'2.0'}]}});
+  });
+  try{
+   await body.getByText('Host security',{exact:true}).click();
+   assert.deepEqual(requests,[]);
+   await body.getByText('Read security attributes').click();
+   await body.getByText('<img src=x> · failed').click();
+   assert.match(await body.innerText(),/HSI:1![\s\S]*1 failed[\s\S]*Rule version · 2.0/);
+   assert.deepEqual(requests,['GET']);
+  }finally{await page.unroute(hsi);}
   await body.getByText('Catalog age at collection').click();
   assert.match(await body.innerText(),/lvfs · download · stale · 192 h/);
   assert.match(await body.innerText(),/Signature format · jcat · Review required/);
@@ -60,6 +76,24 @@ module.exports=async page=>{
   await page.locator('#server-firmware').click();
   await body.getByText(/fwupdmgr is not installed/).waitFor();
   assert.equal(await body.locator('article').count(),0);
+  const pi='**/api/hosts/*/firmware/rpi-eeprom',piReads=[];
+  await page.route(pi,route=>{
+   piReads.push(route.request().method());
+   return route.fulfill({json:{observed_at:1800000000,model:'Raspberry Pi 5 <img src=x>',
+    classification:{status:'pending_reboot',release_requires_review:true,
+     detail:{release:'latest',current_epoch:1705327657,latest_epoch:1726077525}},
+    bootloader_version:{version:'1234567',build:'release'},auto_update_service:{enabled:'enabled',active:'inactive'}}});
+  });
+  try{
+   await body.getByText('Raspberry Pi boot EEPROM',{exact:true}).click();
+   assert.deepEqual(piReads,[]);
+   await body.getByText('Check EEPROM',{exact:true}).click();
+   await body.getByText('Staged update awaits reboot').waitFor();
+   assert.match(await body.innerText(),/Review this release stream[\s\S]*1234567[\s\S]*enabled · inactive/);
+   assert.deepEqual(piReads,['GET']);
+   assert.equal(await body.locator('img').count(),0);
+   assert(await body.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  }finally{await page.unroute(pi);}
   await page.keyboard.press('Escape');
   assert.equal(calls,2);
   await page.goto(new URL('/#servers',page.url()).href);
@@ -112,6 +146,10 @@ module.exports=async page=>{
   const snapshot='**/api/hosts/*/firmware/snapshot';
   await page.route(snapshot,route=>{
    methods.push(route.request().method());
+   if(methods.length===2)return route.fulfill({json:{stale:false,attempted:1800000000,outcome:'ok',
+    policy_review:{token:'a'.repeat(64),classes:['nvme']},
+    evidence:{observed_at:1800000000,collection:{},classification:{devices:[
+     {...device,device_id:'first',name:'a'.repeat(190),available_releases:[]},device]}}}});
    return route.fulfill({json:{stale:true,attempted:1800000000,outcome:'transport_failed',
     evidence:{observed_at:1700000000,collection:{},classification:{devices:[device]}}}});
   });
@@ -123,6 +161,31 @@ module.exports=async page=>{
    await body.getByText('Back to fleet firmware').click();
    await body.getByText(/not collected/).waitFor();
    assert.deepEqual(methods,['POST']);
+   const preview='**/api/firmware/policies/preview?*';
+   await page.route(preview,route=>{
+    const params=new URL(route.request().url()).searchParams;
+    assert.equal(route.request().method(),'GET');
+    assert.equal(params.get('device_index'),'1');
+    assert.equal(params.get('device_class'),'nvme');
+    assert.equal(params.has('installed_version'),false);
+    assert.equal(params.get('saved_review'),'a'.repeat(64));
+    return route.fulfill({json:{assessment:{category:'noncompliant',installed_version:'1.0',reasons:['below_minimum']},
+     effective:{min_version:'2.0'},layers_applied:[{layer:'class:nvme'}],conflicts:[]}});
+   });
+   try{
+    await body.getByText('Collect',{exact:true}).click();
+    const review=body.locator('.firmware-policy-review');
+    await review.locator('summary').click();
+    await review.locator('[name=device_index]').selectOption('1');
+    await review.locator('[name=device_class]').selectOption('nvme');
+    await review.getByText('Check version').click();
+    await review.getByText('Does not meet policy').waitFor();
+    assert.match(await review.innerText(),/Minimum 2.0[\s\S]*class:nvme/);
+    assert.equal(await body.locator('img').count(),0);
+    assert(await body.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await review.locator('[name=device_index]').selectOption('0');
+    assert.equal(await review.locator('[role=status]').innerText(),'');
+   }finally{await page.unroute(preview);}
    await page.keyboard.press('Escape');
   }finally{await page.unroute(snapshot);}
  }finally{

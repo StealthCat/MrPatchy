@@ -96,6 +96,81 @@ async function firmwareHistory(host,offset){
  }catch(error){if(request.active())body.textContent='Unable to load firmware history.';}
 }
 
+function addPiStatus(body,host,request){
+ const section=document.createElement('details');
+ section.className='firmware-inventory';
+ section.innerHTML='<summary>Raspberry Pi boot EEPROM</summary><p class="help">Read the native bootloader status independently of fwupd. This does not change the release stream, stage firmware or reboot the server.</p><button type="button">Check EEPROM</button><div role="status"></div>';
+ body.append(section);
+ const button=section.querySelector('button'),output=button.nextElementSibling;
+ button.onclick=async()=>{
+  button.disabled=true;output.textContent='Reading EEPROM status…';
+  try{
+   const data=await api('/hosts/'+encodeURIComponent(host.id)+'/firmware/rpi-eeprom');
+   if(!request.active()||!section.isConnected)return;
+   const state=data.classification,detail=state.detail,service=data.auto_update_service,boot=data.bootloader_version;
+   const labels={verified_current:'Matches the selected stream',update_available:'Update available',pending_reboot:'Staged update awaits reboot',unsupported_model:'No supported board detected',missing_tool:'EEPROM tool missing',collection_failed:'Check failed',stale_unknown:'Cannot verify version'};
+   const stamp=t=>Number.isSafeInteger(t)&&t>0?date(t):'Unknown';
+   output.innerHTML=`<p><strong>${esc(labels[state.status]||'Unknown')}</strong> · ${esc(data.model||'Model unavailable')}</p>
+    ${state.reason?'<p>'+esc(state.reason)+'</p>':''}
+    ${detail?`<p>Release stream · ${esc(detail.release||'Unknown')}</p>
+     <p>Current build · ${stamp(detail.current_epoch)}<br>Candidate build · ${stamp(detail.latest_epoch)}</p>
+     ${state.release_requires_review?'<p class="notice">Review this release stream before planning a change.</p>':''}`:''}
+    ${state.status!=='unsupported_model'?`<p>Running bootloader · ${esc(boot.version||'Unknown')}${boot.build?' · '+esc(boot.build):''}</p>
+    <p>Auto-update service · ${esc(service.enabled||'Enablement unknown')} · ${esc(service.active||'Activity unknown')}</p>`:''}
+    <p class="help">Checked ${stamp(data.observed_at)}. This check does not verify the firmware image.</p>`;
+  }catch(error){if(request.active())output.textContent=error.message;}
+  finally{button.disabled=false;}
+ };
+}
+
+async function showFirmwareSecurity(button,host,request){
+ const output=button.nextElementSibling;
+ button.disabled=true;output.textContent='Reading fwupd security attributes…';
+ try{
+  const report=await api('/hosts/'+encodeURIComponent(host.id)+'/firmware/security');
+  if(!request.active()||!output.isConnected)return;
+  const counts=report.summary.counts,order=['failed','unknown','stale','unsupported','not_applicable','passed'];
+  const totals=order.filter(state=>counts[state]).map(state=>counts[state]+' '+state.replaceAll('_',' '));
+  output.innerHTML=`<p><strong>${esc(report.hsi||'HSI unavailable')}</strong> · fwupd ${esc(report.fwupd_version||'version unknown')}${report.observed_at?' · '+date(report.observed_at):''}</p>
+   ${report.reason?'<p class="notice">'+esc(report.reason)+'</p>':''}
+   ${totals.length?'<p>'+esc(totals.join(' · '))+'</p>':''}
+   <p class="help">${esc(report.summary.disclaimer)}</p>
+   ${report.attributes.slice().sort((a,b)=>order.indexOf(a.status)-order.indexOf(b.status)).map(attr=>`
+    <details><summary>${esc(attr.name||attr.appstream_id)} · ${esc(attr.status.replaceAll('_',' '))}</summary>
+    <p>${esc(attr.appstream_id)} · Level ${esc(attr.hsi_level??'unknown')}</p>
+    <p>Reported · ${esc(attr.result||'unknown')} · Expected · ${esc(attr.result_success||'unknown')}</p>
+    <p>Plugin · ${esc(attr.plugin||'unknown')} · Rule version · ${esc(attr.rule_version||'unknown')}</p></details>`).join('')}`;
+ }catch(error){if(request.active())output.textContent=error.message;}
+ finally{button.disabled=false;}
+}
+
+function savedFirmwareReview(form,review,host,request){
+ const result=form.nextElementSibling,button=form.querySelector('button');
+ let revision=0;
+ form.onchange=()=>{revision+=1;result.textContent='';button.disabled=false;};
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  revision+=1;
+  const current=revision,params=new URLSearchParams(new FormData(form));
+  params.set('saved_review',review.token);
+  params.set('host_id',host.id);
+  button.disabled=true;result.textContent='Checking saved version…';
+  try{
+   const data=await api('/firmware/policies/preview?'+params);
+   if(!request.active()||current!==revision||!form.isConnected)return;
+   const record=data.assessment,policy=data.effective;
+   const requirements=[policy.min_version&&'Minimum '+policy.min_version,policy.pin_version&&'Pinned '+policy.pin_version].filter(Boolean);
+   const labels={verified_compliant:'Meets version policy',noncompliant:'Does not meet policy',no_policy:'No version requirement',policy_conflict:'Policy conflict',exempt:'Exempt',unsupported:'Unsupported device',pending_activation:'Pending activation',stale_unknown:'Cannot verify'};
+   const reasons=[...record.reasons,...data.conflicts].map(text=>text.replaceAll('_',' '));
+   result.innerHTML=`<p><strong>${esc(labels[record.category]||'Cannot verify')}</strong> · Installed ${esc(record.installed_version||'unknown')}</p>
+    ${requirements.length?'<p>'+esc(requirements.join(' · '))+'</p>':''}
+    ${reasons.length?'<p>'+esc(reasons.join(' · '))+'</p>':''}
+    <p class="help">Applied layers · ${esc(data.layers_applied.map(layer=>layer.layer).join(' → ')||'None')}</p>`;
+  }catch(error){if(current===revision)result.textContent=error.message;}
+  finally{if(current===revision)button.disabled=false;}
+ };
+}
+
 async function serverFirmware(host,saved=null,offset=0){
  modal('Firmware · '+host.name,'<p role="status">Reading devices and cached updates from fwupd…</p>');
  const request=modalRequest(),body=$('#modal-body');
@@ -229,29 +304,43 @@ async function serverFirmware(host,saved=null,offset=0){
     <p>Device inventory · ${label('enumerate')}<br>Cached updates · ${label('discover')}</p>
     <p class="help">Pending history · ${label('history')}. This view cannot stage or install updates.</p></details>`;
   }
+  const review=saved&&!saved.id&&!saved.stale?saved.policy_review:null;
+  const reviewForm=review?`<details class="firmware-policy-review"><summary>Review installed firmware against policy</summary>
+   <p class="help">Choose a saved device. The selected class applies only to this preview. This check cannot approve or install an update.</p>
+   <form><label>Saved device<select name="device_index">${devices.map((d,i)=>`<option value="${i}">${esc(d.name||'Device')} · ${esc(d.version||'Unknown version')} · ${esc(d.device_id)}</option>`).join('')}</select></label>
+   <label>Apply policy<select name="device_class"><option value="">Fleet and server only</option>${review.classes.map(c=>`<option value="${esc(c)}">Include class · ${esc(c)}</option>`).join('')}</select></label>
+   <button type="submit">Check version</button></form><div role="status"></div></details>`:'';
   body.innerHTML=`<section class="firmware-inventory">
    <p class="help">fwupd · Observed ${date(result.observed_at)} · Read only. Observation age describes the device scan. Catalog freshness is unverified.</p>
+   ${reviewForm}
+   ${!saved?`<details><summary>Host security</summary><p class="help">Read current fwupd measurements. This does not apply fixes or submit a report.</p>
+    <button type="button" data-read-hsi>Read security attributes</button><div role="status"></div></details>`:''}
    ${observationChanges()}
    ${catalogs()}
    ${operationChecks()}
    ${result.missing_since_previous?.length?'<details><summary>Missing since previous observation ('+result.missing_since_previous.length+')</summary><p>'+esc(result.missing_since_previous.join(', '))+'</p></details>':''}
    ${problems.length?'<p class="notice">'+esc(problems.join(' · '))+'. Check fwupd availability and permissions on this server.</p>':''}
    ${devices.length?'<p>'+devices.length+' devices · '+count+' with available updates</p>':'<p>No devices reported.</p>'}
-   ${devices.sort((a,b)=>Number(b.status==='pending_activation'||!!b.available_releases.length)-Number(a.status==='pending_activation'||!!a.available_releases.length)).map(device).join('')}
+   ${[...devices].sort((a,b)=>Number(b.status==='pending_activation'||!!b.available_releases.length)-Number(a.status==='pending_activation'||!!a.available_releases.length)).map(device).join('')}
   </section>`;
+  const security=body.querySelector('[data-read-hsi]');
+  if(security)security.onclick=()=>showFirmwareSecurity(security,host,request);
+  if(review)savedFirmwareReview(body.querySelector('.firmware-policy-review form'),review,host,request);
   const filter=body.querySelector('[data-plugin-filter]');
   if(filter)filter.oninput=()=>{
    const rows=body.querySelectorAll('[data-plugin-list] li'),term=filter.value.trim().toLowerCase();
    let count=0;
    for(const row of rows){
     row.hidden=!row.textContent.toLowerCase().includes(term);
-    if(!row.hidden)count++;
+    if(!row.hidden)count+=1;
    }
    body.querySelector('[data-plugin-count]').textContent=count+' of '+rows.length+' plugins';
   };
   savedHeader();
  }catch(error){
   if(request.active()&&$('#modal').open)body.textContent='Firmware inventory unavailable. Check the server connection and agent version.';
+ }finally{
+  if(!saved&&request.active()&&$('#modal').open)addPiStatus(body,host,request);
  }
 }
 
@@ -289,6 +378,7 @@ async function serverWorkspace(revision,quiet=false){
  root.innerHTML=`<div class="server-back"><a href="#servers">← All servers</a></div>`+
  heading(esc(h.name)+PatchyUI.upgradeBadge(h,true),esc(`${PatchyUI.endpoint(h.address,h.port)} · ${h.architecture||'Architecture not reported'}`),`<span>${badge(h.state)}</span><label class="server-switch"><select id="server-workspace-select" aria-label="Switch server">${hosts.map(item=>`<option value="${esc(item.id)}" ${item.id===id?'selected':''}>${esc(item.name)}</option>`).join('')}</select></label>`+(isAdmin()&&!h.deleted_at&&tab!=='settings'?`<a class="button" href="${serverLink(id,'settings')}">Server settings</a><details class="lifecycle-actions server-command"><summary>Server actions</summary><div class="actions">${inactive?'':'<button id="server-firmware">Firmware inventory</button>'}<button data-host-lifecycle="${esc(h.id)}">${h.enabled===false?'Enable':'Disable'} server</button><button data-host-delete="${esc(h.id)}">Delete server</button></div></details>`:''))+
  (inactive?`<div class="notice">${h.deleted_at?'Deleted from the managed fleet. Local SSH credentials were removed; these records are retained for review.':'Management disabled. Polling, queued operations, scheduled work and host AI requests are suspended. Existing remote agents and services continue running.'}</div>`:'')+
+ (!inactive&&patchAttention.has(id)?patchAttentionNotice(patchAttention.get(id)):'')+
  `<nav class="server-tabs section-navigation" aria-label="Server sections">${PatchyUI.sectionNavigation(tabs,tab,key=>serverLink(id,key),['overview','packages','findings','security','settings'],SERVER_SECTION_GROUPS)}</nav><section id="server-tab-content" aria-label="${entry[1]}"><h2>${entry[1]}</h2><div id="server-tab-body">${PatchyUI.loading()}</div></section>${isAdmin()&&!['startup','findings'].includes(tab)?'<section id="server-ai-policy" class="card"></section>':''}`;
  root.querySelector('.heading').classList.add('server-workbench-heading');
  const menu=root.querySelector('.server-command');
