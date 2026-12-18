@@ -1826,6 +1826,7 @@ PROMOTED_PERSISTENCE_ROOTS = ('/etc/request-key.d','/etc/mercurial','/etc/clamav
 # on some layouts and, on Debian and Ubuntu, the symlink runit/runsvdir/current (#1628). A
 # symlinked one is recorded as a symlink entry, never followed; a directory is walked as usual.
 SYMLINK_RECORDED_ROOTS = ('/etc/service',)
+RUNIT_PROGRAM = re.compile(r'/etc/sv/[A-Za-z0-9_+@-][A-Za-z0-9_.+@-]{0,254}/(?:run|finish|log/run|control/[udxtkpcahiq12])')
 RUNIT_DIRECTORY_ROOTS = ('/etc/service', '/etc/runit', '/etc/sv')
 RUNIT_DIRECTORY_LIMIT = 256
 PACKAGE_ID = r'[A-Za-z0-9][A-Za-z0-9+_.:-]{0,199}'
@@ -8041,6 +8042,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
     entry_bytes=0
     if cron_jobs:report['request_key_order']=[]
     startup_md5={}
+    runit_md5={}
     ifplugd_md5={}
     hg_data={};hg_dirs=set();hg_size=0
     git_digests={}
@@ -8167,8 +8169,14 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory_fd)
                 opened=os.fstat(fd)
                 if (opened.st_dev,opened.st_ino)!=(before.st_dev,before.st_ino):raise ValueError('File replaced')
+                digest = package_md5() if cron_jobs and RUNIT_PROGRAM.fullmatch(str(path)) else None
+                def capture(chunk):
+                    if content is not None:
+                        content.extend(chunk)
+                    if digest is not None:
+                        digest.update(chunk)
                 sha256,_=bounded_fd_sha256(fd,1024*1024,TimeoutError,'Hash budget exhausted',deadline=deadline,
-                                           sink=content.extend if content is not None else None)
+                                           sink=capture if content is not None or digest is not None else None)
                 row.update(kind='regular',sha256=sha256)
                 if cron_jobs and any(str(path).startswith(root + '/') for root in RUNIT_DIRECTORY_ROOTS):
                     # Observe the mount of the file we hashed. Never reopen a path or follow a service link.
@@ -8273,6 +8281,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 raise TimeoutError('Persistence inventory byte budget exhausted')
             entry_bytes+=encoded_size
             report['entries'].append(row)
+            if row['kind'] == 'regular' and digest is not None:
+                runit_md5[str(path)] = digest.hexdigest()
             if 'git_config' in row:git_digests[str(path)]=package_md5(bytes(content)).hexdigest()
             if 'rsnapshot' in row:rsnapshot_digests[str(path)]=package_md5(bytes(content)).hexdigest()
             if fail2ban and row['kind']=='regular':fail2ban_reports.append(row['fail2ban'])
@@ -8482,6 +8492,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
             if _bridge().rpm_backend():
                 host['rpm']=startup_rpm_package('collectd',configs,deadline)
             report['collectd_host']=host
+    if runit_md5 and not _bridge().rpm_backend():
+        report['runit_dpkg'] = dpkg_evidence(runit_md5, deadline, 128)
     if startup_md5:
         rpm = _bridge().rpm_backend()
         if not rpm:
@@ -8587,6 +8599,8 @@ def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False
     if inventory is not None and 'cloud_init_scripts' in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
         # The optional cloud-init listing (#1271) never displaces the file receipt either.
         del inventory['cloud_init_scripts']
+    if inventory is not None and 'runit_dpkg' in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
+        del inventory['runit_dpkg']
     if inventory is not None and 'runit_directories' in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
         # The optional directory report must not displace the existing file receipt.
         inventory['runit_directories'] = {'entries': [], 'truncated': True}

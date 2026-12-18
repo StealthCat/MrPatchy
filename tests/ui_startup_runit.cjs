@@ -5,7 +5,7 @@ module.exports=async(page,capture)=>{
  const prog=(path,role,outcome,extra)=>({role,path,argv:['./run'],cwd:path.replace(/\/[^/]+$/,''),event:'e',outcome,reason:'r',automatic:null,...extra});
  const view={directory:'/etc/service',resolved_directory:'/etc/runit/runsvdir/default',runs:3,complete:false,origin:'not_assessed',authorizes_response:false,contract_version:1,
   services:[{name:'ssh',path:'/etc/service/ssh',outcome:'supervised',reason:'s',wanted_down:false,has_log:true,
-    programs:[prog('/etc/service/ssh/run','run','runs'),prog('/etc/service/ssh/finish','finish','not_executable'),prog('/etc/service/ssh/log/run','log_run','runs'),
+    programs:[prog('/etc/service/ssh/run','run','runs',{package_origin:{path:'/etc/sv/ssh/run',owner:{package:'ssh<test>',version:'1.2'},basis:'package_db_digest_differs'}}),prog('/etc/service/ssh/finish','finish','not_executable'),prog('/etc/service/ssh/log/run','log_run','runs'),
      prog('/etc/service/ssh/control/t','control','runs',{letter:'t',automatic:false}),
      prog('/etc/service/ssh/control/u','control','noexec_mount',{letter:'u',automatic:false})]},
    {name:'<img src=x onerror=window.__runitInjected=true>',path:'/etc/service/x',outcome:'supervised',reason:'s',wanted_down:true,has_log:false,programs:[]},
@@ -25,6 +25,7 @@ module.exports=async(page,capture)=>{
   await page.getByRole('heading',{name:'runit service programs (3 entries · 3 runnable)',exact:true}).waitFor();
   await page.getByText('This list is incomplete (2 blocking gaps) and is not a safety verdict.',{exact:false}).waitFor();
   const text=await page.locator('.startup-runit-services').innerText();
+  assert.ok(text.includes('/etc/sv/ssh/run · ssh<test> 1.2 · Differs from local package record'));
   assert.match(text,/No: noexec mount/);
   await page.getByText('A noexec result describes the mount seen by the agent.',{exact:false}).waitFor();
   assert.match(text,/\/etc\/service\/ssh\/run\s+Runs · Unknown: runsvdir not observed/);assert.match(text,/\/etc\/service\/ssh\/finish\s+No: not executable/);

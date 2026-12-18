@@ -2501,6 +2501,7 @@ def validate_linux_pam_release(report):
 
 # 50 built-in paths plus 16 custom paths exceeded 64 when pam_namespace joined built-in scope (#1564).
 MAX_SCOPE=128
+RUNIT_PROGRAM = re.compile(r'/etc/sv/[A-Za-z0-9_+@-][A-Za-z0-9_.+@-]{0,254}/(?:run|finish|log/run|control/[udxtkpcahiq12])')
 RUNIT_DIRECTORY_ROOTS = ('/etc/service', '/etc/runit', '/etc/sv')
 RUNIT_DIRECTORY_LIMIT = 256
 
@@ -2840,6 +2841,9 @@ def validate(inventory,*,entry_limit=None):
         if 'dbus_service' in row:
             if row['kind']!='regular':raise ValueError('D-Bus service keys require a regular file')
             validate_dbus_service(row['dbus_service'],path)
+    if 'runit_dpkg' in inventory:
+        programs = {e['path'] for e in entries if e['kind'] == 'regular' and RUNIT_PROGRAM.fullmatch(e['path'])}
+        _validate_dpkg(inventory['runit_dpkg'], programs, 128, 'runit')
     if 'runit_directories' in inventory:
         validate_runit_directories(inventory['runit_directories'], scope, missing, seen)
     if 'ipsec_host' in inventory:validate_ipsec_host(inventory)
