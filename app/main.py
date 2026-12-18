@@ -2829,6 +2829,20 @@ class FirmwareSecurityApproval(BaseModel):
     reason:str=Field(min_length=1,max_length=240)
 
 
+class FirmwareExceptionInput(FirmwareSecurityApproval):
+    attribute:str=Field(min_length=1,max_length=256)
+    action:str=Field(pattern='^(request|approve|remove)$')
+    days:int|None=Field(default=None,strict=True,ge=1,le=180)
+
+
+@app.post('/api/hosts/{host_id}/firmware/security/exceptions')
+def firmware_security_exception(host_id:str,body:FirmwareExceptionInput,user=Depends(admin_user)):
+    from . import firmware_security_review
+    with host_change(host_id):
+        return firmware_security_review.review(host_id,*firmware_security_capture(host_id),body,
+                                               user['username'],exception=True)
+
+
 @app.put('/api/hosts/{host_id}/firmware/security/baseline')
 def firmware_security_approve(host_id:str,body:FirmwareSecurityApproval,user=Depends(admin_user)):
     from . import firmware_security_review

@@ -22,7 +22,7 @@ module.exports=async page=>{
   await page.route(hsi,route=>{
    requests.push(route.request().method());
    return route.fulfill({json:{hsi:'HSI:1!',fwupd_version:'2.0.1',observed_at:1800000000,
-    baseline:{approved_by:'<img src=x>',approved_at:1799999999,reason:'Reviewed'},
+    exceptions:[],baseline:{approved_by:'<img src=x>',approved_at:1799999999,reason:'Reviewed'},
     history:[{action:'comparison',at:1799999999,status:'drifted',actor:'Admin',reason:'<img src=x>',
      current_baseline:false,hsi:{before:'HSI:2',after:'HSI:1!'},total_changes:1,
      counts:{regressed:1,coverage_lost:0,improved:0},changes:[{id:'Old',kind:'regressed',before:'passed',after:'failed'}]}],
@@ -55,6 +55,21 @@ module.exports=async page=>{
     await body.getByText('Save comparison',{exact:true}).click();
     await body.getByText(/Comparison recorded/).waitFor();
    }finally{await page.unroute(recordPath);}
+   await body.getByRole('button',{name:'Read security attributes',exact:true}).click();
+   await body.getByText('Security exceptions · 0').click();
+   await body.getByLabel('Days until expiry').fill('12');
+   await body.locator('[data-hsi-exception] input[name=reason]').fill('Waiting for vendor');
+   const exceptionPath=hsi+'/exceptions';
+   await page.route(exceptionPath,route=>{
+    assert.equal(route.request().method(),'POST');
+    assert.deepEqual(route.request().postDataJSON(),{action:'request',attribute:'org.fwupd.hsi.Example',
+     days:12,reason:'Waiting for vendor',review:'a'.repeat(64),reviewed_at:1800000000});
+    return route.fulfill({json:{saved:true,authorizes_change:false}});
+   });
+   try{
+    await body.getByText('Request exception',{exact:true}).click();
+    await body.getByText(/Exception review saved/).waitFor();
+   }finally{await page.unroute(exceptionPath);}
    await body.getByRole('button',{name:'Read security attributes',exact:true}).click();
    await body.getByText('Replace baseline',{exact:true}).click();
    await body.getByLabel('Reason for approval').fill('Reviewed change');
