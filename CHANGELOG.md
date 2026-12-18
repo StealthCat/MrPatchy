@@ -1,3 +1,7 @@
+## 1.353.7 — 2026-12-18
+
+1. [PR #3456](https://github.com/StealthCat/MrPatchy/pull/3456) — Integrates [PR #3442](https://github.com/StealthCat/MrPatchy/pull/3442) — Stop update scoring and AI planning after five transient failures, including checkpointed release reviews.
+
 ## 1.353.6 — 2026-12-18
 
 1. [PR #3454](https://github.com/StealthCat/MrPatchy/pull/3454) — Integrates [PR #3441](https://github.com/StealthCat/MrPatchy/pull/3441) — Retain oversized process records with a bounded connection list in spooled snapshots.
