@@ -234,7 +234,10 @@ def file_review(s, host_id, inventory):
                 lvm_review.setdefault(path, []).append({k:origin[k] for k in (
                     'setting','kind','changed_from_default','file_provenance')})
     clamav = {}
+    scripts = {}
     if reviewed['coverage'] != 'unavailable':
+        from .startup_inventory import freshclam_scripts
+        scripts = freshclam_scripts(inventory)
         clamav = {e['path']: e for e in inventory['entries'] if 'clamav' in e}
     runit = {}
     if reviewed['coverage'] != 'unavailable':
@@ -290,6 +293,8 @@ def file_review(s, host_id, inventory):
             compact['tuned'] = tuned_review[item['path']]
         if item['path'] in hg_review and len(item['path'])<=512:
             compact['mercurial'] = hg_review[item['path']]
+        if item['path'] in scripts and len(item['path']) <= 512:
+            compact['freshclam_script'] = scripts[item['path']]
         if item['path'] in clamav and len(item['path']) <= 512:
             from .startup_inventory import clamav_view
             report = clamav_view(clamav[item['path']])
