@@ -1,3 +1,7 @@
+## 1.339.4 — 2026-12-18
+
+1. [PR #3378](https://github.com/StealthCat/MrPatchy/pull/3378) — Release worker locks on errors, retain job evidence and resolve patch failures after scheduled success.
+
 ## 1.339.3 — 2026-12-18
 
 1. [PR #3374](https://github.com/StealthCat/MrPatchy/pull/3374) — Show the recorded reason by default in server patch notices and keep the option to collapse it.
