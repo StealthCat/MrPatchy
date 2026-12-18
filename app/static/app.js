@@ -471,7 +471,8 @@ async function fleetUpdates(revision=renderRevision){
  let timer,requestNumber=0;
  const sync=()=>{const q=new URLSearchParams();for(const [k,v] of [['q',state.q],['host',state.host],['priority',state.priority],['status',state.status],['scope',state.scope],['offset',state.offset||'']])if(v)q.set(k,v);history.replaceState(null,'','#updates'+(q.toString()?'?'+q:''));};
  const load=async()=>{
-  const request=++requestNumber,table=$('#fleet-updates-table');if(!table||request!==requestNumber)return;
+  // A newer navigation owns the address; the previous page stays in the document until it is drawn.
+  const request=++requestNumber,table=$('#fleet-updates-table');if(!table||request!==requestNumber||revision!==renderRevision)return;
   sync();
   const query=new URLSearchParams({limit:size,offset:state.offset});for(const [k,v] of [['q',state.q],['host_id',state.host],['priority',state.priority],['status',state.status],['scope',state.scope]])if(v)query.set(k,v);
   let result;try{result=await api('/fleet/updates?'+query);}catch(error){if(request===requestNumber&&table.isConnected)table.innerHTML=empty('Updates could not be loaded',esc(error.message),'<button id="fleet-updates-retry">Retry</button>'),$('#fleet-updates-retry').onclick=()=>load().catch(e=>toast(e.message));return;}
