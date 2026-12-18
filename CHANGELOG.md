@@ -1,3 +1,7 @@
+## 1.353.15 — 2026-12-18
+
+1. [PR #3471](https://github.com/StealthCat/MrPatchy/pull/3471) — Recheck required application probe evidence before the next rollout installation.
+
 ## 1.353.14 — 2026-12-18
 
 1. [PR #3469](https://github.com/StealthCat/MrPatchy/pull/3469) — Show Linux CPU microcode observations separately from installed package versions.
