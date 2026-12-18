@@ -871,12 +871,38 @@ function lifecycleNextStep(h,lifecycle){
  const reason=h.os_upgrade?.message||'No upgrade target has been verified for this server.';
  return `<p>${esc(reason)}</p><div class="actions">${report}${refresh}</div>`;
 }
+function rebootHealthReview(health,hostId){
+ const link=`<a href="${serverLink(hostId,'maintenance')}">Review device health →</a>`;
+ const title='<h4>Before rebooting</h4>';
+ if(!health?.collected)return title+'<p>Health unknown. Refresh agent telemetry for this enrollment before scheduling a reboot.</p>'+link;
+ const rows=[
+  ['disk_available_percent','Root space available','Free root space and check for incomplete updates.'],
+  ['inodes_available_percent','Root inodes available','Remove unneeded files and verify free inodes.'],
+  ['memory_available_percent','Memory available','Check memory use and wait for load to settle.'],
+  ['clock_synchronized','System clock','Restore time synchronization and verify the clock.'],
+  ['cpu_pressure_avg60','CPU pressure (60s)','Review CPU load and wait for pressure to fall.'],
+  ['memory_pressure_avg60','Memory pressure (60s)','Review memory demand and wait for pressure to fall.']
+ ];
+ const warnings=[],missing=[],facts=[];
+ for(const [key,label,guide] of rows){
+  const signal=health.signals?.[key];
+  if(!signal||signal.status==='unknown'){missing.push(label);continue;}
+  const value=key==='clock_synchronized'?(signal.value?'Synchronized':'Unsynchronized'):signal.value+'%';
+  facts.push(serverFact(label,value));
+  if(signal.status==='attention')warnings.push(`<li><strong>${label} · ${esc(value)}</strong> ${guide}</li>`);
+ }
+ return title+(warnings.length?`<p><strong>Resolve before rebooting</strong></p><ul>${warnings.join('')}</ul>`:'')+
+  (missing.length?`<p>Unknown · ${missing.join(', ')}. Check agent coverage and refresh telemetry.</p>`:'')+
+  `<details><summary>Agent readings · ${esc(date(health.collected))}</summary><dl class="server-facts">${facts.join('')}</dl>
+  <p class="help">Review available capacity at or below ${esc(health.low_percent)}%, pressure at or above ${esc(health.pressure_percent)}% and any unsynchronized clock.</p></details>
+  <p class="help">Advisory only. These readings cannot authorize or prevent a reboot.</p>${link}`;
+}
 function serverOverviewDetails(data,hostId,section){
  const {host:h,system,collector,counts,jobs,last_patch,lifecycle}=data;
  const reboot=data.reboot&&typeof data.reboot==='object'?data.reboot:{state:'not_reported',packages:[]};
  const rebootLabel={required:'Reboot required',not_required:'No reboot pending',not_reported:'Not reported'}[reboot.state]||'Not reported';
  const rebootPackages=reboot.state==='required'&&Array.isArray(reboot.packages)&&reboot.packages.length?`<p>Requested by: ${reboot.packages.map(name=>`<code>${esc(name)}</code>`).join(', ')}${reboot.packages_truncated?' and more':''}</p>`:'';
- const rebootCard=`<section class="card" data-reboot-state="${esc(reboot.state)}"><h3>Pending reboot</h3><p>${badge(reboot.state==='required'?'reboot required':reboot.state==='not_required'?'current':'unknown')} <strong>${esc(rebootLabel)}</strong></p><p>${esc(reboot.state==='required'?'Installed updates are not in effect until this server reboots. Mr Patchy does not reboot it from this view; schedule a reviewed reboot with patching policy.':reboot.state==='not_required'?'The last inventory reported no pending reboot.':'This server\'s agent has not reported pending-reboot state. Refresh after the agent is updated.')}</p>${rebootPackages}<dl class="server-facts">${serverFact('Reported',reboot.observed?date(reboot.observed):null)}</dl><p class="help">${esc(reboot.gap||'')}</p></section>`;
+ const rebootCard=`<section class="card" data-reboot-state="${esc(reboot.state)}"><h3>Pending reboot</h3><p>${badge(reboot.state==='required'?'reboot required':reboot.state==='not_required'?'current':'unknown')} <strong>${esc(rebootLabel)}</strong></p><p>${esc(reboot.state==='required'?'Installed updates are not in effect until this server reboots. Mr Patchy does not reboot it from this view; schedule a reviewed reboot with patching policy.':reboot.state==='not_required'?'The last inventory reported no pending reboot.':'This server\'s agent has not reported pending-reboot state. Refresh after the agent is updated.')}</p>${rebootPackages}<dl class="server-facts">${serverFact('Reported',reboot.observed?date(reboot.observed):null)}</dl><p class="help">${esc(reboot.gap||'')}</p>${reboot.state==='required'&&isAdmin()&&h.enabled!==false&&!h.deleted_at?rebootHealthReview(reboot.health,hostId):''}</section>`;
  const os=typeof system.os==='string'?system.os:JSON.stringify(system.os||{});
  const fresh=h.last_seen&&Date.now()/1000-h.last_seen>=0&&Date.now()/1000-h.last_seen<120;
  const stats=`<div class="stats server-stats"><a class="stat" href="${serverLink(hostId,'packages')}"><label>Installed packages</label><strong>${counts.packages}</strong><small>${counts.held} held / version-locked</small></a><a class="stat accent" href="${serverLink(hostId,'patching')}"><label>Pending updates</label><strong>${counts.updates}</strong><small>${counts.overdue} past policy deadline</small></a><a class="stat" href="${serverLink(hostId,'investigations')}"><label>Unapproved behaviors</label><strong>${counts.unapproved}</strong><small>${counts.pending_ai} awaiting AI / retry</small></a><a class="stat ${h.integrity.length?'danger':''}" href="${serverLink(hostId,'findings')}"><label>Integrity findings</label><strong>${h.integrity.length}</strong><small>${fresh?'Recent server contact':'Server contact is stale, missing or future-dated'}</small></a></div>`;

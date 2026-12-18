@@ -971,6 +971,7 @@ def save_server_ai_policy(host_id:str,body:ServerAIInput,user=Depends(admin_user
 
 @app.get('/api/hosts/{host_id}/summary')
 def host_summary(host_id:str,user=Depends(viewer_user)):
+    from . import health_trends
     with Session() as s:
         h=host_or_404(s,host_id,options=[defer(Host.baseline)]); cfg=config(s); now=time.time()
         has_update = Package.candidate != ''
@@ -990,6 +991,9 @@ def host_summary(host_id:str,user=Depends(viewer_user)):
         last=s.scalar(select(Job).where(Job.host_id==host_id,Job.action=='patch').order_by(Job.created.desc(),Job.id).limit(1))
         lifecycle=os_lifecycle.evaluate(h.inventory,now,cfg['repo_minutes']*120)
         upgrade=s.get(Setting,os_upgrade.PREFIX+host_id)
+        reboot=reboot_status.evaluate(h.inventory)
+        if reboot['state']=='required' and user['role']=='admin' and host_lifecycle.active(h):
+            reboot['health']=health_trends.reboot_review(s,h,now)
         return {'host':object_dict(h,('inventory','telemetry','baseline'))|{'os_upgrade':os_upgrade.status(
                     h,now,saved=upgrade.value if upgrade is not None else None)},
                 'system':{k:h.inventory.get(k) for k in ('os','architecture','foreign_architectures','package_manager','machine_id','collected')},
@@ -998,7 +1002,7 @@ def host_summary(host_id:str,user=Depends(viewer_user)):
                 'counts':{'packages':packages,'updates':updates,'held':held,'overdue':overdue,
                           'investigations':investigations,'unapproved':awaiting_review,'pending_ai':pending_ai},
                 'jobs':jobs,'last_patch':object_dict(last,('payload',)) if last else None,
-                'lifecycle':lifecycle,'reboot':reboot_status.evaluate(h.inventory)}
+                'lifecycle':lifecycle,'reboot':reboot}
 
 @app.get('/api/hosts/{host_id}/integrity-findings')
 def host_integrity_findings(host_id: str, user=Depends(viewer_user)):
