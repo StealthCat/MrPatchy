@@ -1,3 +1,7 @@
+## 1.348.1 — 2026-12-18
+
+1. [PR #3403](https://github.com/StealthCat/MrPatchy/pull/3403) — Resolve direct DHCPDARGS overrides and keep option values out of account selection.
+
 ## 1.348.0 — 2026-12-18
 
 1. [PR #3401](https://github.com/StealthCat/MrPatchy/pull/3401) — Distinguish FreshClam script candidates from configured directory hooks.
