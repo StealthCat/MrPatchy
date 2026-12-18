@@ -1826,6 +1826,7 @@ PROMOTED_PERSISTENCE_ROOTS = ('/etc/request-key.d','/etc/mercurial','/etc/clamav
 # on some layouts and, on Debian and Ubuntu, the symlink runit/runsvdir/current (#1628). A
 # symlinked one is recorded as a symlink entry, never followed; a directory is walked as usual.
 SYMLINK_RECORDED_ROOTS = ('/etc/service',)
+RUNIT_PROGRAM = re.compile(r'/etc/sv/[A-Za-z0-9_+@-][A-Za-z0-9_.+@-]{0,254}/(?:run|finish|log/run|control/[udxtkpcahiq12])')
 RUNIT_DIRECTORY_ROOTS = ('/etc/service', '/etc/runit', '/etc/sv')
 RUNIT_DIRECTORY_LIMIT = 256
 PACKAGE_ID = r'[A-Za-z0-9][A-Za-z0-9+_.:-]{0,199}'
@@ -8028,6 +8029,160 @@ def hg_capture(report, captured, directories, deadline):
     report['mercurial']=info
 
 
+STARTUP_UNIT_VALUES = {
+    'load': ('loaded', 'not-found', 'masked', 'error', 'bad-setting', 'merged', 'stub'),
+    'active': ('active', 'reloading', 'inactive', 'failed', 'activating', 'deactivating', 'maintenance', 'refreshing'),
+    'enabled': ('enabled', 'enabled-runtime', 'linked', 'linked-runtime', 'alias', 'masked', 'masked-runtime',
+                'static', 'disabled', 'indirect', 'generated', 'transient', 'bad', 'unknown'),
+    'origin': ('vendor', 'local', 'runtime', 'unknown'),
+}
+
+
+def clamav_unit_name(path):
+    units = {'/etc/clamav/clamd.conf': 'clamav-daemon.service',
+             '/etc/clamav/freshclam.conf': 'clamav-freshclam.service',
+             '/etc/freshclam.conf': 'clamav-freshclam.service'}
+    match = re.fullmatch(r'/etc/clamd\.d/([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})\.conf', path)
+    return 'clamd@' + match[1] + '.service' if match else units.get(path)
+
+
+def clamav_units(entries, deadline):
+    """Only request fixed properties of recognized, literal unit names."""
+    remaining = min(2, deadline - time.monotonic())
+    candidates = [(row, clamav_unit_name(row['path'])) for row in entries if 'clamav' in row]
+    units = sorted({name for _, name in candidates if name})
+    if not units or len(units) > 16 or remaining <= 0:
+        return
+    fields = 'Id,LoadState,ActiveState,UnitFileState,User,DynamicUser'
+    try:
+        output, errors = _bridge().bounded(
+            ['systemctl', 'show', '--no-pager', '--property=' + fields, *units],
+            timeout=remaining, limit=16384, env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C'})
+        if errors:
+            return
+        found = {}
+        for block in output.rstrip('\n').split('\n\n'):
+            lines = block.splitlines()
+            data = dict(line.split('=', 1) for line in lines)
+            if len(lines) != 6 or set(data) != set(fields.split(',')):
+                return
+            name = data['Id']
+            if name not in units or name in found or data['DynamicUser'] not in ('yes', 'no'):
+                return
+            state = {'load': data['LoadState'], 'active': data['ActiveState'],
+                     'enabled': data['UnitFileState'] or 'unknown'}
+            if any(value not in STARTUP_UNIT_VALUES[key] for key, value in state.items()):
+                return
+            account = None
+            if state['load'] == 'loaded' and data['DynamicUser'] == 'no':
+                user = data['User']
+                if user in ('', '0', 'root'):
+                    account = 'root'
+                elif re.fullmatch(r'[a-zA-Z_][a-zA-Z0-9_.-]{0,63}', user):
+                    account = user
+            found[name] = dict(state, account=account)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        return
+    if set(found) == set(units):
+        for row, name in candidates:
+            if name:
+                row['clamav_unit'] = found[name]
+
+
+def runit_systemd(deadline):
+    remaining = min(2, deadline - time.monotonic())
+    if remaining <= 0:
+        return None
+    try:
+        output, err = _bridge().bounded(
+            ['systemctl', 'show', '--no-pager', '--property=Id,LoadState,ActiveState,UnitFileState,FragmentPath',
+             'runit.service'], timeout=remaining, limit=4096,
+            env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C', 'SYSTEMD_COLORS': '0'})
+        lines = output.splitlines()
+        values = dict(line.split('=', 1) for line in lines)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        return None
+    if err or len(lines) != 5 or set(values) != {'Id', 'LoadState', 'ActiveState', 'UnitFileState', 'FragmentPath'}:
+        return None
+    if values['Id'] != 'runit.service':
+        return None
+    origin = {'/usr/lib/systemd/system/runit.service': 'vendor', '/lib/systemd/system/runit.service': 'vendor',
+              '/etc/systemd/system/runit.service': 'local', '/run/systemd/system/runit.service': 'runtime'}
+    result = {'load': values['LoadState'], 'active': values['ActiveState'],
+              'enabled': values['UnitFileState'] or 'unknown', 'origin': origin.get(values['FragmentPath'], 'unknown')}
+    return result if all(value in STARTUP_UNIT_VALUES[key] for key, value in result.items()) else None
+
+
+def runit_runtime(deadline, proc=Path('/proc')):
+    """Positive observations only. Never return command lines or environment values."""
+    result = {}
+    stop = min(deadline, time.monotonic() + .25)
+    if time.monotonic() >= stop:
+        return result
+    try:
+        exe = os.readlink(proc / '1/exe')
+        if exe in ('/sbin/runit', '/usr/sbin/runit', '/bin/runit', '/usr/bin/runit'):
+            result['pid1'] = 'runit'
+        elif exe in ('/lib/systemd/systemd', '/usr/lib/systemd/systemd'):
+            result['pid1'] = 'systemd'
+    except OSError:
+        pass
+    found = None
+    try:
+        with os.scandir(proc) as entries:
+            for index, item in enumerate(entries):
+                if index >= 4096 or time.monotonic() >= stop:
+                    return result
+                if not item.name.isdecimal():
+                    continue
+                try:
+                    directory = os.open(item.path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+                    try:
+                        exe = os.readlink('exe', dir_fd=directory)
+                        if exe not in ('/bin/runsvdir', '/usr/bin/runsvdir', '/sbin/runsvdir', '/usr/sbin/runsvdir'):
+                            continue
+                        if not all(os.path.samestat(os.stat(name, dir_fd=directory), os.stat(proc / 'self' / name))
+                                   for name in ('ns/mnt', 'ns/user', 'root')):
+                            continue
+                        argv = response_proc_read(directory, 'cmdline')
+                        if not argv.endswith(b'\0'):
+                            return result
+                        args = argv[:-1].split(b'\0')[1:]
+                        if args and args[0] == b'-P':
+                            args = args[1:]
+                        if not args or args[0].rstrip(b'/') != b'/etc/service':
+                            continue
+                        status = response_proc_read(directory, 'status', 8192)
+                        uid = re.search(rb'^Uid:\s+\d+\s+(\d+)\s+', status, re.M)
+                        if (found is not None or not uid or os.readlink('exe', dir_fd=directory) != exe
+                                or response_proc_read(directory, 'cmdline') != argv):
+                            return result
+                        found = int(uid[1])
+                        # Reduce the initial environment locally. No names or values enter inventory.
+                        environment = None
+                        try:
+                            initial = response_proc_read(directory, 'environ', 8192)
+                            if not initial:
+                                environment = 'empty'
+                            elif initial.endswith(b'\0'):
+                                environment = ('path_only' if initial.startswith(b'PATH=') and initial.count(b'\0') == 1
+                                               else 'other')
+                            del initial
+                        except (OSError, ValueError):
+                            pass
+                    finally:
+                        os.close(directory)
+                except (FileNotFoundError, ProcessLookupError):
+                    continue
+    except (OSError, ValueError):
+        return result
+    if found is not None and 0 <= found < 4294967295 and time.monotonic() < stop:
+        result['service_uid'] = found
+        if environment:
+            result['initial_environment'] = environment
+    return result
+
+
 def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_limit=None):
     limit = persistence_entry_budget(entry_limit)
     paths=[] if custom_paths is None else custom_paths
@@ -8041,6 +8196,7 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
     entry_bytes=0
     if cron_jobs:report['request_key_order']=[]
     startup_md5={}
+    runit_md5={}
     ifplugd_md5={}
     hg_data={};hg_dirs=set();hg_size=0
     git_digests={}
@@ -8167,8 +8323,14 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory_fd)
                 opened=os.fstat(fd)
                 if (opened.st_dev,opened.st_ino)!=(before.st_dev,before.st_ino):raise ValueError('File replaced')
+                digest = package_md5() if cron_jobs and RUNIT_PROGRAM.fullmatch(str(path)) else None
+                def capture(chunk):
+                    if content is not None:
+                        content.extend(chunk)
+                    if digest is not None:
+                        digest.update(chunk)
                 sha256,_=bounded_fd_sha256(fd,1024*1024,TimeoutError,'Hash budget exhausted',deadline=deadline,
-                                           sink=content.extend if content is not None else None)
+                                           sink=capture if content is not None or digest is not None else None)
                 row.update(kind='regular',sha256=sha256)
                 if cron_jobs and any(str(path).startswith(root + '/') for root in RUNIT_DIRECTORY_ROOTS):
                     # Observe the mount of the file we hashed. Never reopen a path or follow a service link.
@@ -8273,6 +8435,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
                 raise TimeoutError('Persistence inventory byte budget exhausted')
             entry_bytes+=encoded_size
             report['entries'].append(row)
+            if row['kind'] == 'regular' and digest is not None:
+                runit_md5[str(path)] = digest.hexdigest()
             if 'git_config' in row:git_digests[str(path)]=package_md5(bytes(content)).hexdigest()
             if 'rsnapshot' in row:rsnapshot_digests[str(path)]=package_md5(bytes(content)).hexdigest()
             if fail2ban and row['kind']=='regular':fail2ban_reports.append(row['fail2ban'])
@@ -8429,6 +8593,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
     if support_reports:report["fail2ban_support"]=support_reports
     if action_reports:report["fail2ban_actions"]=action_reports
     if cron_jobs:rsnapshot_alternates(report,deadline)
+    if cron_jobs:
+        clamav_units(report['entries'], deadline)
     if git_digests:startup_config_package(report,'git',GIT_SYSTEM_CONFIG,git_digests[GIT_SYSTEM_CONFIG],deadline)
     if rsnapshot_digests:
         rsnapshot_package(report,rsnapshot_digests[RSNAPSHOT_CONF],deadline)
@@ -8482,6 +8648,17 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
             if _bridge().rpm_backend():
                 host['rpm']=startup_rpm_package('collectd',configs,deadline)
             report['collectd_host']=host
+    if cron_jobs and '/etc/service' in scope and (runit_directories['entries'] or runit_md5 or
+            any(e['path'] == '/etc/service' for e in report['entries'])):
+        runtime = runit_runtime(deadline)
+        if runtime.get('pid1') == 'systemd':
+            unit = runit_systemd(deadline)
+            if unit:
+                report['runit_unit'] = unit
+        if runtime:
+            report['runit_runtime'] = runtime
+    if runit_md5 and not _bridge().rpm_backend():
+        report['runit_dpkg'] = dpkg_evidence(runit_md5, deadline, 128)
     if startup_md5:
         rpm = _bridge().rpm_backend()
         if not rpm:
@@ -8587,6 +8764,8 @@ def security_inspect(packages,persistence=True,custom_paths=None,cron_jobs=False
     if inventory is not None and 'cloud_init_scripts' in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
         # The optional cloud-init listing (#1271) never displaces the file receipt either.
         del inventory['cloud_init_scripts']
+    if inventory is not None and 'runit_dpkg' in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
+        del inventory['runit_dpkg']
     if inventory is not None and 'runit_directories' in inventory and len(json.dumps(report).encode()) > SECURITY_INSPECTION_REPORT_LIMIT:
         # The optional directory report must not displace the existing file receipt.
         inventory['runit_directories'] = {'entries': [], 'truncated': True}

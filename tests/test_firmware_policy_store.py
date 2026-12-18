@@ -84,6 +84,7 @@ def test_admin_saves_layers_with_revision_audit_and_no_jobs(admin):
     view = response.json()
     assert [layer['key'] for layer in view['layers']] == ['fleet', 'class:uefi_capsule', 'host:' + HOST]
     assert view['layers'][0]['note'] == 'baseline' and view['layers'][0]['owner'] == 'admin'
+    assert abs(view['as_of'] - time.time()) < 60
     assert view['policy_valid'] and view['servers'] == {HOST: HOST} and view['revision']
     assert save(admin, layers).status_code == 409  # stale (empty) revision
     # Delete the host layer and change the fleet layer in one revisioned write.

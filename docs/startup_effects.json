@@ -335,7 +335,7 @@
     },
     {
       "location": "app/main.py:<module>",
-      "sha256": "ef13d13da22b1a97f927fd38ffbf3f4cfc07ba3158486eb1d2afdd5279108721",
+      "sha256": "9869dffe362c0f5821aa450f35afd0b828465388a2eb986aa80f8d366757b85d",
       "roles": [
         "controller"
       ],
@@ -1232,7 +1232,7 @@
     },
     {
       "path": "Dockerfile",
-      "sha256": "638cc31a9059ac00d92d1226545eac2fec78c1db52ebf16882a8e9aaa89881c0",
+      "sha256": "52f707817a581d99bceb337e35a24f44ef0d6fc8c59e205b6a36ac11a8e46c9a",
       "roles": [
         "controller",
         "worker"
@@ -1444,7 +1444,7 @@
   },
   "support_modules": {
     "app/ai_control_migration.py": "b65c2a6a37d400329d6df10b6270e38dbf06ca7a83e5c2d126191b2e27a051af",
-    "app/controller_registry.py": "2833597ac952fcb67166d63623c26995f78079477a847f613995de1a46ecc840",
+    "app/controller_registry.py": "35faefff7a4f1466a9d07139238ec402261a3310a033087740b160a9eaa24ef3",
     "app/coordination.py": "092c74f7ac944e9a6d5389ca567bc9156f123fdecd8b6f6a679cd7dd89a2e9ab",
     "app/database_config.py": "036f7dbe6aef40708a73965f1459eeddcf5c991029b5abc4cc76bc44d4eb1c21",
     "app/db.py": "c788f295ed29b79f0fe7bda5a276af6d13cfae415e48939e94d3ab50e8303eaf",

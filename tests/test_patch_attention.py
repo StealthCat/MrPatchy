@@ -140,6 +140,28 @@ def test_listing_is_bounded_and_counts_the_rest(admin):
     assert all(len(item['detail']) == 1000 and item['detail'].endswith('END') for item in result['items'])
 
 
+def test_a_long_receipt_does_not_hide_the_recorded_reason(admin):
+    """The worker stores the reason first and the receipt after it; a long receipt must not replace it (#3365)."""
+    comparison = {'new_failed_units': ['nginx.service'], 'pre_existing_failed_units': [], 'remaining_failed_units': ['nginx.service'],
+                  'recovered_units': [], 'collector_active': True, 'passed': False}
+    log = ''.join('Created symlink /etc/systemd/system/multi-user.target.wants/foo%d.service -> /lib/systemd/system/foo%d.service.\n' % (i, i) for i in range(30))
+    reason = 'Post-patch service health regressed; rollout stopped: '+json.dumps(comparison)
+    with Session() as s:
+        host(s, 'web')
+        job(s, 'j1', 'web', 'failed', 100, reason+'\nPatch receipt: '+json.dumps({'output': log})+' END')
+        host(s, 'many')
+        job(s, 'j2', 'many', 'failed', 100, 'Pre-patch health failed: automatic reboot/rollback requires clean service health; no package changes attempted: '
+            + json.dumps(['unit-with-a-long-name-%03d.service' % i for i in range(60)])+'\n')
+        s.commit()
+    found = items(admin)
+    item = found['web']
+    assert item['units'] == ['nginx.service']
+    assert item['summary'] == 'Updates were installed, then service health regressed. Units named: nginx.service.'
+    assert item['detail'].startswith(reason+'\n') and item['detail'].endswith(' END') and len(item['detail']) <= 1000
+    assert found['many']['summary'].startswith('Patching did not run: unit-with-a-long-name-000.service,')
+    assert found['many']['detail'].startswith('Pre-patch health failed') and len(found['many']['detail']) <= 1000
+
+
 def test_unit_names_and_summaries():
     regressed = 'Post-patch service health regressed; rollout stopped: '+json.dumps({'new_failed_units': ['nginx.service', 'php8.3-fpm.service']})
     assert patch_attention.units(regressed) == ['nginx.service', 'php8.3-fpm.service']

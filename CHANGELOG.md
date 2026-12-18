@@ -1,3 +1,91 @@
+## 1.353.0 — 2026-12-18
+
+1. [PR #3413](https://github.com/StealthCat/MrPatchy/pull/3413) — Review and export fleet firmware compliance from one database snapshot.
+
+## 1.352.0 — 2026-12-18
+
+1. [PR #3411](https://github.com/StealthCat/MrPatchy/pull/3411) — Edit firmware channels, deferrals and exclusions with explicit inheritance.
+
+## 1.351.0 — 2026-12-18
+
+1. [PR #3409](https://github.com/StealthCat/MrPatchy/pull/3409) — Save reviewed device classes for firmware compliance reporting.
+
+## 1.350.0 — 2026-12-18
+
+1. [PR #3407](https://github.com/StealthCat/MrPatchy/pull/3407) — Review and edit time-limited firmware policy exceptions.
+
+## 1.349.0 — 2026-12-18
+
+1. [PR #3405](https://github.com/StealthCat/MrPatchy/pull/3405) — Include DHCP, PostgreSQL and autofs risk counts in requested startup reviews.
+
+## 1.348.1 — 2026-12-18
+
+1. [PR #3403](https://github.com/StealthCat/MrPatchy/pull/3403) — Resolve direct DHCPDARGS overrides and keep option values out of account selection.
+
+## 1.348.0 — 2026-12-18
+
+1. [PR #3401](https://github.com/StealthCat/MrPatchy/pull/3401) — Distinguish FreshClam script candidates from configured directory hooks.
+
+## 1.347.0 — 2026-12-18
+
+1. [PR #3399](https://github.com/StealthCat/MrPatchy/pull/3399) — Report ClamAV service accounts and activation in Startup Files.
+
+## 1.346.1 — 2026-12-18
+
+1. [PR #3397](https://github.com/StealthCat/MrPatchy/pull/3397) — Classify runit program changes in requested startup reviews.
+
+## 1.346.0 — 2026-12-18
+
+1. [PR #3395](https://github.com/StealthCat/MrPatchy/pull/3395) — Show systemd activation and unit origin alongside local runit links.
+
+## 1.345.0 — 2026-12-18
+
+1. [PR #3393](https://github.com/StealthCat/MrPatchy/pull/3393) — Show observed init and runit supervisor accounts in Startup Files.
+
+## 1.344.0 — 2026-12-18
+
+1. [PR #3391](https://github.com/StealthCat/MrPatchy/pull/3391) — Compare runit startup programs with local Debian package records.
+
+## 1.343.0 — 2026-12-18
+
+1. [PR #3389](https://github.com/StealthCat/MrPatchy/pull/3389) — Preserve a verified offline firmware catalog across failed replacements.
+
+## 1.342.0 — 2026-12-18
+
+1. [PR #3387](https://github.com/StealthCat/MrPatchy/pull/3387) — Notify administrators about urgent firmware offers, pending activation and expired exceptions.
+
+## 1.341.0 — 2026-12-18
+
+1. [PR #3385](https://github.com/StealthCat/MrPatchy/pull/3385) — Review and edit firmware version and reboot rules in Fleet firmware.
+
+## 1.340.0 — 2026-12-18
+
+1. [PR #3377](https://github.com/StealthCat/MrPatchy/pull/3377) — Warn administrators when enabled patch schedules conflict with server recovery permissions or maintenance windows.
+
+## 1.339.6 — 2026-12-18
+
+1. [PR #3382](https://github.com/StealthCat/MrPatchy/pull/3382) — Exclude confirmed on-demand services from patch and release recovery requirements.
+
+## 1.339.5 — 2026-12-18
+
+1. [PR #3380](https://github.com/StealthCat/MrPatchy/pull/3380) — Bound controller shutdown and reject out-of-range database pagination values.
+
+## 1.339.4 — 2026-12-18
+
+1. [PR #3378](https://github.com/StealthCat/MrPatchy/pull/3378) — Release worker locks on errors, retain job evidence and resolve patch failures after scheduled success.
+
+## 1.339.3 — 2026-12-18
+
+1. [PR #3374](https://github.com/StealthCat/MrPatchy/pull/3374) — Show the recorded reason by default in server patch notices and keep the option to collapse it.
+
+## 1.339.2 — 2026-12-18
+
+1. [PR #3369](https://github.com/StealthCat/MrPatchy/pull/3369) — Keep the recorded patch failure reason and affected services visible when a long receipt follows.
+
+## 1.339.1 — 2026-12-18
+
+1. [PR #3370](https://github.com/StealthCat/MrPatchy/pull/3370) — Report the target’s refusal reason when a release upgrade stops before the snapshot step. Keep recovery checks for later failures.
+
 ## 1.339.0 — 2026-12-17
 
 1. [PR #3323](https://github.com/StealthCat/MrPatchy/pull/3323) — Warn when a feature model has no published price and allow explicit activation without a dollar reservation.
