@@ -1,3 +1,7 @@
+## 1.345.0 — 2026-12-18
+
+1. [PR #3393](https://github.com/StealthCat/MrPatchy/pull/3393) — Show observed init and runit supervisor accounts in Startup Files.
+
 ## 1.344.0 — 2026-12-18
 
 1. [PR #3391](https://github.com/StealthCat/MrPatchy/pull/3391) — Compare runit startup programs with local Debian package records.
