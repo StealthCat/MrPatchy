@@ -78,7 +78,8 @@ def test_failed_canary_blocks_next(admin):
 def test_alert_ack_suppresses_delivery(admin,monkeypatch):
     with Session() as s:
         create_host(s)
-    operations.collect_alerts()
+    # Past the stale threshold but before the high-severity loss interval.
+    operations.collect_alerts(time.time()+180)
     with Session() as s:
         a=s.scalar(select(operations.Alert));assert a.kind=='stale'
         a.state='acknowledged'

@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.325.2"
+APP_VERSION = "1.338.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -938,7 +938,7 @@ def server_ai_policy(host_id:str,user=Depends(admin_user)):
     from . import ai_policy,ai_claims
     with Session() as s:
         host_or_404(s,host_id)
-        return ai_policy.status(s,host_id)|ai_claims.occupancy(s,host_id)
+        return ai_policy.status(s,host_id)|ai_claims.occupancy(s,host_id)|{'workspace_paused':config(s)['ai_integration_paused']}
 
 @app.put('/api/hosts/{host_id}/security/ai-policy')
 def save_server_ai_policy(host_id:str,body:ServerAIInput,user=Depends(admin_user)):
@@ -971,6 +971,7 @@ def save_server_ai_policy(host_id:str,body:ServerAIInput,user=Depends(admin_user
 
 @app.get('/api/hosts/{host_id}/summary')
 def host_summary(host_id:str,user=Depends(viewer_user)):
+    from . import health_trends
     with Session() as s:
         h=host_or_404(s,host_id,options=[defer(Host.baseline)]); cfg=config(s); now=time.time()
         has_update = Package.candidate != ''
@@ -990,6 +991,9 @@ def host_summary(host_id:str,user=Depends(viewer_user)):
         last=s.scalar(select(Job).where(Job.host_id==host_id,Job.action=='patch').order_by(Job.created.desc(),Job.id).limit(1))
         lifecycle=os_lifecycle.evaluate(h.inventory,now,cfg['repo_minutes']*120)
         upgrade=s.get(Setting,os_upgrade.PREFIX+host_id)
+        reboot=reboot_status.evaluate(h.inventory)
+        if reboot['state']=='required' and user['role']=='admin' and host_lifecycle.active(h):
+            reboot['health']=health_trends.reboot_review(s,h,now)
         return {'host':object_dict(h,('inventory','telemetry','baseline'))|{'os_upgrade':os_upgrade.status(
                     h,now,saved=upgrade.value if upgrade is not None else None)},
                 'system':{k:h.inventory.get(k) for k in ('os','architecture','foreign_architectures','package_manager','machine_id','collected')},
@@ -998,7 +1002,7 @@ def host_summary(host_id:str,user=Depends(viewer_user)):
                 'counts':{'packages':packages,'updates':updates,'held':held,'overdue':overdue,
                           'investigations':investigations,'unapproved':awaiting_review,'pending_ai':pending_ai},
                 'jobs':jobs,'last_patch':object_dict(last,('payload',)) if last else None,
-                'lifecycle':lifecycle,'reboot':reboot_status.evaluate(h.inventory)}
+                'lifecycle':lifecycle,'reboot':reboot}
 
 @app.get('/api/hosts/{host_id}/integrity-findings')
 def host_integrity_findings(host_id: str, user=Depends(viewer_user)):
@@ -1944,6 +1948,7 @@ def ai_connection_inventory(user=Depends(admin_user)):
         cfg = config(session)
         return ai_connections.inventory(cfg, credential_saved, active) | {
             'ai_integration_paused': cfg['ai_integration_paused'],
+            'server_ai_enabled': bool(cfg['ai_enabled']),
             'staged_feature_routes': ai_connections.staged_routes(session),
             'active_feature_routes': active,
             'model_choices': sorted(set(ai_pricing.active_catalog(session=session)['rates']) | set(ai_pricing.ALIASES)),
@@ -2156,6 +2161,7 @@ def ai_key_revision(secret):
     return hashlib.sha256(secret.value['encrypted'].encode()).hexdigest()[:32] if secret else ''
 
 class AISettingsInput(BaseModel):
+    resume_ai_revision:str|None=Field(default=None,max_length=36)
     model_config={'extra':'forbid'}
     ai_enabled:bool=False
     ai_model:str=Field(default='',max_length=100)
@@ -2219,16 +2225,22 @@ class HistorySettingsInput(BaseModel):
     model_config={'extra':'forbid'}
     history_days:int=Field(ge=1,le=3650)
 
-def save_settings_section(values,section,expected_ai_controls_revision=None,confirm_ai_expansion=None):
+def save_settings_section(values,section,expected_ai_controls_revision=None,confirm_ai_expansion=None,resume_ai_revision=None):
     with worker.Lock('settings-config'):
         with Session() as s:
             previous=configured_settings(s)
             if section=='ai':
                 check_ai_controls_revision(previous,expected_ai_controls_revision)
+                if resume_ai_revision is not None:
+                    if values.get('ai_enabled') is not True or not previous['ai_integration_paused'] or previous.get('ai_pause_revision','')!=resume_ai_revision:
+                        raise HTTPException(409,'AI pause state changed. Reload Usage limits before enabling AI.')
                 # Omitted AI fields keep their stored values instead of silently reverting to defaults (#708).
                 values=previous|values
-                values={key:values[key] for key in AISettingsInput.model_fields if key not in ('expected_ai_controls_revision','confirm_ai_expansion')}
-                check_ai_expansion_confirmed(previous,values,confirm_ai_expansion)
+                values={key:values[key] for key in AISettingsInput.model_fields if key not in ('expected_ai_controls_revision','confirm_ai_expansion','resume_ai_revision')}
+                baseline=previous if resume_ai_revision is None else previous|{'ai_enabled':False}
+                check_ai_expansion_confirmed(baseline,values,confirm_ai_expansion)
+                if resume_ai_revision is not None:
+                    values.update(ai_integration_paused=False,ai_pause_revision=str(uuid.uuid4()))
             if section=='ai' and values['ai_enabled'] and (not values['ai_model'] or not s.get(Setting,'openai_key')):
                 raise HTTPException(400,'Save an API key and select a model before enabling AI. You can save a key independently above.')
             previous_spool=None
@@ -2241,6 +2253,7 @@ def save_settings_section(values,section,expected_ai_controls_revision=None,conf
                 values=values|{'spool_warning_percent':warning,'spool_critical_percent':critical}
             s.merge(Setting(key='config',value=previous|values))
             detail='Saved '+section+' configuration; no provider test was performed'
+            if resume_ai_revision is not None:detail+='; resumed previously paused workspace AI'
             if previous_spool is not None and previous_spool!=(warning,critical):
                 detail+=f'; spool warning and critical thresholds changed from {previous_spool[0]}%/{previous_spool[1]}% to {warning}%/{critical}%'
             from . import ai_control_preview;detail+=ai_control_preview.audit_suffix(previous,values) if section=='ai' else ''
@@ -2292,7 +2305,7 @@ def ai_settings_save(body:AISettingsInput,user=Depends(admin_user)):
     if body.ai_model and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}',body.ai_model):
         raise HTTPException(400,'Enter an API model ID without whitespace, not a ChatGPT display label')
     if not ai_budget.valid_timezone(body.ai_budget_timezone):raise HTTPException(400,'Enter a valid IANA timezone for the daily AI budget reset')
-    return save_settings_section(body.model_dump(include=supplied),'ai',body.expected_ai_controls_revision,body.confirm_ai_expansion)
+    return save_settings_section(body.model_dump(include=supplied-{'resume_ai_revision'}),'ai',body.expected_ai_controls_revision,body.confirm_ai_expansion,body.resume_ai_revision)
 
 @app.post('/api/settings/ai/preview')
 def ai_settings_preview(body:AISettingsInput,user=Depends(admin_user)):
@@ -2302,6 +2315,8 @@ def ai_settings_preview(body:AISettingsInput,user=Depends(admin_user)):
     proposed=body.model_dump(include=set(body.model_fields_set)&set(ai_control_preview.PREVIEW_FIELDS))
     with Session() as s:
         previous=configured_settings(s)
+        if body.resume_ai_revision is not None and previous['ai_integration_paused']:
+            previous=previous|{'ai_enabled':False}
         result=ai_control_preview.compare(previous,proposed);revision=ai_controls_revision(previous)
         # Concrete window boundaries (#1267) stay outside the expansion texts, so the confirmation never depends on the clock.
         return result|{'ai_controls_revision':revision,'expansion_confirmation':ai_control_preview.expansion_confirmation(revision,result['expansions']),
@@ -2711,6 +2726,13 @@ def repository_backups(host_id:str,user=Depends(admin_user)):
         except host_lifecycle.Busy:raise
         except Exception as e: raise HTTPException(502,str(e)[:1000])
 
+@app.get('/api/firmware/compliance')
+def firmware_compliance_page(offset:int=Query(0,ge=0),limit:int=Query(20,ge=1,le=20),user=Depends(admin_user)):
+    from . import firmware_evidence
+    with Session() as s:
+        return firmware_evidence.compliance_page(s,offset,limit)
+
+
 @app.get('/api/firmware/inventory')
 def firmware_fleet(offset:int=Query(0,ge=0),limit:int=Query(25,ge=1,le=100),user=Depends(admin_user)):
     from . import firmware_evidence
@@ -2752,12 +2774,15 @@ def firmware_daily(host_id:str,body:FirmwareDaily,user=Depends(admin_user)):
 
 
 @app.get('/api/hosts/{host_id}/firmware/history')
-def firmware_history(host_id:str,observation_id:int|None=Query(None,ge=1,le=2147483647),user=Depends(admin_user)):
+def firmware_history(host_id:str,observation_id:int|None=Query(None,ge=1,le=2147483647),
+                     search:str=Query('',max_length=256),user=Depends(admin_user)):
     from . import firmware_evidence
     with Session() as s:
         host=host_or_404(s,host_id)
         if not host_lifecycle.active(host):raise HTTPException(409,'Server management is disabled or deleted')
-        result=firmware_evidence.history(s,host,observation_id)
+        if observation_id is not None and search.strip():
+            raise HTTPException(422,'Choose an observation or search history separately.')
+        result=firmware_evidence.history(s,host,observation_id,search.strip())
         if result is None:raise HTTPException(404,'Firmware observation unavailable')
         return result
 
@@ -2793,17 +2818,85 @@ def firmware_snapshot_refresh(host_id:str,user=Depends(admin_user)):
             return snapshot
 
 
-@app.get('/api/hosts/{host_id}/firmware/security')
-def firmware_security_read(host_id:str,user=Depends(admin_user)):
-    """Fetch current host security attributes without fixing or storing them."""
-    from . import firmware_collection
+@app.get('/api/hosts/{host_id}/firmware/bios')
+def firmware_bios_read(host_id:str,user=Depends(admin_user)):
+    from . import firmware_bios_inventory as bios, firmware_evidence
+    from target.bridge import firmware_bios_fields
     with Session() as s:
         host=host_or_404(s,host_id)
         if not host_lifecycle.active(host):raise HTTPException(409,'Server management is disabled or deleted')
+        scope=firmware_evidence.scope(host)
+        try:raw=ssh.call(host,{'action':'firmware-bios'},timeout=50,lifecycle_blocking=False)
+        except (host_lifecycle.Busy,host_lifecycle.Inactive):raise
+        except Exception:raise HTTPException(502,'BIOS query failed. Check connectivity and the server helper version.') from None
+    with Session() as s:
+        host=host_or_404(s,host_id)
+        if not host_lifecycle.active(host) or firmware_evidence.scope(host)!=scope:
+            raise HTTPException(409,'Server identity changed. Read BIOS settings again.')
+    if not isinstance(raw,dict) or type(raw.get('version')) is not int or raw['version']!=1:
+        raise HTTPException(502,'Unsupported BIOS inventory response. Verify the server helper.')
+    report={k:raw.get(k) for k in ('tool_present','permission_denied','observed_at','exit_code')}
+    if type(report['observed_at']) not in (int,float) or not 0<report['observed_at']<2**53:
+        report['observed_at']=None
+    if raw.get('unsupported') is True:report['error']='fwupd does not support firmware settings'
+    if raw.get('tool_present') is not True or type(raw.get('exit_code')) is not int:
+        report['exit_code']=None
+    report['output']=json.dumps(firmware_bios_fields(raw.get('payload')))
+    return bios.classify_collection(report,max_age=300)
+
+
+def firmware_security_capture(host_id):
+    from . import firmware_collection, firmware_evidence
+    with Session() as s:
+        host=host_or_404(s,host_id)
+        if not host_lifecycle.active(host):raise HTTPException(409,'Server management is disabled or deleted')
+        scope=firmware_evidence.scope(host)
         try:report=ssh.call(host,{'action':'firmware-security'},timeout=50,lifecycle_blocking=False)
         except (host_lifecycle.Busy,host_lifecycle.Inactive):raise
         except Exception:raise HTTPException(502,'Host security query failed. Check connectivity and the server helper version.') from None
-    return firmware_collection.security_report(report)
+    return scope,firmware_collection.security_report(report)
+
+
+@app.get('/api/hosts/{host_id}/firmware/security')
+def firmware_security_read(host_id:str,user=Depends(admin_user)):
+    from . import firmware_security_review
+    return firmware_security_review.review(host_id,*firmware_security_capture(host_id))
+
+
+class FirmwareSecurityApproval(BaseModel):
+    model_config={'extra':'forbid'}
+    review:str=Field(pattern='^[0-9a-f]{64}$')
+    reviewed_at:int=Field(strict=True,gt=0,lt=2**53)
+    reason:str=Field(min_length=1,max_length=240)
+
+
+class FirmwareExceptionInput(FirmwareSecurityApproval):
+    attribute:str=Field(min_length=1,max_length=256)
+    action:str=Field(pattern='^(request|approve|remove)$')
+    days:int|None=Field(default=None,strict=True,ge=1,le=180)
+
+
+@app.post('/api/hosts/{host_id}/firmware/security/exceptions')
+def firmware_security_exception(host_id:str,body:FirmwareExceptionInput,user=Depends(admin_user)):
+    from . import firmware_security_review
+    with host_change(host_id):
+        return firmware_security_review.review(host_id,*firmware_security_capture(host_id),body,
+                                               user['username'],exception=True)
+
+
+@app.put('/api/hosts/{host_id}/firmware/security/baseline')
+def firmware_security_approve(host_id:str,body:FirmwareSecurityApproval,user=Depends(admin_user)):
+    from . import firmware_security_review
+    with host_change(host_id):
+        return firmware_security_review.review(host_id,*firmware_security_capture(host_id),body,user['username'])
+
+
+@app.post('/api/hosts/{host_id}/firmware/security/comparisons')
+def firmware_security_record(host_id:str,body:FirmwareSecurityApproval,user=Depends(admin_user)):
+    from . import firmware_security_review
+    with host_change(host_id):
+        return firmware_security_review.review(host_id,*firmware_security_capture(host_id),body,
+                                               user['username'],record_only=True)
 
 
 @app.get('/api/hosts/{host_id}/firmware/inventory')
@@ -2816,7 +2909,7 @@ def firmware_inventory_collect(host_id:str,user=Depends(admin_user)):
         try:report=ssh.call(h,dict(firmware_collection.REQUEST),timeout=firmware_collection.TIMEOUT,lifecycle_blocking=False)
         except (host_lifecycle.Busy,host_lifecycle.Inactive):raise
         except Exception:raise HTTPException(502,'Firmware inventory collection failed. Check the connection and server helper version.') from None
-    return firmware_collection.summarize(report)
+    return firmware_collection.summarize(report,advisories=True)
 
 class RepositoryAccess(BaseModel):
     credentials:list[dict[str,str]]=Field(default_factory=list,max_length=50)
@@ -3926,6 +4019,46 @@ def reconcile_job(job_id:str,body:ReconcileInput,user=Depends(admin_user)):
 # Administrator-only release plans expose configuration diffs and authorize reboots.
 from . import releases
 
+@app.get('/api/hosts/{host_id}/release-blockers')
+def release_blockers(host_id:str,user=Depends(admin_user)):
+    """Only the fields needed to resolve a release conflict, never job output or payloads."""
+    with Session() as s:
+        host_or_404(s,host_id)
+        jobs=s.scalars(select(Job).where(Job.host_id==host_id,Job.state.in_(('queued','running')))
+                      .order_by(Job.state.desc(),Job.created,Job.id).limit(101)).all()
+        busy=any(job.state=='running' for job in jobs)
+        rows=[]
+        waiting=set()
+        cfg=config(s)
+        reason='workspace_paused' if cfg['ai_integration_paused'] else 'server_ai_off' if not cfg['ai_enabled'] else 'server_paused'
+        now=time.time()
+        for job in jobs[:100]:
+            queued=job.state=='queued'
+            paused=queued and worker.ai_plan_waiting(s,job,waiting)
+            priority=queued and job.next_at==worker.RUN_NEXT
+            rows.append({'id':job.id,'action':job.action,'state':job.state,'created':job.created,
+                         'ai_wait':reason if paused else None,'priority':priority,
+                         'next_at':job.next_at if queued and job.next_at>now else None,
+                         'can_prioritize':queued and not busy and not paused and not priority and job.next_at<=now})
+        return {'jobs':rows,'more':len(jobs)>100,'busy':busy}
+
+
+@app.post('/api/hosts/{host_id}/release-blockers/{job_id}/run-next')
+def prioritize_release_blocker(host_id:str,job_id:str,user=Depends(admin_user)):
+    """Promote an existing eligible job. Only the regular worker can claim it."""
+    with host_change(host_id),Session() as s:
+        job=s.get(Job,job_id)
+        if not job or job.host_id!=host_id:raise HTTPException(404,'Operation not found on this server')
+        if job.state!='queued' or job.next_at>time.time() or worker.ai_plan_waiting(s,job):
+            raise HTTPException(409,'This operation is running, finished or waiting for policy. Refresh the queue.')
+        changed=s.execute(update(Job).where(Job.host_id==host_id,Job.id==job_id,
+                          Job.state=='queued',Job.next_at==job.next_at).values(next_at=worker.RUN_NEXT)).rowcount
+        if changed!=1:raise HTTPException(409,'Queue changed. Refresh the queue.')
+        audit(s,'prioritize queued operation',user['username']+' '+host_id+' '+job_id)
+        s.commit()
+    return {'ok':True}
+
+
 @app.get('/api/hosts/{host_id}/releases')
 def release_plans(host_id:str,user=Depends(admin_user)):
     with Session() as s:
@@ -3937,7 +4070,6 @@ def release_plans(host_id:str,user=Depends(admin_user)):
 def plan_release(host_id:str,user=Depends(admin_user)):
     with host_change(host_id),Session() as s:
         h=host_or_404(s,host_id)
-        if package_backend.is_rpm(h.inventory):raise HTTPException(409,'RPM major release upgrades require a distribution-specific migration plan; regular RPM patching is supported')
         required='/usr/local/lib/mrpatchy/release.py'
         if h.baseline.get(required)!=hashlib.sha256((ssh.TARGET/'release.py').read_bytes()).hexdigest():
             raise HTTPException(409,'Finish / verify installation to install the current release runner first')
@@ -3946,7 +4078,7 @@ def plan_release(host_id:str,user=Depends(admin_user)):
         row_id=str(uuid.uuid4())
         payload={'plan_id':row_id,'_host_revision':h.lifecycle_revision}
         # Freeze the model route so a later settings change cannot redirect this plan's reviews (#1939).
-        try:ai_route=releases.frozen_route(s)
+        try:ai_route=None if package_backend.is_rpm(h.inventory) else releases.frozen_route(s)
         except ValueError as error:raise HTTPException(409,str(error)) from error
         if ai_route:payload['ai_route']=ai_route
         row=releases.ReleasePlan(id=row_id,host_id=host_id)

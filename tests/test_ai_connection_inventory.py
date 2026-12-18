@@ -164,3 +164,25 @@ def test_feature_switches_are_independent_and_fenced(admin):
         revision += 2
     payload.update(feature='connection_test', expected_revision=revision)
     assert admin.put(path, json=payload).status_code == 400
+
+
+def test_enable_ai_can_resume_previous_workspace_pause_only_after_review(admin):
+    with Session() as s:
+        s.merge(Setting(key='config',value={'ai_enabled':True,'ai_model':'gpt-5-mini',
+            'ai_integration_paused':True,'ai_pause_revision':'original','ai_control_mode':'rate'}))
+        s.merge(Setting(key='openai_key',value={'encrypted':'fixture'}))
+        s.commit()
+    url='/api/settings/ai'
+    body={'ai_enabled':True,'resume_ai_revision':'original'}
+    assert admin.put(url,json={'ai_daily_cap_warning_percent':75}).status_code==200
+    assert admin.get(PATH).json()['ai_integration_paused']
+    assert admin.put(url,json=body).status_code==409
+    preview=admin.post(url+'/preview',json=body).json()
+    assert preview['expands']
+    body['confirm_ai_expansion']=preview['expansion_confirmation']
+    assert admin.put(url,json=body|{'resume_ai_revision':'stale'}).status_code==409
+    assert admin.get(PATH).json()['ai_integration_paused']
+    assert admin.put(url,json=body).status_code==200
+    data=admin.get(PATH).json()
+    assert data['server_ai_enabled'] and not data['ai_integration_paused']
+    assert admin.put(url,json=body).status_code==409

@@ -343,7 +343,13 @@ body:not([data-role="admin"]) [data-admin], body[data-role="viewer"] [data-opera
 .malware-override-table { width:100%; }.malware-override-table td:first-child { overflow-wrap:anywhere; width:34%; }.malware-override-table td { vertical-align:top; }.malware-override-table td small { display:block; }
 @media (max-width:640px) { .malware-override-table thead { display:none; }.malware-override-table tr,.malware-override-table td,.malware-override-table td:first-child { display:block; width:auto; }.malware-override-table tr { padding:8px 0; border-bottom:1px solid var(--line); }.malware-override-table td { border:0; padding:4px 0; }.malware-override-table td::before { content:attr(data-label); display:block; font-size:.72rem; letter-spacing:.08em; text-transform:uppercase; opacity:.7; } }
 .package-assessment { min-width:145px; max-width:250px; }.package-assessment summary { display:flex; align-items:center; gap:7px; font-size:11px; }.package-assessment p { font-size:12px; margin-top:12px; overflow-wrap:anywhere; }
-.score { display:inline-flex; gap:2px; align-items:baseline; font-size:22px; color:var(--mint); font-weight:700; font-variant-numeric:tabular-nums; }.score small { display:inline; font-size:10px; }.score.important { color:var(--amber); }.score.urgent { color:var(--red); }
+.score { position:relative; display:inline-flex; gap:2px; align-items:baseline; font-size:22px; font-weight:700; font-variant-numeric:tabular-nums; }
+.score small { display:inline; font-size:10px; color:inherit; }
+.score[data-rating="Optional"] { color:var(--blue); }
+.score[data-rating="Routine"] { color:var(--mint); }
+.score[data-rating="Meaningful maintenance"] { color:var(--amber); }
+.score[data-rating="High priority"] { color:#ffab70; }
+.score[data-rating="Urgent"] { color:var(--red); }
 .installation-cell { min-width:180px; max-width:260px; }.installation-cell strong { font-size:12px; }.installation-cell summary { font-size:11px; margin-top:10px; }.installation-cell p { margin-top:10px; }
 .status-facts { display:flex; flex-wrap:wrap; gap:22px; margin-bottom:16px; color:var(--muted); font-size:12px; }.status-facts strong { font-size:19px; color:var(--mint); margin-right:4px; }
 .log-message { max-width:450px; overflow-wrap:anywhere; }.role-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:24px; }
@@ -981,3 +987,16 @@ tbody tr:hover { background-color: #a2c8d309; }
     width: 100%; max-width: none; min-width: 0; justify-content: center; padding-inline: 6px; font-size: 13px;
   }
 }
+
+.release-blockers { margin: 0 0 18px; border-color: var(--line); }
+.release-blockers .toolbar { justify-content: space-between; margin: 0; }
+.release-blockers h3, .release-blockers .help { margin: 4px 0; }
+.release-blockers ul { list-style: none; margin: 12px 0; padding: 0; }
+.release-blockers li {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px; padding: 12px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere;
+}
+.release-blockers li strong { text-transform: capitalize; }
+.release-blockers .actions { margin: 0; gap: 8px; }
+.release-blockers [data-clear], .release-blockers [data-clear-all] { color: var(--red); }
+.release-blockers [data-confirm]:not(:empty) { margin-top: 14px; }

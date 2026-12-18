@@ -8,10 +8,54 @@ async function fleetFirmware(offset=0){
   if(!request.active()||!$('#modal').open)return;
   body.innerHTML=`<section class="firmware-inventory">
    <p class="help">Active servers · Saved snapshots only. Collect contacts one server and saves its device list and cached offers. Daily collection checks cached offers after a successful full poll, at most once every 24 hours. Neither action refreshes catalogs or installs firmware.</p>
+   <button type="button" id="firmware-assess" ${page.items.length?'':'disabled'}>Check policy on this page</button>
+   <div id="firmware-assessment" role="status"></div>
    <div id="firmware-rows"></div>
    <div class="actions"><button id="firmware-prev" ${offset?'':'disabled'}>Previous</button>
    <span>Page ${offset/20+1}</span><button id="firmware-next" ${page.more?'':'disabled'}>Next</button></div></section>`;
   const rows=body.querySelector('#firmware-rows');
+  const assess=body.querySelector('#firmware-assess'),output=body.querySelector('#firmware-assessment');
+  assess.onclick=async()=>{
+   assess.disabled=true;output.textContent='Checking saved inventory…';
+   try{
+    const url='/firmware/compliance?limit=20&offset='+offset;
+    const report=await api(url);
+    if(!request.active()||!output.isConnected)return;
+    if(report.items.length!==page.items.length||report.items.some((r,i)=>r.host_id!==page.items[i].host_id)){
+     output.textContent='The server list changed. Reopen Fleet firmware to check the current page.';
+     return;
+    }
+    const label=value=>esc(value.replaceAll('_',' '));
+    const counts=values=>Object.entries(values).filter(([,n])=>n).map(([key,n])=>esc(String(n))+' '+label(key)).join(' · ')||'None assessed';
+    output.innerHTML=`<section class="card"><h3>Policy check · ${date(report.evaluated_at)}</h3>
+     <p>${report.coverage.reported} of ${report.coverage.expected} servers assessed on this page. Unassessed servers count as unknown.</p>
+     <p>Servers · ${counts(report.host_counts)}</p><p>Devices · ${counts(report.device_counts)}</p>
+     <p class="help">Uses saved versions and current policies. Review class-specific rules in View saved. This check grants no permission to install firmware.</p>
+     <button data-export-policy>Download page as JSON</button>
+     <p class="help">Includes server names, IDs and policy results for this page only.</p>
+     <p role="status" data-export-message></p>
+     ${report.items.map(r=>`<details><summary>${esc(r.name)} · ${label(r.category)}</summary>
+      ${r.reason?'<p>'+label(r.reason)+'</p>':''}
+      ${r.collected?'<p>Observed · '+date(r.collected)+'</p>':''}
+      <p>Devices · ${counts(r.device_counts)}</p></details>`).join('')}</section>`;
+    const download=output.querySelector('[data-export-policy]'),message=output.querySelector('[data-export-message]');
+    download.onclick=async()=>{
+     download.disabled=true;message.textContent='Checking the current page…';
+     try{
+      const fresh=await api(url);
+      if(!request.active()||!download.isConnected)return;
+      if(!report.page_revision||fresh.page_revision!==report.page_revision){
+       message.textContent='The policy or server evidence changed. Check this page again before downloading.';
+       return;
+      }
+      PatchyUI.downloadReport(fresh,'mrpatchy-firmware-offset-'+offset+'-'+Math.floor(fresh.evaluated_at)+'.json');
+      message.textContent='Download requested.';
+     }catch(error){if(request.active())message.textContent='Unable to export. Check this page again.';}
+     finally{download.disabled=false;}
+    };
+   }catch(error){if(request.active())output.textContent=error.message;}
+   finally{assess.disabled=false;}
+  };
   if(!page.items.length)rows.textContent='No active servers on this page.';
   for(const item of page.items){
    const row=document.createElement('article'),stats=item.summary.statuses||{};
@@ -64,23 +108,33 @@ function firmwareChangeCounts(summary){
  return counts.filter(([n])=>Number.isSafeInteger(n)&&n>0).map(([n,label])=>' · '+n+' '+label+(n===1?'':'s')).join('');
 }
 
-async function firmwareHistory(host,offset){
+async function firmwareHistory(host,offset,search=''){
  modal('Firmware history · '+host.name,'<p role="status">Loading collection attempts…</p>');
  const request=modalRequest(),body=$('#modal-body'),url='/hosts/'+encodeURIComponent(host.id)+'/firmware/history';
  try{
-  const page=await api(url);
+  const page=await api(url+(search?'?search='+encodeURIComponent(search):''));
   if(!request.active()||!$('#modal').open)return;
   body.innerHTML=`<section class="firmware-inventory"><button>Back to fleet firmware</button>
    <p class="help">Last ${esc(page.limit)} attempts for this enrollment. Viewing history does not contact the server.</p>
+   <form data-history-search><label>Device name, ID, vendor or version<input type="search" maxlength="256" autocomplete="off"></label>
+    <button type="submit">Search observations</button>${search?'<button type="button">Clear search</button>':''}</form>
+   ${search?`<p role="status">${page.items.length} matching observations · ${page.without_evidence} attempts without evidence</p>
+   <p class="help">Search missing devices by ID. Versions are observations and do not prove installation time.</p>`:''}
    <div data-attempts></div></section>`;
+  const form=body.querySelector('[data-history-search]'),input=form.querySelector('input');
+  input.value=search;
+  form.onsubmit=event=>{event.preventDefault();firmwareHistory(host,offset,input.value.trim());};
+  if(search)form.querySelector('[type=button]').onclick=()=>firmwareHistory(host,offset);
   body.querySelector('button').onclick=()=>fleetFirmware(offset);
   const rows=body.querySelector('[data-attempts]');
-  if(!page.items.length)rows.textContent='No collection history yet. Use Collect to save an observation.';
+  if(!page.items.length&&!search)rows.textContent='No collection history yet. Use Collect to save an observation.';
   for(const item of page.items){
    const row=document.createElement('article'),stats=item.summary.statuses||{};
    row.className='card';
    row.innerHTML=`<strong>${date(item.attempted)}</strong> · ${esc(item.outcome.replaceAll('_',' '))}
     ${item.collected?`<p>${item.stale?'Stale · ':''}${item.summary.devices} devices · ${stats.update_available||0} with updates · ${stats.pending_activation||0} pending activation · ${item.summary.missing_since_previous} missing${firmwareChangeCounts(item.summary)}</p>
+    ${(item.matches||[]).map(d=>`<p><strong>${esc(d.name||d.device_id)}</strong> · ${esc(d.status.replaceAll('_',' '))}<br>${esc([d.vendor,d.device_id].filter(Boolean).join(' · '))}${d.before?'<br>'+esc(d.before)+' → ':d.version?'<br>Observed · ':''}${esc(d.version||'')}${d.staged_version?' · Staged '+esc(d.staged_version):''}${d.change?' · '+esc(d.change.replaceAll('_',' ')):''}</p>`).join('')}
+    ${item.omitted?'<p>'+item.omitted+' more matches. Narrow your search.</p>':''}
     <button>View observation</button>`:'<p>No device list saved for this attempt.</p>'}`;
    rows.append(row);
    const button=row.querySelector('button');
@@ -88,7 +142,7 @@ async function firmwareHistory(host,offset){
     button.disabled=true;
     try{
      const saved=await api(url+'?observation_id='+encodeURIComponent(item.id));
-     if(request.active()&&$('#modal').open)await serverFirmware(host,saved,offset);
+     if(request.active()&&$('#modal').open)await serverFirmware(host,saved,offset,search);
     }catch(error){request.error(error);}
     finally{button.disabled=false;}
    };
@@ -123,6 +177,91 @@ function addPiStatus(body,host,request){
  };
 }
 
+function securityHistory(history){
+ if(!history?.length)return '';
+ return `<details class="hsi-history"><summary>Comparison history · ${history.length}</summary>
+  <p class="help">Up to ten records. Replacements show the comparison before approval.</p>
+  ${history.map(item=>`<details><summary>${date(item.at)} · ${item.action==='replacement'?'Baseline replaced':esc(item.status)} · ${item.total_changes} changed</summary>
+   <p>${item.current_baseline?'Current baseline':'Earlier baseline'} · ${esc(item.actor)} · ${esc(item.reason)}</p>
+   <p>${esc(item.hsi.before||'Unknown')} → ${esc(item.hsi.after||'Unknown')} · fwupd ${esc(item.fwupd_version||'unknown')}</p>
+   <p>${item.counts.regressed} regressed · ${item.counts.coverage_lost} lost coverage · ${item.counts.improved} improved</p>
+   ${item.changes.map(c=>`<p>${esc(c.id)} · ${esc(c.kind.replaceAll('_',' '))}<br>${esc(c.before||'Not reported')} → ${esc(c.after||'Not reported')}</p>`).join('')}
+   ${item.total_changes>item.changes.length?'<p>Showing the first 20 changes with regressions first.</p>':''}
+  </details>`).join('')}</details>`;
+}
+
+function securityExceptions(report){
+ if(!report.baseline||!report.exceptions)return '';
+ const entries=report.exceptions,failed=report.attributes.filter(a=>a.status==='failed'&&!entries.some(i=>i.attribute===a.appstream_id));
+ if(!entries.length&&!failed.length)return '';
+ const states={pending:'Awaiting a second administrator',excepted:'Approved exception',expired:'Expired',reassess:'Reading changed',unavailable:'Cannot verify',not_yet_valid:'Not yet valid'};
+ const reason='<label>Reason<input name="reason" maxlength="240" required autocomplete="off"></label>';
+ const submit=(value,label)=>`<button type="submit" value="${value}">${label}</button>`;
+ return `<details><summary>Security exceptions · ${entries.length}</summary>
+  <p>Exceptions apply to one failed reading on this baseline. They leave failure counts unchanged and never authorize a fix. Replacing the baseline clears them.</p>
+  ${entries.map(i=>`<details><summary>${esc(i.attribute)} · ${esc(states[i.state]||'Unknown')}</summary>
+   <p>Requested by ${esc(i.owner)} · Expires ${date(i.expires_at)}<br>${esc(i.reason)}</p>
+   ${i.reviewer?'<p>Reviewed by '+esc(i.reviewer)+'</p>':''}
+   ${report.review?`<form data-hsi-exception><input type="hidden" name="attribute" value="${esc(i.attribute)}">${reason}
+    ${i.state==='pending'?submit('approve','Approve exception'):''}${submit('remove','Remove exception')}<p role="status"></p></form>`:''}</details>`).join('')}
+  ${failed.length&&report.review?`<form data-hsi-exception>
+   <p>A different administrator must approve the request. Expiry counts from today.</p>
+   <label>Failed attribute<select name="attribute">${failed.map(a=>`<option>${esc(a.appstream_id)}</option>`).join('')}</select></label>
+   <label>Days until expiry<input type="number" name="days" required min="1" max="180" value="7"></label>
+   ${reason}${submit('request','Request exception')}<p role="status"></p></form>`:''}</details>`;
+}
+
+function securityBaseline(report){
+ const diff=report.comparison,baseline=report.baseline;
+ if(!diff)return '';
+ const changes=diff.changes.filter(c=>c.kind!=='unchanged'||c.result_changed);
+ const label={no_baseline:'No saved baseline',unchanged:'Baseline matches',drifted:'Changes since approval',incomplete:'Incomplete comparison',not_comparable:'Comparison unavailable',invalid_baseline:'Invalid saved baseline'};
+ const summary=c=>c?esc([c.status,c.result,c.result_success?'expected '+c.result_success:'',c.hsi_level!=null?'level '+c.hsi_level:'',c.plugin,c.rule_version].filter(Boolean).join(' · ')):'Not reported';
+ return `<section class="hsi-comparison"><h4>${esc(label[diff.status]||'Unknown comparison')}</h4>
+  ${baseline?`<p>Approved by ${esc(baseline.approved_by)} · ${date(baseline.approved_at)}<br>${esc(baseline.reason)}</p>`:''}
+  ${diff.hsi?`<p>${esc(diff.hsi.before||'Unknown')} → ${esc(diff.hsi.after||'Unknown')}</p>`:''}
+  ${diff.fwupd_version_changed?'<p>fwupd version changed since approval.</p>':''}
+  ${diff.requires_review?'<p class="notice">Review the differences and any missing measurements before relying on this comparison.</p>':''}
+  ${changes.map(c=>`<details><summary>${esc(c.appstream_id)} · ${esc(c.kind==='unchanged'?'result changed':c.kind.replaceAll('_',' '))}</summary>
+   <p>Approved · ${summary(c.before)}<br>Current · ${summary(c.after)}</p>${c.rule_changed?'<p>Measurement rules changed.</p>':''}</details>`).join('')}
+  ${securityHistory(report.history)}
+  ${securityExceptions(report)}
+  ${report.review&&baseline?`<details><summary>Record comparison</summary>
+   <p>Save a summary against the current baseline without replacing it.</p>
+   <form data-hsi-record><label>Comparison note<input name="reason" required maxlength="240" autocomplete="off"></label>
+    <button type="submit">Save comparison</button><p role="status"></p></form></details>`:''}
+  ${report.review?`<details><summary>${baseline?'Replace baseline':'Save baseline'}</summary>
+   <p>This records the current results, including failures, for comparison. It makes no changes to the server.</p>
+   <form data-hsi-approval><label>Reason for approval<input name="reason" required maxlength="240" autocomplete="off"></label>
+    <button type="submit">${baseline?'Confirm replacement':'Confirm baseline'}</button><p role="status"></p></form></details>`:
+   '<p class="help">A complete reading from the last five minutes is required to save a baseline.</p>'}
+ </section>`;
+}
+
+async function showFirmwareBios(button,host,request){
+ const output=button.nextElementSibling;
+ button.disabled=true;output.textContent='Reading BIOS settings…';
+ try{
+  const result=await api('/hosts/'+encodeURIComponent(host.id)+'/firmware/bios');
+  if(!request.active()||!output.isConnected)return;
+  const pending=result.reboot_pending==null?'Unknown':result.reboot_pending?'Yes':'No';
+  const rows=result.settings.map(s=>{
+   const current=s.sensitive||s.type==='string'?'Withheld':s.current??'Unavailable';
+   const lock=s.read_only?'Read only':s.locked?'Restricted':'Reported writable';
+   return `<details><summary>${esc(s.id)} · ${esc(String(current))}</summary>
+    <p>${esc(s.setting_id||'No native ID')} · ${esc(s.type)} · ${lock}</p>
+    ${s.allowed?'<p>Allowed · '+esc(s.allowed.join(', '))+'</p>':''}
+    ${s.min!=null?'<p>Range · '+esc(String(s.min))+' to '+esc(String(s.max))+(s.step?' · Step '+esc(String(s.step)):'')+'</p>':''}
+    ${s.reasons.length?'<p>'+esc(s.reasons.join(' · ').replaceAll('_',' '))+'</p>':''}</details>`;
+  });
+  output.innerHTML=`<p><strong>${result.status==='reported'?rows.length+' settings':'BIOS settings unavailable'}</strong> · ${esc(result.status.replaceAll('_',' '))}</p>
+    ${result.reason?'<p class="notice">'+esc(result.reason)+'</p>':''}
+    ${result.truncated?'<p class="notice">Only the first 512 entries were checked.</p>':''}
+    <p>Reboot pending · ${pending}</p><p class="help">${esc(result.summary.disclaimer)}</p>${rows.join('')}`;
+ }catch(error){if(request.active())output.textContent=error.message;}
+ finally{button.disabled=false;}
+}
+
 async function showFirmwareSecurity(button,host,request){
  const output=button.nextElementSibling;
  button.disabled=true;output.textContent='Reading fwupd security attributes…';
@@ -135,11 +274,36 @@ async function showFirmwareSecurity(button,host,request){
    ${report.reason?'<p class="notice">'+esc(report.reason)+'</p>':''}
    ${totals.length?'<p>'+esc(totals.join(' · '))+'</p>':''}
    <p class="help">${esc(report.summary.disclaimer)}</p>
+   ${securityBaseline(report)}
    ${report.attributes.slice().sort((a,b)=>order.indexOf(a.status)-order.indexOf(b.status)).map(attr=>`
     <details><summary>${esc(attr.name||attr.appstream_id)} · ${esc(attr.status.replaceAll('_',' '))}</summary>
     <p>${esc(attr.appstream_id)} · Level ${esc(attr.hsi_level??'unknown')}</p>
     <p>Reported · ${esc(attr.result||'unknown')} · Expected · ${esc(attr.result_success||'unknown')}</p>
     <p>Plugin · ${esc(attr.plugin||'unknown')} · Rule version · ${esc(attr.rule_version||'unknown')}</p></details>`).join('')}`;
+  for(const form of output.querySelectorAll('[data-hsi-approval],[data-hsi-record],[data-hsi-exception]'))form.onsubmit=async event=>{
+   const record=form.hasAttribute('data-hsi-record');
+   event.preventDefault();
+   const submit=form.querySelector('button'),status=form.querySelector('[role=status]');
+   if(!request.active()||!form.isConnected||button.disabled||submit.disabled)return;
+   button.disabled=submit.disabled=true;status.textContent='Checking the server again…';
+   try{
+    const url='/hosts/'+encodeURIComponent(host.id)+'/firmware/security/';
+    if(form.hasAttribute('data-hsi-exception')){
+     const values=Object.fromEntries(new FormData(form));
+     if(values.days)values.days=Number(values.days);
+     await api(url+'exceptions','POST',{...values,action:event.submitter.value,review:report.review,reviewed_at:report.reviewed_at});
+     if(request.active()&&form.isConnected)output.textContent='Exception review saved. Read security attributes again to see the current status.';
+     return;
+    }
+    await api(url+(record?'comparisons':'baseline'),record?'POST':'PUT',{
+     review:report.review,reviewed_at:report.reviewed_at,reason:form.elements.reason.value
+    });
+    if(request.active()&&form.isConnected){
+     output.textContent=record?'Comparison recorded. Read security attributes again to see history.':'Baseline saved. Read security attributes again to compare.';
+    }
+   }catch(error){if(request.active())status.textContent=error.message;submit.disabled=false;}
+   finally{button.disabled=false;}
+  };
  }catch(error){if(request.active())output.textContent=error.message;}
  finally{button.disabled=false;}
 }
@@ -171,7 +335,7 @@ function savedFirmwareReview(form,review,host,request){
  };
 }
 
-async function serverFirmware(host,saved=null,offset=0){
+async function serverFirmware(host,saved=null,offset=0,historySearch=''){
  modal('Firmware · '+host.name,'<p role="status">Reading devices and cached updates from fwupd…</p>');
  const request=modalRequest(),body=$('#modal-body');
  try{
@@ -181,7 +345,7 @@ async function serverFirmware(host,saved=null,offset=0){
    if(!saved)return;
    const header=document.createElement('div');
    header.innerHTML=`<button>${saved.id?'Back to firmware history':'Back to fleet firmware'}</button><p class="${saved.stale?'notice':'help'}">${saved.stale?'Stale or unavailable · ':''}${saved.id?'Historical attempt':'Latest attempt'} · ${esc(saved.outcome.replaceAll('_',' '))} · ${date(saved.attempted)}</p>`;
-   header.querySelector('button').onclick=()=>saved.id?firmwareHistory(host,offset):fleetFirmware(offset);
+   header.querySelector('button').onclick=()=>saved.id?firmwareHistory(host,offset,historySearch):fleetFirmware(offset);
    body.prepend(header);
   }
   if(!result){body.textContent='No saved firmware inventory for this server.';savedHeader();return;}
@@ -192,6 +356,22 @@ async function serverFirmware(host,saved=null,offset=0){
   function reference(id){
    return /^CVE-[0-9]{4}-[0-9]{4,7}$/.test(id)?'<a href="https://nvd.nist.gov/vuln/detail/'+encodeURIComponent(id)+'" target="_blank" rel="noopener noreferrer">'+esc(id)+'</a>':esc(id);
   }
+  function firmwareAdvisories(){
+   if(saved)return '';
+   const report=result.advisories;
+   if(!report)return '<p class="help">Advisory assessment unavailable. Verify the current server helper and check both device and update listings.</p>';
+   const states={fixed_installed:'Fix version reached',exposed_fix_available:'Fix offered',exposed_fix_blocked:'Fix blocked',exposed_fix_not_offered:'Fix not offered',unknown:'Unknown'};
+   const coverage={published:'Published references',unknown:'Unknown coverage',no_provider_coverage:'No provider coverage',no_published_advisories:'No published references',no_release_metadata:'No release metadata'};
+   return `<details class="firmware-advisories"><summary>Firmware advisories · ${report.complete?'Listings assessed':'Partial assessment'}</summary>
+    <p class="help">${esc(report.disclaimer)} Catalog freshness is unverified.</p>
+    ${report.devices.map(d=>`<details><summary>${esc(d.name||d.device_id||'Unknown device')} · ${esc(coverage[d.coverage]||'Unknown')} (${d.references.length})</summary>
+     <p>Installed · ${esc(d.version||'Unknown')}</p>
+     ${d.partial?'<p>Incomplete evidence. Unverified or rejected identifiers cannot establish a fix.</p>':''}
+     ${d.omitted?'<p>Additional references omitted · '+esc(String(d.omitted))+'</p>':''}
+     ${d.references.map(r=>`<p>${reference(r.id)} · ${esc(states[r.state]||'Unknown')}
+      ${r.fixed_in?'<br>Fixed in '+esc(r.fixed_in)+' · '+esc(r.remote||'Unknown source'):''}
+      ${r.reason?'<br>'+esc(r.reason):''}</p>`).join('')}</details>`).join('')}</details>`;
+  }
   function release(r){
    return `<li><strong>${esc(r.version)}</strong> · ${esc(r.remote||'Unknown source')} · ${esc(r.urgency||'Unknown')} urgency
     ${r.requires_reboot?' · Reboot required':''}
@@ -199,7 +379,7 @@ async function serverFirmware(host,saved=null,offset=0){
     <details><summary>Release details</summary>
     <p>Release ID ${esc(r.release_id||'unknown')} · Branch ${esc(r.branch||'unknown')} · Protocol ${esc(r.protocol||'unknown')}</p>
     ${r.notes?'<p>Release notes · '+esc(r.notes)+'</p>':''}
-    ${r.issues?.length?'<p>Provider references · '+r.issues.map(reference).join(', ')+'</p>':''}
+    ${r.issues?.length?'<p>Release references · '+r.issues.map(id=>r.flags.includes('trusted-metadata')?reference(id):esc(id)+' (unverified)').join(', ')+'</p>':''}
     ${r.update_message?'<p>Update instructions · '+esc(r.update_message)+'</p>':''}
     ${r.detach_caption?'<p>Device instructions · '+esc(r.detach_caption)+'</p>':''}
     ${r.battery_threshold?'<p>Minimum battery · '+esc(r.battery_threshold)+'%</p>':''}
@@ -315,14 +495,19 @@ async function serverFirmware(host,saved=null,offset=0){
    ${reviewForm}
    ${!saved?`<details><summary>Host security</summary><p class="help">Read current fwupd measurements. This does not apply fixes or submit a report.</p>
     <button type="button" data-read-hsi>Read security attributes</button><div role="status"></div></details>`:''}
+   ${!saved?`<details><summary>BIOS and UEFI settings</summary><p class="help">Read only. Sensitive and free-text values are withheld. Nothing is saved or changed.</p>
+    <button type="button" data-read-bios>Read BIOS settings</button><div role="status"></div></details>`:''}
    ${observationChanges()}
    ${catalogs()}
    ${operationChecks()}
+   ${firmwareAdvisories()}
    ${result.missing_since_previous?.length?'<details><summary>Missing since previous observation ('+result.missing_since_previous.length+')</summary><p>'+esc(result.missing_since_previous.join(', '))+'</p></details>':''}
    ${problems.length?'<p class="notice">'+esc(problems.join(' · '))+'. Check fwupd availability and permissions on this server.</p>':''}
    ${devices.length?'<p>'+devices.length+' devices · '+count+' with available updates</p>':'<p>No devices reported.</p>'}
    ${[...devices].sort((a,b)=>Number(b.status==='pending_activation'||!!b.available_releases.length)-Number(a.status==='pending_activation'||!!a.available_releases.length)).map(device).join('')}
   </section>`;
+  const bios=body.querySelector('[data-read-bios]');
+  if(bios)bios.onclick=()=>showFirmwareBios(bios,host,request);
   const security=body.querySelector('[data-read-hsi]');
   if(security)security.onclick=()=>showFirmwareSecurity(security,host,request);
   if(review)savedFirmwareReview(body.querySelector('.firmware-policy-review form'),review,host,request);
@@ -378,7 +563,7 @@ async function serverWorkspace(revision,quiet=false){
  root.innerHTML=`<div class="server-back"><a href="#servers">← All servers</a></div>`+
  heading(esc(h.name)+PatchyUI.upgradeBadge(h,true),esc(`${PatchyUI.endpoint(h.address,h.port)} · ${h.architecture||'Architecture not reported'}`),`<span>${badge(h.state)}</span><label class="server-switch"><select id="server-workspace-select" aria-label="Switch server">${hosts.map(item=>`<option value="${esc(item.id)}" ${item.id===id?'selected':''}>${esc(item.name)}</option>`).join('')}</select></label>`+(isAdmin()&&!h.deleted_at&&tab!=='settings'?`<a class="button" href="${serverLink(id,'settings')}">Server settings</a><details class="lifecycle-actions server-command"><summary>Server actions</summary><div class="actions">${inactive?'':'<button id="server-firmware">Firmware inventory</button>'}<button data-host-lifecycle="${esc(h.id)}">${h.enabled===false?'Enable':'Disable'} server</button><button data-host-delete="${esc(h.id)}">Delete server</button></div></details>`:''))+
  (inactive?`<div class="notice">${h.deleted_at?'Deleted from the managed fleet. Local SSH credentials were removed; these records are retained for review.':'Management disabled. Polling, queued operations, scheduled work and host AI requests are suspended. Existing remote agents and services continue running.'}</div>`:'')+
- (!inactive&&patchAttention.has(id)?patchAttentionNotice(patchAttention.get(id)):'')+
+ (!inactive&&patchAttention.has(id)?patchAttentionNotice(patchAttention.get(id),id):'')+
  `<nav class="server-tabs section-navigation" aria-label="Server sections">${PatchyUI.sectionNavigation(tabs,tab,key=>serverLink(id,key),['overview','packages','findings','security','settings'],SERVER_SECTION_GROUPS)}</nav><section id="server-tab-content" aria-label="${entry[1]}"><h2>${entry[1]}</h2><div id="server-tab-body">${PatchyUI.loading()}</div></section>${isAdmin()&&!['startup','findings'].includes(tab)?'<section id="server-ai-policy" class="card"></section>':''}`;
  root.querySelector('.heading').classList.add('server-workbench-heading');
  const menu=root.querySelector('.server-command');
@@ -684,34 +869,83 @@ function macPostureCard(data){
  return `<section class="card" data-mac-posture><h3>SELinux and AppArmor</h3><p>${esc(data.coverage||'Runtime and configured confinement status only.')}</p><p class="help">Collected: ${data.evidence_collected_at?esc(new Date(data.evidence_collected_at*1000).toLocaleString()):'Not available'} · Rule pack ${esc(data.version)}. Refreshes with scheduled inventory or an operator inventory refresh.</p><ul class="posture-rules">${(data.results||[]).map(row=>`<li class="card"><h4>${esc(labels[row.setting]||row.setting)}</h4><p><strong>${esc(states[row.state]||'Unknown')}</strong></p><dl class="server-facts"><div><dt>Measured</dt><dd>${esc(row.measured??'Not available')}</dd></div><div><dt>Expected</dt><dd>${esc(row.expected)}</dd></div></dl><p class="help">${esc(row.reason)}</p>${row.remediation?`<p>${esc(row.remediation)}</p>`:''}</li>`).join('')}</ul><p class="help">These checks do not change server configuration.</p></section>`;
 }
 
+function lifecycleNextStep(h,lifecycle){
+ const active=h.enabled!==false&&!h.deleted_at;
+ const state=PatchyUI.upgradeState(h);
+ const pi=lifecycle?.raspberry_pi_inventory||lifecycle?.vendor==='raspbian';
+ const report=`<a href="${serverLink(h.id,'overview/system')}">Inspect OS report →</a>`;
+ const refresh=active&&(isAdmin()||currentUser?.role==='operator')
+  ?`<button type="button" data-operator data-action="refresh" data-id="${esc(h.id)}">Check repositories</button>`:'';
+ if(pi)return `<p>Check which image is installed. For Raspberry Pi OS, back up your data and use a fresh image for a major upgrade.</p>
+  <div class="actions">${report}<a href="https://www.raspberrypi.com/documentation/computers/os.html#upgrade-to-a-new-major-version" target="_blank" rel="noopener noreferrer">Raspberry Pi OS upgrade guide ↗</a></div>`;
+ if(state){
+  const label={available:'Upgrade available',unverified:'Upgrade path · offer not verified',not_offered:'Upgrade path · not offered yet'}[state];
+  const plan=state!=='not_offered'&&active&&isAdmin()
+   ?'<button type="button" class="primary" data-plan-upgrade>Review upgrade plan</button>':'';
+  return `<p><strong>${label}</strong><br>${esc(PatchyUI.upgradeRoute(h))}</p>
+   ${state!=='available'?'<p class="help">A repository check refreshes the upgrade offer.</p>':''}
+   <div class="actions">${plan}${state!=='available'?refresh:''}${!plan?report:''}</div>`;
+ }
+ if(lifecycle?.state==='standard')return '';
+ const reason=h.os_upgrade?.message||'No upgrade target has been verified for this server.';
+ return `<p>${esc(reason)}</p><div class="actions">${report}${refresh}</div>`;
+}
+function rebootHealthReview(health,hostId){
+ const link=`<a href="${serverLink(hostId,'maintenance')}">Review device health →</a>`;
+ const title='<h4>Before rebooting</h4>';
+ if(!health?.collected)return title+'<p>Health unknown. Refresh agent telemetry for this enrollment before scheduling a reboot.</p>'+link;
+ const rows=[
+  ['disk_available_percent','Root space available','Free root space and check for incomplete updates.'],
+  ['inodes_available_percent','Root inodes available','Remove unneeded files and verify free inodes.'],
+  ['memory_available_percent','Memory available','Check memory use and wait for load to settle.'],
+  ['clock_synchronized','System clock','Restore time synchronization and verify the clock.'],
+  ['cpu_pressure_avg60','CPU pressure (60s)','Review CPU load and wait for pressure to fall.'],
+  ['memory_pressure_avg60','Memory pressure (60s)','Review memory demand and wait for pressure to fall.']
+ ];
+ const warnings=[],missing=[],facts=[];
+ for(const [key,label,guide] of rows){
+  const signal=health.signals?.[key];
+  if(!signal||signal.status==='unknown'){missing.push(label);continue;}
+  const value=key==='clock_synchronized'?(signal.value?'Synchronized':'Unsynchronized'):signal.value+'%';
+  facts.push(serverFact(label,value));
+  if(signal.status==='attention')warnings.push(`<li><strong>${label} · ${esc(value)}</strong> ${guide}</li>`);
+ }
+ return title+(warnings.length?`<p><strong>Resolve before rebooting</strong></p><ul>${warnings.join('')}</ul>`:'')+
+  (missing.length?`<p>Unknown · ${missing.join(', ')}. Check agent coverage and refresh telemetry.</p>`:'')+
+  `<details><summary>Agent readings · ${esc(date(health.collected))}</summary><dl class="server-facts">${facts.join('')}</dl>
+  <p class="help">Review available capacity at or below ${esc(health.low_percent)}%, pressure at or above ${esc(health.pressure_percent)}% and any unsynchronized clock.</p></details>
+  <p class="help">Advisory only. These readings cannot authorize or prevent a reboot.</p>${link}`;
+}
 function serverOverviewDetails(data,hostId,section){
  const {host:h,system,collector,counts,jobs,last_patch,lifecycle}=data;
  const reboot=data.reboot&&typeof data.reboot==='object'?data.reboot:{state:'not_reported',packages:[]};
  const rebootLabel={required:'Reboot required',not_required:'No reboot pending',not_reported:'Not reported'}[reboot.state]||'Not reported';
  const rebootPackages=reboot.state==='required'&&Array.isArray(reboot.packages)&&reboot.packages.length?`<p>Requested by: ${reboot.packages.map(name=>`<code>${esc(name)}</code>`).join(', ')}${reboot.packages_truncated?' and more':''}</p>`:'';
- const rebootCard=`<section class="card" data-reboot-state="${esc(reboot.state)}"><h3>Pending reboot</h3><p>${badge(reboot.state==='required'?'reboot required':reboot.state==='not_required'?'current':'unknown')} <strong>${esc(rebootLabel)}</strong></p><p>${esc(reboot.state==='required'?'Installed updates are not in effect until this server reboots. Mr Patchy does not reboot it from this view; schedule a reviewed reboot with patching policy.':reboot.state==='not_required'?'The last inventory reported no pending reboot.':'This server\'s agent has not reported pending-reboot state. Refresh after the agent is updated.')}</p>${rebootPackages}<dl class="server-facts">${serverFact('Reported',reboot.observed?date(reboot.observed):null)}</dl><p class="help">${esc(reboot.gap||'')}</p></section>`;
+ const rebootCard=`<section class="card" data-reboot-state="${esc(reboot.state)}"><h3>Pending reboot</h3><p>${badge(reboot.state==='required'?'reboot required':reboot.state==='not_required'?'current':'unknown')} <strong>${esc(rebootLabel)}</strong></p><p>${esc(reboot.state==='required'?'Installed updates are not in effect until this server reboots. Mr Patchy does not reboot it from this view; schedule a reviewed reboot with patching policy.':reboot.state==='not_required'?'The last inventory reported no pending reboot.':'This server\'s agent has not reported pending-reboot state. Refresh after the agent is updated.')}</p>${rebootPackages}<dl class="server-facts">${serverFact('Reported',reboot.observed?date(reboot.observed):null)}</dl><p class="help">${esc(reboot.gap||'')}</p>${reboot.state==='required'&&isAdmin()&&h.enabled!==false&&!h.deleted_at?rebootHealthReview(reboot.health,hostId):''}</section>`;
  const os=typeof system.os==='string'?system.os:JSON.stringify(system.os||{});
  const fresh=h.last_seen&&Date.now()/1000-h.last_seen>=0&&Date.now()/1000-h.last_seen<120;
  const stats=`<div class="stats server-stats"><a class="stat" href="${serverLink(hostId,'packages')}"><label>Installed packages</label><strong>${counts.packages}</strong><small>${counts.held} held / version-locked</small></a><a class="stat accent" href="${serverLink(hostId,'patching')}"><label>Pending updates</label><strong>${counts.updates}</strong><small>${counts.overdue} past policy deadline</small></a><a class="stat" href="${serverLink(hostId,'investigations')}"><label>Unapproved behaviors</label><strong>${counts.unapproved}</strong><small>${counts.pending_ai} awaiting AI / retry</small></a><a class="stat ${h.integrity.length?'danger':''}" href="${serverLink(hostId,'findings')}"><label>Integrity findings</label><strong>${h.integrity.length}</strong><small>${fresh?'Recent server contact':'Server contact is stale, missing or future-dated'}</small></a></div>`;
  const lifecycleSource=['https://ubuntu.com/about/release-cycle','https://www.debian.org/releases/','https://wiki.almalinux.org/release-notes/'].includes(lifecycle?.source?.url)?`<a href="${esc(lifecycle.source.url)}" target="_blank" rel="noopener noreferrer">Reviewed vendor lifecycle source ↗</a>`:'';
  const lifecycleGaps=Array.isArray(lifecycle?.coverage_gaps)&&lifecycle.coverage_gaps.length?`<div class="notice"><strong>Coverage gaps</strong><ul>${lifecycle.coverage_gaps.map(item=>`<li>${esc(item)}</li>`).join('')}</ul></div>`:'';
- const lifecycleCard=`<section class="card" data-os-lifecycle="${esc(lifecycle?.state||'unknown')}"><h3>OS lifecycle</h3><p>${badge(lifecycle?.state||'unknown')} <strong>${esc(lifecycle?.label||'Lifecycle not verified')}</strong></p><p>${esc(lifecycle?.message||'No verified lifecycle assessment is available.')}</p><dl class="server-facts">${serverFact('Release',lifecycle?.release)}${serverFact(lifecycle?.vendor==='AlmaLinux'?'Security maintenance through':'Standard support through',lifecycle?.standard_until)}${serverFact('Conditional support through',lifecycle?.extended_until)}${serverFact('Catalog reviewed',lifecycle?.catalog_reviewed)}</dl>${lifecycleGaps}<p class="help">This status is read-only and does not schedule or authorize an upgrade. ${lifecycleSource}</p></section>`;
+ const lifecycleCard=`<section class="card" data-os-lifecycle="${esc(lifecycle?.state||'unknown')}"><h3>OS lifecycle</h3><p>${badge(lifecycle?.state||'unknown')} <strong>${esc(lifecycle?.label||'Lifecycle not verified')}</strong></p><p>${esc(lifecycle?.message||'No verified lifecycle assessment is available.')}</p>${lifecycleNextStep(h,lifecycle)}<dl class="server-facts">${serverFact('Release',lifecycle?.release)}${serverFact(lifecycle?.vendor==='AlmaLinux'?'Security maintenance through':'Standard support through',lifecycle?.standard_until)}${serverFact('Conditional support through',lifecycle?.extended_until)}${serverFact('Catalog reviewed',lifecycle?.catalog_reviewed)}</dl>${lifecycleGaps}<p class="help">Reviewing this status does not schedule or authorize an upgrade. ${lifecycleSource}</p></section>`;
  const summary=`${stats}<div class="server-grid"><section class="card"><h3>At a glance</h3><dl class="server-facts">${serverFact('Machine ID',system.machine_id)}${serverFact('Architecture',system.architecture)}${serverFact('Package manager',system.package_manager)}${serverFact('Last server contact',date(h.last_seen))}</dl><a class="button" href="${serverLink(hostId,'overview/system')}">System & collector details →</a></section>${lifecycleCard}${rebootCard}<section class="card server-overview-guide">${PatchyUI.mascot('working','server-guide-mascot')}<h3>A focused view of this server</h3><p class="help">Package counts and findings reflect stored observations. Missing or stale telemetry cannot establish that a server is healthy.</p><a class="button" href="${serverLink(hostId,'overview/patching')}">Review patching status →</a></section></div><section class="card"><h3>Integrity findings</h3>${h.integrity.length?`<ul>${h.integrity.map(item=>`<li><strong>${esc(item.path||'Collector')}</strong> — ${esc(item.issue||JSON.stringify(item))}</li>`).join('')}</ul>`:'<p class="help">No findings in the latest stored snapshot. This is not a clean-server assessment.</p>'}</section>`;
  const details=`<div class="server-grid"><section class="card"><h3>Identity & connection</h3><dl class="server-facts">${serverFact('Server ID',h.id)}${serverFact('SSH address',PatchyUI.endpoint(h.address,h.port))}${serverFact('Architecture',system.architecture)}${serverFact('Package manager',system.package_manager||'Not reported')}${serverFact('Machine ID',system.machine_id)}${serverFact('Pinned SSH fingerprint',h.fingerprint||'Not pinned')}</dl><details><summary>Operating system report</summary><pre>${esc(os||'Not reported')}</pre></details></section><section class="card"><h3>Collector & freshness</h3><dl class="server-facts">${serverFact('Last server contact',date(h.last_seen))}${serverFact('Inventory collected',date(system.collected))}${serverFact('Telemetry collected',date(collector.collected))}${serverFact('Integrity sweep',date(collector.hashed_at))}${serverFact('Processes in latest sample',collector.processes)}${serverFact('Managed files monitored',collector.managed_files)}</dl><p class="help">A recent connection alone does not prove the underlying inventory is current. These timestamps are independently reported observations.</p></section></div>`;
  const patching=`<section class="card"><h3>Patching status</h3><dl class="overview-job-counts">${serverFact('Running',jobs.running||0)}${serverFact('Queued',jobs.queued||0)}${serverFact('Recovery required',jobs.recovery_required||0)}</dl>${jobs.recovery_required?'<div class="notice" role="alert">Recovery is required. Review the operation outcome before starting more work.</div>':''}<p>Last repository check: ${date(h.last_repo)}</p>${h.repo_error?`<div class="notice">${esc(h.repo_error)}</div>`:''}${last_patch?`<p>Most recently submitted patch: ${badge(last_patch.state)} · ${date(last_patch.created)}</p>`:'<p class="help">No patch operations recorded yet.</p>'}<p class="help">Submission is not verified installation. Review operation outcomes and recovery holds before retrying work.</p><a href="${serverLink(hostId,'patching')}" class="button">View patching timeline →</a></section>${rebootCard}`;
+ const planUpgrade=isAdmin()&&h.enabled!==false&&!h.deleted_at?'<div class="actions"><button type="button" class="primary" data-plan-upgrade>Plan distribution upgrade</button></div>':'';
  const route=h.os_upgrade?.status==='supported'&&['rhel','almalinux','fedora'].includes(h.os_upgrade.distribution)
-  ?`<details class="card upgrade-path"><summary>Distribution upgrade path · offer unverified</summary><p>${esc(h.os_upgrade.message)}</p><p>Inventory collected ${esc(date(h.os_upgrade.checked))}. Mr Patchy does not start this upgrade.</p></details>`:'';
+  ?`<section class="card"><h3>Distribution migration · ${esc(PatchyUI.upgradeRoute(h))}</h3><details class="upgrade-path"><summary>Distribution upgrade path · offer unverified</summary><p>${esc(h.os_upgrade.message)}</p><p>Inventory collected ${esc(date(h.os_upgrade.checked))}. Prepare a plan to check this host before approval.</p></details>${planUpgrade}</section>`
+  :h.os_upgrade?.status==='unsupported'&&isAdmin()&&(h.package_manager==='rpm'||h.os_upgrade.message?.includes('new-image'))
+  ?`<section class="card"><h3>Distribution migration</h3><p>${esc(h.os_upgrade.message)}</p><p>Check for a local migration adapter and a verified destination before proceeding.</p>${planUpgrade}</section>`:'';
  // Distribution upgrade status (#3196): stated in full, with the plan action for administrators. An Ubuntu
  // path whose offer is unchecked, unverifiable or withheld is explained without claiming availability.
  const upgradeState=PatchyUI.upgradeState(h),upgrade=h.os_upgrade||{};
  const upgradeFacts=`<p class="help upgrade-facts">${[['Inventory collected',upgrade.checked?date(upgrade.checked):''],['Offer checked',upgrade.offer_checked?date(upgrade.offer_checked):''],['Offered release',upgrade.offered_version]].filter(([,value])=>value).map(([label,value])=>`${label}: ${esc(value)}`).join(' · ')}</p>`;
- const planUpgrade=isAdmin()?'<div class="actions"><button type="button" class="primary" data-plan-upgrade>Plan distribution upgrade</button></div>':'';
  const upgradeNotice=upgradeState==='available'
   ?`<section class="notice upgrade-notice" role="status" data-upgrade-state="available"><h3>Distribution upgrade available · ${esc(PatchyUI.upgradeRoute(h))}</h3><p>${esc(upgrade.message||'A distribution upgrade is available.')}</p>${upgradeFacts}<p class="help">This report starts no upgrade. ${isAdmin()?'A plan lists every package, configuration and reboot step for one go/no-go decision.':'An administrator can review the upgrade plan.'}</p>${planUpgrade}</section>`
   :upgradeState
   ?`<section class="card upgrade-offer" data-upgrade-state="${upgradeState}"><h3>Distribution upgrade path · ${upgradeState==='not_offered'?'not offered yet':'offer not verified'}</h3><p><strong>${esc(PatchyUI.upgradeRoute(h))}</strong></p><p>${esc(upgrade.message||'')}</p>${upgradeFacts}<p class="help">An upgrade is reported as available only after Ubuntu's own check confirms the offer for this server. The check runs with each repository check${upgradeState==='not_offered'?'.':' and again when a plan is prepared.'} This report starts no upgrade.</p>${upgradeState==='unverified'?planUpgrade:''}</section>`
   :'';
- return `${h.error?`<div class="notice">${esc(h.error)}</div>`:''}${upgradeNotice}${route}<div class="server-overview-page" data-overview-section="${section}">${section==='summary'?summary:section==='system'?details:patching}</div>`;
+ return `${hostErrorNotice(h)}${upgradeNotice}${route}<div class="server-overview-page" data-overview-section="${section}">${section==='summary'?summary:section==='system'?details:patching}</div>`;
 
 }
 
@@ -915,7 +1149,7 @@ async function serverMaintenance(revision,{root,hostId}){
  const [policy,window]=await Promise.all([api('/hosts/'+hostId+'/patch-policy'),api('/operations/'+hostId+'/window')]);
  if(!currentView(revision,'servers')||!root.isConnected)return;
  const h=hosts.find(item=>item.id===hostId);
- root.innerHTML=`<section class="card"><h3>Server actions</h3><p class="help">Actions apply to ${esc(h.name)}. Installation, trust and recovery approvals remain explicit.</p><div class="actions"><button id="server-manage">Installation &amp; repair actions</button><button data-action="refresh" data-operator data-id="${hostId}">Check repositories</button><button id="server-release" ${h.package_manager==='rpm'?'disabled title="RPM distribution upgrades are not supported yet"':''}>Distribution upgrade plans</button><a class="button" href="/api/hosts/${hostId}/sbom" download>Download SBOM</a></div></section>
+ root.innerHTML=`<section class="card"><h3>Server actions</h3><p class="help">Actions apply to ${esc(h.name)}. Installation, trust and recovery approvals remain explicit.</p><div class="actions"><button id="server-manage">Installation &amp; repair actions</button><button data-action="refresh" data-operator data-id="${hostId}">Check repositories</button><button id="server-release">Distribution upgrade plans</button><a class="button" href="/api/hosts/${hostId}/sbom" download>Download SBOM</a></div></section>
  <div class="server-grid"><section class="card"><h3>Recovery policy</h3><form id="server-recovery-form"><label class="check"><input name="reboot" type="checkbox" ${policy.reboot?'checked':''}>Automatically reboot when required after approved patches</label><label class="check"><input name="rollback" type="checkbox" ${policy.rollback?'checked':''}>Automatically roll back failed patches</label><p class="help">Reboots interrupt services. Rollback requires a tested root-owned adapter and snapshot layout. Changing this policy invalidates previous patch approvals.</p><button>Save recovery policy</button><p class="help" role="status"></p></form></section>
  <section class="card"><h3>Maintenance windows (UTC)</h3><div id="server-window-summary">${serverWindowText(window.windows)}</div><form id="server-window-form"><label>Windows as JSON<textarea name="windows" required>${esc(JSON.stringify(window.windows,null,2))}</textarea></label><p class="help">Each window: {"days":[0,1,2,3,4],"start":120,"end":240}. Days 0–6 are Monday–Sunday; start/end are UTC minutes after midnight. An empty list removes this host restriction.</p><button>Save maintenance windows</button><p class="help" role="status"></p></form></section></div>
  <section class="card" id="server-freeze"></section>
@@ -1142,7 +1376,7 @@ async function serverConnection(revision,{root,hostId}){
  <p class="help">The pinned host fingerprint and restricted drpatch key remain required in both modes. A changed VM identity requires verification from a trusted console.</p>
  <button class="primary" type="submit">Save connection</button> <button type="button" id="server-connection-test">Test saved connection</button><p id="connection-result" role="status"></p></form></section>
  <section class="card" id="server-recovery"><h3>Host identity &amp; recovery</h3><p>Pinned SSH fingerprint: <code id="pinned-fingerprint"></code></p>
- <form id="server-fingerprint-form"><label>Verified SHA256 fingerprint<input name="fingerprint" required pattern="SHA256:[A-Za-z0-9+\\/]{43}" maxlength="50" autocomplete="off" placeholder="SHA256:…"></label><p class="help">Read it on the target’s trusted console, for example with <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256</code>. Never copy a key offered by the connection being repaired. Replacing an existing pin is audited and requires confirmation.</p><label class="check" id="replace-pin-row"><input type="checkbox" name="replace_existing">I verified the new fingerprint on the trusted console and want to replace the current pin</label><button id="server-fingerprint-save">Pin fingerprint</button><p id="fingerprint-result" role="status"></p></form>
+ <form id="server-fingerprint-form"><label>Verified SHA256 fingerprint<input name="fingerprint" required pattern="SHA256:[A-Za-z0-9+\\/]{43}" maxlength="50" autocomplete="off" placeholder="SHA256:…"></label><p class="help">Read it on the target’s trusted console, using this command.</p><pre>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256</pre><p class="help">Never copy a key offered by the connection being repaired. Replacing an existing pin is audited and requires confirmation.</p><label class="check" id="replace-pin-row"><input type="checkbox" name="replace_existing">I verified the new fingerprint on the trusted console and want to replace the current pin</label><button id="server-fingerprint-save">Pin fingerprint</button><p id="fingerprint-result" role="status"></p></form>
  <div class="actions"><a class="button" id="server-recovery-installer" href="/api/hosts/${esc(hostId)}/installer" download>↓ Download / rerun installer</a><button type="button" id="server-recovery-finish">Finish / verify installation</button></div><p class="help">The installer is personalized for this server and keeps its record, identity and history. Run it from a trusted console if the SSH route is broken, then switch the connection mode above if needed and test the saved connection.</p></section>
  <section class="card"><h3>GCP connection checks</h3><p>For direct SSH, use a reachable private address or reserved static external IP. Ephemeral external IPs can change after stop/start. A stopped or preempted VM cannot respond to polling.</p><p>Keep drpatch separate from metadata-managed and OS Login users. After an SSH policy change, verify the local account and rerun this server’s installer if needed. IAP provides network access; it does not repair guest SSH authentication or install keys.</p></section>`;
  const form=root.querySelector('form'),mode=form.elements.transport,fields=root.querySelector('#iap-fields'),result=root.querySelector('#connection-result');
@@ -1582,7 +1816,7 @@ async function renderServerAIPolicy(panel,hostId,deleted=false){
   const minimum=Number.isSafeInteger(policy.concurrency_limit_min)?policy.concurrency_limit_min:1;
   const maximum=Number.isSafeInteger(policy.concurrency_limit_max)?policy.concurrency_limit_max:4;
   const needsRepair=policy.needs_repair===true;
-  const heading=needsRepair?'Paused for repair':policy.paused?'Paused':policy.global_enabled?'Eligible':'Globally disabled';
+  const heading=needsRepair?'Paused for repair':policy.paused?'Paused':policy.workspace_paused?'Workspace paused':policy.global_enabled?'Eligible':'Server AI disabled';
   const toggleLabel=needsRepair?'Repair AI policy':policy.paused?'Resume AI':'Pause AI';
   const repairHelp=needsRepair?'<p class="help">The saved policy is malformed. Repair saves a valid policy and keeps AI paused.</p>':'';
   const occupied=policy.active_lease_count,expiry=policy.earliest_lease_expires_at;
@@ -1590,7 +1824,7 @@ async function renderServerAIPolicy(panel,hostId,deleted=false){
    ? `<p class="help">${occupied} active investigation lease${occupied===1?'':'s'} at last refresh.${Number.isFinite(expiry)&&expiry>0?' Earliest expiry if not renewed: '+date(expiry)+'.':''} This snapshot does not guarantee global capacity.</p>`
    : '';
   const capacityButton=needsRepair?'':'<button id="server-ai-capacity">Change AI capacity</button>';
-  panel.innerHTML=`<div class="toolbar"><div><h3>AI integration · ${heading}</h3>${repairHelp}<p class="help">Applies only to this server. Inventory, patching, schedules, scanning and monitoring continue. Historical AI results remain available.</p></div>${deleted?'':`<div class="actions">${capacityButton}<button id="server-ai-toggle">${toggleLabel}</button></div>`}</div><p><strong>${limit} process investigation slot${limit===1?'':'s'}</strong></p>${occupancy}<p class="help">This limit applies to new investigations. Lowering it leaves active leases in place. Supported range: ${minimum}–${maximum}. ${policy.paused?'New provider calls, including queued proposals, are blocked.':policy.global_enabled?'Processing remains subject to global configuration, eligibility and quotas.':'Global AI is off. Resuming here cannot enable it.'} ${policy.updated?'Last changed '+date(policy.updated)+' by '+esc(policy.actor)+'.':''}</p>`;
+  panel.innerHTML=`<div class="toolbar"><div><h3>AI integration · ${heading}</h3>${repairHelp}<p class="help">Applies only to this server. Inventory, patching, schedules, scanning and monitoring continue. Historical AI results remain available.</p></div>${deleted?'':`<div class="actions">${capacityButton}<button id="server-ai-toggle">${toggleLabel}</button></div>`}</div><p><strong>${limit} process investigation slot${limit===1?'':'s'}</strong></p>${occupancy}<p class="help">This limit applies to new investigations. Lowering it leaves active leases in place. Supported range: ${minimum}–${maximum}. ${policy.paused?'New provider calls, including queued proposals, are blocked.':policy.global_enabled?'Processing remains subject to global configuration, eligibility and quotas.':policy.workspace_paused?'Resume AI in Settings → AI &amp; models → Usage limits.':'<a href="#settings/ai/limits">Enable AI in Usage limits</a> to allow enabled use cases, including release planning.'} ${policy.updated?'Last changed '+date(policy.updated)+' by '+esc(policy.actor)+'.':''}</p>`;
   if(deleted)return;
   panel.querySelector('#server-ai-toggle').onclick=()=>{
    const title=needsRepair?'Repair server AI policy':policy.paused?'Resume server AI':'Pause server AI';

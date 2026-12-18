@@ -74,7 +74,8 @@ def test_baseline_binds_attributes_versions_approval_and_digest(baseline):
     assert baseline['observed_at'] == NOW - 60
     assert baseline['approved_by'] == 'admin' and baseline['approved_at'] == NOW
     assert baseline['attributes'][BOOT] == {
-        'status': 'passed', 'result': 'enabled', 'hsi_level': 1, 'plugin': 'uefi_capsule'}
+        'status': 'passed', 'result': 'enabled', 'hsi_level': 1, 'plugin': 'uefi_capsule',
+        'result_success': 'enabled', 'rule_version': None}
     assert {k: v['status'] for k, v in baseline['attributes'].items()} == {
         BOOT: 'passed', IOMMU: 'failed', PCR0: 'unknown', RAM: 'unsupported',
         LOCKDOWN: 'failed', IDLE: 'passed'}
@@ -234,18 +235,19 @@ def test_result_change_within_the_same_status_is_drift_without_review(baseline):
 
 @pytest.mark.parametrize('after, direction, review', [
     ('HSI:0', 'lower', True), ('HSI:2', 'higher', False), ('HSI:1', 'same', False),
-    ('HSI:INVALID', 'unknown', False), (None, 'unknown', False),
+    ('HSI:INVALID', 'unknown', True), (None, 'unknown', True),
 ])
 def test_hsi_level_direction(baseline, after, direction, review):
     result = hb.compare(baseline, report(hsi_id=after))
     assert result['hsi']['direction'] == direction
     assert result['requires_review'] is review
-    if direction in ('lower', 'higher'):
-        assert result['status'] == 'drifted'
+    # A missing HSI or changed suffix cannot be shown as a baseline match.
+    assert result['status'] == 'drifted'
 
 
 def test_fwupd_version_change_is_reported(baseline):
-    assert hb.compare(baseline, report(fwupd='2.0.1'))['fwupd_version_changed'] is True
+    result = hb.compare(baseline, report(fwupd='2.0.1'))
+    assert result['fwupd_version_changed'] is True and result['status'] == 'drifted'
 
 
 def test_stale_report_is_not_comparable_and_never_unchanged(baseline):
@@ -292,7 +294,7 @@ def test_tampered_baseline_fails_closed(baseline, tamper):
 
 
 @pytest.mark.parametrize('tamper, needle', [
-    (lambda b: b.update(contract_version=2), 'contract version'),
+    (lambda b: b.update(contract_version=hb.CONTRACT_VERSION + 1), 'contract version'),
     (lambda b: b.update(hsi_contract_version=2), 'host security contract'),
     (lambda b: b.update(attributes={}), 'no attributes'),
     (lambda b: b['attributes'][IOMMU].update(extra=1), 'malformed attribute'),

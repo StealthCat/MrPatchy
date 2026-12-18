@@ -180,10 +180,15 @@ async function investigationAssessmentPage(revision,context,base){
  }
 }
 // Fleet views share the same API, escaping, role and modal helpers as app.js.
+// Match app/update_scores.py independently of scheduling overrides.
+function patchScore(score){
+ const rating=score>=80?'Urgent':score>=60?'High priority':score>=40?'Meaningful maintenance':score>=20?'Routine':'Optional';
+ return `<span class="score" data-rating="${rating}" title="${rating}">${score}<small>/100</small><span class="sr-only"> ${rating}</span></span>`;
+}
 function assessmentCell(value){
  if(!value)return '—';
  const scored=value.state==='complete'&&Number.isInteger(value.score);
- return `<details class="package-assessment"><summary>${scored?`<span class="score ${value.score>=80?'urgent':value.score>=60?'important':''}">${value.score}<small>/100</small></span>`:badge(value.state)} <span>${value.historical?'Historical AI score':scored?'Why this score':'Details'}</span></summary><p>${esc(value.explanation)}</p>${value.historical?`<p class="help">Assessed update: ${esc(value.from_version)} → ${esc(value.to_version)}. This is a saved update-importance assessment, not a current security verdict.</p>`:''}${value.limitations?`<p class="help">${esc(value.limitations)}</p>`:''}${value.next_at?`<p class="help">Next eligible scoring attempt: ${date(value.next_at)}. The saved package evidence remains queued.</p>`:''}${scored?`<small>${esc(value.confidence)} confidence · ${esc(value.model)} · ${date(value.completed)}</small>`:''}</details>`;
+ return `<details class="package-assessment"><summary>${scored?patchScore(value.score):badge(value.state)} <span>${value.historical?'Historical AI score':scored?'Why this score':'Details'}</span></summary><p>${esc(value.explanation)}</p>${value.historical?`<p class="help">Assessed update: ${esc(value.from_version)} → ${esc(value.to_version)}. This is a saved update-importance assessment, not a current security verdict.</p>`:''}${value.limitations?`<p class="help">${esc(value.limitations)}</p>`:''}${value.next_at?`<p class="help">Next eligible scoring attempt: ${date(value.next_at)}. The saved package evidence remains queued.</p>`:''}${scored?`<small>${esc(value.confidence)} confidence · ${esc(value.model)} · ${date(value.completed)}</small>`:''}</details>`;
 }
 function installationCell(value){
  if(!value)return '—';

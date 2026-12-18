@@ -8,7 +8,7 @@
   "scopes": [
     {
       "location": "app/db.py:<module>",
-      "sha256": "ec7d6dcc4b9c947573859be38509419d48b90c1921bb7133c5da7d82efc2360f",
+      "sha256": "3e70dd1940e9915fbd1e52bfdbdfd0b80642d0a4f5219a9957d1bb23c1839a33",
       "roles": [
         "controller",
         "worker"
@@ -44,7 +44,7 @@
     },
     {
       "location": "app/db.py:init",
-      "sha256": "f5c96f3563862540839aa76da214dd5caace5e4b888b3584ca6f9cf3bf829546",
+      "sha256": "526afa7f63b507a5c7e7908964a8fcb19c434588543871193ab293d44ff43313",
       "roles": [
         "controller",
         "worker"
@@ -335,7 +335,7 @@
     },
     {
       "location": "app/main.py:<module>",
-      "sha256": "1cbf75a98a60ca372e8f52280ac1d1f8643d6b4d481f69640fab85dc129f0cf7",
+      "sha256": "ef13d13da22b1a97f927fd38ffbf3f4cfc07ba3158486eb1d2afdd5279108721",
       "roles": [
         "controller"
       ],
@@ -612,7 +612,7 @@
     },
     {
       "location": "app/worker.py:<module>",
-      "sha256": "94a2ccaf97f830b743f9ebfe3d6929bc731aa040ba880036d839fedfaaee8ef3",
+      "sha256": "7ed3be3e457153618e8c2d1725f1332e9ec494f055f6b31c245c4bb9feba3fb7",
       "roles": [
         "controller",
         "worker"
@@ -1294,7 +1294,7 @@
     "app/db.py": {
       "SchedulerOwnership": "913b1c490c87aaffc24c6ddce64cf1516f422733fdb8bbf29f8c161585a18826",
       "Setting": "398474659843ed526c05ff004fca338c94f786bc38a158b47942eef3c7866879",
-      "Host": "99a8e67e708ffa08bbdad45348dc974f3505372afbba4c0d9be45580bcf0f9c8",
+      "Host": "910602286f0f9053342e3fe255fdf00ad392d5d98c6d8ea713fb76ac26c27d03",
       "Package": "2b01132e31f60bc358a0697e8cebd5f65d1b0962d194dab60d99f4f872d6a640",
       "Behavior": "4da5e6e4aab85b37aa7a686f601b556263093894202e1e1f06ccf790e9495dd9",
       "Job": "33f1d35b8a372e87315a2f5fa3d0599c0afe9d96a58a6d37766d937ceac3626c",
@@ -1447,10 +1447,10 @@
     "app/controller_registry.py": "2833597ac952fcb67166d63623c26995f78079477a847f613995de1a46ecc840",
     "app/coordination.py": "092c74f7ac944e9a6d5389ca567bc9156f123fdecd8b6f6a679cd7dd89a2e9ab",
     "app/database_config.py": "036f7dbe6aef40708a73965f1459eeddcf5c991029b5abc4cc76bc44d4eb1c21",
-    "app/db.py": "39ce01fb9260e40f34cf6d202c83b4d81e215135892e9c4cd434b4438f9f96e2",
+    "app/db.py": "c788f295ed29b79f0fe7bda5a276af6d13cfae415e48939e94d3ab50e8303eaf",
     "app/host_assets.py": "c3e8d645b435d35b16a7cf0925fe30f8ef876aa3ed7345acb0f5926e04baa96a",
     "app/notifications.py": "5c206f6598065bca4e9b3c7728237e552fd0f1aa3684901dbb7d083808a703bd",
-    "app/os_upgrade.py": "3f1c2708b4e8e5dbcf2f90d977d561e156a570b12d8cd45a49319ac1893c6ea9",
+    "app/os_upgrade.py": "f5c45b02bd5d0dda20ecb88adf77730be63ddd03988dd88537dc4d75804082cb",
     "app/security.py": "1cf0194a6b56a238637c45a4c56fbdcf023deb9c7ba798fdb1dbde876d686982",
     "app/tls.py": "504cc044fb331f0f842b2e112fa5e4149bd0a0fcf2c11ce5a822ec8f92dc3099",
     "app/update_scores.py": "fe53cee75643dfcf1079e249245cee75007f64fcdcc3a3f3526051347dfd163c",

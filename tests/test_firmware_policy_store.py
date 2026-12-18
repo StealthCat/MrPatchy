@@ -328,3 +328,54 @@ def test_non_administrators_get_403(admin, role):
     assert preview(user).status_code == 403
     with Session() as s:
         assert s.get(Setting, store.KEY) is None
+
+
+def test_compliance_page_uses_only_current_saved_evidence(admin, monkeypatch):
+    from app import firmware_evidence, ssh
+    from app.db import HostFirmware
+    from tests.test_firmware_evidence import report
+    monkeypatch.setattr(ssh,'call',lambda *a,**kw:pytest.fail('Saved reports must not contact a host'))
+    url = '/api/firmware/compliance'
+    seed(HOST, OTHER, 'removed', 'disabled', deleted=('removed',))
+    layers = [{'scope':'fleet','policy':{'min_version':'2.0'}}]
+    assert save(admin,layers).status_code == 200
+    with Session() as s:
+        s.get(Host,'disabled').enabled = False
+        sample = report('internal-device-id')
+        sample['observed_at'] = time.time()
+        sample['classification']['status'] = 'update_available'
+        sample['classification']['devices'][0].update(version='1.0',flags=[],status='update_available')
+        firmware_evidence.record(s,s.get(Host,HOST),sample,time.time())
+        s.commit()
+    assert admin.get(url,params={'limit':21}).status_code == 422
+    page = admin.get(url).json()
+    assert page['coverage']['missing'] == [OTHER] and not page['complete']
+    assert not page['authorizes_firmware_operation']
+    assert page['host_counts']['noncompliant'] == page['host_counts']['stale_unknown'] == 1
+    assert sum(page['device_counts'].values()) == page['device_counts']['noncompliant'] == 1
+    assert 'internal-device-id' not in str(page)
+    assert page['format'] == 'mrpatchy.firmware-compliance-page.v1'
+    assert page['limit'] == 20 and page['offset'] == 0
+    assert admin.get(url).json()['page_revision'] == page['page_revision']
+    with Session() as s:
+        s.get(Host, OTHER).lifecycle_revision = 'fresh-enrollment'
+        s.commit()
+    rebound = admin.get(url).json()
+    assert rebound['items'] == page['items']
+    assert rebound['page_revision'] != page['page_revision']
+    first = admin.get(url,params={'limit':1}).json()
+    assert first['more'] and first['complete']
+    assert first['page_revision'] != rebound['page_revision']
+    assert admin.get(url,params={'limit':1,'offset':1}).json()['items'][0]['reason'] == 'not_collected'
+    layers.append({'scope':'device_class','device_class':'nvme','policy':{'min_version':'3.0'}})
+    assert save(admin,layers,page['policy_revision']).status_code == 200
+    assert admin.get(url).json()['items'][0]['reason'] == 'device_class_review_required'
+    with Session() as s:
+        s.get(HostFirmware,HOST).collected -= 10*DAY
+        s.commit()
+    assert admin.get(url).json()['items'][0]['reason'] == 'snapshot_expired'
+    with Session() as s:
+        s.get(Host,HOST).lifecycle_revision = 'new-enrollment'
+        s.commit()
+    item = admin.get(url).json()['items'][0]
+    assert item['reason'] == 'not_collected' and not item['collected']

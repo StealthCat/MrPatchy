@@ -852,3 +852,77 @@ def test_device_restrictions_without_cached_offers(monkeypatch, fields):
                                      'get-updates': ('{"Devices":[]}', '', 2)})
     device = fc.summarize(report)['classification']['devices'][0]
     assert device['status'] == 'blocked_requirements' and device['available_releases'] == []
+
+
+@pytest.mark.parametrize('branch,trust,blocked,expected', [
+    ('stable',True,False,'exposed_fix_available'), ('stable',True,True,'exposed_fix_blocked'),
+    ('testing',True,False,'unknown'), ('stable',False,False,None)])
+def test_live_advisory_evidence(monkeypatch, branch, trust, blocked, expected):
+    device = dict(DeviceId='uefi', Name='System', Version='1.0', VersionFormat='pair',
+                  Branch='stable', Flags=['updatable'], Guid=['g1'])
+    if blocked:
+        device['Problems'] = ['require-ac-power']
+    release = dict(Version='1.2', Branch=branch, RemoteId='lvfs', Issues=['CVE-2026-12345'],
+                   TrustFlags=['trusted-metadata'] if trust else [])
+    def listing(row):
+        return json.dumps({'Devices':[row]}), '', 0
+    report = collect(monkeypatch, **{'get-devices':listing(device),
+                                   'get-updates':listing(dict(device, Releases=[release]))})
+    assert 'advisories' not in fc.summarize(report)
+    result = fc.summarize(report, advisories=True)['advisories']
+    assert not result['authorization']
+    row = result['devices'][0]
+    if expected:
+        assert row['references'][0]['state'] == expected
+    else:
+        assert not row['references'] and row['unverified_count'] == 1
+    report['updates']['payload']['Devices'][0]['Branch'] = 'other'
+    assert fc.summarize(report, advisories=True)['advisories'] is None
+    report['updates']['payload']['Devices'][0]['Branch'] = 'stable'
+    report.pop('advisory_branches')
+    assert fc.summarize(report, advisories=True)['advisories'] is None
+
+
+@pytest.mark.parametrize('bad', [3, '', 'x'*257])
+def test_projection_never_erases_an_invalid_branch(monkeypatch, bad):
+    row = {'DeviceId':'device','Branch':bad}
+    report = collect(monkeypatch, **{'get-devices':(json.dumps({'Devices':[row]}),'',0)})
+    assert report['devices']['status'] == 'malformed_output'
+    assert fc.summarize(report, advisories=True)['advisories'] is None
+
+
+def test_search_observations_by_device_and_version(admin, monkeypatch):
+    from app import firmware_evidence
+    from tests.test_firmware_evidence import report
+    seed()
+    monkeypatch.setattr(ssh, 'call', lambda *args, **kwargs: pytest.fail('history is local'))
+    url = '/api/hosts/fw-host/firmware/history'
+    with Session() as s:
+        h = s.get(Host,'fw-host')
+        for n in range(3):
+            sample = report(*(['board'] if n == 2 else ['board','NIC']))
+            sample['observed_at'] = 100 + n
+            if n < 2:
+                sample['classification']['devices'][1].update(name='Ethernet', vendor='Example', plugin='net',
+                    guids=['a'], version_format='pair', version=f'1.{n}', staged_version='2.1')
+            firmware_evidence.record_attempt(s,h,sample,100+n)
+        firmware_evidence.record_attempt(s,h,None,104)
+        s.commit()
+    def find(term):
+        return admin.get(url,params={'search':term}).json()
+    page = find(' nic ')
+    assert len(page['items']) == 3 and page['without_evidence'] == 1
+    assert page['items'][0]['matches'] == [{'device_id':'NIC','status':'missing_since_previous'}]
+    assert 'evidence' not in page['items'][1]
+    for term in ('eTHernet','example','2.1','1.0'):
+        rows = find(term)['items']
+        assert len(rows) == 2
+        current = rows[0]['matches'][0]
+        assert current['before'] == '1.0' and current['version'] == '1.1'
+    assert not find('unmatched')['items']
+    assert admin.get(url,params={'observation_id':1,'search':'nic'}).status_code == 422
+    assert admin.get(url,params={'search':'a'*257}).status_code == 422
+    with Session() as s:
+        s.get(Host,'fw-host').fingerprint = 'changed'
+        s.commit()
+    assert not find('nic')['items']

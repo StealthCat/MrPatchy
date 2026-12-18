@@ -106,10 +106,7 @@ const AdminTools=(()=>{
       const report=await api(url(data.offset,size));
       if(revision!==modalRevision||!download.isConnected)return;
       if(report.query.version!==data.query.version||report.group_revision!==data.group_revision)throw Error('Query or group changed. Run it again before exporting.');
-      const href=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
-      const link=document.createElement('a');link.href=href;
-      link.download='mrpatchy-query-v'+report.query.version+'-offset-'+report.offset+'-'+Math.floor(report.as_of)+'.json';
-      document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(href),1000);
+      PatchyUI.downloadReport(report,'mrpatchy-query-v'+report.query.version+'-offset-'+report.offset+'-'+Math.floor(report.as_of)+'.json');
      }catch(error){if(revision===modalRevision)toast(error.message);}
      finally{download.disabled=false;}
     };
@@ -792,6 +789,7 @@ const AdminTools=(()=>{
  const modelSource=f=>!f.billable?'Not billable':f.model_source==='feature'?'Feature override':f.live_routing?'Inherits default':f.scope==='host'?'Default (live routing not yet available)':'Default';
  const liveTable=data=>`<h3 id="ai-live-models-title">Live AI models</h3>
    <p class="help">Use case switches save immediately and keep your model selections. Enabled shows whether settings allow use, including the global pause, host AI and update scoring controls. Follow-up requires first-pass triage.</p>
+   ${data.ai_integration_paused?'<p class="notice">AI is paused across the workspace.</p>':data.server_ai_enabled===false?'<p class="notice">Server AI is off. Selected use cases remain saved. <a href="#settings/ai/limits">Review Enable AI in Usage limits →</a></p>':''}
    <p role="status" data-switch-status></p>
    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="ai-live-models-title"><table><thead><tr><th scope="col">Feature</th><th scope="col">Live model</th><th scope="col">Model source</th><th scope="col">Scope</th><th scope="col">Use case</th><th scope="col">Enabled</th><th scope="col">Ready</th><th scope="col">Billable</th></tr></thead><tbody>${data.features.map(f=>`<tr><td>${esc(featureLabels[f.id]||f.id)}</td><td><code>${esc(f.model||'None')}</code></td><td>${esc(modelSource(f))}</td><td>${f.scope==='host'?'Per server':'Connection'}</td><td>${f.scope==='host'?`<label class="check"><input type="checkbox" data-switch="${esc(f.id)}" aria-label="Allow ${esc(featureLabels[f.id]||f.id)}" ${(data.active_feature_routes?.disabled||[]).includes(f.id)?'':'checked'}><span>${(data.active_feature_routes?.disabled||[]).includes(f.id)?'Off':'On'}</span></label>`:'Connection tool'}</td><td data-effective="${esc(f.id)}">${f.enabled_by_settings?'Yes':'No'}</td><td>${badge(f.configuration_complete?'complete':'incomplete')}</td><td>${f.billable?'Yes':'No'}</td></tr>`).join('')}</tbody></table></div>`;
  // Live routes and the live table refresh in place; the staged editor above them
@@ -1278,7 +1276,7 @@ const AdminTools=(()=>{
    issueStatus.textContent=`Token “${result.name}” issued. It expires ${when(result.expires)}.`;
    form.reset();selection.hidden=true;count();filter();
    secretBox.hidden=false;
-   secretBox.innerHTML=`<div class="notice service-token-secret" role="alert"><strong>Copy this token now. It cannot be shown again.</strong><p class="help">Mr Patchy stores only a hash. If you lose it, revoke the token and issue a new one.</p><label>Token for ${esc(result.name)}<input id="service-token-value" readonly autocomplete="off" spellcheck="false"></label><div class="actions"><button type="button" id="service-token-copy">Copy token</button><button type="button" id="service-token-done">I have stored it</button></div><p class="help" role="status" id="service-token-copy-status"></p></div>`;
+   secretBox.innerHTML=`<div class="notice service-token-secret" role="alert"><strong>Copy this token now. It cannot be shown again.</strong><p class="help">Mr Patchy stores only a hash. If you lose it, revoke the token and issue a new one.</p><label>Token for ${esc(result.name)}<input id="service-token-value" readonly autocomplete="off" spellcheck="false"></label><div class="actions"><button type="button" id="service-token-copy">Copy Text</button><button type="button" id="service-token-done">I have stored it</button></div><p class="help" role="status" id="service-token-copy-status"></p></div>`;
    const field=secretBox.querySelector('#service-token-value');field.value=result.token;field.focus();field.select();
    secretBox.querySelector('#service-token-copy').onclick=async()=>{
     const copied=secretBox.querySelector('#service-token-copy-status');

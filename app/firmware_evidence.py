@@ -114,7 +114,22 @@ def record_attempt(session, host, result, started):
     session.execute(delete(obs).where(obs.host_id == host.id, expired))
 
 
-def history(session, host, observation_id=None):
+def _device_matches(snapshot, term):
+    changes = {c['device_id']: c for c in snapshot.get('comparison', {}).get('changes', [])}
+    for device in snapshot['classification']['devices']:
+        key = device['device_id']
+        change = changes.get(key, {})
+        fields = [device.get(k) for k in ('device_id', 'name', 'vendor', 'version', 'staged_version')]
+        if any(term in value.casefold() for value in [*fields, change.get('before')] if isinstance(value, str)):
+            yield {'device_id': key, 'name': device.get('name'), 'vendor': device.get('vendor'),
+                   'version': device.get('version'), 'staged_version': device.get('staged_version'),
+                   'before': change.get('before'), 'change': change.get('kind'), 'status': device['status']}
+    for key in snapshot.get('missing_since_previous', []):
+        if term in key.casefold():
+            yield {'device_id': key, 'status': 'missing_since_previous'}
+
+
+def history(session, host, observation_id=None, search=''):
     obs = FirmwareObservation
     query = select(obs).where(obs.host_id == host.id, obs.scope == scope(host))
     now = time.time()
@@ -125,6 +140,19 @@ def history(session, host, observation_id=None):
         return {**describe(host, row, now), 'id': row.id, 'evidence': row.evidence}
     query = query.options(load_only(obs.id, obs.scope, obs.attempted, obs.collected, obs.outcome,
                                     obs.summary)).order_by(obs.id.desc()).limit(HISTORY_LIMIT)
+    if search:
+        items = []
+        without_evidence = 0
+        for row in session.scalars(query):
+            snapshot = row.evidence
+            if not snapshot:
+                without_evidence += 1
+                continue
+            matches = list(_device_matches(snapshot, search.casefold()))
+            if matches:
+                items.append({**describe(host, row, now), 'id': row.id,
+                              'matches': matches[:20], 'omitted': max(0, len(matches) - 20)})
+        return {'limit': HISTORY_LIMIT, 'items': items, 'without_evidence': without_evidence}
     return {'limit': HISTORY_LIMIT, 'items': [
         {**describe(host, row, now), 'id': row.id} for row in session.scalars(query)]}
 
@@ -244,3 +272,55 @@ def snapshot(session, host):
         except ValueError:
             result['policy_review'] = None
     return result
+
+
+def compliance_page(session, offset, limit):
+    """One saved-inventory page. Never infer a class or carry stale devices into totals."""
+    from . import firmware_compliance as compliance, firmware_policy_store as store
+    now = time.time()
+    revision = store.revision(session)
+    try:
+        layers = store.load(session)
+    except ValueError:
+        layers = None
+    hosts = session.scalars(select(Host).where(Host.enabled.is_(True), Host.deleted_at == 0)
+        .options(load_only(Host.id, Host.name, Host.lifecycle_revision, Host.address, Host.port, Host.fingerprint))
+        .order_by(Host.name, Host.id).offset(offset).limit(limit + 1)).all()
+    items, reports = [], []
+    for host in hosts[:limit]:
+        # Keep only a single snapshot in memory while building compact totals.
+        row = session.get(HostFirmware, host.id)
+        info = describe(host, row, now)
+        item = {'host_id': host.id, 'name': host.name, 'collected': info['collected'],
+                'category': 'stale_unknown', 'reason': None, 'device_counts': {}}
+        items.append(item)
+        if info['stale']:
+            item['reason'] = 'snapshot_expired' if info['outcome'] == 'ok' else info['outcome']
+            continue
+        if layers is None:
+            item['reason'] = 'invalid_policy'
+            continue
+        context = review_context(host, row, layers, revision, now)
+        if not context or row.evidence.get('missing_since_previous'):
+            item['reason'] = 'incomplete_inventory'
+            continue
+        if context['classes']:
+            item['reason'] = 'device_class_review_required'
+            continue
+        preview = store.preview(layers, host.id, None, None, now)
+        policy = preview['effective'] if preview['layers_applied'] else None
+        collection = row.evidence['classification']
+        policies = {device['device_id']: policy for device in collection['devices']}
+        report = compliance.evaluate_host(host.id, collection, policies, now, observed_at=row.collected)
+        if not report['devices']:
+            item['reason'] = 'incomplete_inventory'
+            continue
+        item.update(category=report['category'], device_counts=report['device_counts'])
+        reports.append({'host_id': host.id, 'category': report['category'],
+                        'devices': [{'category': d['category']} for d in report['devices']]})
+    result = compliance.fleet_report(reports, [h.id for h in hosts[:limit]])
+    page = {**result, 'items': items, 'offset': offset, 'limit': limit, 'more': len(hosts) > limit,
+            'policy_revision': revision, 'format': 'mrpatchy.firmware-compliance-page.v1'}
+    # Bind the reviewed page to its enrollments without disclosing transport identity.
+    binding = json.dumps([page, [scope(h) for h in hosts[:limit]]], sort_keys=True)
+    return {**page, 'evaluated_at': now, 'page_revision': hashlib.sha256(binding.encode()).hexdigest()}

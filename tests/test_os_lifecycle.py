@@ -79,7 +79,9 @@ def test_debian_id_raspberry_pi_derivative_is_not_debian_vendor_coverage():
     now=ts('2026-11-04T13:00:00')
     for extra in ({'status':'Package: raspberrypi-sys-mods\n'},
                   {'files':{'/etc/apt/sources.list':'deb https://archive.raspberrypi.org/debian bookworm main'}}):
-        assert os_lifecycle.evaluate({**inv,**extra},now,7200)['state']=='unknown'
+        report = os_lifecycle.evaluate({**inv,**extra},now,7200)
+        assert report['state']=='unknown' and report['raspberry_pi_inventory'] is True
+        assert report['vendor'] is None and report['release'] is None
 
 
 def test_ambiguous_or_oversized_vendor_identity_is_not_asserted():
