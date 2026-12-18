@@ -1005,9 +1005,20 @@ def execute_locked(job_id):
             # A plan larger than the whole cap can never fit any window (#2734): fail it once.
             if over_cap:e=ai.AIError(over_cap)
             eligible=ai.defer_until(e) if planning else None
+            attempts=job.payload.get('_ai_transient_attempts')
+            attempts=attempts if type(attempts) is int and attempts>0 else 0
+            # Release builds checkpoint before raising. On exhaustion the terminal
+            # path below fails both the job and its ReleasePlan in one transaction.
+            if eligible is not None and e.transient and not e.policy_wait:
+                # A timeout follows transmission, so an unbounded retry keeps sending possibly billed requests (#3431).
+                attempts+=1
+                if attempts>=ai_retry.MAX_ATTEMPTS:
+                    e=ai.AIError('AI planning stopped after '+str(attempts)+' transient provider failures in a row. Requests may have been '
+                        'sent and billed. Check the provider status and the selected model, then request the plan again. Last failure: '+e.diagnostic)
+                    eligible=None
             if eligible is not None:
                 job.state='queued';job.next_at=eligible
-                job.payload={**job.payload,'_ai_deferred':True}
+                job.payload={**job.payload,'_ai_deferred':True,**({'_ai_transient_attempts':attempts} if attempts else {})}
                 job.output=plan_deferral.output(e,eligible)
                 audit(s,'deferred '+job.action,job.host_id+' controlled AI wait')
                 s.commit();return
