@@ -1277,7 +1277,7 @@ const AdminTools=(()=>{
    issueStatus.textContent=`Token “${result.name}” issued. It expires ${when(result.expires)}.`;
    form.reset();selection.hidden=true;count();filter();
    secretBox.hidden=false;
-   secretBox.innerHTML=`<div class="notice service-token-secret" role="alert"><strong>Copy this token now. It cannot be shown again.</strong><p class="help">Mr Patchy stores only a hash. If you lose it, revoke the token and issue a new one.</p><label>Token for ${esc(result.name)}<input id="service-token-value" readonly autocomplete="off" spellcheck="false"></label><div class="actions"><button type="button" id="service-token-copy">Copy token</button><button type="button" id="service-token-done">I have stored it</button></div><p class="help" role="status" id="service-token-copy-status"></p></div>`;
+   secretBox.innerHTML=`<div class="notice service-token-secret" role="alert"><strong>Copy this token now. It cannot be shown again.</strong><p class="help">Mr Patchy stores only a hash. If you lose it, revoke the token and issue a new one.</p><label>Token for ${esc(result.name)}<input id="service-token-value" readonly autocomplete="off" spellcheck="false"></label><div class="actions"><button type="button" id="service-token-copy">Copy Text</button><button type="button" id="service-token-done">I have stored it</button></div><p class="help" role="status" id="service-token-copy-status"></p></div>`;
    const field=secretBox.querySelector('#service-token-value');field.value=result.token;field.focus();field.select();
    secretBox.querySelector('#service-token-copy').onclick=async()=>{
     const copied=secretBox.querySelector('#service-token-copy-status');
