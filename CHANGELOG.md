@@ -1,3 +1,7 @@
+## 1.346.0 — 2026-12-18
+
+1. [PR #3395](https://github.com/StealthCat/MrPatchy/pull/3395) — Show systemd activation and unit origin alongside local runit links.
+
 ## 1.345.0 — 2026-12-18
 
 1. [PR #3393](https://github.com/StealthCat/MrPatchy/pull/3393) — Show observed init and runit supervisor accounts in Startup Files.

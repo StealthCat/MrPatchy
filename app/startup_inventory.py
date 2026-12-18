@@ -3316,8 +3316,8 @@ RUNIT_UNIT_DIR='/etc/systemd/system'
 RUNIT_UNIT_LINK=re.compile(r'/etc/systemd/system/([^/]+\.(?:wants|requires|upholds))/runit\.service')
 RUNIT_UNIT_DROPIN=re.compile(r'/etc/systemd/system/runit\.service\.d/[^/]+\.conf')
 RUNIT_MAX_BOOT_PATHS=16
-RUNIT_BOOT_NOT_EVALUATED=('Enablement links and masks under /run/systemd/system, /usr/lib/systemd/system and /lib/systemd/system, '
-                          'presets, the default target, whether the unit actually started, and the kernel command line for PID 1 are not evaluated. '
+RUNIT_BOOT_NOT_EVALUATED=('Individual links and masks under /run/systemd/system, /usr/lib/systemd/system and /lib/systemd/system, '
+                          'presets, the default target, past unit starts, and the kernel command line for PID 1 are not evaluated. '
                           'A link is evidence of configuration, not that runsvdir runs.')
 
 
@@ -3346,7 +3346,7 @@ def runit_boot(inventory):
             'links':links[:RUNIT_MAX_BOOT_PATHS],'links_omitted':max(0,len(links)-RUNIT_MAX_BOOT_PATHS),
             'local_unit':local,**({'local_target':fragment['target'][:300]} if local=='link' else {}),
             'dropins':dropins[:RUNIT_MAX_BOOT_PATHS],'dropins_omitted':max(0,len(dropins)-RUNIT_MAX_BOOT_PATHS),
-            'runtime':inventory.get('runit_runtime',{}),'not_evaluated':RUNIT_BOOT_NOT_EVALUATED,'authorizes_response':False}
+            'manager':inventory.get('runit_unit'),'runtime':inventory.get('runit_runtime',{}),'not_evaluated':RUNIT_BOOT_NOT_EVALUATED,'authorizes_response':False}
 
 
 def runit_origins(inventory, entries):
