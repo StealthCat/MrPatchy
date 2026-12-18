@@ -6,11 +6,16 @@ Mr Patchy can prepare and execute an adjacent release transition from a single *
 
 | Installed release | Planned destination | Executor |
 |---|---|---|
+| Ubuntu 20.04 LTS | Ubuntu 22.04 LTS | Official `do-release-upgrade` when offered |
 | Ubuntu 22.04 LTS | Ubuntu 24.04 LTS | Official `do-release-upgrade`, noninteractive frontend |
 | Ubuntu 24.04 LTS | Ubuntu 26.04 LTS | Official `do-release-upgrade`, only when Ubuntu offers that stable LTS path |
+| Ubuntu 25.10 | Ubuntu 26.04 LTS | Official `do-release-upgrade` when offered |
+| Ubuntu 26.04 LTS | Ubuntu 26.10 | Official `do-release-upgrade` when the host tracks interim releases |
 | Debian 11 | Debian 12 | Minimal APT upgrade, followed by the reviewed version-pinned package transaction |
 | Debian 12 | Debian 13 | Minimal APT upgrade, followed by the reviewed version-pinned package transaction |
 | Raspberry Pi OS / Raspbian | Next major image | Migration required; in-place execution is blocked |
+
+After updating the controller and target runner, run a repository check. The server overview shows the reviewed path and whether Ubuntu offers it. Mr Patchy respects the host’s release channel. The runner repeats the check during preflight. It requires a successful check with one explicit offer for the planned destination. Conflicting offers and output reaching the 4,096-character bridge limit require a fresh, unambiguous result. An end-of-life source may require archive remediation before package checks can pass. See [Ubuntu’s Questing announcement](https://lists.ubuntu.com/archives/ubuntu-security-announce/2026-July/010877.html).
 
 Execution supports single-architecture amd64 and arm64 systemd hosts. It does not skip releases, enable development releases, or guess a derivative's upgrade procedure. Raspberry Pi OS is detected through OS identity, vendor packages and repository definitions, including 64-bit installations identifying as Debian.
 
@@ -72,7 +77,7 @@ For configuration types without a built-in syntax validator, install a root-owne
 
 Return zero only when the planned deployment is valid. When present during planning, the hook runs after configuration writes and again after reboot, including plans with no edited files or only built-in validators. Its hash/metadata must still match the approved plan. Rollback verifies the original inventory/configurations and running services separately; the forward-migration validator is not used to validate the older restored configuration. It should verify site-specific configurations/data migrations and reject unsupported changes. Built-in validators cover SSH server, nginx, Apache, Postfix, Dovecot and Chrony configuration paths. Application migration code is administrator-provided; the AI does not install arbitrary executable hooks.
 
-Preflight requires healthy services, clean dpkg state, no held/broken packages, at least 8 GiB free on `/` and 512 MiB on `/boot`, no existing `policy-rc.d`, and an offered Ubuntu LTS path where applicable. Disk thresholds are floors, not a calculated guarantee for every workload.
+Preflight requires healthy services, clean dpkg state, no held/broken packages, at least 8 GiB free on `/` and 512 MiB on `/boot`, no existing `policy-rc.d`, and an offered stable Ubuntu path where applicable. Disk thresholds are floors, not a calculated guarantee for every workload.
 
 ## Pending updates and a pending reboot
 

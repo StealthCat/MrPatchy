@@ -20,7 +20,18 @@ STATUS_PATH=Path('/var/lib/dpkg/status')
 EXTENDED_STATES_PATH=Path('/var/lib/apt/extended_states')
 PATHS=('/etc/nginx/','/etc/apache2/','/etc/postfix/','/etc/dovecot/','/etc/chrony/')
 FORBIDDEN=('/etc/apt/','/etc/sudoers','/etc/pam.d/','/etc/systemd/','/etc/init','/etc/cron','/etc/mrpatchy/','/etc/ld.so','/etc/profile','/etc/bash','/etc/ssh/ssh_host_')
-TRANSITIONS={'debian':{'11':('12','bullseye','bookworm'),'12':('13','bookworm','trixie')},'ubuntu':{'22.04':('24.04','jammy','noble'),'24.04':('26.04','noble','resolute')}}
+TRANSITIONS={
+    'debian':{'11':('12','bullseye','bookworm'),'12':('13','bookworm','trixie')},
+    # The same allowlist drives inventory, planning and target-side validation.
+    # Never change Prompt or use development releases to force an offer.
+    'ubuntu':{
+        '20.04':('22.04','focal','jammy'),
+        '22.04':('24.04','jammy','noble'),
+        '24.04':('26.04','noble','resolute'),
+        '25.10':('26.04','questing','resolute'),
+        '26.04':('26.10','resolute','stonking'),
+    },
+}
 
 def _bridge_module():
     # Imported as the target package (controller, tests): never widen sys.path.
@@ -143,6 +154,51 @@ def automatic_packages():
     if len(names)>50000:raise ValueError('Unsupported automatic package inventory')
     return sorted(names)
 
+OFFER_OUTPUT_LIMIT=4096   # the bridge returns at most this tail of the check's output
+OFFERED_VERSION=re.compile(r"^New release '(\d{2}\.\d{2}(?:\.\d{1,3})?)(?: LTS)?' available\.$",re.M)
+# ubuntu-release-upgrader-core 1:26.04.27 emits this even without -d
+# when Prompt=lts and no new distribution is selected.
+LTS_NO_OFFER=(
+    'Checking for a new Ubuntu release',
+    'There is no development version of an LTS available.',
+    'To upgrade to the latest non-LTS development release',
+    'set Prompt=normal in /etc/update-manager/release-upgrades.',
+)
+NOT_OFFERED=re.compile(r'^No new release found\.?$',re.M)
+
+def classify_offer(raw,now):
+    """Classify the bridge's raw ``upgrade-offer`` outcome; endpoint text is never stored."""
+    def unknown(reason):return {'state':'unknown','reason':reason,'probed_at':now}
+    if not isinstance(raw,dict):return unknown('malformed_output')
+    result=raw.get('result')
+    if result in ('missing_tool','timeout','output_limit','failed','unsupported','probe_failed'):return unknown(result)
+    code=raw.get('exit');output=raw.get('output')
+    if result!='completed' or type(code) is not int or not isinstance(output,str) or len(output)>=OFFER_OUTPUT_LIMIT:
+        return unknown('malformed_output')
+    # Keep every match: duplicate identical lines are malformed, not one offer (#1940).
+    if LTS_NO_OFFER[1] in output:
+        if code==1 and tuple(line.rstrip(' ') for line in output.splitlines())==LTS_NO_OFFER:
+            return {'state':'not_offered','probed_at':now}
+        return unknown('malformed_output')
+    # Legacy helpers return only the last 4096 characters. At the limit,
+    # an earlier contradictory line could be missing.
+    offered=OFFERED_VERSION.findall(output)
+    if len(offered)!=sum(line.startswith('New release ') for line in output.splitlines()):
+        return unknown('malformed_output')
+    if offered and NOT_OFFERED.search(output):
+        return unknown('malformed_output')
+    if code==0:
+        return {'state':'available','version':offered[0],'probed_at':now} if len(offered)==1 else unknown('malformed_output')
+    if code==1:
+        return {'state':'not_offered','probed_at':now} if not offered and NOT_OFFERED.search(output) else unknown('malformed_output')
+    return unknown('non_zero_exit')
+
+
+def ubuntu_offered(raw, destination):
+    offer=classify_offer(raw,time.time())
+    return offer['state']=='available' and (offer['version']==destination or offer['version'].startswith(destination+'.'))
+
+
 def inspection():
     b=bridge();inv=b.handle({'action':'inventory'});blockers=[]
     try:destination=transition(inv)
@@ -166,9 +222,9 @@ def inspection():
     except Exception:recovery={};blockers.append('A tested release-capable snapshot/rollback adapter is required')
     if destination.get('distribution')=='ubuntu':
         try:
-            offer=b.run(['do-release-upgrade','-c'],timeout=180)
-            if not re.search(r"['\"]"+re.escape(destination['version'])+r"(?:\.\d+)?(?: LTS)?['\"]",offer):blockers.append('Ubuntu has not offered the expected stable LTS upgrade')
-        except Exception:blockers.append('Install update-manager-core and enable the supported LTS upgrade before planning')
+            if not ubuntu_offered(b.upgrade_offer(),destination['version']):
+                blockers.append('Ubuntu has not offered the expected stable upgrade')
+        except Exception:blockers.append('Install update-manager-core and enable the supported stable upgrade before planning')
     try:files=execution_files()
     except (OSError,ValueError) as error:files={};blockers.append('Unable to bind release helpers: '+str(error)[:300])
     # Coverage hints (#3200). A host that cannot answer still gets a plan; the plan says what is unknown.

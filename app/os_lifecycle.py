@@ -6,7 +6,7 @@ import math
 from target import release as release_rules
 
 
-CATALOG_REVIEWED = '2026-12-12'
+CATALOG_REVIEWED = '2026-12-17'
 UBUNTU_SOURCE = {'name': 'Ubuntu release cycle', 'url': 'https://ubuntu.com/about/release-cycle', 'reviewed': CATALOG_REVIEWED}
 DEBIAN_SOURCE = {'name': 'Debian releases', 'url': 'https://www.debian.org/releases/', 'reviewed': CATALOG_REVIEWED}
 DEBIAN_LTS_SOURCE = 'https://wiki.debian.org/LTS'
@@ -33,6 +33,8 @@ CATALOG = {
     ('ubuntu', '20.04'): {'label': 'Ubuntu 20.04 LTS', 'standard': '2025-05-31', 'extended': '2030-05-31'},
     ('ubuntu', '22.04'): {'label': 'Ubuntu 22.04 LTS', 'standard': '2027-05-31', 'extended': '2032-05-31'},
     ('ubuntu', '24.04'): {'label': 'Ubuntu 24.04 LTS', 'standard': '2029-05-31', 'extended': '2034-05-31'},
+    # The security announcement gives an exact EOL day for Questing.
+    ('ubuntu', '25.10'): {'label': 'Ubuntu 25.10', 'standard': '2026-07-09', 'extended': None},
     ('ubuntu', '26.04'): {'label': 'Ubuntu 26.04 LTS', 'standard': '2031-05-31', 'extended': '2036-05-31'},
     ('ubuntu', '26.10'): {'label': 'Ubuntu 26.10', 'standard': '2027-07-31', 'extended': None},
     ('debian', '12'): {
@@ -67,6 +69,12 @@ CATALOG_HISTORY = (
         'fingerprint': '6abed03ba026089a608d4c5fe128b9fbfbe370af154a3d058b2d5d0074236d4a',
         'summary': ('Reviewed default and server editions. Confirmed Ubuntu and Debian boundaries and Debian LTS architectures. '
                     'Added Debian 11 and AlmaLinux 8.10 security maintenance for listed architectures.'),
+    },
+    {
+        'revision': 3, 'reviewed': '2026-12-17',
+        'sources': ('https://lists.ubuntu.com/archives/ubuntu-security-announce/2026-July/010877.html',),
+        'fingerprint': 'e86561f988944a653402a47a28f1fa2552c5c557716a524ea86143272c3ce86b',
+        'summary': 'Added Ubuntu 25.10 with its announced end of support on 9 July 2026.',
     },
 )
 CATALOG_REVISION = CATALOG_HISTORY[-1]['revision']
