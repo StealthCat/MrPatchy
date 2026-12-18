@@ -69,6 +69,18 @@ module.exports=async(page,host)=>{
   status=503;
   await go('#overview');
   assert.match(await page.locator('[data-fleet-patching="unavailable"]').innerText(),/could not be loaded[\s\S]*not evidence that patching succeeded/);
+  // The Servers list and the server page say so too; an absent notice alone would read as a clean server (#3421).
+  const unavailable=page.locator('[data-patch-outcomes="unavailable"]');
+  for(const hash of ['#servers','#servers/'+host,'#servers/'+host+'/patching']){
+   await go(hash);await page.locator(hash==='#servers'?'#server-list-count':'#server-tab-body').waitFor();
+   assert.equal(await unavailable.count(),1,hash+' hides the failed read');
+   assert.match(await unavailable.innerText(),/could not be loaded[\s\S]*not evidence that patching succeeded/);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,hash+' scrolls sideways');
+  }
+  assert.equal(await page.locator('[data-server-patch],[data-patch-attention]').count(),0);
+  // A successful read restores the plain pages.
+  status=200;
+  for(const hash of ['#servers','#servers/'+host]){await go(hash);await page.locator(hash==='#servers'?'#server-list-count':'#server-tab-body').waitFor();assert.equal(await unavailable.count(),0,hash+' keeps the unavailable text');}
  }finally{
   await page.unroute('**/api/patch-attention',route);
   await go('#overview');
