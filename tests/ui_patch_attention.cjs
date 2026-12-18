@@ -16,7 +16,7 @@ module.exports=async(page,host)=>{
   assert.match(text,/Patching attention/);assert.match(text,/1 server\b/);
   assert.match(text,/Patching did not run: logrotate\.service is in a failed state/);
   assert.match(text,/Schedule “Nightly/);
-  assert.equal(await card.locator('a[href*="'+host+'"]').count(),1);
+  for(const tab of ['overview','patching','packages'])assert.equal(await card.locator('a[href="#servers/'+host+'/'+tab+'"]').count(),1);
   assert.equal(await card.evaluate(node=>node.scrollWidth<=node.clientWidth+1),true,'dashboard card overflows');
 
   // Server attention carries the outcome too, next to any contact gap.
@@ -29,6 +29,8 @@ module.exports=async(page,host)=>{
 
   await go('#servers/'+host);
   const notice=page.locator('[data-patch-attention="failed"]');await notice.waitFor();
+  assert.equal(await notice.getByText('Review patching timeline →').getAttribute('href'),'#servers/'+host+'/patching');
+  assert.equal(await notice.getByText('Review packages →').getAttribute('href'),'#servers/'+host+'/packages');
   const shown=await notice.innerText();
   assert.match(shown,/Patching failed · Schedule “Nightly/);
   assert.match(shown,/Failed units named: logrotate\.service/);
