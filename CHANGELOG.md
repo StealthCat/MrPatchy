@@ -1,3 +1,7 @@
+## 1.353.4 — 2026-12-18
+
+1. [PR #3450](https://github.com/StealthCat/MrPatchy/pull/3450) — Integrates [PR #3433](https://github.com/StealthCat/MrPatchy/pull/3433) — Keep abandoned patch searches from changing the current page address.
+
 ## 1.353.3 — 2026-12-18
 
 1. [PR #3448](https://github.com/StealthCat/MrPatchy/pull/3448) — Integrates [PR #3432](https://github.com/StealthCat/MrPatchy/pull/3432) — Apply layout rules through classes permitted by the content security policy.
