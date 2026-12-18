@@ -2671,6 +2671,13 @@ function startupLvm(row){
 }
 
 function startupClamav(row){
+ if(row.freshclam_script){
+  const item=row.freshclam_script;
+  const labels={candidate:'Name and execute bits match default run-parts rules',no_execute_bit:'No execute bit set',name_excluded:'Name excluded by default run-parts rules',unknown_target:'Link target not assessed'};
+  const call=item.directives.length?'Direct run-parts reference to this directory in '+item.directives.join(', '):'No direct run-parts reference observed for this directory';
+  return `<h4>FreshClam script</h4><p class="help freshclam-script">${esc(labels[item.selection])}. ${esc(call)}. Actual execution depends on the active configuration, access and mount permissions.</p>`;
+ }
+
  const states={not_reported:'ClamAV event commands: not reported by this agent version. Update the agent and collect a new integrity inspection.',not_followed:'clamd and freshclam follow this symlink when they open their configuration, but the inventory does not, so its commands are not shown.'};
  if(states[row.clamav_state])return `<p class="help">${esc(states[row.clamav_state])}</p>`;
  const tab=row.clamav;if(!tab)return '';

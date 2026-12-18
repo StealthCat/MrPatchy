@@ -1,3 +1,7 @@
+## 1.348.0 — 2026-12-18
+
+1. [PR #3401](https://github.com/StealthCat/MrPatchy/pull/3401) — Distinguish FreshClam script candidates from configured directory hooks.
+
 ## 1.347.0 — 2026-12-18
 
 1. [PR #3399](https://github.com/StealthCat/MrPatchy/pull/3399) — Report ClamAV service accounts and activation in Startup Files.

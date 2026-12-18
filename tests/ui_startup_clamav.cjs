@@ -11,15 +11,16 @@ module.exports=async(page,capture)=>{
  const scan=view('clamd',[command(2,'VirusEvent','virus_found','/usr/local/bin/alert %v',{account:{name:'clamscan',source:'User',line:1},waits:true})],{instance:'scan'});
  const row=(path,extra)=>({path,mechanism:'clamav',mechanism_label:'ClamAV configuration',kind:'regular',uid:0,gid:0,mode:420,sha256:'c'.repeat(64),change:'not_compared',jobs_state:'not_crontab',...extra});
  const handler=route=>route.fulfill({json:{inspection_id:'clamav-receipt',created:Date.now()/1000,state:'collected',baseline_state:'not_compared',digest:'clamav-digest',
-  items:[row('/etc/clamav/clamd.conf',{clamav_state:'parsed',clamav:clamd}),row('/etc/clamav/freshclam.conf',{clamav_state:'parsed',clamav:fresh}),row('/etc/clamav/clamd.conf.rejected',{clamav_state:'parsed',clamav:rejected}),
+  items:[row('/etc/clamav/onupdateexecute.d/01-note',{freshclam_script:{selection:'candidate',directives:['OnUpdateExecute']}}),row('/etc/clamav/clamd.conf',{clamav_state:'parsed',clamav:clamd}),row('/etc/clamav/freshclam.conf',{clamav_state:'parsed',clamav:fresh}),row('/etc/clamav/clamd.conf.rejected',{clamav_state:'parsed',clamav:rejected}),
    row('/etc/clamav/clamd.conf.older',{clamav_state:'not_reported'}),row('/etc/clamd.d/scan.conf',{mechanism:'clamav_clamd_d',mechanism_label:'ClamAV clamd configuration',clamav_state:'parsed',clamav:scan}),
    row('/etc/clamav/clamd.conf.nul',{clamav_state:'parsed',clamav:{...view('clamd',[]),instance:'<b>literal</b>',unit:{name:'clamd@demo.service',active:'active',enabled:'enabled',account:'scanner'},parsed:false,accepted:false}})],
-  total:6,more:false,cron:{files:0,jobs:0,unparsed:0,truncated:false,not_reported:0},scope:['/etc/clamav','/etc/clamd.d','/etc/freshclam.conf'],
+  total:7,more:false,cron:{files:0,jobs:0,unparsed:0,truncated:false,not_reported:0},scope:['/etc/clamav','/etc/clamd.d','/etc/freshclam.conf'],
   catalog:[{id:'clamav',label:'ClamAV configuration · 5 parsed event commands · rejected by the option parser · not reported by this agent version',observed_files:5}],missing_roots:[],skipped:0,gaps:['ClamAV gap'],note:'Bounded stored metadata.'}});
  await page.route('**/api/hosts/*/security/startup-inventory?*',handler);
  try{
   await page.goto(new URL('/#servers/'+host+'/startup/files',page.url()).href);await page.locator('#startup-file-items').waitFor();
   await page.getByRole('heading',{name:'clamd event commands (1)',exact:true}).first().waitFor();
+  assert.match(await page.locator('.freshclam-script').innerText(),/execute bits match default run-parts rules.*OnUpdateExecute/);
   const tables=page.locator('.startup-clamav-commands');
   const virus=await tables.nth(0).innerText();
   assert.match(virus,/VirusEvent\s+Every detection\s+<img src=x onerror=window\.__clamInjected=true> %v --token=\[REDACTED\]/);
