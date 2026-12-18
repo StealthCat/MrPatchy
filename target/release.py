@@ -800,6 +800,11 @@ def debian_transaction(transaction,folder,manual=()):
     auto=sorted(((automatic | (after.keys()-before.keys())) - set(manual)) & after.keys())
     if auto:command(['apt-mark','auto','--',*auto],folder,120)
 
+def service_active(unit):
+    # is-active exits non-zero for every state but active, which run() reports as an error.
+    try:return bridge().run(['systemctl','is-active','--',unit],timeout=15).strip()=='active'
+    except RuntimeError:return False
+
 def verify(identifier):
     folder=directory(identifier);state=read_state(identifier);plan=json.loads((folder/'plan.json').read_text())
     if state['state']=='complete':return state
@@ -818,7 +823,7 @@ def verify(identifier):
     if health['failed_units'] or not health['collector_active']:raise ValueError('Services not healthy after reboot')
     # services_after (#3200) replaces units retired with a removed package by their successor's unit.
     for unit in plan.get('services_after',plan.get('services',[])):
-        if bridge().run(['systemctl','is-active','--',unit],timeout=15).strip()!='active':raise ValueError('Previously running service did not recover: '+unit)
+        if not service_active(unit):raise ValueError('Previously running service did not recover: '+unit)
     for edit in plan['edits']:
         if digest(Path(edit['path']).read_bytes())!=digest(edit['after'].encode()):raise ValueError('Applied configuration changed after reboot')
     state.update(state='complete',health=health,boot_after=bridge().boot_id());save(folder,state);return state
@@ -834,7 +839,7 @@ def restored(plan):
     health=bridge().handle({'action':'health'})
     if health.get('failed_units') or not health.get('collector_active'):raise ValueError('Restored service health failed')
     for unit in plan.get('services',[]):
-        if bridge().run(['systemctl','is-active','--',unit],timeout=15).strip()!='active':raise ValueError('Restored service is not active: '+unit)
+        if not service_active(unit):raise ValueError('Restored service is not active: '+unit)
     return {'state':'rolled_back','health':health,'boot_after':bridge().boot_id()}
 
 if __name__=='__main__':

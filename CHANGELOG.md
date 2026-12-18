@@ -1,3 +1,7 @@
+## 1.353.10 — 2026-12-18
+
+1. [PR #3462](https://github.com/StealthCat/MrPatchy/pull/3462) — Integrates [PR #3415](https://github.com/StealthCat/MrPatchy/pull/3415) — Report release rollback causes and name services that failed to recover.
+
 ## 1.353.9 — 2026-12-18
 
 1. [PR #3460](https://github.com/StealthCat/MrPatchy/pull/3460) — Integrates [PR #3416](https://github.com/StealthCat/MrPatchy/pull/3416) — Avoid repeating urgent patch attempts while the server is held or busy.

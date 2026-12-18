@@ -671,6 +671,13 @@ def execute(s,host,job):
         if job.payload.get('_release_receipt')!=small:
             job.payload={**job.payload,'_release_receipt':small};job.output=json.dumps(small);s.commit()
 
+    def finish(phase,receipt):
+        # A rollback is reported with its cause: the refusal that led the controller to request it, or the target's own error.
+        result={'outcome':phase,'release_plan':row.id}
+        reason=str(job.payload.get('_release_reason') or receipt.get('error') or '')[:1000] if phase=='rolled_back' else ''
+        if reason:result['reason']=reason;row.error=reason
+        row.state=phase;s.commit();return result
+
     # Always read the receipt once, even when resumed after the window: a finished
     # upgrade must be reported as such, not as an expired observation.
     if state is not None and time.time()>=deadline:
@@ -680,7 +687,7 @@ def execute(s,host,job):
         try:seen=ssh.call(host,{'action':'release-status','job_id':job.id},timeout=15)
         except (ssh.RemoteFailure,)+TRANSPORT_ERRORS:seen=None
         if isinstance(seen,dict) and seen.get('state') in ('complete','rolled_back'):state=seen
-    first=True
+    first=True;verification_error=''
     while first or time.time()<deadline:
         first=False
         if state is None:
@@ -715,7 +722,7 @@ def execute(s,host,job):
         phase=state['state']
         if phase in ('complete','rolled_back'):
             if phase=='rolled_back':ssh.call(host,{'action':'release-restored','plan':plan},timeout=120)
-            row.state=phase;s.commit();return {'outcome':phase,'release_plan':row.id}
+            return finish(phase,state)
         # The detached runner revalidates before its snapshot step; that refusal changed nothing on the target.
         if phase=='refused':raise Refused(str(state.get('error') or 'The target refused the release upgrade before changing anything')[:1000])
         if phase=='recovery_required':raise RuntimeError(state.get('error','Release upgrade needs recovery'))
@@ -724,6 +731,7 @@ def execute(s,host,job):
             key=phase+':'+str(state.get('boot_before',''))
             health=job.payload.get('_release_health',{})
             if health.get('key')!=key:
+                verification_error=''
                 health={'key':key,'deadline':min(deadline,time.time()+7200) if plan.get('target',{}).get('executor') and phase=='reboot_pending' else time.time()+900}
                 job.payload={**job.payload,'_release_health':health};s.commit()
             try:
@@ -733,7 +741,7 @@ def execute(s,host,job):
                     if state.get('boot_before') and boot.get('boot_id') and boot['boot_id']!=state['boot_before']:
                         ssh.call(host,{'action':'release-restored','plan':plan},timeout=120)
                         state={**state,'state':'rolled_back','boot_after':boot['boot_id']};remember(state)
-                        row.state='rolled_back';s.commit();return {'outcome':'rolled_back','release_plan':row.id}
+                        return finish('rolled_back',state)
                     # A no-reboot rollback can finish with its reply lost; its receipt says so.
                     seen=ssh.call(host,{'action':'release-status','job_id':job.id},timeout=15)
                     if seen.get('state') in ('complete','rolled_back'):state=seen;continue
@@ -745,15 +753,19 @@ def execute(s,host,job):
                 else:
                     completed=ssh.call(host,{'action':'release-verify','job_id':job.id},timeout=600)
                     if completed.get('state')=='complete':state=completed;continue
+            except ssh.RemoteFailure as error:
+                # Still retried like a transport error, but the target's answer is kept as the rollback reason.
+                verification_error=str(error)[:1000]
             except TRANSPORT_ERRORS:pass
             if time.time()>health['deadline']:
-                if phase=='rollback_reboot_pending':raise RuntimeError('Release rollback reboot/original-system verification failed')
+                if phase=='rollback_reboot_pending':raise RuntimeError('Release rollback reboot/original-system verification failed'+(': '+verification_error if verification_error else ''))
                 # Save intent and the current boot before the one allowed rollback.
                 # A lost reply or journal reverted by a snapshot cannot replay it.
                 boot=ssh.call(host,{'action':'recovery-status'},timeout=15)
                 if not boot.get('boot_id'):raise RuntimeError('Cannot record pre-rollback boot identity')
                 if plan.get('target',{}).get('executor') and boot['boot_id']==state.get('boot_before'):
                     raise RuntimeError('Native upgrade reboot not observed. Check staged work before recovery')
+                job.payload={**job.payload,'_release_reason':verification_error or 'The server did not pass verification within the recovery window after '+phase.replace('_',' ')}
                 state={**state,'state':'rollback_reboot_pending','boot_before':boot['boot_id'],'rollback_attempted':True}
                 remember(state)
                 try:state=ssh.call(host,{'action':'release-rollback','job_id':job.id},timeout=1900)
