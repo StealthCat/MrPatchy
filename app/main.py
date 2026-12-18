@@ -82,7 +82,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.350.0"
+APP_VERSION = "1.351.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -3183,6 +3183,47 @@ def save_firmware_policies(body:FirmwarePolicyInput,user=Depends(admin_user)):
         audit(s,'firmware policy',detail)
         s.commit()
         return firmware_policy_view(s)
+class FirmwareDeviceClass(BaseModel):
+    saved_review:str=Field(min_length=64,max_length=64)
+    device_index:int=Field(strict=True,ge=0,lt=512)
+    device_class:str|None=Field(...,min_length=1,max_length=64)
+
+
+@app.put('/api/hosts/{host_id}/firmware/device-class')
+def set_firmware_device_class(host_id:str,body:FirmwareDeviceClass,user=Depends(admin_user)):
+    """Classify one saved device for compliance reporting only."""
+    from . import firmware_evidence as evidence
+    with worker.Lock('firmware-policy-config'), Session() as s:
+        host = s.get(Host, host_id, with_for_update=True)
+        if not host_lifecycle.active(host):
+            raise HTTPException(409,'Server is no longer active')
+        snapshot = evidence.snapshot(s, host)
+        context = snapshot.get('policy_review')
+        if not context or context['token'] != body.saved_review:
+            raise HTTPException(409,'Inventory, assignments or policy changed. Reopen the saved inventory.')
+        index = body.device_index
+        rows = context.get('assignments', [])
+        if index >= len(rows) or not rows[index]['eligible']:
+            raise HTTPException(422,'Select a connected device with a stable identity.')
+        if body.device_class is not None and body.device_class not in context['classes']:
+            raise HTTPException(422,'Choose a class available on this server.')
+        devices = snapshot['evidence']['classification']['devices']
+        assignments = {evidence.device_identity(d): assignment['device_class']
+                       for d, assignment in zip(devices, rows) if assignment['device_class'] is not None}
+        key = evidence.device_identity(devices[index])
+        previous = assignments.pop(key, None)
+        if body.device_class is not None:
+            assignments[key] = body.device_class
+        s.merge(Setting(key=evidence.assignment_key(host), value={
+            'scope': evidence.scope(host), 'devices': assignments, 'updated': time.time_ns()}))
+        audit(s, 'firmware device class', json.dumps({'actor': user['username'], 'host_id': host.id,
+              'identity': key, 'before': previous, 'after': body.device_class, 'review': body.saved_review}))
+        s.flush()
+        result = evidence.snapshot(s, host)
+        s.commit()
+        return result
+
+
 @app.get('/api/firmware/policies/preview')
 def preview_firmware_policy(host_id:str=Query(max_length=36),device_class:str=Query(default='',max_length=64),
                             installed_version:str|None=Query(default=None,max_length=128),user=Depends(admin_user),
@@ -3203,7 +3244,7 @@ def preview_firmware_policy(host_id:str=Query(max_length=36),device_class:str=Qu
             if saved_review is None or device_index is None or installed_version is not None:
                 raise HTTPException(422,'Select a saved device without overriding its installed version.')
             row=s.get(HostFirmware,host.id)
-            context=firmware_evidence.review_context(host,row,layers,revision,now)
+            context=firmware_evidence.assignment_context(s,host,row,layers,revision,now)
             if not host_lifecycle.active(host) or not context or context['token']!=saved_review:
                 raise HTTPException(409,'The inventory or policy changed or expired. Reopen the saved inventory.')
             devices=row.evidence['classification']['devices']

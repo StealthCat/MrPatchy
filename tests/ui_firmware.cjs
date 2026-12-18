@@ -377,7 +377,7 @@ module.exports=async page=>{
   await page.route(snapshot,route=>{
    methods.push(route.request().method());
    if(methods.length===2)return route.fulfill({json:{stale:false,attempted:1800000000,outcome:'ok',
-    policy_review:{token:'a'.repeat(64),classes:['nvme']},
+    policy_review:{token:'a'.repeat(64),classes:['nvme'],assignments:[{eligible:false},{eligible:true}]},
     evidence:{observed_at:1800000000,collection:{},classification:{devices:[
      {...device,device_id:'first',name:'a'.repeat(190),available_releases:[]},device]}}}});
    return route.fulfill({json:{stale:true,attempted:1800000000,outcome:'transport_failed',
@@ -413,6 +413,22 @@ module.exports=async page=>{
     assert.match(await review.innerText(),/Minimum 2.0[\s\S]*class:nvme/);
     assert.equal(await body.locator('img').count(),0);
     assert(await body.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    const assignPath='**/api/hosts/*/firmware/device-class';
+    let write;
+    await page.route(assignPath,route=>{
+     write=route.request().postDataJSON();
+     return route.fulfill({json:{policy_review:{token:'b'.repeat(64),classes:['nvme'],assignments:[{eligible:false},{eligible:true,device_class:'nvme'}]}}});
+    });
+    try{
+     await review.getByText('Use class in reports').click();
+     await review.getByText('Cancel',{exact:true}).click();
+     assert.equal(write,undefined);
+     await review.getByText('Use class in reports').click();
+     await review.getByText('Confirm class change').click();
+     await review.getByText('Class saved for reports.').waitFor();
+     assert.deepEqual(write,{device_index:1,device_class:'nvme',saved_review:'a'.repeat(64)});
+     await review.getByText('Saved class · nvme').waitFor();
+    }finally{await page.unroute(assignPath);}
     await review.locator('[name=device_index]').selectOption('0');
     assert.equal(await review.locator('[role=status]').innerText(),'');
    }finally{await page.unroute(preview);}

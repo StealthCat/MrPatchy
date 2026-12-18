@@ -1,3 +1,7 @@
+## 1.351.0 — 2026-12-18
+
+1. [PR #3409](https://github.com/StealthCat/MrPatchy/pull/3409) — Save reviewed device classes for firmware compliance reporting.
+
 ## 1.350.0 — 2026-12-18
 
 1. [PR #3407](https://github.com/StealthCat/MrPatchy/pull/3407) — Review and edit time-limited firmware policy exceptions.
