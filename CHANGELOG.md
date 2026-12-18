@@ -1,3 +1,7 @@
+## 1.334.0 — 2026-12-17
+
+1. [PR #3336](https://github.com/StealthCat/MrPatchy/pull/3336) — Search retained firmware observations by device and version.
+
 ## 1.333.0 — 2026-12-17
 
 1. [PR #3334](https://github.com/StealthCat/MrPatchy/pull/3334) — Summarize saved firmware policy coverage by fleet page.

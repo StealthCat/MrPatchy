@@ -114,7 +114,22 @@ def record_attempt(session, host, result, started):
     session.execute(delete(obs).where(obs.host_id == host.id, expired))
 
 
-def history(session, host, observation_id=None):
+def _device_matches(snapshot, term):
+    changes = {c['device_id']: c for c in snapshot.get('comparison', {}).get('changes', [])}
+    for device in snapshot['classification']['devices']:
+        key = device['device_id']
+        change = changes.get(key, {})
+        fields = [device.get(k) for k in ('device_id', 'name', 'vendor', 'version', 'staged_version')]
+        if any(term in value.casefold() for value in [*fields, change.get('before')] if isinstance(value, str)):
+            yield {'device_id': key, 'name': device.get('name'), 'vendor': device.get('vendor'),
+                   'version': device.get('version'), 'staged_version': device.get('staged_version'),
+                   'before': change.get('before'), 'change': change.get('kind'), 'status': device['status']}
+    for key in snapshot.get('missing_since_previous', []):
+        if term in key.casefold():
+            yield {'device_id': key, 'status': 'missing_since_previous'}
+
+
+def history(session, host, observation_id=None, search=''):
     obs = FirmwareObservation
     query = select(obs).where(obs.host_id == host.id, obs.scope == scope(host))
     now = time.time()
@@ -125,6 +140,19 @@ def history(session, host, observation_id=None):
         return {**describe(host, row, now), 'id': row.id, 'evidence': row.evidence}
     query = query.options(load_only(obs.id, obs.scope, obs.attempted, obs.collected, obs.outcome,
                                     obs.summary)).order_by(obs.id.desc()).limit(HISTORY_LIMIT)
+    if search:
+        items = []
+        without_evidence = 0
+        for row in session.scalars(query):
+            snapshot = row.evidence
+            if not snapshot:
+                without_evidence += 1
+                continue
+            matches = list(_device_matches(snapshot, search.casefold()))
+            if matches:
+                items.append({**describe(host, row, now), 'id': row.id,
+                              'matches': matches[:20], 'omitted': max(0, len(matches) - 20)})
+        return {'limit': HISTORY_LIMIT, 'items': items, 'without_evidence': without_evidence}
     return {'limit': HISTORY_LIMIT, 'items': [
         {**describe(host, row, now), 'id': row.id} for row in session.scalars(query)]}
 

@@ -89,23 +89,33 @@ function firmwareChangeCounts(summary){
  return counts.filter(([n])=>Number.isSafeInteger(n)&&n>0).map(([n,label])=>' · '+n+' '+label+(n===1?'':'s')).join('');
 }
 
-async function firmwareHistory(host,offset){
+async function firmwareHistory(host,offset,search=''){
  modal('Firmware history · '+host.name,'<p role="status">Loading collection attempts…</p>');
  const request=modalRequest(),body=$('#modal-body'),url='/hosts/'+encodeURIComponent(host.id)+'/firmware/history';
  try{
-  const page=await api(url);
+  const page=await api(url+(search?'?search='+encodeURIComponent(search):''));
   if(!request.active()||!$('#modal').open)return;
   body.innerHTML=`<section class="firmware-inventory"><button>Back to fleet firmware</button>
    <p class="help">Last ${esc(page.limit)} attempts for this enrollment. Viewing history does not contact the server.</p>
+   <form data-history-search><label>Device name, ID, vendor or version<input type="search" maxlength="256" autocomplete="off"></label>
+    <button type="submit">Search observations</button>${search?'<button type="button">Clear search</button>':''}</form>
+   ${search?`<p role="status">${page.items.length} matching observations · ${page.without_evidence} attempts without evidence</p>
+   <p class="help">Search missing devices by ID. Versions are observations and do not prove installation time.</p>`:''}
    <div data-attempts></div></section>`;
+  const form=body.querySelector('[data-history-search]'),input=form.querySelector('input');
+  input.value=search;
+  form.onsubmit=event=>{event.preventDefault();firmwareHistory(host,offset,input.value.trim());};
+  if(search)form.querySelector('[type=button]').onclick=()=>firmwareHistory(host,offset);
   body.querySelector('button').onclick=()=>fleetFirmware(offset);
   const rows=body.querySelector('[data-attempts]');
-  if(!page.items.length)rows.textContent='No collection history yet. Use Collect to save an observation.';
+  if(!page.items.length&&!search)rows.textContent='No collection history yet. Use Collect to save an observation.';
   for(const item of page.items){
    const row=document.createElement('article'),stats=item.summary.statuses||{};
    row.className='card';
    row.innerHTML=`<strong>${date(item.attempted)}</strong> · ${esc(item.outcome.replaceAll('_',' '))}
     ${item.collected?`<p>${item.stale?'Stale · ':''}${item.summary.devices} devices · ${stats.update_available||0} with updates · ${stats.pending_activation||0} pending activation · ${item.summary.missing_since_previous} missing${firmwareChangeCounts(item.summary)}</p>
+    ${(item.matches||[]).map(d=>`<p><strong>${esc(d.name||d.device_id)}</strong> · ${esc(d.status.replaceAll('_',' '))}<br>${esc([d.vendor,d.device_id].filter(Boolean).join(' · '))}${d.before?'<br>'+esc(d.before)+' → ':d.version?'<br>Observed · ':''}${esc(d.version||'')}${d.staged_version?' · Staged '+esc(d.staged_version):''}${d.change?' · '+esc(d.change.replaceAll('_',' ')):''}</p>`).join('')}
+    ${item.omitted?'<p>'+item.omitted+' more matches. Narrow your search.</p>':''}
     <button>View observation</button>`:'<p>No device list saved for this attempt.</p>'}`;
    rows.append(row);
    const button=row.querySelector('button');
@@ -113,7 +123,7 @@ async function firmwareHistory(host,offset){
     button.disabled=true;
     try{
      const saved=await api(url+'?observation_id='+encodeURIComponent(item.id));
-     if(request.active()&&$('#modal').open)await serverFirmware(host,saved,offset);
+     if(request.active()&&$('#modal').open)await serverFirmware(host,saved,offset,search);
     }catch(error){request.error(error);}
     finally{button.disabled=false;}
    };
@@ -306,7 +316,7 @@ function savedFirmwareReview(form,review,host,request){
  };
 }
 
-async function serverFirmware(host,saved=null,offset=0){
+async function serverFirmware(host,saved=null,offset=0,historySearch=''){
  modal('Firmware · '+host.name,'<p role="status">Reading devices and cached updates from fwupd…</p>');
  const request=modalRequest(),body=$('#modal-body');
  try{
@@ -316,7 +326,7 @@ async function serverFirmware(host,saved=null,offset=0){
    if(!saved)return;
    const header=document.createElement('div');
    header.innerHTML=`<button>${saved.id?'Back to firmware history':'Back to fleet firmware'}</button><p class="${saved.stale?'notice':'help'}">${saved.stale?'Stale or unavailable · ':''}${saved.id?'Historical attempt':'Latest attempt'} · ${esc(saved.outcome.replaceAll('_',' '))} · ${date(saved.attempted)}</p>`;
-   header.querySelector('button').onclick=()=>saved.id?firmwareHistory(host,offset):fleetFirmware(offset);
+   header.querySelector('button').onclick=()=>saved.id?firmwareHistory(host,offset,historySearch):fleetFirmware(offset);
    body.prepend(header);
   }
   if(!result){body.textContent='No saved firmware inventory for this server.';savedHeader();return;}
