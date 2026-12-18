@@ -1,3 +1,7 @@
+## 1.339.5 — 2026-12-18
+
+1. [PR #3380](https://github.com/StealthCat/MrPatchy/pull/3380) — Bound controller shutdown and reject out-of-range database pagination values.
+
 ## 1.339.4 — 2026-12-18
 
 1. [PR #3378](https://github.com/StealthCat/MrPatchy/pull/3378) — Release worker locks on errors, retain job evidence and resolve patch failures after scheduled success.

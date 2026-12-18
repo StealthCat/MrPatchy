@@ -20,7 +20,8 @@ from fastapi import FastAPI, HTTPException, Request, Response, Depends, Query
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, PlainTextResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from typing import Annotated
+from pydantic import AfterValidator, BaseModel, Field
 from sqlalchemy import select, func, update, case, or_, not_, text, String, LargeBinary, cast
 from sqlalchemy.orm import aliased, defer, load_only
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -81,7 +82,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.339.4"
+APP_VERSION = "1.339.5"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -96,6 +97,15 @@ def _stream_limit():
     except ValueError:
         value = 32
     return min(256, max(1, value))
+
+
+def _database_integer(value: int) -> int:
+    if not -(2**63) <= value < 2**63:
+        raise HTTPException(400, 'Integer outside the supported database range.')
+    return value
+
+
+DatabaseInteger = Annotated[int, AfterValidator(_database_integer)]
 
 
 notification_streams = notification_events.StreamConnections(_stream_limit())
@@ -456,7 +466,7 @@ def fleet_queued_relation(s):
              "WHERE j.action='patch' AND j.state IN ('queued','running') AND JSON_TYPE(JSON_EXTRACT(j.payload, '$.packages'))='ARRAY' AND JSON_TYPE(e.elem)='STRING'")
     return text(sql).columns(host_id=String,spec=LargeBinary).subquery('fleet_queued')
 @app.get('/api/fleet/updates')
-def fleet_updates(q:str='',host_id:str='',priority:str='',status:str='',scope:str='active',limit:int=50,offset:int=0,user=Depends(viewer_user)):
+def fleet_updates(q:str='',host_id:str='',priority:str='',status:str='',scope:str='active',limit:int=50,offset:DatabaseInteger=0,user=Depends(viewer_user)):
     """Read-only, paged list of every available package candidate.
 
     The default ``active`` scope uses the same active-server scope and candidate predicate
@@ -528,7 +538,7 @@ def fleet_updates(q:str='',host_id:str='',priority:str='',status:str='',scope:st
 @app.get('/api/notifications')
 def notification_list(unread_only:bool=False,include_dismissed:bool=False,
                       severity:str='',source:str='',host_id:str='',
-                      lifecycle:str='',limit:int=50,offset:int=0,user=Depends(self_user)):
+                      lifecycle:str='',limit:int=50,offset:DatabaseInteger=0,user=Depends(self_user)):
     """Return a bounded, current-role-filtered page for the signed-in user."""
     with Session() as s:
         try:
@@ -546,7 +556,7 @@ def notification_list(unread_only:bool=False,include_dismissed:bool=False,
                 'more':offset+len(items)<total}
 
 @app.get('/api/notifications/arrivals')
-def notification_arrivals(after:int|None=None,limit:int=50,user=Depends(self_user)):
+def notification_arrivals(after:DatabaseInteger|None=None,limit:int=50,user=Depends(self_user)):
     """Return visible revisions committed after a durable arrival cursor."""
     with Session() as s:
         try:
@@ -861,7 +871,7 @@ def fleet_query_delete(query_id:str,user=Depends(admin_user)):
         return {'deleted':query_id}
 
 @app.get('/api/fleet/queries/{query_id}/results')
-def fleet_query_results(query_id:str,offset:int=0,limit:int=50,user=Depends(viewer_user)):
+def fleet_query_results(query_id:str,offset:DatabaseInteger=0,limit:int=50,user=Depends(viewer_user)):
     if offset<0 or not 1<=limit<=fleet_queries.PAGE_MAX:raise HTTPException(400,'Invalid fleet query pagination')
     with Session() as s:
         row=saved_query_or_404(s,query_id)
@@ -888,7 +898,7 @@ def fleet_patch_compliance_servers_csv(user=Depends(viewer_user)):
         'X-MrPatchy-Compliance-Export-Max-Servers':str(result['limit'])})
 
 @app.get('/api/fleet/patch-compliance/servers')
-def fleet_patch_compliance_servers(group:str,age:str='',offset:int=0,limit:int=50,user=Depends(viewer_user)):
+def fleet_patch_compliance_servers(group:str,age:str='',offset:DatabaseInteger=0,limit:int=50,user=Depends(viewer_user)):
     """Drill down to the exact servers behind one compliance count, using the same filter it reports."""
     if offset<0 or not 1<=limit<=fleet_queries.PAGE_MAX:raise HTTPException(400,'Invalid fleet query pagination')
     if group not in {key for key,_l,_d in fleet_queries.COMPLIANCE_GROUPS} or age and (group!='overdue' or age not in {key for key,*_ in fleet_queries.OVERDUE_AGE_BUCKETS}):
@@ -1047,7 +1057,7 @@ def fleet_spool_health(user=Depends(viewer_user)):
         return agent_spool_health.fleet(rows,limits=limits)
 
 @app.get('/api/patch-attention')
-def fleet_patch_attention(offset:int=Query(0,ge=0),user=Depends(viewer_user)):
+def fleet_patch_attention(offset:Annotated[DatabaseInteger, Query(ge=0)]=0,user=Depends(viewer_user)):
     """Servers whose newest finished patch attempt failed, was blocked or was missed (#3283). Read-only."""
     from . import patch_attention
     with Session() as s:
@@ -1239,7 +1249,7 @@ def host_snapshot(host_id:str,user=Depends(admin_user)):
         return {'inventory':h.inventory,'telemetry':h.telemetry,'baseline':h.baseline}
 
 @app.get('/api/hosts/{host_id}/file-status')
-def host_file_status(host_id:str,offset:int=Query(default=0,ge=0),
+def host_file_status(host_id:str,offset:Annotated[DatabaseInteger, Query(ge=0)]=0,
                      q:str=Query(default='',max_length=200),
                      status:str=Query(default='',max_length=40),user=Depends(admin_user)):
     from . import file_status
@@ -1558,7 +1568,7 @@ TRIAGE_QUEUE_VERDICTS={
 TRIAGE_QUEUE_VERDICTS['open']=tuple(v for values in TRIAGE_QUEUE_VERDICTS.values() for v in values)
 
 @app.get('/api/investigations')
-def investigations(host_id:str='',offset:int=0,limit:int=500,cached:bool=False,id:str='',queue:str='',user=Depends(viewer_user)):
+def investigations(host_id:str='',offset:DatabaseInteger=0,limit:int=500,cached:bool=False,id:str='',queue:str='',user=Depends(viewer_user)):
     if offset<0 or not 1<=limit<=500:raise HTTPException(400,'Invalid investigation pagination')
     if queue and (queue not in TRIAGE_QUEUE_VERDICTS or cached or id):
         raise HTTPException(400,'Invalid triage queue filter')
@@ -1770,7 +1780,7 @@ def known_good_lookups_summary(user=Depends(admin_user)):
 
 
 @app.get('/api/ai/known-good/candidates')
-def known_good_candidates(state:str='active',offset:int=0,limit:int=20,user=Depends(admin_user)):
+def known_good_candidates(state:str='active',offset:DatabaseInteger=0,limit:int=20,user=Depends(admin_user)):
     from . import known_good_candidates as candidates
     if state not in candidates.STATES:
         raise HTTPException(400,'Invalid known-good candidate state')
@@ -1824,7 +1834,7 @@ def review_known_good(fingerprint:str,body:ReviewKnownGoodInput,user=Depends(adm
 
 
 @app.get('/api/investigations/{behavior_id}/history')
-def investigation_history(behavior_id:str,host_id:str='',offset:int=0,limit:int=20,user=Depends(admin_user)):
+def investigation_history(behavior_id:str,host_id:str='',offset:DatabaseInteger=0,limit:int=20,user=Depends(admin_user)):
     from . import ai_assessments
     if offset<0 or not 1<=limit<=50:raise HTTPException(400,'Invalid assessment pagination')
     with Session() as s:
@@ -1847,7 +1857,7 @@ def investigation_assessment(behavior_id:str,assessment_id:str,host_id:str='',us
         result=object_dict(row);result['known_good']=known_good.assessment(row,s)
         return result
 @app.get('/api/ai/known-good/{fingerprint}/observations')
-def known_good_observations(fingerprint:str,offset:int=0,limit:int=20,user=Depends(admin_user)):
+def known_good_observations(fingerprint:str,offset:DatabaseInteger=0,limit:int=20,user=Depends(admin_user)):
     from . import known_good_links
     if not re.fullmatch(r'[a-f0-9]{64}',fingerprint):
         raise HTTPException(400,'Invalid known-good fingerprint')
@@ -1859,19 +1869,19 @@ def known_good_observations(fingerprint:str,offset:int=0,limit:int=20,user=Depen
 
 
 @app.get('/api/operations/workers')
-def registered_workers(offset:int=0,user=Depends(admin_user)):
+def registered_workers(offset:DatabaseInteger=0,user=Depends(admin_user)):
     from .worker_registry import page
     from .worker_ai_start import annotate
     return annotate(page(offset))
 
 @app.get('/api/operations/controllers')
-def registered_controllers(offset:int=0,user=Depends(admin_user)):
+def registered_controllers(offset:DatabaseInteger=0,user=Depends(admin_user)):
     from .controller_registry import page
     try:return page(offset)
     except ValueError as error:raise HTTPException(400,str(error))
 
 @app.get('/api/operations/agents')
-def endpoint_agent_health(offset:int=0,user=Depends(admin_user)):
+def endpoint_agent_health(offset:DatabaseInteger=0,user=Depends(admin_user)):
     from .agent_fleet_health import page
     try:return page(offset)
     except ValueError as error:raise HTTPException(400,str(error))
@@ -1903,7 +1913,7 @@ def control_worker(body:WorkerControlInput,user=Depends(admin_user)):
     return request_control(body.worker_id,body.boot_id,body.revision,body.action,body.reason,user['username'])
 
 @app.get('/api/jobs')
-def jobs(host_id:str='',offset:int=0,limit:int=100,user=Depends(viewer_user)):
+def jobs(host_id:str='',offset:DatabaseInteger=0,limit:int=100,user=Depends(viewer_user)):
     if offset<0 or not 1<=limit<=100:raise HTTPException(400,'Invalid operation pagination')
     with Session() as s:
         query=readable_host_records(select(Job),Job.host_id,user)
@@ -1915,12 +1925,12 @@ def jobs(host_id:str='',offset:int=0,limit:int=100,user=Depends(viewer_user)):
         query=query.with_hint(Job,f'FORCE INDEX FOR ORDER BY ({history_index})',dialect_name='mysql')
         return [public_job(x) for x in s.scalars(query.order_by(Job.created.desc(),Job.id).offset(offset).limit(limit))]
 @app.get('/api/audit')
-def audit_log(offset:int=0,limit:int=200,user=Depends(admin_user)):
+def audit_log(offset:DatabaseInteger=0,limit:int=200,user=Depends(admin_user)):
     if offset<0 or not 1<=limit<=200:raise HTTPException(400,'Invalid audit pagination')
     with Session() as s:return [object_dict(x) for x in s.scalars(select(Audit).order_by(Audit.created.desc(),Audit.id.desc()).offset(offset).limit(limit))]
 
 @app.get('/api/audit/entries/{entry_id}')
-def audit_detail(entry_id:int,user=Depends(admin_user)):
+def audit_detail(entry_id:DatabaseInteger,user=Depends(admin_user)):
     with Session() as s:
         row=s.get(Audit,entry_id)
         if not row:raise HTTPException(404,'Audit entry not found')
@@ -2710,7 +2720,7 @@ def job_detail(job_id:str,host_id:str="",user=Depends(viewer_user)):
         return public_job(job)
 
 @app.get('/api/hosts/{host_id}/history')
-def history(host_id:str,kind:str='inventory',offset:int=0,limit:int=50,user=Depends(admin_user)):
+def history(host_id:str,kind:str='inventory',offset:DatabaseInteger=0,limit:int=50,user=Depends(admin_user)):
     if kind not in ('inventory','observations') or offset<0 or not 1<=limit<=100: raise HTTPException(400,'Invalid history query')
     model=InventoryRevision if kind=='inventory' else Observation
     timestamp=model.created if kind=='inventory' else model.observed
@@ -2727,14 +2737,14 @@ def repository_backups(host_id:str,user=Depends(admin_user)):
         except Exception as e: raise HTTPException(502,str(e)[:1000])
 
 @app.get('/api/firmware/compliance')
-def firmware_compliance_page(offset:int=Query(0,ge=0),limit:int=Query(20,ge=1,le=20),user=Depends(admin_user)):
+def firmware_compliance_page(offset:Annotated[DatabaseInteger, Query(ge=0)]=0,limit:int=Query(20,ge=1,le=20),user=Depends(admin_user)):
     from . import firmware_evidence
     with Session() as s:
         return firmware_evidence.compliance_page(s,offset,limit)
 
 
 @app.get('/api/firmware/inventory')
-def firmware_fleet(offset:int=Query(0,ge=0),limit:int=Query(25,ge=1,le=100),user=Depends(admin_user)):
+def firmware_fleet(offset:Annotated[DatabaseInteger, Query(ge=0)]=0,limit:int=Query(25,ge=1,le=100),user=Depends(admin_user)):
     from . import firmware_evidence
     with Session() as s:
         return firmware_evidence.fleet(s,offset,limit)
@@ -3601,7 +3611,7 @@ def rpi_eeprom_status(host_id:str,user=Depends(admin_user)):
     return rpi_eeprom_collection.summarize(report)
 
 @app.get('/api/audit/export')
-def export_audit(after:int=0,limit:int=1000,user=Depends(admin_user)):
+def export_audit(after:DatabaseInteger=0,limit:int=1000,user=Depends(admin_user)):
     if after<0 or not 1<=limit<=10000:raise HTTPException(400,'Invalid export bounds')
     with Session() as s:
         rows=[object_dict(row) for row in s.scalars(select(Audit).where(Audit.id>after).order_by(Audit.id).limit(limit))]
@@ -4135,7 +4145,7 @@ def decide_release(host_id:str,plan_id:str,body:ReleaseDecision,user=Depends(adm
 
 
 @app.get('/api/schedules/insights')
-def patch_insights_view(offset:int=0,user=Depends(admin_user)):
+def patch_insights_view(offset:DatabaseInteger=0,user=Depends(admin_user)):
     from .patch_insights import dashboard
     if not 0<=offset<=2147483647:raise HTTPException(400,'Invalid offset')
     with Session() as s:return dashboard(s,offset)
@@ -4171,7 +4181,7 @@ def patch_calendar(start:float,end:float,user=Depends(admin_user)):
     with Session() as s: return {'events':scheduling.calendar(s,start,end)}
 
 @app.get('/api/schedules/results')
-def patch_schedule_results(event_id:str,host_id:str='',offset:int=0,limit:int=20,user=Depends(viewer_user)):
+def patch_schedule_results(event_id:str,host_id:str='',offset:DatabaseInteger=0,limit:int=20,user=Depends(viewer_user)):
     if user['role'] != 'admin' and not host_id: raise HTTPException(403,'Select a server to view its scheduled results')
     with Session() as s:
         if host_id:
@@ -4214,7 +4224,7 @@ def ai_triage_timings(limit: int = ai_runs.TIMING_SUMMARY_RUN_LIMIT, purpose: st
 
 
 @app.get('/api/ai/runs')
-def ai_run_list(purpose:str='',host_id:str='',offset:int=0,limit:int=50,state:str='',user=Depends(admin_user)):
+def ai_run_list(purpose:str='',host_id:str='',offset:DatabaseInteger=0,limit:int=50,state:str='',user=Depends(admin_user)):
     if (purpose not in ('','triage','update_scoring','connection_test','release_configuration','security_plan','worker')
             or state not in ('','running','complete','error','deferred','interrupted')
             or offset<0 or not 1<=limit<=100):
@@ -4326,7 +4336,7 @@ def retry_investigation(behavior_id:str,user=Depends(admin_user)):
     finally:lock.release()
 
 @app.get('/api/package-history')
-def package_history_list(host_id:str='',q:str='',offset:int=0,limit:int=100,user=Depends(viewer_user)):
+def package_history_list(host_id:str='',q:str='',offset:DatabaseInteger=0,limit:int=100,user=Depends(viewer_user)):
     if offset<0 or not 1<=limit<=200:raise HTTPException(400,'Invalid history pagination')
     with Session() as s:
         query=readable_host_records(select(package_history.PackageEvent),package_history.PackageEvent.host_id,user)
@@ -4340,7 +4350,7 @@ def package_history_list(host_id:str='',q:str='',offset:int=0,limit:int=100,user
 
 
 @app.get('/api/security/coverage')
-def fleet_security_coverage(offset:int=0,limit:int=50,q:str='',user=Depends(admin_user)):
+def fleet_security_coverage(offset:DatabaseInteger=0,limit:int=50,q:str='',user=Depends(admin_user)):
     from . import security_coverage
     if offset<0 or not 1<=limit<=100 or len(q)>200:raise HTTPException(400,'Invalid coverage pagination or search')
     with Session() as s:return security_coverage.page(s,offset,limit,q)
@@ -4393,7 +4403,7 @@ class ExecutionScanPolicy(SecurityScanInput):
     reason:str=Field(min_length=10,max_length=4000)
 
 @app.get('/api/hosts/{host_id}/security/execution-scans')
-def execution_scan_status(host_id:str,offset:int=0,user=Depends(admin_user)):
+def execution_scan_status(host_id:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     from . import execution_scans
     if offset<0:raise ValueError('Invalid offset')
     with Session() as s:
@@ -4426,7 +4436,7 @@ def export_scanner_record(host_id:str,body:ScannerRecordExport,user=Depends(admi
             'X-Scanner-Record-SHA256':digest,'Cache-Control':'no-store'})
 
 @app.get('/api/hosts/{host_id}/security/history')
-def security_history(host_id:str,offset:int=0,user=Depends(admin_user)):
+def security_history(host_id:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     if offset<0:raise ValueError('Invalid offset')
     with Session() as s:
         host_or_404(s,host_id)
@@ -4434,7 +4444,7 @@ def security_history(host_id:str,offset:int=0,user=Depends(admin_user)):
         return {'items':[object_dict(r) for r in rows[:20]],'more':len(rows)>20}
 
 @app.get('/api/hosts/{host_id}/security/incidents')
-def security_incidents(host_id:str,offset:int=0,user=Depends(admin_user)):
+def security_incidents(host_id:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     if offset<0:raise ValueError('Invalid offset')
     with Session() as s:
         host_or_404(s,host_id)
@@ -4455,7 +4465,7 @@ def prepare_evidence_copy(host_id:str,incident_id:str,user=Depends(admin_user)):
         return {'job_id':worker.enqueue(s,host_id,'evidence-prepare',{'incident_id':row.id,'evidence_digest':incidents.digest(row.evidence)})}
 
 @app.get('/api/hosts/{host_id}/security/evidence-copies')
-def evidence_copies(host_id:str,offset:int=0,user=Depends(admin_user)):
+def evidence_copies(host_id:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     from .evidence_vault import EvidenceCopy
     if offset<0:raise ValueError('Invalid offset')
     with Session() as s:
@@ -4504,7 +4514,7 @@ def acquire_evidence_copy(host_id:str,copy_id:str,body:EvidenceApproval,user=Dep
         return {'job_id':job_id,'archive_id':row.id}
 
 @app.get('/api/hosts/{host_id}/security/evidence-archives')
-def evidence_archives(host_id:str,offset:int=0,user=Depends(admin_user)):
+def evidence_archives(host_id:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     from .evidence_vault import EvidenceArchive,ArchiveObservation
     if offset<0:raise ValueError('Invalid offset')
     with Session() as s:
@@ -4517,7 +4527,7 @@ def evidence_archives(host_id:str,offset:int=0,user=Depends(admin_user)):
         return {'items':items,'more':len(rows)>20}
 
 @app.get('/api/hosts/{host_id}/security/evidence-archives/{archive_id}/history')
-def evidence_archive_history(host_id:str,archive_id:str,offset:int=0,user=Depends(admin_user)):
+def evidence_archive_history(host_id:str,archive_id:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     from .evidence_vault import EvidenceArchive,ArchiveObservation
     if offset<0:raise ValueError('Invalid offset')
     with Session() as s:
@@ -4552,7 +4562,7 @@ class ResponseServiceHealth(BaseModel):
     baseline_id:str=Field(default='',max_length=36)
 
 @app.get('/api/hosts/{host_id}/security/quarantines/{quarantine_id}/service-health')
-def response_service_health_history(host_id:str,quarantine_id:str,offset:int=0,user=Depends(admin_user)):
+def response_service_health_history(host_id:str,quarantine_id:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     from .response_health import Observation
     if offset<0:raise ValueError('Invalid offset')
     with Session() as s:
@@ -4671,7 +4681,7 @@ def prepare_quarantine(host_id:str,archive_id:str,user=Depends(admin_user)):
         return {'job_id':worker.enqueue(s,host_id,'quarantine-prepare',{'archive_id':archive.id,'evidence_digest':copy.evidence_digest,'_actor':user['username']})}
 
 @app.get('/api/hosts/{host_id}/security/quarantines')
-def quarantines(host_id:str,offset:int=0,user=Depends(admin_user)):
+def quarantines(host_id:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     from .quarantine import Quarantine
     from . import response_monitor,response_processes,repair_publication,response_health,service_monitor
     if offset<0:raise ValueError('Invalid offset')
@@ -4708,7 +4718,7 @@ def prepare_trusted_replacement(host_id:str,quarantine_id:str,body:RepairPrepara
                 'preparation_id':preparation.id,'read_only':True,'publication':'not_implemented'}
 
 @app.get('/api/hosts/{host_id}/security/repair-preparations')
-def trusted_replacement_history(host_id:str,offset:int=0,user=Depends(admin_user)):
+def trusted_replacement_history(host_id:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     from .repair_preparation import Preparation
     from .repair_staging import Stage
     if offset<0:raise ValueError('Invalid offset')
@@ -4746,7 +4756,7 @@ def staging_row(s,host_id,stage_id):
     return row
 
 @app.get('/api/hosts/{host_id}/security/repair-stages')
-def replacement_staging_history(host_id:str,offset:int=0,user=Depends(admin_user)):
+def replacement_staging_history(host_id:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     from .repair_staging import Stage
     from . import repair_publication
     from .quarantine import Quarantine
@@ -4772,7 +4782,7 @@ def verify_replacement_stage(host_id:str,stage_id:str,user=Depends(admin_user)):
         return {'job_id':worker.enqueue(s,host_id,'trusted-repair-stage-status',{'stage_id':row.id,'quarantine_id':row.quarantine_id,'_actor':user['username']})}
 
 @app.get('/api/hosts/{host_id}/security/repair-stages/{stage_id}/history')
-def replacement_stage_events(host_id:str,stage_id:str,offset:int=0,user=Depends(admin_user)):
+def replacement_stage_events(host_id:str,stage_id:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     from .repair_staging import Event
     if offset<0:raise ValueError('Invalid offset')
     with Session() as s:
@@ -4804,7 +4814,7 @@ def approve_replacement_publication(host_id:str,stage_id:str,body:RepairStagingA
         return {'publication_id':row.id,'publication_hold':True,'job_id':worker.enqueue(s,host_id,'trusted-repair-publish',{'publication_id':row.id,'quarantine_id':row.quarantine_id,'_actor':user['username']})}
 
 @app.get('/api/hosts/{host_id}/security/repair-publications')
-def replacement_publications(host_id:str,offset:int=0,user=Depends(admin_user)):
+def replacement_publications(host_id:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     from .repair_publication import Publication
     from .quarantine import Quarantine
     if offset<0:raise ValueError('Invalid offset')
@@ -4822,7 +4832,7 @@ def verify_replacement_publication(host_id:str,publication_id:str,user=Depends(a
         return {'job_id':worker.enqueue(s,host_id,'trusted-repair-publish-status',{'publication_id':row.id,'quarantine_id':row.quarantine_id,'_actor':user['username']})}
 
 @app.get('/api/hosts/{host_id}/security/repair-publications/{publication_id}/history')
-def replacement_publication_events(host_id:str,publication_id:str,offset:int=0,user=Depends(admin_user)):
+def replacement_publication_events(host_id:str,publication_id:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     from .repair_publication import Event
     if offset<0:raise ValueError('Invalid offset')
     with Session() as s:
@@ -4868,7 +4878,7 @@ def inspect_response_processes(host_id:str,quarantine_id:str,body:ResponseProces
         return {'job_id':worker.enqueue(s,host_id,'quarantine-processes',{'quarantine_id':row.id,'plan_digest':body.plan_digest,'fingerprint':host.fingerprint,'_actor':user['username']})}
 
 @app.get('/api/hosts/{host_id}/security/quarantines/{quarantine_id}/processes')
-def response_process_history(host_id:str,quarantine_id:str,offset:int=0,user=Depends(admin_user)):
+def response_process_history(host_id:str,quarantine_id:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     from .response_processes import Observation
     if offset<0:raise ValueError('Invalid offset')
     with Session() as s:
@@ -4905,7 +4915,7 @@ def process_idle(s,row):
     if s.scalar(select(Job.id).where(Job.host_id==row.host_id,Job.action.in_(actions),Job.state.in_(['queued','running'])).limit(1)):raise HTTPException(409,'Response work is pending; reconcile interrupted jobs in Activity first')
 
 @app.get('/api/hosts/{host_id}/security/process-responses')
-def process_responses(host_id:str,offset:int=0,user=Depends(admin_user)):
+def process_responses(host_id:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     from .process_response import ProcessResponse
     if offset<0:raise ValueError('Invalid offset')
     with Session() as s:
@@ -4955,7 +4965,7 @@ def verify_process_response(host_id:str,process_id:str,user=Depends(admin_user))
         return {'job_id':worker.enqueue(s,host_id,'process-status',{'process_id':row.id,'quarantine_id':row.quarantine_id,'_actor':user['username']})}
 
 @app.get('/api/hosts/{host_id}/security/process-responses/{process_id}/history')
-def process_response_history(host_id:str,process_id:str,offset:int=0,user=Depends(admin_user)):
+def process_response_history(host_id:str,process_id:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     from .process_response import Approval,Event
     if offset<0:raise ValueError('Invalid offset')
     with Session() as s:
@@ -5008,7 +5018,7 @@ def review_response_watch(host_id:str,quarantine_id:str,body:ResponseWatchReview
         return cfg
 
 @app.get('/api/hosts/{host_id}/security/quarantines/{quarantine_id}/checks')
-def response_check_history(host_id:str,quarantine_id:str,offset:int=0,user=Depends(admin_user)):
+def response_check_history(host_id:str,quarantine_id:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     from .response_monitor import Check
     if offset<0:raise ValueError('Invalid offset')
     with Session() as s:
@@ -5017,7 +5027,7 @@ def response_check_history(host_id:str,quarantine_id:str,offset:int=0,user=Depen
         return {'items':[object_dict(r) for r in checks[:20]],'more':len(checks)>20}
 
 @app.get('/api/hosts/{host_id}/security/quarantines/{quarantine_id}/history')
-def quarantine_history(host_id:str,quarantine_id:str,offset:int=0,user=Depends(admin_user)):
+def quarantine_history(host_id:str,quarantine_id:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     from .quarantine import Event,Approval
     if offset<0:raise ValueError('Invalid offset')
     with Session() as s:
@@ -5395,7 +5405,7 @@ def security_incident_note(host_id:str,incident_id:str,body:IncidentNote,user=De
             s.commit();return {'recorded':True}
 
 @app.get('/api/hosts/{host_id}/security/incidents/{incident_id}/related')
-def security_related_evidence(host_id:str,incident_id:str,offset:int=0,as_of:float|None=None,expected_digest:str='',user=Depends(admin_user)):
+def security_related_evidence(host_id:str,incident_id:str,offset:DatabaseInteger=0,as_of:float|None=None,expected_digest:str='',user=Depends(admin_user)):
     from . import security_correlation
     if offset<0 or offset>1_000_000 or len(expected_digest)>64:raise ValueError('Invalid evidence page')
     with Session() as s:
@@ -5405,7 +5415,7 @@ def security_related_evidence(host_id:str,incident_id:str,offset:int=0,as_of:flo
         return security_correlation.page(s,row,offset,as_of,expected_digest)
 
 @app.get('/api/hosts/{host_id}/security/incidents/{incident_id}/timeline')
-def security_incident_timeline(host_id:str,incident_id:str,offset:int=0,user=Depends(admin_user)):
+def security_incident_timeline(host_id:str,incident_id:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     if offset<0:raise ValueError('Invalid offset')
     with Session() as s:
         row=s.get(incidents.Incident,incident_id)
@@ -5414,7 +5424,7 @@ def security_incident_timeline(host_id:str,incident_id:str,offset:int=0,user=Dep
         return {'items':[object_dict(e) for e in events[:50]],'more':len(events)>50,'note':'Timeline recording begins with this version; older receipts and plans remain available.'}
 
 @app.get('/api/security/indicators/{sha256}')
-def security_indicator_matches(sha256:str,offset:int=0,user=Depends(admin_user)):
+def security_indicator_matches(sha256:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     if not re.fullmatch('[a-f0-9]{64}',sha256) or offset<0:raise ValueError('Invalid hash or offset')
     with Session() as s:
         rows=list(s.scalars(select(incidents.Incident).where(incidents.indicator_condition(sha256)).order_by(incidents.Incident.updated.desc(),incidents.Incident.id).offset(offset).limit(51)))
@@ -5449,7 +5459,7 @@ def queue_vendor_inspection(host_id:str,body:VendorInspectionInput,user=Depends(
         return {'job_id':worker.enqueue(s,host_id,'vendor-inspect',body.model_dump())}
 
 @app.get('/api/hosts/{host_id}/security/inspections')
-def security_inspections(host_id:str,offset:int=0,user=Depends(admin_user)):
+def security_inspections(host_id:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     if offset<0:raise ValueError('Invalid offset')
     with Session() as s:
         host_or_404(s,host_id)
@@ -5605,7 +5615,7 @@ def approve_persistence_baseline(host_id:str,body:PersistenceApproval,user=Depen
         return {'id':identifier}
 
 @app.get('/api/hosts/{host_id}/security/baseline/history')
-def persistence_baseline_history(host_id:str,offset:int=0,user=Depends(admin_user)):
+def persistence_baseline_history(host_id:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     if offset<0:raise ValueError('Invalid offset')
     with Session() as s:
         host_or_404(s,host_id)
@@ -5643,7 +5653,7 @@ def save_persistence_monitor(host_id:str,body:PersistenceMonitorInput,user=Depen
         return value
 
 @app.get('/api/hosts/{host_id}/security/persistence-incidents')
-def startup_incidents(host_id:str,offset:int=0,user=Depends(admin_user)):
+def startup_incidents(host_id:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     if offset<0:raise ValueError('Invalid offset')
     with Session() as s:
         host_or_404(s,host_id);table=incidents.PersistenceIncident
@@ -5652,7 +5662,7 @@ def startup_incidents(host_id:str,offset:int=0,user=Depends(admin_user)):
         return {'items':[object_dict(row)|{'plans':plans(s,row)} for row in rows[:10]],'more':len(rows)>10}
 
 @app.get('/api/hosts/{host_id}/security/persistence-incidents/{incident_id}/history')
-def startup_incident_history(host_id:str,incident_id:str,offset:int=0,user=Depends(admin_user)):
+def startup_incident_history(host_id:str,incident_id:str,offset:DatabaseInteger=0,user=Depends(admin_user)):
     if offset<0:raise ValueError('Invalid offset')
     with Session() as s:
         row=s.get(incidents.PersistenceIncident,incident_id)
@@ -5716,7 +5726,7 @@ def approve_startup_plan(host_id:str,incident_id:str,plan_id:str,body:SecurityPl
 
 
 @app.get('/api/hosts/{host_id}/security/startup-inventory')
-def startup_inventory(host_id:str,offset:int=0,q:str='',expected_digest:str='',user=Depends(admin_user)):
+def startup_inventory(host_id:str,offset:DatabaseInteger=0,q:str='',expected_digest:str='',user=Depends(admin_user)):
     from . import startup_inventory as inventory
     if offset<0 or offset>256 or len(q)>200 or (expected_digest and not re.fullmatch('[a-f0-9]{64}',expected_digest)):
         raise ValueError('Invalid startup inventory page')
