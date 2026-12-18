@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import time
 
 import pytest
-from app import worker, price_refresh, persistence, response_monitor, service_monitor, execution_scans, plan_notifications, release_notifications
+from app import schedule_settings, worker, price_refresh, persistence, response_monitor, service_monitor, execution_scans, plan_notifications, release_notifications
 from app.db import Session, Host, Job, Package, Setting
 
 TICKS = (
@@ -15,6 +15,7 @@ TICKS = (
     ('response monitoring', response_monitor, 'schedule_tick'),
     ('service monitoring', service_monitor, 'schedule_tick'),
     ('execution scans', execution_scans, 'schedule_tick'),
+    ('schedule settings notifications', schedule_settings, 'tick'),
     ('plan review notifications', plan_notifications, 'tick'),
     ('release plan notifications', release_notifications, 'tick'),
     ('AI price checks', price_refresh, 'tick'),
