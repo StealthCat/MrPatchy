@@ -246,3 +246,32 @@ def test_leapp_rejects_unreviewed_sources(extra):
 def test_alma_route_requires_reviewed_release_identity(marker):
     inventory = 'ID=almalinux\nID_LIKE="rhel centos fedora"\nVERSION_ID="9.9"\n' + marker
     assert os_upgrade.status(host(inventory), NOW)['status'] == 'unsupported'
+
+
+@pytest.mark.parametrize('source,suite,target,destination,offered', [
+    ('20.04','focal','22.04','jammy','22.04.5 LTS'),
+    ('25.10','questing','26.04','resolute','26.04.1 LTS'),
+    ('26.04','resolute','26.10','stonking','26.10'),
+])
+def test_ubuntu_release_offer_matches_runner(source,suite,target,destination,offered):
+    from target import release
+    h=host(f'ID=ubuntu\nVERSION_ID="{source}"\n',architecture='arm64')
+    assert release.transition(h.inventory)=={
+        'distribution':'ubuntu','from_version':source,'version':target,
+        'from_suite':suite,'suite':destination}
+    assert os_upgrade.probe_applicable(h.inventory)
+    saved=os_upgrade.snapshot(h.inventory)
+    assert os_upgrade.status(h,NOW,saved=saved)['status']=='supported'
+    raw={'result':'completed','exit':0,'output':f"New release '{offered}' available.\n"}
+    saved['offer']=dict(os_upgrade.classify_offer(raw,NOW),from_version=source,to_version=target)
+    result=os_upgrade.status(h,NOW,saved=saved)
+    assert (result['status'],result['offered_version'])==('available',offered.split()[0])
+    saved['offer']['version']='99.10'
+    assert os_upgrade.status(h,NOW,saved=saved)['reason']=='unexpected_version'
+
+
+def test_questing_support_has_ended():
+    from app import os_lifecycle
+    h=host('ID=ubuntu\nVERSION_ID="25.10"\n',architecture='arm64')
+    result=os_lifecycle.evaluate(h.inventory,NOW,7200)
+    assert (result['state'],result['standard_until'])==('ended','2026-07-09')

@@ -1,3 +1,27 @@
+## 1.328.0 — 2026-12-17
+
+1. [PR #3319](https://github.com/StealthCat/MrPatchy/pull/3319) — Show blocking release jobs, support audited queue actions and simplify the Enable AI control.
+
+## 1.327.0 — 2026-12-17
+
+1. [PR #3320](https://github.com/StealthCat/MrPatchy/pull/3320) — Record host security comparisons without replacing the approved baseline.
+
+## 1.326.0 — 2026-12-17
+
+1. [PR #3317](https://github.com/StealthCat/MrPatchy/pull/3317) — Approve host security baselines after a fresh read and review drift from the server firmware page.
+
+## 1.325.2 — 2026-12-17
+
+1. [PR #3313](https://github.com/StealthCat/MrPatchy/pull/3313) — Measure queued event delivery through database commit and acknowledgment under steady, burst and delayed input.
+
+## 1.325.1 — 2026-12-17
+
+1. [PR #3311](https://github.com/StealthCat/MrPatchy/pull/3311) — Keep collecting after a full spool also prevents saving the diagnostic file.
+
+## 1.325.0 — 2026-12-17
+
+1. [PR #3287](https://github.com/StealthCat/MrPatchy/pull/3287) — Show Ubuntu interim upgrades, require a matching stable offer and group server actions in the header.
+
 ## 1.324.0 — 2026-12-17
 
 1. [PR #3306](https://github.com/StealthCat/MrPatchy/pull/3306) — Compare the running kernel release with installed image names in exposure details and exports.

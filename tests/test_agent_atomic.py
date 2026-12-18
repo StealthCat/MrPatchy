@@ -93,3 +93,40 @@ def test_error_reports_use_the_bridge_module_loaded_at_startup(tmp_path,monkeypa
     assert agent._bridge() is bridge
     agent.atomic(tmp_path/'collector-error.json',{'error':'x'})
     assert json.loads((tmp_path/'collector-error.json').read_text())=={'error':'x'}
+
+
+@pytest.mark.parametrize('broken_stderr',[False,True])
+def test_collector_resumes_after_spool_and_report_writes_fail(tmp_path,monkeypatch,broken_stderr):
+    from types import SimpleNamespace
+    import sqlite3
+    from target import bridge
+    fake=SimpleNamespace(AGENT_FILES=[],AGENT_DROPIN=tmp_path/'missing',atomic=bridge.atomic)
+    monkeypatch.setattr(agent,'_bridge',lambda:fake)
+    monkeypatch.setattr(agent,'ROOT',tmp_path)
+    monkeypatch.setattr(agent,'collect',lambda cache:([{'capture':'sample'}],[]))
+    monkeypatch.setattr(agent,'telemetry_snapshot',lambda *a:{'ok':True})
+    monkeypatch.setattr(agent,'inventory',lambda:{})
+    calls=[]
+    def spool(*args):
+        calls.append('append')
+        if len(calls)==1:raise sqlite3.OperationalError('sensitive observation')
+    monkeypatch.setattr(agent,'spool',spool)
+    original=agent.atomic
+    def write(path,value):
+        if path.name=='collector-error.json':raise OSError('sensitive path')
+        original(path,value)
+    monkeypatch.setattr(agent,'atomic',write)
+    warnings=[]
+    def warn(fd,data):
+        assert fd==2
+        warnings.append(data)
+        if broken_stderr:raise OSError('closed')
+    monkeypatch.setattr(agent,'os',SimpleNamespace(write=warn))
+    class Stop:
+        requested=False
+        def pause(self,seconds):
+            assert 0<seconds<=30
+            self.requested=len(calls)>=2
+    agent.collect_until_stopped(Stop())
+    assert len(warnings)==1 and b'sensitive' not in warnings[0] and b'Retrying' in warnings[0]
+    assert json.loads((tmp_path/'telemetry.json').read_text())=={'ok':True}

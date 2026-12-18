@@ -1249,7 +1249,16 @@ def collect_until_stopped(stop):
                 atomic(ROOT/'inventory.json', inventory()); next_inventory = started+300
             (ROOT/'collector-error.json').unlink(missing_ok=True)
         except Exception as e:
-            atomic(ROOT/'collector-error.json', {'error':str(e),'at':time.time()})
+            try:
+                atomic(ROOT/'collector-error.json', {'error':str(e),'at':time.time()})
+            except OSError:
+                # A full or read-only spool can also prevent the diagnostic
+                # write. Keep the normal retry cadence and avoid logging data.
+                try:
+                    os.write(2,b'Mr Patchy: collection failed and the error report could not be saved. '
+                               b'Uncommitted observations may be lost. Retrying.\n')
+                except OSError:
+                    pass
         stop.pause(max(0.1, 30-(time.monotonic()-started)))
 
 SCAN_EXCLUDED = ('/proc','/sys','/dev','/run','/var/lib/mrpatchy-quarantine','/var/lib/mrpatchy-evidence','/var/lib/mrpatchy-process-response','/var/lib/mrpatchy-repair-staging')

@@ -123,6 +123,45 @@ function addPiStatus(body,host,request){
  };
 }
 
+function securityHistory(history){
+ if(!history?.length)return '';
+ return `<details class="hsi-history"><summary>Comparison history · ${history.length}</summary>
+  <p class="help">Up to ten records. Replacements show the comparison before approval.</p>
+  ${history.map(item=>`<details><summary>${date(item.at)} · ${item.action==='replacement'?'Baseline replaced':esc(item.status)} · ${item.total_changes} changed</summary>
+   <p>${item.current_baseline?'Current baseline':'Earlier baseline'} · ${esc(item.actor)} · ${esc(item.reason)}</p>
+   <p>${esc(item.hsi.before||'Unknown')} → ${esc(item.hsi.after||'Unknown')} · fwupd ${esc(item.fwupd_version||'unknown')}</p>
+   <p>${item.counts.regressed} regressed · ${item.counts.coverage_lost} lost coverage · ${item.counts.improved} improved</p>
+   ${item.changes.map(c=>`<p>${esc(c.id)} · ${esc(c.kind.replaceAll('_',' '))}<br>${esc(c.before||'Not reported')} → ${esc(c.after||'Not reported')}</p>`).join('')}
+   ${item.total_changes>item.changes.length?'<p>Showing the first 20 changes with regressions first.</p>':''}
+  </details>`).join('')}</details>`;
+}
+
+function securityBaseline(report){
+ const diff=report.comparison,baseline=report.baseline;
+ if(!diff)return '';
+ const changes=diff.changes.filter(c=>c.kind!=='unchanged'||c.result_changed);
+ const label={no_baseline:'No saved baseline',unchanged:'Baseline matches',drifted:'Changes since approval',incomplete:'Incomplete comparison',not_comparable:'Comparison unavailable',invalid_baseline:'Invalid saved baseline'};
+ const summary=c=>c?esc([c.status,c.result,c.result_success?'expected '+c.result_success:'',c.hsi_level!=null?'level '+c.hsi_level:'',c.plugin,c.rule_version].filter(Boolean).join(' · ')):'Not reported';
+ return `<section class="hsi-comparison"><h4>${esc(label[diff.status]||'Unknown comparison')}</h4>
+  ${baseline?`<p>Approved by ${esc(baseline.approved_by)} · ${date(baseline.approved_at)}<br>${esc(baseline.reason)}</p>`:''}
+  ${diff.hsi?`<p>${esc(diff.hsi.before||'Unknown')} → ${esc(diff.hsi.after||'Unknown')}</p>`:''}
+  ${diff.fwupd_version_changed?'<p>fwupd version changed since approval.</p>':''}
+  ${diff.requires_review?'<p class="notice">Review the differences and any missing measurements before relying on this comparison.</p>':''}
+  ${changes.map(c=>`<details><summary>${esc(c.appstream_id)} · ${esc(c.kind==='unchanged'?'result changed':c.kind.replaceAll('_',' '))}</summary>
+   <p>Approved · ${summary(c.before)}<br>Current · ${summary(c.after)}</p>${c.rule_changed?'<p>Measurement rules changed.</p>':''}</details>`).join('')}
+  ${securityHistory(report.history)}
+  ${report.review&&baseline?`<details><summary>Record comparison</summary>
+   <p>Save a summary against the current baseline without replacing it.</p>
+   <form data-hsi-record><label>Comparison note<input name="reason" required maxlength="240" autocomplete="off"></label>
+    <button type="submit">Save comparison</button><p role="status"></p></form></details>`:''}
+  ${report.review?`<details><summary>${baseline?'Replace baseline':'Save baseline'}</summary>
+   <p>This records the current results, including failures, for comparison. It makes no changes to the server.</p>
+   <form data-hsi-approval><label>Reason for approval<input name="reason" required maxlength="240" autocomplete="off"></label>
+    <button type="submit">${baseline?'Confirm replacement':'Confirm baseline'}</button><p role="status"></p></form></details>`:
+   '<p class="help">A complete reading from the last five minutes is required to save a baseline.</p>'}
+ </section>`;
+}
+
 async function showFirmwareSecurity(button,host,request){
  const output=button.nextElementSibling;
  button.disabled=true;output.textContent='Reading fwupd security attributes…';
@@ -135,11 +174,29 @@ async function showFirmwareSecurity(button,host,request){
    ${report.reason?'<p class="notice">'+esc(report.reason)+'</p>':''}
    ${totals.length?'<p>'+esc(totals.join(' · '))+'</p>':''}
    <p class="help">${esc(report.summary.disclaimer)}</p>
+   ${securityBaseline(report)}
    ${report.attributes.slice().sort((a,b)=>order.indexOf(a.status)-order.indexOf(b.status)).map(attr=>`
     <details><summary>${esc(attr.name||attr.appstream_id)} · ${esc(attr.status.replaceAll('_',' '))}</summary>
     <p>${esc(attr.appstream_id)} · Level ${esc(attr.hsi_level??'unknown')}</p>
     <p>Reported · ${esc(attr.result||'unknown')} · Expected · ${esc(attr.result_success||'unknown')}</p>
     <p>Plugin · ${esc(attr.plugin||'unknown')} · Rule version · ${esc(attr.rule_version||'unknown')}</p></details>`).join('')}`;
+  for(const form of output.querySelectorAll('[data-hsi-approval],[data-hsi-record]'))form.onsubmit=async event=>{
+   const record=form.hasAttribute('data-hsi-record');
+   event.preventDefault();
+   const submit=form.querySelector('button'),status=form.querySelector('[role=status]');
+   if(!request.active()||!form.isConnected||button.disabled||submit.disabled)return;
+   button.disabled=submit.disabled=true;status.textContent='Checking the server again…';
+   try{
+    const url='/hosts/'+encodeURIComponent(host.id)+'/firmware/security/';
+    await api(url+(record?'comparisons':'baseline'),record?'POST':'PUT',{
+     review:report.review,reviewed_at:report.reviewed_at,reason:form.elements.reason.value
+    });
+    if(request.active()&&form.isConnected){
+     output.textContent=record?'Comparison recorded. Read security attributes again to see history.':'Baseline saved. Read security attributes again to compare.';
+    }
+   }catch(error){if(request.active())status.textContent=error.message;submit.disabled=false;}
+   finally{button.disabled=false;}
+  };
  }catch(error){if(request.active())output.textContent=error.message;}
  finally{button.disabled=false;}
 }
@@ -375,12 +432,16 @@ async function serverWorkspace(revision,quiet=false){
  $('#breadcrumb').textContent='Workspace / Servers / '+h.name+' / '+entry[1];document.title=h.name+' · '+entry[1]+' · Mr Patchy';
  const previous=quiet && tab==='overview' && root.querySelector('#server-workspace-select')?.value===id
   ? root.querySelector('#server-tab-body') : null;
- root.innerHTML=`<div class="server-back"><a href="#servers">← All servers</a><label>Server<select id="server-workspace-select" aria-label="Switch server">${hosts.map(item=>`<option value="${esc(item.id)}" ${item.id===id?'selected':''}>${esc(item.name)}</option>`).join('')}</select></label></div>`+
- heading(esc(h.name)+PatchyUI.upgradeBadge(h,true),esc(`${PatchyUI.endpoint(h.address,h.port)} · ${h.architecture||'Architecture not reported'}`),`<span>${badge(h.state)}</span>`+(isAdmin()&&!h.deleted_at&&tab!=='settings'?`<a class="button" href="${serverLink(id,'settings')}">Server settings</a><details class="lifecycle-actions"><summary>Server actions</summary><div class="actions">${inactive?'':'<button id="server-firmware">Firmware inventory</button>'}<button data-host-lifecycle="${esc(h.id)}">${h.enabled===false?'Enable':'Disable'} server</button><button data-host-delete="${esc(h.id)}">Delete server</button></div></details>`:''))+
+ root.innerHTML=`<div class="server-back"><a href="#servers">← All servers</a></div>`+
+ heading(esc(h.name)+PatchyUI.upgradeBadge(h,true),esc(`${PatchyUI.endpoint(h.address,h.port)} · ${h.architecture||'Architecture not reported'}`),`<span>${badge(h.state)}</span><label class="server-switch"><select id="server-workspace-select" aria-label="Switch server">${hosts.map(item=>`<option value="${esc(item.id)}" ${item.id===id?'selected':''}>${esc(item.name)}</option>`).join('')}</select></label>`+(isAdmin()&&!h.deleted_at&&tab!=='settings'?`<a class="button" href="${serverLink(id,'settings')}">Server settings</a><details class="lifecycle-actions server-command"><summary>Server actions</summary><div class="actions">${inactive?'':'<button id="server-firmware">Firmware inventory</button>'}<button data-host-lifecycle="${esc(h.id)}">${h.enabled===false?'Enable':'Disable'} server</button><button data-host-delete="${esc(h.id)}">Delete server</button></div></details>`:''))+
  (inactive?`<div class="notice">${h.deleted_at?'Deleted from the managed fleet. Local SSH credentials were removed; these records are retained for review.':'Management disabled. Polling, queued operations, scheduled work and host AI requests are suspended. Existing remote agents and services continue running.'}</div>`:'')+
  (!inactive&&patchAttention.has(id)?patchAttentionNotice(patchAttention.get(id)):'')+
  `<nav class="server-tabs section-navigation" aria-label="Server sections">${PatchyUI.sectionNavigation(tabs,tab,key=>serverLink(id,key),['overview','packages','findings','security','settings'],SERVER_SECTION_GROUPS)}</nav><section id="server-tab-content" aria-label="${entry[1]}"><h2>${entry[1]}</h2><div id="server-tab-body">${PatchyUI.loading()}</div></section>${isAdmin()&&!['startup','findings'].includes(tab)?'<section id="server-ai-policy" class="card"></section>':''}`;
  root.querySelector('.heading').classList.add('server-workbench-heading');
+ const menu=root.querySelector('.server-command');
+ if(menu)menu.onkeydown=event=>{
+  if(event.key==='Escape'&&menu.open){event.preventDefault();menu.open=false;menu.querySelector('summary').focus();}
+ };
  const firmware=root.querySelector('#server-firmware');
  if(firmware)firmware.onclick=()=>serverFirmware(h);
  if(tab==='overview'){const panel=document.createElement('section');panel.className='card';panel.dataset.serverAsset='';$('#server-tab-content').insertBefore(panel,$('#server-tab-body'));serverAssetPanel(panel,h);}
@@ -1464,6 +1525,8 @@ async function editHostLifecycle(host,deleting=false){
 }
 
 document.addEventListener('click',event=>{
+ const serverMenu=document.querySelector('.server-command[open]');
+ if(serverMenu&&(!serverMenu.contains(event.target)||event.target.closest('button')))serverMenu.open=false;
  const control=event.target.closest('[data-host-lifecycle],[data-host-delete]');if(!control||!isAdmin())return;
  const id=control.dataset.hostLifecycle||control.dataset.hostDelete,host=hosts.find(item=>item.id===id);
  if(host)editHostLifecycle(host,Boolean(control.dataset.hostDelete));
@@ -1578,7 +1641,7 @@ async function renderServerAIPolicy(panel,hostId,deleted=false){
   const minimum=Number.isSafeInteger(policy.concurrency_limit_min)?policy.concurrency_limit_min:1;
   const maximum=Number.isSafeInteger(policy.concurrency_limit_max)?policy.concurrency_limit_max:4;
   const needsRepair=policy.needs_repair===true;
-  const heading=needsRepair?'Paused for repair':policy.paused?'Paused':policy.global_enabled?'Eligible':'Globally disabled';
+  const heading=needsRepair?'Paused for repair':policy.paused?'Paused':policy.workspace_paused?'Workspace paused':policy.global_enabled?'Eligible':'Server AI disabled';
   const toggleLabel=needsRepair?'Repair AI policy':policy.paused?'Resume AI':'Pause AI';
   const repairHelp=needsRepair?'<p class="help">The saved policy is malformed. Repair saves a valid policy and keeps AI paused.</p>':'';
   const occupied=policy.active_lease_count,expiry=policy.earliest_lease_expires_at;
@@ -1586,7 +1649,7 @@ async function renderServerAIPolicy(panel,hostId,deleted=false){
    ? `<p class="help">${occupied} active investigation lease${occupied===1?'':'s'} at last refresh.${Number.isFinite(expiry)&&expiry>0?' Earliest expiry if not renewed: '+date(expiry)+'.':''} This snapshot does not guarantee global capacity.</p>`
    : '';
   const capacityButton=needsRepair?'':'<button id="server-ai-capacity">Change AI capacity</button>';
-  panel.innerHTML=`<div class="toolbar"><div><h3>AI integration · ${heading}</h3>${repairHelp}<p class="help">Applies only to this server. Inventory, patching, schedules, scanning and monitoring continue. Historical AI results remain available.</p></div>${deleted?'':`<div class="actions">${capacityButton}<button id="server-ai-toggle">${toggleLabel}</button></div>`}</div><p><strong>${limit} process investigation slot${limit===1?'':'s'}</strong></p>${occupancy}<p class="help">This limit applies to new investigations. Lowering it leaves active leases in place. Supported range: ${minimum}–${maximum}. ${policy.paused?'New provider calls, including queued proposals, are blocked.':policy.global_enabled?'Processing remains subject to global configuration, eligibility and quotas.':'Global AI is off. Resuming here cannot enable it.'} ${policy.updated?'Last changed '+date(policy.updated)+' by '+esc(policy.actor)+'.':''}</p>`;
+  panel.innerHTML=`<div class="toolbar"><div><h3>AI integration · ${heading}</h3>${repairHelp}<p class="help">Applies only to this server. Inventory, patching, schedules, scanning and monitoring continue. Historical AI results remain available.</p></div>${deleted?'':`<div class="actions">${capacityButton}<button id="server-ai-toggle">${toggleLabel}</button></div>`}</div><p><strong>${limit} process investigation slot${limit===1?'':'s'}</strong></p>${occupancy}<p class="help">This limit applies to new investigations. Lowering it leaves active leases in place. Supported range: ${minimum}–${maximum}. ${policy.paused?'New provider calls, including queued proposals, are blocked.':policy.global_enabled?'Processing remains subject to global configuration, eligibility and quotas.':policy.workspace_paused?'Resume AI in Settings → AI &amp; models → Usage limits.':'<a href="#settings/ai/limits">Enable AI in Usage limits</a> to allow enabled use cases, including release planning.'} ${policy.updated?'Last changed '+date(policy.updated)+' by '+esc(policy.actor)+'.':''}</p>`;
   if(deleted)return;
   panel.querySelector('#server-ai-toggle').onclick=()=>{
    const title=needsRepair?'Repair server AI policy':policy.paused?'Resume server AI':'Pause server AI';

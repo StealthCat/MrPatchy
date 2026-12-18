@@ -940,3 +940,57 @@ tbody tr:hover { background-color: #a2c8d309; }
 .os-migration-group td:last-child { min-width:200px; white-space:normal; }
 
 .fleet-query-summary, .fleet-query-table td, #fleet-query-results code { overflow-wrap:anywhere; }
+
+/* Keep the server switcher and commands together without shifting the tabs. */
+.server-back:has(+ .server-workbench-heading) { margin: 8px 0 4px; }
+.server-workbench-heading .heading-actions { gap: 8px; }
+.server-workbench-heading .server-switch { margin: 0; display: block; min-width: 0; }
+.server-switch select, .server-workbench-heading .heading-actions > .button,
+.server-command > summary {
+  box-sizing: border-box; margin: 0; height: 42px; border-radius: 10px;
+  font-size: 14px; font-weight: 600; white-space: nowrap;
+}
+.server-switch select { width: auto; min-width: 120px; max-width: min(210px, 60vw); }
+.server-command { position: relative; }
+.server-command > summary {
+  display: flex; align-items: center; gap: 12px; list-style: none; padding: 0 14px;
+  background: var(--panel); border: 1px solid var(--line); color: var(--text);
+}
+.server-command > summary::-webkit-details-marker { display: none; }
+.server-command > summary::after {
+  content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 2px 2px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.server-command[open] > summary::after { transform: translateY(2px) rotate(225deg); }
+.server-command[open] > summary, .server-command > summary:hover { border-color: var(--mint); }
+.server-command .actions {
+  position: absolute; inset: calc(100% + 8px) 0 auto auto; z-index: 30;
+  display: grid; gap: 2px; margin: 0; padding: 6px; width: min(220px, 80vw);
+  border: 1px solid var(--line); border-radius: 14px; background: var(--panel);
+  box-shadow: 0 14px 36px #0005;
+}
+.server-command .actions button {
+  display: block; text-align: left; padding: 11px 12px; width: 100%; margin: 0;
+  background: transparent; border: none; box-shadow: none; font-size: 14px;
+}
+.server-command .actions button:hover, .server-command .actions button:focus-visible { background: #89b9c922; }
+.server-command .actions [data-host-delete] { border-top: 1px solid var(--line); border-radius: 0 0 9px 9px; }
+@media(max-width: 760px) {
+  .server-workbench-heading .heading-actions { display: grid; width: 100%; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .server-switch select, .server-workbench-heading .heading-actions > .button, .server-command > summary {
+    width: 100%; max-width: none; min-width: 0; justify-content: center; padding-inline: 6px; font-size: 13px;
+  }
+}
+
+.release-blockers { margin: 0 0 18px; border-color: var(--line); }
+.release-blockers .toolbar { justify-content: space-between; margin: 0; }
+.release-blockers h3, .release-blockers .help { margin: 4px 0; }
+.release-blockers ul { list-style: none; margin: 12px 0; padding: 0; }
+.release-blockers li {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px; padding: 12px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere;
+}
+.release-blockers li strong { text-transform: capitalize; }
+.release-blockers .actions { margin: 0; gap: 8px; }
+.release-blockers [data-clear], .release-blockers [data-clear-all] { color: var(--red); }
+.release-blockers [data-confirm]:not(:empty) { margin-top: 14px; }
