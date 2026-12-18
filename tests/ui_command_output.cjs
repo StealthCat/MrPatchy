@@ -36,7 +36,9 @@ module.exports=async(page,capture)=>{
   }
   await page.locator('.command-output').getByRole('button',{name:'Copy Text',exact:true}).click();
   await page.locator('.command-output-status').filter({hasText:'Copied to clipboard.'}).waitFor();
-  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),output,'copy keeps the exact original text');
+  // Chromium puts CRLF on the Windows clipboard. Keep every other byte significant.
+  const clipboard=await page.evaluate(()=>navigator.clipboard.readText());
+  assert.equal(process.platform==='win32'?clipboard.replaceAll('\r\n','\n'):clipboard,output,'copy keeps the exact original text');
   await page.goto(new URL('/#activity',page.url()).href);
   const row=page.locator('#content details.source').first();await row.locator('summary').click();
   await check(row);
