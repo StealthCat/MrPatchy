@@ -69,3 +69,55 @@ def test_collection_deadline_and_revision():
         receipt = app_probes.collect(SimpleNamespace(id='j'), SimpleNamespace(id='h'), probes,
                                      lambda *a, **kw: result(('web', True)))
         assert not app_probes.baseline_trusted(probes, receipt)
+
+
+@pytest.mark.parametrize('case', ['fresh', 'old', 'future', 'reversed', 'wrong_host', 'wrong_job',
+                                  'missing', 'changed', 'removed', 'empty', 'regressed', 'unavailable',
+                                  'no_probes', 'preexisting', 'optional'])
+def test_rollout_checks_predecessor_at_installation(admin, monkeypatch, case):
+    from app.db import Setting
+    definitions = [] if case == 'no_probes' else [probe(required=case != 'optional')]
+    seed('canary', definitions)
+    seed('next', [])
+    ok = case != 'preexisting'
+    run(monkeypatch, 'canary', [result(('web', ok)), result(('web', ok))] if definitions else [])
+    with Session() as s:
+        previous = s.get(Job, 'canary-job')
+        assert previous.state == 'complete'
+        job = s.get(Job, 'next-job')
+        job.payload = {**job.payload, '_depends_on': [previous.id]}
+        if definitions:
+            payload = dict(previous.payload)
+            before, after = dict(payload['_probes_before']), dict(payload['_probes_after'])
+            if case in ('old', 'optional'):
+                before['received_at'] -= 601
+                after['received_at'] -= 600
+            if case == 'future':
+                after['received_at'] += 600
+            if case == 'reversed':
+                before['received_at'] += 2
+            if case == 'wrong_job':
+                after['job_id'] = job.id
+            if case == 'wrong_host':
+                before['host_id'] = job.host_id
+            if case == 'empty':
+                after['results'] = []
+            if case == 'unavailable':
+                after['results'] = [{'name':'web', 'ok':False, 'detail':'timeout'}]
+            if case == 'regressed':
+                after['results'] = result(('web', False))['results']
+            if case in ('changed', 'removed'):
+                setting = s.get(Setting, app_probes.key(previous.host_id))
+                setting.value = {'probes':app_probes.normalize([probe(port=9)]) if case == 'changed' else []}
+            previous.payload = {**payload, '_probes_before':before, '_probes_after':after}
+            if case == 'missing':
+                previous.payload = {k:v for k,v in previous.payload.items() if k != '_probes_after'}
+        s.commit()
+    calls = run(monkeypatch, 'next', [])
+    with Session() as s:
+        following = s.get(Job, 'next-job')
+        if case in ('fresh', 'no_probes', 'preexisting', 'optional'):
+            assert following.state == 'complete' and calls.count('patch') == 1
+        else:
+            assert 'patch' not in calls and 'protected-patch' not in calls
+            assert following.state == 'failed' and 'Previous rollout' in following.output

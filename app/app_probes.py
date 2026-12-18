@@ -139,3 +139,35 @@ def comparison(probes,before,after):
             'recovered_probes':[n for n in required if valid and not previous[n][0] and current[n][0]],
             'details':{n:current[n][1] for n in new+pre+unavailable},'unavailable_required':unavailable,
             'baseline_valid':valid,'passed':valid and not new and not unavailable}
+
+
+def require_rollout_evidence(session, job):
+    """Recheck the immediate predecessor after queue, window and preflight delays."""
+    from .db import Job
+
+    for identifier in job.payload.get('_depends_on', []):
+        previous = session.get(Job, identifier, populate_existing=True)
+        if not previous or previous.action != 'patch' or previous.state != 'complete':
+            raise ValueError('Previous rollout job is no longer complete. Review the rollout before retrying.')
+        setting = session.get(Setting, key(previous.host_id), populate_existing=True)
+        try:
+            probes = normalize(setting.value['probes']) if setting else []
+        except (KeyError, TypeError, ValueError):
+            raise ValueError('Previous rollout probe configuration is invalid. Review the probes before retrying.') from None
+        before = previous.payload.get('_probes_before')
+        after = previous.payload.get('_probes_after')
+        if not probes and before is None and after is None:
+            continue
+        expected = revision(probes)
+        for receipt in (before, after):
+            if (not isinstance(receipt, dict) or receipt.get('job_id') != previous.id
+                    or receipt.get('host_id') != previous.host_id or receipt.get('revision') != expected):
+                raise ValueError('Previous rollout probe evidence is missing or changed. Review the previous server and resubmit.')
+        if not any(p['required'] for p in probes):
+            continue
+        start, end = before.get('received_at'), after.get('received_at')
+        if (type(start) not in (int, float) or type(end) not in (int, float)
+                or not 0 < start <= end <= time.time() <= end + BASELINE_SECONDS):
+            raise ValueError('Previous rollout probe evidence is stale or incorrectly dated. Review the previous server and resubmit.')
+        if not comparison(probes, before, after)['passed']:
+            raise ValueError('Previous rollout application probes failed or are unavailable. Review the previous server and resubmit.')

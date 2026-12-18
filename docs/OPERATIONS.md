@@ -131,6 +131,15 @@ Administrators can review loopback application probes per server (`GET`/`PUT /ap
 
 For ordinary patch jobs that belong to a rollout (`_depends_on`), the worker collects a probe baseline before any package change and again afterwards, next to the failed-unit comparison. A baseline that cannot be collected stops the job before packages change. Afterwards, a required probe that was healthy and is not now stops the rollout; probes that were already failing are reported as pre-existing and do not. A missing, duplicated, malformed or timed-out required result stops advancement even when that probe was already failing. A known continuing failure requires a usable second observation. The controller discards a sample taking over 200 seconds and refuses to start installation more than five minutes after starting baseline collection. Job evidence binds each result to the job, server, controller receipt time and digest of the reviewed definitions. The controller stores only reviewed probe names, boolean outcomes and a fixed diagnostic vocabulary. Ordinary patches flag unavailable required observations for review. A failing probe never starts a rollback or reboot, and recovery-required holds and approvals are unchanged. Servers with no probes behave exactly as before; targets whose helpers predate this action fail the baseline and need the helper upgrade first.
 
+Before each subsequent installation, the worker checks the completed predecessor's
+probe receipts against its job ID, server and current reviewed definitions.
+If required probes exist, the post-change result must be at most five minutes
+old by controller receipt time. A future time, reversed order, missing evidence
+or a configuration change stops the next installation. Waiting for a window
+can therefore require a new review. Check the previous server's health and
+resubmit only the remaining servers. This check does not re-run a probe,
+roll back a completed server or convert an existing failure into a success.
+
 ## Ticket and SIEM delivery
 
 Administrators can open **Operations → Ticket and SIEM fields**, choose an

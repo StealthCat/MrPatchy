@@ -961,6 +961,7 @@ def execute_locked(job_id):
                     freeze_reviews.before_change(s,job)
                     if job.action=='patch':
                         validate_patch(s,h,job.payload['packages'])
+                        app_probes.require_rollout_evidence(s,job)
                         if probes and not 0<=time.monotonic()-probe_started<=app_probes.BASELINE_SECONDS:
                             raise ValueError('Application probe baseline expired before installation. Submit a new patch review.')
                 # Preflight refusal is still a known, unsubmitted operation.
