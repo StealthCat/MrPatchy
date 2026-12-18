@@ -354,8 +354,18 @@ def test_compliance_page_uses_only_current_saved_evidence(admin, monkeypatch):
     assert page['host_counts']['noncompliant'] == page['host_counts']['stale_unknown'] == 1
     assert sum(page['device_counts'].values()) == page['device_counts']['noncompliant'] == 1
     assert 'internal-device-id' not in str(page)
+    assert page['format'] == 'mrpatchy.firmware-compliance-page.v1'
+    assert page['limit'] == 20 and page['offset'] == 0
+    assert admin.get(url).json()['page_revision'] == page['page_revision']
+    with Session() as s:
+        s.get(Host, OTHER).lifecycle_revision = 'fresh-enrollment'
+        s.commit()
+    rebound = admin.get(url).json()
+    assert rebound['items'] == page['items']
+    assert rebound['page_revision'] != page['page_revision']
     first = admin.get(url,params={'limit':1}).json()
     assert first['more'] and first['complete']
+    assert first['page_revision'] != rebound['page_revision']
     assert admin.get(url,params={'limit':1,'offset':1}).json()['items'][0]['reason'] == 'not_collected'
     layers.append({'scope':'device_class','device_class':'nvme','policy':{'min_version':'3.0'}})
     assert save(admin,layers,page['policy_revision']).status_code == 200

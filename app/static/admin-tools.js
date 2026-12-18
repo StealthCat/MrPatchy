@@ -106,10 +106,7 @@ const AdminTools=(()=>{
       const report=await api(url(data.offset,size));
       if(revision!==modalRevision||!download.isConnected)return;
       if(report.query.version!==data.query.version||report.group_revision!==data.group_revision)throw Error('Query or group changed. Run it again before exporting.');
-      const href=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
-      const link=document.createElement('a');link.href=href;
-      link.download='mrpatchy-query-v'+report.query.version+'-offset-'+report.offset+'-'+Math.floor(report.as_of)+'.json';
-      document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(href),1000);
+      PatchyUI.downloadReport(report,'mrpatchy-query-v'+report.query.version+'-offset-'+report.offset+'-'+Math.floor(report.as_of)+'.json');
      }catch(error){if(revision===modalRevision)toast(error.message);}
      finally{download.disabled=false;}
     };

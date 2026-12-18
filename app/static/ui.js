@@ -154,5 +154,12 @@ window.PatchyUI=(()=>{
    status.textContent='Copy failed. Select the text and copy it manually.';
   }
  });
- return {esc,icon,mascot,portrait,heading,empty,error,loading,enrollment,pages,sectionNavigation,endpoint,upgradeBadge,upgradeLabel,upgradeOption,upgradeState,upgradeRoute,commandOutput};
+ function downloadReport(report,filename){
+  const href=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
+  const link=document.createElement('a');
+  link.href=href;link.download=filename;
+  try{document.body.append(link);link.click();}
+  finally{link.remove();setTimeout(()=>URL.revokeObjectURL(href),1000);}
+ }
+ return {downloadReport,esc,icon,mascot,portrait,heading,empty,error,loading,enrollment,pages,sectionNavigation,endpoint,upgradeBadge,upgradeLabel,upgradeOption,upgradeState,upgradeRoute,commandOutput};
 })();

@@ -178,6 +178,21 @@ module.exports=async page=>{
   const assessment=body.locator('#firmware-assessment');
   await assessment.getByText(/servers assessed on this page/).waitFor();
   assert.match(await assessment.innerText(),/stale unknown/);
+  const exportPage=assessment.getByRole('button',{name:'Download page as JSON'});
+  const [file]=await Promise.all([page.waitForEvent('download'),exportPage.click()]);
+  assert.match(file.suggestedFilename(),/^mrpatchy-firmware-offset-0-\d+\.json$/);
+  const exported=JSON.parse(await require('node:fs/promises').readFile(await file.path(),'utf8'));
+  assert.equal(exported.format,'mrpatchy.firmware-compliance-page.v1');
+  assert.equal(exported.authorizes_firmware_operation,false);
+  assert.ok(exported.host_counts.stale_unknown>0);
+  assert.ok(exported.items.some(item=>item.host_id===id));
+  const policyPath='**/api/firmware/compliance?*';
+  const changed=route=>route.fulfill({json:{...exported,page_revision:'changed'}});
+  await page.route(policyPath,changed);
+  try{
+   await exportPage.click();
+   await assessment.getByText(/evidence changed/).waitFor();
+  }finally{await page.unroute(policyPath,changed);}
   assert.equal(calls,2);
   const changes=[],schedule='**/api/hosts/*/firmware/daily';
   await page.route(schedule,route=>{

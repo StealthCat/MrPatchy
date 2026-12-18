@@ -319,5 +319,8 @@ def compliance_page(session, offset, limit):
         reports.append({'host_id': host.id, 'category': report['category'],
                         'devices': [{'category': d['category']} for d in report['devices']]})
     result = compliance.fleet_report(reports, [h.id for h in hosts[:limit]])
-    return {**result, 'items': items, 'offset': offset, 'more': len(hosts) > limit,
-            'evaluated_at': now, 'policy_revision': revision}
+    page = {**result, 'items': items, 'offset': offset, 'limit': limit, 'more': len(hosts) > limit,
+            'policy_revision': revision, 'format': 'mrpatchy.firmware-compliance-page.v1'}
+    # Bind the reviewed page to its enrollments without disclosing transport identity.
+    binding = json.dumps([page, [scope(h) for h in hosts[:limit]]], sort_keys=True)
+    return {**page, 'evaluated_at': now, 'page_revision': hashlib.sha256(binding.encode()).hexdigest()}

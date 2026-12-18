@@ -18,7 +18,8 @@ async function fleetFirmware(offset=0){
   assess.onclick=async()=>{
    assess.disabled=true;output.textContent='Checking saved inventory…';
    try{
-    const report=await api('/firmware/compliance?limit=20&offset='+offset);
+    const url='/firmware/compliance?limit=20&offset='+offset;
+    const report=await api(url);
     if(!request.active()||!output.isConnected)return;
     if(report.items.length!==page.items.length||report.items.some((r,i)=>r.host_id!==page.items[i].host_id)){
      output.textContent='The server list changed. Reopen Fleet firmware to check the current page.';
@@ -30,10 +31,28 @@ async function fleetFirmware(offset=0){
      <p>${report.coverage.reported} of ${report.coverage.expected} servers assessed on this page. Unassessed servers count as unknown.</p>
      <p>Servers · ${counts(report.host_counts)}</p><p>Devices · ${counts(report.device_counts)}</p>
      <p class="help">Uses saved versions and current policies. Review class-specific rules in View saved. This check grants no permission to install firmware.</p>
+     <button data-export-policy>Download page as JSON</button>
+     <p class="help">Includes server names, IDs and policy results for this page only.</p>
+     <p role="status" data-export-message></p>
      ${report.items.map(r=>`<details><summary>${esc(r.name)} · ${label(r.category)}</summary>
       ${r.reason?'<p>'+label(r.reason)+'</p>':''}
       ${r.collected?'<p>Observed · '+date(r.collected)+'</p>':''}
       <p>Devices · ${counts(r.device_counts)}</p></details>`).join('')}</section>`;
+    const download=output.querySelector('[data-export-policy]'),message=output.querySelector('[data-export-message]');
+    download.onclick=async()=>{
+     download.disabled=true;message.textContent='Checking the current page…';
+     try{
+      const fresh=await api(url);
+      if(!request.active()||!download.isConnected)return;
+      if(!report.page_revision||fresh.page_revision!==report.page_revision){
+       message.textContent='The policy or server evidence changed. Check this page again before downloading.';
+       return;
+      }
+      PatchyUI.downloadReport(fresh,'mrpatchy-firmware-offset-'+offset+'-'+Math.floor(fresh.evaluated_at)+'.json');
+      message.textContent='Download requested.';
+     }catch(error){if(request.active())message.textContent='Unable to export. Check this page again.';}
+     finally{download.disabled=false;}
+    };
    }catch(error){if(request.active())output.textContent=error.message;}
    finally{assess.disabled=false;}
   };
