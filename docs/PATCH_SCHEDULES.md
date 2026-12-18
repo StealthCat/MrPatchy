@@ -50,7 +50,7 @@ The scheduler evaluates every 30 seconds, but it cannot discover updates faster 
 
 An urgency run gets the same start-window length as the regular schedule, measured from when that urgent run is created. Without the explicit bypass, it waits for the server's maintenance window and is skipped if none opens in time. Urgent events appear on the calendar only once updates have triggered a run; they are not predicted future vulnerabilities.
 
-Each unchanged eligible urgent package/version/discovery-time batch is attempted once per approved schedule revision. Failed, cancelled, blocked or skipped urgent batches are not repeatedly requeued. Investigate Activity, then patch manually or review and save the schedule to authorize a new attempt. A changed eligible batch can create a new run. Regular patching has a new opportunity at its next recurrence.
+Each unchanged eligible urgent package/version/discovery-time batch is attempted once per approved schedule revision. Failed, cancelled or blocked urgent batches are not requeued. A batch whose start window expired before a patch job was queued is attempted again only once the server is online with fresh telemetry, has no integrity findings, change freeze, closed maintenance window, operation or response hold, and has no other queued or running work. Investigate Activity, then patch manually or review and save the schedule to authorize a new attempt. A changed eligible batch can create a new run. Regular patching has a new opportunity at its next recurrence.
 
 ## Execution and safety
 

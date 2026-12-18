@@ -281,6 +281,34 @@ def test_urgent_run_skipped_outside_window_is_reissued_when_window_opens(fleet):
     assert len(runs())==before+len(fresh)
 
 
+def test_urgent_run_is_not_reissued_while_server_is_held_or_busy(fleet):
+    from app import notifications
+    from sqlalchemy import func
+    with Session() as s:
+        row=s.get(sched.PatchSchedule,'schedule')
+        row.policy=policy(enabled=True,approved=True,frequency='monthly',month_day=28,window_minutes=15,
+                          critical={'enabled':True,'after_minutes':0,'bypass_window':True})
+        for p in s.scalars(select(Package)):p.priority='critical'
+        s.add(Job(id='held',host_id='alpha',action='patch',state='recovery_required',payload={}))
+        s.add(Job(id='waiting',host_id='beta',action='repair',state='queued',payload={}))
+        s.commit()
+    def ticks(start,seconds):
+        for step in range(0,seconds,30):
+            with Session() as s:
+                for h in s.scalars(select(Host)):h.last_seen=start+step
+                s.commit()
+            sched.tick(start+step)
+    ticks(fleet,2*3600)
+    assert len(runs())==2 and all(r.state=='skipped' and not r.job_id for r in runs())
+    with Session() as s:
+        assert s.scalar(select(func.count()).select_from(notifications.NotificationEvent).where(
+            notifications.NotificationEvent.kind=='missed-window'))==2
+        s.get(Job,'held').state='interrupted';s.get(Job,'waiting').state='cancelled';s.commit()
+    ticks(fleet+2*3600,60)
+    fresh=[r for r in runs() if r.state!='skipped']
+    assert len(runs())==4 and sorted(r.host_id for r in fresh)==['alpha','beta'] and all(r.state=='refreshing' for r in fresh)
+
+
 def test_urgent_failed_batch_is_not_reissued(fleet,monkeypatch):
     monkeypatch.setattr(worker.time,'time',lambda:fleet)
     with Session() as s:

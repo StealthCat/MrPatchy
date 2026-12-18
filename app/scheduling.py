@@ -259,10 +259,19 @@ class TickCache:
                                    Job.state.in_(('queued', 'running'))).distinct()))
 
 
+def held_or_busy(s, host_id, now):
+    """The gates advance() waits on that tick()'s urgent readiness does not cover: holds and existing work."""
+    return operations.host_quarantined(s, host_id) or s.scalar(select(Job.id).where(
+        Job.host_id == host_id, patch_blocker(s, now), Job.action != 'refresh').limit(1)) is not None
+
+
 def add_run(s, schedule, host, trigger, due, key, reissue=False, known=None):
     attempt = 0
     identity = run_identity(schedule, host.id, trigger, key)
     existing = known.get(identity) if known is not None else s.get(PatchRun, identity)
+    # A fresh attempt on a held or busy server could only wait and expire again (#3356).
+    if reissue and existing and existing.state == 'skipped' and not existing.job_id and held_or_busy(s, host.id, due):
+        reissue = False
     # An urgent run that expired without ever queuing a patch job never executed; once gates allow, issue a fresh attempt.
     while reissue and existing and existing.state == 'skipped' and not existing.job_id:
         attempt += 1
