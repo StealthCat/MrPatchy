@@ -2722,6 +2722,13 @@ def repository_backups(host_id:str,user=Depends(admin_user)):
         except host_lifecycle.Busy:raise
         except Exception as e: raise HTTPException(502,str(e)[:1000])
 
+@app.get('/api/firmware/compliance')
+def firmware_compliance_page(offset:int=Query(0,ge=0),limit:int=Query(20,ge=1,le=20),user=Depends(admin_user)):
+    from . import firmware_evidence
+    with Session() as s:
+        return firmware_evidence.compliance_page(s,offset,limit)
+
+
 @app.get('/api/firmware/inventory')
 def firmware_fleet(offset:int=Query(0,ge=0),limit:int=Query(25,ge=1,le=100),user=Depends(admin_user)):
     from . import firmware_evidence

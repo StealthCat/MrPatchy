@@ -244,3 +244,52 @@ def snapshot(session, host):
         except ValueError:
             result['policy_review'] = None
     return result
+
+
+def compliance_page(session, offset, limit):
+    """One saved-inventory page. Never infer a class or carry stale devices into totals."""
+    from . import firmware_compliance as compliance, firmware_policy_store as store
+    now = time.time()
+    revision = store.revision(session)
+    try:
+        layers = store.load(session)
+    except ValueError:
+        layers = None
+    hosts = session.scalars(select(Host).where(Host.enabled.is_(True), Host.deleted_at == 0)
+        .options(load_only(Host.id, Host.name, Host.lifecycle_revision, Host.address, Host.port, Host.fingerprint))
+        .order_by(Host.name, Host.id).offset(offset).limit(limit + 1)).all()
+    items, reports = [], []
+    for host in hosts[:limit]:
+        # Keep only a single snapshot in memory while building compact totals.
+        row = session.get(HostFirmware, host.id)
+        info = describe(host, row, now)
+        item = {'host_id': host.id, 'name': host.name, 'collected': info['collected'],
+                'category': 'stale_unknown', 'reason': None, 'device_counts': {}}
+        items.append(item)
+        if info['stale']:
+            item['reason'] = 'snapshot_expired' if info['outcome'] == 'ok' else info['outcome']
+            continue
+        if layers is None:
+            item['reason'] = 'invalid_policy'
+            continue
+        context = review_context(host, row, layers, revision, now)
+        if not context or row.evidence.get('missing_since_previous'):
+            item['reason'] = 'incomplete_inventory'
+            continue
+        if context['classes']:
+            item['reason'] = 'device_class_review_required'
+            continue
+        preview = store.preview(layers, host.id, None, None, now)
+        policy = preview['effective'] if preview['layers_applied'] else None
+        collection = row.evidence['classification']
+        policies = {device['device_id']: policy for device in collection['devices']}
+        report = compliance.evaluate_host(host.id, collection, policies, now, observed_at=row.collected)
+        if not report['devices']:
+            item['reason'] = 'incomplete_inventory'
+            continue
+        item.update(category=report['category'], device_counts=report['device_counts'])
+        reports.append({'host_id': host.id, 'category': report['category'],
+                        'devices': [{'category': d['category']} for d in report['devices']]})
+    result = compliance.fleet_report(reports, [h.id for h in hosts[:limit]])
+    return {**result, 'items': items, 'offset': offset, 'more': len(hosts) > limit,
+            'evaluated_at': now, 'policy_revision': revision}

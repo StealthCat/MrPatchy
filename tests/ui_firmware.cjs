@@ -174,6 +174,11 @@ module.exports=async page=>{
   await page.locator('#fleet-firmware').click();
   await body.getByText(/not collected/).waitFor();
   assert(await body.getByText('View saved').isDisabled());
+  await body.getByText('Check policy on this page',{exact:true}).click();
+  const assessment=body.locator('#firmware-assessment');
+  await assessment.getByText(/servers assessed on this page/).waitFor();
+  assert.match(await assessment.innerText(),/stale unknown/);
+  assert.equal(calls,2);
   const changes=[],schedule='**/api/hosts/*/firmware/daily';
   await page.route(schedule,route=>{
    const data=route.request().postDataJSON();
