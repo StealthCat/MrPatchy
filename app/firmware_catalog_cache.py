@@ -173,6 +173,45 @@ def load(directory, *, source, trust_revision, name, pins, expected, max_age):
         return metadata, {'status':'checked', 'receipt':expected, 'age_seconds':int(age), **header}
 
 
+def compare_artifact(artifact_path, *, release_id, release_version, target_guid, **options):
+    """Check one local file against the exact catalog receipt, without staging it."""
+    from . import firmware_catalog_releases as releases
+    from .firmware_bundle import MAX_MEMBER_SIZE, MAX_TEXT
+
+    _require(isinstance(release_id, str) and 0 < len(release_id) <= MAX_TEXT and
+             release_id.isprintable() and release_id == release_id.strip(), 'invalid_release_id')
+    _require(isinstance(release_version, str) and releases.VERSION.fullmatch(release_version),
+             'invalid_release_version')
+    _require(isinstance(target_guid, str) and releases.GUID.fullmatch(target_guid), 'invalid_target')
+    digest = hashlib.sha256()
+    with os.fdopen(os.open(artifact_path, READ), 'rb') as stream:
+        before = os.fstat(stream.fileno())
+        _require(stat.S_ISREG(before.st_mode), 'not_regular')
+        _require(0 < before.st_size <= MAX_MEMBER_SIZE, 'artifact_size_limit')
+        remaining = before.st_size
+        while remaining:
+            chunk = stream.read(min(remaining, 1024 * 1024))
+            _require(chunk, 'artifact_changed')
+            digest.update(chunk)
+            remaining -= len(chunk)
+        after = os.fstat(stream.fileno())
+        _require(not stream.read(1) and before.st_size == after.st_size and
+                 before.st_mtime_ns == after.st_mtime_ns and before.st_ctime_ns == after.st_ctime_ns,
+                 'artifact_changed')
+    # Revalidate the catalog after the potentially long file read. Do not reopen
+    # either input to report the evidence, or disclose the operator's local path.
+    raw, checked = load(**options)
+    item = {'release_id':release_id, 'release_version':release_version,
+            'sha256':digest.hexdigest(), 'size':before.st_size}
+    result = releases.compare(raw, [dict(item, path='artifact')], target_guid)
+    _require(result['status'] != 'invalid_metadata', 'invalid_metadata')
+    match, = result['artifacts']
+    _require(match['status'] == 'matched', match['status'])
+    return {'status':'matched', 'catalog':checked, 'artifact':item, 'target_guid':result['target_guid'],
+            'firmware_requirements':match['firmware_requirements'], 'other_requirements':match['other_requirements'],
+            'requirements_evaluated':False, 'staging_authorized':False, 'authorizes_installation':False}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory')
@@ -185,13 +224,20 @@ def main():
     write.add_argument('catalog_path')
     write.add_argument('--expected')
     check = commands.add_parser('check')
-    check.add_argument('--expected', required=True)
-    check.add_argument('--max-age', required=True, type=int)
+    compare = commands.add_parser('compare', help='Compare a firmware file with a signed catalog release')
+    compare.add_argument('artifact_path')
+    for option in ('release-id', 'release-version', 'target-guid'):
+        compare.add_argument('--'+option, required=True)
+    for command in (check, compare):
+        command.add_argument('--expected', required=True)
+        command.add_argument('--max-age', required=True, type=int)
     options = vars(parser.parse_args())
     command = options.pop('command')
     try:
         if command == 'store':
             result = store(**options)
+        elif command == 'compare':
+            result = compare_artifact(**options)
         else:
             _, result = load(**options)
     except Rejected as error:

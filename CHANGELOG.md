@@ -1,3 +1,7 @@
+## 1.353.13 — 2026-12-18
+
+1. [PR #3467](https://github.com/StealthCat/MrPatchy/pull/3467) — Compare a local firmware artifact with a verified offline catalog.
+
 ## 1.353.12 — 2026-12-18
 
 1. [PR #3465](https://github.com/StealthCat/MrPatchy/pull/3465) — Check delayed integration versions against the verified merge base.

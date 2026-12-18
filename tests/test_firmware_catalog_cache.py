@@ -145,3 +145,92 @@ def test_dual_signed_replacement_requires_both_signers(slot, signing):
     opts['pins'].pop()
     with pytest.raises(cache.Rejected, match='signer_count_mismatch'):
         cache.load(args[0], **opts, expected=first['receipt'], max_age=600)
+
+
+def test_compare_signed_catalog_file(slot, signing, monkeypatch, capsys):
+    from tests.test_firmware_bundle import FW
+    from tests.test_firmware_catalog_releases import XML, TARGET
+
+    args, opts = slot
+    folder, metadata, signature = args
+    metadata.write_bytes(XML.encode())
+    signature.write_bytes(signing[1](metadata.read_bytes()))
+    receipt = cache.store(*args, **opts)['receipt']
+    artifact = folder.parent/'private-name.cab'
+    artifact.write_bytes(FW)
+    argv = ['cache', str(folder), '--source', 'mirror', '--trust-revision', 'v1', '--name', 'firmware.xml',
+            '--metadata-signer', str(signing[0]), 'compare', str(artifact), '--expected', receipt,
+            '--max-age', '600', '--release-id', 'acme-1.2', '--release-version', '1.2', '--target-guid', TARGET]
+    monkeypatch.setattr(sys, 'argv', argv)
+    assert cache.main() == 0
+    output = capsys.readouterr().out
+    report = json.loads(output)
+    assert 'private-name' not in output and report['catalog']['receipt'] == receipt
+    assert report['status'] == 'matched' and report['target_guid'] == TARGET
+    assert not report['authorizes_installation'] and not report['staging_authorized']
+    assert report['firmware_requirements'] and not report['requirements_evaluated']
+    artifact.write_bytes(FW+b'x')
+    assert cache.main() == 1
+    assert json.loads(capsys.readouterr().out)['reason'] == 'unconfirmed_container'
+    artifact.write_bytes(FW)
+    argv[argv.index(receipt)] = 'a'*64
+    assert cache.main() == 1
+    assert json.loads(capsys.readouterr().out)['reason'] == 'receipt_mismatch'
+    argv[argv.index('a'*64)] = receipt
+    argv[argv.index(str(signing[0]))] = str(signing[2])
+    assert cache.main() == 1
+    assert json.loads(capsys.readouterr().out)['status'] == 'rejected'
+    assert sorted(folder.iterdir()) == [folder/cache.CURRENT]
+
+
+@pytest.mark.parametrize('change,reason', [
+    ('none', None), ('file', 'unconfirmed_container'), ('empty', 'artifact_size_limit'),
+    ('too_large', 'artifact_size_limit'), ('version', 'version_mismatch'), ('release', 'missing_release'),
+    ('target', 'target_mismatch'), ('xml', 'invalid_metadata'), ('invalid_target', 'invalid_target'),
+    ('invalid_release', 'invalid_release_id'), ('invalid_version', 'invalid_release_version'),
+])
+def test_compare_observed_file(tmp_path, monkeypatch, change, reason):
+    from tests.test_firmware_bundle import FW, sha
+    from tests.test_firmware_catalog_releases import XML, TARGET, OTHER
+    from app import firmware_bundle
+
+    path = tmp_path/'file.cab'
+    path.write_bytes(b'' if change == 'empty' else FW+b'1' if change == 'file' else FW)
+    if change == 'too_large':
+        monkeypatch.setattr(firmware_bundle, 'MAX_MEMBER_SIZE', len(FW)-1)
+    raw = b'bad' if change == 'xml' else XML.encode()
+    monkeypatch.setattr(cache, 'load', lambda **kw: (raw, {'receipt':kw['expected']}))
+    opts = dict(release_id={'invalid_release':' ', 'release':'other'}.get(change, 'acme-1.2'),
+                release_version={'invalid_version':'1\n2', 'version':'1.3'}.get(change, '1.2'),
+                target_guid={'target':OTHER, 'invalid_target':'bad'}.get(change, TARGET), expected='proof')
+    if reason:
+        with pytest.raises(cache.Rejected, match=reason):
+            cache.compare_artifact(path, **opts)
+    else:
+        result = cache.compare_artifact(path, **opts)
+        assert result['artifact']['sha256'] == sha(FW)
+        assert result['catalog']['receipt'] == 'proof'
+        assert result['status'] == 'matched' and result['artifact']['size'] == len(FW)
+
+
+def test_compare_refuses_changed_or_linked_input_before_catalog_access(tmp_path, monkeypatch):
+    from tests.test_firmware_catalog_releases import TARGET
+    path = tmp_path/'firmware.cab'
+    path.write_bytes(b'firmware')
+    link = tmp_path/'link.cab'
+    link.symlink_to(path)
+    opts = dict(release_id='acme-1.2', release_version='1.2', target_guid=TARGET)
+    monkeypatch.setattr(cache, 'load', lambda **kw: pytest.fail('unexpected catalog access'))
+    with pytest.raises(OSError):
+        cache.compare_artifact(link, **opts)
+    digest = cache.hashlib.sha256()
+
+    class GrowingFile:
+        def update(self, data):
+            digest.update(data)
+            with path.open('ab') as stream:
+                stream.write(b'x')
+
+    monkeypatch.setattr(cache.hashlib, 'sha256', GrowingFile)
+    with pytest.raises(cache.Rejected, match='artifact_changed'):
+        cache.compare_artifact(path, **opts)
