@@ -2770,12 +2770,15 @@ def firmware_daily(host_id:str,body:FirmwareDaily,user=Depends(admin_user)):
 
 
 @app.get('/api/hosts/{host_id}/firmware/history')
-def firmware_history(host_id:str,observation_id:int|None=Query(None,ge=1,le=2147483647),user=Depends(admin_user)):
+def firmware_history(host_id:str,observation_id:int|None=Query(None,ge=1,le=2147483647),
+                     search:str=Query('',max_length=256),user=Depends(admin_user)):
     from . import firmware_evidence
     with Session() as s:
         host=host_or_404(s,host_id)
         if not host_lifecycle.active(host):raise HTTPException(409,'Server management is disabled or deleted')
-        result=firmware_evidence.history(s,host,observation_id)
+        if observation_id is not None and search.strip():
+            raise HTTPException(422,'Choose an observation or search history separately.')
+        result=firmware_evidence.history(s,host,observation_id,search.strip())
         if result is None:raise HTTPException(404,'Firmware observation unavailable')
         return result
 
