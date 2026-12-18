@@ -1,3 +1,7 @@
+## 1.341.0 — 2026-12-18
+
+1. [PR #3385](https://github.com/StealthCat/MrPatchy/pull/3385) — Review and edit firmware version and reboot rules in Fleet firmware.
+
 ## 1.340.0 — 2026-12-18
 
 1. [PR #3377](https://github.com/StealthCat/MrPatchy/pull/3377) — Warn administrators when enabled patch schedules conflict with server recovery permissions or maintenance windows.
