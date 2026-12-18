@@ -24,7 +24,7 @@ def inspect(monkeypatch, output):
 @pytest.mark.parametrize('prefix,origin', [('/usr/lib', 'vendor'), ('/lib', 'vendor'), ('/etc', 'local'),
                                            ('/run', 'runtime'), ('/opt/private', 'unknown')])
 def test_manager_state_independent_of_local_links(monkeypatch, prefix, origin):
-    assert agent.RUNIT_UNIT_VALUES == persistence.RUNIT_UNIT_VALUES
+    assert agent.STARTUP_UNIT_VALUES == persistence.STARTUP_UNIT_VALUES
     unit = inspect(monkeypatch, OUTPUT.replace('/usr/lib', prefix))
     assert unit == {'load': 'loaded', 'active': 'active', 'enabled': 'enabled', 'origin': origin}
     data = dict(inventory(debian()), runit_runtime={'pid1': 'systemd'}, runit_unit=unit)
