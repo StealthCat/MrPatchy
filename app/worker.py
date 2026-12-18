@@ -321,6 +321,8 @@ def behavior_evidence(p):
     evidence={'executable':p['executable'],'sha256':p['sha256'],'uid':p['uid'],'network_namespace':p.get('network_namespace'),'provenance':p.get('provenance',[]),'capture':p.get('capture','sample'),'connections':[json.loads(c) for c in connections]}
     if p.get('capture')=='ebpf' or 'identity_verified' in p:
         evidence['identity_verified']=p.get('identity_verified') is True
+    # The collector reduces the connection list of a record too large to spool; never present it as complete.
+    if type(p.get('connections_omitted')) is int and p['connections_omitted']>0:evidence['connections_truncated']=True
     identity=p.get('process_identity')
     positive=('pid','pid_namespace','proc_device','proc_inode')
     if isinstance(identity,dict) and set(identity)=={*positive,'start_ticks','boot_id'} and all(type(identity[key]) is int and identity[key]>0 for key in positive) and type(identity['start_ticks']) is int and identity['start_ticks']>=0 and isinstance(identity['boot_id'],str) and re.fullmatch('[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',identity['boot_id']):
