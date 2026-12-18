@@ -161,21 +161,29 @@ AI_PRICING_CATALOG_WARNING_SECONDS=7*86400
 AI_PRICING_CATALOG_SUBJECT='bundled-public-prices'
 
 def _pricing_catalog_alert(s,cfg,record,now):
-    """Publish safe controller-wide lifecycle state for capped AI pricing."""
+    """Publish safe controller-wide lifecycle state for AI pricing that admission depends on."""
     capped=cfg['ai_enabled'] and cfg['ai_control_mode'] in ai_pricing.CAP_MODES
-    # Read the stored catalog only when a capped alert is possible or an existing
-    # notice needs its resolution metadata, so uncapped sweeps add no catalog reads.
-    status=ai_pricing.catalog_status(now) if capped else None
-    warning=capped and status['state']=='fresh' and now>=status['expires_at']-AI_PRICING_CATALOG_WARNING_SECONDS
-    unavailable=capped and status['state'] in ('expired','not_yet_valid')
+    # A live model override is refused while the catalog is unusable, in every
+    # control mode. Without a cap nothing else reports that hold (#3430).
+    routed=False
+    if cfg['ai_enabled'] and not capped:
+        from . import ai_connection_inventory
+        active=ai_connection_inventory.active_routes(s)
+        routed=isinstance(active,dict) and bool(active.get('overrides'))
+    # Read the stored catalog only when an alert is possible or an existing notice
+    # needs its resolution metadata, so other uncapped sweeps add no catalog reads.
+    watched=capped or routed
+    status=ai_pricing.catalog_status(now) if watched else None
+    warning=watched and status['state']=='fresh' and now>=status['expires_at']-AI_PRICING_CATALOG_WARNING_SECONDS
+    unavailable=watched and status['state'] in ('expired','not_yet_valid')
     if warning or unavailable:
         expiry=datetime.datetime.fromtimestamp(status['expires_at'],datetime.timezone.utc).isoformat().replace('+00:00','Z')
         if warning:
             severity='medium'
-            message='AI public-price catalog '+status['version']+' expires at '+expiry+'. Re-confirm current prices in Settings or deploy a verified catalog update before capped AI admission stops.'
+            message='AI public-price catalog '+status['version']+' expires at '+expiry+'. Re-confirm current prices in Settings or deploy a verified catalog update before '+('capped AI admission stops.' if capped else 'AI use cases with a live model override stop.')
         else:
             severity='high'
-            message='AI public-price catalog '+status['version']+' is '+status['state'].replace('_',' ')+'. Capped AI admission is blocked until current prices are re-confirmed in Settings, a verified catalog update is deployed or the controller clock is corrected.'
+            message='AI public-price catalog '+status['version']+' is '+status['state'].replace('_',' ')+'. '+('Capped AI admission is blocked' if capped else 'AI use cases with a live model override send nothing')+' until current prices are re-confirmed in Settings, a verified catalog update is deployed or the controller clock is corrected.'
         record('controller','AI pricing catalog',message,reopen_on_change=True)
         notifications.publish(s,source='ai-budget',kind='pricing-catalog',subject_type='pricing-catalog',
             subject_id=AI_PRICING_CATALOG_SUBJECT,subject_revision=status['version']+':'+status['state']+':'+str(status['expires_at']),
@@ -344,11 +352,17 @@ def collect_alerts(now=None,observing_since=None):
         file_holds=first_by_host(Quarantine.id,Quarantine.hold==True)
         process_holds=first_by_host(ProcessResponse.id,ProcessResponse.hold==True)
         publication_holds=first_by_host(Publication.id,Publication.hold==True)
-        failed_counts={};recoveries={};overdue_hosts=set()
+        failed_counts={};recoveries={};overdue_hosts=set();unpatched=set()
         for start in range(0,len(ids),500):
             chunk=ids[start:start+500]
             failed_counts.update(s.execute(select(PatchRun.host_id,func.count()).where(PatchRun.host_id.in_(chunk),PatchRun.state.in_(('failed','blocked','skipped')),PatchRun.due>now-86400).group_by(PatchRun.host_id)).all())
             for owner,job_id in s.execute(select(Job.host_id,Job.id).where(Job.host_id.in_(chunk),Job.state=='recovery_required')):recoveries.setdefault(owner,[]).append(job_id)
+            # A run older than a day still needs attention until a later run or patch completes (#3366).
+            newest=(select(PatchRun.host_id,func.max(PatchRun.due).label('due')).where(PatchRun.host_id.in_(chunk),
+                PatchRun.state.in_(('failed','blocked','skipped','interrupted','recovery_required','complete','no_updates'))).group_by(PatchRun.host_id).subquery())
+            patched=dict(s.execute(select(Job.host_id,func.max(Job.created)).where(Job.host_id.in_(chunk),Job.action=='patch',Job.state=='complete').group_by(Job.host_id)).all())
+            unpatched.update(owner for owner,due in s.execute(select(PatchRun.host_id,PatchRun.due).join(newest,(newest.c.host_id==PatchRun.host_id)&(newest.c.due==PatchRun.due))
+                .where(PatchRun.state.in_(('failed','blocked','skipped')))) if due>patched.get(owner,0))
             overdue_hosts.update(s.scalars(select(Package.host_id).where(Package.host_id.in_(chunk),Package.candidate!='',Package.available_since>0,
                 Package.available_since<now- min(cfg['deadlines'].values())*3600).distinct()))
         settings={row.key:row for row in s.scalars(select(Setting).where(Setting.key.in_([prefix+owner for owner in ids for prefix in ('agent-status:','persistence-baseline:',os_upgrade.PREFIX,'execution-scan-policy:')])))} if ids else {}
@@ -388,7 +402,8 @@ def collect_alerts(now=None,observing_since=None):
             publication=publication_holds.get(host.id)
             if publication:record(host,'publication hold','Server changes paused for replacement publication '+publication+'. Verify the published inode and retained original, review service impact or record trusted-console recovery in Security.')
             failed_runs=failed_counts.get(host.id,0)
-            if failed_runs:record(host,'scheduled patching',str(failed_runs)+' scheduled run(s) failed, were blocked, or missed their start window in the last 24 hours. Review Patch schedules and Activity.')
+            if host.id in unpatched and failed_runs:record(host,'scheduled patching',str(failed_runs)+' scheduled run(s) failed, were blocked, or missed their start window in the last 24 hours. Review Patch schedules and Activity.')
+            elif host.id in unpatched:record(host,'scheduled patching','The most recent scheduled run failed, was blocked, or missed its start window, and no later run or package update has completed. Review Patch schedules and Activity.')
             recovery=recoveries.get(host.id,[])
             if recovery:record(host,'recovery',str(len(recovery))+' operation(s) require console recovery/reconciliation. See Activity: '+', '.join(recovery[:10]))
             if host.state=='enrolling':continue

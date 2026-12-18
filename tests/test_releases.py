@@ -330,8 +330,8 @@ def test_planner_freezes_ai_diff_and_configuration_hashes(admin,monkeypatch,tmp_
         assert row.digest==release.digest(release.canonical(plan))
 
 
-@pytest.mark.parametrize('change_completed_evidence',[False,True])
-def test_release_plan_deferral_resumes_only_exact_completed_reviews(admin,monkeypatch,tmp_path,change_completed_evidence):
+@pytest.mark.parametrize('change_completed_evidence,exhaust',[(False,False),(True,False),(False,True)])
+def test_release_plan_deferral_resumes_only_exact_completed_reviews(admin,monkeypatch,tmp_path,change_completed_evidence,exhaust):
     first='/etc/nginx/one.conf';second='/etc/nginx/two.conf'
     inv=inventory();inv['status']='Package: nginx\nStatus: install ok installed\nArchitecture: amd64\nVersion: 1\nConffiles:\n'
     for path,content in ((first,'old one\n'),(second,'old two\n')):
@@ -358,6 +358,8 @@ def test_release_plan_deferral_resumes_only_exact_completed_reviews(admin,monkey
         calls.append(path)
         if calls == [first, second]:
             raise releases.ai.AIError('Daily cap reached.', policy_wait=True, retry_after=90)
+        if exhaust and path==second:
+            raise releases.ai.AIError('Provider timeout.',transient=True,retry_after=60)
         return request(payload, *args, **kwargs)
 
     def provider(url, **kwargs):
@@ -383,6 +385,22 @@ def test_release_plan_deferral_resumes_only_exact_completed_reviews(admin,monkey
         assert [review['path'] for review in partial['reviews']]==[first]
         assert ai_runs.status(session)['plan_deferred']==1
         job.next_at=0;session.commit()
+    if exhaust:
+        from app import ai_retry
+        for attempt in range(1,ai_retry.MAX_ATTEMPTS+1):
+            worker.execute(job_id)
+            with Session() as session:
+                job=session.get(Job,job_id);row=session.get(releases.ReleasePlan,plan_id)
+                assert calls==[first]+[second]*(attempt+1)  # Includes the initial cap wait.
+                if attempt<ai_retry.MAX_ATTEMPTS:
+                    assert job.state=='queued' and row.state=='planning'
+                    job.next_at=0;session.commit()
+                else:
+                    assert job.state==row.state=='failed' and job.next_at==0
+                    assert '_ai_deferred' not in job.payload
+                    assert 'sent and billed' in row.error and row.error in job.output
+                    assert ai_runs.status(session)['plan_deferred']==0
+        return
     if change_completed_evidence:
         configs[first]={**configs[first],'content':'changed one\n','sha256':release.digest(b'changed one\n')}
     worker.execute(job_id)
