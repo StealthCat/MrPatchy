@@ -8029,6 +8029,39 @@ def hg_capture(report, captured, directories, deadline):
     report['mercurial']=info
 
 
+RUNIT_UNIT_VALUES = {
+    'load': ('loaded', 'not-found', 'masked', 'error', 'bad-setting', 'merged', 'stub'),
+    'active': ('active', 'reloading', 'inactive', 'failed', 'activating', 'deactivating', 'maintenance', 'refreshing'),
+    'enabled': ('enabled', 'enabled-runtime', 'linked', 'linked-runtime', 'alias', 'masked', 'masked-runtime',
+                'static', 'disabled', 'indirect', 'generated', 'transient', 'bad', 'unknown'),
+    'origin': ('vendor', 'local', 'runtime', 'unknown'),
+}
+
+
+def runit_systemd(deadline):
+    remaining = min(2, deadline - time.monotonic())
+    if remaining <= 0:
+        return None
+    try:
+        output, err = _bridge().bounded(
+            ['systemctl', 'show', '--no-pager', '--property=Id,LoadState,ActiveState,UnitFileState,FragmentPath',
+             'runit.service'], timeout=remaining, limit=4096,
+            env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C', 'SYSTEMD_COLORS': '0'})
+        lines = output.splitlines()
+        values = dict(line.split('=', 1) for line in lines)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        return None
+    if err or len(lines) != 5 or set(values) != {'Id', 'LoadState', 'ActiveState', 'UnitFileState', 'FragmentPath'}:
+        return None
+    if values['Id'] != 'runit.service':
+        return None
+    origin = {'/usr/lib/systemd/system/runit.service': 'vendor', '/lib/systemd/system/runit.service': 'vendor',
+              '/etc/systemd/system/runit.service': 'local', '/run/systemd/system/runit.service': 'runtime'}
+    result = {'load': values['LoadState'], 'active': values['ActiveState'],
+              'enabled': values['UnitFileState'] or 'unknown', 'origin': origin.get(values['FragmentPath'], 'unknown')}
+    return result if all(value in RUNIT_UNIT_VALUES[key] for key, value in result.items()) else None
+
+
 def runit_runtime(deadline, proc=Path('/proc')):
     """Positive observations only. Never return command lines or environment values."""
     result = {}
@@ -8551,6 +8584,10 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
     if cron_jobs and '/etc/service' in scope and (runit_directories['entries'] or runit_md5 or
             any(e['path'] == '/etc/service' for e in report['entries'])):
         runtime = runit_runtime(deadline)
+        if runtime.get('pid1') == 'systemd':
+            unit = runit_systemd(deadline)
+            if unit:
+                report['runit_unit'] = unit
         if runtime:
             report['runit_runtime'] = runtime
     if runit_md5 and not _bridge().rpm_backend():

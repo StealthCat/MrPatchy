@@ -2029,15 +2029,17 @@ function startupCloudInit(tab){
 
 function startupRunitBoot(b){
  if(!b)return '';
- const state={masked:'Masked: the local unit links to /dev/null, so systemd will not start it',linked:'Enablement link recorded',no_link_observed:'No enablement link recorded in this directory',not_observed:'Not observed: this directory was not completely recorded'};
+ const state={masked:'Masked: the recorded local unit links to /dev/null',linked:'Enablement link recorded',no_link_observed:'No enablement link recorded in this directory',not_observed:'Not observed: this directory was not completely recorded'};
  const more=(n,what)=>n?`<li><small>${esc(n)} more ${what} not listed</small></li>`:'';
  const links=b.links?.length?`<ul>${b.links.map(l=>`<li><code>${esc(l.path)}</code>${l.target!==undefined?` <small>→ <code>${esc(l.target)}</code></small>`:` <small>${esc(l.kind)}</small>`}</li>`).join('')}${more(b.links_omitted,'links')}</ul>`:'';
  const local=b.local_unit==='fragment'?'<li>A local unit file replaces the packaged one; its ExecStart is not read.</li>':b.local_unit==='link'?`<li>The local unit name links to <code>${esc(b.local_target)}</code>.</li>`:'';
  const dropins=b.dropins?.length?`<li>Drop-ins that may change how it starts: ${b.dropins.map(d=>`<code>${esc(d)}</code>`).join(', ')}${b.dropins_omitted?` <small>(${esc(b.dropins_omitted)} more not listed)</small>`:''}</li>`:'';
  const notes=local||dropins?`<ul>${local}${dropins}</ul>`:'';
+ const m=b.manager;
+ const manager=m?`<p>Systemd reports <strong>${esc(m.active)}</strong> · Unit file ${esc(m.enabled)} · Load state ${esc(m.load)} · Source ${esc(m.origin)}</p>`:'';
  const uid=b.runtime?.service_uid;
  const runtime=b.runtime?`<p>PID 1 · ${esc(b.runtime.pid1||'Unknown')}<br>runsvdir for /etc/service · ${uid===0?'root':Number.isInteger(uid)?'UID '+esc(uid):'Unknown'}</p><p class="help">Observed at inspection time in the agent’s view of the system. Program behavior is inferred from metadata.</p>`:'';
- return `<div class="startup-runit-boot">${runtime}<p><strong>Boot: <code>${esc(b.unit)}</code></strong> in <code>${esc(b.directory)}</code> · <span class="startup-runit-boot-state">${esc(state[b.state]||b.state)}</span></p>${links}${notes}<p class="help">${esc(b.not_evaluated)}</p></div>`;
+ return `<div class="startup-runit-boot">${runtime}${manager}<p><strong>Boot: <code>${esc(b.unit)}</code></strong> in <code>${esc(b.directory)}</code> · <span class="startup-runit-boot-state">${esc(state[b.state]||b.state)}</span></p>${links}${notes}<p class="help">${esc(b.not_evaluated)}</p></div>`;
 }
 
 function startupDbusSystem(row){
