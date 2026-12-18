@@ -173,6 +173,7 @@ const assert=require('assert/strict');
     await page.getByRole('heading',{name:'Debian 12 → 13'}).waitFor();
     assert.deepEqual(releaseDecisions,[{decision:'go',digest:releaseDigest}]);
     await page.locator('#close-modal').click();
+    await require('./ui_release_blockers.cjs')(page,ids.a);
     await require('./ui_release_preflight.cjs')(page,ids.a);
     await require('./ui_release_prerequisites.cjs')(page,ids.a);
     await require('./ui_release_coverage.cjs')(page,ids.a);

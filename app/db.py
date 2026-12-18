@@ -43,6 +43,8 @@ class Host(Base):
     asset_revision: Mapped[str] = mapped_column(String(36), default='', server_default='')
     error: Mapped[str] = mapped_column(Text, default='')
     repo_error: Mapped[str] = mapped_column(Text, default='')
+    # Legacy hosts have no known creation time. Preserve their existing alert behavior.
+    created_at: Mapped[float] = mapped_column(Double, default=time.time, server_default='0')
     last_seen: Mapped[float] = mapped_column(Double, default=0)
     last_repo: Mapped[float] = mapped_column(Double, default=0)
     inventory: Mapped[dict] = mapped_column(JSON, default=dict)
@@ -243,7 +245,7 @@ def init():
             seed = insert(SchedulerOwnership.__table__).values(role='scheduler', record=new_record())
             connection.execute(seed.on_duplicate_key_update(role=SchedulerOwnership.role))
         host_columns={column['name'] for column in inspect(connection).get_columns('hosts')}
-        for name,definition in (('enabled','BOOLEAN NOT NULL DEFAULT 1'),('deleted_at','DOUBLE NOT NULL DEFAULT 0'),('lifecycle_revision',"VARCHAR(36) NOT NULL DEFAULT ''")):
+        for name,definition in (('created_at','DOUBLE NOT NULL DEFAULT 0'),('enabled','BOOLEAN NOT NULL DEFAULT 1'),('deleted_at','DOUBLE NOT NULL DEFAULT 0'),('lifecycle_revision',"VARCHAR(36) NOT NULL DEFAULT ''")):
             if name not in host_columns:
                 connection.execute(text('ALTER TABLE hosts ADD COLUMN '+name+' '+definition))
         from . import host_assets

@@ -1,3 +1,51 @@
+## 1.335.1 — 2026-12-17
+
+1. [PR #3342](https://github.com/StealthCat/MrPatchy/pull/3342) — Wait for the configured interval before alerting on missing first telemetry. Add a registration timestamp while preserving existing outage alerts.
+
+## 1.335.0 — 2026-12-17
+
+1. [PR #3348](https://github.com/StealthCat/MrPatchy/pull/3348) — Integrate three workspace updates.
+
+2. [PR #3346](https://github.com/StealthCat/MrPatchy/pull/3346) — Show five importance colors and accessible rating names on current and historical patch scores.
+3. [PR #3338](https://github.com/StealthCat/MrPatchy/pull/3338) — Copy the displayed enrollment command, configuration text or recorded output.
+4. [PR #3333](https://github.com/StealthCat/MrPatchy/pull/3333) — Slide dismissed notifications out before closing the gap and respect reduced motion.
+
+## 1.334.2 — 2026-12-17
+
+1. [PR #3344](https://github.com/StealthCat/MrPatchy/pull/3344) — Prevent read-only SQLite sidecars from blocking event queue recovery.
+
+## 1.334.1 — 2026-12-17
+
+1. [PR #3340](https://github.com/StealthCat/MrPatchy/pull/3340) — Exercise durable event receipts during sustained mixed traffic over loopback TCP.
+
+## 1.334.0 — 2026-12-17
+
+1. [PR #3336](https://github.com/StealthCat/MrPatchy/pull/3336) — Search retained firmware observations by device and version.
+
+## 1.333.0 — 2026-12-17
+
+1. [PR #3334](https://github.com/StealthCat/MrPatchy/pull/3334) — Summarize saved firmware policy coverage by fleet page.
+
+## 1.332.0 — 2026-12-17
+
+1. [PR #3331](https://github.com/StealthCat/MrPatchy/pull/3331) — Assess provider-verified firmware advisories against the active device branch.
+
+## 1.331.0 — 2026-12-17
+
+1. [PR #3329](https://github.com/StealthCat/MrPatchy/pull/3329) — Inspect BIOS settings on demand with sensitive values withheld on the server.
+
+## 1.330.0 — 2026-12-17
+
+1. [PR #3327](https://github.com/StealthCat/MrPatchy/pull/3327) — Require independent review for expiring firmware security exceptions.
+
+## 1.329.0 — 2026-12-17
+
+1. [PR #3309](https://github.com/StealthCat/MrPatchy/pull/3309) — Add experimental native RPM and site-managed image migrations with explicit approval and recovery checks.
+
+## 1.328.0 — 2026-12-17
+
+1. [PR #3319](https://github.com/StealthCat/MrPatchy/pull/3319) — Show blocking release jobs, support audited queue actions and simplify the Enable AI control.
+
 ## 1.327.0 — 2026-12-17
 
 1. [PR #3320](https://github.com/StealthCat/MrPatchy/pull/3320) — Record host security comparisons without replacing the approved baseline.

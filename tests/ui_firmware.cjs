@@ -8,7 +8,7 @@ module.exports=async page=>{
  const handler=route=>{
   assert.equal(route.request().method(),'GET');
   calls++;
-  return route.fulfill({json:{observed_at:1800000000,catalogs:[{id:'lvfs',kind:'download',metadata_status:'stale',metadata_age_seconds:691200,signing:'jcat',trust:'review_required',automatic_reports:false,automatic_security_reports:true,approval_required:true},{id:'older',kind:'local',metadata_status:'disabled'}],runtime:{version:1,daemon:'2.1.6',runtime:'2.1.5',compile:'2.1.4',plugins:{uefi_capsule:['ready'],test:['disabled','test-only']}},context:{version:1,id:'ubuntu',version_id:'26.04',architecture:'x86_64',environment:'container',service:'inactive'},operation_checks:{version:1,operations:{enumerate:'ok',discover:'ok'}},collection:calls===1?{}:{reason:'fwupdmgr is not installed'},classification:{devices:calls===1?[device,{...device,device_id:'board',parent_id:null,name:'Main board',status:'pending_activation',staged_version:'2.1',update_state:'needs-reboot',available_releases:[]}]:[]}}});
+  return route.fulfill({json:{observed_at:1800000000,advisories:{complete:false,disclaimer:'Limited coverage.',devices:[{name:'UEFI',version:'1.0',coverage:'published',references:[{id:'CVE-2026-32145',state:'exposed_fix_blocked',fixed_in:'2.0',remote:'lvfs'}]}]},catalogs:[{id:'lvfs',kind:'download',metadata_status:'stale',metadata_age_seconds:691200,signing:'jcat',trust:'review_required',automatic_reports:false,automatic_security_reports:true,approval_required:true},{id:'older',kind:'local',metadata_status:'disabled'}],runtime:{version:1,daemon:'2.1.6',runtime:'2.1.5',compile:'2.1.4',plugins:{uefi_capsule:['ready'],test:['disabled','test-only']}},context:{version:1,id:'ubuntu',version_id:'26.04',architecture:'x86_64',environment:'container',service:'inactive'},operation_checks:{version:1,operations:{enumerate:'ok',discover:'ok'}},collection:calls===1?{}:{reason:'fwupdmgr is not installed'},classification:{devices:calls===1?[device,{...device,device_id:'board',parent_id:null,name:'Main board',status:'pending_activation',staged_version:'2.1',update_state:'needs-reboot',available_releases:[]}]:[]}}});
  };
  await page.route(path,handler);
  try{
@@ -17,12 +17,30 @@ module.exports=async page=>{
   assert.equal(calls,0);
   await page.locator('#server-firmware').click();
   const body=page.locator('#modal-body');
+  const bios='**/api/hosts/*/firmware/bios';
+  let biosReads=0;
+  await page.route(bios,route=>{
+   assert.equal(route.request().method(),'GET');
+   biosReads++;
+   return route.fulfill({json:{status:'reported',reboot_pending:true,summary:{disclaimer:'Reported only.'},settings:[
+    {id:'<img src=x>',type:'integer',current:0,min:0,max:12,step:1,read_only:true,reasons:[]},
+    {id:'AdminPassword',sensitive:true,type:'string',reasons:['sensitive']}] }});
+  });
+  try{
+   await body.getByText('BIOS and UEFI settings',{exact:true}).click();
+   assert.equal(biosReads,0);
+   await body.getByText('Read BIOS settings',{exact:true}).click();
+   await body.getByText('<img src=x> · 0',{exact:true}).click();
+   assert.equal(biosReads,1);
+   assert.equal(await body.locator('img').count(),0);
+   assert.match(await body.innerText(),/Reboot pending · Yes[\s\S]*Range · 0 to 12[\s\S]*AdminPassword · Withheld/);
+  }finally{await page.unroute(bios);}
   const hsi='**/api/hosts/*/firmware/security';
   const requests=[];
   await page.route(hsi,route=>{
    requests.push(route.request().method());
    return route.fulfill({json:{hsi:'HSI:1!',fwupd_version:'2.0.1',observed_at:1800000000,
-    baseline:{approved_by:'<img src=x>',approved_at:1799999999,reason:'Reviewed'},
+    exceptions:[],baseline:{approved_by:'<img src=x>',approved_at:1799999999,reason:'Reviewed'},
     history:[{action:'comparison',at:1799999999,status:'drifted',actor:'Admin',reason:'<img src=x>',
      current_baseline:false,hsi:{before:'HSI:2',after:'HSI:1!'},total_changes:1,
      counts:{regressed:1,coverage_lost:0,improved:0},changes:[{id:'Old',kind:'regressed',before:'passed',after:'failed'}]}],
@@ -55,6 +73,21 @@ module.exports=async page=>{
     await body.getByText('Save comparison',{exact:true}).click();
     await body.getByText(/Comparison recorded/).waitFor();
    }finally{await page.unroute(recordPath);}
+   await body.getByRole('button',{name:'Read security attributes',exact:true}).click();
+   await body.getByText('Security exceptions · 0').click();
+   await body.getByLabel('Days until expiry').fill('12');
+   await body.locator('[data-hsi-exception] input[name=reason]').fill('Waiting for vendor');
+   const exceptionPath=hsi+'/exceptions';
+   await page.route(exceptionPath,route=>{
+    assert.equal(route.request().method(),'POST');
+    assert.deepEqual(route.request().postDataJSON(),{action:'request',attribute:'org.fwupd.hsi.Example',
+     days:12,reason:'Waiting for vendor',review:'a'.repeat(64),reviewed_at:1800000000});
+    return route.fulfill({json:{saved:true,authorizes_change:false}});
+   });
+   try{
+    await body.getByText('Request exception',{exact:true}).click();
+    await body.getByText(/Exception review saved/).waitFor();
+   }finally{await page.unroute(exceptionPath);}
    await body.getByRole('button',{name:'Read security attributes',exact:true}).click();
    await body.getByText('Replace baseline',{exact:true}).click();
    await body.getByLabel('Reason for approval').fill('Reviewed change');
@@ -89,6 +122,9 @@ module.exports=async page=>{
   await body.getByLabel('Filter plugins').fill('');
   assert.equal(await body.locator('[data-plugin-list] li:visible').count(),2);
   assert.equal(calls,1);
+  await body.getByText('Firmware advisories · Partial assessment').click();
+  await body.getByText('UEFI · Published references (1)').click();
+  assert.match(await body.innerText(),/CVE-2026-32145 · Fix blocked[\s\S]*Fixed in 2.0/);
   await body.getByText('Release details').click();
   assert.match(await body.innerText(),/2\.0 · lvfs · high urgency/);
   assert.doesNotMatch(await body.innerText(),/9\.99/);
@@ -138,6 +174,11 @@ module.exports=async page=>{
   await page.locator('#fleet-firmware').click();
   await body.getByText(/not collected/).waitFor();
   assert(await body.getByText('View saved').isDisabled());
+  await body.getByText('Check policy on this page',{exact:true}).click();
+  const assessment=body.locator('#firmware-assessment');
+  await assessment.getByText(/servers assessed on this page/).waitFor();
+  assert.match(await assessment.innerText(),/stale unknown/);
+  assert.equal(calls,2);
   const changes=[],schedule='**/api/hosts/*/firmware/daily';
   await page.route(schedule,route=>{
    const data=route.request().postDataJSON();
@@ -156,6 +197,10 @@ module.exports=async page=>{
   const entry={id:3,attempted:1800000000,collected:1800000001,outcome:'ok',summary:{devices:1,statuses:{},missing_since_previous:0,changes:{version_changed:1}}};
   await page.route(historyRoute,route=>{
    const detail=route.request().url().endsWith('?observation_id=3');
+   if(new URL(route.request().url()).searchParams.get('search')==='NIC & board'){
+    assert.equal(route.request().method(),'GET');
+    return route.fulfill({json:{limit:10,without_evidence:1,items:[{...entry,matches:[{device_id:'NIC',name:'<img>',before:'1.0',version:'1.2',status:'update_available'}]}]}});
+   }
    reads.push([route.request().method(),detail]);
    return route.fulfill({json:detail?{...entry,evidence:{observed_at:1800000001,missing_since_previous:['<img>'],comparison:{observed_at:1799999900,changes:[{device_id:'child',kind:'version_changed',before:'<img>',after:'1.0'}]},collection:{},classification:{devices:[{...device,status:'blocked_requirements',flags:['locked'],available_releases:[]}]}}}:
     {limit:10,items:[{id:4,attempted:1800001000,outcome:'transport_failed',summary:{}},entry]}});
@@ -164,6 +209,10 @@ module.exports=async page=>{
    await body.getByText('History',{exact:true}).click();
    await body.getByText(/No device list saved/).waitFor();
    assert.match(await body.innerText(),/1 version change\b/);
+   await body.getByLabel('Device name, ID, vendor or version').fill('NIC & board');
+   await body.getByText('Search observations').click();
+   await body.getByText(/1.0 → 1.2/).waitFor();
+   assert.equal(await body.locator('img').count(),0);
    await body.getByText('View observation').click();
    await body.getByText(/Historical attempt/).waitFor();
    await body.getByText('Blocked by requirements').waitFor();
@@ -175,6 +224,9 @@ module.exports=async page=>{
    assert.match(await body.innerText(),/<img>/);
    assert.equal(await body.locator('img').count(),0);
    await body.getByText('Back to firmware history').click();
+   await body.getByText(/1.0 → 1.2/).waitFor();
+   await body.getByText('Clear search').click();
+   await body.getByText(/No device list saved/).waitFor();
    await body.getByText('Back to fleet firmware').click();
    await body.getByText(/not collected/).waitFor();
    assert.deepEqual(reads,[['GET',false],['GET',true],['GET',false]]);

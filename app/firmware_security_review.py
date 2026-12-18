@@ -42,7 +42,65 @@ def _summary(diff, report, revision, actor, reason, now, action):
                         for c in changes[:CHANGE_LIMIT]]}
 
 
-def review(host_id, scope, report, approval=None, actor=None, *, record_only=False):
+def _measurement(report, name):
+    hits = [a for a in report['attributes'] if a['appstream_id'] == name]
+    if len(hits) != 1 or hits[0]['status'] != 'failed':
+        return None
+    return _digest([report['fwupd_version'], {k: v for k, v in hits[0].items()
+                                             if k not in ('created_at', 'collected_at')}])
+
+
+def _disposition(item, report, now):
+    from . import posture_exceptions as policy
+    if now >= item['expires_at']:
+        return 'expired'
+    measured = _measurement(report, item['attribute'])
+    if not item.get('approval'):
+        return 'pending' if measured == item['measured'] else 'reassess'
+    record = policy.validate(item['approval'], now)
+    return policy.status(record, {'rule_version': 1, 'measured': measured}, now)
+
+
+def _exception(session, row, stored, host_id, report, body, actor, reason, now):
+    from . import posture_exceptions as policy
+    items = [dict(i) for i in stored.get('exceptions', [])]
+    name = body.attribute
+    existing = next((i for i in items if i['attribute'] == name), None)
+    measured = _measurement(report, name)
+    if body.action == 'request':
+        if not measured or existing or not body.days:
+            raise HTTPException(409, 'Select one current failure without an existing exception and give a duration.')
+        if len(items) >= 32:
+            raise HTTPException(409, 'Remove an old exception first. Up to 32 can be tracked per baseline.')
+        item = dict(id=uuid.uuid4().hex, attribute=name, measured=measured, owner=actor,
+                    created_at=now, expires_at=now + body.days * 86400, reason=reason)
+        items.append(item)
+    else:
+        if not existing or body.days is not None:
+            raise HTTPException(409, 'Reload this exception before reviewing it.')
+        item = existing
+        if body.action == 'remove':
+            items.remove(item)
+        else:
+            if _disposition(item, report, now) != 'pending':
+                raise HTTPException(409, 'Only an unexpired matching request may be approved.')
+            try:
+                item['approval'] = policy.validate(dict(version=1, id=item['id'], ruleset='firmware-hsi',
+                    rule=_digest(name), rule_version=1, measured=measured, server_ids=[host_id],
+                    owner=item['owner'], reviewer=actor, reason=item['reason'], created_at=item['created_at'],
+                    reviewed_at=now, expires_at=item['expires_at']), now)
+            except policy.InvalidException as error:
+                raise HTTPException(422, str(error)) from error
+    row.value = {**stored, 'exceptions': items, 'exception_revision': uuid.uuid4().hex}
+    audit(session, 'firmware.hsi_exception.' + body.action, json.dumps({
+        'host_id': host_id, 'scope': stored['scope'], 'revision': stored['revision'], 'actor': actor,
+        'reason': reason, 'attribute': name, 'id': item['id'], 'owner': item['owner'],
+        'expires_at': item['expires_at'], 'measured': item['measured']}, sort_keys=True))
+    session.commit()
+    return {'saved': True, 'authorizes_change': False}
+
+
+def review(host_id, scope, report, approval=None, actor=None, *, record_only=False, exception=False):
     saving = approval is not None
     with Session() as session:
         host = session.get(Host, host_id, with_for_update=saving)
@@ -57,7 +115,7 @@ def review(host_id, scope, report, approval=None, actor=None, *, record_only=Fal
         at = approval.reviewed_at if saving else now
         history = stored.get('history', [])
         revision = stored.get('revision')
-        token = _review(report, scope, (revision, history[0]['id'] if history else None), at)
+        token = _review(report, scope, (revision, history[0]['id'] if history else None, stored.get('exception_revision')), at)
         if comparison['status'] in ('invalid_baseline', 'not_comparable'):
             token = None
         if saving:
@@ -65,7 +123,11 @@ def review(host_id, scope, report, approval=None, actor=None, *, record_only=Fal
                 raise HTTPException(409, 'The review expired or evidence changed. Read security attributes again.')
             reason = approval.reason.strip()
             if not reason or not reason.isprintable():
-                raise HTTPException(422, 'Give a single-line reason for this baseline.')
+                raise HTTPException(422, 'Give a single-line reason for this review.')
+            if exception:
+                if not current:
+                    raise HTTPException(409, 'Approve a baseline first.')
+                return _exception(session, row, stored, host_id, report, approval, actor, reason, now)
             if record_only and not current:
                 raise HTTPException(409, 'Approve a baseline before recording comparisons.')
             if current:
@@ -97,5 +159,9 @@ def review(host_id, scope, report, approval=None, actor=None, *, record_only=Fal
         summary = None
         if current and comparison['status'] != 'invalid_baseline':
             summary = {k: current[k] for k in ('approved_by', 'approved_at', 'reason', 'hsi')}
-        return {**report, 'comparison': comparison, 'baseline': summary, 'review': token, 'reviewed_at': at,
+        exceptions = [{k: i[k] for k in ('attribute', 'owner', 'reason', 'expires_at')} |
+                      {'reviewer': i.get('approval', {}).get('reviewer'),
+                       'state': _disposition(i, report, now) if token else 'unavailable'}
+                      for i in stored.get('exceptions', [])]
+        return {**report, 'exceptions': exceptions, 'comparison': comparison, 'baseline': summary, 'review': token, 'reviewed_at': at,
                 'history': [{**entry, 'current_baseline': entry['revision'] == revision} for entry in history]}

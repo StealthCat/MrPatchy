@@ -146,3 +146,107 @@ def test_no_ack_for_failed_commit_mismatched_identity_or_stale_receipt(admin, mo
         with pytest.raises(ValueError, match='identity conflict'):
             worker.drain_events(s, host, {'events':[dict(snapshot['events'][0], observed=1.0)]})
     assert len(calls) == 2 and calls[0] == calls[1]
+
+
+@pytest.mark.parametrize('action', ['append', 'ack'])
+@pytest.mark.parametrize('damage', ['truncated', 'checksum'])
+def test_damaged_final_wal_frame_replays_only_intact_transactions(tmp_path, monkeypatch, action, damage):
+    # Alter an offline test copy only. Simulate an incomplete final transaction
+    # without mistaking recovery of the earlier prefix for recovery of lost data.
+    import shutil
+    original = tmp_path / 'original'
+    original.mkdir()
+    monkeypatch.setattr(agent, 'ROOT', original)
+    agent.spool([{'capture':'sample'}], 40)
+    initial = agent.pending_events()
+    event_id = initial['events'][0]['id']
+    child = subprocess.run([sys.executable, '-c', CHILD, str(original), action, 'after', event_id],
+                           cwd=Path(__file__).resolve().parents[1], timeout=20)
+    assert child.returncode == 73
+    copy = tmp_path / 'copy'
+    copy.mkdir()
+    for name in ('events.db', 'events.db-wal'):
+        shutil.copyfile(original/name, copy/name)
+    wal = copy / 'events.db-wal'
+    tail = bytearray(wal.read_bytes())
+    assert len(tail) > 32 + 24
+    if damage == 'truncated':
+        del tail[-1]
+    else:
+        tail[-1] ^= 1
+    wal.write_bytes(tail)
+    monkeypatch.setattr(agent, 'ROOT', copy)
+    current = agent.pending_events()
+    assert current['events'] == initial['events']
+    for key in ('counter_epoch', 'queued_bytes', 'pending', 'pending_observations',
+                'dropped', 'acknowledged_batches', 'acknowledged_observations'):
+        assert current['spool'][key] == initial['spool'][key]
+    agent.acknowledge([event_id])
+    agent.acknowledge([event_id])
+    agent.spool([{'capture':'sample'}], 60)
+    with agent.spool_db() as db:
+        assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+    stats = agent.pending_events()['spool']
+    assert stats['pending_observations'] == stats['acknowledged_observations'] == 1
+    assert stats['counter_epoch'] == initial['spool']['counter_epoch']
+
+
+PERMISSION_CASE = """
+import os, sqlite3, stat, tempfile
+from pathlib import Path
+from target import agent
+
+if os.geteuid() == 0:
+    import pwd
+    user = pwd.getpwnam('nobody')
+    os.setgroups([])
+    os.setgid(user.pw_gid)
+    os.setuid(user.pw_uid)
+assert os.geteuid() != 0
+os.umask(0o077)
+with tempfile.TemporaryDirectory(dir='/tmp') as work:
+    agent.ROOT = root = Path(work)
+    agent.spool([{'capture':'sample'}], 10)
+    initial = agent.pending_events()
+    ids = [initial['events'][0]['id']]
+    path = root / 'events.db'
+    with agent.spool_db() as db:
+        db.execute('SELECT * FROM events').fetchall()
+        for name in ('events.db', 'events.db-wal', 'events.db-shm'):
+            info = (root/name).stat()
+            assert info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o600
+    for target, mode in ((path, 0o400), (root, 0o500)):
+        original = stat.S_IMODE(target.stat().st_mode)
+        target.chmod(mode)
+        try:
+            for operation in (lambda: agent.spool([{'capture':'sample'}],20), lambda: agent.acknowledge(ids)):
+                try:
+                    operation()
+                except PermissionError:
+                    assert target == path
+                except sqlite3.OperationalError as exc:
+                    assert exc.sqlite_errorcode & 255 in (sqlite3.SQLITE_READONLY, sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_IOERR)
+                else:
+                    raise AssertionError('write unexpectedly succeeded')
+        finally:
+            target.chmod(original)
+        if target == path:
+            assert not (root/'events.db-shm').exists()
+        agent.SPOOL_READY.clear()
+        current = agent.pending_events()
+        assert current['events'] == initial['events']
+        for key in ('counter_epoch','queued_bytes','pending','acknowledged_observations','dropped'):
+            assert current['spool'][key] == initial['spool'][key]
+    agent.acknowledge(ids)
+    agent.acknowledge(ids)
+    agent.spool([{'capture':'sample'}],30)
+    final = agent.pending_events()['spool']
+    assert final['acknowledged_observations'] == final['pending_observations'] == 1
+"""
+
+
+@pytest.mark.skipif(not sys.platform.startswith('linux') or sys.version_info < (3,11),
+                    reason='Linux file modes and SQLite exception codes')
+def test_spool_permission_loss_and_restoration():
+    subprocess.run([sys.executable, '-B', '-c', PERMISSION_CASE],
+                   cwd=Path(__file__).resolve().parents[1], timeout=30, check=True)

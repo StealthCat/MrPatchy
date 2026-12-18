@@ -129,3 +129,68 @@ def test_patch_settings_save_validates_audits_and_keeps_threshold_when_omitted(a
 def test_corrupt_stored_threshold_is_reported_as_default(admin):
     set_minutes('soon')
     assert admin.get('/api/settings').json()['telemetry_lost_minutes'] == 15
+
+
+def test_new_server_waits_for_first_telemetry_before_alerting(admin, monkeypatch):
+    monkeypatch.setattr('app.main.ssh.create_key', lambda host_id: None)
+    started = time.time()
+    response = admin.post('/api/hosts', json={'name': 'New host', 'address': 'example'})
+    assert response.status_code == 200, response.text
+    host_id = response.json()['id']
+    with Session() as s:
+        host = s.get(Host, host_id)
+        assert host.last_seen == 0
+        host.state = 'offline'
+        s.commit()
+
+    operations.collect_alerts(started + 5, observing_since=started - 3600)
+    with Session() as s:
+        assert telemetry_events(s) == []
+        assert not s.query(operations.Alert).filter_by(kind='stale').count()
+        added = s.get(Host, host_id).created_at
+        assert started <= added <= time.time()
+
+    operations.collect_alerts(added + 899)
+    with Session() as s:
+        assert telemetry_events(s) == []
+        assert s.query(operations.Alert).filter_by(kind='stale').count() == 1
+    operations.collect_alerts(added + 901)
+    with Session() as s:
+        [event] = telemetry_events(s)
+        assert current(s, event).lifecycle == 'active'
+        assert s.get(Host, host_id).last_seen == 0
+
+
+def test_first_report_restarts_configured_silence_interval(admin):
+    set_minutes(5)
+    add_host(0)
+    with Session() as s:
+        added = s.get(Host, HOST).created_at
+    operations.collect_alerts(added + 299)
+    with Session() as s:
+        assert telemetry_events(s) == []
+        s.get(Host, HOST).last_seen = added + 299
+        s.commit()
+    operations.collect_alerts(added + 301)
+    with Session() as s:
+        assert telemetry_events(s) == []
+    operations.collect_alerts(added + 600)
+    with Session() as s:
+        [event] = telemetry_events(s)
+        assert current(s, event).reason == operations.telemetry_lost_message(5)
+
+
+def test_legacy_creation_time_migration_preserves_alerts(admin):
+    from sqlalchemy import text
+    from app import db
+    add_host(0)
+    with db.engine.begin() as connection:
+        connection.execute(text('ALTER TABLE hosts DROP COLUMN created_at'))
+    db.init()
+    db.init()
+    with Session() as s:
+        legacy = s.get(Host, HOST)
+        assert legacy.created_at == legacy.last_seen == 0
+    operations.collect_alerts(time.time(), observing_since=time.time()-86400)
+    with Session() as s:
+        assert len(telemetry_events(s)) == 1

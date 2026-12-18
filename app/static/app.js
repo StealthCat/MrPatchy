@@ -704,7 +704,7 @@ function finishServer(id){
 }
 async function inspect(id){
  selected=id;const h=hosts.find(x=>x.id===id);
- modal(h.name,`<div class="toolbar">${badge(h.state)}<span class="muted">${esc(PatchyUI.endpoint(h.address,h.port))}</span></div>${h.error?`<div class="notice">${esc(h.error)}</div>`:''}<div data-admin><h3>Installation &amp; recovery</h3><p class="help">The personalized bootstrap is always available. Re-running it restores this server’s assigned public key and restricted helper.</p><div class="actions"><a class="button" href="/api/hosts/${id}/installer" download>↓ Download Bash installer</a><button id="resume-enrollment">Prepare / re-enroll</button><button id="finish-enrollment">Finish / verify installation</button></div></div><h3>Monitoring &amp; maintenance</h3><div class="actions"><button data-operator data-action="refresh" data-id="${id}">Check repositories</button><button data-admin id="host-history">Observation &amp; inventory history</button><button data-admin id="repair-packages">Repair broken package state</button><button data-admin id="release-upgrade" ${h.package_manager==='rpm'?'disabled title="RPM distribution upgrades are not supported yet"':''}>Plan distribution upgrade</button></div>${h.integrity.length?`<h3>Integrity findings</h3><pre>${esc(JSON.stringify(h.integrity,null,2))}</pre>`:''}${serverManagementPanel(h)}`);
+ modal(h.name,`<div class="toolbar">${badge(h.state)}<span class="muted">${esc(PatchyUI.endpoint(h.address,h.port))}</span></div>${h.error?`<div class="notice">${esc(h.error)}</div>`:''}<div data-admin><h3>Installation &amp; recovery</h3><p class="help">The personalized bootstrap is always available. Re-running it restores this server’s assigned public key and restricted helper.</p><div class="actions"><a class="button" href="/api/hosts/${id}/installer" download>↓ Download Bash installer</a><button id="resume-enrollment">Prepare / re-enroll</button><button id="finish-enrollment">Finish / verify installation</button></div></div><h3>Monitoring &amp; maintenance</h3><div class="actions"><button data-operator data-action="refresh" data-id="${id}">Check repositories</button><button data-admin id="host-history">Observation &amp; inventory history</button><button data-admin id="repair-packages">Repair broken package state</button><button data-admin id="release-upgrade">Plan distribution upgrade</button></div>${h.integrity.length?`<h3>Integrity findings</h3><pre>${esc(JSON.stringify(h.integrity,null,2))}</pre>`:''}${serverManagementPanel(h)}`);
  $('#resume-enrollment').onclick=()=>prepareServer(id);$('#finish-enrollment').onclick=()=>finishServer(id);
  $('#host-history').onclick=()=>historyModal(id);
  $('#release-upgrade').onclick=()=>releasePanel(id);
@@ -1282,14 +1282,115 @@ async function advancedControls(){
 }
 
 
-async function releasePanel(id){
+// Resolve conflicts in the original dialog. No timer can approve or retry a plan.
+async function showReleaseBlockers(id,anchor,originalError,notice=''){
+ const view=modalRevision,body=$('#modal-body');
+ const current=()=>view===modalRevision&&anchor.isConnected&&$('#modal').open;
+ if(!current())return;
+ const panel=document.createElement('section');
+ panel.className='card release-blockers';
+ panel.setAttribute('aria-label','Blocking operations');
+ panel.innerHTML='<p role="status">Checking pending operations…</p>';
+ body.querySelector('.release-blockers')?.remove();
+ body.prepend(panel);
+ const active=()=>current()&&panel.isConnected;
+ const refresh=message=>showReleaseBlockers(id,anchor,'',message);
+ const url=`/hosts/${encodeURIComponent(id)}/release-blockers`;
+ let result;
+ try{result=await api(url);}catch(error){
+  if(active()){
+   if(originalError||notice)panel.textContent=(notice||originalError)+' '+error.message;
+   else panel.remove();
+  }
+  return;
+ }
+ if(!active())return;
+ const jobs=result.jobs||[],queued=jobs.filter(j=>j.state==='queued');
+ if(!jobs.length&&!notice){panel.remove();if(originalError)toast(originalError);return;}
+ const label=j=>j.action.replaceAll('-',' ')+' · '+j.id.slice(0,8);
+ const status=j=>j.state==='running'?'In progress. Wait for completion.':
+  j.ai_wait==='workspace_paused'?'AI is paused across the workspace.':
+  j.ai_wait==='server_ai_off'?'Server AI is off in Usage limits. This job cannot start.':
+  j.ai_wait==='server_paused'?'AI is paused on this server.':
+  j.next_at?'Eligible after '+date(j.next_at):j.priority?'Prioritized for the next eligible worker.':'Queued';
+ const row=(j,i)=>`<li><div><strong>${esc(label(j))}</strong> ${badge(j.state)}
+  <p class="help">${esc(date(j.created))} · ${esc(status(j))}</p></div>
+  ${j.state==='queued'&&!result.busy?`<div class="actions">${j.can_prioritize?`<button type="button" data-prioritize="${i}">Run next</button>`:''}
+  <button type="button" data-clear="${i}">Clear</button></div>`:''}</li>`;
+ panel.innerHTML=`<div class="toolbar"><h3>${jobs.length?'Pending operations':'No pending operations'}</h3>
+  <button type="button" data-refresh>Refresh queue</button></div>
+  <p role="status">${esc(notice||originalError)}</p>
+  ${jobs.length?`<p class="help">${result.busy?'An operation holds the server lock. Refresh after it finishes to manage queued work.':'Run next gives a queued operation priority. Maintenance windows, freezes, dependencies and AI limits still apply. Clear cancels pending work and any linked plan.'}</p>
+  ${jobs.some(j=>j.ai_wait==='server_ai_off')?'<p><a href="#settings/ai/limits" data-ai-link>Review server AI under Usage limits →</a> Enabling it can start other queued AI work.</p>':''}
+  <ul>${jobs.map(row).join('')}</ul>
+  ${result.more?'<p>Showing the first 100 operations. Refresh after clearing.</p>':''}
+  ${queued.length>1&&!result.more&&!result.busy?`<button type="button" data-clear-all>Clear all queued (${queued.length})</button>`:''}`:
+  '<p>Retry the original action below. If it is still blocked, check the server requirements.</p>'}
+  <div data-confirm></div>`;
+ panel.scrollIntoView({block:'nearest'});
+ const aiLink=panel.querySelector('[data-ai-link]');
+ if(aiLink)aiLink.onclick=()=>$('#close-modal').click();
+ panel.querySelector('[data-refresh]').onclick=()=>refresh('Queue refreshed.');
+ function confirmAction(items,run){
+  const box=panel.querySelector('[data-confirm]');
+  const description=run?'Prioritize this operation for the next eligible worker?':
+   'Cancel the listed operations? Linked plans will need to be prepared again. Running operations will be left alone.';
+  box.innerHTML=`<div class="notice"><strong>${esc(hostName(id))}</strong><p>${description}</p>
+   <p>${items.map(j=>esc(label(j))).join(', ')}</p><div class="actions">
+   <button type="button" data-back>Back</button><button type="button" class="primary" data-commit>${run?'Confirm run next':'Confirm cancellation'}</button></div></div>`;
+  box.querySelector('[data-back]').onclick=()=>box.replaceChildren();
+  box.querySelector('[data-back]').focus();
+  box.querySelector('[data-commit]').onclick=async()=>{
+   if(!active())return;
+   panel.querySelectorAll('button').forEach(b=>b.disabled=true);
+   const locked=[...body.querySelectorAll('button:enabled')];
+   locked.forEach(b=>b.disabled=true);
+   let done=0,message='';
+   try{
+    for(const job of items){
+     if(!active())return;
+     const key=encodeURIComponent(job.id);
+     await api(run?`${url}/${key}/run-next`:`/operations/jobs/${key}/cancel`,'POST');
+     done++;
+    }
+    message=run?'Priority requested. Refresh to check completion.':`Cancelled ${done} queued operation${done===1?'':'s'}.`;
+   }catch(error){message=(done?`Cancelled ${done}. `:'')+error.message;}
+   finally{if(active())locked.forEach(b=>b.disabled=false);}
+   if(!active())return;
+   if(!run&&done&&$('#build-release'))return releasePanel(id,message);
+   await refresh(message);
+  };
+ }
+ panel.querySelectorAll('[data-clear]').forEach(b=>b.onclick=()=>confirmAction([jobs[Number(b.dataset.clear)]],false));
+ panel.querySelectorAll('[data-prioritize]').forEach(b=>b.onclick=()=>confirmAction([jobs[Number(b.dataset.prioritize)]],true));
+ const all=panel.querySelector('[data-clear-all]');
+ if(all)all.onclick=()=>confirmAction(queued,false);
+}
+
+async function releasePanel(id,queueNotice=''){
  const request=++releaseRequest,revision=modalRevision;
  try{
   const rows=await api(`/hosts/${id}/releases`);
   if(request!==releaseRequest||revision!==modalRevision)return;
-  modal(hostName(id)+' · Distribution upgrades',`<p>Prepare a release plan, review the package changes, replacement packages and configuration diffs, then make one go/no-go decision.</p><div class="notice">Planning sends eligible configuration text and authenticated vendor defaults to the configured OpenAI API. For packages that need a replacement it also sends their names, versions and service unit names. Potential secrets are blocked, but detection is heuristic. Use this only for hosts whose configuration may be processed by your API provider. No system upgrade runs during planning.</div><p class="help">GO authorizes package additions/removals, the displayed edits, service interruptions, reboot and one snapshot rollback. A tested release-capable recovery adapter is required. Unsupported migrations appear as blockers.</p><button class="primary" id="build-release">Prepare upgrade plan</button><h3>Saved plans</h3>${rows.map(r=>`<p>${badge(r.state)} ${date(r.created)} <button class="open-release" data-id="${r.id}">Review plan</button></p>`).join('')||'<p class="help">No release plans yet.</p>'}`);
+  modal(hostName(id)+' · Distribution upgrades',`<p>Review the migration method and blockers before deciding whether to upgrade. Native RPM and image migrations delegate package and configuration changes to the migration tool.</p><div class="notice">For APT migrations, planning sends eligible configuration text and authenticated vendor defaults to the configured OpenAI API. For packages that need a replacement it also sends their names, versions and service unit names. Potential secrets are blocked, but detection is heuristic. Use this only for hosts whose configuration may be processed by your API provider. No system upgrade runs during planning.</div><p class="help">GO authorizes package additions/removals, the displayed edits, service interruptions, reboot and one snapshot rollback. A tested release-capable recovery adapter is required. Unsupported migrations appear as blockers.</p><button class="primary" id="build-release">Prepare upgrade plan</button><h3>Saved plans</h3>${rows.map(r=>`<p>${badge(r.state)} ${date(r.created)} <button class="open-release" data-id="${r.id}">Review plan</button></p>`).join('')||'<p class="help">No release plans yet.</p>'}`);
   document.querySelectorAll('.open-release').forEach(b=>b.onclick=()=>reviewRelease(id,b.dataset.id));
-  $('#build-release').onclick=async e=>{e.target.disabled=true;try{const r=await api(`/hosts/${id}/releases`,'POST',{});if(e.target.isConnected&&$('#modal').open)await reviewRelease(id,r.plan_id);}catch(error){toast(error.message);e.target.disabled=false;}};
+  const build=$('#build-release');
+  if(queueNotice||rows.some(r=>r.state==='planning')){
+   build.disabled=true;
+   await showReleaseBlockers(id,build,'',queueNotice);
+   build.disabled=false;
+  }
+  build.onclick=async()=>{
+   build.disabled=true;
+   try{
+    const r=await api(`/hosts/${id}/releases`,'POST',{});
+    if(build.isConnected&&$('#modal').open)await reviewRelease(id,r.plan_id);
+   }catch(error){
+    if(!build.isConnected||!$('#modal').open)return;
+    if(error.status===409)await showReleaseBlockers(id,build,error.message);
+    else toast(error.message);
+   }finally{build.disabled=false;}
+  };
  }catch(error){toast(error.message);}
 }
 // Reviewed steps that run on the installed release before the transition (#3197). They are part of the
@@ -1342,7 +1443,7 @@ async function reviewRelease(id,planId,poll){
   const preflight=decision?await advisoryWithin(api(`/hosts/${id}/patch-preflight`),PREFLIGHT_DEADLINE_MS):null;
   if(request!==releaseRequest||revision!==modalRevision)return;
   const openDetails=poll?[...document.querySelectorAll('#modal-body details')].map(x=>x.open):[];
-  modal('Release upgrade · '+hostName(id),`<div class="toolbar">${badge(r.state)}<button id="refresh-release">Refresh progress</button></div><h3>${esc(t.distribution||'Preparing inventory')} ${esc(t.from_version||'')} → ${esc(t.version||'next supported release')}</h3>${r.error?`<div class="notice">${esc(r.error)}</div>`:''}${pending?'<p class="help">Progress is durable. You can close this window and return from this server’s saved plans.</p>':''}${p.expires?`<p class="help">Approval expires ${date(p.expires)}. Inventory/configuration drift requires a new plan.</p>`:''}${(p.blockers||[]).length?`<div class="notice"><strong>Cannot proceed</strong><ul>${p.blockers.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`:''}${(p.warnings||[]).map(x=>`<p class="help">${esc(x)}</p>`).join('')}${releasePrerequisites(p,t)}<details><summary>Package transaction · ${(p.transaction||[]).length} changes</summary><div class="table-wrap"><table><thead><tr><th>Action</th><th>Package</th><th>Version</th></tr></thead><tbody>${(p.transaction||[]).map(x=>`<tr><td>${esc(x.action)}</td><td>${esc(x.package)}</td><td>${esc(x.version)}</td></tr>`).join('')}</tbody></table></div></details>${releaseCoverage(p)}<h3>Configuration migration</h3>${(p.reviews||[]).map(x=>`<p><strong>${esc(x.path)}</strong><br>${esc(x.reason)}</p>`).join('')}${(p.edits||[]).map(x=>`<details class="source"><summary>${esc(x.path)}${x.migrated_from?' · carried over from '+esc(x.migrated_from):''}</summary><pre>${esc(x.diff)}</pre></details>`).join('')}<details class="source"><summary>Repository configuration</summary>${Object.entries(p.sources||{}).map(([path,content])=>`<h3>${esc(path)}</h3><pre>${esc(content)}</pre>`).join('')}</details>${decision?`${preflightSummary(preflight)}<div class="notice">${esc(p.authorization)}</div><div class="actions"><button id="decline-release">No-go · Keep current release</button><button class="primary" id="approve-release" ${r.state!=='ready'?'disabled':''}>GO · Execute approved plan</button></div>`:''}<pre id="release-progress"></pre>`);
+  modal('Release upgrade · '+hostName(id),`<div class="toolbar">${badge(r.state)}<button id="refresh-release">Refresh progress</button></div><h3>${esc(t.distribution||'Preparing inventory')} ${esc(t.from_version||'')} → ${esc(t.version||'next supported release')}</h3>${r.error?`<div class="notice">${esc(r.error)}</div>`:''}${pending?'<p class="help">Progress is durable. You can close this window and return from this server’s saved plans.</p>':''}${p.expires?`<p class="help">Approval expires ${date(p.expires)}. Inventory/configuration drift requires a new plan.</p>`:''}${(p.blockers||[]).length?`<div class="notice"><strong>Cannot proceed</strong><ul>${p.blockers.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`:''}${(p.warnings||[]).map(x=>`<p class="help">${esc(x)}</p>`).join('')}${releasePrerequisites(p,t)}${t.executor?`<h3>Migration method</h3><p>${esc(t.executor)} · ${esc(p.package_manager)} · ${esc((p.services||[]).length)} services to verify</p>${t.artifact?`<p>Artifact SHA-256 <code>${esc(t.artifact)}</code></p>`:''}`:`<details><summary>Package transaction · ${(p.transaction||[]).length} changes</summary><div class="table-wrap"><table><thead><tr><th>Action</th><th>Package</th><th>Version</th></tr></thead><tbody>${(p.transaction||[]).map(x=>`<tr><td>${esc(x.action)}</td><td>${esc(x.package)}</td><td>${esc(x.version)}</td></tr>`).join('')}</tbody></table></div></details>${releaseCoverage(p)}<h3>Configuration migration</h3>${(p.reviews||[]).map(x=>`<p><strong>${esc(x.path)}</strong><br>${esc(x.reason)}</p>`).join('')}${(p.edits||[]).map(x=>`<details class="source"><summary>${esc(x.path)}${x.migrated_from?' · carried over from '+esc(x.migrated_from):''}</summary><pre>${esc(x.diff)}</pre></details>`).join('')}<details class="source"><summary>Repository configuration</summary>${Object.entries(p.sources||{}).map(([path,content])=>`<h3>${esc(path)}</h3><pre>${esc(content)}</pre>`).join('')}</details>`}${decision?`${preflightSummary(preflight)}<div class="notice">${esc(p.authorization)}</div><div class="actions"><button id="decline-release">No-go · Keep current release</button><button class="primary" id="approve-release" ${r.state!=='ready'?'disabled':''}>GO · Execute approved plan</button></div>`:''}<pre id="release-progress"></pre>`);
   if(poll)document.querySelectorAll('#modal-body details').forEach((x,i)=>{if(openDetails[i])x.open=true;});
   const panel=$('#release-progress'),view=modalRevision;
   const current=()=>panel.isConnected&&$('#modal').open&&view===modalRevision;
@@ -1352,7 +1453,12 @@ async function reviewRelease(id,planId,poll){
   const controls=['#approve-release','#decline-release'].map(selector=>$(selector)).filter(Boolean);
   for(const [selector,decision] of [['#approve-release','go'],['#decline-release','no-go']]){
    const control=$(selector);if(!control)continue;
-   control.onclick=async()=>{if(!current())return;controls.forEach(x=>x.disabled=true);try{await api(`/hosts/${id}/releases/${planId}/decision`,'POST',{decision,digest:r.digest});if(current())await reviewRelease(id,planId);}catch(error){toast(error.message);if(current())controls.forEach(x=>x.disabled=x.id==='approve-release'&&r.state!=='ready');}};
+   control.onclick=async()=>{if(!current())return;controls.forEach(x=>x.disabled=true);try{await api(`/hosts/${id}/releases/${planId}/decision`,'POST',{decision,digest:r.digest});if(current())await reviewRelease(id,planId);}catch(error){
+    if(!current())return;
+    if(error.status===409&&decision==='go')await showReleaseBlockers(id,panel,error.message);
+    else toast(error.message);
+    if(current())controls.forEach(x=>x.disabled=x.id==='approve-release'&&r.state!=='ready');
+   }};
   }
   await updateReleaseProgress(r,view);
   if(pending)setTimeout(()=>{if(current())reviewRelease(id,planId,{view,state:r.state});},5000);

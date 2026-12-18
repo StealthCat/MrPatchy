@@ -392,8 +392,10 @@ def collect_alerts(now=None,observing_since=None):
             recovery=recoveries.get(host.id,[])
             if recovery:record(host,'recovery',str(len(recovery))+' operation(s) require console recovery/reconciliation. See Activity: '+', '.join(recovery[:10]))
             if host.state=='enrolling':continue
-            if now-host.last_seen>120:record(host,'stale','Telemetry has not arrived within 120 seconds')
-            if now-host.last_seen>lost_seconds:
+            # Before the first report, count silence from registration without faking a check-in.
+            silent_for=now-(host.last_seen or host.created_at)
+            if silent_for>120:record(host,'stale','Telemetry has not arrived within 120 seconds')
+            if silent_for>lost_seconds:
                 # Keeping the key published holds an existing event active across a coordinator restart,
                 # while new events wait until polling has had a full threshold to refresh last_seen.
                 published.add((host.id,OPERATIONAL_NOTIFICATIONS['telemetry lost'][0]))
