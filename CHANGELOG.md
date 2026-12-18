@@ -1,3 +1,7 @@
+## 1.339.3 — 2026-12-18
+
+1. [PR #3374](https://github.com/StealthCat/MrPatchy/pull/3374) — Show the recorded reason by default in server patch notices and keep the option to collapse it.
+
 ## 1.339.2 — 2026-12-18
 
 1. [PR #3369](https://github.com/StealthCat/MrPatchy/pull/3369) — Keep the recorded patch failure reason and affected services visible when a long receipt follows.
