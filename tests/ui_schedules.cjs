@@ -20,7 +20,23 @@ module.exports=async function schedulesUI(page,capture){
   await page.getByRole('heading',{name:'Review unattended patching'}).waitFor();
   await page.getByRole('heading',{name:'Schedule conflicts'}).waitFor();
   assert.match(await page.locator('#modal-body').innerText(),/outside maintenance windows allowed/);
+  const conflictPreview=async route=>{
+    if(route.request().method()!=='GET')return route.continue();
+    const response=await route.fetch(),data=await response.json();
+    data.settings_conflicts={[data.schedules[0].id]:[
+      {host_id:'db',name:'Database <img>',reason:'Snapshot rollback differs.'}
+    ]};
+    await route.fulfill({response,json:data});
+  };
+  await page.route('**/api/schedules',conflictPreview);
   await page.getByRole('button',{name:'Approve & enable schedule'}).click();
+  const warning=page.locator('.schedule-conflicts[role=alert]');
+  await warning.waitFor();
+  assert.match(await warning.innerText(),/Daily fleet care[\s\S]*Database <img>[\s\S]*Snapshot rollback/);
+  assert.equal(await warning.locator('img').count(),0);
+  assert.equal(await warning.locator('a').getAttribute('href'),'#servers/db/maintenance');
+  assert.equal(await warning.evaluate(node=>node.nextElementSibling.matches('.schedule-stats')),true);
+  await page.unroute('**/api/schedules',conflictPreview);
   await page.locator('[data-pause-schedule]').waitFor();
   const result=await (await page.request.get(new URL('/api/schedules',page.url()).href)).json();
   assert.equal(result.schedules.length,1);
@@ -107,6 +123,7 @@ module.exports=async function schedulesUI(page,capture){
   await page.locator('#close-modal').click();
   await page.locator('[data-pause-schedule]').click();
   await page.locator('.schedule-item .badge.paused').waitFor();
+  assert.equal(await warning.count(),0);
   assert.equal(await page.locator('[data-pause-schedule]').count(),0);
   await page.locator('[data-delete-schedule]').click();
   await page.getByRole('button',{name:'Delete schedule',exact:true}).click();

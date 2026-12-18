@@ -906,6 +906,9 @@ tbody tr:hover { background-color: #a2c8d309; }
 .attention-preview span { color: var(--muted); font-size: 12px; }
 
 /* Recorded scheduled-run causes stay readable in dense calendar cards and result dialogs. */
+.schedule-conflicts{border-left:4px solid var(--amber);overflow-wrap:anywhere}
+.schedule-conflicts h2{color:var(--amber)}
+.schedule-conflicts li{margin-block:.45rem}
 .schedule-reason{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;margin:.45rem 0}
 .calendar-event .schedule-reason{font-size:.8rem;line-height:1.4}
 .calendar-event button{white-space:normal;max-width:100%;margin-top:.35rem}

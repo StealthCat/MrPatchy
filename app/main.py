@@ -4135,10 +4135,9 @@ def patch_conflicts(body:scheduling.ScheduleInput,exclude:str='',user=Depends(ad
 
 @app.get('/api/schedules')
 def patch_schedules(user=Depends(admin_user)):
+    from .schedule_settings import snapshot
     with Session() as s:
-        return {'host_policies':operations.recovery_policies(s,[h.id for h in s.scalars(select(Host).where(Host.deleted_at==0))]),
-                'schedules':[scheduling.serialize(row) for row in s.scalars(select(scheduling.PatchSchedule).order_by(scheduling.PatchSchedule.updated.desc()))],
-                'runs':scheduling.recent_results(s)}
+        return {**snapshot(s, time.time()), 'runs': scheduling.recent_results(s)}
 
 @app.get('/api/schedules/{schedule_id}/eligibility')
 def schedule_eligibility(schedule_id:str,host_id:str,revision:int=Query(ge=1),user=Depends(admin_user)):
