@@ -174,6 +174,82 @@ module.exports=async page=>{
   await page.locator('#fleet-firmware').click();
   await body.getByText(/not collected/).waitFor();
   assert(await body.getByText('View saved').isDisabled());
+  await body.getByRole('button',{name:'Manage policies'}).click();
+  const rulesButton=name=>body.getByRole('button',{name,exact:true});
+  const readRules=async()=>await (await page.request.get(new URL('/api/firmware/policies',page.url()).href)).json();
+  assert.equal((await readRules()).layers.length,0);
+  await page.setViewportSize({width:320,height:850});
+  await rulesButton('Add rule').click();
+  await body.locator('[name=server]').selectOption('fleet');
+  await body.locator('[name=min_version]').fill('1.2');
+  await body.locator('[name=reboot_rule]').selectOption('manual');
+  await body.locator('[name=note]').fill('<img src=x> review');
+  assert(await body.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await rulesButton('Review changes').click();
+  assert.equal((await readRules()).layers.length,0);
+  assert.equal(await body.locator('img').count(),0);
+  await rulesButton('Back').click();
+  assert.equal(await body.locator('[name=min_version]').inputValue(),'1.2');
+  await rulesButton('Review changes').click();
+  await rulesButton('Save rule').click();
+  await body.getByText('Rule saved.',{exact:true}).waitFor();
+  assert(await body.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  assert.deepEqual((await readRules()).layers[0].policy,{min_version:'1.2',reboot_rule:'manual'});
+  await rulesButton('Edit rule').click();
+  await body.locator('[name=pin_version]').fill('1.0');
+  await rulesButton('Review changes').click();
+  await rulesButton('Save rule').click();
+  await body.getByText(/Check the version pin/).waitFor();
+  await rulesButton('Back').click();
+  await body.locator('[name=pin_version]').fill('2.0');
+  await rulesButton('Review changes').click();
+  const stale=route=>route.fulfill({status:409,json:{detail:'changed'}});
+  await page.route('**/api/firmware/policies',stale);
+  try{
+   await rulesButton('Save rule').click();
+   await rulesButton('Reload rules').waitFor();
+   assert(await rulesButton('Save rule').isDisabled());
+  }finally{await page.unroute('**/api/firmware/policies',stale);}
+  await rulesButton('Reload rules').click();
+  await rulesButton('Add rule').click();
+  await body.locator('[name=server]').selectOption('0');
+  await body.locator('[name=deviceClass]').fill('UEFI_Capsule');
+  await body.locator('[name=pin_version]').fill('2.0');
+  await rulesButton('Review changes').click();
+  await rulesButton('Save rule').click();
+  await body.getByText('Rule saved.',{exact:true}).waitFor();
+  const rules=(await readRules()).layers;
+  assert.equal(rules.length,2);
+  assert.equal(rules[1].scope,'host_device_class');
+  assert.equal(rules[1].device_class,'uefi_capsule');
+  assert.equal(rules[0].note,'<img src=x> review');
+  await rulesButton('Edit rule').last().click();
+  await body.locator('[name=pin_version]').fill('2.1');
+  await rulesButton('Review changes').click();
+  await rulesButton('Save rule').click();
+  await body.getByText('Rule saved.',{exact:true}).waitFor();
+  assert.equal((await readRules()).layers[1].policy.pin_version,'2.1');
+  const guarded=route=>route.fulfill({json:{policy_valid:true,orphaned:[],servers:{},layers:[
+   {...rules[0],policy:{...rules[0].policy,unattended:{enabled:true}}}
+  ]}});
+  await page.route('**/api/firmware/policies',guarded);
+  try{
+   await rulesButton('Back to fleet firmware').click();
+   await rulesButton('Manage policies').click();
+   await body.getByText(/Review existing unattended permissions/).waitFor();
+   assert(await rulesButton('Add rule').isDisabled());
+   assert.equal(await body.locator('[data-edit],[data-remove]').count(),0);
+  }finally{await page.unroute('**/api/firmware/policies',guarded);}
+  await rulesButton('Back to fleet firmware').click();
+  await rulesButton('Manage policies').click();
+  for(const remaining of [1,0]){
+   await rulesButton('Remove rule').last().click();
+   await rulesButton('Confirm removal').click();
+   await body.getByText('Rule removed.',{exact:true}).waitFor();
+   assert.equal((await readRules()).layers.length,remaining);
+  }
+  await page.setViewportSize({width:1440,height:1000});
+  await rulesButton('Back to fleet firmware').click();
   await body.getByText('Check policy on this page',{exact:true}).click();
   const assessment=body.locator('#firmware-assessment');
   await assessment.getByText(/servers assessed on this page/).waitFor();

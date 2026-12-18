@@ -1003,3 +1003,8 @@ tbody tr:hover { background-color: #a2c8d309; }
 .release-blockers .actions { margin: 0; gap: 8px; }
 .release-blockers [data-clear], .release-blockers [data-clear-all] { color: var(--red); }
 .release-blockers [data-confirm]:not(:empty) { margin-top: 14px; }
+
+#modal-body .firmware-rule label {display:grid;gap:6px;margin-block:12px;min-width:0}
+#modal-body .firmware-rule :is(select,input,textarea) {width:100%;min-width:0;max-width:100%}
+#modal-body .firmware-inventory pre {white-space:pre-wrap;overflow-wrap:anywhere}
+#modal-body .firmware-inventory [role=alert]:empty {display:none}

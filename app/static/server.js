@@ -9,11 +9,13 @@ async function fleetFirmware(offset=0){
   body.innerHTML=`<section class="firmware-inventory">
    <p class="help">Active servers · Saved snapshots only. Collect contacts one server and saves its device list and cached offers. Daily collection checks cached offers after a successful full poll, at most once every 24 hours. Neither action refreshes catalogs or installs firmware.</p>
    <button type="button" id="firmware-assess" ${page.items.length?'':'disabled'}>Check policy on this page</button>
+   <button type="button" id="firmware-rules">Manage policies</button>
    <div id="firmware-assessment" role="status"></div>
    <div id="firmware-rows"></div>
    <div class="actions"><button id="firmware-prev" ${offset?'':'disabled'}>Previous</button>
    <span>Page ${offset/20+1}</span><button id="firmware-next" ${page.more?'':'disabled'}>Next</button></div></section>`;
   const rows=body.querySelector('#firmware-rows');
+  body.querySelector('#firmware-rules').onclick=()=>firmwarePolicies(page,offset);
   const assess=body.querySelector('#firmware-assess'),output=body.querySelector('#firmware-assessment');
   assess.onclick=async()=>{
    assess.disabled=true;output.textContent='Checking saved inventory…';
@@ -106,6 +108,118 @@ function firmwareChangeCounts(summary){
  if(!c)return '';
  const counts=[[c.new_id,'new ID'],[c.identity_changed,'identity change'],[c.version_changed,'version change'],[c.version_uncertain,'uncertain version change']];
  return counts.filter(([n])=>Number.isSafeInteger(n)&&n>0).map(([n,label])=>' · '+n+' '+label+(n===1?'':'s')).join('');
+}
+
+async function firmwarePolicies(page,offset,notice=''){
+ modal('Firmware policies','<p role="status">Loading saved rules…</p>');
+ const request=modalRequest(),body=$('#modal-body'),path='/firmware/policies';
+ const active=()=>request.active()&&$('#modal').open;
+ let data;
+ try{data=await api(path);}catch(error){if(active())body.textContent=error.message;return;}
+ if(!active())return;
+ const layers=data.layers;
+ const hosts=new Map(page.items.map(item=>[item.host_id,item.name]));
+ const label=row=>[row.host_id?(data.servers[row.host_id]||hosts.get(row.host_id)||row.host_id):'Fleet',row.device_class].filter(Boolean).join(' · ');
+ const fields={min_version:'Minimum version',pin_version:'Pinned version',reboot_rule:'Reboot rule'};
+ const facts=row=>Object.entries(fields).map(([key,title])=>serverFact(title,row.policy[key]||'Inherit')).join('')+
+  serverFact('Note',row.note||'None');
+ const advanced=row=>Object.entries(row.policy).filter(([key])=>!Object.hasOwn(fields,key));
+ const locked=!data.policy_valid||data.orphaned.length||layers.some(row=>row.policy.unattended?.enabled);
+ function list(){
+  body.innerHTML=`<section class="firmware-inventory">
+   <div class="actions"><button data-fleet>Back to fleet firmware</button><button class="primary" data-create ${locked?'disabled':''}>Add rule</button></div>
+   ${notice?'<p role="status">'+esc(notice)+'</p>':''}
+   <p>More specific settings take precedence in this order: fleet, device class, server, then server and class. Blank fields inherit earlier settings.</p>
+   <p class="help">Changing policy does not run a firmware operation. Review effective rules on a saved device.</p>
+   ${locked?'<p class="notice">Read only. '+esc(data.error||(data.orphaned.length?'Resolve missing server references':'Review existing unattended permissions'))+' using the policy API before editing here.</p>':''}
+   ${!layers.length&&data.policy_valid?'<p>No saved rules yet.</p>':''}
+   ${layers.map((row,i)=>`<article class="card"><h3>${esc(label(row))}</h3>
+    <p class="help">${esc(row.key)} · Saved by ${esc(row.owner)}</p>
+    <dl class="server-facts">${facts(row)}</dl>
+    ${advanced(row).length?`<details><summary>Additional policy fields</summary><pre>${esc(JSON.stringify(Object.fromEntries(advanced(row)),null,2))}</pre></details>`:''}
+    ${locked?'':`<div class="actions"><button data-edit="${i}">Edit rule</button>${advanced(row).length?'':'<button data-remove="'+i+'">Remove rule</button>'}</div>`}
+   </article>`).join('')}</section>`;
+  body.querySelector('[data-fleet]').onclick=()=>fleetFirmware(offset);
+  body.querySelector('[data-create]').onclick=()=>edit();
+  for(const button of body.querySelectorAll('[data-edit]'))button.onclick=()=>edit(layers[Number(button.dataset.edit)]);
+  for(const button of body.querySelectorAll('[data-remove]'))button.onclick=()=>review(layers[Number(button.dataset.remove)],null,list);
+ }
+ function edit(old,draft=old){
+  const values=draft?.policy||{};
+  body.innerHTML=`<form class="firmware-inventory firmware-rule">
+   <h3>${old?'Edit '+esc(label(old)):'Add a firmware rule'}</h3>
+   ${old?'<p>'+esc(old.key)+'</p>':`<label>Apply to<select name="server" required><option value="">Select scope</option><option value="fleet">Entire fleet</option>
+    ${page.items.map((item,i)=>`<option value="${i}">${esc(item.name)} · ${esc(item.host_id)}</option>`).join('')}</select></label>
+    <p class="help">Servers are from the current inventory page. Leave the class blank to cover all device classes in this scope.</p>
+    <label>Device class (optional)<input name="deviceClass" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._:\\-]{0,63}"></label>`}
+   <label>Minimum version<input name="min_version" maxlength="128" placeholder="Inherit" pattern="v?[0-9]+([.][0-9]+){0,5}"></label>
+   <label>Pinned version<input name="pin_version" maxlength="128" placeholder="Inherit" pattern="v?[0-9]+([.][0-9]+){0,5}"></label>
+   <p class="help">Use dotted numbers such as 1.2.3. A pin must meet the minimum.</p>
+   <label>Reboot rule<select name="reboot_rule"><option value="">Inherit</option><option value="manual">Manual</option><option value="forbid">Forbid</option><option value="allow">Allow</option></select></label>
+   <label>Note (optional)<textarea name="note" maxlength="200"></textarea></label>
+   <p role="alert"></p><div class="actions"><button type="submit" class="primary">Review changes</button><button type="button">Cancel</button></div></form>`;
+  const form=body.querySelector('form'),controls=form.elements;
+  for(const key of Object.keys(fields))controls[key].value=values[key]||'';
+  controls.note.value=draft?.note||'';
+  if(!old&&draft){
+   controls.server.value=draft.host_id?String(page.items.findIndex(item=>item.host_id===draft.host_id)):'fleet';
+   controls.deviceClass.value=draft.device_class||'';
+  }
+  form.querySelector('[type=button]').onclick=list;
+  form.onsubmit=event=>{
+   event.preventDefault();
+   const error=form.querySelector('[role=alert]');
+   const row=old?{...old,policy:{...old.policy}}:{policy:{}};
+   if(!old){
+    const host=controls.server.value!=='fleet',cls=controls.deviceClass.value.toLowerCase();
+    row.scope=host?(cls?'host_device_class':'host'):(cls?'device_class':'fleet');
+    if(host)row.host_id=page.items[Number(controls.server.value)].host_id;
+    if(cls)row.device_class=cls;
+    if(layers.some(other=>other.scope===row.scope&&other.host_id===row.host_id&&other.device_class===row.device_class)){
+     error.textContent='A rule already exists for this scope. Edit the existing rule.';return;
+    }
+   }
+   for(const key of Object.keys(fields)){
+    if(controls[key].value)row.policy[key]=controls[key].value;
+    else delete row.policy[key];
+   }
+   row.note=controls.note.value.trim();
+   if(!Object.keys(row.policy).length){error.textContent='Set a version or reboot rule, or remove the rule from the list.';return;}
+   review(old,row,()=>edit(old,row));
+  };
+ }
+ function review(old,row,back){
+  const target=row||old;
+  body.innerHTML=`<section class="firmware-inventory"><h3>${row?'Review rule':'Remove rule'} · ${esc(label(target))}</h3>
+   <p>${esc(target.host_id||'Entire fleet')} · ${esc(target.device_class||'All device classes')}</p>
+   ${old?`<h4>Current</h4><dl class="server-facts">${facts(old)}</dl>`:''}
+   ${row?`<h4>Proposed</h4><dl class="server-facts">${facts(row)}</dl>`:'<p>Removing this rule can expose inherited settings.</p>'}
+   ${advanced(target).length?'<p>These additional fields will be preserved.</p><pre>'+esc(JSON.stringify(Object.fromEntries(advanced(target)),null,2))+'</pre>':''}
+   <p class="help">Saving replaces the policy list at the reviewed revision and records you as its owner. This does not authorize installation.</p>
+   <p role="alert"></p><div class="actions"><button data-save class="primary">${row?'Save rule':'Confirm removal'}</button><button data-back>Back</button></div></section>`;
+  const save=body.querySelector('[data-save]'),cancel=body.querySelector('[data-back]');
+  cancel.onclick=back;
+  save.onclick=async()=>{
+   if(!active()||locked||save.disabled)return;
+   const next=layers.filter(item=>item!==old);
+   if(row)next.push(row);
+   const payload=next.map(item=>{const copy={...item};delete copy.key;delete copy.owner;return copy;});
+   save.disabled=cancel.disabled=true;
+   try{
+    await api(path,'PUT',{expected_revision:data.revision,layers:payload});
+    if(active())await firmwarePolicies(page,offset,row?'Rule saved.':'Rule removed.');
+   }catch(error){
+    if(!active()||!save.isConnected)return;
+    cancel.disabled=false;
+    const stale=error.status===409;
+    body.querySelector('[role=alert]').textContent=stale?'Policy changed. Reload and review the current rules.':
+     error.status===422?'Check the version pin, minimum and expiry dates on saved rules. No changes were saved.':error.message;
+    if(stale){cancel.textContent='Reload rules';cancel.onclick=()=>firmwarePolicies(page,offset);}
+    else save.disabled=false;
+   }
+  };
+ }
+ list();
 }
 
 async function firmwareHistory(host,offset,search=''){
