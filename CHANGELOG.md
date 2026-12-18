@@ -1,3 +1,7 @@
+## 1.339.1 — 2026-12-18
+
+1. [PR #3370](https://github.com/StealthCat/MrPatchy/pull/3370) — Report the target’s refusal reason when a release upgrade stops before the snapshot step. Keep recovery checks for later failures.
+
 ## 1.339.0 — 2026-12-17
 
 1. [PR #3323](https://github.com/StealthCat/MrPatchy/pull/3323) — Warn when a feature model has no published price and allow explicit activation without a dollar reservation.

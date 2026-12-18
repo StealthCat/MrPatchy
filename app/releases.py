@@ -642,7 +642,7 @@ def build(s,host,identifier,frozen=None):
     return {'plan_id':identifier,'state':row.state,'blockers':plan['blockers']}
 
 RECEIPT_PHASES={'accepted','snapshotting','preparing','prepare_reboot_pending','prepared','upgrading','configuring','reboot_pending',
-                'rolling_back','rollback_reboot_pending','rolled_back','complete','recovery_required'}
+                'rolling_back','rollback_reboot_pending','rolled_back','complete','recovery_required','refused'}
 TRANSPORT_ERRORS=(OSError,RuntimeError,ValueError,ssh.paramiko.SSHException)
 
 class Refused(ValueError):
@@ -716,6 +716,8 @@ def execute(s,host,job):
         if phase in ('complete','rolled_back'):
             if phase=='rolled_back':ssh.call(host,{'action':'release-restored','plan':plan},timeout=120)
             row.state=phase;s.commit();return {'outcome':phase,'release_plan':row.id}
+        # The detached runner revalidates before its snapshot step; that refusal changed nothing on the target.
+        if phase=='refused':raise Refused(str(state.get('error') or 'The target refused the release upgrade before changing anything')[:1000])
         if phase=='recovery_required':raise RuntimeError(state.get('error','Release upgrade needs recovery'))
         if time.time()>=deadline:break
         if phase in ('reboot_pending','rollback_reboot_pending','prepare_reboot_pending'):
