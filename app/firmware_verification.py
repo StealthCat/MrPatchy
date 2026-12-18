@@ -168,7 +168,7 @@ def _collection(result: Any, *, submitted_at: float, now: float,
     if isinstance(exit_code, bool) or exit_code != 0:
         return None, 'failed'
     observed = result.get('observed_at')
-    if isinstance(observed, bool) or not isinstance(observed, (int, float)):
+    if type(observed) not in (int, float) or not 0 < observed < 2**63:
         return None, 'time_unknown'
     if observed < submitted_at:
         return None, 'predates_submission'
@@ -237,7 +237,7 @@ def _operation(operation: Any) -> tuple[dict[str, Any] | None, list[str]]:
     if not checksums:
         errors.append('artifact_checksum_missing')
     submitted = operation.get('submitted_at')
-    if isinstance(submitted, bool) or not isinstance(submitted, (int, float)) or submitted <= 0:
+    if type(submitted) not in (int, float) or not 0 < submitted < 2**63:
         errors.append('submitted_at_missing')
     write_started = operation.get('write_started')
     if not isinstance(write_started, bool):
@@ -349,7 +349,12 @@ def verify_activation(operation: Any, before: Any, after: Any, history: Any, *,
               or not _consistent_checksums(entry['release_checksums'] | op['artifact_checksums'])):
             reasons.append('history_checksum_mismatch')
         else:
-            history_confirms = True
+            # A device read preceding the confirmed write cannot prove activation,
+            # even on a reinstall where the version string already matched.
+            if after_device and entry['modified'] > after['observed_at']:
+                reasons.append('device_read_predates_write')
+            else:
+                history_confirms = True
 
     device_pending = sorted(after_flags & PENDING_DEVICE_FLAGS)
     for flag in device_pending:
