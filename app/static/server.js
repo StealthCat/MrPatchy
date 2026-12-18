@@ -468,7 +468,54 @@ async function showFirmwareSecurity(button,host,request){
 function savedFirmwareReview(form,review,host,request){
  const result=form.nextElementSibling,button=form.querySelector('button');
  let revision=0;
- form.onchange=()=>{revision+=1;result.textContent='';button.disabled=false;};
+ const devices=form.elements.device_index,classes=form.elements.device_class;
+ const assignment=form.querySelector('[data-class-assignment]');
+ const selected=()=>review.assignments?.[Number(devices.value)];
+ const describe=()=>{
+  const current=selected();
+  if(!assignment||!current)return;
+  const changed=classes.value!==(current.device_class||'');
+  assignment.innerHTML=`<p class="help">Saved class · ${esc(current.device_class||'Unassigned')}</p>`+
+   (!current.eligible?'<p class="help">Assignment requires a connected device with a plugin and identifiers.</p>':
+    changed?`<button type="button" data-assign>${classes.value?'Use class in reports':'Clear saved class'}</button>`:'');
+  const assign=assignment.querySelector('[data-assign]');
+  if(!assign)return;
+  assign.onclick=()=>{
+   const index=Number(devices.value),choice=classes.value||null;
+   assignment.innerHTML=`<p>${esc(devices.selectedOptions[0].textContent)} · ${choice?'Use '+esc(choice)+' in compliance reports':'Remove class from reports'}?</p>
+    <div class="actions"><button type="button" data-confirm>Confirm class change</button><button type="button" data-cancel>Cancel</button></div>`;
+   assignment.querySelector('[data-cancel]').onclick=describe;
+   assignment.querySelector('[data-confirm]').onclick=async()=>{
+    revision+=1;
+    const buttons=[...form.querySelectorAll('button,select')];
+    buttons.forEach(b=>b.disabled=true);
+    result.textContent='Saving class…';
+    try{
+     const saved=await api('/hosts/'+encodeURIComponent(host.id)+'/firmware/device-class','PUT',{
+      device_index:index,device_class:choice,saved_review:review.token});
+     if(!request.active()||!form.isConnected)return;
+     if(!saved.policy_review){result.textContent='Inventory changed. Reopen the saved inventory.';return;}
+     review=saved.policy_review;
+     devices.disabled=classes.disabled=button.disabled=false;
+     describe();
+     result.textContent=choice?'Class saved for reports.':'Saved class cleared.';
+    }catch(error){
+     if(!request.active()||!form.isConnected)return;
+     result.textContent=error.message;
+     if(error.status!==409){buttons.forEach(b=>b.disabled=false);describe();}
+    }
+   };
+  };
+ };
+ function chooseDevice(){
+  classes.value=selected()?.device_class||'';
+  describe();
+ }
+ chooseDevice();
+ form.onchange=event=>{
+  revision+=1;result.textContent='';button.disabled=false;
+  if(event.target===devices)chooseDevice();else describe();
+ };
  form.onsubmit=async event=>{
   event.preventDefault();
   revision+=1;
@@ -643,10 +690,10 @@ async function serverFirmware(host,saved=null,offset=0,historySearch=''){
   }
   const review=saved&&!saved.id&&!saved.stale?saved.policy_review:null;
   const reviewForm=review?`<details class="firmware-policy-review"><summary>Review installed firmware against policy</summary>
-   <p class="help">Choose a saved device. The selected class applies only to this preview. This check cannot approve or install an update.</p>
+   <p class="help">Choose a saved device. Checking a version previews the selection. Saving a class changes compliance reports for this device. This check cannot approve or install an update.</p>
    <form><label>Saved device<select name="device_index">${devices.map((d,i)=>`<option value="${i}">${esc(d.name||'Device')} · ${esc(d.version||'Unknown version')} · ${esc(d.device_id)}</option>`).join('')}</select></label>
    <label>Apply policy<select name="device_class"><option value="">Fleet and server only</option>${review.classes.map(c=>`<option value="${esc(c)}">Include class · ${esc(c)}</option>`).join('')}</select></label>
-   <button type="submit">Check version</button></form><div role="status"></div></details>`:'';
+   <button type="submit">Check version</button>${review.assignments?'<div data-class-assignment></div>':''}</form><div role="status"></div></details>`:'';
   body.innerHTML=`<section class="firmware-inventory">
    <p class="help">fwupd · Observed ${date(result.observed_at)} · Read only. Observation age describes the device scan. Catalog freshness is unverified.</p>
    ${reviewForm}

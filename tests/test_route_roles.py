@@ -296,6 +296,7 @@ EXPECTED_ROLES = {
     ('DELETE','/api/operations/deferrals/{deferral_id}'):'admin',
     ('GET','/api/firmware/policies'):'admin',
     ('PUT','/api/firmware/policies'):'admin',
+    ('PUT','/api/hosts/{host_id}/firmware/device-class'):'admin',
     ('GET','/api/firmware/policies/preview'):'admin',
     ('GET','/api/operations/freezes/holidays'):'admin',
     ('PUT','/api/operations/freezes/holidays'):'admin',
