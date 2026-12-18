@@ -1,3 +1,7 @@
+## 1.353.18 — 2026-12-18
+
+1. [PR #3477](https://github.com/StealthCat/MrPatchy/pull/3477) — Distinguish repository backups from configuration changes in automation findings.
+
 ## 1.353.17 — 2026-12-18
 
 1. [PR #3475](https://github.com/StealthCat/MrPatchy/pull/3475) — Pause rollout rings while successful targets are unavailable.
