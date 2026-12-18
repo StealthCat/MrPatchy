@@ -231,6 +231,10 @@ def process_user(argv: list[str] | None) -> dict[str, Any]:
     i = 1
     while i < len(argv):
         arg = argv[i]
+        # Option values are opaque even if they happen to spell an account switch.
+        if arg in ('-p', '-s', '-chroot', '-cf', '-lf', '-pf', '-tf', '-play'):
+            i += 2
+            continue
         if arg in ('-user', '-group') and i + 1 < len(argv):
             if arg == '-user':
                 user = argv[i + 1]
