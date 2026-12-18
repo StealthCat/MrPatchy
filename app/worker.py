@@ -1007,7 +1007,9 @@ def execute_locked(job_id):
             eligible=ai.defer_until(e) if planning else None
             attempts=job.payload.get('_ai_transient_attempts')
             attempts=attempts if type(attempts) is int and attempts>0 else 0
-            if eligible is not None and job.action!='release-plan' and e.transient and not e.policy_wait:
+            # Release builds checkpoint before raising. On exhaustion the terminal
+            # path below fails both the job and its ReleasePlan in one transaction.
+            if eligible is not None and e.transient and not e.policy_wait:
                 # A timeout follows transmission, so an unbounded retry keeps sending possibly billed requests (#3431).
                 attempts+=1
                 if attempts>=ai_retry.MAX_ATTEMPTS:

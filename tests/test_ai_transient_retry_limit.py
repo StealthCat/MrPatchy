@@ -7,7 +7,7 @@ from sqlalchemy import select
 from app import ai, ai_retry, scoring_block_notifications, update_scores, worker
 from app.db import Job, Session, config
 from test_ai_live_routing import queue
-from test_ai_live_routing_update_scoring import scores, seed
+from test_ai_live_routing_update_scoring import capture, scores, seed
 from test_startup_ai import setup_incident
 
 
@@ -44,6 +44,22 @@ def test_scoring_blocks_after_the_transient_limit(admin, monkeypatch):
         update_scores.run_one()
         clock[0] += 60
     assert len(calls) == 2 * ai_retry.MAX_ATTEMPTS and scores()['one'][0] == 'blocked'
+
+
+def test_successful_score_clears_transient_count(admin, monkeypatch):
+    seed()
+    calls, clock = timeouts(monkeypatch)
+    update_scores.run_one()
+    with Session() as s:
+        row = s.scalars(select(update_scores.UpdateScore)).one()
+        assert len(calls) == 1 and update_scores.transient_count(row) == 1
+        clock[0] = max(clock[0], row.next_at) + 1
+    successful = capture(monkeypatch)
+    update_scores.run_one()
+    with Session() as s:
+        row = s.scalars(select(update_scores.UpdateScore)).one()
+        assert len(successful) == 1 and row.state == 'complete'
+        assert row.configuration == '' and row.next_at == 0
 
 
 def test_scoring_policy_waits_are_not_counted(admin, monkeypatch):
