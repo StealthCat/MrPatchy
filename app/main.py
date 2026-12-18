@@ -2793,17 +2793,36 @@ def firmware_snapshot_refresh(host_id:str,user=Depends(admin_user)):
             return snapshot
 
 
-@app.get('/api/hosts/{host_id}/firmware/security')
-def firmware_security_read(host_id:str,user=Depends(admin_user)):
-    """Fetch current host security attributes without fixing or storing them."""
-    from . import firmware_collection
+def firmware_security_capture(host_id):
+    from . import firmware_collection, firmware_evidence
     with Session() as s:
         host=host_or_404(s,host_id)
         if not host_lifecycle.active(host):raise HTTPException(409,'Server management is disabled or deleted')
+        scope=firmware_evidence.scope(host)
         try:report=ssh.call(host,{'action':'firmware-security'},timeout=50,lifecycle_blocking=False)
         except (host_lifecycle.Busy,host_lifecycle.Inactive):raise
         except Exception:raise HTTPException(502,'Host security query failed. Check connectivity and the server helper version.') from None
-    return firmware_collection.security_report(report)
+    return scope,firmware_collection.security_report(report)
+
+
+@app.get('/api/hosts/{host_id}/firmware/security')
+def firmware_security_read(host_id:str,user=Depends(admin_user)):
+    from . import firmware_security_review
+    return firmware_security_review.review(host_id,*firmware_security_capture(host_id))
+
+
+class FirmwareSecurityApproval(BaseModel):
+    model_config={'extra':'forbid'}
+    review:str=Field(pattern='^[0-9a-f]{64}$')
+    reviewed_at:int=Field(strict=True,gt=0,lt=2**53)
+    reason:str=Field(min_length=1,max_length=240)
+
+
+@app.put('/api/hosts/{host_id}/firmware/security/baseline')
+def firmware_security_approve(host_id:str,body:FirmwareSecurityApproval,user=Depends(admin_user)):
+    from . import firmware_security_review
+    with host_change(host_id):
+        return firmware_security_review.review(host_id,*firmware_security_capture(host_id),body,user['username'])
 
 
 @app.get('/api/hosts/{host_id}/firmware/inventory')
