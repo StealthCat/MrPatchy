@@ -103,6 +103,8 @@ EXPECTED_ROLES = {
     ('GET','/api/hosts/{host_id}/patching'):'viewer',
     ('POST','/api/hosts/{host_id}/preview'):'operator',
     ('PUT','/api/hosts/{host_id}/priority'):'admin',
+    ('GET','/api/hosts/{host_id}/release-blockers'):'admin',
+    ('POST','/api/hosts/{host_id}/release-blockers/{job_id}/run-next'):'admin',
     ('GET','/api/hosts/{host_id}/releases'):'admin',
     ('POST','/api/hosts/{host_id}/releases'):'admin',
     ('GET','/api/hosts/{host_id}/releases/{plan_id}'):'admin',

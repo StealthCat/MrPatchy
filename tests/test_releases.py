@@ -971,3 +971,53 @@ def test_controller_rolls_back_when_the_prerequisite_reboot_never_returns(admin,
         monkeypatch.setattr(ssh,'call',call);monkeypatch.setattr(releases.time,'sleep',lambda n:None)
         assert releases.execute(s,h,job)['outcome']=='rolled_back'
         assert calls.count('release-rollback')==1 and 'release-verify' not in calls
+
+def test_release_blockers_are_host_scoped_and_prioritized_by_worker(admin):
+    with Session() as s:
+        h,_=saved(s)
+        s.add_all([Job(id='old',host_id=h.id,action='refresh',created=1),
+                   Job(id='next',host_id=h.id,action='inventory',created=2,output='SECRET',payload={'key':'SECRET'}),
+                   Job(id='later',host_id=h.id,action='refresh',next_at=time.time()+300),
+                   Job(id='running',host_id=h.id,action='refresh',state='running'),
+                   Job(id='other',host_id='different',action='refresh')])
+        s.commit()
+    url='/api/hosts/release-host/release-blockers'
+    response=admin.get(url)
+    assert response.status_code==200 and 'SECRET' not in response.text
+    rows={row['id']:row for row in response.json()['jobs']}
+    assert set(rows)=={'old','next','later','running'}
+    assert not rows['running']['can_prioritize'] and not rows['later']['can_prioritize']
+    assert response.json()['busy'] and not rows['next']['can_prioritize']
+    assert admin.post(url+'/running/run-next').status_code==409
+    with Session() as s:
+        s.get(Job,'running').state='complete'
+        s.commit()
+    for job,status in [('other',404),('running',409),('later',409),('next',200)]:
+        assert admin.post(f'{url}/{job}/run-next').status_code==status
+    with Session() as s:
+        job=s.get(Job,'next')
+        assert job.state=='queued' and job.next_at==worker.RUN_NEXT
+        assert job.created==2 and job.payload=={'key':'SECRET'}
+    assert any(row['priority'] for row in admin.get(url).json()['jobs'])
+
+
+def test_release_blocker_cancellation_resolves_saved_plan(admin):
+    with Session() as s:
+        h,row=saved(s,'planning')
+        rid=row.id
+        row.job_id='waiting'
+        s.add(Job(id='waiting',host_id=h.id,action='release-plan',payload={'plan_id':rid}))
+        s.commit()
+    with Session() as s:
+        s.merge(Setting(key='config',value={'ai_enabled':False,'ai_integration_paused':False}))
+        s.commit()
+    base='/api/hosts/release-host'
+    assert admin.post(base+'/releases').status_code==409
+    job=admin.get(base+'/release-blockers').json()['jobs'][0]
+    assert job['ai_wait']=='server_ai_off' and not job['can_prioritize']
+    assert admin.post(base+'/release-blockers/waiting/run-next').status_code==409
+    assert admin.post('/api/operations/jobs/waiting/cancel').status_code==200
+    assert not admin.get(base+'/release-blockers').json()['jobs']
+    with Session() as s:
+        assert s.get(releases.ReleasePlan,rid).state=='cancelled'
+        assert s.get(Job,'waiting').state=='cancelled'

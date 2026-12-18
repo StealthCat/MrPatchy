@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.327.0"
+APP_VERSION = "1.328.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -938,7 +938,7 @@ def server_ai_policy(host_id:str,user=Depends(admin_user)):
     from . import ai_policy,ai_claims
     with Session() as s:
         host_or_404(s,host_id)
-        return ai_policy.status(s,host_id)|ai_claims.occupancy(s,host_id)
+        return ai_policy.status(s,host_id)|ai_claims.occupancy(s,host_id)|{'workspace_paused':config(s)['ai_integration_paused']}
 
 @app.put('/api/hosts/{host_id}/security/ai-policy')
 def save_server_ai_policy(host_id:str,body:ServerAIInput,user=Depends(admin_user)):
@@ -1944,6 +1944,7 @@ def ai_connection_inventory(user=Depends(admin_user)):
         cfg = config(session)
         return ai_connections.inventory(cfg, credential_saved, active) | {
             'ai_integration_paused': cfg['ai_integration_paused'],
+            'server_ai_enabled': bool(cfg['ai_enabled']),
             'staged_feature_routes': ai_connections.staged_routes(session),
             'active_feature_routes': active,
             'model_choices': sorted(set(ai_pricing.active_catalog(session=session)['rates']) | set(ai_pricing.ALIASES)),
@@ -2156,6 +2157,7 @@ def ai_key_revision(secret):
     return hashlib.sha256(secret.value['encrypted'].encode()).hexdigest()[:32] if secret else ''
 
 class AISettingsInput(BaseModel):
+    resume_ai_revision:str|None=Field(default=None,max_length=36)
     model_config={'extra':'forbid'}
     ai_enabled:bool=False
     ai_model:str=Field(default='',max_length=100)
@@ -2219,16 +2221,22 @@ class HistorySettingsInput(BaseModel):
     model_config={'extra':'forbid'}
     history_days:int=Field(ge=1,le=3650)
 
-def save_settings_section(values,section,expected_ai_controls_revision=None,confirm_ai_expansion=None):
+def save_settings_section(values,section,expected_ai_controls_revision=None,confirm_ai_expansion=None,resume_ai_revision=None):
     with worker.Lock('settings-config'):
         with Session() as s:
             previous=configured_settings(s)
             if section=='ai':
                 check_ai_controls_revision(previous,expected_ai_controls_revision)
+                if resume_ai_revision is not None:
+                    if values.get('ai_enabled') is not True or not previous['ai_integration_paused'] or previous.get('ai_pause_revision','')!=resume_ai_revision:
+                        raise HTTPException(409,'AI pause state changed. Reload Usage limits before enabling AI.')
                 # Omitted AI fields keep their stored values instead of silently reverting to defaults (#708).
                 values=previous|values
-                values={key:values[key] for key in AISettingsInput.model_fields if key not in ('expected_ai_controls_revision','confirm_ai_expansion')}
-                check_ai_expansion_confirmed(previous,values,confirm_ai_expansion)
+                values={key:values[key] for key in AISettingsInput.model_fields if key not in ('expected_ai_controls_revision','confirm_ai_expansion','resume_ai_revision')}
+                baseline=previous if resume_ai_revision is None else previous|{'ai_enabled':False}
+                check_ai_expansion_confirmed(baseline,values,confirm_ai_expansion)
+                if resume_ai_revision is not None:
+                    values.update(ai_integration_paused=False,ai_pause_revision=str(uuid.uuid4()))
             if section=='ai' and values['ai_enabled'] and (not values['ai_model'] or not s.get(Setting,'openai_key')):
                 raise HTTPException(400,'Save an API key and select a model before enabling AI. You can save a key independently above.')
             previous_spool=None
@@ -2241,6 +2249,7 @@ def save_settings_section(values,section,expected_ai_controls_revision=None,conf
                 values=values|{'spool_warning_percent':warning,'spool_critical_percent':critical}
             s.merge(Setting(key='config',value=previous|values))
             detail='Saved '+section+' configuration; no provider test was performed'
+            if resume_ai_revision is not None:detail+='; resumed previously paused workspace AI'
             if previous_spool is not None and previous_spool!=(warning,critical):
                 detail+=f'; spool warning and critical thresholds changed from {previous_spool[0]}%/{previous_spool[1]}% to {warning}%/{critical}%'
             from . import ai_control_preview;detail+=ai_control_preview.audit_suffix(previous,values) if section=='ai' else ''
@@ -2292,7 +2301,7 @@ def ai_settings_save(body:AISettingsInput,user=Depends(admin_user)):
     if body.ai_model and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}',body.ai_model):
         raise HTTPException(400,'Enter an API model ID without whitespace, not a ChatGPT display label')
     if not ai_budget.valid_timezone(body.ai_budget_timezone):raise HTTPException(400,'Enter a valid IANA timezone for the daily AI budget reset')
-    return save_settings_section(body.model_dump(include=supplied),'ai',body.expected_ai_controls_revision,body.confirm_ai_expansion)
+    return save_settings_section(body.model_dump(include=supplied-{'resume_ai_revision'}),'ai',body.expected_ai_controls_revision,body.confirm_ai_expansion,body.resume_ai_revision)
 
 @app.post('/api/settings/ai/preview')
 def ai_settings_preview(body:AISettingsInput,user=Depends(admin_user)):
@@ -2302,6 +2311,8 @@ def ai_settings_preview(body:AISettingsInput,user=Depends(admin_user)):
     proposed=body.model_dump(include=set(body.model_fields_set)&set(ai_control_preview.PREVIEW_FIELDS))
     with Session() as s:
         previous=configured_settings(s)
+        if body.resume_ai_revision is not None and previous['ai_integration_paused']:
+            previous=previous|{'ai_enabled':False}
         result=ai_control_preview.compare(previous,proposed);revision=ai_controls_revision(previous)
         # Concrete window boundaries (#1267) stay outside the expansion texts, so the confirmation never depends on the clock.
         return result|{'ai_controls_revision':revision,'expansion_confirmation':ai_control_preview.expansion_confirmation(revision,result['expansions']),
@@ -3952,6 +3963,46 @@ def reconcile_job(job_id:str,body:ReconcileInput,user=Depends(admin_user)):
 
 # Administrator-only release plans expose configuration diffs and authorize reboots.
 from . import releases
+
+@app.get('/api/hosts/{host_id}/release-blockers')
+def release_blockers(host_id:str,user=Depends(admin_user)):
+    """Only the fields needed to resolve a release conflict, never job output or payloads."""
+    with Session() as s:
+        host_or_404(s,host_id)
+        jobs=s.scalars(select(Job).where(Job.host_id==host_id,Job.state.in_(('queued','running')))
+                      .order_by(Job.state.desc(),Job.created,Job.id).limit(101)).all()
+        busy=any(job.state=='running' for job in jobs)
+        rows=[]
+        waiting=set()
+        cfg=config(s)
+        reason='workspace_paused' if cfg['ai_integration_paused'] else 'server_ai_off' if not cfg['ai_enabled'] else 'server_paused'
+        now=time.time()
+        for job in jobs[:100]:
+            queued=job.state=='queued'
+            paused=queued and worker.ai_plan_waiting(s,job,waiting)
+            priority=queued and job.next_at==worker.RUN_NEXT
+            rows.append({'id':job.id,'action':job.action,'state':job.state,'created':job.created,
+                         'ai_wait':reason if paused else None,'priority':priority,
+                         'next_at':job.next_at if queued and job.next_at>now else None,
+                         'can_prioritize':queued and not busy and not paused and not priority and job.next_at<=now})
+        return {'jobs':rows,'more':len(jobs)>100,'busy':busy}
+
+
+@app.post('/api/hosts/{host_id}/release-blockers/{job_id}/run-next')
+def prioritize_release_blocker(host_id:str,job_id:str,user=Depends(admin_user)):
+    """Promote an existing eligible job. Only the regular worker can claim it."""
+    with host_change(host_id),Session() as s:
+        job=s.get(Job,job_id)
+        if not job or job.host_id!=host_id:raise HTTPException(404,'Operation not found on this server')
+        if job.state!='queued' or job.next_at>time.time() or worker.ai_plan_waiting(s,job):
+            raise HTTPException(409,'This operation is running, finished or waiting for policy. Refresh the queue.')
+        changed=s.execute(update(Job).where(Job.host_id==host_id,Job.id==job_id,
+                          Job.state=='queued',Job.next_at==job.next_at).values(next_at=worker.RUN_NEXT)).rowcount
+        if changed!=1:raise HTTPException(409,'Queue changed. Refresh the queue.')
+        audit(s,'prioritize queued operation',user['username']+' '+host_id+' '+job_id)
+        s.commit()
+    return {'ok':True}
+
 
 @app.get('/api/hosts/{host_id}/releases')
 def release_plans(host_id:str,user=Depends(admin_user)):

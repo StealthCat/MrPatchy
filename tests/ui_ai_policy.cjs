@@ -2,7 +2,7 @@ const assert=require('assert/strict');
 module.exports=async(page,capture)=>{
  const hosts=await(await page.request.get(new URL('/api/hosts',page.url()).href)).json(),host=hosts[0];
  await page.goto(new URL('/#servers/'+host.id+'/overview',page.url()).href);
- await page.getByRole('heading',{name:'AI integration · Globally disabled',exact:true}).waitFor();
+ await page.getByRole('heading',{name:'AI integration · Server AI disabled',exact:true}).waitFor();
  await page.getByText('2 process investigation slots',{exact:true}).waitFor();
  await page.getByText('0 active investigation leases at last refresh.',{exact:false}).waitFor();
  await page.getByRole('button',{name:'Change AI capacity',exact:true}).click();
@@ -24,7 +24,7 @@ module.exports=async(page,capture)=>{
  await page.getByRole('button',{name:'Resume AI',exact:true}).click();
  await page.locator('#server-ai-form textarea').fill('Resume this server under global AI settings.');
  await page.getByRole('button',{name:'Save AI state',exact:true}).click();
- await page.getByRole('heading',{name:'AI integration · Globally disabled',exact:true}).waitFor();
+ await page.getByRole('heading',{name:'AI integration · Server AI disabled',exact:true}).waitFor();
  // #656: a background refresh that replaces the policy panel while a dialog is open must not strand a successful save.
  for(const mode of ['capacity','pause']){
   const hostsUrl=new URL('/api/hosts',page.url()).href;let release,held=false;
@@ -66,7 +66,7 @@ module.exports=async(page,capture)=>{
   await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,250)));
   await assertSaved();
   assert.equal(await page.locator('#server-ai-policy').count(),1);
-  assert.equal(await page.getByText(capacity?'1 process investigation slot':'AI integration · Globally disabled',{exact:true}).count(),0,'stale pre-save policy read must not replace the saved display');
+  assert.equal(await page.getByText(capacity?'1 process investigation slot':'AI integration · Server AI disabled',{exact:true}).count(),0,'stale pre-save policy read must not replace the saved display');
   assert.equal(await page.getByText('Unable to load server policy').count(),0);
   await page.unroute(hostsUrl);await page.unroute(policyUrl);
  }
