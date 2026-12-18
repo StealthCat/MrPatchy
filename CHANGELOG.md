@@ -1,3 +1,7 @@
+## 1.353.12 — 2026-12-18
+
+1. [PR #3465](https://github.com/StealthCat/MrPatchy/pull/3465) — Check delayed integration versions against the verified merge base.
+
 ## 1.353.11 — 2026-12-18
 
 1. [PR #3464](https://github.com/StealthCat/MrPatchy/pull/3464) — Integrates [PR #3418](https://github.com/StealthCat/MrPatchy/pull/3418) — Reject duplicate queued or running package selections before creating patch or rollout jobs, identify conflicts and explain when a broken package needs repair.

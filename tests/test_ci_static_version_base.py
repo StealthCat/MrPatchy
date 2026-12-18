@@ -141,3 +141,43 @@ def test_step_never_refetches_the_live_base_branch():
     assert "refs/heads" not in step["run"] and "BASE_REF" not in step.get("env", {})
     assert "HEAD^1" in step["run"]
     assert _static()["steps"][0]["with"]["fetch-depth"] == 2
+
+
+def _integration(work, base, head, pr="42"):
+    job = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())["jobs"]["integration-version"]
+    step = next(s for s in job["steps"] if "run" in s)
+    assert step["env"]["PR_HEAD"] == "${{ github.event.pull_request.head.sha }}"
+    assert step["env"]["PR_BASE"] == "${{ github.event.pull_request.base.sha }}"
+    env = {**ENV, "GIT_ALLOW_PROTOCOL": "file", "BASE_REF": "main", "PR_NUMBER": pr,
+           "PR_HEAD": head, "PR_BASE": base}
+    return subprocess.run(["bash", "-ec", step["run"]], cwd=work, env=env, capture_output=True, text=True)
+
+
+def test_integration_after_exact_merge_still_checks_release_and_pr_link(tmp_path, upstream):
+    base = _git(upstream, "rev-parse", "main")
+    link = "[PR #42](https://github.com/StealthCat/MrPatchy/pull/42)"
+    merge = _merge_commit(upstream, base, lambda repo: _write_release(repo, "1.86.1", link))
+    head = _git(upstream, "rev-parse", merge + "^2")
+    work = _checkout(tmp_path, upstream, merge)
+    assert _integration(work, base, head).returncode == 0
+    _git(upstream, "merge", "--no-ff", "-m", "land PR", head)
+    result = _integration(work, base, head)
+    assert result.returncode == 0, result.stderr
+    assert "must link PR #43" in _integration(work, base, head, "43").stderr
+    assert "must increase" in _integration(work, base, base).stderr
+    assert "must increase" in _integration(work, head, head).stderr
+    _feature(work)
+    _git(work, "add", "feature.py")
+    _git(work, "commit", "-qm", "different checkout tree")
+    assert "must increase" in _integration(work, base, head).stderr
+    _git(work, "checkout", "-q", "--detach", merge)
+    _release(upstream, "1.86.2", "later release")
+    assert "must increase" in _integration(work, base, head).stderr
+
+
+def test_already_merged_development_version_still_fails(tmp_path, upstream):
+    base = _git(upstream, "rev-parse", "main")
+    merge = _merge_commit(upstream, base, _feature)
+    head = _git(upstream, "rev-parse", merge + "^2")
+    _git(upstream, "merge", "--no-ff", "-m", "unversioned", head)
+    assert "must increase" in _integration(_checkout(tmp_path, upstream, merge), base, head).stderr
