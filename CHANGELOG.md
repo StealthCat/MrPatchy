@@ -1,3 +1,7 @@
+## 1.344.0 — 2026-12-18
+
+1. [PR #3391](https://github.com/StealthCat/MrPatchy/pull/3391) — Compare runit startup programs with local Debian package records.
+
 ## 1.343.0 — 2026-12-18
 
 1. [PR #3389](https://github.com/StealthCat/MrPatchy/pull/3389) — Preserve a verified offline firmware catalog across failed replacements.

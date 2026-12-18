@@ -1,7 +1,7 @@
 """Read-only review of bounded stored startup metadata and parsed cron jobs, never job/default attestation."""
 from . import fail2ban_jails, autofs_program_maps, ifplugd_hotplug, ifplugd_init, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_command_line, dhcpd_execute, dovecot_services, gdm_scripts, git_system_config, haproxy_programs, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_ipsec_conf, strongswan_updown, syslog_ng_programs, syslog_ng_service
 from . import autofs_provenance, lvm_provenance, request_key_provenance
-from . import systemd_specifier_gate
+from . import dpkg_provenance, systemd_specifier_gate
 from . import kdump_hooks
 from . import lighttpd_provenance
 from . import cloud_init_scripts
@@ -3349,6 +3349,19 @@ def runit_boot(inventory):
             'not_evaluated':RUNIT_BOOT_NOT_EVALUATED,'authorizes_response':False}
 
 
+def runit_origins(inventory, entries):
+    data = inventory.get('runit_dpkg')
+    if not data or data.get('error'):
+        return {}
+    files = [dict(item, sha256=entries[item['path']]['sha256']) for item in data['files']]
+    result = dpkg_provenance.evaluate(
+        files, data['search'], data['packages'], schema='mrpatchy.runit_provenance.v1',
+        contract_version=1, max_files=128, accepts_path=persistence.RUNIT_PROGRAM.fullmatch,
+        label='runit program', role_key='program', describe=lambda path: path.split('/', 4)[-1])
+    return {r['path']: {k: r.get(k) for k in ('path', 'owner', 'provenance', 'basis', 'verification')}
+            for r in result['records']}
+
+
 def runit_view(inventory):
     """Evaluate app/runit_services over the metadata already reported for /etc/service, /etc/runit and /etc/sv.
 
@@ -3449,8 +3462,10 @@ def runit_view(inventory):
                      'detail':'At least one executable lacks mount evidence. A noexec mount could block it.'})
     gaps+=[{**{k:str(g[k])[:300] for k in ('code','path','detail') if k in g},'blocking':g['code'] in runit_services.BLOCKING}
            for g in result['gaps'] if g['code'] not in ('supervisor_not_observed','mount_flags_unobserved','directory_not_observed')]
+    origins = runit_origins(inventory, entries)
     def program(p):
-        return {k:(list(p[k]) if k=='argv' else p[k]) for k in ('role','path','letter','argv','cwd','event','outcome','reason','automatic') if k in p}
+        origin = origins.get(resolve(p['path'])) if origins else None
+        return {**({'package_origin': origin} if origin else {}), **{k:(list(p[k]) if k=='argv' else p[k]) for k in ('role','path','letter','argv','cwd','event','outcome','reason','automatic') if k in p}}
     services=[{**{k:s[k] for k in ('name','path','outcome','reason','wanted_down','has_log','log_wanted_down') if k in s},
                **({'control_state':control_states[s['name']]} if s['name'] in control_states else {}),
                'programs':[program(p) for p in s['programs'][:RUNIT_MAX_PROGRAMS]],
