@@ -3,7 +3,7 @@
 import pytest
 from sqlalchemy import select
 
-from app import ai, ai_assessments, ai_claims, ai_connection_inventory, ai_policy, ai_retry, ai_runs, worker
+from app import ai, ai_assessments, ai_connection_inventory, ai_policy, ai_retry, ai_runs, worker
 from app.db import Behavior, Session, Setting
 from test_ai_assessments import provider, seed
 from test_ai_live_routing import OVERRIDE, STAGE, activate, stage
@@ -87,18 +87,16 @@ def test_retry_signature_binds_the_routed_model(admin, monkeypatch):
             s.get(ai_retry.TriageRetry, 'subject').configuration == routed
 
 
-def test_unpriced_override_admits_nothing_and_sends_nothing(admin, monkeypatch):
+def test_unpriced_override_is_admitted_and_sent(admin, monkeypatch):
     pending()
-    with Session() as s:
-        s.merge(Setting(key=ai_connection_inventory.ACTIVE_ROUTES_KEY,
-                        value={'revision': 1, 'overrides': {'triage_first': 'unpriced-fixture-model'}}))
-        s.commit()
-    monkeypatch.setattr(ai.transport, 'post', lambda *a, **k: pytest.fail('No provider call for this route'))
-    assert ai_claims.acquire() is None
+    with Session.begin() as session:
+        cfg = session.get(Setting, 'config')
+        cfg.value = {**cfg.value, 'ai_control_mode': 'daily_cap', 'ai_daily_cap_usd': 1}
+    activate_override(admin, 'unpriced-fixture-model')
+    sent = capture(monkeypatch)
     worker.investigate_one()
-    assert outcome() == ('pending', [], [])
-    with Session() as s:
-        assert s.scalar(select(ai_claims.Claim)) is None
+    assert sent == ['unpriced-fixture-model']
+    assert outcome() == ('low', sent, sent)
 
 
 @pytest.mark.parametrize('change', ['activate', 'deactivate', 'default'])
@@ -211,11 +209,11 @@ def test_route_drift_after_first_request_blocks_followup(admin, monkeypatch):
     assert outcome() == ('pending', ['fixture-model'], [])
 
 
-def test_unpriced_followup_prevents_even_first_request(admin, monkeypatch):
+def test_unpriced_followup_preserves_first_request(admin, monkeypatch):
     pending()
-    with Session.begin() as session:
-        session.merge(Setting(key=ai_connection_inventory.ACTIVE_ROUTES_KEY,
-                              value={'revision': 1, 'overrides': {'triage_followup': 'unpriced-fixture-model'}}))
-    sent = capture(monkeypatch)
+    staged = stage(admin, {'triage_followup': 'unpriced-fixture-model'})
+    assert activate(admin, ['triage_followup'], staged).status_code == 200
+    sent = capture(monkeypatch, ['executable'])
     worker.investigate_one()
-    assert sent == [] and outcome() == ('pending', [], [])
+    assert sent == ['fixture-model', 'unpriced-fixture-model']
+    assert outcome() == ('low', ['fixture-model'], ['fixture-model'])

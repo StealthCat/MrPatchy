@@ -186,8 +186,11 @@ the six host features. The administrator-only inventory includes
 `staged_feature_routes` with a monotonic revision and a map of overrides. A
 `PUT /api/settings/ai-connections` with CSRF protection replaces that map at the
 expected revision. Omitted or blank entries clear their overrides. Changed
-selections are audited and only models in the current verified pricing catalog
-can be staged. The existing feature inventory continues to show the models
+selections are audited. A valid model ID missing from a healthy catalog
+triggers a warning. For an explicitly activated override, a matching structured
+request can proceed without a dollar reservation while the shared cap has
+headroom. Unknown spend stays unavailable. Invalid identifiers, unhealthy
+catalogs and unsupported request bounds retain their existing checks. The existing feature inventory continues to show the models
 used by live calls. Staging does not make a provider request or activate a
 route.
 

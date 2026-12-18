@@ -148,6 +148,35 @@ def _timed_budget_lock(operation):
             ai_runs.timing(f'budget_{operation}_lock_hold', finished - acquired, outcome)
 
 
+# Only the structured requests made by the corresponding feature are eligible.
+_SCHEMA_ROUTES = {
+    'process_investigation': ('triage_first', 'triage_followup'),
+    'security_plan': ('incident_plan',),
+    'startup_plan': ('startup_plan',),
+    'update_importance': ('update_scoring',),
+    'release_configuration': ('release_configuration',),
+}
+
+
+def unpriced_override(session, quote, payload):
+    """Only explicitly activated routes can run without a dollar estimate."""
+    model = quote.get('unpriced_model')
+    if not model:
+        return False
+    text = payload.get('text')
+    fmt = text.get('format') if isinstance(text, dict) else None
+    if not isinstance(fmt, dict) or fmt.get('type') != 'json_schema':
+        return False
+    features = _SCHEMA_ROUTES.get(fmt.get('name')) if isinstance(fmt.get('name'), str) else None
+    if not features:
+        return False
+    from . import ai_connection_inventory as routes
+    active = routes.active_routes(session)
+    overrides = active.get('overrides') or {}
+    return any(overrides.get(key) == model and key not in active.get('disabled', ())
+               for key in features)
+
+
 def reserve(payload):
     """Atomically retain a conservative per-call amount before rate admission."""
     from .ai import AIError
@@ -169,20 +198,25 @@ def reserve(payload):
             ai_pricing.pin_call_catalog(session=session)
             with ai_pricing.measured_input(payload,ceiling):
                 quote=ai_pricing.reservation(payload)
-            if not quote['ok']:
+            unpriced = unpriced_override(session, quote, payload)
+            if not quote['ok'] and not unpriced:
                 raise AIError(quote['reason']+' Capped AI admission was blocked; no provider request was sent.')
             now=time.time();enabled,name,start,reset,groups,counted,cap,_reconciliation=_state(session,cfg,now)
-            amount=quote['amount_usd']
-            if counted+amount>cap:
+            # Preserve the shared stop when known charges already exhausted the cap.
+            # Never write a zero-dollar estimate for an unpriced request.
+            if unpriced and counted < cap:
+                return None
+            amount = None if unpriced else quote['amount_usd']
+            if unpriced or counted+amount>cap:
                 error=AIError('The configured daily AI spend cap has no remaining safe reservation. No provider request was sent.',
                     policy_wait=True,retry_after=max(0,reset-now))
                 # Persist the reset observed at admission even if the caller records the wait later.
                 error.budget_wait_until=reset
                 # A quote above the whole cap can never fit in any window (#2730). Callers
                 # that can block the subject read this; the wait itself is unchanged.
-                error.cap_exceeded=(amount,cap) if amount>cap else None
+                error.cap_exceeded=(amount,cap) if amount is not None and amount>cap else None
                 # A quote within the cap waits only for headroom (#2733); callers may explain it.
-                error.headroom_wait=None if amount>cap else dict(
+                error.headroom_wait=None if amount is None or amount>cap else dict(
                     quote=amount,remaining=max(cap-counted,Decimal(0)),cap=cap,timezone=name,reset=reset)
                 raise error
             from . import ai_runs
