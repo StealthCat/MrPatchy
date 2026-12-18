@@ -1,3 +1,7 @@
+## 1.353.19 — 2026-12-18
+
+1. [PR #3479](https://github.com/StealthCat/MrPatchy/pull/3479) — Show stored automation conflict evidence under Startup files.
+
 ## 1.353.18 — 2026-12-18
 
 1. [PR #3477](https://github.com/StealthCat/MrPatchy/pull/3477) — Distinguish repository backups from configuration changes in automation findings.

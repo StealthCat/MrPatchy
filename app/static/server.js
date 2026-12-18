@@ -825,7 +825,7 @@ async function serverWorkspace(revision,quiet=false){
  const firmware=root.querySelector('#server-firmware');
  if(firmware)firmware.onclick=()=>serverFirmware(h);
  if(tab==='overview'){const panel=document.createElement('section');panel.className='card';panel.dataset.serverAsset='';$('#server-tab-content').insertBefore(panel,$('#server-tab-body'));serverAssetPanel(panel,h);}
- $('#server-workspace-select').onchange=event=>{const detail=(tab==='overview'&&['system','patching'].includes(parts[3])||tab==='startup'&&['files','coverage'].includes(parts[3])||tab==='history'&&['inventory','observations'].includes(parts[3]))?'/'+parts[3]:'';location.hash=serverLink(event.target.value,tab+detail);};
+ $('#server-workspace-select').onchange=event=>{const detail=(tab==='overview'&&['system','patching'].includes(parts[3])||tab==='startup'&&['files','coverage','conflicts'].includes(parts[3])||tab==='history'&&['inventory','observations'].includes(parts[3]))?'/'+parts[3]:'';location.hash=serverLink(event.target.value,tab+detail);};
  const body=$('#server-tab-body'),context={root:body,hostId:id,host:h,previous};
  const panel=$('#server-ai-policy');
  if(panel)renderServerAIPolicy(panel,id,Boolean(h.deleted_at)).catch(error=>{if(panel.isConnected)panel.innerHTML=PatchyUI.error('Unable to load server policy',esc(error.message));});
@@ -2997,12 +2997,67 @@ function startupCronJobs(row){
  return `${loading}<h4>Cron jobs (${esc(cron.jobs.length)})</h4>${cron.jobs.length?`<div class="table-wrap"><table class="startup-cron-jobs"><thead><tr><th>Line</th><th>Schedule</th><th>Account</th><th>Command</th><th>Shell and PATH set by this file</th></tr></thead><tbody>${cron.jobs.map(job=>`<tr><td>${esc(job.line)}</td><td><code>${esc(job.schedule)}</code></td><td>${esc(job.account??'Unknown')}</td><td><code>${esc(job.command)}</code>${job.redacted||job.command_truncated||job.stdin?`<br><small>${[job.redacted?'Credentials redacted':'',job.command_truncated?'Truncated':'',job.stdin?'Standard input after % not shown':''].filter(Boolean).join(' · ')}</small>`:''}</td><td class="startup-cron-environment">${startupCronEnvironment(job)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="help">No jobs found in this file.</p>'}${notes?`<p class="help">${esc(notes)}</p>`:''}`;
 }
 
+async function startupConflicts(root,hostId,alive){
+ const status=root.querySelector('#startup-file-status'),view=root.querySelector('#startup-file-view');
+ root.querySelector('p.help').textContent='Review scheduled automation that may interfere with maintenance.';
+ const toolbar=root.querySelector('.startup-review-toolbar');
+ toolbar.innerHTML='<label>Show entries<select id="conflict-filter"><option value="review">Observed and tagged</option><option value="observed">Observed interference</option><option value="all">All entries</option></select></label><button id="refresh-conflicts">Refresh findings</button>';
+ const filter=toolbar.querySelector('select'),pager=panelPager(alive),size=10;
+ const label=value=>esc(value.replaceAll('_',' '));
+ const card=item=>{
+  const evidence=item.evidence.map(ref=>`<li>${date(ref.observed_at)} · ${label(ref.kind)} during ${label(ref.operation)}${ref.job_id?' · Job '+esc(ref.job_id):''}</li>`).join('');
+  return `<article class="card" style="overflow-wrap:anywhere"><h3>${esc(item.entry_id)}</h3>
+   <p>${item.state==='insufficient_evidence'?'Insufficient evidence':badge(item.state)} · ${label(item.mechanism)}</p>
+   <p>${item.state==='insufficient_evidence'&&item.behaviors.length?'The stored command matches a rule. No linked job evidence establishes interference.':esc(item.reason)}</p>
+   ${item.behaviors.length?'<p>Detected behavior · '+item.behaviors.map(label).join(', ')+'</p>':''}
+   ${evidence?'<details><summary>Job evidence ('+item.evidence.length+')</summary><ul>'+evidence+'</ul></details>':''}
+   </article>`;
+ };
+ const load=async()=>{
+  const turn=pager.begin();
+  filter.disabled=true;
+  view.replaceChildren();
+  status.textContent='Loading stored automation findings…';
+  try{
+   const data=await api('/hosts/'+encodeURIComponent(hostId)+'/security/automation-conflicts');
+   if(!pager.live(turn))return;
+   if(data.state!=='available'){
+    status.textContent='No stored startup inventory. Run a security inspection with startup inventory enabled.';
+    return;
+   }
+   const observed=data.findings.filter(item=>item.state==='observed');
+   const others=data.findings.filter(item=>item.state!=='observed');
+   const entries=observed.concat(others.filter(item=>item.behaviors.length),others.filter(item=>!item.behaviors.length));
+   filter.disabled=false;
+   const show=offset=>{
+    const rows=filter.value==='observed'?observed:filter.value==='all'?entries:entries.filter(item=>item.state==='observed'||item.behaviors.length);
+    status.textContent=`Inventory from ${date(data.collected)} · ${observed.length} observed · ${data.unlinked_evidence} unlinked evidence records · ${entries.length} entries reviewed`;
+    view.innerHTML=`<p class="help">A detected command alone does not prove interference. This review uses stored data and cannot disable jobs.</p>
+     <details><summary>Review limits</summary><ul>${data.gaps.map(gap=>'<li>'+esc(gap)+'</li>').join('')}</ul></details>
+     ${rows.length?`<div class="actions"><button data-prev ${offset?'':'disabled'}>Previous</button><span>${offset+1}–${Math.min(rows.length,offset+size)} of ${rows.length}</span><button data-next ${offset+size>=rows.length?'disabled':''}>Next</button></div>`:'<p>No entries match this filter.</p>'}
+     ${rows.slice(offset,offset+size).map(card).join('')}`;
+    if(rows.length){
+     view.querySelector('[data-prev]').onclick=()=>show(offset-size);
+     view.querySelector('[data-next]').onclick=()=>show(offset+size);
+    }
+   };
+   filter.onchange=()=>show(0);
+   show(0);
+  }catch(error){
+   if(pager.live(turn)){status.textContent='';panelError(view,'Automation conflicts',error,load);}
+  }
+ };
+ toolbar.querySelector('button').onclick=load;
+ await load();
+}
+
 async function startupFiles(revision,context){
- const {root,hostId,host}=context,base=serverLink(hostId,'startup'),tab=location.hash.split('/')[3]==='coverage'?'coverage':'files';
+ const {root,hostId,host}=context,base=serverLink(hostId,'startup'),requested=location.hash.split('/')[3],tab=['coverage','conflicts'].includes(requested)?requested:'files';
  const saved=startupViewContext.get(hostId)||{q:'',offset:0,digest:''};
  let {q,offset,digest}=saved,timer;
  const alive=()=>currentView(revision,'servers')&&root.isConnected,pager=panelPager(alive);
- root.innerHTML=`<p class="help">Stored startup file metadata, plus individual jobs parsed from crontab-format files, queued at jobs, /etc/anacrontab, TCP wrappers spawn, twist and aclexec commands, /etc/kdump.conf crash-capture hooks, keyutils request-key rules and ClamAV event commands with credentials redacted, and the autofs master-map entries in /etc/auto.master. Referenced scripts, run-parts directories, package-default authenticity and AI classification are not assessed. Viewing this page never scans, approves a baseline or sends AI requests.</p><nav class="overview-sections" aria-label="Startup review pages">${[['files','Files'],['coverage','Coverage']].map(([key,label])=>`<a href="${base}/${key}" ${key===tab?'class="active" aria-current="page"':''}>${label}</a>`).join('')}</nav><div class="toolbar startup-review-toolbar"><label>Find a path, mechanism, account or command<input id="startup-file-search" type="search" maxlength="200" value="${esc(q)}"></label><button id="startup-latest">Refresh latest inventory</button></div><p id="startup-file-status" role="status"></p><section id="startup-file-view"></section>`;
+ root.innerHTML=`<p class="help">Stored startup file metadata, plus individual jobs parsed from crontab-format files, queued at jobs, /etc/anacrontab, TCP wrappers spawn, twist and aclexec commands, /etc/kdump.conf crash-capture hooks, keyutils request-key rules and ClamAV event commands with credentials redacted, and the autofs master-map entries in /etc/auto.master. Referenced scripts, run-parts directories, package-default authenticity and AI classification are not assessed. Viewing this page never scans, approves a baseline or sends AI requests.</p><nav class="overview-sections" aria-label="Startup review pages">${[['files','Files'],['coverage','Coverage'],['conflicts','Conflicts']].map(([key,label])=>`<a href="${base}/${key}" ${key===tab?'class="active" aria-current="page"':''}>${label}</a>`).join('')}</nav><div class="toolbar startup-review-toolbar"><label>Find a path, mechanism, account or command<input id="startup-file-search" type="search" maxlength="200" value="${esc(q)}"></label><button id="startup-latest">Refresh latest inventory</button></div><p id="startup-file-status" role="status"></p><section id="startup-file-view"></section>`;
+ if(tab==='conflicts')return startupConflicts(root,hostId,alive);
  const status=root.querySelector('#startup-file-status'),view=root.querySelector('#startup-file-view'),search=root.querySelector('#startup-file-search');
  const load=async()=>{
   const turn=pager.begin();startupViewContext.set(hostId,{q,offset,digest});status.textContent='Loading stored startup metadata…';
