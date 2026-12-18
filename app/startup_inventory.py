@@ -3317,7 +3317,7 @@ RUNIT_UNIT_LINK=re.compile(r'/etc/systemd/system/([^/]+\.(?:wants|requires|uphol
 RUNIT_UNIT_DROPIN=re.compile(r'/etc/systemd/system/runit\.service\.d/[^/]+\.conf')
 RUNIT_MAX_BOOT_PATHS=16
 RUNIT_BOOT_NOT_EVALUATED=('Enablement links and masks under /run/systemd/system, /usr/lib/systemd/system and /lib/systemd/system, '
-                          'presets, the default target, whether the unit actually started, and runit run as PID 1 (init=) are not evaluated. '
+                          'presets, the default target, whether the unit actually started, and the kernel command line for PID 1 are not evaluated. '
                           'A link is evidence of configuration, not that runsvdir runs.')
 
 
@@ -3346,7 +3346,7 @@ def runit_boot(inventory):
             'links':links[:RUNIT_MAX_BOOT_PATHS],'links_omitted':max(0,len(links)-RUNIT_MAX_BOOT_PATHS),
             'local_unit':local,**({'local_target':fragment['target'][:300]} if local=='link' else {}),
             'dropins':dropins[:RUNIT_MAX_BOOT_PATHS],'dropins_omitted':max(0,len(dropins)-RUNIT_MAX_BOOT_PATHS),
-            'not_evaluated':RUNIT_BOOT_NOT_EVALUATED,'authorizes_response':False}
+            'runtime':inventory.get('runit_runtime',{}),'not_evaluated':RUNIT_BOOT_NOT_EVALUATED,'authorizes_response':False}
 
 
 def runit_origins(inventory, entries):
@@ -3369,7 +3369,7 @@ def runit_view(inventory):
     target outside them, an unrecorded or looping target, and absence in an incomplete collection stay
     unobserved, so they produce blocking contract gaps. New reports explicitly record directories and modes.
     Older reports infer directories from descendants and disclose that empty directories may be missing.
-    Mount flags belong to the resolved file. The runsvdir process and its account remain unobserved. Never a safety verdict."""
+    Mount flags belong to the resolved file. Process evidence is optional. Never a safety verdict."""
     entries={e['path']:e for e in inventory['entries'] if within(e['path'],RUNIT_ROOTS)}
     directory_report = inventory.get('runit_directories')
     directories = {row['path']: row['mode'] for row in directory_report['entries']} if directory_report else {}
@@ -3426,7 +3426,9 @@ def runit_view(inventory):
         return {'state':state,'entries':sorted(children.get(resolve(path),())) if state=='listed' else []}
     def control_entry(path,name):
         return {'name':name,**(meta(path,control=True) or {})}
-    gaps=[{'code':'supervisor_not_observed','blocking':True,'detail':'Whether runsvdir runs, which directory it scans and as which account are not observed. /etc/service is the directory the packaged runit.service scans.'}]
+    uid = inventory.get('runit_runtime', {}).get('service_uid')
+    supervisor = None if uid is None else {'state': 'running', 'uid': uid, 'directory': RUNIT_SCAN_DIR}
+    gaps=[] if supervisor else [{'code':'supervisor_not_observed','blocking':True,'detail':'Whether runsvdir runs, which directory it scans and as which account are not observed. /etc/service is the directory the packaged runit.service scans.'}]
     if directory_report is None:
         gaps.append({'code':'empty_directories_not_recorded','blocking':True,'detail':'This agent did not record directories. An empty down, log or control directory may appear absent.'})
     elif directories_truncated:
@@ -3456,7 +3458,7 @@ def runit_view(inventory):
             scan_dir['entries'].append(item)
     else:
         gaps.append({'code':'scan_directory_not_observed','blocking':True,'path':RUNIT_SCAN_DIR,'detail':'/etc/service, or the directory its symlinks lead to, is not observed in this inventory.'})
-    result=runit_services.assess(scan_dir)
+    result=runit_services.assess(scan_dir, supervisor=supervisor)
     if any(g['code']=='mount_flags_unobserved' for g in result['gaps']):
         gaps.append({'code':'mount_flags_unobserved','blocking':False,
                      'detail':'At least one executable lacks mount evidence. A noexec mount could block it.'})

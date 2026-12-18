@@ -8029,6 +8029,62 @@ def hg_capture(report, captured, directories, deadline):
     report['mercurial']=info
 
 
+def runit_runtime(deadline, proc=Path('/proc')):
+    """Positive observations only. Never return command lines or environment values."""
+    result = {}
+    stop = min(deadline, time.monotonic() + .25)
+    if time.monotonic() >= stop:
+        return result
+    try:
+        exe = os.readlink(proc / '1/exe')
+        if exe in ('/sbin/runit', '/usr/sbin/runit', '/bin/runit', '/usr/bin/runit'):
+            result['pid1'] = 'runit'
+        elif exe in ('/lib/systemd/systemd', '/usr/lib/systemd/systemd'):
+            result['pid1'] = 'systemd'
+    except OSError:
+        pass
+    found = None
+    try:
+        with os.scandir(proc) as entries:
+            for index, item in enumerate(entries):
+                if index >= 4096 or time.monotonic() >= stop:
+                    return result
+                if not item.name.isdecimal():
+                    continue
+                try:
+                    directory = os.open(item.path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+                    try:
+                        exe = os.readlink('exe', dir_fd=directory)
+                        if exe not in ('/bin/runsvdir', '/usr/bin/runsvdir', '/sbin/runsvdir', '/usr/sbin/runsvdir'):
+                            continue
+                        if not all(os.path.samestat(os.stat(name, dir_fd=directory), os.stat(proc / 'self' / name))
+                                   for name in ('ns/mnt', 'ns/user', 'root')):
+                            continue
+                        argv = response_proc_read(directory, 'cmdline')
+                        if not argv.endswith(b'\0'):
+                            return result
+                        args = argv[:-1].split(b'\0')[1:]
+                        if args and args[0] == b'-P':
+                            args = args[1:]
+                        if not args or args[0].rstrip(b'/') != b'/etc/service':
+                            continue
+                        status = response_proc_read(directory, 'status', 8192)
+                        uid = re.search(rb'^Uid:\s+\d+\s+(\d+)\s+', status, re.M)
+                        if (found is not None or not uid or os.readlink('exe', dir_fd=directory) != exe
+                                or response_proc_read(directory, 'cmdline') != argv):
+                            return result
+                        found = int(uid[1])
+                    finally:
+                        os.close(directory)
+                except (FileNotFoundError, ProcessLookupError):
+                    continue
+    except (OSError, ValueError):
+        return result
+    if found is not None and 0 <= found < 4294967295 and time.monotonic() < stop:
+        result['service_uid'] = found
+    return result
+
+
 def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_limit=None):
     limit = persistence_entry_budget(entry_limit)
     paths=[] if custom_paths is None else custom_paths
@@ -8492,6 +8548,11 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
             if _bridge().rpm_backend():
                 host['rpm']=startup_rpm_package('collectd',configs,deadline)
             report['collectd_host']=host
+    if cron_jobs and '/etc/service' in scope and (runit_directories['entries'] or runit_md5 or
+            any(e['path'] == '/etc/service' for e in report['entries'])):
+        runtime = runit_runtime(deadline)
+        if runtime:
+            report['runit_runtime'] = runtime
     if runit_md5 and not _bridge().rpm_backend():
         report['runit_dpkg'] = dpkg_evidence(runit_md5, deadline, 128)
     if startup_md5:
