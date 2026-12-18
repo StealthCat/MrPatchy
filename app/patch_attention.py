@@ -67,6 +67,22 @@ def tail(column):
     return func.substr(column, start, DETAIL)
 
 
+REASON = 400
+
+
+def recorded(head, tail):
+    """``(reason, detail)`` for one job output.
+
+    The worker writes the reason on the first line and any receipt after it, so the summary and
+    unit names come from that line. A longer output keeps it and then its end, within DETAIL.
+    """
+    head, tail = head or '', tail or ''
+    reason = head.split('\n', 1)[0]
+    if len(head) < DETAIL or head == tail:
+        return reason, head
+    return reason, reason[:REASON] + '\n\u2026\n' + tail[-(DETAIL - len(reason[:REASON]) - 3):]
+
+
 def latest_jobs(s, scope):
     newest = (select(Job.host_id, func.max(Job.created).label('created'))
               .where(Job.action == 'patch', Job.state.in_(JOB_FINISHED), Job.host_id.in_(scope))
@@ -107,7 +123,7 @@ def current(s, scope, limit=LIMIT, *, offset=0):
     shown = ordered[offset:offset + limit]
     job_ids = [chosen[h]['job_id'] for h in shown if not chosen[h]['run_id']]
     run_ids = [chosen[h]['run_id'] for h in shown if chosen[h]['run_id']]
-    outputs = dict(s.execute(select(Job.id, tail(Job.output)).where(Job.id.in_(job_ids))).all()) if job_ids else {}
+    outputs = {job_id: recorded(head, end) for job_id, head, end in s.execute(select(Job.id, func.substr(Job.output, 1, DETAIL), tail(Job.output)).where(Job.id.in_(job_ids)))} if job_ids else {}
     details = dict(s.execute(select(PatchRun.id, PatchRun.detail).where(PatchRun.id.in_(run_ids))).all()) if run_ids else {}
     # Which schedule queued a failing job, so the notice can name it.
     owners = dict(s.execute(select(PatchRun.job_id, PatchRun.schedule_id).where(PatchRun.job_id.in_(job_ids))).all()) if job_ids else {}
@@ -119,12 +135,12 @@ def current(s, scope, limit=LIMIT, *, offset=0):
     items = []
     for host_id in shown:
         entry = chosen[host_id]
-        detail = (details.get(entry['run_id']) if entry['run_id'] else outputs.get(entry['job_id'])) or ''
+        reason, detail = ((details.get(entry['run_id']) or '',)*2 if entry['run_id'] else outputs.get(entry['job_id'])) or ('', '')
         schedule_id = entry.get('schedule_id') or owners.get(entry['job_id'], '')
         items.append({
             'host_id': host_id, 'name': names.get(host_id, ''), 'state': entry['state'], 'label': LABELS[entry['state']],
             'at': entry['at'], 'source': 'schedule' if schedule_id else 'manual',
             'schedule_id': schedule_id, 'schedule_name': schedules.get(schedule_id, ''),
-            'job_id': entry['job_id'], 'summary': summary(entry['state'], detail),
-            'detail': detail or 'No reason was recorded for this attempt.', 'units': units(detail)})
+            'job_id': entry['job_id'], 'summary': summary(entry['state'], reason),
+            'detail': detail or 'No reason was recorded for this attempt.', 'units': units(reason)})
     return {'items': items, 'total': len(ordered), 'more': max(0, len(ordered) - offset - len(shown))}
