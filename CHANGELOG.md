@@ -1,3 +1,7 @@
+## 1.353.9 — 2026-12-18
+
+1. [PR #3460](https://github.com/StealthCat/MrPatchy/pull/3460) — Integrates [PR #3416](https://github.com/StealthCat/MrPatchy/pull/3416) — Avoid repeating urgent patch attempts while the server is held or busy.
+
 ## 1.353.8 — 2026-12-18
 
 1. [PR #3458](https://github.com/StealthCat/MrPatchy/pull/3458) — Integrates [PR #3440](https://github.com/StealthCat/MrPatchy/pull/3440) — Keep scheduled patch alerts open until a later run or patch succeeds.
