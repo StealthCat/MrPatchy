@@ -28,7 +28,7 @@ from typing import Any
 
 from app import firmware_hsi
 
-CONTRACT_VERSION = 1
+CONTRACT_VERSION = 2
 MAX_TEXT = 512
 
 DISCLAIMER = (
@@ -50,7 +50,7 @@ CHANGE_KINDS = (
 DECISIVE = frozenset({'passed', 'failed'})
 COVERAGE_GAPS = frozenset({'unknown', 'unsupported', 'stale'})
 
-_BOUND_FIELDS = ('status', 'result', 'hsi_level', 'plugin')
+_BOUND_FIELDS = ('status', 'result', 'hsi_level', 'plugin', 'rule_version', 'result_success')
 _HSI_LEVEL_RE = re.compile(r'^HSI:([0-5])')
 
 
@@ -106,7 +106,7 @@ def _attribute_map(attributes: list[Any]) -> dict[str, dict[str, Any]] | None:
             return None
         appstream_id = _text(attr.get('appstream_id'))
         status = attr.get('status')
-        if not appstream_id or status not in firmware_hsi.ATTRIBUTE_STATUSES:
+        if not appstream_id or appstream_id in out or status not in firmware_hsi.ATTRIBUTE_STATUSES:
             return None
         out[appstream_id] = {field: attr.get(field) for field in _BOUND_FIELDS}
     return out
@@ -261,21 +261,26 @@ def compare(baseline: Any, report: Any) -> dict[str, Any]:
         if after is None and truncated:
             continue  # a cut-off report cannot show that an attribute was removed
         kind = classify_change(before, after)
+        rule_changed = bool(before and after and any(before.get(k) != after.get(k)
+                            for k in ('plugin', 'hsi_level', 'rule_version', 'result_success')))
+        if rule_changed and kind == 'unchanged':
+            kind = 'changed'
         changes.append({
             'appstream_id': appstream_id, 'kind': kind, 'before': before, 'after': after,
             'result_changed': bool(before and after and before['result'] != after['result']),
-            'requires_review': _needs_review(kind, before, after),
+            'rule_changed': rule_changed, 'requires_review': rule_changed or _needs_review(kind, before, after),
         })
     counts = {k: 0 for k in CHANGE_KINDS}
     for change in changes:
         counts[change['kind']] += 1
     hsi = _hsi_change(baseline.get('hsi'), report.get('hsi'))
     requires_review = (any(c['requires_review'] for c in changes)
-                       or hsi['direction'] == 'lower' or truncated)
+                       or hsi['direction'] == 'lower' or truncated
+                       or (hsi['level_before'] is not None and hsi['level_after'] is None))
     drifted = any(c['kind'] != 'unchanged' or c['result_changed'] for c in changes)
     if truncated:
         status, reason = 'incomplete', 'host security report was truncated'
-    elif drifted or hsi['direction'] in ('lower', 'higher'):
+    elif drifted or hsi['before'] != hsi['after'] or baseline.get('fwupd_version') != report.get('fwupd_version'):
         status, reason = 'drifted', None
     else:
         status, reason = 'unchanged', None
