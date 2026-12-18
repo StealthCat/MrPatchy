@@ -1,3 +1,7 @@
+## 1.349.0 — 2026-12-18
+
+1. [PR #3405](https://github.com/StealthCat/MrPatchy/pull/3405) — Include DHCP, PostgreSQL and autofs risk counts in requested startup reviews.
+
 ## 1.348.1 — 2026-12-18
 
 1. [PR #3403](https://github.com/StealthCat/MrPatchy/pull/3403) — Resolve direct DHCPDARGS overrides and keep option values out of account selection.
