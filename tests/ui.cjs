@@ -29,6 +29,7 @@ const assert=require('assert/strict');
     await require('./ui_notifications_restore.cjs')(page,capture);
     await require('./ui_notifications_sync.cjs')(page,capture);
     await require('./ui_fleet_updates.cjs')(page);
+    await require('./ui_table_tokens.cjs')(page);
     await require('./ui_fleet_updates_address.cjs')(page);
     await require('./ui_action_double_submit.cjs')(page);
     await require('./ui_reconcile_action.cjs')(page);

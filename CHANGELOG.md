@@ -1,3 +1,7 @@
+## 1.353.5 — 2026-12-18
+
+1. [PR #3452](https://github.com/StealthCat/MrPatchy/pull/3452) — Integrates [PR #3438](https://github.com/StealthCat/MrPatchy/pull/3438) — Keep triage status words and package history dates readable on narrow screens.
+
 ## 1.353.4 — 2026-12-18
 
 1. [PR #3450](https://github.com/StealthCat/MrPatchy/pull/3450) — Integrates [PR #3433](https://github.com/StealthCat/MrPatchy/pull/3433) — Keep abandoned patch searches from changing the current page address.
