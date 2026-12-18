@@ -8,7 +8,7 @@ module.exports=async page=>{
  const handler=route=>{
   assert.equal(route.request().method(),'GET');
   calls++;
-  return route.fulfill({json:{observed_at:1800000000,catalogs:[{id:'lvfs',kind:'download',metadata_status:'stale',metadata_age_seconds:691200,signing:'jcat',trust:'review_required',automatic_reports:false,automatic_security_reports:true,approval_required:true},{id:'older',kind:'local',metadata_status:'disabled'}],runtime:{version:1,daemon:'2.1.6',runtime:'2.1.5',compile:'2.1.4',plugins:{uefi_capsule:['ready'],test:['disabled','test-only']}},context:{version:1,id:'ubuntu',version_id:'26.04',architecture:'x86_64',environment:'container',service:'inactive'},operation_checks:{version:1,operations:{enumerate:'ok',discover:'ok'}},collection:calls===1?{}:{reason:'fwupdmgr is not installed'},classification:{devices:calls===1?[device,{...device,device_id:'board',parent_id:null,name:'Main board',status:'pending_activation',staged_version:'2.1',update_state:'needs-reboot',available_releases:[]}]:[]}}});
+  return route.fulfill({json:{observed_at:1800000000,advisories:{complete:false,disclaimer:'Limited coverage.',devices:[{name:'UEFI',version:'1.0',coverage:'published',references:[{id:'CVE-2026-32145',state:'exposed_fix_blocked',fixed_in:'2.0',remote:'lvfs'}]}]},catalogs:[{id:'lvfs',kind:'download',metadata_status:'stale',metadata_age_seconds:691200,signing:'jcat',trust:'review_required',automatic_reports:false,automatic_security_reports:true,approval_required:true},{id:'older',kind:'local',metadata_status:'disabled'}],runtime:{version:1,daemon:'2.1.6',runtime:'2.1.5',compile:'2.1.4',plugins:{uefi_capsule:['ready'],test:['disabled','test-only']}},context:{version:1,id:'ubuntu',version_id:'26.04',architecture:'x86_64',environment:'container',service:'inactive'},operation_checks:{version:1,operations:{enumerate:'ok',discover:'ok'}},collection:calls===1?{}:{reason:'fwupdmgr is not installed'},classification:{devices:calls===1?[device,{...device,device_id:'board',parent_id:null,name:'Main board',status:'pending_activation',staged_version:'2.1',update_state:'needs-reboot',available_releases:[]}]:[]}}});
  };
  await page.route(path,handler);
  try{
@@ -122,6 +122,9 @@ module.exports=async page=>{
   await body.getByLabel('Filter plugins').fill('');
   assert.equal(await body.locator('[data-plugin-list] li:visible').count(),2);
   assert.equal(calls,1);
+  await body.getByText('Firmware advisories · Partial assessment').click();
+  await body.getByText('UEFI · Published references (1)').click();
+  assert.match(await body.innerText(),/CVE-2026-32145 · Fix blocked[\s\S]*Fixed in 2.0/);
   await body.getByText('Release details').click();
   assert.match(await body.innerText(),/2\.0 · lvfs · high urgency/);
   assert.doesNotMatch(await body.innerText(),/9\.99/);

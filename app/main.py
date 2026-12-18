@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.331.0"
+APP_VERSION = "1.332.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -2895,7 +2895,7 @@ def firmware_inventory_collect(host_id:str,user=Depends(admin_user)):
         try:report=ssh.call(h,dict(firmware_collection.REQUEST),timeout=firmware_collection.TIMEOUT,lifecycle_blocking=False)
         except (host_lifecycle.Busy,host_lifecycle.Inactive):raise
         except Exception:raise HTTPException(502,'Firmware inventory collection failed. Check the connection and server helper version.') from None
-    return firmware_collection.summarize(report)
+    return firmware_collection.summarize(report,advisories=True)
 
 class RepositoryAccess(BaseModel):
     credentials:list[dict[str,str]]=Field(default_factory=list,max_length=50)

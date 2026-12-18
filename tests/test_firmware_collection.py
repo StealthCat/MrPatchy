@@ -852,3 +852,40 @@ def test_device_restrictions_without_cached_offers(monkeypatch, fields):
                                      'get-updates': ('{"Devices":[]}', '', 2)})
     device = fc.summarize(report)['classification']['devices'][0]
     assert device['status'] == 'blocked_requirements' and device['available_releases'] == []
+
+
+@pytest.mark.parametrize('branch,trust,blocked,expected', [
+    ('stable',True,False,'exposed_fix_available'), ('stable',True,True,'exposed_fix_blocked'),
+    ('testing',True,False,'unknown'), ('stable',False,False,None)])
+def test_live_advisory_evidence(monkeypatch, branch, trust, blocked, expected):
+    device = dict(DeviceId='uefi', Name='System', Version='1.0', VersionFormat='pair',
+                  Branch='stable', Flags=['updatable'], Guid=['g1'])
+    if blocked:
+        device['Problems'] = ['require-ac-power']
+    release = dict(Version='1.2', Branch=branch, RemoteId='lvfs', Issues=['CVE-2026-12345'],
+                   TrustFlags=['trusted-metadata'] if trust else [])
+    def listing(row):
+        return json.dumps({'Devices':[row]}), '', 0
+    report = collect(monkeypatch, **{'get-devices':listing(device),
+                                   'get-updates':listing(dict(device, Releases=[release]))})
+    assert 'advisories' not in fc.summarize(report)
+    result = fc.summarize(report, advisories=True)['advisories']
+    assert not result['authorization']
+    row = result['devices'][0]
+    if expected:
+        assert row['references'][0]['state'] == expected
+    else:
+        assert not row['references'] and row['unverified_count'] == 1
+    report['updates']['payload']['Devices'][0]['Branch'] = 'other'
+    assert fc.summarize(report, advisories=True)['advisories'] is None
+    report['updates']['payload']['Devices'][0]['Branch'] = 'stable'
+    report.pop('advisory_branches')
+    assert fc.summarize(report, advisories=True)['advisories'] is None
+
+
+@pytest.mark.parametrize('bad', [3, '', 'x'*257])
+def test_projection_never_erases_an_invalid_branch(monkeypatch, bad):
+    row = {'DeviceId':'device','Branch':bad}
+    report = collect(monkeypatch, **{'get-devices':(json.dumps({'Devices':[row]}),'',0)})
+    assert report['devices']['status'] == 'malformed_output'
+    assert fc.summarize(report, advisories=True)['advisories'] is None

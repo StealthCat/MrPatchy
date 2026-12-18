@@ -1,3 +1,7 @@
+## 1.332.0 — 2026-12-17
+
+1. [PR #3331](https://github.com/StealthCat/MrPatchy/pull/3331) — Assess provider-verified firmware advisories against the active device branch.
+
 ## 1.331.0 — 2026-12-17
 
 1. [PR #3329](https://github.com/StealthCat/MrPatchy/pull/3329) — Inspect BIOS settings on demand with sensitive values withheld on the server.

@@ -228,7 +228,9 @@ def _reference_state(device: dict[str, Any], entry: dict[str, Any], known: bool,
         out['state'] = 'fixed_installed'
         return out
     upgrades = [f for f in comparable if f['offered'] and f['parsed'] > installed]
-    if any(not f['blocked'] for f in upgrades):
+    if upgrades and (device.get('problems') or 'locked' in device.get('flags', [])):
+        out['state'] = 'exposed_fix_blocked'
+    elif any(not f['blocked'] for f in upgrades):
         out['state'] = 'exposed_fix_available'
     elif upgrades:
         out['state'] = 'exposed_fix_blocked'
