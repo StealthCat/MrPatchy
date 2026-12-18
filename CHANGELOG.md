@@ -1,3 +1,7 @@
+## 1.330.0 — 2026-12-17
+
+1. [PR #3327](https://github.com/StealthCat/MrPatchy/pull/3327) — Require independent review for expiring firmware security exceptions.
+
 ## 1.329.0 — 2026-12-17
 
 1. [PR #3309](https://github.com/StealthCat/MrPatchy/pull/3309) — Add experimental native RPM and site-managed image migrations with explicit approval and recovery checks.
