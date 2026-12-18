@@ -182,6 +182,7 @@ const assert=require('assert/strict');
     await require('./ui_release_prerequisites.cjs')(page,ids.a);
     await require('./ui_release_coverage.cjs')(page,ids.a);
     await require('./ui_patch_attention.cjs')(page,ids.a);
+    await require('./ui_inline_styles.cjs')(page);
     await require('./ui_form_patterns.cjs')(page);
     // A delayed progress response must never rebind a newer plan's GO button.
     const oldId='b'.repeat(36),newId='c'.repeat(36),newDigest='c'.repeat(64);

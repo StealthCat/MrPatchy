@@ -1008,3 +1008,7 @@ tbody tr:hover { background-color: #a2c8d309; }
 #modal-body .firmware-rule :is(select,input,textarea) {width:100%;min-width:0;max-width:100%}
 #modal-body .firmware-inventory pre {white-space:pre-wrap;overflow-wrap:anywhere}
 #modal-body .firmware-inventory [role=alert]:empty {display:none}
+/* Declarations that were inline style attributes; the style-src 'self' policy discards those (#3423). */
+.wrap-anywhere {overflow-wrap:anywhere}
+.signal-meter {width:5rem}
+#token-options {max-height:14rem;overflow:auto;overflow-wrap:anywhere}
