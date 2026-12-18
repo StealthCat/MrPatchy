@@ -112,6 +112,8 @@ def record_attempt(session, host, result, started):
     if cutoff is not None:
         expired = expired | (obs.id <= cutoff)
     session.execute(delete(obs).where(obs.host_id == host.id, expired))
+    from . import firmware_notifications
+    firmware_notifications.record_safely(session, host, row)
 
 
 def _device_matches(snapshot, term):
