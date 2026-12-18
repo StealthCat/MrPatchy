@@ -1136,3 +1136,19 @@ def test_inactive_services_are_named_after_reboot_and_after_rollback(tmp_path,mo
     monkeypatch.setattr(release,'validate_configs',lambda plan,folder:None)
     monkeypatch.setattr(release,'matches_destination',lambda target,info:True)
     with pytest.raises(ValueError,match='Previously running service did not recover: nginx.service'):release.verify(identifier)
+
+
+def test_rollback_verification_timeout_names_inactive_service(admin,monkeypatch):
+    with Session() as s:
+        h,row,job=release_job(s)
+        receipt={'state':'rollback_reboot_pending','digest':row.digest,'job':job.id,'boot_before':'old','rollback_attempted':True}
+        job.payload={**job.payload,'_release_receipt':receipt,
+                     '_release_health':{'key':'rollback_reboot_pending:old','deadline':time.time()-1}}
+        s.commit()
+        def call(host,req,**kw):
+            if req['action']=='recovery-status':return {'boot_id':'restored'}
+            assert req['action']=='release-restored'
+            raise ssh.RemoteFailure('Previously running service did not recover: nginx.service')
+        monkeypatch.setattr(ssh,'call',call)
+        with pytest.raises(RuntimeError,match=r'original-system verification failed: .*nginx\.service'):
+            releases.execute(s,h,job)
