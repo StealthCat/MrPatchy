@@ -1,3 +1,12 @@
+## 1.353.1 — 2026-12-18
+
+1. [PR #3444](https://github.com/StealthCat/MrPatchy/pull/3444) — Patch visibility, validation, account guidance and catalog alerts. [PR #3426](https://github.com/StealthCat/MrPatchy/pull/3426) — Keep interrupted operation review separate from the host action dispatcher.
+2. [PR #3427](https://github.com/StealthCat/MrPatchy/pull/3427) — Show unavailable patch outcomes on the Servers list and server workspace.
+3. [PR #3428](https://github.com/StealthCat/MrPatchy/pull/3428) — Restore browser validation for form fields with invalid patterns.
+4. [PR #3435](https://github.com/StealthCat/MrPatchy/pull/3435) — Warn when a live model override depends on an unusable price catalog even without a daily cap.
+5. [PR #3436](https://github.com/StealthCat/MrPatchy/pull/3436) — Wrap long schedule names inside narrow cards.
+6. [PR #3437](https://github.com/StealthCat/MrPatchy/pull/3437) — Explain when to use the next authenticator code after MFA setup.
+
 ## 1.353.0 — 2026-12-18
 
 1. [PR #3413](https://github.com/StealthCat/MrPatchy/pull/3413) — Review and export fleet firmware compliance from one database snapshot.
