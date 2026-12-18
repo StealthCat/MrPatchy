@@ -1,3 +1,7 @@
+## 1.339.2 — 2026-12-18
+
+1. [PR #3369](https://github.com/StealthCat/MrPatchy/pull/3369) — Keep the recorded patch failure reason and affected services visible when a long receipt follows.
+
 ## 1.339.1 — 2026-12-18
 
 1. [PR #3370](https://github.com/StealthCat/MrPatchy/pull/3370) — Report the target’s refusal reason when a release upgrade stops before the snapshot step. Keep recovery checks for later failures.
