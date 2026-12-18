@@ -1,3 +1,7 @@
+## 1.353.2 — 2026-12-18
+
+1. [PR #3446](https://github.com/StealthCat/MrPatchy/pull/3446) — Prevent duplicate host action submissions while a request is pending. [PR #3429](https://github.com/StealthCat/MrPatchy/pull/3429) — Prevent duplicate host action submissions while a request is pending.
+
 ## 1.353.1 — 2026-12-18
 
 1. [PR #3444](https://github.com/StealthCat/MrPatchy/pull/3444) — Patch visibility, validation, account guidance and catalog alerts. [PR #3426](https://github.com/StealthCat/MrPatchy/pull/3426) — Keep interrupted operation review separate from the host action dispatcher.
