@@ -82,7 +82,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.353.10"
+APP_VERSION = "1.353.11"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -1457,13 +1457,25 @@ class PatchInput(BaseModel):
     expected_versions:dict[str,str]|None=None
     expected_recovery_policy:dict[str,bool]|None=None
 
-def reviewed_policy(s,host_id,expected,*,policy=None):
+def reviewed_policy(s,host_id,expected,*,packages,policy=None,label=''):
     if policy is None:policy=operations.recovery_policy(s,host_id)
     if expected is None:
         if any(policy.values()):raise HTTPException(409,'Review the current reboot and rollback policy before submitting')
     elif expected!=policy:raise HTTPException(409,'Recovery policy changed; reopen the patch confirmation')
-    if operations.host_quarantined(s,host_id):raise HTTPException(409,'Host has a running or unreconciled operation')
+    if operations.host_quarantined(s,host_id):
+        # A running patch also holds the host. Explain an exact conflict before
+        # returning the general hold, without allowing any work through it.
+        candidates=s.execute(select(Package.name,Package.candidate).where(
+            Package.host_id==host_id,Package.name.in_(packages),Package.candidate!=''))
+        refuse_queued_patch(s,host_id,[name+'='+version for name,version in candidates],label)
+        raise HTTPException(409,'Host has a running or unreconciled operation')
     return policy
+
+def refuse_queued_patch(s,host_id,specs,label=''):
+    """Refuse a selection already in an open patch operation: the later job would fail once the first installs it (#3357)."""
+    queued={name+'='+candidate for _,name,candidate in fleet_queued_keys(s,[host_id])}
+    for spec in specs:
+        if spec in queued:raise HTTPException(409,'Already in a queued or running patch operation'+label+': '+spec.split('=',1)[0]+'. Wait for it to finish or cancel it in Activity.')
 
 @app.get('/api/hosts/{host_id}/patch-policy')
 def patch_policy(host_id:str,user=Depends(viewer_user)):
@@ -1504,7 +1516,7 @@ def patch(host_id:str,body:PatchInput,user=Depends(operator_user)):
     with Session() as s:
         h=host_or_404(s,host_id)
         cfg,policy=operations.patch_configuration(s,host_id)
-        reviewed_policy(s,host_id,body.expected_recovery_policy,policy=policy)
+        reviewed_policy(s,host_id,body.expected_recovery_policy,packages=body.packages,policy=policy)
         try: worker.validate_patch(s,h,[],cfg)
         except ValueError as e: raise HTTPException(409,str(e))
         specs=[]
@@ -1521,7 +1533,13 @@ def patch(host_id:str,body:PatchInput,user=Depends(operator_user)):
             specs.append(spec)
         try: worker.validate_packages(s,h,specs)
         except ValueError as error: raise HTTPException(400,str(error))
-        return {'job_id':worker.enqueue(s,host_id,'patch',{'packages':specs,'_recovery_policy':policy,'_actor':user['username']})}
+        with host_lifecycle.activity([host_id],'queue') as revisions:
+            # Check under the queue lock, on a fresh read, so two submissions cannot both pass.
+            s.rollback();refuse_queued_patch(s,host_id,specs)
+            payload={'packages':specs,'_recovery_policy':policy,'_actor':user['username']}
+            if host_id in revisions:payload['_host_revision']=revisions[host_id]
+            job_id=worker.stage_job(s,host_id,'patch',payload);s.commit()
+        return {'job_id':job_id}
 @app.get('/api/hosts/{host_id}/repositories')
 def repositories(host_id:str,user=Depends(admin_user)):
     with Session() as s:
@@ -3754,13 +3772,14 @@ def rollout(body:RolloutInput,user=Depends(admin_user)):
         for host_id in body.hosts:
             h=host_or_404(s,host_id);specs=[]
             if not host_lifecycle.active(h):raise HTTPException(409,'A selected server is disabled or deleted')
-            policy=reviewed_policy(s,host_id,(body.expected_recovery_policies or {}).get(host_id))
+            policy=reviewed_policy(s,host_id,(body.expected_recovery_policies or {}).get(host_id),packages=body.packages,label=' on '+h.name)
             worker.ensure_queue_capacity(s,host_id)
             for name in body.packages:
                 p=s.get(Package,host_id+':'+name)
                 if not p or not p.candidate:raise HTTPException(400,'Missing candidate on '+h.name+': '+name)
                 specs.append(name+'='+p.candidate)
-            worker.validate_patch(s,h,specs);prepared.append((h.id,specs,policy,h.lifecycle_revision))
+            worker.validate_patch(s,h,specs);refuse_queued_patch(s,host_id,specs,' on '+h.name)
+            prepared.append((h.id,specs,policy,h.lifecycle_revision))
         # One transaction: no partial rollout submission. The first server is the canary.
         ids=[]
         for host_id,specs,policy,revision in prepared:

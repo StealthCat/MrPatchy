@@ -1,6 +1,4 @@
-import base64
 import copy
-import hashlib
 import json
 import sys
 import time
@@ -271,6 +269,7 @@ def test_broken_package_requires_repair_before_patch(admin):
         h.last_repo=time.time();s.commit()
     result=admin.post('/api/hosts/review-host/patch',json={'packages':['example:arm64']})
     assert result.status_code==400 and 'broken' in result.json()['detail']
+    assert 'example:arm64' in result.json()['detail'] and 'Repair' in result.json()['detail']
 
 
 def test_failed_operation_log_fits_mysql_text_bytes(admin,monkeypatch):

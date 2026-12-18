@@ -1106,7 +1106,9 @@ def validate_packages(s,h,specs):
         name,version=spec.rsplit('=',1)
         p=s.get(Package,h.id+':'+name)
         selected.append(p)
-        if not p or p.held or (p.dpkg_state or '').split()[-1:]!=['installed'] or not p.candidate or p.candidate!=version:
+        if p and (p.dpkg_state or '').split()[-1:]!=['installed']:
+            raise ValueError('Check '+name+' for a broken or incomplete installation. Repair the package and refresh inventory before patching.')
+        if not p or p.held or not p.candidate or p.candidate!=version:
             raise ValueError('Queued patch is no longer valid; review package '+name)
     if selected:
         from . import patch_deferral_store as store
