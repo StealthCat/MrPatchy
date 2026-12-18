@@ -10,6 +10,8 @@ from . import firmware_evidence, firmware_hsi_baseline as baseline, host_lifecyc
 from .db import Host, Session, Setting, audit
 
 WINDOW = 300
+HISTORY_LIMIT = 10
+CHANGE_LIMIT = 20
 
 
 def _digest(value):
@@ -26,7 +28,21 @@ def _review(report, scope, revision, at):
     return _digest([scope, revision, at, report['hsi'], report['fwupd_version'], attributes])
 
 
-def review(host_id, scope, report, approval=None, actor=None):
+def _summary(diff, report, revision, actor, reason, now, action):
+    changes = [c for c in diff['changes'] if c['kind'] != 'unchanged' or c['result_changed']]
+    # Keep the highest priority changes visible even if there are many new attributes.
+    changes.sort(key=lambda c: (not c['requires_review'], c['kind'] != 'regressed', c['appstream_id']))
+    return {'id': uuid.uuid4().hex, 'at': now, 'observed_at': int(report['observed_at']),
+            'action': action, 'actor': actor, 'reason': reason, 'revision': revision,
+            'status': diff['status'], 'requires_review': diff['requires_review'],
+            'counts': diff['counts'], 'hsi': diff['hsi'], 'fwupd_version': report['fwupd_version'],
+            'fwupd_version_changed': diff['fwupd_version_changed'], 'total_changes': len(changes),
+            'changes': [{'id': c['appstream_id'], 'kind': c['kind'] if c['kind'] != 'unchanged' else 'result_changed',
+                         'before': (c['before'] or {}).get('status'), 'after': (c['after'] or {}).get('status')}
+                        for c in changes[:CHANGE_LIMIT]]}
+
+
+def review(host_id, scope, report, approval=None, actor=None, *, record_only=False):
     saving = approval is not None
     with Session() as session:
         host = session.get(Host, host_id, with_for_update=saving)
@@ -39,7 +55,9 @@ def review(host_id, scope, report, approval=None, actor=None):
         comparison = baseline.compare(current, report)
         now = int(time.time())
         at = approval.reviewed_at if saving else now
-        token = _review(report, scope, stored.get('revision'), at)
+        history = stored.get('history', [])
+        revision = stored.get('revision')
+        token = _review(report, scope, (revision, history[0]['id'] if history else None), at)
         if comparison['status'] in ('invalid_baseline', 'not_comparable'):
             token = None
         if saving:
@@ -48,6 +66,20 @@ def review(host_id, scope, report, approval=None, actor=None):
             reason = approval.reason.strip()
             if not reason or not reason.isprintable():
                 raise HTTPException(422, 'Give a single-line reason for this baseline.')
+            if record_only and not current:
+                raise HTTPException(409, 'Approve a baseline before recording comparisons.')
+            if current:
+                summary = _summary(comparison, report, revision, actor, reason, now,
+                                   'comparison' if record_only else 'replacement')
+                history = [summary, *history[:HISTORY_LIMIT - 1]]
+                if record_only:
+                    row.value = {**stored, 'history': history}
+                    audit(session, 'firmware.hsi_baseline.compare', json.dumps({
+                        'host_id': host_id, 'scope': scope, 'revision': revision, 'actor': actor,
+                        'reason': reason, 'comparison_id': summary['id'], 'digest': current['digest'],
+                        'counts': comparison['counts'], 'status': comparison['status']}, sort_keys=True))
+                    session.commit()
+                    return {'recorded': True, 'authorizes_change': False}
             # Keep exact integer timestamps across JSON storage engines.
             evidence = dict(report, observed_at=int(report['observed_at']))
             result = baseline.reset_baseline(current, evidence, approved_by=actor,
@@ -56,7 +88,7 @@ def review(host_id, scope, report, approval=None, actor=None):
                 raise HTTPException(409, 'Cannot baseline an incomplete security report.')
             revision = uuid.uuid4().hex
             session.merge(Setting(key=key, value={'scope': scope, 'revision': revision,
-                                                  'baseline': result['baseline']}))
+                                                  'baseline': result['baseline'], 'history': history}))
             entry = result['audit']
             audit(session, entry['action'], json.dumps({**entry, 'host_id': host_id, 'scope': scope,
                   'revision': revision, 'previous_revision': stored.get('revision')}, sort_keys=True))
@@ -65,4 +97,5 @@ def review(host_id, scope, report, approval=None, actor=None):
         summary = None
         if current and comparison['status'] != 'invalid_baseline':
             summary = {k: current[k] for k in ('approved_by', 'approved_at', 'reason', 'hsi')}
-        return {**report, 'comparison': comparison, 'baseline': summary, 'review': token, 'reviewed_at': at}
+        return {**report, 'comparison': comparison, 'baseline': summary, 'review': token, 'reviewed_at': at,
+                'history': [{**entry, 'current_baseline': entry['revision'] == revision} for entry in history]}
