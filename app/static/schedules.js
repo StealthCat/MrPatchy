@@ -32,11 +32,21 @@ async function scheduledResults(eventId,hostId=''){
  };
  await load(0);
 }
+function scheduleSettingsAlert(data){
+ const affected=data.schedules.filter(p=>data.settings_conflicts?.[p.id]?.length);
+ if(!affected.length)return '';
+ return `<section class="card schedule-conflicts" role="alert" aria-labelledby="schedule-conflicts-title">
+ <h2 id="schedule-conflicts-title">Server settings conflict with patch schedules</h2>
+ ${affected.map(p=>`<h3>${esc(p.name)}</h3><ul>${data.settings_conflicts[p.id].map(item=>`
+ <li><a class="mint" href="${serverLink(item.host_id,'maintenance')}">${esc(item.name)}</a> — ${esc(item.reason)}</li>`).join('')}</ul>`).join('')}
+ <p class="help">Select a server to review its maintenance settings, or edit the schedule below.</p></section>`;
+}
 async function schedules(revision=renderRevision){
  const data=await api('/schedules');if(!currentView(revision,'schedules'))return;
  scheduleHostPolicies=data.host_policies||{};
  const enabled=data.schedules.filter(p=>p.enabled),urgent=enabled.filter(p=>p.high.enabled||p.critical.enabled);
  $('#content').innerHTML=heading('Patch schedules','Manage recurring patch windows and out-of-cycle updates.','<button class="primary" id="new-schedule">+ Create schedule</button>')+`
+ ${scheduleSettingsAlert(data)}
  <div class="schedule-stats"><div class="card"><span class="eyebrow">RECURRING SCHEDULES</span><strong>${enabled.length}</strong><span class="help">enabled · ${data.schedules.length-enabled.length} paused</span></div><div class="card"><span class="eyebrow">OUT-OF-CYCLE POLICIES</span><strong>${urgent.length}</strong><span class="help">schedules watching high / critical updates</span></div><div class="card"><span class="eyebrow">INSTALLATION POLICY</span><p class="help">Only explicitly enabled schedules install updates. Healthy targets, verified repositories, package holds and recovery checks still apply.</p></div></div>
  <section class="card"><div class="toolbar"><div><h2 id="calendar-title">Patch calendar</h2><span class="help">Display timezone: ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)} · windows show allowed start times, not predicted duration</span></div><label>View<select id="calendar-view"><option value="month">Month calendar</option><option value="day">Day · hourly</option></select></label></div><div class="toolbar"><div class="actions"><button id="calendar-prev" aria-label="Previous period">←</button><button id="calendar-today">Today</button><button id="calendar-next" aria-label="Next period">→</button></div><label>Date<input id="calendar-date" type="date" value="${localDay(scheduleDate)}"></label></div><div id="patch-calendar" aria-live="polite"></div><p class="help">Mint: regular patching · amber: high priority · red: critical. Select a day for its hourly view. Out-of-cycle events appear after eligible updates are detected.</p></section>
  <section class="card" id="patch-readiness">Loading readiness…</section>

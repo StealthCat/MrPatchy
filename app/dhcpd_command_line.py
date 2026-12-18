@@ -57,8 +57,11 @@ whole-value single or double quote pair is removed. A backslash, ``$``, a
 quote inside the value, a continuation line or any other line makes the file
 unparsed (a blocking gap) instead of guessed.
 
-Not modelled: unit drop-ins and overrides, the RPM-family ``dhcpd.service``
-(``/etc/sysconfig/dhcpd`` ``DHCPDARGS``), the SysV script and whether the named
+``assess_rpm_command_line`` handles a captured direct ExecStart argument list
+ending in ``$DHCPDARGS`` and plain assignments from /etc/sysconfig/dhcpd.
+It does not infer an RPM unit from the host distribution.
+
+Not modelled: unit drop-ins and overrides, the SysV script and whether the named
 accounts exist. Native runs of dhcpd 4.4.3-P1 under the unit's exact shell
 command are quoted in ``tests/test_dhcpd_command_line.py``.
 
@@ -91,6 +94,7 @@ WITH_VALUE = frozenset({'-p', '-s', '-user', '-group', '-chroot', '-cf', '-lf', 
 FLAGS = frozenset({'-f', '-d', '-t', '-T', '-q', '-4', '-6', '--no-pid'})
 EARLY_EXIT = frozenset({'--version', '--help', '-h'})
 BLOCKING = frozenset({
+    'rpm_unit_unsupported', 'rpm_config_unknown', 'rpm_account_unknown', 'rpm_arguments_unsupported',
     'defaults_not_observed', 'defaults_state_unknown', 'defaults_unreadable', 'defaults_unparsed',
     'defaults_over_limit', 'ltsp_config_not_observed', 'pathname_expansion', 'too_many_words',
     'path_variable_set', 'loader_variable_set', 'environment_variable_set', 'trace_playback', 'chroot',
@@ -127,7 +131,7 @@ def _over_limit(text: str) -> bool:
 
 def parse_defaults(text: str) -> dict[str, str] | None:
     """Return the defaults file's assignments (last one wins), or ``None`` when it is not parsed."""
-    if _over_limit(text) or '\x00' in text:
+    if _over_limit(text) or '\x00' in text or re.search(r'[\ud800-\udfff]', text):
         return None
     values: dict[str, str] = {}
     for line in text.split('\n'):
@@ -270,7 +274,7 @@ def assess_command_line(defaults: dict[str, Any] | None, *, ltsp_config: dict[st
     if len(words) > MAX_WORDS:
         _gap(gaps, 'too_many_words', variable)
         return _finish(result)
-    argv = ['dhcpd', '-user', 'dhcpd', '-group', 'dhcpd', '-f', '-%d' % family, '-pf', PID_FILE[family],
+    argv = ['dhcpd', '-user', 'dhcpd', '-group', 'dhcpd', '-f', f'-{family}', '-pf', PID_FILE[family],
             '-cf', config, *words]
     result['argv'] = argv
     parsed = parse_arguments(argv, family)
@@ -296,3 +300,65 @@ def _finish(result: dict[str, Any]) -> dict[str, Any]:
     result['gaps'] = result['gaps'][:64]
     result['complete'] = not any(g['blocking'] for g in result['gaps'])
     return result
+
+
+def assess_rpm_command_line(unit_argv: list[str], sysconfig: dict[str, Any] | None) -> dict[str, Any]:
+    """Interpret an observed, direct IPv4 service invocation with a final $DHCPDARGS.
+
+    Input is tokenized unit metadata before expansion. No shell, globbing, file reads
+    or assumptions about a missing EnvironmentFile. This uses the existing dhcpd
+    argument model and does not imply the unit started or owns the selected file.
+    """
+    gaps: list[dict[str, Any]] = []
+    result: dict[str, Any] = {
+        'contract_version': CONTRACT_VERSION, 'unit': 'dhcpd.service', 'defaults_path': '/etc/sysconfig/dhcpd',
+        'argv': None, 'config_path': None, 'process_user': None, 'reads_config': None, 'config_test': None,
+        'stop_reason': None, 'interfaces': [], 'gaps': gaps, 'complete': False,
+        'origin': 'not_assessed', 'authorizes_response': False,
+    }
+
+    def unknown(code: str) -> dict[str, Any]:
+        _gap(gaps, code)
+        return result
+
+    if (not isinstance(unit_argv, list) or not 2 <= len(unit_argv) <= MAX_WORDS
+            or unit_argv[0] != '/usr/sbin/dhcpd' or unit_argv[-1] != '$DHCPDARGS'
+            or any(not isinstance(arg, str) or not arg or len(arg) > 4096
+                   or not re.fullmatch(r'[A-Za-z0-9_./:@+-]+', arg) for arg in unit_argv[:-1])
+            or sum(map(len, unit_argv)) > MAX_TEXT):
+        return unknown('rpm_unit_unsupported')
+    if not isinstance(sysconfig, dict):
+        return unknown('defaults_not_observed')
+    if sysconfig.get('state') != 'regular':
+        return unknown('defaults_unreadable' if sysconfig.get('state') == 'unreadable' else 'defaults_state_unknown')
+    text = sysconfig.get('text')
+    if not isinstance(text, str):
+        return unknown('defaults_unparsed')
+    if _over_limit(text):
+        return unknown('defaults_over_limit')
+    values = parse_defaults(text)
+    if values is None:
+        return unknown('defaults_unparsed')
+    if values.keys() - {'DHCPDARGS'}:
+        return unknown('environment_variable_set')
+    raw = values.get('DHCPDARGS', '')
+    if not re.fullmatch(r'[A-Za-z0-9_./:@+ \t-]*', raw):
+        return unknown('rpm_arguments_unsupported')
+    argv = [*unit_argv[:-1], *raw.split()]
+    if len(argv) > MAX_WORDS:
+        return unknown('too_many_words')
+    parsed = parse_arguments(argv, 4)
+    if parsed['stops_before_config'] or parsed['family'] != 4:
+        return unknown('rpm_arguments_unsupported')
+    if parsed['trace_playback']:
+        return unknown('trace_playback')
+    if parsed['chroot'] is not None:
+        return unknown('chroot')
+    if not (parsed['config_file'] or '').startswith('/'):
+        return unknown('rpm_config_unknown')
+    if not parsed['user'] or not parsed['group']:
+        return unknown('rpm_account_unknown')
+    result.update(argv=argv, config_path=parsed['config_file'], reads_config=True, config_test=parsed['config_test'],
+                  process_user={'user': parsed['user'], 'group': parsed['group'], 'source': 'unit_and_sysconfig',
+                                'runs_only_if_accounts_exist': True}, interfaces=parsed['interfaces'])
+    return _finish(result)

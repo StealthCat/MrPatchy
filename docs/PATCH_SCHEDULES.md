@@ -34,6 +34,21 @@ Approve future unattended installations before enabling, then review the scope, 
 
 The common approved reboot/rollback choices must match each target's existing recovery policy. The editor shows mismatches and execution blocks them. Use separate schedules for servers with different policies, or deliberately change target policies under **Account → Operations → SSO, SMTP & target policies**. Selecting rollback does not create snapshot support; the existing tested recovery adapter is still required. Newly enrolled hosts have to satisfy the same checks.
 
+## Server settings conflicts
+
+The warning above the calendar identifies enabled schedules and affected
+servers. Compare automatic reboot and snapshot rollback permissions with
+the values approved on the schedule. The calendar also warns when no regular
+start window in the next 62 days overlaps the server's maintenance windows.
+Select a server to open Maintenance, or review and edit the schedule.
+
+The worker checks these settings independently and keeps one active in-app
+warning per affected schedule for administrators. An unchanged conflict
+does not repeat. Fixing the conflict or pausing the schedule clears the
+warning. Disabled and deleted servers are excluded. Temporary holds and
+previous run outcomes are tracked separately. Every dispatch still passes
+through the existing eligibility checks.
+
 ## Calendar and time semantics
 
 The month calendar shows future recurring start windows and recorded regular/urgent runs. Select a day or **Day · hourly** to inspect hourly windows; each hour includes overlapping events. The browser timezone is displayed above the calendar, while schedule labels preserve the configured timezone. Windows indicate when installation may start, not predicted patch duration. Jobs can finish afterward. Actual queue availability, target health and server maintenance windows may delay or prevent a run.

@@ -9,52 +9,60 @@ async function fleetFirmware(offset=0){
   body.innerHTML=`<section class="firmware-inventory">
    <p class="help">Active servers · Saved snapshots only. Collect contacts one server and saves its device list and cached offers. Daily collection checks cached offers after a successful full poll, at most once every 24 hours. Neither action refreshes catalogs or installs firmware.</p>
    <button type="button" id="firmware-assess" ${page.items.length?'':'disabled'}>Check policy on this page</button>
+   <button type="button" id="firmware-check-all">Check entire fleet</button>
+   <button type="button" id="firmware-rules">Manage policies</button>
    <div id="firmware-assessment" role="status"></div>
    <div id="firmware-rows"></div>
    <div class="actions"><button id="firmware-prev" ${offset?'':'disabled'}>Previous</button>
    <span>Page ${offset/20+1}</span><button id="firmware-next" ${page.more?'':'disabled'}>Next</button></div></section>`;
   const rows=body.querySelector('#firmware-rows');
+  body.querySelector('#firmware-rules').onclick=()=>firmwarePolicies(page,offset);
   const assess=body.querySelector('#firmware-assess'),output=body.querySelector('#firmware-assessment');
-  assess.onclick=async()=>{
-   assess.disabled=true;output.textContent='Checking saved inventory…';
+  const all=body.querySelector('#firmware-check-all');
+  assess.onclick=()=>check(false);
+  all.onclick=()=>check(true);
+  async function check(fleet){
+   all.disabled=assess.disabled=true;output.textContent=fleet?'Checking all active servers…':'Checking saved inventory…';
    try{
-    const url='/firmware/compliance?limit=20&offset='+offset;
+    const url=fleet?'/firmware/compliance/fleet':'/firmware/compliance?limit=20&offset='+offset;
     const report=await api(url);
     if(!request.active()||!output.isConnected)return;
-    if(report.items.length!==page.items.length||report.items.some((r,i)=>r.host_id!==page.items[i].host_id)){
+    if(!fleet&&(report.items.length!==page.items.length||report.items.some((r,i)=>r.host_id!==page.items[i].host_id))){
      output.textContent='The server list changed. Reopen Fleet firmware to check the current page.';
      return;
     }
     const label=value=>esc(value.replaceAll('_',' '));
     const counts=values=>Object.entries(values).filter(([,n])=>n).map(([key,n])=>esc(String(n))+' '+label(key)).join(' · ')||'None assessed';
     output.innerHTML=`<section class="card"><h3>Policy check · ${date(report.evaluated_at)}</h3>
-     <p>${report.coverage.reported} of ${report.coverage.expected} servers assessed on this page. Unassessed servers count as unknown.</p>
+     <p>${report.coverage.reported} of ${report.coverage.expected} servers assessed ${fleet?'across the fleet':'on this page'}. Unassessed servers count as unknown.</p>
      <p>Servers · ${counts(report.host_counts)}</p><p>Devices · ${counts(report.device_counts)}</p>
      <p class="help">Uses saved versions and current policies. Review class-specific rules in View saved. This check grants no permission to install firmware.</p>
-     <button data-export-policy>Download page as JSON</button>
-     <p class="help">Includes server names, IDs and policy results for this page only.</p>
+     <button data-export-policy>Download ${fleet?'fleet':'page'} as JSON</button>
+     <p class="help">Includes server names, IDs and policy results for ${fleet?'every active server':'this page only'}.</p>
      <p role="status" data-export-message></p>
-     ${report.items.map(r=>`<details><summary>${esc(r.name)} · ${label(r.category)}</summary>
+     ${fleet&&report.items.length>20?'<p>Showing the first 20 servers. Download the fleet report for all results.</p>':''}
+     ${report.items.slice(0,20).map(r=>`<details><summary>${esc(r.name)} · ${label(r.category)}</summary>
       ${r.reason?'<p>'+label(r.reason)+'</p>':''}
       ${r.collected?'<p>Observed · '+date(r.collected)+'</p>':''}
       <p>Devices · ${counts(r.device_counts)}</p></details>`).join('')}</section>`;
     const download=output.querySelector('[data-export-policy]'),message=output.querySelector('[data-export-message]');
     download.onclick=async()=>{
-     download.disabled=true;message.textContent='Checking the current page…';
+     download.disabled=true;message.textContent=fleet?'Rechecking fleet evidence…':'Checking the current page…';
      try{
       const fresh=await api(url);
       if(!request.active()||!download.isConnected)return;
-      if(!report.page_revision||fresh.page_revision!==report.page_revision){
-       message.textContent='The policy or server evidence changed. Check this page again before downloading.';
+      const key=fleet?'fleet_revision':'page_revision';
+      if(!report[key]||fresh[key]!==report[key]){
+       message.textContent='The policy or server evidence changed. Run the check again before downloading.';
        return;
       }
-      PatchyUI.downloadReport(fresh,'mrpatchy-firmware-offset-'+offset+'-'+Math.floor(fresh.evaluated_at)+'.json');
+      PatchyUI.downloadReport(fresh,'mrpatchy-firmware-'+(fleet?'fleet':'offset-'+offset)+'-'+Math.floor(fresh.evaluated_at)+'.json');
       message.textContent='Download requested.';
      }catch(error){if(request.active())message.textContent='Unable to export. Check this page again.';}
      finally{download.disabled=false;}
     };
    }catch(error){if(request.active())output.textContent=error.message;}
-   finally{assess.disabled=false;}
+   finally{all.disabled=false;assess.disabled=!page.items.length;}
   };
   if(!page.items.length)rows.textContent='No active servers on this page.';
   for(const item of page.items){
@@ -106,6 +114,200 @@ function firmwareChangeCounts(summary){
  if(!c)return '';
  const counts=[[c.new_id,'new ID'],[c.identity_changed,'identity change'],[c.version_changed,'version change'],[c.version_uncertain,'uncertain version change']];
  return counts.filter(([n])=>Number.isSafeInteger(n)&&n>0).map(([n,label])=>' · '+n+' '+label+(n===1?'':'s')).join('');
+}
+
+async function firmwarePolicies(page,offset,notice=''){
+ modal('Firmware policies','<p role="status">Loading saved rules…</p>');
+ const request=modalRequest(),body=$('#modal-body'),path='/firmware/policies';
+ const active=()=>request.active()&&$('#modal').open;
+ let data;
+ try{data=await api(path);}catch(error){if(active())body.textContent=error.message;return;}
+ if(!active())return;
+ const layers=data.layers;
+ const hosts=new Map(page.items.map(item=>[item.host_id,item.name]));
+ const label=row=>[row.host_id?(data.servers[row.host_id]||hosts.get(row.host_id)||row.host_id):'Fleet',row.device_class].filter(Boolean).join(' · ');
+ const snapshot=data.as_of??Date.now()/1000;
+ const expired=row=>row.policy.exception?.expires_at<=snapshot;
+ const expiryDate=exc=>{
+  if(!exc||!Number.isFinite(exc.expires_at))return '';
+  const date=new Date(exc.expires_at*1000);
+  return Number.isFinite(date.getTime())&&date.getUTCFullYear()<=9999?date.toISOString().slice(0,19):'';
+ };
+ const invalidException=layers.some(({policy:{exception:e}})=>e!==undefined&&(!expiryDate(e)||typeof e.reason!=='string'||!e.reason.trim()||e.reason.length>128||Object.keys(e).some(key=>!['expires_at','reason'].includes(key))));
+ const deferred=p=>expiryDate({expires_at:p.deferred_until});
+ const invalidLimits=layers.some(({policy:p})=>
+  (p.deferred_until!==undefined&&!deferred(p))||
+  (p.excluded!==undefined&&typeof p.excluded!=='boolean')||
+  (p.approved_channels!==undefined&&(!Array.isArray(p.approved_channels)||p.approved_channels.length>64||
+   p.approved_channels.some(c=>typeof c!=='string'||!c.trim()||[...c].length>128||/[\r\n]/.test(c)))));
+ const fields={min_version:'Minimum version',pin_version:'Pinned version',reboot_rule:'Reboot rule'};
+ const facts=row=>Object.entries(fields).map(([key,title])=>serverFact(title,row.policy[key]||'Inherit')).join('')+
+  serverFact('Channels',Array.isArray(row.policy.approved_channels)?row.policy.approved_channels.join(' · ')||'Empty list':'Inherit')+
+  serverFact('Deferral',deferred(row.policy)?deferred(row.policy).replace('T',' ')+' UTC'+(row.policy.deferred_until<=snapshot?' (ended)':''):'Inherit')+
+  serverFact('Exclusion',row.policy.excluded?'Excluded':row.policy.excluded===false?'No local exclusion':'Inherit')+
+  serverFact('Note',row.note||'None')+(row.policy.exception?serverFact(expired(row)?'Exception expired':'Exception expires',expiryDate(row.policy.exception).replace('T',' ')+' UTC')+serverFact('Exception reason',row.policy.exception.reason):serverFact('Exception','Inherit'));
+ const advanced=row=>Object.entries(row.policy).filter(([key])=>!['exception','approved_channels','deferred_until','excluded'].includes(key)&&!Object.hasOwn(fields,key));
+ const locked=invalidLimits||invalidException||!data.policy_valid||data.orphaned.length||layers.some(row=>row.policy.unattended?.enabled);
+ function list(){
+  body.innerHTML=`<section class="firmware-inventory">
+   <div class="actions"><button data-fleet>Back to fleet firmware</button><button class="primary" data-create ${locked?'disabled':''}>Add rule</button></div>
+   ${notice?'<p role="status">'+esc(notice)+'</p>':''}
+   <p>More specific settings take precedence in this order: fleet, device class, server, then server and class. Blank fields inherit earlier settings.</p>
+   <p class="help">Changing policy does not run a firmware operation. Review effective rules on a saved device.</p>
+   ${locked?'<p class="notice">Read only. '+esc(data.error||(invalidLimits?'Review invalid channel, exclusion or deferral fields':invalidException?'Review invalid exception fields':data.orphaned.length?'Resolve missing server references':'Review existing unattended permissions'))+' using the policy API before editing here.</p>':''}
+   ${!locked&&layers.some(expired)?'<div class="notice">Expired exceptions must be renewed or removed before other edits. <button data-clean>Review expired exceptions</button></div>':''}
+   ${!layers.length&&data.policy_valid?'<p>No saved rules yet.</p>':''}
+   ${layers.map((row,i)=>`<article class="card"><h3>${esc(label(row))}</h3>
+    <p class="help">${esc(row.key)} · Saved by ${esc(row.owner)}</p>
+    <dl class="server-facts">${facts(row)}</dl>
+    ${advanced(row).length?`<details><summary>Additional policy fields</summary><pre>${esc(JSON.stringify(Object.fromEntries(advanced(row)),null,2))}</pre></details>`:''}
+    ${locked?'':`<div class="actions"><button data-edit="${i}">Edit rule</button>${advanced(row).length?'':'<button data-remove="'+i+'">Remove rule</button>'}</div>`}
+   </article>`).join('')}</section>`;
+  body.querySelector('[data-fleet]').onclick=()=>fleetFirmware(offset);
+  body.querySelector('[data-create]').onclick=()=>edit();
+  const clean=body.querySelector('[data-clean]');
+  if(clean)clean.onclick=()=>{
+   const next=layers.flatMap(item=>{
+    if(!expired(item))return [item];
+    const policy={...item.policy};delete policy.exception;
+    return Object.keys(policy).length?[{...item,policy}]:[];
+   });
+   body.innerHTML=`<section class="firmware-inventory"><h3>Review expired exceptions</h3>
+    <p>Removing an exception can expose an inherited exception. Rules containing only an exception will also lose their notes.</p>
+    ${layers.filter(expired).map(item=>`<article class="card"><h4>${esc(label(item))}</h4><p>${esc(item.key)} · ${Object.keys(item.policy).length===1?'Remove entire rule':'Remove exception only'}</p><dl class="server-facts">${facts(item)}</dl></article>`).join('')}
+    <p>Saving replaces the reviewed policy list and records you as its owner.</p>
+    <p role="alert"></p><div class="actions"><button data-save class="primary">Remove expired exceptions</button><button data-back>Back</button></div></section>`;
+   confirmChanges(next,list,'Expired exceptions removed.');
+  };
+  for(const button of body.querySelectorAll('[data-edit]'))button.onclick=()=>edit(layers[Number(button.dataset.edit)]);
+  for(const button of body.querySelectorAll('[data-remove]'))button.onclick=()=>review(layers[Number(button.dataset.remove)],null,list);
+ }
+ function edit(old,draft=old){
+  const values=draft?.policy||{};
+  body.innerHTML=`<form class="firmware-inventory firmware-rule">
+   <h3>${old?'Edit '+esc(label(old)):'Add a firmware rule'}</h3>
+   ${old?'<p>'+esc(old.key)+'</p>':`<label>Apply to<select name="server" required><option value="">Select scope</option><option value="fleet">Entire fleet</option>
+    ${page.items.map((item,i)=>`<option value="${i}">${esc(item.name)} · ${esc(item.host_id)}</option>`).join('')}</select></label>
+    <p class="help">Servers are from the current inventory page. Leave the class blank to cover all device classes in this scope.</p>
+    <label>Device class (optional)<input name="deviceClass" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._:\\-]{0,63}"></label>`}
+   <label>Minimum version<input name="min_version" maxlength="128" placeholder="Inherit" pattern="v?[0-9]+([.][0-9]+){0,5}"></label>
+   <label>Pinned version<input name="pin_version" maxlength="128" placeholder="Inherit" pattern="v?[0-9]+([.][0-9]+){0,5}"></label>
+   <p class="help">Use dotted numbers such as 1.2.3. A pin must meet the minimum.</p>
+   <label>Reboot rule<select name="reboot_rule"><option value="">Inherit</option><option value="manual">Manual</option><option value="forbid">Forbid</option><option value="allow">Allow</option></select></label>
+   <details class="policy-limits" ${values.approved_channels||values.deferred_until!==undefined||values.excluded!==undefined?'open':''}>
+    <summary>Channels, deferral and exclusion</summary>
+    <label>Approved channels<select name="channelMode"><option value="">Inherit</option><option value="list">Specify channels</option><option value="empty">Override with an empty list</option></select></label>
+    <label data-channels>One channel per line<textarea name="channels" rows="3"></textarea></label>
+    <p class="help">Up to 64 channels of 128 characters each. These settings do not approve a release.</p>
+    <label>Defer until (UTC)<input type="datetime-local" step="1" name="defer"></label>
+    <label>Exclusion<select name="exclusion"><option value="">Inherit</option><option value="yes">Exclude at this scope</option><option value="no">No local exclusion</option></select></label>
+    <p class="help">A broader exclusion still applies. An excluded device cannot count as compliant.</p>
+   </details>
+   <fieldset><legend>Temporary exception</legend>
+    <p class="help">Excepted devices do not count as compliant. Clear both fields to inherit any broader exception.</p>
+    <label>Expires (UTC)<input type="datetime-local" name="expires" step="1"></label>
+    <label>Reason<textarea name="reason" maxlength="128"></textarea></label>
+   </fieldset>
+   <label>Note (optional)<textarea name="note" maxlength="200"></textarea></label>
+   <p role="alert"></p><div class="actions"><button type="submit" class="primary">Review changes</button><button type="button">Cancel</button></div></form>`;
+  const form=body.querySelector('form'),controls=form.elements;
+  for(const key of Object.keys(fields))controls[key].value=values[key]||'';
+  controls.channelMode.value=values.approved_channels?.length?'list':values.approved_channels?'empty':'';
+  controls.channels.value=values.approved_channels?.join('\n')||'';
+  controls.channelMode.onchange=()=>form.querySelector('[data-channels]').hidden=controls.channelMode.value!=='list';
+  controls.channelMode.onchange();
+  controls.exclusion.value=values.excluded===undefined?'':values.excluded?'yes':'no';
+  controls.defer.value=deferred(values);
+  const originalDeferral=controls.defer.value;
+  controls.expires.value=expiryDate(values.exception);
+  controls.reason.value=values.exception?.reason||'';
+  const originalDate=controls.expires.value,originalReason=controls.reason.value;
+  controls.note.value=draft?.note||'';
+  if(!old&&draft){
+   controls.server.value=draft.host_id?String(page.items.findIndex(item=>item.host_id===draft.host_id)):'fleet';
+   controls.deviceClass.value=draft.device_class||'';
+  }
+  form.querySelector('[type=button]').onclick=list;
+  form.onsubmit=event=>{
+   event.preventDefault();
+   const error=form.querySelector('[role=alert]');
+   const row=old?{...old,policy:{...old.policy}}:{policy:{}};
+   if(!old){
+    const host=controls.server.value!=='fleet',cls=controls.deviceClass.value.toLowerCase();
+    row.scope=host?(cls?'host_device_class':'host'):(cls?'device_class':'fleet');
+    if(host)row.host_id=page.items[Number(controls.server.value)].host_id;
+    if(cls)row.device_class=cls;
+    if(layers.some(other=>other.scope===row.scope&&other.host_id===row.host_id&&other.device_class===row.device_class)){
+     error.textContent='A rule already exists for this scope. Edit the existing rule.';return;
+    }
+   }
+   for(const key of Object.keys(fields)){
+    if(controls[key].value)row.policy[key]=controls[key].value;
+    else delete row.policy[key];
+   }
+   const invalidLimit=message=>{form.querySelector('.policy-limits').open=true;error.textContent=message;};
+   if(controls.channelMode.value==='list'){
+    const channels=[...new Set(controls.channels.value.split('\n').map(c=>c.trim()).filter(Boolean))];
+    if(!channels.length||channels.length>64||channels.some(c=>[...c].length>128))return invalidLimit('Enter 1 to 64 channels, up to 128 characters each.');
+    row.policy.approved_channels=channels.sort();
+   }else if(controls.channelMode.value==='empty')row.policy.approved_channels=[];
+   else delete row.policy.approved_channels;
+   if(controls.exclusion.value)row.policy.excluded=controls.exclusion.value==='yes';
+   else delete row.policy.excluded;
+   if(controls.defer.value){
+    const time=controls.defer.valueAsNumber/1000;
+    if(controls.defer.value!==originalDeferral&&(!Number.isFinite(time)||time<=snapshot))return invalidLimit('Choose a future UTC deferral or clear it.');
+    row.policy.deferred_until=controls.defer.value===originalDeferral?values.deferred_until:time;
+   }else delete row.policy.deferred_until;
+   const reason=values.exception&&controls.reason.value===originalReason?values.exception.reason:controls.reason.value.trim();
+   if(reason||controls.expires.value){
+    const time=values.exception&&controls.expires.value===originalDate?values.exception.expires_at:controls.expires.valueAsNumber/1000;
+    if(!reason||!Number.isFinite(time)||time<=snapshot){
+     error.textContent='Enter a future UTC expiry and a reason, or clear both exception fields.';return;
+    }
+    row.policy.exception={expires_at:time,reason};
+   }else delete row.policy.exception;
+   row.note=controls.note.value.trim();
+   if(!Object.keys(row.policy).length){error.textContent='Set at least one policy field or remove the rule from the list.';return;}
+   review(old,row,()=>edit(old,row));
+  };
+ }
+ function review(old,row,back){
+  const target=row||old;
+  const blocked=layers.some(item=>item!==old&&expired(item));
+  body.innerHTML=`<section class="firmware-inventory"><h3>${row?'Review rule':'Remove rule'} · ${esc(label(target))}</h3>
+   <p>${esc(target.host_id||'Entire fleet')} · ${esc(target.device_class||'All device classes')}</p>
+   ${old?`<h4>Current</h4><dl class="server-facts">${facts(old)}</dl>`:''}
+   ${row?`<h4>Proposed</h4><dl class="server-facts">${facts(row)}</dl>`:'<p>Removing this rule can expose inherited settings.</p>'}
+   ${advanced(target).length?'<p>These additional fields will be preserved.</p><pre>'+esc(JSON.stringify(Object.fromEntries(advanced(target)),null,2))+'</pre>':''}
+   <p class="help">Saving replaces the policy list at the reviewed revision and records you as its owner. This does not authorize installation.</p>
+   <p role="alert">${blocked?'Review expired exceptions on the policy list before saving this change.':''}</p><div class="actions"><button data-save class="primary" ${blocked?'disabled':''}>${row?'Save rule':'Confirm removal'}</button><button data-back>Back</button></div></section>`;
+  const next=layers.filter(item=>item!==old);
+  if(row)next.push(row);
+  confirmChanges(next,back,row?'Rule saved.':'Rule removed.');
+ }
+ function confirmChanges(next,back,message){
+  const save=body.querySelector('[data-save]'),cancel=body.querySelector('[data-back]');
+  cancel.onclick=back;
+  save.onclick=async()=>{
+   if(!active()||locked||save.disabled)return;
+   const payload=next.map(item=>{const copy={...item};delete copy.key;delete copy.owner;return copy;});
+   save.disabled=cancel.disabled=true;
+   try{
+    await api(path,'PUT',{expected_revision:data.revision,layers:payload});
+    if(active())await firmwarePolicies(page,offset,message);
+   }catch(error){
+    if(!active()||!save.isConnected)return;
+    cancel.disabled=false;
+    const stale=error.status===409;
+    body.querySelector('[role=alert]').textContent=stale?'Policy changed. Reload and review the current rules.':
+     error.status===422?'Check the version pin, minimum and expiry dates on saved rules. No changes were saved.':error.message;
+    if(stale){cancel.textContent='Reload rules';cancel.onclick=()=>firmwarePolicies(page,offset);}
+    else save.disabled=false;
+   }
+  };
+ }
+ list();
 }
 
 async function firmwareHistory(host,offset,search=''){
@@ -311,7 +513,54 @@ async function showFirmwareSecurity(button,host,request){
 function savedFirmwareReview(form,review,host,request){
  const result=form.nextElementSibling,button=form.querySelector('button');
  let revision=0;
- form.onchange=()=>{revision+=1;result.textContent='';button.disabled=false;};
+ const devices=form.elements.device_index,classes=form.elements.device_class;
+ const assignment=form.querySelector('[data-class-assignment]');
+ const selected=()=>review.assignments?.[Number(devices.value)];
+ const describe=()=>{
+  const current=selected();
+  if(!assignment||!current)return;
+  const changed=classes.value!==(current.device_class||'');
+  assignment.innerHTML=`<p class="help">Saved class · ${esc(current.device_class||'Unassigned')}</p>`+
+   (!current.eligible?'<p class="help">Assignment requires a connected device with a plugin and identifiers.</p>':
+    changed?`<button type="button" data-assign>${classes.value?'Use class in reports':'Clear saved class'}</button>`:'');
+  const assign=assignment.querySelector('[data-assign]');
+  if(!assign)return;
+  assign.onclick=()=>{
+   const index=Number(devices.value),choice=classes.value||null;
+   assignment.innerHTML=`<p>${esc(devices.selectedOptions[0].textContent)} · ${choice?'Use '+esc(choice)+' in compliance reports':'Remove class from reports'}?</p>
+    <div class="actions"><button type="button" data-confirm>Confirm class change</button><button type="button" data-cancel>Cancel</button></div>`;
+   assignment.querySelector('[data-cancel]').onclick=describe;
+   assignment.querySelector('[data-confirm]').onclick=async()=>{
+    revision+=1;
+    const buttons=[...form.querySelectorAll('button,select')];
+    buttons.forEach(b=>b.disabled=true);
+    result.textContent='Saving class…';
+    try{
+     const saved=await api('/hosts/'+encodeURIComponent(host.id)+'/firmware/device-class','PUT',{
+      device_index:index,device_class:choice,saved_review:review.token});
+     if(!request.active()||!form.isConnected)return;
+     if(!saved.policy_review){result.textContent='Inventory changed. Reopen the saved inventory.';return;}
+     review=saved.policy_review;
+     devices.disabled=classes.disabled=button.disabled=false;
+     describe();
+     result.textContent=choice?'Class saved for reports.':'Saved class cleared.';
+    }catch(error){
+     if(!request.active()||!form.isConnected)return;
+     result.textContent=error.message;
+     if(error.status!==409){buttons.forEach(b=>b.disabled=false);describe();}
+    }
+   };
+  };
+ };
+ function chooseDevice(){
+  classes.value=selected()?.device_class||'';
+  describe();
+ }
+ chooseDevice();
+ form.onchange=event=>{
+  revision+=1;result.textContent='';button.disabled=false;
+  if(event.target===devices)chooseDevice();else describe();
+ };
  form.onsubmit=async event=>{
   event.preventDefault();
   revision+=1;
@@ -329,6 +578,9 @@ function savedFirmwareReview(form,review,host,request){
    result.innerHTML=`<p><strong>${esc(labels[record.category]||'Cannot verify')}</strong> · Installed ${esc(record.installed_version||'unknown')}</p>
     ${requirements.length?'<p>'+esc(requirements.join(' · '))+'</p>':''}
     ${reasons.length?'<p>'+esc(reasons.join(' · '))+'</p>':''}
+    ${policy.approved_channels?.length?'<dl class="server-facts">'+serverFact('Effective channels',policy.approved_channels.join(' · '))+'</dl>':''}
+    ${policy.deferred_active?'<p>Deferred until '+esc(date(policy.deferred_until))+'</p>':''}
+    ${policy.excluded?'<p>Excluded by '+esc(policy.excluded_by.join(' · '))+'</p>':''}
     <p class="help">Applied layers · ${esc(data.layers_applied.map(layer=>layer.layer).join(' → ')||'None')}</p>`;
   }catch(error){if(current===revision)result.textContent=error.message;}
   finally{if(current===revision)button.disabled=false;}
@@ -486,10 +738,10 @@ async function serverFirmware(host,saved=null,offset=0,historySearch=''){
   }
   const review=saved&&!saved.id&&!saved.stale?saved.policy_review:null;
   const reviewForm=review?`<details class="firmware-policy-review"><summary>Review installed firmware against policy</summary>
-   <p class="help">Choose a saved device. The selected class applies only to this preview. This check cannot approve or install an update.</p>
+   <p class="help">Choose a saved device. Checking a version previews the selection. Saving a class changes compliance reports for this device. This check cannot approve or install an update.</p>
    <form><label>Saved device<select name="device_index">${devices.map((d,i)=>`<option value="${i}">${esc(d.name||'Device')} · ${esc(d.version||'Unknown version')} · ${esc(d.device_id)}</option>`).join('')}</select></label>
    <label>Apply policy<select name="device_class"><option value="">Fleet and server only</option>${review.classes.map(c=>`<option value="${esc(c)}">Include class · ${esc(c)}</option>`).join('')}</select></label>
-   <button type="submit">Check version</button></form><div role="status"></div></details>`:'';
+   <button type="submit">Check version</button>${review.assignments?'<div data-class-assignment></div>':''}</form><div role="status"></div></details>`:'';
   body.innerHTML=`<section class="firmware-inventory">
    <p class="help">fwupd · Observed ${date(result.observed_at)} · Read only. Observation age describes the device scan. Catalog freshness is unverified.</p>
    ${reviewForm}
@@ -1915,13 +2167,19 @@ function startupCloudInit(tab){
 
 function startupRunitBoot(b){
  if(!b)return '';
- const state={masked:'Masked: the local unit links to /dev/null, so systemd will not start it',linked:'Enablement link recorded',no_link_observed:'No enablement link recorded in this directory',not_observed:'Not observed: this directory was not completely recorded'};
+ const state={masked:'Masked: the recorded local unit links to /dev/null',linked:'Enablement link recorded',no_link_observed:'No enablement link recorded in this directory',not_observed:'Not observed: this directory was not completely recorded'};
  const more=(n,what)=>n?`<li><small>${esc(n)} more ${what} not listed</small></li>`:'';
  const links=b.links?.length?`<ul>${b.links.map(l=>`<li><code>${esc(l.path)}</code>${l.target!==undefined?` <small>→ <code>${esc(l.target)}</code></small>`:` <small>${esc(l.kind)}</small>`}</li>`).join('')}${more(b.links_omitted,'links')}</ul>`:'';
  const local=b.local_unit==='fragment'?'<li>A local unit file replaces the packaged one; its ExecStart is not read.</li>':b.local_unit==='link'?`<li>The local unit name links to <code>${esc(b.local_target)}</code>.</li>`:'';
  const dropins=b.dropins?.length?`<li>Drop-ins that may change how it starts: ${b.dropins.map(d=>`<code>${esc(d)}</code>`).join(', ')}${b.dropins_omitted?` <small>(${esc(b.dropins_omitted)} more not listed)</small>`:''}</li>`:'';
  const notes=local||dropins?`<ul>${local}${dropins}</ul>`:'';
- return `<div class="startup-runit-boot"><p><strong>Boot: <code>${esc(b.unit)}</code></strong> in <code>${esc(b.directory)}</code> · <span class="startup-runit-boot-state">${esc(state[b.state]||b.state)}</span></p>${links}${notes}<p class="help">${esc(b.not_evaluated)}</p></div>`;
+ const m=b.manager;
+ const manager=m?`<p>Systemd reports <strong>${esc(m.active)}</strong> · Unit file ${esc(m.enabled)} · Load state ${esc(m.load)} · Source ${esc(m.origin)}</p>`:'';
+ const environment=({empty:'Empty',path_only:'PATH only',other:'Other variables present'})[b.runtime?.initial_environment];
+ const env=environment?`<br>Initial supervisor environment · ${esc(environment)}. Child processes can change it.`:'';
+ const uid=b.runtime?.service_uid;
+ const runtime=b.runtime?`<p>PID 1 · ${esc(b.runtime.pid1||'Unknown')}<br>runsvdir for /etc/service · ${uid===0?'root':Number.isInteger(uid)?'UID '+esc(uid):'Unknown'}${env}</p><p class="help">Observed at inspection time in the agent’s view of the system. Program behavior is inferred from metadata.</p>`:'';
+ return `<div class="startup-runit-boot">${runtime}${manager}<p><strong>Boot: <code>${esc(b.unit)}</code></strong> in <code>${esc(b.directory)}</code> · <span class="startup-runit-boot-state">${esc(state[b.state]||b.state)}</span></p>${links}${notes}<p class="help">${esc(b.not_evaluated)}</p></div>`;
 }
 
 function startupDbusSystem(row){
@@ -1946,13 +2204,20 @@ function startupRunit(row){
  const gapItem=g=>`<li>${g.blocking?'<strong>Blocking:</strong> ':''}${esc(codes[g.code]||g.code)}${g.path?` <small><code>${esc(g.path)}</code></small>`:''}${g.detail?` <small>${esc(g.detail)}</small>`:''}</li>`;
  const blocking=tab.gaps.filter(g=>g.blocking).length;
  const outcome={runs:'Runs',not_executable:'No: not executable',not_plain_file:'No: not a plain file',no_owner_execute:'No: owner execute bit not set',noexec_mount:'No: noexec mount',never_consulted:'Never run',unresolved:'Unknown'};
+ const origin=p=>{
+  const o=p.package_origin;
+  if(!o)return '';
+  const status=({package_db_digest_match:'Matches local package record',package_db_digest_differs:'Differs from local package record',no_owning_package:'No package owner'})[o.basis]||'Package comparison unavailable';
+  const owner=o.owner?o.owner.package+' '+o.owner.version+' · ':'';
+  return `<br><small class="runit-origin">${esc(o.path)} · ${esc(owner)}${esc(status)}</small>`;
+ };
  const when=p=>p.role==='control'&&p.letter!=='u'?'Only on an sv command or shutdown':p.automatic===true?'Automatically':p.automatic===false?'Not automatically':'Unknown: runsvdir not observed';
- const service=s=>`<tr><td><code>${esc(s.name)}</code>${s.outcome!=='supervised'?`<br><small>${esc(s.reason)}</small>`:s.wanted_down?'<br><small>Wanted down</small>':''}${s.has_log===true?'<br><small>Log directory observed</small>':''}${s.control_state==='listed'?'<br><small>Control directory observed</small>':''}</td><td>${s.programs.length?s.programs.map(p=>`<code>${esc(p.path)}</code> <small>${esc(outcome[p.outcome]||p.outcome)}${p.outcome==='runs'?' · '+esc(when(p)):''}</small>`).join('<br>'):'<small>No programs</small>'}${s.programs_omitted?`<br><small class="startup-runit-omitted">${esc(s.programs_omitted)} more program${s.programs_omitted===1?'':'s'} not listed (display limit ${esc(tab.limits?.programs_per_service??s.programs.length)})</small>`:''}</td></tr>`;
+ const service=s=>`<tr><td><code>${esc(s.name)}</code>${s.outcome!=='supervised'?`<br><small>${esc(s.reason)}</small>`:s.wanted_down?'<br><small>Wanted down</small>':''}${s.has_log===true?'<br><small>Log directory observed</small>':''}${s.control_state==='listed'?'<br><small>Control directory observed</small>':''}</td><td>${s.programs.length?s.programs.map(p=>`<code>${esc(p.path)}</code> <small>${esc(outcome[p.outcome]||p.outcome)}${p.outcome==='runs'?' · '+esc(when(p)):''}</small>${origin(p)}`).join('<br>'):'<small>No programs</small>'}${s.programs_omitted?`<br><small class="startup-runit-omitted">${esc(s.programs_omitted)} more program${s.programs_omitted===1?'':'s'} not listed (display limit ${esc(tab.limits?.programs_per_service??s.programs.length)})</small>`:''}</td></tr>`;
  const total=tab.service_count??tab.services.length;
  const omitted=(tab.services_omitted||0)+(tab.programs_omitted||0)?`<p class="help startup-runit-omitted">Showing ${esc(tab.services.length)} of ${esc(total)} service entr${total===1?'y':'ies'} (display limit ${esc(tab.limits?.services??tab.services.length)} services, ${esc(tab.limits?.programs_per_service??'')} programs each); ${esc(tab.programs_omitted||0)} program${tab.programs_omitted===1?'':'s'} and ${esc(tab.services_omitted||0)} service entr${tab.services_omitted===1?'y':'ies'} are counted but not listed${tab.runs_listed!==undefined?`, ${esc(tab.runs-tab.runs_listed)} of them runnable`:''}.</p>`:'';
  const boot=startupRunitBoot(tab.boot);
  const gapsOmitted=tab.gaps_omitted?`<li>${esc(tab.gaps_omitted)} more gap${tab.gaps_omitted===1?'':'s'} not listed (display limit ${esc(tab.limits?.gaps??tab.gaps.length)})</li>`:'';
- return `<h4>runit service programs (${esc(total)} entr${total===1?'y':'ies'} · ${esc(tab.runs)} runnable)</h4><p class="help">runsvdir starts runsv for each directory in <code>${esc(tab.directory)}</code>${tab.resolved_directory&&tab.resolved_directory!==tab.directory?` (recorded links lead to <code>${esc(tab.resolved_directory)}</code>)`:''}; runsv execs <code>./run</code>, then <code>./finish</code> after it exits, <code>log/run</code> and executable <code>control</code> programs, with runsvdir's account (root for the packaged service). The agent checks metadata without reading scripts for privilege changes. A noexec result describes the mount seen by the agent. The supervisor may see a different mount. This list is incomplete${blocking?` (${esc(blocking)} blocking gap${blocking===1?'':'s'})`:''} and is not a safety verdict.</p>${boot}${omitted}${tab.services.length?`<div class="table-wrap"><table class="startup-runit-services"><thead><tr><th>Service</th><th>Programs</th></tr></thead><tbody>${tab.services.map(service).join('')}</tbody></table></div>`:'<p class="help">No service entries were evaluated.</p>'}${tab.gaps.length?`<details class="startup-runit-gaps"><summary>Coverage gaps (${esc(tab.gaps.length)})</summary><ul>${tab.gaps.map(gapItem).join('')}${gapsOmitted}</ul></details>`:''}`;
+ return `<h4>runit service programs (${esc(total)} entr${total===1?'y':'ies'} · ${esc(tab.runs)} runnable)</h4><p class="help">runsvdir starts runsv for each directory in <code>${esc(tab.directory)}</code>${tab.resolved_directory&&tab.resolved_directory!==tab.directory?` (recorded links lead to <code>${esc(tab.resolved_directory)}</code>)`:''}; runsv execs <code>./run</code>, then <code>./finish</code> after it exits, <code>log/run</code> and executable <code>control</code> programs, with the supervisor’s account. The agent checks metadata without reading scripts for privilege changes. A noexec result describes the mount seen by the agent. The supervisor may see a different mount. Package comparisons use local Debian records where available. A match does not authenticate the program. This list is incomplete${blocking?` (${esc(blocking)} blocking gap${blocking===1?'':'s'})`:''} and is not a safety verdict.</p>${boot}${omitted}${tab.services.length?`<div class="table-wrap"><table class="startup-runit-services"><thead><tr><th>Service</th><th>Programs</th></tr></thead><tbody>${tab.services.map(service).join('')}</tbody></table></div>`:'<p class="help">No service entries were evaluated.</p>'}${tab.gaps.length?`<details class="startup-runit-gaps"><summary>Coverage gaps (${esc(tab.gaps.length)})</summary><ul>${tab.gaps.map(gapItem).join('')}${gapsOmitted}</ul></details>`:''}`;
 }
 
 function startupLighttpd(row){
@@ -2544,19 +2809,28 @@ function startupLvm(row){
 }
 
 function startupClamav(row){
+ if(row.freshclam_script){
+  const item=row.freshclam_script;
+  const labels={candidate:'Name and execute bits match default run-parts rules',no_execute_bit:'No execute bit set',name_excluded:'Name excluded by default run-parts rules',unknown_target:'Link target not assessed'};
+  const call=item.directives.length?'Direct run-parts reference to this directory in '+item.directives.join(', '):'No direct run-parts reference observed for this directory';
+  return `<h4>FreshClam script</h4><p class="help freshclam-script">${esc(labels[item.selection])}. ${esc(call)}. Actual execution depends on the active configuration, access and mount permissions.</p>`;
+ }
+
  const states={not_reported:'ClamAV event commands: not reported by this agent version. Update the agent and collect a new integrity inspection.',not_followed:'clamd and freshclam follow this symlink when they open their configuration, but the inventory does not, so its commands are not shown.'};
  if(states[row.clamav_state])return `<p class="help">${esc(states[row.clamav_state])}</p>`;
  const tab=row.clamav;if(!tab)return '';
+ const unit=tab.unit;
+ const state=unit?`<p class="help startup-clamav-unit"><code>${esc(unit.name)}</code> · ${esc(unit.active)} · ${esc(unit.enabled)} · Start account ${esc(unit.account??'unknown')}</p>`:'';
  const name=tab.tool==='clamd'?(tab.instance!==null&&tab.instance!==undefined?`clamd@${tab.instance}`:'clamd'):'freshclam';
- if(!tab.parsed)return `<h4>${name} event commands</h4><p class="help">The file contained NUL bytes or was over 1 MiB, so no commands are shown. Nothing was guessed.</p>`;
+ if(!tab.parsed)return `<h4>${esc(name)} event commands</h4>${state}<p class="help">The file contained NUL bytes or was over 1 MiB, so no commands are shown. Nothing was guessed.</p>`;
  const reasons={example_config:'an Example line',missing_argument:'an option without a value',missing_closing_quote:'a value with no closing quote',empty_argument:'an empty quoted value',unknown_option:'an unknown option',incorrect_argument_format:'a value in the wrong format',parser_crash:'a value of only # characters, which crashes the parser'};
  const trigger={virus_found:'Every detection',database_updated:'After a database update',update_failed:'After a failed update',newer_clamav_announced:'When a newer ClamAV is announced'};
- const account=item=>item.account.name===null?'The account it starts as':item.account.source==='User'?`${item.account.name} (User, line ${item.account.line}; primary group only)`:item.account.source==='DatabaseOwner'?`${item.account.name} (DatabaseOwner, line ${item.account.line})`:item.account.source==='DatabaseOwner_default'?`${item.account.name} (DatabaseOwner default)`:item.account.name;
+ const account=item=>item.account.name===null?'Start account unknown':item.account.source==='User'?`${item.account.name} (User, line ${item.account.line}; primary group only)`:item.account.source==='DatabaseOwner'?`${item.account.name} (DatabaseOwner, line ${item.account.line})`:item.account.source==='DatabaseOwner_default'?`${item.account.name} (DatabaseOwner default)`:item.account.name;
  const runs=item=>!tab.accepted?'Never: the file is rejected':item.command_source==='depends_on_daemon_mode'?'Depends on daemon mode: in daemon mode freshclam runs the OnUpdateExecute text instead, and nothing if that is unset':item.exit_status_outside_daemon!==null&&item.exit_status_outside_daemon!==undefined?`In daemon mode only; otherwise freshclam exits with status ${item.exit_status_outside_daemon} instead`:item.runs?(item.waits?'Yes, through /bin/sh; clamd waits, and every scan waits with it':'Yes, through /bin/sh'):'No';
  const details=item=>[item.substitutions&&item.substitutions['%v']==='detected_signature_name_unescaped'?'%v becomes the detected signature name, unescaped':'',item.substitutions&&item.substitutions['%f']?'%f becomes a fixed message; the file name is in CLAM_VIRUSEVENT_FILENAME':'',item.substitutions&&item.substitutions['%v']==='first_removed'?'The first %v is removed':'',item.redacted?'Credentials redacted':'',item.truncated?'Truncated':''].filter(Boolean).join(' · ');
- const rejected=tab.accepted?'':`<div class="notice warning startup-clamav-rejected" role="note"><strong>${name} rejects this file</strong> at line ${esc(tab.error.line)} because of ${esc(reasons[tab.error.reason]||tab.error.reason)}, so it loads no configuration and runs none of these commands.</div>`;
- const notes=[tab.daemon_line?`Line ${tab.daemon_line} sets daemon in the file, which the contract does not model`:'',tab.instance!==null&&tab.instance!==undefined?`The clamd@${tab.instance} service loads this file; whether that instance is enabled or running is not observed`:'','Accounts assume the daemon starts as root, as the packaged units do','Command-line options and --config-file are not observed'].filter(Boolean).join(' · ');
- return `<h4>${name} event commands (${esc(tab.commands.length)})</h4><p class="help">${tab.tool==='clamd'?'clamd runs VirusEvent through /bin/sh as the account below.':'freshclam runs these commands through system() as the account below.'} What the commands do is not evaluated.</p>${rejected}${tab.commands.length?`<div class="table-wrap"><table class="startup-clamav-commands"><thead><tr><th>Line</th><th>Option</th><th>When</th><th>Command</th><th>Account</th><th>Runs</th></tr></thead><tbody>${tab.commands.map(item=>`<tr><td>${esc(item.line)}</td><td><code>${esc(item.directive)}</code></td><td>${esc(trigger[item.trigger]||item.trigger)}</td><td><code>${esc(item.command)}</code>${details(item)?`<br><small>${esc(details(item))}</small>`:''}</td><td>${esc(account(item))}</td><td>${esc(runs(item))}</td></tr>`).join('')}</tbody></table></div>`:'<p class="help">No event commands in this file.</p>'}<p class="help">${esc(notes)}</p>`;
+ const rejected=tab.accepted?'':`<div class="notice warning startup-clamav-rejected" role="note"><strong>${esc(name)} rejects this file</strong> at line ${esc(tab.error.line)} because of ${esc(reasons[tab.error.reason]||tab.error.reason)}, so it loads no configuration and runs none of these commands.</div>`;
+ const notes=[tab.daemon_line?`Line ${tab.daemon_line} sets daemon in the file, which the contract does not model`:'',!unit&&tab.instance!==null&&tab.instance!==undefined?`The clamd@${tab.instance} service loads this file; whether that instance is enabled or running is not observed`:'',unit?'Unit settings do not establish which file the daemon used':'Accounts assume the daemon starts as root, as the packaged units do','Command-line options and --config-file are not observed'].filter(Boolean).join(' · ');
+ return `<h4>${esc(name)} event commands (${esc(tab.commands.length)})</h4>${state}<p class="help">${tab.tool==='clamd'?'clamd runs VirusEvent through /bin/sh as the account below.':'freshclam runs these commands through system() as the account below.'} What the commands do is not evaluated.</p>${rejected}${tab.commands.length?`<div class="table-wrap"><table class="startup-clamav-commands"><thead><tr><th>Line</th><th>Option</th><th>When</th><th>Command</th><th>Account</th><th>Runs</th></tr></thead><tbody>${tab.commands.map(item=>`<tr><td>${esc(item.line)}</td><td><code>${esc(item.directive)}</code></td><td>${esc(trigger[item.trigger]||item.trigger)}</td><td><code>${esc(item.command)}</code>${details(item)?`<br><small>${esc(details(item))}</small>`:''}</td><td>${esc(account(item))}</td><td>${esc(runs(item))}</td></tr>`).join('')}</tbody></table></div>`:'<p class="help">No event commands in this file.</p>'}<p class="help">${esc(notes)}</p>`;
 }
 
 function startupKdump(row){

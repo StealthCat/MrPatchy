@@ -1,7 +1,7 @@
 """Read-only review of bounded stored startup metadata and parsed cron jobs, never job/default attestation."""
 from . import fail2ban_jails, autofs_program_maps, ifplugd_hotplug, ifplugd_init, pam_namespace_init, clamav_event_commands, dkms_hooks, collectd_exec, cron_loading, cups_backends, dhcpd_command_line, dhcpd_execute, dovecot_services, gdm_scripts, git_system_config, haproxy_programs, lighttpd_commands, lvm_commands, persistence, postgresql_commands, rsnapshot_commands, rsnapshot_invocations, runit_services, samba_commands, squid_helpers, strongswan_ipsec_conf, strongswan_updown, syslog_ng_programs, syslog_ng_service
 from . import autofs_provenance, lvm_provenance, request_key_provenance
-from . import systemd_specifier_gate
+from . import dpkg_provenance, systemd_specifier_gate
 from . import kdump_hooks
 from . import lighttpd_provenance
 from . import cloud_init_scripts
@@ -112,7 +112,7 @@ GAPS=[
     'System Mercurial configuration: agents that report it hash every file under /etc/mercurial (hgrc, the hgrc.d/*.rc drop-ins and any other files it holds) and under the prefix directories /usr/local/etc/mercurial and /usr/etc/mercurial, as startup files. Every hg invocation, by any account, reads hgrc and the sorted hgrc.d/*.rc files in <prefix>/etc/mercurial and then /etc/mercurial, runs their [hooks] shell commands as the invoking account on repository events, loads their [extensions] Python code into the hg process and offers their ! shell aliases. <prefix> is the parent of the directory of the hg path as invoked: /usr/local for an hg found in /usr/local/bin or /usr/local/sbin, /usr for /usr/bin or /usr/sbin, and none for /bin or /sbin. Which of these an account uses depends on its PATH, which is not observed, so a prefix directory\'s files apply only to accounts that invoke hg there. Older agents report metadata only. Updated agents report execution types and source lines in effective order using the collector PATH. Commands and unrelated values are omitted. External %include files require separately selected .rc or hgrc paths. The prefix directory beside an hg installed elsewhere (for example a virtual environment or /opt), HGRCPATH, per-user ~/.hgrc and $XDG_CONFIG_HOME/hg/hgrc, repository .hg/hgrc files, the bundled mercurial/defaultrc resources, whether Mercurial is installed and the hook programs and extensions themselves are not observed or evaluated.',
     'kdump: /etc/kdump.conf is hashed as a startup file, and agents that report it parse its kdump_pre, kdump_post and kdump_emergency programs and core_collector argv from the hashed bytes with the kdump-utils 7bf4714 rules, in capture order. Each runs as root in the crash-capture environment after a kernel crash. Options kdumpctl rejects (unknown, deprecated, empty, repeated, a second dump target or a second --mount) are listed with their line, and such a configuration loads no capture kernel, so nothing runs. Programs use the same best-effort redaction, other option values are never stored, and text over 64 KiB, with 2048 or more lines, not UTF-8 or with NUL bytes is shown as unparsed. Agents that report it also hash every file under /etc/kdump (the pre.d, post.d and emergency.d hook directories) as startup files, metadata and SHA-256 only; the capture environment runs each executable pre.d entry before the dump, each post.d entry after it and each emergency.d entry when the capture fails, all as root. This view evaluates that listing with the kdump-utils 7bf4714 rules from the recorded mode and kind: entries whose name starts with a dot, without an execute bit, dangling or not regular files are skipped, and the rest join the sequence in byte order (kdump_pre, pre.d, the dump, post.d with the dump status, kdump_post, then emergency.d and kdump_emergency). Empty directories are not recorded, so an absent and an empty hook directory both mean no hooks, and only when /etc/kdump was absent or the inventory is a complete collection. Symlinked entries or directories (targets are not followed), an incomplete inventory and agents that do not hash /etc/kdump are blocking gaps. The hook programs themselves, other kdumpctl checks, whether the loaded crash-capture initramfs matches the current files and the Debian kdump-tools configuration are not evaluated.',
     'keyutils request-key: /etc/request-key.conf and the /etc/request-key.d drop-in directory are hashed as startup files, and agents that report them parse each file /sbin/request-key reads (drop-ins named *.conf, not starting with a dot, that are regular files) from the hashed bytes with the keyutils 1.6.3 rules. Each rule shows its operation, key type, description and callout patterns, whether the kernel upcall (create) reaches it, the pipe mode and the command it runs as root, with requester-controlled inputs (%d, %c, %{type:description} and piped callout information) named. Lines that abort lookups (4096 bytes or more, or ending before the program) are listed with the patterns a request must match first; one that matches every kernel lookup in any read file makes every lookup abort. Commands use the same best-effort redaction, patterns are bounded to 256 characters, rules and aborts to 64 per file, and text over 64 KiB, not UTF-8 or with NUL bytes is shown as unparsed. Agents that report it give the readdir() order their walk met each drop-in in; files are shown with their read position (drop-ins first, then request-key.conf) when the inventory is complete, or with only the observed relative order when it is incomplete, because uncaptured drop-ins may be read before or between them; and a rule whose four patterns repeat a rule read earlier is marked as never running, because request-key keeps the first line read on a tie (patterns at the 256-character limit are not compared). Older agents do not report the order, so with two or more drop-ins only rules within one file are compared. Rules with different patterns that still tie for a particular request are not identified. The programs themselves, which key types an unprivileged requester may ask for, whether the kernel has key support and /sbin/request-key installed, and which processes request keys are not evaluated.',
-    'ClamAV: the Debian-family /etc/clamav directory (clamd.conf, freshclam.conf and the onupdateexecute.d and onerrorexecute.d directories), the RPM-family /etc/clamd.d directory and /etc/freshclam.conf are hashed as startup files, and agents that report them parse /etc/clamav/clamd.conf, /etc/clamav/freshclam.conf, the RPM-family /etc/freshclam.conf and each /etc/clamd.d/<instance>.conf (the file a clamd@<instance> service loads) from the hashed bytes with the ClamAV 1.5.4 option-parser rules. This view shows the VirusEvent command clamd runs through /bin/sh on every detection, waiting under a lock shared by every scan, and the OnUpdateExecute, OnErrorExecute and OnOutdatedExecute commands freshclam runs through system(), with their line and account. A file the parser rejects (unknown option, Example line, bad value or quoting) loads nothing, and its reason and line are shown. Commands use the same best-effort redaction and are bounded to 512 characters; the User, DatabaseOwner and daemon values are kept and every other value, including proxy passwords, is dropped. Accounts assume clamd and freshclam start as root, as the packaged units do. Whether freshclam runs in daemon mode is not observed, so which text OnOutdatedExecute runs and whether an EXIT_<n> command exits instead of running are shown as conditional. Which clamd@ instances are enabled or running is not observed, so an /etc/clamd.d file is shown as the configuration that instance would load. Options given on the command line, alternate files passed with --config-file, the onupdateexecute.d and onerrorexecute.d scripts, whether either daemon runs, and the commands themselves are not evaluated.',
+    'ClamAV: the Debian-family /etc/clamav directory (clamd.conf, freshclam.conf and the onupdateexecute.d and onerrorexecute.d directories), the RPM-family /etc/clamd.d directory and /etc/freshclam.conf are hashed as startup files, and agents that report them parse /etc/clamav/clamd.conf, /etc/clamav/freshclam.conf, the RPM-family /etc/freshclam.conf and each /etc/clamd.d/<instance>.conf (the file a clamd@<instance> service loads) from the hashed bytes with the ClamAV 1.5.4 option-parser rules. This view shows the VirusEvent command clamd runs through /bin/sh on every detection, waiting under a lock shared by every scan, and the OnUpdateExecute, OnErrorExecute and OnOutdatedExecute commands freshclam runs through system(), with their line and account. A file the parser rejects (unknown option, Example line, bad value or quoting) loads nothing, and its reason and line are shown. Commands use the same best-effort redaction and are bounded to 512 characters; the User, DatabaseOwner and daemon values are kept and every other value, including proxy passwords, is dropped. Account predictions use the corresponding systemd unit when recorded and otherwise assume packaged root startup. Whether freshclam runs in daemon mode is not observed, so which text OnOutdatedExecute runs and whether an EXIT_<n> command exits instead of running are shown as conditional. Unit activation does not prove which configuration was selected. Options given on the command line, alternate files passed with --config-file, and the commands themselves are not evaluated. Direct run-parts references and script metadata do not prove execution.',
     'Dovecot: the /etc/dovecot directory (dovecot.conf, conf.d and any other files it holds, including passdb/userdb and key files, as metadata and SHA-256 only) is hashed as startup files by agents that report it, and agents that report parsed statements let this view evaluate the non-default service executables the root master process execs from dovecot.conf, as root unless drop_priv_before_exec is set. Only section headers, include patterns and the service and global settings the evaluation reads are stored; every other value is dropped. Agents that report it also hash and reduce /usr/share/dovecot/protocols.d, where Debian and Ubuntu protocol packages (dovecot-imapd, -pop3d, -lmtpd and others) add the protocols that the stock dovecot.conf includes with !include_try, so a stock configuration evaluates; a saved custom /usr, /usr/share or /usr/share/dovecot path keeps its own walk and leaves the directory unevaluated. Other included files outside these two directories, files under a coverage gap and symlinked files are not observed, so an evaluation that reaches them stops with a blocking gap. /etc/passwd and /etc/group are not captured, so accounts are shown by name only. Configuration passed with -c, whether dovecot runs, the programs themselves, checkpassword passdb/userdb programs, quota_warning and sieve extprograms are not evaluated.',
     'strongSwan: the Debian-family /etc/swanctl directory (swanctl.conf, conf.d and the x509, private and other credential directories, as metadata and SHA-256 only) and the RPM-family /etc/strongswan directory (swanctl/, strongswan.conf and strongswan.d) are hashed as startup files, and agents that report them parse every *.conf file under /etc/swanctl and /etc/strongswan/swanctl from the hashed bytes with the strongSwan 5.9.13 settings rules. This view evaluates swanctl.conf and its includes and shows the updown command charon runs through /bin/sh for each connection child on CHILD_SA up and down, with its source line, shell syntax and whether swanctl discards the connection. Only section names, include patterns, setting names and updown commands are stored; every other value, including secrets, is dropped, and commands use the same best-effort redaction. Included files that are not *.conf files under those directories, symlinked files and files over 1 MiB, not UTF-8 or with NUL bytes are not observed, so an evaluation that reaches them reports a blocking gap. A visible charon effective UID takes precedence over the packaged root assumption. Agents that report them also parse the Debian-family /etc/strongswan.conf and /etc/strongswan.d, and the RPM-family /etc/strongswan/strongswan.conf and strongswan.d, keeping only load and load_modular values, and this view shows whether charon loads the updown plugin; a command does not run when the plugin is not loaded, and older agents leave that question not assessed. The legacy /etc/ipsec.conf and /etc/ipsec.d (credentials included) are hashed as metadata and SHA-256 only. Agents that report them also reduce /etc/ipsec.conf, /etc/strongswan/ipsec.conf and the *.conf files under /etc/ipsec.d and /etc/strongswan/ipsec.d (never private/) to section names, include patterns, setting names and only the auto, also, left, right, leftfirewall, rightfirewall, leftupdown and rightupdown values, and this view evaluates /etc/ipsec.conf and the RPM-family strongSwan /etc/strongswan/ipsec.conf with their includes: strongSwan starter sends the leftupdown (or, for the local right end, rightupdown) command of each conn loaded with auto=add, route or start, or the ipsec _updown iptables command for leftfirewall=yes, to charon, which runs it through /bin/sh as root on CHILD_SA up and down. Libreswan reads /etc/ipsec.conf too. Absent, mixed or incomplete starter evidence leaves a blocking gap. Updated agents report only local matches for configured literal addresses. Missing observations leave specific addresses unresolved. Whether the charon daemon starter launches loads the updown plugin is decided from the same reported strongswan.conf, reading only the charon section (that daemon, unlike charon-systemd, ignores charon-systemd settings); a command does not run when the plugin is not loaded, and older agents leave that question not assessed. Whether the other settings of each connection load, files ipsec.conf includes from outside /etc/ipsec.conf and /etc/ipsec.d (such as /var/lib/strongswan/ipsec.conf.inc), /etc/ipsec.secrets, configuration passed with swanctl --file, connections loaded over vici by other clients, whether charon runs and the commands themselves are not evaluated.',
     'runit: /etc/service (on Debian and Ubuntu a symlink to runit/runsvdir/current, recorded, not followed), the /etc/runit directory (the 1, 2 and 3 stage scripts, ctrlaltdel and the runsvdir run-level directories of service links) and the /etc/sv service definitions (run, finish, log/run, down and control files) are hashed as startup files, as metadata and SHA-256 only, by agents that report them. Startup Files evaluates which run, finish, log/run and control programs runsv runs for each service in /etc/service, from this recorded metadata only: symlinks are resolved through recorded entries inside these paths, never on the host, and a link leading elsewhere stays unobserved. Newer agents record directory paths and permission bits within these roots. Older reports infer directories from descendant files, so an empty down, log or control directory may appear absent. It also shows recorded boot-enablement evidence for runit.service from /etc/systemd/system metadata (.wants, .requires and .upholds links, a mask to /dev/null, a local unit file and drop-ins); a link is configuration, not proof that runsvdir runs. Service directories outside these paths (such as /usr/share/runit/sv or a runsvdir started with another directory), the supervise state under /run/runit, the contents of run scripts (including any chpst privilege drop), whether runsvdir runs (and so whether programs start automatically and as which account), and the programs themselves are not evaluated. Newer agents check the noexec mount flag on the open file while hashing. This describes the agent mount namespace only.',
@@ -591,23 +591,30 @@ def clamav_state(entry):
 def clamav_view(entry):
     """The commands clamd or freshclam runs, rebuilt by the contract from the agent's parsed values.
 
-    Accounts assume the daemon starts as root, as the packaged units do; freshclam daemon mode is not
+    Accounts use unit settings if reported and otherwise assume packaged root startup. Daemon mode is not
     observed. Never a safety verdict and never authorizes a response."""
     report=entry['clamav'];tool=persistence.clamav_tool(entry['path'])
     view={'tool':tool,'instance':persistence.clamav_instance(entry['path']),'parsed':report['parsed'],'accepted':report['accepted'],'error':report['error'],'redacted':report['redacted'],
           'commands':[],'daemon_line':None,'origin':'not_assessed','authorizes_response':False,
           'contract_version':clamav_event_commands.CONTRACT_VERSION}
+    unit = entry.get('clamav_unit')
+    start = unit['account'] if unit else 'root'
+    root = None if start is None else start == 'root'
+    if unit:
+        view['unit'] = {**unit, 'name': persistence.clamav_unit_name(entry['path'])}
     if not report['parsed']:return view
     values=report['values'];by_line={v['line']:v for v in values.values()}
     if 'daemon' in values:view['daemon_line']=values['daemon']['line']
     plain={n:{'value':v['value'],'line':v['line']} for n,v in values.items()}
-    rows=clamav_event_commands.commands_from_values(tool,report['accepted'],plain,entry['path'],started_as_root=True,freshclam_daemon=None)
+    rows=clamav_event_commands.commands_from_values(tool,report['accepted'],plain,entry['path'],started_as_root=root,freshclam_daemon=None)
     # Outside daemon mode freshclam applies its own substitutions (OnOutdatedExecute loses its first %v)
     # before EXIT_<n> is read, so the conditional exit comes from the contract's foreground result.
     foreground={r['directive']:r['exit_status_instead'] for r in clamav_event_commands.commands_from_values(
-        tool,report['accepted'],plain,entry['path'],started_as_root=True,freshclam_daemon=False)} if tool=='freshclam' else {}
+        tool,report['accepted'],plain,entry['path'],started_as_root=root,freshclam_daemon=False)} if tool=='freshclam' else {}
     for row in rows:
         source=by_line[row['line']]
+        if root is False:
+            row['account'] = {'name': start, 'source': 'systemd'}
         view['commands'].append({'directive':row['directive'],'line':row['line'],'trigger':row['trigger'],'runs':row['runs'],
             'command':row['configured'],'truncated':source['truncated'],'redacted':source['redacted'],'argv':row['argv'],
             'account':{k:row['account'][k] for k in ('name','source','line') if k in row['account']},
@@ -615,6 +622,42 @@ def clamav_view(entry):
             'command_source':row.get('command_source'),
             'exit_status_outside_daemon':foreground.get(row['directive'])})
     return view
+
+
+FRESHCLAM_DIRS = ('/etc/clamav/onupdateexecute.d', '/etc/clamav/onerrorexecute.d')
+
+
+def freshclam_scripts(inventory):
+    """Default run-parts naming and mode evidence, never shell parsing or script execution."""
+    references = {directory: [] for directory in FRESHCLAM_DIRS}
+    for entry in inventory['entries']:
+        if entry['path'] != '/etc/clamav/freshclam.conf' or 'clamav' not in entry:
+            continue
+        view = clamav_view(entry)
+        for event in view['commands']:
+            if (not event['runs'] or event['truncated'] or event['redacted']
+                    or event['directive'] not in ('OnUpdateExecute', 'OnErrorExecute')):
+                continue
+            match = re.fullmatch(r'(?:(?:/usr)?/bin/)?run-parts[ \t]+(/etc/clamav/on(?:update|error)execute\.d)/?',
+                                 event['command'].strip(' \t'))
+            if match:
+                references[match[1]].append(event['directive'])
+    records = {}
+    for entry in inventory['entries']:
+        parent, name = posixpath.split(entry['path'])
+        if parent not in references:
+            continue
+        if not re.fullmatch(r'[a-zA-Z0-9_-]+', name):
+            state = 'name_excluded'
+        elif entry['kind'] != 'regular':
+            state = 'unknown_target'
+        elif entry['mode'] & 0o111:
+            state = 'candidate'
+        else:
+            state = 'no_execute_bit'
+        records[entry['path']] = {'selection': state, 'directives': references[parent],
+                                  'authorizes_response': False, 'complete': False}
+    return records
 
 
 def clamav_text(entry):
@@ -3316,8 +3359,8 @@ RUNIT_UNIT_DIR='/etc/systemd/system'
 RUNIT_UNIT_LINK=re.compile(r'/etc/systemd/system/([^/]+\.(?:wants|requires|upholds))/runit\.service')
 RUNIT_UNIT_DROPIN=re.compile(r'/etc/systemd/system/runit\.service\.d/[^/]+\.conf')
 RUNIT_MAX_BOOT_PATHS=16
-RUNIT_BOOT_NOT_EVALUATED=('Enablement links and masks under /run/systemd/system, /usr/lib/systemd/system and /lib/systemd/system, '
-                          'presets, the default target, whether the unit actually started, and runit run as PID 1 (init=) are not evaluated. '
+RUNIT_BOOT_NOT_EVALUATED=('Individual links and masks under /run/systemd/system, /usr/lib/systemd/system and /lib/systemd/system, '
+                          'presets, the default target, past unit starts, and the kernel command line for PID 1 are not evaluated. '
                           'A link is evidence of configuration, not that runsvdir runs.')
 
 
@@ -3346,17 +3389,30 @@ def runit_boot(inventory):
             'links':links[:RUNIT_MAX_BOOT_PATHS],'links_omitted':max(0,len(links)-RUNIT_MAX_BOOT_PATHS),
             'local_unit':local,**({'local_target':fragment['target'][:300]} if local=='link' else {}),
             'dropins':dropins[:RUNIT_MAX_BOOT_PATHS],'dropins_omitted':max(0,len(dropins)-RUNIT_MAX_BOOT_PATHS),
-            'not_evaluated':RUNIT_BOOT_NOT_EVALUATED,'authorizes_response':False}
+            'manager':inventory.get('runit_unit'),'runtime':inventory.get('runit_runtime',{}),'not_evaluated':RUNIT_BOOT_NOT_EVALUATED,'authorizes_response':False}
 
 
-def runit_view(inventory):
+def runit_origins(inventory, entries):
+    data = inventory.get('runit_dpkg')
+    if not data or data.get('error'):
+        return {}
+    files = [dict(item, sha256=entries[item['path']]['sha256']) for item in data['files']]
+    result = dpkg_provenance.evaluate(
+        files, data['search'], data['packages'], schema='mrpatchy.runit_provenance.v1',
+        contract_version=1, max_files=128, accepts_path=persistence.RUNIT_PROGRAM.fullmatch,
+        label='runit program', role_key='program', describe=lambda path: path.split('/', 4)[-1])
+    return {r['path']: {k: r.get(k) for k in ('path', 'owner', 'provenance', 'basis', 'verification')}
+            for r in result['records']}
+
+
+def runit_view(inventory, *, review_paths=None):
     """Evaluate app/runit_services over the metadata already reported for /etc/service, /etc/runit and /etc/sv.
 
     Nothing is read from the host. A symlink is followed only through recorded entries inside RUNIT_ROOTS; a
     target outside them, an unrecorded or looping target, and absence in an incomplete collection stay
     unobserved, so they produce blocking contract gaps. New reports explicitly record directories and modes.
     Older reports infer directories from descendants and disclose that empty directories may be missing.
-    Mount flags belong to the resolved file. The runsvdir process and its account remain unobserved. Never a safety verdict."""
+    Mount flags belong to the resolved file. Process evidence is optional. Never a safety verdict."""
     entries={e['path']:e for e in inventory['entries'] if within(e['path'],RUNIT_ROOTS)}
     directory_report = inventory.get('runit_directories')
     directories = {row['path']: row['mode'] for row in directory_report['entries']} if directory_report else {}
@@ -3413,7 +3469,9 @@ def runit_view(inventory):
         return {'state':state,'entries':sorted(children.get(resolve(path),())) if state=='listed' else []}
     def control_entry(path,name):
         return {'name':name,**(meta(path,control=True) or {})}
-    gaps=[{'code':'supervisor_not_observed','blocking':True,'detail':'Whether runsvdir runs, which directory it scans and as which account are not observed. /etc/service is the directory the packaged runit.service scans.'}]
+    uid = inventory.get('runit_runtime', {}).get('service_uid')
+    supervisor = None if uid is None else {'state': 'running', 'uid': uid, 'directory': RUNIT_SCAN_DIR}
+    gaps=[] if supervisor else [{'code':'supervisor_not_observed','blocking':True,'detail':'Whether runsvdir runs, which directory it scans and as which account are not observed. /etc/service is the directory the packaged runit.service scans.'}]
     if directory_report is None:
         gaps.append({'code':'empty_directories_not_recorded','blocking':True,'detail':'This agent did not record directories. An empty down, log or control directory may appear absent.'})
     elif directories_truncated:
@@ -3443,14 +3501,19 @@ def runit_view(inventory):
             scan_dir['entries'].append(item)
     else:
         gaps.append({'code':'scan_directory_not_observed','blocking':True,'path':RUNIT_SCAN_DIR,'detail':'/etc/service, or the directory its symlinks lead to, is not observed in this inventory.'})
-    result=runit_services.assess(scan_dir)
+    result=runit_services.assess(scan_dir, supervisor=supervisor)
     if any(g['code']=='mount_flags_unobserved' for g in result['gaps']):
         gaps.append({'code':'mount_flags_unobserved','blocking':False,
                      'detail':'At least one executable lacks mount evidence. A noexec mount could block it.'})
     gaps+=[{**{k:str(g[k])[:300] for k in ('code','path','detail') if k in g},'blocking':g['code'] in runit_services.BLOCKING}
            for g in result['gaps'] if g['code'] not in ('supervisor_not_observed','mount_flags_unobserved','directory_not_observed')]
+    origins = runit_origins(inventory, entries)
     def program(p):
-        return {k:(list(p[k]) if k=='argv' else p[k]) for k in ('role','path','letter','argv','cwd','event','outcome','reason','automatic') if k in p}
+        real = resolve(p['path']) if origins or review_paths is not None else None
+        if review_paths is not None and real in entries and entries[real]['kind'] == 'regular':
+            review_paths[p['path']] = real
+        origin = origins.get(real)
+        return {**({'package_origin': origin} if origin else {}), **{k:(list(p[k]) if k=='argv' else p[k]) for k in ('role','path','letter','argv','cwd','event','outcome','reason','automatic') if k in p}}
     services=[{**{k:s[k] for k in ('name','path','outcome','reason','wanted_down','has_log','log_wanted_down') if k in s},
                **({'control_state':control_states[s['name']]} if s['name'] in control_states else {}),
                'programs':[program(p) for p in s['programs'][:RUNIT_MAX_PROGRAMS]],
@@ -3936,6 +3999,7 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
             exim_search.setdefault(site['path'],[]).extend(site.get(k) or '' for k in ('name','executable','kind','account'))
     ifplugd=ifplugd_evidence_view(inventory)
     origins={item['path']:item for item in ifplugd['files']} if ifplugd else {}
+    scripts = freshclam_scripts(inventory)
     rows=[];lookups=request_key_lookups(inventory);dovecot=None;lvm=None
     newly=assessment['comparison'].get('newly_in_scope',[]) if changes is not None else []
     earlier=assessment['comparison'].get('previously_custom',[]) if changes is not None else []
@@ -3967,6 +4031,8 @@ def page(s,host_id,offset=0,q='',expected_digest=''):
         state=autofs_state(entry)
         if state:row['autofs_state']=state
         if state=='resolved':row['autofs']=autofs_view(entry,inventory,family)
+        if entry['path'] in scripts:
+            row['freshclam_script'] = scripts[entry['path']]
         state=clamav_state(entry)
         if state:row['clamav_state']=state
         if 'clamav' in entry:row['clamav']=clamav_view(entry)

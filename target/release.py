@@ -119,6 +119,54 @@ def check_execution_files(plan):
 
 def fingerprint(inv):
     return digest(canonical({k:inv[k] for k in ('os','architecture','foreign_architectures','status','files','keys','machine_id')}))
+def required_services(run):
+    """Use the same conservative restart contract for patch and release recovery."""
+    output = run(['systemctl','list-units','--type=service','--state=running','--no-legend','--plain'],timeout=30)
+    units = service_inventory(output)
+    if not units:
+        return []
+    fields = ('Id','UnitFileState','RequiredBy','WantedBy','BoundBy','UpheldBy','TriggeredBy','BusName')
+    try:
+        metadata = run(['systemctl','show','--no-pager','--all','--property='+','.join(fields),'--',*units],timeout=10)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        return units
+    # run() retains a bounded tail. Missing or ambiguous records stay required.
+    rows = {}
+    for block in metadata.strip().split('\n\n'):
+        row = {}
+        for line in block.splitlines():
+            key, sep, value = line.partition('=')
+            if not sep or key not in fields or key in row:
+                return units
+            row[key] = value
+        unit = row.get('Id')
+        if not unit or unit in rows or unit not in units:
+            return units
+        rows[unit] = row
+
+    candidates = {unit: row for unit, row in rows.items()
+                  if row.keys() == set(fields) and row['UnitFileState'] in ('static','disabled')
+                  and not any(row[key] for key in ('RequiredBy','WantedBy','BoundBy','UpheldBy'))}
+    activatable = set()
+    if any(row['BusName'] for row in candidates.values()):
+        try:
+            # Ask the bus for registered activation names without contacting a provider.
+            reply = json.loads(run(['busctl','--system','--no-pager','--json=short','call',
+                                    'org.freedesktop.DBus','/org/freedesktop/DBus',
+                                    'org.freedesktop.DBus','ListActivatableNames'],timeout=5))
+            if isinstance(reply,dict) and reply.get('type') == 'as':
+                data = reply.get('data')
+                if (isinstance(data,list) and len(data)==1 and isinstance(data[0],list)
+                        and all(isinstance(name,str) and name for name in data[0])):
+                    activatable = set(data[0])
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+            pass
+    optional = {unit for unit, row in candidates.items()
+                if row['BusName'] in activatable or any(
+                    trigger.endswith(('.socket','.path','.timer')) for trigger in row['TriggeredBy'].split())}
+    return [unit for unit in units if unit not in optional]
+
+
 def service_inventory(output):
     units=[line.split()[0] for line in output.splitlines() if line.strip()]
     # Login-session services legitimately disappear at reboot; do not mistake
@@ -340,7 +388,7 @@ def inspection():
     if shutil.disk_usage('/boot').free<512*1024**2:blockers.append('At least 512 MiB free on /boot is required')
     services=[];reboot_required=False
     try:
-        services=service_inventory(b.run(['systemctl','list-units','--type=service','--state=running','--no-legend','--plain'],timeout=30))
+        services=required_services(b.run)
         if not native and b.run(['dpkg','--audit'],timeout=30).strip():blockers.append('dpkg reports unfinished package configuration')
         health=b.handle({'action':'health'})
         if health['failed_units'] or not health['collector_active']:blockers.append('Resolve failed services before a release upgrade')
@@ -689,7 +737,8 @@ def run_upgrade(identifier):
         if state.get('snapshot'):
             try:rollback(identifier);return
             except Exception as rollback_error:state=read_state(identifier);state['rollback_error']=str(rollback_error)[:500]
-        state['state']='recovery_required';save(folder,state)
+        # Still 'accepted' on disk: the failure came from revalidation, before the snapshot step or any change.
+        state['state']='refused' if state['state']=='accepted' else 'recovery_required';save(folder,state)
 
 def parse_transaction(output):
     rows=[]

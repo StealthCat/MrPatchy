@@ -174,6 +174,158 @@ module.exports=async page=>{
   await page.locator('#fleet-firmware').click();
   await body.getByText(/not collected/).waitFor();
   assert(await body.getByText('View saved').isDisabled());
+  await body.getByRole('button',{name:'Manage policies'}).click();
+  const rulesButton=name=>body.getByRole('button',{name,exact:true});
+  const readRules=async()=>await (await page.request.get(new URL('/api/firmware/policies',page.url()).href)).json();
+  assert.equal((await readRules()).layers.length,0);
+  await page.setViewportSize({width:320,height:850});
+  await rulesButton('Add rule').click();
+  await body.locator('[name=server]').selectOption('fleet');
+  await body.locator('[name=min_version]').fill('1.2');
+  await body.locator('[name=reboot_rule]').selectOption('manual');
+  await body.locator('[name=note]').fill('<img src=x> review');
+  assert(await body.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await rulesButton('Review changes').click();
+  assert.equal((await readRules()).layers.length,0);
+  assert.equal(await body.locator('img').count(),0);
+  await rulesButton('Back').click();
+  assert.equal(await body.locator('[name=min_version]').inputValue(),'1.2');
+  await rulesButton('Review changes').click();
+  await rulesButton('Save rule').click();
+  await body.getByText('Rule saved.',{exact:true}).waitFor();
+  assert(await body.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  assert.deepEqual((await readRules()).layers[0].policy,{min_version:'1.2',reboot_rule:'manual'});
+  await rulesButton('Edit rule').click();
+  await body.locator('.policy-limits summary').click();
+  await body.locator('[name=channelMode]').selectOption('list');
+  await rulesButton('Review changes').click();
+  await body.getByText(/Enter 1 to 64 channels/).waitFor();
+  await body.locator('[name=channels]').fill(Array.from({length:65},(_,i)=>'channel-'+i).join('\n'));
+  await rulesButton('Review changes').click();
+  await body.getByText(/Enter 1 to 64 channels/).waitFor();
+  await body.locator('[name=channels]').fill('stable\n<vendor>\nstable');
+  assert(await body.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await body.locator('[name=exclusion]').selectOption('yes');
+  await body.locator('[name=defer]').fill('2020-01-01T12:00');
+  await rulesButton('Review changes').click();
+  await body.getByText(/Choose a future UTC deferral/).waitFor();
+  const defer=Math.floor((await readRules()).as_of)+3600;
+  await body.locator('[name=defer]').fill(new Date(defer*1000).toISOString().slice(0,19));
+  await body.locator('[name=reason]').fill('Waiting for <vendor>');
+  await rulesButton('Review changes').click();
+  await body.getByText(/Enter a future UTC expiry/).waitFor();
+  const until=Math.floor((await readRules()).as_of)+86400;
+  await body.locator('[name=expires]').fill(new Date(until*1000).toISOString().slice(0,19));
+  await rulesButton('Review changes').click();
+  await body.getByText('Waiting for <vendor>',{exact:true}).waitFor();
+  await body.getByText('<vendor> · stable',{exact:true}).waitFor();
+  assert.equal(await body.locator('vendor').count(),0);
+  await rulesButton('Back').click();
+  assert.equal(await body.locator('[name=channels]').inputValue(),'<vendor>\nstable');
+  await rulesButton('Review changes').click();
+  await rulesButton('Save rule').click();
+  await body.getByText('Rule saved.',{exact:true}).waitFor();
+  assert.deepEqual((await readRules()).layers[0].policy.exception,{expires_at:until,reason:'Waiting for <vendor>'});
+  await rulesButton('Edit rule').click();
+  const limits=(await readRules()).layers[0].policy;
+  assert.deepEqual(limits.approved_channels,['<vendor>','stable']);
+  assert.equal(limits.deferred_until,defer);
+  assert.equal(limits.excluded,true);
+  await body.locator('[name=exclusion]').selectOption('');
+  await body.locator('[name=channelMode]').selectOption('');
+  await body.locator('[name=defer]').fill('');
+  await body.locator('[name=reason]').fill('');
+  await body.locator('[name=expires]').fill('');
+  await rulesButton('Review changes').click();
+  await rulesButton('Save rule').click();
+  await body.getByText('Rule saved.',{exact:true}).waitFor();
+  assert.deepEqual((await readRules()).layers[0].policy,{min_version:'1.2',reboot_rule:'manual'});
+  await rulesButton('Edit rule').click();
+  await body.locator('[name=pin_version]').fill('1.0');
+  await rulesButton('Review changes').click();
+  await rulesButton('Save rule').click();
+  await body.getByText(/Check the version pin/).waitFor();
+  await rulesButton('Back').click();
+  await body.locator('[name=pin_version]').fill('2.0');
+  await rulesButton('Review changes').click();
+  const stale=route=>route.fulfill({status:409,json:{detail:'changed'}});
+  await page.route('**/api/firmware/policies',stale);
+  try{
+   await rulesButton('Save rule').click();
+   await rulesButton('Reload rules').waitFor();
+   assert(await rulesButton('Save rule').isDisabled());
+  }finally{await page.unroute('**/api/firmware/policies',stale);}
+  await rulesButton('Reload rules').click();
+  await rulesButton('Add rule').click();
+  await body.locator('[name=server]').selectOption('0');
+  await body.locator('[name=deviceClass]').fill('UEFI_Capsule');
+  await body.locator('[name=pin_version]').fill('2.0');
+  await rulesButton('Review changes').click();
+  await rulesButton('Save rule').click();
+  await body.getByText('Rule saved.',{exact:true}).waitFor();
+  const rules=(await readRules()).layers;
+  assert.equal(rules.length,2);
+  assert.equal(rules[1].scope,'host_device_class');
+  assert.equal(rules[1].device_class,'uefi_capsule');
+  assert.equal(rules[0].note,'<img src=x> review');
+  await rulesButton('Edit rule').last().click();
+  await body.locator('[name=pin_version]').fill('2.1');
+  await rulesButton('Review changes').click();
+  await rulesButton('Save rule').click();
+  await body.getByText('Rule saved.',{exact:true}).waitFor();
+  assert.equal((await readRules()).layers[1].policy.pin_version,'2.1');
+  const ended={expires_at:100,reason:'Window closed'};
+  let cleanup;
+  const expiredRoute=route=>{
+   if(route.request().method()==='PUT'){
+    cleanup=route.request().postDataJSON();
+    return route.fulfill({status:409,json:{detail:'Stale policy'}});
+   }
+   return route.fulfill({json:{as_of:101,revision:'earlier',policy_valid:true,orphaned:[],servers:{},layers:[
+    {...rules[0],policy:{min_version:'1.2',exception:ended}},
+    {...rules[1],policy:{exception:ended}}
+   ]}});
+  };
+  await page.route('**/api/firmware/policies',expiredRoute);
+  try{
+   await rulesButton('Back to fleet firmware').click();
+   await rulesButton('Manage policies').click();
+   await rulesButton('Review expired exceptions').click();
+   assert.match(await body.innerText(),/Remove entire rule/);
+   assert.match(await body.innerText(),/Remove exception only/);
+   await rulesButton('Back').click();
+   assert.equal(cleanup,undefined);
+   await rulesButton('Review expired exceptions').click();
+   await rulesButton('Remove expired exceptions').click();
+   await rulesButton('Reload rules').waitFor();
+   assert.equal(cleanup.expected_revision,'earlier');
+   assert.equal(cleanup.layers.length,1);
+   assert.deepEqual(cleanup.layers[0].policy,{min_version:'1.2'});
+   assert(await rulesButton('Remove expired exceptions').isDisabled());
+   await rulesButton('Reload rules').click();
+   await rulesButton('Review expired exceptions').waitFor();
+  }finally{await page.unroute('**/api/firmware/policies',expiredRoute);}
+  const guarded=route=>route.fulfill({json:{policy_valid:true,orphaned:[],servers:{},layers:[
+   {...rules[0],policy:{...rules[0].policy,unattended:{enabled:true}}}
+  ]}});
+  await page.route('**/api/firmware/policies',guarded);
+  try{
+   await rulesButton('Back to fleet firmware').click();
+   await rulesButton('Manage policies').click();
+   await body.getByText(/Review existing unattended permissions/).waitFor();
+   assert(await rulesButton('Add rule').isDisabled());
+   assert.equal(await body.locator('[data-edit],[data-remove]').count(),0);
+  }finally{await page.unroute('**/api/firmware/policies',guarded);}
+  await rulesButton('Back to fleet firmware').click();
+  await rulesButton('Manage policies').click();
+  for(const remaining of [1,0]){
+   await rulesButton('Remove rule').last().click();
+   await rulesButton('Confirm removal').click();
+   await body.getByText('Rule removed.',{exact:true}).waitFor();
+   assert.equal((await readRules()).layers.length,remaining);
+  }
+  await page.setViewportSize({width:1440,height:1000});
+  await rulesButton('Back to fleet firmware').click();
   await body.getByText('Check policy on this page',{exact:true}).click();
   const assessment=body.locator('#firmware-assessment');
   await assessment.getByText(/servers assessed on this page/).waitFor();
@@ -193,6 +345,22 @@ module.exports=async page=>{
    await exportPage.click();
    await assessment.getByText(/evidence changed/).waitFor();
   }finally{await page.unroute(policyPath,changed);}
+  await body.getByText('Check entire fleet',{exact:true}).click();
+  await assessment.getByText(/servers assessed across the fleet/).waitFor();
+  const exportFleet=assessment.getByRole('button',{name:'Download fleet as JSON'});
+  const [whole]=await Promise.all([page.waitForEvent('download'),exportFleet.click()]);
+  assert.match(whole.suggestedFilename(),/^mrpatchy-firmware-fleet-\d+\.json$/);
+  const fleetData=JSON.parse(await require('node:fs/promises').readFile(await whole.path(),'utf8'));
+  assert.equal(fleetData.format,'mrpatchy.firmware-compliance-fleet.v1');
+  assert.equal(fleetData.authorizes_firmware_operation,false);
+  assert.equal(fleetData.items.length,fleetData.coverage.expected);
+  const allPath='**/api/firmware/compliance/fleet';
+  const staleFleet=route=>route.fulfill({json:{...fleetData,fleet_revision:'different'}});
+  await page.route(allPath,staleFleet);
+  try{
+   await exportFleet.click();
+   await assessment.getByText(/evidence changed/).waitFor();
+  }finally{await page.unroute(allPath,staleFleet);}
   assert.equal(calls,2);
   const changes=[],schedule='**/api/hosts/*/firmware/daily';
   await page.route(schedule,route=>{
@@ -252,7 +420,7 @@ module.exports=async page=>{
   await page.route(snapshot,route=>{
    methods.push(route.request().method());
    if(methods.length===2)return route.fulfill({json:{stale:false,attempted:1800000000,outcome:'ok',
-    policy_review:{token:'a'.repeat(64),classes:['nvme']},
+    policy_review:{token:'a'.repeat(64),classes:['nvme'],assignments:[{eligible:false},{eligible:true}]},
     evidence:{observed_at:1800000000,collection:{},classification:{devices:[
      {...device,device_id:'first',name:'a'.repeat(190),available_releases:[]},device]}}}});
    return route.fulfill({json:{stale:true,attempted:1800000000,outcome:'transport_failed',
@@ -288,6 +456,22 @@ module.exports=async page=>{
     assert.match(await review.innerText(),/Minimum 2.0[\s\S]*class:nvme/);
     assert.equal(await body.locator('img').count(),0);
     assert(await body.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    const assignPath='**/api/hosts/*/firmware/device-class';
+    let write;
+    await page.route(assignPath,route=>{
+     write=route.request().postDataJSON();
+     return route.fulfill({json:{policy_review:{token:'b'.repeat(64),classes:['nvme'],assignments:[{eligible:false},{eligible:true,device_class:'nvme'}]}}});
+    });
+    try{
+     await review.getByText('Use class in reports').click();
+     await review.getByText('Cancel',{exact:true}).click();
+     assert.equal(write,undefined);
+     await review.getByText('Use class in reports').click();
+     await review.getByText('Confirm class change').click();
+     await review.getByText('Class saved for reports.').waitFor();
+     assert.deepEqual(write,{device_index:1,device_class:'nvme',saved_review:'a'.repeat(64)});
+     await review.getByText('Saved class · nvme').waitFor();
+    }finally{await page.unroute(assignPath);}
     await review.locator('[name=device_index]').selectOption('0');
     assert.equal(await review.locator('[role=status]').innerText(),'');
    }finally{await page.unroute(preview);}

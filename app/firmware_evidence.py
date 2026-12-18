@@ -102,6 +102,19 @@ def record_attempt(session, host, result, started):
         return
     obs = FirmwareObservation
     accepted = row.outcome == 'ok' or row.outcome.startswith('updates_')
+    if accepted:
+        setting = session.get(Setting, assignment_key(host))
+        if setting and isinstance(setting.value, dict):
+            data = setting.value
+            saved = data.get('devices')
+            if isinstance(saved, dict) and saved:
+                present = {device_identity(d) for d in row.evidence['classification']['devices']
+                           if d.get('status') != 'disconnected'} if data.get('scope') == row.scope else set()
+                retained = {k: v for k, v in saved.items() if k in present}
+                if retained != saved:
+                    setting.value = {**data, 'devices': retained, 'updated': time.time_ns()}
+                    audit(session, 'firmware classes invalidated', json.dumps({
+                        'host_id': host.id, 'count': len(saved) - len(retained), 'scope': row.scope}))
     session.add(obs(host_id=host.id, scope=row.scope, attempted=started, outcome=row.outcome,
                     collected=row.collected if accepted else 0, summary=row.summary if accepted else {},
                     evidence=row.evidence if accepted else None))
@@ -112,6 +125,8 @@ def record_attempt(session, host, result, started):
     if cutoff is not None:
         expired = expired | (obs.id <= cutoff)
     session.execute(delete(obs).where(obs.host_id == host.id, expired))
+    from . import firmware_notifications
+    firmware_notifications.record_safely(session, host, row)
 
 
 def _device_matches(snapshot, term):
@@ -260,6 +275,41 @@ def review_context(host, row, layers, revision, now):
     return {'token': token, 'classes': classes}
 
 
+def assignment_key(host):
+    return 'firmware-classes:' + host.id
+
+
+def device_identity(device):
+    """The same stable fields used for history, excluding firmware versions."""
+    guids = device.get('guids')
+    protocols = device.get('protocols') or []
+    if (not isinstance(guids, list) or not guids or not isinstance(protocols, list)
+            or not all(isinstance(v, str) and v.strip() for v in guids + protocols)
+            or not isinstance(device.get('plugin'), str) or not device['plugin'].strip()):
+        return None
+    values = [device.get(k) for k in ('device_id', 'plugin', 'parent_id', 'vendor')]
+    return hashlib.sha256(json.dumps([values, sorted(guids), sorted(protocols)]).encode()).hexdigest()
+
+
+def assignment_context(session, host, row, layers, revision, now):
+    context = review_context(host, row, layers, revision, now)
+    if not context or not context['classes']:
+        return context
+    setting = session.get(Setting, assignment_key(host))
+    data = setting.value if setting else None
+    saved = {}
+    if isinstance(data, dict) and data.get('scope') == row.scope and isinstance(data.get('devices'), dict):
+        saved = data['devices']
+    assignments = []
+    for device in row.evidence['classification']['devices']:
+        identity = device_identity(device)
+        value = saved.get(identity) if identity else None
+        assignments.append({'eligible': bool(identity) and device.get('status') != 'disconnected',
+                            'device_class': value if value in context['classes'] else None})
+    token = hashlib.sha256(json.dumps([context['token'], data], sort_keys=True).encode()).hexdigest()
+    return {**context, 'token': token, 'assignments': assignments}
+
+
 def snapshot(session, host):
     row = session.get(HostFirmware, host.id)
     info = describe(host, row, time.time())
@@ -268,16 +318,66 @@ def snapshot(session, host):
         from . import firmware_policy_store as store
         try:
             layers = store.load(session)
-            result['policy_review'] = review_context(host, row, layers, store.revision(session), time.time())
+            result['policy_review'] = assignment_context(session, host, row, layers, store.revision(session), time.time())
         except ValueError:
             result['policy_review'] = None
     return result
 
 
-def compliance_page(session, offset, limit):
+def compliance_fleet(session):
+    """Fold bounded pages within one fresh, repeatable transaction and one evaluation time."""
+    from . import firmware_compliance as compliance
+
+    if session.in_transaction():
+        raise ValueError('Use a fresh session for the fleet snapshot.')
+    dialect = session.get_bind().dialect.name
+    if dialect == 'sqlite':
+        connection = session.connection()
+        if not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql('BEGIN')
+    elif dialect in ('mysql', 'mariadb'):
+        session.connection(execution_options={'isolation_level': 'REPEATABLE READ'})
+    else:
+        raise ValueError('A consistent firmware report requires SQLite or MySQL.')
+
+    now = time.time()
+    deadline = time.monotonic() + 30
+    items, revisions = [], []
+    result = compliance.fleet_report([], [])
+    result.update(format='mrpatchy.firmware-compliance-fleet.v1', evaluated_at=now, items=items)
+    coverage = result['coverage']
+    while True:
+        limit = min(20, compliance.MAX_HOSTS - len(items))
+        if limit < 1:
+            raise ValueError('The active fleet exceeds the firmware report size limit. Use page reports.')
+        page = compliance_page(session, len(items), limit, evaluated_at=now)
+        if time.monotonic() > deadline:
+            raise ValueError('The fleet check exceeded 30 seconds. No partial report was generated.')
+        if result.setdefault('policy_revision', page['policy_revision']) != page['policy_revision']:
+            raise ValueError('Policy changed during the report. Check again.')
+        revisions.append(page['page_revision'])
+        items.extend(page['items'])
+        for field in ('host_counts', 'device_counts'):
+            for category, count in page[field].items():
+                result[field][category] += count
+        for key in ('expected', 'reported', 'malformed'):
+            coverage[key] += page['coverage'][key]
+        for key in ('missing', 'duplicates', 'unexpected'):
+            coverage[key].extend(page['coverage'][key])
+        if not page['complete']:
+            result.update(complete=False, reason='coverage_gaps')
+        if not page['more']:
+            break
+        if len(page['items']) != limit:
+            raise ValueError('Firmware report page is incomplete. Check again.')
+    result['fleet_revision'] = hashlib.sha256(json.dumps(revisions).encode()).hexdigest()
+    return result
+
+
+def compliance_page(session, offset, limit, *, evaluated_at=None):
     """One saved-inventory page. Never infer a class or carry stale devices into totals."""
     from . import firmware_compliance as compliance, firmware_policy_store as store
-    now = time.time()
+    now = time.time() if evaluated_at is None else evaluated_at
     revision = store.revision(session)
     try:
         layers = store.load(session)
@@ -286,7 +386,7 @@ def compliance_page(session, offset, limit):
     hosts = session.scalars(select(Host).where(Host.enabled.is_(True), Host.deleted_at == 0)
         .options(load_only(Host.id, Host.name, Host.lifecycle_revision, Host.address, Host.port, Host.fingerprint))
         .order_by(Host.name, Host.id).offset(offset).limit(limit + 1)).all()
-    items, reports = [], []
+    items, reports, bindings = [], [], []
     for host in hosts[:limit]:
         # Keep only a single snapshot in memory while building compact totals.
         row = session.get(HostFirmware, host.id)
@@ -300,17 +400,23 @@ def compliance_page(session, offset, limit):
         if layers is None:
             item['reason'] = 'invalid_policy'
             continue
-        context = review_context(host, row, layers, revision, now)
+        context = assignment_context(session, host, row, layers, revision, now)
         if not context or row.evidence.get('missing_since_previous'):
             item['reason'] = 'incomplete_inventory'
             continue
-        if context['classes']:
+        bindings.append(context['token'])
+        assignments = context.get('assignments', [])
+        if any(not a['eligible'] or a['device_class'] is None for a in assignments):
             item['reason'] = 'device_class_review_required'
             continue
-        preview = store.preview(layers, host.id, None, None, now)
-        policy = preview['effective'] if preview['layers_applied'] else None
         collection = row.evidence['classification']
-        policies = {device['device_id']: policy for device in collection['devices']}
+        policies, by_class = {}, {}
+        for index, device in enumerate(collection['devices']):
+            cls = assignments[index]['device_class'] if assignments else None
+            if cls not in by_class:
+                preview = store.preview(layers, host.id, cls, None, now)
+                by_class[cls] = preview['effective'] if preview['layers_applied'] else None
+            policies[device['device_id']] = by_class[cls]
         report = compliance.evaluate_host(host.id, collection, policies, now, observed_at=row.collected)
         if not report['devices']:
             item['reason'] = 'incomplete_inventory'
@@ -322,5 +428,5 @@ def compliance_page(session, offset, limit):
     page = {**result, 'items': items, 'offset': offset, 'limit': limit, 'more': len(hosts) > limit,
             'policy_revision': revision, 'format': 'mrpatchy.firmware-compliance-page.v1'}
     # Bind the reviewed page to its enrollments without disclosing transport identity.
-    binding = json.dumps([page, [scope(h) for h in hosts[:limit]]], sort_keys=True)
+    binding = json.dumps([page, [scope(h) for h in hosts[:limit]], bindings], sort_keys=True)
     return {**page, 'evaluated_at': now, 'page_revision': hashlib.sha256(binding.encode()).hexdigest()}

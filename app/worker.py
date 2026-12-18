@@ -682,13 +682,16 @@ def execute(job_id,reserved_lock=None):
             if not job:return
             lock=host_lock(job.host_id)
         if not lock.acquire(False):return
-    with Session() as s:
-        job=s.get(Job,job_id);action=job.action if job else ''
-    from . import ai_admission
-    admission_token=ai_admission.begin_scope() if action in ('release-plan','security-plan','startup-plan') else None
-    try:return execute_locked(job_id)
+    try:
+        with Session() as s:
+            job=s.get(Job,job_id);action=job.action if job else ''
+        from . import ai_admission
+        admission_token=ai_admission.begin_scope() if action in ('release-plan','security-plan','startup-plan') else None
+        try:return execute_locked(job_id)
+        finally:ai_admission.end_scope(admission_token)
     finally:
-        ai_admission.end_scope(admission_token);lock.release()
+        lock.release()
+
 
 
 def response_hold_scope(job):
@@ -1369,6 +1372,8 @@ def periodic_ticks(now,state):
                ('response monitoring','response_monitor','schedule_tick'),('service monitoring','service_monitor','schedule_tick'),
                ('execution scans','execution_scans','schedule_tick'),
                ('trusted verification','repository_verification','tick'),
+               ('firmware exception notifications','firmware_notifications','tick'),
+               ('schedule settings notifications','schedule_settings','tick'),
                ('plan review notifications','plan_notifications','tick'),
                ('release plan notifications','release_notifications','tick'),
                ('AI price checks','price_refresh','tick'))
@@ -1378,7 +1383,7 @@ def periodic_ticks(now,state):
         try:
             callback=getattr(importlib.import_module('.'+module,__package__),attribute)
             began=time.perf_counter()
-            if module in ('repository_verification','plan_notifications','release_notifications','price_refresh'):
+            if module in ('repository_verification','firmware_notifications','schedule_settings','plan_notifications','release_notifications','price_refresh'):
                 with scheduler_fence.independent():
                     callback(now)
             else:

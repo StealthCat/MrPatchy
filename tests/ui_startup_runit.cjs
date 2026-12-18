@@ -5,14 +5,14 @@ module.exports=async(page,capture)=>{
  const prog=(path,role,outcome,extra)=>({role,path,argv:['./run'],cwd:path.replace(/\/[^/]+$/,''),event:'e',outcome,reason:'r',automatic:null,...extra});
  const view={directory:'/etc/service',resolved_directory:'/etc/runit/runsvdir/default',runs:3,complete:false,origin:'not_assessed',authorizes_response:false,contract_version:1,
   services:[{name:'ssh',path:'/etc/service/ssh',outcome:'supervised',reason:'s',wanted_down:false,has_log:true,
-    programs:[prog('/etc/service/ssh/run','run','runs'),prog('/etc/service/ssh/finish','finish','not_executable'),prog('/etc/service/ssh/log/run','log_run','runs'),
+    programs:[prog('/etc/service/ssh/run','run','runs',{package_origin:{path:'/etc/sv/ssh/run',owner:{package:'ssh<test>',version:'1.2'},basis:'package_db_digest_differs'}}),prog('/etc/service/ssh/finish','finish','not_executable'),prog('/etc/service/ssh/log/run','log_run','runs'),
      prog('/etc/service/ssh/control/t','control','runs',{letter:'t',automatic:false}),
      prog('/etc/service/ssh/control/u','control','noexec_mount',{letter:'u',automatic:false})]},
    {name:'<img src=x onerror=window.__runitInjected=true>',path:'/etc/service/x',outcome:'supervised',reason:'s',wanted_down:true,has_log:false,programs:[]},
    {name:'gone',path:'/etc/service/gone',outcome:'stat_failed',reason:'The entry cannot be followed (for example a dangling symlink), so runsvdir skips it.',programs:[]}],
   gaps:[{code:'supervisor_not_observed',blocking:true,detail:'Whether runsvdir runs is not observed.'},{code:'mount_flags_unobserved',blocking:false,detail:'noexec'},
    {code:'symlink_target_unobserved',blocking:true,path:'/etc/service/ext'}],
-  boot:{unit:'runit.service',directory:'/etc/systemd/system',state:'linked',directory_observed:true,complete:true,authorizes_response:false,
+  boot:{manager:{active:'active',enabled:'enabled',load:'loaded',origin:'vendor'},runtime:{pid1:'systemd',service_uid:142,initial_environment:'path_only'},unit:'runit.service',directory:'/etc/systemd/system',state:'linked',directory_observed:true,complete:true,authorizes_response:false,
    links:[{path:'/etc/systemd/system/multi-user.target.wants/runit.service',directory:'multi-user.target.wants',kind:'symlink',target:'<img src=x onerror=window.__runitInjected=true>'}],links_omitted:1,
    local_unit:'fragment',dropins:['/etc/systemd/system/runit.service.d/override.conf'],dropins_omitted:0,not_evaluated:'runit run as PID 1 (init=) is not evaluated.'}};
  const row=(path,extra)=>({path,mechanism:'runit',mechanism_label:'runit service directory',kind:'symlink',uid:0,gid:0,mode:511,target:'runit/runsvdir/current',change:'not_compared',jobs_state:'not_crontab',...extra});
@@ -25,6 +25,7 @@ module.exports=async(page,capture)=>{
   await page.getByRole('heading',{name:'runit service programs (3 entries · 3 runnable)',exact:true}).waitFor();
   await page.getByText('This list is incomplete (2 blocking gaps) and is not a safety verdict.',{exact:false}).waitFor();
   const text=await page.locator('.startup-runit-services').innerText();
+  assert.ok(text.includes('/etc/sv/ssh/run · ssh<test> 1.2 · Differs from local package record'));
   assert.match(text,/No: noexec mount/);
   await page.getByText('A noexec result describes the mount seen by the agent.',{exact:false}).waitFor();
   assert.match(text,/\/etc\/service\/ssh\/run\s+Runs · Unknown: runsvdir not observed/);assert.match(text,/\/etc\/service\/ssh\/finish\s+No: not executable/);
@@ -32,6 +33,9 @@ module.exports=async(page,capture)=>{
   assert.match(text,/<img src=x onerror=window\.__runitInjected=true>\s+Wanted down/);assert.match(text,/dangling symlink/);
   // Boot enablement is recorded configuration only; link targets stay text.
   const bootText=await page.locator('.startup-runit-boot').innerText();
+  assert.ok(bootText.includes('Initial supervisor environment · PATH only'));
+  assert.ok(bootText.includes('Unit file enabled') && bootText.includes('Source vendor'));
+  assert.ok(bootText.includes('PID 1 · systemd') && bootText.includes('runsvdir for /etc/service · UID 142'));
   assert.match(bootText,/Boot: runit\.service in \/etc\/systemd\/system · Enablement link recorded/);
   assert.match(bootText,/multi-user\.target\.wants\/runit\.service → <img src=x onerror=window\.__runitInjected=true>/);
   assert.match(bootText,/1 more links not listed/);assert.match(bootText,/A local unit file replaces the packaged one; its ExecStart is not read\./);
