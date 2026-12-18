@@ -65,3 +65,22 @@ def test_ambiguous_and_other_namespace(proc):
 def test_invalid_evidence(bad):
     with pytest.raises(ValueError, match='runit runtime'):
         persistence.validate(dict(inventory(debian()), runit_runtime=bad))
+
+
+@pytest.mark.parametrize(('raw', 'label'), [
+    (b'PATH=/usr/bin:/bin\0', 'path_only'), (b'', 'empty'),
+    (b'PATH=/bin\0CUSTOM=private\0', 'other'), (b'OTHER=private\0', 'other'),
+    (b'PATH=/bin', None), (b'x' * 8193, None)])
+def test_environment_summary_only(proc, raw, label):
+    root = process(proc)
+    (root / 'environ').write_bytes(raw)
+    runtime = agent.runit_runtime(time.monotonic() + 1, proc)
+    assert runtime.get('initial_environment') == label
+    assert 'private' not in str(runtime) and 'CUSTOM' not in str(runtime)
+    persistence.validate(dict(inventory(debian()), runit_runtime=runtime))
+
+
+def test_environment_requires_observed_uid():
+    for bad in ({'initial_environment': 'empty'}, {'service_uid': 0, 'initial_environment': 'PATH=/bin'}):
+        with pytest.raises(ValueError, match='runit runtime'):
+            persistence.validate(dict(inventory(debian()), runit_runtime=bad))

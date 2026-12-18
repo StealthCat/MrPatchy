@@ -12,7 +12,7 @@ module.exports=async(page,capture)=>{
    {name:'gone',path:'/etc/service/gone',outcome:'stat_failed',reason:'The entry cannot be followed (for example a dangling symlink), so runsvdir skips it.',programs:[]}],
   gaps:[{code:'supervisor_not_observed',blocking:true,detail:'Whether runsvdir runs is not observed.'},{code:'mount_flags_unobserved',blocking:false,detail:'noexec'},
    {code:'symlink_target_unobserved',blocking:true,path:'/etc/service/ext'}],
-  boot:{manager:{active:'active',enabled:'enabled',load:'loaded',origin:'vendor'},runtime:{pid1:'systemd',service_uid:142},unit:'runit.service',directory:'/etc/systemd/system',state:'linked',directory_observed:true,complete:true,authorizes_response:false,
+  boot:{manager:{active:'active',enabled:'enabled',load:'loaded',origin:'vendor'},runtime:{pid1:'systemd',service_uid:142,initial_environment:'path_only'},unit:'runit.service',directory:'/etc/systemd/system',state:'linked',directory_observed:true,complete:true,authorizes_response:false,
    links:[{path:'/etc/systemd/system/multi-user.target.wants/runit.service',directory:'multi-user.target.wants',kind:'symlink',target:'<img src=x onerror=window.__runitInjected=true>'}],links_omitted:1,
    local_unit:'fragment',dropins:['/etc/systemd/system/runit.service.d/override.conf'],dropins_omitted:0,not_evaluated:'runit run as PID 1 (init=) is not evaluated.'}};
  const row=(path,extra)=>({path,mechanism:'runit',mechanism_label:'runit service directory',kind:'symlink',uid:0,gid:0,mode:511,target:'runit/runsvdir/current',change:'not_compared',jobs_state:'not_crontab',...extra});
@@ -33,6 +33,7 @@ module.exports=async(page,capture)=>{
   assert.match(text,/<img src=x onerror=window\.__runitInjected=true>\s+Wanted down/);assert.match(text,/dangling symlink/);
   // Boot enablement is recorded configuration only; link targets stay text.
   const bootText=await page.locator('.startup-runit-boot').innerText();
+  assert.ok(bootText.includes('Initial supervisor environment · PATH only'));
   assert.ok(bootText.includes('Unit file enabled') && bootText.includes('Source vendor'));
   assert.ok(bootText.includes('PID 1 · systemd') && bootText.includes('runsvdir for /etc/service · UID 142'));
   assert.match(bootText,/Boot: runit\.service in \/etc\/systemd\/system · Enablement link recorded/);

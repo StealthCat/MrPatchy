@@ -3362,7 +3362,7 @@ def runit_origins(inventory, entries):
             for r in result['records']}
 
 
-def runit_view(inventory):
+def runit_view(inventory, *, review_paths=None):
     """Evaluate app/runit_services over the metadata already reported for /etc/service, /etc/runit and /etc/sv.
 
     Nothing is read from the host. A symlink is followed only through recorded entries inside RUNIT_ROOTS; a
@@ -3466,7 +3466,10 @@ def runit_view(inventory):
            for g in result['gaps'] if g['code'] not in ('supervisor_not_observed','mount_flags_unobserved','directory_not_observed')]
     origins = runit_origins(inventory, entries)
     def program(p):
-        origin = origins.get(resolve(p['path'])) if origins else None
+        real = resolve(p['path']) if origins or review_paths is not None else None
+        if review_paths is not None and real in entries and entries[real]['kind'] == 'regular':
+            review_paths[p['path']] = real
+        origin = origins.get(real)
         return {**({'package_origin': origin} if origin else {}), **{k:(list(p[k]) if k=='argv' else p[k]) for k in ('role','path','letter','argv','cwd','event','outcome','reason','automatic') if k in p}}
     services=[{**{k:s[k] for k in ('name','path','outcome','reason','wanted_down','has_log','log_wanted_down') if k in s},
                **({'control_state':control_states[s['name']]} if s['name'] in control_states else {}),
