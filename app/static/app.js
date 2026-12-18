@@ -233,7 +233,7 @@ function patchAttentionLinks(id){
  return `<a href="${serverLink(id,'patching')}">Review patching timeline →</a> <a href="${serverLink(id,'packages')}">Review packages →</a>`;
 }
 function patchAttentionNotice(item,id){
- return `<div class="notice patch-attention" role="status" data-patch-attention="${esc(item.state)}"><strong>${esc(item.label)}</strong> · ${esc(patchAttentionSource(item))} · ${date(item.at)}<br>${esc(item.summary)}${item.units?.length?`<br>Failed units named: ${item.units.map(unit=>'<code>'+esc(unit)+'</code>').join(', ')}`:''}<details><summary>Recorded reason</summary><pre>${esc(item.detail)}</pre></details><span class="help">Shown until a later patch attempt on this server completes. This notice starts and retries nothing.</span><div class="actions">${patchAttentionLinks(id)}</div></div>`;
+ return `<div class="notice patch-attention" role="status" data-patch-attention="${esc(item.state)}"><strong>${esc(item.label)}</strong> · ${esc(patchAttentionSource(item))} · ${date(item.at)}<br>${esc(item.summary)}${item.units?.length?`<br>Failed units named: ${item.units.map(unit=>'<code>'+esc(unit)+'</code>').join(', ')}`:''}<details open><summary>Recorded reason</summary><pre>${esc(item.detail)}</pre></details><span class="help">Shown until a later patch attempt on this server completes. This notice starts and retries nothing.</span><div class="actions">${patchAttentionLinks(id)}</div></div>`;
 }
 function fleetContactObservation(host,now){
  if(host.enabled===false)return {kind:'disabled',label:'Management disabled',reason:'Automatic management is paused; retained observations may be old.'};
