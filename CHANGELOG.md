@@ -1,3 +1,7 @@
+## 1.353.6 — 2026-12-18
+
+1. [PR #3454](https://github.com/StealthCat/MrPatchy/pull/3454) — Integrates [PR #3441](https://github.com/StealthCat/MrPatchy/pull/3441) — Retain oversized process records with a bounded connection list in spooled snapshots.
+
 ## 1.353.5 — 2026-12-18
 
 1. [PR #3452](https://github.com/StealthCat/MrPatchy/pull/3452) — Integrates [PR #3438](https://github.com/StealthCat/MrPatchy/pull/3438) — Keep triage status words and package history dates readable on narrow screens.
