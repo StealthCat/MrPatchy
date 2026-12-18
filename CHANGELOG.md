@@ -1,3 +1,7 @@
+## 1.339.6 — 2026-12-18
+
+1. [PR #3382](https://github.com/StealthCat/MrPatchy/pull/3382) — Exclude confirmed on-demand services from patch and release recovery requirements.
+
 ## 1.339.5 — 2026-12-18
 
 1. [PR #3380](https://github.com/StealthCat/MrPatchy/pull/3380) — Bound controller shutdown and reject out-of-range database pagination values.

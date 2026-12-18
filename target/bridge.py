@@ -2728,7 +2728,7 @@ def patch_evidence():
     inv=handle({'action':'inventory'})
     if rpm_backend():run(['rpm','--verifydb'],timeout=60)
     elif run(['dpkg','--audit'],timeout=60).strip():raise ValueError('Package state must be clean before recovery verification')
-    services=release.service_inventory(run(['systemctl','list-units','--type=service','--state=running','--no-legend','--plain'],timeout=30))
+    services=release.required_services(run)
     health=handle({'action':'health'})
     if health.get('failed_units') or not health.get('collector_active'):raise ValueError('Service health must be clean before recovery verification')
     names=(set() if rpm_backend() else set(release.conffiles(inv['status']))) | set(AGENT_FILES)
