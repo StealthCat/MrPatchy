@@ -44,6 +44,22 @@ module.exports=async(page,capture)=>{
   assert.equal(await page.locator('.pkg-check:checked').count(),1);
   await page.locator('#updates-only').uncheck();await page.locator('#package-search').fill('');await page.waitForTimeout(500);
   await page.locator('#clear-updates').click();assert.equal(await page.locator('.pkg-check:checked').count(),0);
+  const scoreColors=await page.evaluate(()=>{
+   const sample=document.createElement('div');
+   document.body.append(sample);
+   try{
+    return [0,19,20,30,39,40,55,59,60,79,80,100].map(score=>{
+     sample.innerHTML=[false,true].map(historical=>assessmentCell({state:'complete',score,historical,completed:1})).join('');
+     return [...sample.querySelectorAll('.score')].map(el=>[el.title,getComputedStyle(el).color]);
+    });
+   }finally{sample.remove();}
+  });
+  const bands=['Optional','Routine','Meaningful maintenance','High priority','Urgent'];
+  assert.equal(new Set(scoreColors.map(pair=>pair[0][1])).size,5);
+  [0,0,1,1,1,2,2,2,3,3,4,4].forEach((band,i)=>{
+   assert.equal(scoreColors[i][0][0],bands[band]);
+   assert.deepEqual(scoreColors[i][1],scoreColors[i][0]);
+  });
   await page.locator('.package-assessment summary').first().click();await page.getByText('Security repository classification merits timely review.').waitFor();
   await page.locator('.package-assessment summary').nth(1).click();await page.getByText('Next eligible scoring attempt:',{exact:false}).waitFor();
   await page.getByText('Not scheduled',{exact:true}).waitFor();
