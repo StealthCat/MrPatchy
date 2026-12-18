@@ -352,11 +352,17 @@ def collect_alerts(now=None,observing_since=None):
         file_holds=first_by_host(Quarantine.id,Quarantine.hold==True)
         process_holds=first_by_host(ProcessResponse.id,ProcessResponse.hold==True)
         publication_holds=first_by_host(Publication.id,Publication.hold==True)
-        failed_counts={};recoveries={};overdue_hosts=set()
+        failed_counts={};recoveries={};overdue_hosts=set();unpatched=set()
         for start in range(0,len(ids),500):
             chunk=ids[start:start+500]
             failed_counts.update(s.execute(select(PatchRun.host_id,func.count()).where(PatchRun.host_id.in_(chunk),PatchRun.state.in_(('failed','blocked','skipped')),PatchRun.due>now-86400).group_by(PatchRun.host_id)).all())
             for owner,job_id in s.execute(select(Job.host_id,Job.id).where(Job.host_id.in_(chunk),Job.state=='recovery_required')):recoveries.setdefault(owner,[]).append(job_id)
+            # A run older than a day still needs attention until a later run or patch completes (#3366).
+            newest=(select(PatchRun.host_id,func.max(PatchRun.due).label('due')).where(PatchRun.host_id.in_(chunk),
+                PatchRun.state.in_(('failed','blocked','skipped','interrupted','recovery_required','complete','no_updates'))).group_by(PatchRun.host_id).subquery())
+            patched=dict(s.execute(select(Job.host_id,func.max(Job.created)).where(Job.host_id.in_(chunk),Job.action=='patch',Job.state=='complete').group_by(Job.host_id)).all())
+            unpatched.update(owner for owner,due in s.execute(select(PatchRun.host_id,PatchRun.due).join(newest,(newest.c.host_id==PatchRun.host_id)&(newest.c.due==PatchRun.due))
+                .where(PatchRun.state.in_(('failed','blocked','skipped')))) if due>patched.get(owner,0))
             overdue_hosts.update(s.scalars(select(Package.host_id).where(Package.host_id.in_(chunk),Package.candidate!='',Package.available_since>0,
                 Package.available_since<now- min(cfg['deadlines'].values())*3600).distinct()))
         settings={row.key:row for row in s.scalars(select(Setting).where(Setting.key.in_([prefix+owner for owner in ids for prefix in ('agent-status:','persistence-baseline:',os_upgrade.PREFIX,'execution-scan-policy:')])))} if ids else {}
@@ -396,7 +402,8 @@ def collect_alerts(now=None,observing_since=None):
             publication=publication_holds.get(host.id)
             if publication:record(host,'publication hold','Server changes paused for replacement publication '+publication+'. Verify the published inode and retained original, review service impact or record trusted-console recovery in Security.')
             failed_runs=failed_counts.get(host.id,0)
-            if failed_runs:record(host,'scheduled patching',str(failed_runs)+' scheduled run(s) failed, were blocked, or missed their start window in the last 24 hours. Review Patch schedules and Activity.')
+            if host.id in unpatched and failed_runs:record(host,'scheduled patching',str(failed_runs)+' scheduled run(s) failed, were blocked, or missed their start window in the last 24 hours. Review Patch schedules and Activity.')
+            elif host.id in unpatched:record(host,'scheduled patching','The most recent scheduled run failed, was blocked, or missed its start window, and no later run or package update has completed. Review Patch schedules and Activity.')
             recovery=recoveries.get(host.id,[])
             if recovery:record(host,'recovery',str(len(recovery))+' operation(s) require console recovery/reconciliation. See Activity: '+', '.join(recovery[:10]))
             if host.state=='enrolling':continue

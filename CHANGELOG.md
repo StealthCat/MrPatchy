@@ -1,3 +1,7 @@
+## 1.353.8 — 2026-12-18
+
+1. [PR #3458](https://github.com/StealthCat/MrPatchy/pull/3458) — Integrates [PR #3440](https://github.com/StealthCat/MrPatchy/pull/3440) — Keep scheduled patch alerts open until a later run or patch succeeds.
+
 ## 1.353.7 — 2026-12-18
 
 1. [PR #3456](https://github.com/StealthCat/MrPatchy/pull/3456) — Integrates [PR #3442](https://github.com/StealthCat/MrPatchy/pull/3442) — Stop update scoring and AI planning after five transient failures, including checkpointed release reviews.
