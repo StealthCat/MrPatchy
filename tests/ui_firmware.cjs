@@ -22,6 +22,9 @@ module.exports=async page=>{
   await page.route(hsi,route=>{
    requests.push(route.request().method());
    return route.fulfill({json:{hsi:'HSI:1!',fwupd_version:'2.0.1',observed_at:1800000000,
+    baseline:{approved_by:'<img src=x>',approved_at:1799999999,reason:'Reviewed'},
+    review:'a'.repeat(64),reviewed_at:1800000000,comparison:{status:'drifted',requires_review:true,
+     changes:[{appstream_id:'Example',kind:'regressed',before:{status:'passed'},after:{status:'failed'}}]},
     summary:{counts:{failed:1},disclaimer:'Measurements only.'},attributes:[
      {name:'<img src=x>',appstream_id:'org.fwupd.hsi.Example',status:'failed',result:'not-enabled',rule_version:'2.0'}]}});
   });
@@ -32,6 +35,21 @@ module.exports=async page=>{
    await body.getByText('<img src=x> · failed').click();
    assert.match(await body.innerText(),/HSI:1![\s\S]*1 failed[\s\S]*Rule version · 2.0/);
    assert.deepEqual(requests,['GET']);
+   await body.getByText('Example · regressed').click();
+   assert.equal(await body.locator('.hsi-comparison img').count(),0);
+   await body.getByText('Replace baseline',{exact:true}).click();
+   await body.getByLabel('Reason for approval').fill('Reviewed change');
+   const path=hsi+'/baseline';
+   await page.route(path,route=>{
+    const r=route.request();
+    assert.equal(r.method(),'PUT');
+    assert.deepEqual(r.postDataJSON(),{review:'a'.repeat(64),reviewed_at:1800000000,reason:'Reviewed change'});
+    return route.fulfill({json:{saved:true,authorizes_change:false}});
+   });
+   try{
+    await body.getByRole('button',{name:'Confirm replacement'}).click();
+    await body.getByText(/Baseline saved/).waitFor();
+   }finally{await page.unroute(path);}
   }finally{await page.unroute(hsi);}
   await body.getByText('Catalog age at collection').click();
   assert.match(await body.innerText(),/lvfs · download · stale · 192 h/);
