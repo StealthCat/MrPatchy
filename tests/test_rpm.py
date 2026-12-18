@@ -1,5 +1,3 @@
-import base64
-import json
 import sys
 from types import SimpleNamespace
 
