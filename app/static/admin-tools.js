@@ -577,7 +577,7 @@ const AdminTools=(()=>{
    <p>${esc(data.samples)} samples · ${esc(data.buckets)} of ${esc(data.max_buckets)} hourly intervals · Last sample ${esc(when(data.last_collected))}</p>
    ${data.current?'':'<p class="notice">No current observation. Past alerts stay visible until fresh evidence clears them.</p>'}
    <div class="table-wrap"><table><thead><tr><th>Signal</th><th>Now</th><th>Low – high</th><th>Samples</th><th>Alert</th></tr></thead>
-   <tbody>${data.signals.map(s=>`<tr><td>${esc(labels[s.name]||s.name)}</td><td>${esc(value(s.value))}${typeof s.value==='number'?`<br><meter min="0" max="100" value="${esc(s.value)}" aria-label="${esc(labels[s.name])}" style="width:5rem"></meter>`:''}</td>
+   <tbody>${data.signals.map(s=>`<tr><td>${esc(labels[s.name]||s.name)}</td><td>${esc(value(s.value))}${typeof s.value==='number'?`<br><meter min="0" max="100" value="${esc(s.value)}" aria-label="${esc(labels[s.name])}" class="signal-meter"></meter>`:''}</td>
    <td>${s.summary?esc(value(s.summary.min)+' – '+value(s.summary.max)):'—'}</td>
    <td>${s.name==='clock_synchronized'?'Latest only':esc((s.summary?.coverage.with_value||0)+' / '+data.samples)}</td>
    <td>${s.level==='attention'?'<strong>Attention</strong>':s.status==='unknown'?'Unknown':s.status==='attention'?'Watching':'None'}</td></tr>`).join('')}</tbody></table></div>
@@ -608,7 +608,7 @@ const AdminTools=(()=>{
     <div class="actions"><button class="primary">Save fleet watch list</button><button type="button" data-reset>Discard edits</button></div></form></details>`;
   const output=root.querySelector('[data-results]'),status=root.querySelector('[role=status]'),form=root.querySelector('form'),check=root.querySelector('[data-check]');
   const render=d=>{
-   output.innerHTML=`<p>Last check · ${esc(when(d.checked_at))}</p>${d.items.map(i=>`<div class="notice"><code style="overflow-wrap:anywhere">${esc(i.path)}</code>
+   output.innerHTML=`<p>Last check · ${esc(when(d.checked_at))}</p>${d.items.map(i=>`<div class="notice"><code class="wrap-anywhere">${esc(i.path)}</code>
     <p><strong>${esc(i.state.replaceAll('_',' '))}</strong> · ${esc(i.reason.replaceAll('_',' '))}${i.change==='rotated'?' · Certificate rotated':''}</p>
     ${i.not_after?`<p>Expires ${esc(when(Date.parse(i.not_after)/1000))} · ${esc(i.days_remaining)} days remaining</p>`:''}
     <small>Observed ${esc(when(i.collected_at))}</small></div>`).join('')}
@@ -988,7 +988,7 @@ const AdminTools=(()=>{
   const refresh=root.querySelector('button');
   let busy=false,loaded=false,loadedAt;
   const now=asOf=>asOf+Math.floor((performance.now()-loadedAt)/1000);
-  const showEvidence=f=>`<details><summary>Detection details</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(JSON.stringify(f,null,2))}</pre></details>`;
+  const showEvidence=f=>`<details><summary>Detection details</summary><pre>${esc(JSON.stringify(f,null,2))}</pre></details>`;
   async function load(){
    if(busy)return;
    busy=refresh.disabled=true;
@@ -1019,7 +1019,7 @@ const AdminTools=(()=>{
    area.innerHTML=(rows.length?`<ul>${rows.map(record).join('')}</ul>`:'<p>No suppression records.</p>')+
     (active?'<p>Revoke the active record before creating another.</p>':!data.finding||!data.fingerprint_digest?'<p>The current detection lacks verifiable evidence.</p>':
     `<form data-create><h4>New record for this server only</h4>
-     <p><code>${esc(data.finding.path)}</code></p><p>SHA-256 <code style="overflow-wrap:anywhere">${esc(data.finding.sha256)}</code></p>
+     <p><code>${esc(data.finding.path)}</code></p><p>SHA-256 <code class="wrap-anywhere">${esc(data.finding.sha256)}</code></p>
      ${showEvidence(data.finding)}
      <label>Record owner<select name="owner" required><option value="">Choose an administrator</option>${admins.map(u=>`<option>${esc(u.username)}</option>`).join('')}</select></label>
      <label>Expires in days<input name="days" type="number" min="1" max="30" required></label>
@@ -1208,7 +1208,7 @@ const AdminTools=(()=>{
    <div id="token-selection" hidden><label>Find a server<input type="search" name="filter" autocomplete="off"></label>
     <label>Require asset group membership (optional)<select name="group_id"><option value="">No group restriction</option></select></label>
     <p class="help">Choose only members of this group. A server leaving the group loses access. New members get no access unless explicitly selected at issuance.</p>
-    <div id="token-options" style="max-height:14rem;overflow:auto;overflow-wrap:anywhere"></div>
+    <div id="token-options"></div>
     <p class="help" id="token-count" aria-live="polite"></p>
     <label class="check"><input type="checkbox" name="allow_refresh">Allow repository refresh on selected servers</label>
     <p class="help">Adds POST /api/hosts/{host_id}/actions/refresh. This queues inventory and repository checks. A unique Idempotency-Key is required per request. Revoking a token cancels its queued refresh at dispatch.</p></div>
