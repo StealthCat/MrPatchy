@@ -2841,6 +2841,14 @@ def validate(inventory,*,entry_limit=None):
         if 'dbus_service' in row:
             if row['kind']!='regular':raise ValueError('D-Bus service keys require a regular file')
             validate_dbus_service(row['dbus_service'],path)
+    if 'runit_runtime' in inventory:
+        runtime = inventory['runit_runtime']
+        if ('/etc/service' not in scope or not isinstance(runtime, dict) or not runtime
+                or runtime.keys() - {'pid1', 'service_uid'}
+                or ('pid1' in runtime and runtime['pid1'] not in ('runit', 'systemd'))
+                or ('service_uid' in runtime and (type(runtime['service_uid']) is not int
+                                                 or not 0 <= runtime['service_uid'] < 4294967295))):
+            raise ValueError('Invalid runit runtime evidence')
     if 'runit_dpkg' in inventory:
         programs = {e['path'] for e in entries if e['kind'] == 'regular' and RUNIT_PROGRAM.fullmatch(e['path'])}
         _validate_dpkg(inventory['runit_dpkg'], programs, 128, 'runit')
