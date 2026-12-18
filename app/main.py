@@ -82,7 +82,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.352.0"
+APP_VERSION = "1.353.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -2741,6 +2741,16 @@ def firmware_compliance_page(offset:Annotated[DatabaseInteger, Query(ge=0)]=0,li
     from . import firmware_evidence
     with Session() as s:
         return firmware_evidence.compliance_page(s,offset,limit)
+
+
+@app.get('/api/firmware/compliance/fleet')
+def firmware_compliance_fleet(user=Depends(admin_user)):
+    from . import firmware_evidence
+    with Session() as s:
+        try:
+            return firmware_evidence.compliance_fleet(s)
+        except ValueError as error:
+            raise HTTPException(422,str(error)) from error
 
 
 @app.get('/api/firmware/inventory')

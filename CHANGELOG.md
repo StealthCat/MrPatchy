@@ -1,3 +1,7 @@
+## 1.353.0 — 2026-12-18
+
+1. [PR #3413](https://github.com/StealthCat/MrPatchy/pull/3413) — Review and export fleet firmware compliance from one database snapshot.
+
 ## 1.352.0 — 2026-12-18
 
 1. [PR #3411](https://github.com/StealthCat/MrPatchy/pull/3411) — Edit firmware channels, deferrals and exclusions with explicit inheritance.

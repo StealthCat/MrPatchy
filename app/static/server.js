@@ -9,6 +9,7 @@ async function fleetFirmware(offset=0){
   body.innerHTML=`<section class="firmware-inventory">
    <p class="help">Active servers · Saved snapshots only. Collect contacts one server and saves its device list and cached offers. Daily collection checks cached offers after a successful full poll, at most once every 24 hours. Neither action refreshes catalogs or installs firmware.</p>
    <button type="button" id="firmware-assess" ${page.items.length?'':'disabled'}>Check policy on this page</button>
+   <button type="button" id="firmware-check-all">Check entire fleet</button>
    <button type="button" id="firmware-rules">Manage policies</button>
    <div id="firmware-assessment" role="status"></div>
    <div id="firmware-rows"></div>
@@ -17,46 +18,51 @@ async function fleetFirmware(offset=0){
   const rows=body.querySelector('#firmware-rows');
   body.querySelector('#firmware-rules').onclick=()=>firmwarePolicies(page,offset);
   const assess=body.querySelector('#firmware-assess'),output=body.querySelector('#firmware-assessment');
-  assess.onclick=async()=>{
-   assess.disabled=true;output.textContent='Checking saved inventory…';
+  const all=body.querySelector('#firmware-check-all');
+  assess.onclick=()=>check(false);
+  all.onclick=()=>check(true);
+  async function check(fleet){
+   all.disabled=assess.disabled=true;output.textContent=fleet?'Checking all active servers…':'Checking saved inventory…';
    try{
-    const url='/firmware/compliance?limit=20&offset='+offset;
+    const url=fleet?'/firmware/compliance/fleet':'/firmware/compliance?limit=20&offset='+offset;
     const report=await api(url);
     if(!request.active()||!output.isConnected)return;
-    if(report.items.length!==page.items.length||report.items.some((r,i)=>r.host_id!==page.items[i].host_id)){
+    if(!fleet&&(report.items.length!==page.items.length||report.items.some((r,i)=>r.host_id!==page.items[i].host_id))){
      output.textContent='The server list changed. Reopen Fleet firmware to check the current page.';
      return;
     }
     const label=value=>esc(value.replaceAll('_',' '));
     const counts=values=>Object.entries(values).filter(([,n])=>n).map(([key,n])=>esc(String(n))+' '+label(key)).join(' · ')||'None assessed';
     output.innerHTML=`<section class="card"><h3>Policy check · ${date(report.evaluated_at)}</h3>
-     <p>${report.coverage.reported} of ${report.coverage.expected} servers assessed on this page. Unassessed servers count as unknown.</p>
+     <p>${report.coverage.reported} of ${report.coverage.expected} servers assessed ${fleet?'across the fleet':'on this page'}. Unassessed servers count as unknown.</p>
      <p>Servers · ${counts(report.host_counts)}</p><p>Devices · ${counts(report.device_counts)}</p>
      <p class="help">Uses saved versions and current policies. Review class-specific rules in View saved. This check grants no permission to install firmware.</p>
-     <button data-export-policy>Download page as JSON</button>
-     <p class="help">Includes server names, IDs and policy results for this page only.</p>
+     <button data-export-policy>Download ${fleet?'fleet':'page'} as JSON</button>
+     <p class="help">Includes server names, IDs and policy results for ${fleet?'every active server':'this page only'}.</p>
      <p role="status" data-export-message></p>
-     ${report.items.map(r=>`<details><summary>${esc(r.name)} · ${label(r.category)}</summary>
+     ${fleet&&report.items.length>20?'<p>Showing the first 20 servers. Download the fleet report for all results.</p>':''}
+     ${report.items.slice(0,20).map(r=>`<details><summary>${esc(r.name)} · ${label(r.category)}</summary>
       ${r.reason?'<p>'+label(r.reason)+'</p>':''}
       ${r.collected?'<p>Observed · '+date(r.collected)+'</p>':''}
       <p>Devices · ${counts(r.device_counts)}</p></details>`).join('')}</section>`;
     const download=output.querySelector('[data-export-policy]'),message=output.querySelector('[data-export-message]');
     download.onclick=async()=>{
-     download.disabled=true;message.textContent='Checking the current page…';
+     download.disabled=true;message.textContent=fleet?'Rechecking fleet evidence…':'Checking the current page…';
      try{
       const fresh=await api(url);
       if(!request.active()||!download.isConnected)return;
-      if(!report.page_revision||fresh.page_revision!==report.page_revision){
-       message.textContent='The policy or server evidence changed. Check this page again before downloading.';
+      const key=fleet?'fleet_revision':'page_revision';
+      if(!report[key]||fresh[key]!==report[key]){
+       message.textContent='The policy or server evidence changed. Run the check again before downloading.';
        return;
       }
-      PatchyUI.downloadReport(fresh,'mrpatchy-firmware-offset-'+offset+'-'+Math.floor(fresh.evaluated_at)+'.json');
+      PatchyUI.downloadReport(fresh,'mrpatchy-firmware-'+(fleet?'fleet':'offset-'+offset)+'-'+Math.floor(fresh.evaluated_at)+'.json');
       message.textContent='Download requested.';
      }catch(error){if(request.active())message.textContent='Unable to export. Check this page again.';}
      finally{download.disabled=false;}
     };
    }catch(error){if(request.active())output.textContent=error.message;}
-   finally{assess.disabled=false;}
+   finally{all.disabled=false;assess.disabled=!page.items.length;}
   };
   if(!page.items.length)rows.textContent='No active servers on this page.';
   for(const item of page.items){

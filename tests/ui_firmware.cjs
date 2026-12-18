@@ -345,6 +345,22 @@ module.exports=async page=>{
    await exportPage.click();
    await assessment.getByText(/evidence changed/).waitFor();
   }finally{await page.unroute(policyPath,changed);}
+  await body.getByText('Check entire fleet',{exact:true}).click();
+  await assessment.getByText(/servers assessed across the fleet/).waitFor();
+  const exportFleet=assessment.getByRole('button',{name:'Download fleet as JSON'});
+  const [whole]=await Promise.all([page.waitForEvent('download'),exportFleet.click()]);
+  assert.match(whole.suggestedFilename(),/^mrpatchy-firmware-fleet-\d+\.json$/);
+  const fleetData=JSON.parse(await require('node:fs/promises').readFile(await whole.path(),'utf8'));
+  assert.equal(fleetData.format,'mrpatchy.firmware-compliance-fleet.v1');
+  assert.equal(fleetData.authorizes_firmware_operation,false);
+  assert.equal(fleetData.items.length,fleetData.coverage.expected);
+  const allPath='**/api/firmware/compliance/fleet';
+  const staleFleet=route=>route.fulfill({json:{...fleetData,fleet_revision:'different'}});
+  await page.route(allPath,staleFleet);
+  try{
+   await exportFleet.click();
+   await assessment.getByText(/evidence changed/).waitFor();
+  }finally{await page.unroute(allPath,staleFleet);}
   assert.equal(calls,2);
   const changes=[],schedule='**/api/hosts/*/firmware/daily';
   await page.route(schedule,route=>{
