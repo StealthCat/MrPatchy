@@ -159,3 +159,46 @@ def test_comparison_summary_limits_changes_and_prioritizes_regressions(admin, li
     entry, = read(admin)['history']
     assert entry['total_changes'] == 25 and len(entry['changes']) == 20
     assert entry['changes'][0]['kind'] == 'regressed'
+
+
+def test_exception_review_lifecycle(admin, live, monkeypatch):
+    from app import main
+    url = URL + '/exceptions'
+    assert admin.put(URL + '/baseline', json=approval(read(admin))).status_code == 200
+    item = live['payload']['SecurityAttributes'][0]
+    name = item['AppstreamId']
+    request = dict(attribute=name, action='request', days=2)
+    assert admin.post(url, json={**approval(read(admin)), **request}).status_code == 409
+    item.update(Flags=[], HsiResult='not-enabled')
+    data = {**approval(read(admin)), **request}
+    assert admin.post(url, json=dict(data, days=181)).status_code == 422
+    assert admin.post(url, json=data).json() == {'saved': True, 'authorizes_change': False}
+    assert admin.post(url, json=data).status_code == 409
+    pending = read(admin)
+    assert pending['exceptions'][0]['state'] == 'pending'
+    approve = dict(**approval(pending), attribute=name, action='approve')
+    assert admin.post(url, json=approve).status_code == 422
+    monkeypatch.setitem(main.app.dependency_overrides, main.admin_user, lambda: {'username': 'reviewer'})
+    previous = item.copy()
+    item['Version'] = '3.2'
+    assert admin.post(url, json=approve).status_code == 409
+    assert read(admin)['exceptions'][0]['state'] == 'reassess'
+    assert admin.post(url, json={**approve, **approval(read(admin))}).status_code == 409
+    item.clear()
+    item.update(previous)
+    assert admin.post(url, json={**approve, **approval(read(admin))}).status_code == 200
+    approved = read(admin)
+    exception = approved['exceptions'][0]
+    assert exception['state'] == 'excepted' and exception['reviewer'] == 'reviewer'
+    assert approved['comparison']['counts']['regressed'] == 1
+    assert approved['comparison']['requires_review']
+    item['Version'] = '4.2'
+    assert read(admin)['exceptions'][0]['state'] == 'reassess'
+    with Session() as session:
+        from app.firmware_security_review import _disposition
+        entry = session.get(Setting, 'firmware-hsi:fw-host').value['exceptions'][0]
+        assert _disposition(entry, approved, exception['expires_at']) == 'expired'
+    remove = dict(**approval(read(admin)), attribute=name, action='remove')
+    assert admin.post(url, json=remove).status_code == 200
+    assert read(admin)['exceptions'] == []
+    assert admin.post(url, json=remove).status_code == 409

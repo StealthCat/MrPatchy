@@ -136,6 +136,27 @@ function securityHistory(history){
   </details>`).join('')}</details>`;
 }
 
+function securityExceptions(report){
+ if(!report.baseline||!report.exceptions)return '';
+ const entries=report.exceptions,failed=report.attributes.filter(a=>a.status==='failed'&&!entries.some(i=>i.attribute===a.appstream_id));
+ if(!entries.length&&!failed.length)return '';
+ const states={pending:'Awaiting a second administrator',excepted:'Approved exception',expired:'Expired',reassess:'Reading changed',unavailable:'Cannot verify',not_yet_valid:'Not yet valid'};
+ const reason='<label>Reason<input name="reason" maxlength="240" required autocomplete="off"></label>';
+ const submit=(value,label)=>`<button type="submit" value="${value}">${label}</button>`;
+ return `<details><summary>Security exceptions · ${entries.length}</summary>
+  <p>Exceptions apply to one failed reading on this baseline. They leave failure counts unchanged and never authorize a fix. Replacing the baseline clears them.</p>
+  ${entries.map(i=>`<details><summary>${esc(i.attribute)} · ${esc(states[i.state]||'Unknown')}</summary>
+   <p>Requested by ${esc(i.owner)} · Expires ${date(i.expires_at)}<br>${esc(i.reason)}</p>
+   ${i.reviewer?'<p>Reviewed by '+esc(i.reviewer)+'</p>':''}
+   ${report.review?`<form data-hsi-exception><input type="hidden" name="attribute" value="${esc(i.attribute)}">${reason}
+    ${i.state==='pending'?submit('approve','Approve exception'):''}${submit('remove','Remove exception')}<p role="status"></p></form>`:''}</details>`).join('')}
+  ${failed.length&&report.review?`<form data-hsi-exception>
+   <p>A different administrator must approve the request. Expiry counts from today.</p>
+   <label>Failed attribute<select name="attribute">${failed.map(a=>`<option>${esc(a.appstream_id)}</option>`).join('')}</select></label>
+   <label>Days until expiry<input type="number" name="days" required min="1" max="180" value="7"></label>
+   ${reason}${submit('request','Request exception')}<p role="status"></p></form>`:''}</details>`;
+}
+
 function securityBaseline(report){
  const diff=report.comparison,baseline=report.baseline;
  if(!diff)return '';
@@ -150,6 +171,7 @@ function securityBaseline(report){
   ${changes.map(c=>`<details><summary>${esc(c.appstream_id)} · ${esc(c.kind==='unchanged'?'result changed':c.kind.replaceAll('_',' '))}</summary>
    <p>Approved · ${summary(c.before)}<br>Current · ${summary(c.after)}</p>${c.rule_changed?'<p>Measurement rules changed.</p>':''}</details>`).join('')}
   ${securityHistory(report.history)}
+  ${securityExceptions(report)}
   ${report.review&&baseline?`<details><summary>Record comparison</summary>
    <p>Save a summary against the current baseline without replacing it.</p>
    <form data-hsi-record><label>Comparison note<input name="reason" required maxlength="240" autocomplete="off"></label>
@@ -180,7 +202,7 @@ async function showFirmwareSecurity(button,host,request){
     <p>${esc(attr.appstream_id)} · Level ${esc(attr.hsi_level??'unknown')}</p>
     <p>Reported · ${esc(attr.result||'unknown')} · Expected · ${esc(attr.result_success||'unknown')}</p>
     <p>Plugin · ${esc(attr.plugin||'unknown')} · Rule version · ${esc(attr.rule_version||'unknown')}</p></details>`).join('')}`;
-  for(const form of output.querySelectorAll('[data-hsi-approval],[data-hsi-record]'))form.onsubmit=async event=>{
+  for(const form of output.querySelectorAll('[data-hsi-approval],[data-hsi-record],[data-hsi-exception]'))form.onsubmit=async event=>{
    const record=form.hasAttribute('data-hsi-record');
    event.preventDefault();
    const submit=form.querySelector('button'),status=form.querySelector('[role=status]');
@@ -188,6 +210,13 @@ async function showFirmwareSecurity(button,host,request){
    button.disabled=submit.disabled=true;status.textContent='Checking the server again…';
    try{
     const url='/hosts/'+encodeURIComponent(host.id)+'/firmware/security/';
+    if(form.hasAttribute('data-hsi-exception')){
+     const values=Object.fromEntries(new FormData(form));
+     if(values.days)values.days=Number(values.days);
+     await api(url+'exceptions','POST',{...values,action:event.submitter.value,review:report.review,reviewed_at:report.reviewed_at});
+     if(request.active()&&form.isConnected)output.textContent='Exception review saved. Read security attributes again to see the current status.';
+     return;
+    }
     await api(url+(record?'comparisons':'baseline'),record?'POST':'PUT',{
      review:report.review,reviewed_at:report.reviewed_at,reason:form.elements.reason.value
     });
