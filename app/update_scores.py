@@ -38,7 +38,8 @@ class UpdateScore(Base):
     next_at: Mapped[float]=mapped_column(Double,default=0,server_default='0')
     completed: Mapped[float]=mapped_column(Double,default=0)
     run_id: Mapped[str]=mapped_column(String(36),default='')
-    # Model/key signature a non-transient failure blocked this score under.
+    # Model/key signature a non-transient failure blocked this score under. While a
+    # score is deferred it holds 'transient:N', the transient failures so far (#3431).
     configuration: Mapped[str]=mapped_column(String(64),default='',server_default='')
 
 
@@ -54,6 +55,23 @@ MODEL_REFUSAL_EXPLANATION=('The AI model declined to score these package updates
 TOKEN_BUDGET_EXPLANATION=('The AI model used its whole response token budget before finishing these update scores. '
     'The request was sent and may be billed. Select a model that completes within Mr Patchy\'s scoring budget. '
     'Changing the API key does not help.')
+
+
+# Timeouts are transient but happen after transmission, so repeating them without a
+# bound keeps sending possibly billed requests (#3431). Triage stops the same way.
+TRANSIENT_LIMIT_EXPLANATION=('Update scoring stopped after '+str(ai_retry.MAX_ATTEMPTS)+' transient provider failures in a row. '
+    'Requests may have been sent and billed. Check the provider status and the selected model, then use Retry blocked scores.')
+
+
+TRANSIENT_PREFIX='transient:'
+
+
+def transient_count(row):
+    """Transient failures recorded on a deferred score; anything else counts as none."""
+    value=row.configuration or ''
+    if row.state!='deferred' or not value.startswith(TRANSIENT_PREFIX):return 0
+    count=value[len(TRANSIENT_PREFIX):]
+    return int(count) if count.isascii() and count.isdigit() and len(count)<=2 else 0
 
 
 def over_cap(error):
@@ -526,6 +544,7 @@ def run_one(*, group=None):
             host_ids = set()
             batch=[]
             availability=[]
+            transient_attempts=0
             for package,host,key,row,deferred,run_live in scoring_candidates(s):
                 if group is not None and host.id in group.active_hosts:
                     continue
@@ -543,6 +562,8 @@ def run_one(*, group=None):
                 if not row:
                     row=UpdateScore(id=key,host_id=host.id,name=package.name,installed=package.installed,candidate=package.candidate);s.add(row)
                 host_ids.add(host.id)
+                # Only an uninterrupted run of deferrals carries its transient count forward.
+                transient_attempts=max(transient_attempts,transient_count(row))
                 # A stopped worker may leave this attempt without a run link.
                 # It is eligible at the normal retry time and only runs after linkage.
                 row.state='pending';row.attempted=now;row.next_at=0;row.model=model;row.score=None;row.configuration=''
@@ -596,14 +617,19 @@ def run_one(*, group=None):
             exceeded=over_cap(error)
             deferred=(exceeded is None and isinstance(delay,(int,float)) and math.isfinite(delay) and delay>0 and
                 (error.policy_wait or error.transient))
+            if deferred and error.transient and not error.policy_wait:transient_attempts+=1
+            exhausted=deferred and transient_attempts>=ai_retry.MAX_ATTEMPTS
+            if exhausted:deferred=False
             next_at = ai.defer_until(error) if deferred else 0
-            blocked=exceeded is not None or (not deferred and blocked_by(error))
+            blocked=exhausted or exceeded is not None or (not deferred and blocked_by(error))
             with Session() as s:
                 # Only rows still owned by this exact attempt take its outcome.
                 _write_owned(s, ids, now, linked_run,
                     state='deferred' if deferred else 'blocked' if blocked else 'error', next_at=next_at,
-                    configuration=signature if blocked else '',
+                    configuration=(signature if blocked else
+                        TRANSIENT_PREFIX+str(transient_attempts) if deferred and transient_attempts else ''),
                     explanation=(deferred_explanation(error) if deferred else
+                        TRANSIENT_LIMIT_EXPLANATION+BLOCKED_SUFFIX if exhausted else
                         over_cap_explanation(*exceeded) if exceeded is not None else
                         blocked_explanation(error) if blocked else
                         str(error)[:2000] if isinstance(error, RouteBlocked) else ai_runs.safe_error(error)))
