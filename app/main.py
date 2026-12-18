@@ -2743,6 +2743,16 @@ def firmware_compliance_page(offset:Annotated[DatabaseInteger, Query(ge=0)]=0,li
         return firmware_evidence.compliance_page(s,offset,limit)
 
 
+@app.get('/api/firmware/compliance/fleet')
+def firmware_compliance_fleet(user=Depends(admin_user)):
+    from . import firmware_evidence
+    with Session() as s:
+        try:
+            return firmware_evidence.compliance_fleet(s)
+        except ValueError as error:
+            raise HTTPException(422,str(error)) from error
+
+
 @app.get('/api/firmware/inventory')
 def firmware_fleet(offset:Annotated[DatabaseInteger, Query(ge=0)]=0,limit:int=Query(25,ge=1,le=100),user=Depends(admin_user)):
     from . import firmware_evidence

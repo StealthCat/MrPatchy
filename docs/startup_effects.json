@@ -335,7 +335,7 @@
     },
     {
       "location": "app/main.py:<module>",
-      "sha256": "fcfc2156162c640ed4d8bd7706e55c0b0cb6b4c6b86200944107c5d9fe931705",
+      "sha256": "9869dffe362c0f5821aa450f35afd0b828465388a2eb986aa80f8d366757b85d",
       "roles": [
         "controller"
       ],

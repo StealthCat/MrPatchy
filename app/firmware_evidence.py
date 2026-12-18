@@ -324,10 +324,60 @@ def snapshot(session, host):
     return result
 
 
-def compliance_page(session, offset, limit):
+def compliance_fleet(session):
+    """Fold bounded pages within one fresh, repeatable transaction and one evaluation time."""
+    from . import firmware_compliance as compliance
+
+    if session.in_transaction():
+        raise ValueError('Use a fresh session for the fleet snapshot.')
+    dialect = session.get_bind().dialect.name
+    if dialect == 'sqlite':
+        connection = session.connection()
+        if not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql('BEGIN')
+    elif dialect in ('mysql', 'mariadb'):
+        session.connection(execution_options={'isolation_level': 'REPEATABLE READ'})
+    else:
+        raise ValueError('A consistent firmware report requires SQLite or MySQL.')
+
+    now = time.time()
+    deadline = time.monotonic() + 30
+    items, revisions = [], []
+    result = compliance.fleet_report([], [])
+    result.update(format='mrpatchy.firmware-compliance-fleet.v1', evaluated_at=now, items=items)
+    coverage = result['coverage']
+    while True:
+        limit = min(20, compliance.MAX_HOSTS - len(items))
+        if limit < 1:
+            raise ValueError('The active fleet exceeds the firmware report size limit. Use page reports.')
+        page = compliance_page(session, len(items), limit, evaluated_at=now)
+        if time.monotonic() > deadline:
+            raise ValueError('The fleet check exceeded 30 seconds. No partial report was generated.')
+        if result.setdefault('policy_revision', page['policy_revision']) != page['policy_revision']:
+            raise ValueError('Policy changed during the report. Check again.')
+        revisions.append(page['page_revision'])
+        items.extend(page['items'])
+        for field in ('host_counts', 'device_counts'):
+            for category, count in page[field].items():
+                result[field][category] += count
+        for key in ('expected', 'reported', 'malformed'):
+            coverage[key] += page['coverage'][key]
+        for key in ('missing', 'duplicates', 'unexpected'):
+            coverage[key].extend(page['coverage'][key])
+        if not page['complete']:
+            result.update(complete=False, reason='coverage_gaps')
+        if not page['more']:
+            break
+        if len(page['items']) != limit:
+            raise ValueError('Firmware report page is incomplete. Check again.')
+    result['fleet_revision'] = hashlib.sha256(json.dumps(revisions).encode()).hexdigest()
+    return result
+
+
+def compliance_page(session, offset, limit, *, evaluated_at=None):
     """One saved-inventory page. Never infer a class or carry stale devices into totals."""
     from . import firmware_compliance as compliance, firmware_policy_store as store
-    now = time.time()
+    now = time.time() if evaluated_at is None else evaluated_at
     revision = store.revision(session)
     try:
         layers = store.load(session)
