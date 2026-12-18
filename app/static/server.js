@@ -8,10 +8,35 @@ async function fleetFirmware(offset=0){
   if(!request.active()||!$('#modal').open)return;
   body.innerHTML=`<section class="firmware-inventory">
    <p class="help">Active servers · Saved snapshots only. Collect contacts one server and saves its device list and cached offers. Daily collection checks cached offers after a successful full poll, at most once every 24 hours. Neither action refreshes catalogs or installs firmware.</p>
+   <button type="button" id="firmware-assess" ${page.items.length?'':'disabled'}>Check policy on this page</button>
+   <div id="firmware-assessment" role="status"></div>
    <div id="firmware-rows"></div>
    <div class="actions"><button id="firmware-prev" ${offset?'':'disabled'}>Previous</button>
    <span>Page ${offset/20+1}</span><button id="firmware-next" ${page.more?'':'disabled'}>Next</button></div></section>`;
   const rows=body.querySelector('#firmware-rows');
+  const assess=body.querySelector('#firmware-assess'),output=body.querySelector('#firmware-assessment');
+  assess.onclick=async()=>{
+   assess.disabled=true;output.textContent='Checking saved inventory…';
+   try{
+    const report=await api('/firmware/compliance?limit=20&offset='+offset);
+    if(!request.active()||!output.isConnected)return;
+    if(report.items.length!==page.items.length||report.items.some((r,i)=>r.host_id!==page.items[i].host_id)){
+     output.textContent='The server list changed. Reopen Fleet firmware to check the current page.';
+     return;
+    }
+    const label=value=>esc(value.replaceAll('_',' '));
+    const counts=values=>Object.entries(values).filter(([,n])=>n).map(([key,n])=>esc(String(n))+' '+label(key)).join(' · ')||'None assessed';
+    output.innerHTML=`<section class="card"><h3>Policy check · ${date(report.evaluated_at)}</h3>
+     <p>${report.coverage.reported} of ${report.coverage.expected} servers assessed on this page. Unassessed servers count as unknown.</p>
+     <p>Servers · ${counts(report.host_counts)}</p><p>Devices · ${counts(report.device_counts)}</p>
+     <p class="help">Uses saved versions and current policies. Review class-specific rules in View saved. This check grants no permission to install firmware.</p>
+     ${report.items.map(r=>`<details><summary>${esc(r.name)} · ${label(r.category)}</summary>
+      ${r.reason?'<p>'+label(r.reason)+'</p>':''}
+      ${r.collected?'<p>Observed · '+date(r.collected)+'</p>':''}
+      <p>Devices · ${counts(r.device_counts)}</p></details>`).join('')}</section>`;
+   }catch(error){if(request.active())output.textContent=error.message;}
+   finally{assess.disabled=false;}
+  };
   if(!page.items.length)rows.textContent='No active servers on this page.';
   for(const item of page.items){
    const row=document.createElement('article'),stats=item.summary.statuses||{};
