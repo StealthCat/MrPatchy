@@ -302,6 +302,22 @@ async function serverFirmware(host,saved=null,offset=0){
   function reference(id){
    return /^CVE-[0-9]{4}-[0-9]{4,7}$/.test(id)?'<a href="https://nvd.nist.gov/vuln/detail/'+encodeURIComponent(id)+'" target="_blank" rel="noopener noreferrer">'+esc(id)+'</a>':esc(id);
   }
+  function firmwareAdvisories(){
+   if(saved)return '';
+   const report=result.advisories;
+   if(!report)return '<p class="help">Advisory assessment unavailable. Verify the current server helper and check both device and update listings.</p>';
+   const states={fixed_installed:'Fix version reached',exposed_fix_available:'Fix offered',exposed_fix_blocked:'Fix blocked',exposed_fix_not_offered:'Fix not offered',unknown:'Unknown'};
+   const coverage={published:'Published references',unknown:'Unknown coverage',no_provider_coverage:'No provider coverage',no_published_advisories:'No published references',no_release_metadata:'No release metadata'};
+   return `<details class="firmware-advisories"><summary>Firmware advisories · ${report.complete?'Listings assessed':'Partial assessment'}</summary>
+    <p class="help">${esc(report.disclaimer)} Catalog freshness is unverified.</p>
+    ${report.devices.map(d=>`<details><summary>${esc(d.name||d.device_id||'Unknown device')} · ${esc(coverage[d.coverage]||'Unknown')} (${d.references.length})</summary>
+     <p>Installed · ${esc(d.version||'Unknown')}</p>
+     ${d.partial?'<p>Incomplete evidence. Unverified or rejected identifiers cannot establish a fix.</p>':''}
+     ${d.omitted?'<p>Additional references omitted · '+esc(String(d.omitted))+'</p>':''}
+     ${d.references.map(r=>`<p>${reference(r.id)} · ${esc(states[r.state]||'Unknown')}
+      ${r.fixed_in?'<br>Fixed in '+esc(r.fixed_in)+' · '+esc(r.remote||'Unknown source'):''}
+      ${r.reason?'<br>'+esc(r.reason):''}</p>`).join('')}</details>`).join('')}</details>`;
+  }
   function release(r){
    return `<li><strong>${esc(r.version)}</strong> · ${esc(r.remote||'Unknown source')} · ${esc(r.urgency||'Unknown')} urgency
     ${r.requires_reboot?' · Reboot required':''}
@@ -309,7 +325,7 @@ async function serverFirmware(host,saved=null,offset=0){
     <details><summary>Release details</summary>
     <p>Release ID ${esc(r.release_id||'unknown')} · Branch ${esc(r.branch||'unknown')} · Protocol ${esc(r.protocol||'unknown')}</p>
     ${r.notes?'<p>Release notes · '+esc(r.notes)+'</p>':''}
-    ${r.issues?.length?'<p>Provider references · '+r.issues.map(reference).join(', ')+'</p>':''}
+    ${r.issues?.length?'<p>Release references · '+r.issues.map(id=>r.flags.includes('trusted-metadata')?reference(id):esc(id)+' (unverified)').join(', ')+'</p>':''}
     ${r.update_message?'<p>Update instructions · '+esc(r.update_message)+'</p>':''}
     ${r.detach_caption?'<p>Device instructions · '+esc(r.detach_caption)+'</p>':''}
     ${r.battery_threshold?'<p>Minimum battery · '+esc(r.battery_threshold)+'%</p>':''}
@@ -430,6 +446,7 @@ async function serverFirmware(host,saved=null,offset=0){
    ${observationChanges()}
    ${catalogs()}
    ${operationChecks()}
+   ${firmwareAdvisories()}
    ${result.missing_since_previous?.length?'<details><summary>Missing since previous observation ('+result.missing_since_previous.length+')</summary><p>'+esc(result.missing_since_previous.join(', '))+'</p></details>':''}
    ${problems.length?'<p class="notice">'+esc(problems.join(' · '))+'. Check fwupd availability and permissions on this server.</p>':''}
    ${devices.length?'<p>'+devices.length+' devices · '+count+' with available updates</p>':'<p>No devices reported.</p>'}

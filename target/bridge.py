@@ -2037,7 +2037,7 @@ FIRMWARE_LIMIT=4_000_000
 FIRMWARE_COMMANDS={'devices':('get-devices','--json'),'updates':('get-updates','--json','--no-metadata-check')}
 # Public fields only: serials, instance IDs, URIs and every other provider field stay on
 # the target. Names match fwupd JSON and what firmware_inventory.normalize_* reads.
-FIRMWARE_DEVICE_TEXT=('DeviceId','Name','Vendor','Plugin','Version','VersionFormat','VersionLowest','ParentDeviceId')
+FIRMWARE_DEVICE_TEXT=('DeviceId','Name','Vendor','Plugin','Version','VersionFormat','VersionLowest','ParentDeviceId','Branch')
 FIRMWARE_DEVICE_LISTS=(('Guid',32),('Flags',64),('Problems',32),('Protocol',16))
 FIRMWARE_RELEASE_TEXT=('ReleaseId','Protocol','Version','Summary','RemoteId','Remote','Branch','Urgency')
 FIRMWARE_RELEASE_LISTS=(('Checksum',8),('Flags',64),('TrustFlags',64))
@@ -2078,9 +2078,13 @@ def firmware_release_details(raw):
     return result
 
 
-def firmware_listing_in_bounds(rows):
+def firmware_listing_in_bounds(rows, *, projecting=False):
     """Never shorten correlation keys or drop restrictions during projection."""
     def fits(row, keys, lists):
+        # Projection would erase an invalid branch and imply the default branch.
+        # Raw advisory analysis retains malformed evidence as an unknown result.
+        if projecting and row.get('Branch') is not None and (
+                not isinstance(row['Branch'],str) or not row['Branch'].strip()):return False
         for key in keys:
             value=row.get(key)
             if isinstance(value,str) and len(value)>FIRMWARE_TEXT:return False
@@ -2093,7 +2097,7 @@ def firmware_listing_in_bounds(rows):
         return True
 
     for row in rows:
-        if not fits(row,('DeviceId','ParentDeviceId','Plugin','Vendor','Version','VersionFormat','VersionLowest'),
+        if not fits(row,('DeviceId','ParentDeviceId','Plugin','Vendor','Version','VersionFormat','VersionLowest','Branch'),
                     FIRMWARE_DEVICE_LISTS):return False
         releases=row.get('Releases')
         if not isinstance(releases,list):continue  # handled as malformed by the device classifier
@@ -2200,7 +2204,7 @@ def _firmware_section(binary,kind):
         return {'status':'output_limit','exit_code':code,'payload':None}
     if any(not isinstance(row,dict) for row in payload['Devices']):
         return {'status':'malformed_output','exit_code':code,'payload':None}
-    if not firmware_listing_in_bounds(payload['Devices']):
+    if not firmware_listing_in_bounds(payload['Devices'],projecting=True):
         return {'status':'malformed_output','exit_code':code,'payload':None}
     return {'status':'ok','exit_code':code,'payload':_firmware_project(payload)}
 
@@ -2458,6 +2462,7 @@ def firmware_inventory(*,passive=False):
     report['devices']=_firmware_section(binary,'devices')
     # Updates are only meaningful for a device list the target actually produced.
     if report['devices']['status']=='ok':
+        report['advisory_branches']=True
         report['updates']=_firmware_section(binary,'updates')
         report['runtime']=_firmware_runtime(binary)
         remotes=_firmware_json([binary,'get-remotes','--json'])

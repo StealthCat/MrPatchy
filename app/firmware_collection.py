@@ -232,7 +232,7 @@ def _operation_checks(devices, updates, classification):
     return {'version': 1, 'operations': checks}
 
 
-def summarize(report: Any, *, now: float | None = None) -> dict[str, Any]:
+def summarize(report: Any, *, now: float | None = None, advisories: bool = False) -> dict[str, Any]:
     """Classify one live bridge report. ``observed_at`` is the controller's receipt
     time, so a skewed target clock cannot make the result look fresh."""
     now = time.time() if now is None else now
@@ -250,14 +250,36 @@ def summarize(report: Any, *, now: float | None = None) -> dict[str, Any]:
     status = 'missing_tool' if tool_present is False else devices['status']
     if collected and updates['status'] == 'ok' and not _consistent(devices['payload'], updates['payload']):
         updates = {**updates, 'status': 'inconsistent'}
-    classification = firmware_inventory.classify_collection({
+    evidence = {
         'tool_present': tool_present is not False,
         'exit_code': 0 if collected else (devices['exit_code'] or 1),
         'devices': devices['payload'],
         'updates': updates['payload'] if collected and updates['status'] == 'ok' else None,
         'observed_at': now,
         'error': None if collected else 'collection ' + status + ': ' + REASONS.get(status, 'failed'),
-    }, now=now)
+    }
+    classification = firmware_inventory.classify_collection(evidence, now=now)
+    assessment = {}
+    if advisories:
+        from . import firmware_advisories
+        assessment['advisories'] = None
+        if collected and report.get('advisory_branches') is True and updates['status'] == 'ok':
+            active = {row['DeviceId']: row.get('Branch') for row in evidence['devices']['Devices']}
+            if all(row.get('Branch') == active.get(row['DeviceId']) for row in evidence['updates']['Devices']):
+                result = firmware_advisories.evaluate(evidence, now=now)
+                # Bound the interactive report independently of the provider response.
+                remaining = 256
+                for item in result['devices']:
+                    item['unverified_count'] = len(item.pop('unverified_references'))
+                    refs = item['references']
+                    if len(refs) > remaining:
+                        item['partial'] = True
+                        result['complete'] = False
+                        item['omitted'] = len(refs) - remaining
+                        del refs[remaining:]
+                    remaining -= len(refs)
+                result['summary']['exposed_references'] = result['summary']['exposed_references'][:256]
+                assessment['advisories'] = result
     if collected:
         _relationships(classification['devices'], devices['payload']['Devices'])
     checks = _operation_checks(devices, updates, classification)
@@ -287,6 +309,7 @@ def summarize(report: Any, *, now: float | None = None) -> dict[str, Any]:
             'updates_reason': None if updates['status'] == 'ok' else REASONS.get(updates['status'], REASONS['failed']),
         },
         'classification': classification,
+        **assessment,
         'operation_checks': checks,
         'capabilities': firmware_inventory.provider_capabilities('fwupd'),
     }

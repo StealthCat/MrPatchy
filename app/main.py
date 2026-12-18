@@ -2895,7 +2895,7 @@ def firmware_inventory_collect(host_id:str,user=Depends(admin_user)):
         try:report=ssh.call(h,dict(firmware_collection.REQUEST),timeout=firmware_collection.TIMEOUT,lifecycle_blocking=False)
         except (host_lifecycle.Busy,host_lifecycle.Inactive):raise
         except Exception:raise HTTPException(502,'Firmware inventory collection failed. Check the connection and server helper version.') from None
-    return firmware_collection.summarize(report)
+    return firmware_collection.summarize(report,advisories=True)
 
 class RepositoryAccess(BaseModel):
     credentials:list[dict[str,str]]=Field(default_factory=list,max_length=50)
