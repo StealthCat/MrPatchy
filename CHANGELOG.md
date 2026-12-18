@@ -1,3 +1,7 @@
+## 1.325.1 — 2026-12-17
+
+1. [PR #3311](https://github.com/StealthCat/MrPatchy/pull/3311) — Keep collecting after a full spool also prevents saving the diagnostic file.
+
 ## 1.325.0 — 2026-12-17
 
 1. [PR #3287](https://github.com/StealthCat/MrPatchy/pull/3287) — Show Ubuntu interim upgrades, require a matching stable offer and group server actions in the header.
