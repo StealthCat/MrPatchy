@@ -209,7 +209,8 @@ def admit(effective, state, now, health_max_age=HEALTH_MAX_AGE_SECONDS):
     ring_index = _int(state.get('ring', 0), 'ring', 0, len(rings))
     done, failed = _hosts(state, 'done'), _hosts(state, 'failed')
     flight, uncertain = _hosts(state, 'in_flight'), _hosts(state, 'uncertain')
-    down = _hosts(state, 'unavailable') | flight | uncertain | failed
+    unavailable = _hosts(state, 'unavailable')
+    down = unavailable | flight | uncertain | failed
     availability=effective.get('availability_members')
     if not isinstance(availability,dict) or (done|down)-set(availability):
         raise RingError('Current bounded availability inventory is required for every observed host')
@@ -231,7 +232,15 @@ def admit(effective, state, now, health_max_age=HEALTH_MAX_AGE_SECONDS):
     if unresolved:
         return result('wait', reason='in-flight or uncertain work in another ring must be resolved',
                       blocked=sorted(unresolved))
+    # Historical success cannot resolve an explicit current outage.
+    outages = sorted(done & unavailable & targets)
+
+    def wait_for_recovery():
+        return result('wait', reason='successful rollout targets are currently unavailable', blocked=outages)
+
     if ring_index == len(rings):
+        if outages:
+            return wait_for_recovery()
         return result('complete', reason='all rings finished')
     ring = rings[ring_index]
     in_ring = current_hosts
@@ -250,6 +259,8 @@ def admit(effective, state, now, health_max_age=HEALTH_MAX_AGE_SECONDS):
         verdict, reasons = _soak_health(ring, [h for h in ring['hosts'] if h in done], health, finished, now, max_age)
         if verdict == 'halt':
             return result('halt', reason=f"ring {ring['name']} reported unhealthy hosts after it finished", blocked=reasons)
+        if outages:
+            return wait_for_recovery()
         remaining = finished + ring['soak_seconds'] - now
         if remaining > 0:
             return result('wait', reason=f'soaking; {int(remaining)}s remaining')
@@ -258,6 +269,8 @@ def admit(effective, state, now, health_max_age=HEALTH_MAX_AGE_SECONDS):
         return result('advance', reason=f"soak and application health passed for ring {ring['name']}")
     if uncertain & in_ring:
         return result('wait', reason='uncertain outcome must be resolved before more work starts')
+    if outages:
+        return wait_for_recovery()
     slots = ring['max_parallel'] - len(active)
     limits = {(l['scope'], l['name']): l['max_unavailable'] for l in effective['definition']['limits']}
     members = effective['members']
