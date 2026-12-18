@@ -1,3 +1,7 @@
+## 1.334.2 — 2026-12-17
+
+1. [PR #3344](https://github.com/StealthCat/MrPatchy/pull/3344) — Prevent read-only SQLite sidecars from blocking event queue recovery.
+
 ## 1.334.1 — 2026-12-17
 
 1. [PR #3340](https://github.com/StealthCat/MrPatchy/pull/3340) — Exercise durable event receipts during sustained mixed traffic over loopback TCP.
