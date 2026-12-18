@@ -665,6 +665,21 @@ def spool_drop(db,reason,batches,observations):
     spool_counter(db,'dropped_'+reason+'_batches',batches)
     spool_counter(db,'dropped_'+reason+'_observations',observations)
 
+def spool_reduced(process,room):
+    """Encode an oversized record with fewer connections, or None when that cannot make it fit.
+
+    A process with thousands of sockets must not lose its whole record. Listening sockets are
+    kept first, and connections_omitted states how many entries were left out."""
+    connections=process.get('connections') if isinstance(process,dict) else None
+    if not isinstance(connections,list) or not connections:return None
+    listening=lambda c:isinstance(c,dict) and (c.get('state')=='0A' or c.get('remote_port')==0)
+    ordered=sorted(connections,key=lambda c:not listening(c));keep=len(ordered)
+    while keep:
+        keep//=2
+        encoded=json.dumps({**process,'connections':ordered[:keep],'connections_omitted':len(ordered)-keep},separators=(',',':'))
+        if len(encoded.encode())<=room:return encoded
+    return None
+
 def spool_payloads(processes,batch_limit_bytes=None):
     """Split one observation snapshot without splitting or silently losing records."""
     if not isinstance(processes,list):raise ValueError('Invalid spool process batch')
@@ -677,8 +692,11 @@ def spool_payloads(processes,batch_limit_bytes=None):
         encoded=json.dumps(process,separators=(',',':'))
         encoded_size=len(encoded.encode())
         if len(prefix.encode())+encoded_size+len(suffix.encode())>batch_limit_bytes:
-            oversize+=1
-            continue
+            encoded=spool_reduced(process,batch_limit_bytes-len(prefix.encode())-len(suffix.encode()))
+            if encoded is None:
+                oversize+=1
+                continue
+            encoded_size=len(encoded.encode())
         separator=1 if current else 0
         if current and size+separator+encoded_size>batch_limit_bytes:
             batches.append(prefix+','.join(current)+suffix);current=[];size=len(prefix.encode())+len(suffix.encode());separator=0
