@@ -90,9 +90,69 @@ window.PatchyUI=(()=>{
  // Recorded command output: plain text in a scrollable monospace block that keeps
  // whitespace and column alignment. The leading newline protects output that starts
  // with a line break from the HTML parser's first-newline removal inside <pre>.
- function commandOutput(text,label,fallback){const value=String(text??'');const shown=value||String(fallback??'');return '<div class="command-output">'+(value?'<div class="command-output-tools"><button type="button" class="command-output-copy" data-copy-output>Copy output</button><span class="command-output-status" role="status" aria-live="polite"></span></div>':'')+'<pre tabindex="0" aria-label="'+esc(label||'Command output')+'"'+(value?'':' class="command-output-empty"')+'>\n'+esc(shown)+'</pre></div>';}
- // The textarea fallback (non-secure origins) is appended inside the output block: content outside an open modal dialog is inert and cannot be selected.
- async function copyText(text,host){if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(text);return;}const area=document.createElement('textarea');area.value=text;area.setAttribute('readonly','');area.style.position='fixed';area.style.opacity='0';(host||document.body).append(area);area.select();try{if(!document.execCommand('copy'))throw Error('Copy unavailable');}finally{area.remove();}}
- document.addEventListener('click',async event=>{const button=event.target.closest&&event.target.closest('[data-copy-output]');if(!button)return;const box=button.closest('.command-output');const pre=box&&box.querySelector('pre');const status=box&&box.querySelector('.command-output-status');if(!pre)return;try{await copyText(pre.textContent,box);if(status)status.textContent='Output copied.';}catch(error){if(status)status.textContent='Copy failed. Select the output and copy it manually.';}});
+ const copyTools='<div class="command-output-tools"><button type="button" class="command-output-copy" data-copy-output>Copy Text</button><span class="command-output-status" role="status" aria-live="polite"></span></div>';
+ function commandOutput(text,label,fallback){
+  const value=String(text??''),shown=value||String(fallback??'');
+  return '<div class="command-output">'+(value?copyTools:'')+'<pre tabindex="0" aria-label="'+esc(label||'Command output')+'"'+(value?'':' class="command-output-empty"')+'>\n'+esc(shown)+'</pre></div>';
+ }
+
+ // Views and dialogs replace their contents asynchronously, including when
+ // an enrollment endpoint changes. Keep controls beside the live source.
+ const copySources='pre:not(.command-output-empty),textarea[data-path]';
+ function addCopyTools(source){
+  if(source.previousElementSibling?.classList.contains('command-output-tools'))return;
+  if(source.matches('pre')&&!source.textContent.trim())return;
+  source.insertAdjacentHTML('beforebegin',copyTools);
+ }
+ function enhanceCopySources(root){
+  if(root.matches(copySources))addCopyTools(root);
+  if(root.childElementCount)root.querySelectorAll(copySources).forEach(addCopyTools);
+ }
+ enhanceCopySources(document.body);
+ new MutationObserver(records=>{
+  for(const {target,addedNodes} of records){
+   if(target.matches(copySources))addCopyTools(target);
+   for(const node of addedNodes)if(node.nodeType===1&&node.isConnected)enhanceCopySources(node);
+  }
+ }).observe(document.body,{childList:true,subtree:true});
+
+ async function copyText(text,host){
+  if(navigator.clipboard&&window.isSecureContext){
+   await navigator.clipboard.writeText(text);
+   return;
+  }
+  // The temporary selection must be inside an open dialog to avoid inert content.
+  const area=document.createElement('textarea');
+  area.value=text;
+  area.readOnly=true;
+  area.style.position='fixed';
+  area.style.opacity='0';
+  const previous=document.activeElement;
+  host.append(area);
+  try{
+   area.select();
+   if(!document.execCommand('copy'))throw Error('Copy unavailable');
+  }finally{
+   area.remove();
+   previous?.focus({preventScroll:true});
+  }
+ }
+ document.addEventListener('click',async event=>{
+  const button=event.target.closest?.('[data-copy-output]');
+  if(!button)return;
+  const tools=button.closest('.command-output-tools'),source=tools.nextElementSibling;
+  const status=tools.querySelector('.command-output-status');
+  if(!source?.matches(copySources))return;
+  const text=source.matches('textarea')?source.value:source.textContent;
+  clearTimeout(status.clearCopy);
+  status.textContent='';
+  try{
+   await copyText(text,tools);
+   status.textContent='Copied to clipboard.';
+   status.clearCopy=setTimeout(()=>{status.textContent='';},3000);
+  }catch{
+   status.textContent='Copy failed. Select the text and copy it manually.';
+  }
+ });
  return {esc,icon,mascot,portrait,heading,empty,error,loading,enrollment,pages,sectionNavigation,endpoint,upgradeBadge,upgradeLabel,upgradeOption,upgradeState,upgradeRoute,commandOutput};
 })();

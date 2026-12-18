@@ -64,7 +64,33 @@ module.exports=async(page,capture)=>{
 
   await panel.getByRole('button',{name:'Mark read'}).first().click();
   await panel.locator('.notification-item.is-read').waitFor();
-  await panel.getByRole('button',{name:'Dismiss'}).last().click();
+  // Put the scanner first so the surviving row has space to move up.
+  items.reverse();
+  await page.evaluate(()=>window.NotificationShell.refresh());
+  items.reverse();
+  const rows=panel.locator('.notification-item');
+  const before=await rows.nth(1).boundingBox();
+  const reduced=await page.evaluate(()=>matchMedia('(prefers-reduced-motion: reduce)').matches);
+  await rows.first().getByRole('button',{name:'Dismiss',exact:true}).click();
+  if(!reduced){
+    const motion=await page.waitForFunction(()=>{
+      const [row,next]=document.querySelectorAll('#notification-list .notification-item');
+      const animation=row?.getAnimations().find(a=>a.effect.getKeyframes().some(frame=>frame.transform));
+      if(!animation||!next)return false;
+      animation.pause();
+      const duration=animation.effect.getTiming().duration;
+      animation.currentTime=duration/4;
+      const dx=row.getBoundingClientRect().left-next.getBoundingClientRect().left;
+      const early=next.getBoundingClientRect().top;
+      animation.currentTime=duration*0.75;
+      const late=next.getBoundingClientRect().top;
+      animation.finish();
+      return {dx,early,late};
+    });
+    const {dx,early,late}=await motion.jsonValue();
+    assert.ok(dx>0&&Math.abs(early-before.y)<1,'first row slides right before closing the gap');
+    assert.ok(late<early,'remaining row slides up');
+  }
   await panel.locator('.notification-item').nth(1).waitFor({state:'detached'});
   await page.waitForFunction(()=>document.querySelector('#notification-button').getAttribute('aria-label').includes('0 unread'));
   assert.equal(mutations.length,2);

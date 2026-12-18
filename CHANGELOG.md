@@ -1,3 +1,11 @@
+## 1.335.0 — 2026-12-17
+
+1. [PR #3348](https://github.com/StealthCat/MrPatchy/pull/3348) — Integrate three workspace updates.
+
+2. [PR #3346](https://github.com/StealthCat/MrPatchy/pull/3346) — Show five importance colors and accessible rating names on current and historical patch scores.
+3. [PR #3338](https://github.com/StealthCat/MrPatchy/pull/3338) — Copy the displayed enrollment command, configuration text or recorded output.
+4. [PR #3333](https://github.com/StealthCat/MrPatchy/pull/3333) — Slide dismissed notifications out before closing the gap and respect reduced motion.
+
 ## 1.334.2 — 2026-12-17
 
 1. [PR #3344](https://github.com/StealthCat/MrPatchy/pull/3344) — Prevent read-only SQLite sidecars from blocking event queue recovery.
