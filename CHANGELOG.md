@@ -1,3 +1,32 @@
+## 1.353.6 — 2026-12-18
+
+1. [PR #3454](https://github.com/StealthCat/MrPatchy/pull/3454) — Integrates [PR #3441](https://github.com/StealthCat/MrPatchy/pull/3441) — Retain oversized process records with a bounded connection list in spooled snapshots.
+
+## 1.353.5 — 2026-12-18
+
+1. [PR #3452](https://github.com/StealthCat/MrPatchy/pull/3452) — Integrates [PR #3438](https://github.com/StealthCat/MrPatchy/pull/3438) — Keep triage status words and package history dates readable on narrow screens.
+
+## 1.353.4 — 2026-12-18
+
+1. [PR #3450](https://github.com/StealthCat/MrPatchy/pull/3450) — Integrates [PR #3433](https://github.com/StealthCat/MrPatchy/pull/3433) — Keep abandoned patch searches from changing the current page address.
+
+## 1.353.3 — 2026-12-18
+
+1. [PR #3448](https://github.com/StealthCat/MrPatchy/pull/3448) — Integrates [PR #3432](https://github.com/StealthCat/MrPatchy/pull/3432) — Apply layout rules through classes permitted by the content security policy.
+
+## 1.353.2 — 2026-12-18
+
+1. [PR #3446](https://github.com/StealthCat/MrPatchy/pull/3446) — Prevent duplicate host action submissions while a request is pending. [PR #3429](https://github.com/StealthCat/MrPatchy/pull/3429) — Prevent duplicate host action submissions while a request is pending.
+
+## 1.353.1 — 2026-12-18
+
+1. [PR #3444](https://github.com/StealthCat/MrPatchy/pull/3444) — Patch visibility, validation, account guidance and catalog alerts. [PR #3426](https://github.com/StealthCat/MrPatchy/pull/3426) — Keep interrupted operation review separate from the host action dispatcher.
+2. [PR #3427](https://github.com/StealthCat/MrPatchy/pull/3427) — Show unavailable patch outcomes on the Servers list and server workspace.
+3. [PR #3428](https://github.com/StealthCat/MrPatchy/pull/3428) — Restore browser validation for form fields with invalid patterns.
+4. [PR #3435](https://github.com/StealthCat/MrPatchy/pull/3435) — Warn when a live model override depends on an unusable price catalog even without a daily cap.
+5. [PR #3436](https://github.com/StealthCat/MrPatchy/pull/3436) — Wrap long schedule names inside narrow cards.
+6. [PR #3437](https://github.com/StealthCat/MrPatchy/pull/3437) — Explain when to use the next authenticator code after MFA setup.
+
 ## 1.353.0 — 2026-12-18
 
 1. [PR #3413](https://github.com/StealthCat/MrPatchy/pull/3413) — Review and export fleet firmware compliance from one database snapshot.
