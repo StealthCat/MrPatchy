@@ -852,6 +852,35 @@ def test_runner_refuses_a_reboot_that_became_pending_after_planning(tmp_path,mon
     state=release.read_state(identifier)
     assert 'became pending after planning' in state['error']
     assert log['calls']==[],'nothing was snapshotted, installed or scheduled'
+    assert state['state']=='refused','a refusal before the snapshot step is not a recovery'
+    with pytest.raises(RuntimeError,match='replay'):release.run_upgrade(identifier)
+
+def test_runner_blocker_before_the_snapshot_is_a_refusal_not_a_recovery(tmp_path,monkeypatch):
+    identifier,log,status=prerequisite_runner(tmp_path,monkeypatch,[])
+    monkeypatch.setattr(release,'inspection',lambda:{'blockers':['Resolve failed services before a release upgrade'],'reboot_required':False})
+    release.run_upgrade(identifier)
+    state=release.read_state(identifier)
+    assert state['state']=='refused' and state['error']=='Resolve failed services before a release upgrade'
+    assert 'snapshot' not in state and log['calls']==[]
+
+def test_runner_failure_after_the_snapshot_step_still_needs_recovery(tmp_path,monkeypatch):
+    identifier,log,status=prerequisite_runner(tmp_path,monkeypatch,[])
+    def hook(action,value):raise ValueError('snapshot adapter failed')
+    monkeypatch.setattr(release.bridge(),'recovery_hook',hook)
+    release.run_upgrade(identifier)
+    assert release.read_state(identifier)['state']=='recovery_required'
+
+def test_controller_reports_a_runner_refusal_without_recovery(admin,monkeypatch):
+    with Session() as s:
+        h,row,job=release_job(s)
+        job.payload={**job.payload,'_release_submitted':True};s.commit();calls=[]
+        def call(h,req,**kw):
+            calls.append(req['action'])
+            return {'state':'refused','digest':row.digest,'job':job.id,'error':'Resolve failed services before a release upgrade'}
+        monkeypatch.setattr(ssh,'call',call)
+        with pytest.raises(releases.Refused,match='Resolve failed services'):releases.execute(s,h,job)
+        assert calls==['release-status']
+        assert job.payload['_release_receipt']['state']=='refused'
 
 @pytest.mark.parametrize(('kwargs','message'),[
     ({'simulated':UPDATES+[{'action':'install','package':'zlib1g','version':'9'}]},'differ from the reviewed list'),

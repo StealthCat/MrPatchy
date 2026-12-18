@@ -221,3 +221,20 @@ def test_deployment_health_projects_observed_overlap_even_with_expected_membersh
     report('west', state='stopped')
     row = deployment_health.summary(now=NOW)['components']['controllers']
     assert row['overlap']['state'] == 'clear' and row['overlap']['ids'] == ['east']
+
+
+def test_overlap_during_restart_waits_for_grace_but_resolution_does_not(admin, monkeypatch):
+    monkeypatch.delenv(ENV, raising=False)
+    report('old', heartbeat=NOW-1)
+    report('new')
+    assert publish(started=NOW) == 0
+    later = NOW + registry.FRESH_SECONDS
+    report('new', heartbeat=later)
+    assert publish(now=later, started=NOW) == 0
+    report('old', heartbeat=later)
+    assert publish(now=later, started=NOW) == 1
+    key = ('controller-overlap', 'shared-database')
+    assert events()[key]['lifecycle'] == 'active'
+    report('old', heartbeat=later, state='stopped')
+    assert publish(now=later, started=later) == 1
+    assert events()[key]['lifecycle'] == 'resolved'

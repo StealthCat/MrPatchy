@@ -434,6 +434,14 @@ def clamav_tool(path):
     return 'clamd' if parent==CLAMAV_INSTANCE_DIR and name.endswith('.conf') and len(name)>len('.conf') else None
 
 
+def clamav_unit_name(path):
+    units = {'/etc/clamav/clamd.conf': 'clamav-daemon.service',
+             '/etc/clamav/freshclam.conf': 'clamav-freshclam.service',
+             '/etc/freshclam.conf': 'clamav-freshclam.service'}
+    match = re.fullmatch(r'/etc/clamd\.d/([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})\.conf', path)
+    return 'clamd@' + match[1] + '.service' if match else units.get(path)
+
+
 def clamav_instance(path):
     """The clamd@ instance name an RPM /etc/clamd.d/<instance>.conf belongs to, else None."""
     parent,_,name=path.rpartition('/')
@@ -2501,6 +2509,14 @@ def validate_linux_pam_release(report):
 
 # 50 built-in paths plus 16 custom paths exceeded 64 when pam_namespace joined built-in scope (#1564).
 MAX_SCOPE=128
+STARTUP_UNIT_VALUES = {
+    'load': ('loaded', 'not-found', 'masked', 'error', 'bad-setting', 'merged', 'stub'),
+    'active': ('active', 'reloading', 'inactive', 'failed', 'activating', 'deactivating', 'maintenance', 'refreshing'),
+    'enabled': ('enabled', 'enabled-runtime', 'linked', 'linked-runtime', 'alias', 'masked', 'masked-runtime',
+                'static', 'disabled', 'indirect', 'generated', 'transient', 'bad', 'unknown'),
+    'origin': ('vendor', 'local', 'runtime', 'unknown'),
+}
+RUNIT_PROGRAM = re.compile(r'/etc/sv/[A-Za-z0-9_+@-][A-Za-z0-9_.+@-]{0,254}/(?:run|finish|log/run|control/[udxtkpcahiq12])')
 RUNIT_DIRECTORY_ROOTS = ('/etc/service', '/etc/runit', '/etc/sv')
 RUNIT_DIRECTORY_LIMIT = 256
 
@@ -2750,6 +2766,15 @@ def validate(inventory,*,entry_limit=None):
         if 'ifplugd_defaults' in row:
             if row['kind']!='regular':raise ValueError('ifplugd defaults require a regular file')
             validate_ifplugd_defaults(row['ifplugd_defaults'],path)
+        if 'clamav_unit' in row:
+            unit = row['clamav_unit']
+            if ('clamav' not in row or not clamav_unit_name(path) or not isinstance(unit, dict)
+                    or set(unit) != {'load', 'active', 'enabled', 'account'}
+                    or any(unit[k] not in STARTUP_UNIT_VALUES[k] for k in ('load', 'active', 'enabled'))
+                    or (unit['account'] is not None and (unit['load'] != 'loaded'
+                        or not isinstance(unit['account'], str)
+                        or not re.fullmatch(r'[a-zA-Z_][a-zA-Z0-9_.-]{0,63}', unit['account'])))):
+                raise ValueError('Invalid ClamAV unit evidence')
         if 'clamav' in row:
             if row['kind']!='regular':raise ValueError('ClamAV options require a regular file')
             validate_clamav(row['clamav'],path)
@@ -2840,6 +2865,25 @@ def validate(inventory,*,entry_limit=None):
         if 'dbus_service' in row:
             if row['kind']!='regular':raise ValueError('D-Bus service keys require a regular file')
             validate_dbus_service(row['dbus_service'],path)
+    if 'runit_runtime' in inventory:
+        runtime = inventory['runit_runtime']
+        if ('/etc/service' not in scope or not isinstance(runtime, dict) or not runtime
+                or runtime.keys() - {'pid1', 'service_uid', 'initial_environment'}
+                or ('initial_environment' in runtime and ('service_uid' not in runtime
+                    or runtime['initial_environment'] not in ('path_only', 'empty', 'other')))
+                or ('pid1' in runtime and runtime['pid1'] not in ('runit', 'systemd'))
+                or ('service_uid' in runtime and (type(runtime['service_uid']) is not int
+                                                 or not 0 <= runtime['service_uid'] < 4294967295))):
+            raise ValueError('Invalid runit runtime evidence')
+    if 'runit_unit' in inventory:
+        unit = inventory['runit_unit']
+        if (inventory.get('runit_runtime', {}).get('pid1') != 'systemd' or not isinstance(unit, dict)
+                or unit.keys() != STARTUP_UNIT_VALUES.keys()
+                or any(value not in STARTUP_UNIT_VALUES[key] for key, value in unit.items())):
+            raise ValueError('Invalid runit systemd evidence')
+    if 'runit_dpkg' in inventory:
+        programs = {e['path'] for e in entries if e['kind'] == 'regular' and RUNIT_PROGRAM.fullmatch(e['path'])}
+        _validate_dpkg(inventory['runit_dpkg'], programs, 128, 'runit')
     if 'runit_directories' in inventory:
         validate_runit_directories(inventory['runit_directories'], scope, missing, seen)
     if 'ipsec_host' in inventory:validate_ipsec_host(inventory)

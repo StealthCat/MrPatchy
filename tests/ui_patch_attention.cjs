@@ -35,14 +35,22 @@ module.exports=async(page,host)=>{
   assert.match(shown,/Patching failed · Schedule “Nightly/);
   assert.match(shown,/Failed units named: logrotate\.service/);
   assert.match(shown,/starts and retries nothing/);
-  await notice.locator('summary').click();
+  await notice.locator('pre').waitFor({state:'visible'});
   assert.match(await notice.locator('pre').innerText(),/no package changes attempted: \["logrotate\.service"\]/);
   assert.equal(await notice.evaluate(node=>node.scrollWidth<=node.clientWidth+1),true,'server notice overflows');
+  await notice.locator('summary').click();
+  await notice.locator('pre').waitFor({state:'hidden'});
   // The notice follows the server across tabs.
   await go('#servers/'+host+'/history');
-  await page.locator('[data-patch-attention="failed"]').waitFor();
+  await page.locator('[data-patch-attention="failed"] pre').waitFor({state:'visible'});
   assert.equal(await page.evaluate(()=>window.patchInjected),undefined,'recorded text was interpreted as markup');
   assert.equal(await page.locator('[data-patch-attention] img, [data-fleet-patching] img').count(),0);
+
+  body={items:[{...item,state:'blocked',label:'Patching blocked',detail:'Recovery policy differs from the approved schedule.'}],total:1,more:0};
+  await go('#servers/'+host+'/packages');
+  const reason=page.locator('[data-patch-attention="blocked"] pre');
+  await reason.waitFor({state:'visible'});
+  assert.equal(await reason.innerText(),body.items[0].detail);
 
   // A failure outside the first results page must still reach the server.
   body={items:[{...item,host_id:'first'}],total:2,more:1};
