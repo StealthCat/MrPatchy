@@ -196,6 +196,24 @@ module.exports=async page=>{
   assert(await body.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   assert.deepEqual((await readRules()).layers[0].policy,{min_version:'1.2',reboot_rule:'manual'});
   await rulesButton('Edit rule').click();
+  await body.locator('[name=reason]').fill('Waiting for <vendor>');
+  await rulesButton('Review changes').click();
+  await body.getByText(/Enter a future UTC expiry/).waitFor();
+  const until=Math.floor((await readRules()).as_of)+86400;
+  await body.locator('[name=expires]').fill(new Date(until*1000).toISOString().slice(0,19));
+  await rulesButton('Review changes').click();
+  await body.getByText('Waiting for <vendor>',{exact:true}).waitFor();
+  await rulesButton('Save rule').click();
+  await body.getByText('Rule saved.',{exact:true}).waitFor();
+  assert.deepEqual((await readRules()).layers[0].policy.exception,{expires_at:until,reason:'Waiting for <vendor>'});
+  await rulesButton('Edit rule').click();
+  await body.locator('[name=reason]').fill('');
+  await body.locator('[name=expires]').fill('');
+  await rulesButton('Review changes').click();
+  await rulesButton('Save rule').click();
+  await body.getByText('Rule saved.',{exact:true}).waitFor();
+  assert.equal((await readRules()).layers[0].policy.exception,undefined);
+  await rulesButton('Edit rule').click();
   await body.locator('[name=pin_version]').fill('1.0');
   await rulesButton('Review changes').click();
   await rulesButton('Save rule').click();
@@ -229,6 +247,37 @@ module.exports=async page=>{
   await rulesButton('Save rule').click();
   await body.getByText('Rule saved.',{exact:true}).waitFor();
   assert.equal((await readRules()).layers[1].policy.pin_version,'2.1');
+  const ended={expires_at:100,reason:'Window closed'};
+  let cleanup;
+  const expiredRoute=route=>{
+   if(route.request().method()==='PUT'){
+    cleanup=route.request().postDataJSON();
+    return route.fulfill({status:409,json:{detail:'Stale policy'}});
+   }
+   return route.fulfill({json:{as_of:101,revision:'earlier',policy_valid:true,orphaned:[],servers:{},layers:[
+    {...rules[0],policy:{min_version:'1.2',exception:ended}},
+    {...rules[1],policy:{exception:ended}}
+   ]}});
+  };
+  await page.route('**/api/firmware/policies',expiredRoute);
+  try{
+   await rulesButton('Back to fleet firmware').click();
+   await rulesButton('Manage policies').click();
+   await rulesButton('Review expired exceptions').click();
+   assert.match(await body.innerText(),/Remove entire rule/);
+   assert.match(await body.innerText(),/Remove exception only/);
+   await rulesButton('Back').click();
+   assert.equal(cleanup,undefined);
+   await rulesButton('Review expired exceptions').click();
+   await rulesButton('Remove expired exceptions').click();
+   await rulesButton('Reload rules').waitFor();
+   assert.equal(cleanup.expected_revision,'earlier');
+   assert.equal(cleanup.layers.length,1);
+   assert.deepEqual(cleanup.layers[0].policy,{min_version:'1.2'});
+   assert(await rulesButton('Remove expired exceptions').isDisabled());
+   await rulesButton('Reload rules').click();
+   await rulesButton('Review expired exceptions').waitFor();
+  }finally{await page.unroute('**/api/firmware/policies',expiredRoute);}
   const guarded=route=>route.fulfill({json:{policy_valid:true,orphaned:[],servers:{},layers:[
    {...rules[0],policy:{...rules[0].policy,unattended:{enabled:true}}}
   ]}});

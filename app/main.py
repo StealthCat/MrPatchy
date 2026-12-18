@@ -3152,7 +3152,7 @@ class FirmwarePolicyInput(BaseModel):
     layers:list[dict]=Field(default_factory=list,max_length=firmware_policy_store.MAX_LAYERS)
     expected_revision:str=Field(default='',pattern=r'^(?:[a-f0-9]{64})?$')
 def firmware_policy_view(s):
-    base={'revision':firmware_policy_store.revision(s),'precedence':list(firmware_policy_store.SCOPES),
+    base={'as_of':time.time(),'revision':firmware_policy_store.revision(s),'precedence':list(firmware_policy_store.SCOPES),
           'note':'Narrower layers win each field: fleet, then device class, then server, then server and device class. Exclusion is sticky; an unattended opt-in counts only on the narrowest matching layer. Package schedules and approvals never grant firmware actions.'}
     try: layers=firmware_policy_store.load(s)
     except ValueError:

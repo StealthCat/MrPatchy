@@ -120,18 +120,27 @@ async function firmwarePolicies(page,offset,notice=''){
  const layers=data.layers;
  const hosts=new Map(page.items.map(item=>[item.host_id,item.name]));
  const label=row=>[row.host_id?(data.servers[row.host_id]||hosts.get(row.host_id)||row.host_id):'Fleet',row.device_class].filter(Boolean).join(' · ');
+ const snapshot=data.as_of??Date.now()/1000;
+ const expired=row=>row.policy.exception?.expires_at<=snapshot;
+ const expiryDate=exc=>{
+  if(!exc||!Number.isFinite(exc.expires_at))return '';
+  const date=new Date(exc.expires_at*1000);
+  return Number.isFinite(date.getTime())&&date.getUTCFullYear()<=9999?date.toISOString().slice(0,19):'';
+ };
+ const invalidException=layers.some(({policy:{exception:e}})=>e!==undefined&&(!expiryDate(e)||typeof e.reason!=='string'||!e.reason.trim()||e.reason.length>128||Object.keys(e).some(key=>!['expires_at','reason'].includes(key))));
  const fields={min_version:'Minimum version',pin_version:'Pinned version',reboot_rule:'Reboot rule'};
  const facts=row=>Object.entries(fields).map(([key,title])=>serverFact(title,row.policy[key]||'Inherit')).join('')+
-  serverFact('Note',row.note||'None');
- const advanced=row=>Object.entries(row.policy).filter(([key])=>!Object.hasOwn(fields,key));
- const locked=!data.policy_valid||data.orphaned.length||layers.some(row=>row.policy.unattended?.enabled);
+  serverFact('Note',row.note||'None')+(row.policy.exception?serverFact(expired(row)?'Exception expired':'Exception expires',expiryDate(row.policy.exception).replace('T',' ')+' UTC')+serverFact('Exception reason',row.policy.exception.reason):serverFact('Exception','Inherit'));
+ const advanced=row=>Object.entries(row.policy).filter(([key])=>key!=='exception'&&!Object.hasOwn(fields,key));
+ const locked=invalidException||!data.policy_valid||data.orphaned.length||layers.some(row=>row.policy.unattended?.enabled);
  function list(){
   body.innerHTML=`<section class="firmware-inventory">
    <div class="actions"><button data-fleet>Back to fleet firmware</button><button class="primary" data-create ${locked?'disabled':''}>Add rule</button></div>
    ${notice?'<p role="status">'+esc(notice)+'</p>':''}
    <p>More specific settings take precedence in this order: fleet, device class, server, then server and class. Blank fields inherit earlier settings.</p>
    <p class="help">Changing policy does not run a firmware operation. Review effective rules on a saved device.</p>
-   ${locked?'<p class="notice">Read only. '+esc(data.error||(data.orphaned.length?'Resolve missing server references':'Review existing unattended permissions'))+' using the policy API before editing here.</p>':''}
+   ${locked?'<p class="notice">Read only. '+esc(data.error||(invalidException?'Review invalid exception fields':data.orphaned.length?'Resolve missing server references':'Review existing unattended permissions'))+' using the policy API before editing here.</p>':''}
+   ${!locked&&layers.some(expired)?'<div class="notice">Expired exceptions must be renewed or removed before other edits. <button data-clean>Review expired exceptions</button></div>':''}
    ${!layers.length&&data.policy_valid?'<p>No saved rules yet.</p>':''}
    ${layers.map((row,i)=>`<article class="card"><h3>${esc(label(row))}</h3>
     <p class="help">${esc(row.key)} · Saved by ${esc(row.owner)}</p>
@@ -141,6 +150,20 @@ async function firmwarePolicies(page,offset,notice=''){
    </article>`).join('')}</section>`;
   body.querySelector('[data-fleet]').onclick=()=>fleetFirmware(offset);
   body.querySelector('[data-create]').onclick=()=>edit();
+  const clean=body.querySelector('[data-clean]');
+  if(clean)clean.onclick=()=>{
+   const next=layers.flatMap(item=>{
+    if(!expired(item))return [item];
+    const policy={...item.policy};delete policy.exception;
+    return Object.keys(policy).length?[{...item,policy}]:[];
+   });
+   body.innerHTML=`<section class="firmware-inventory"><h3>Review expired exceptions</h3>
+    <p>Removing an exception can expose an inherited exception. Rules containing only an exception will also lose their notes.</p>
+    ${layers.filter(expired).map(item=>`<article class="card"><h4>${esc(label(item))}</h4><p>${esc(item.key)} · ${Object.keys(item.policy).length===1?'Remove entire rule':'Remove exception only'}</p><dl class="server-facts">${facts(item)}</dl></article>`).join('')}
+    <p>Saving replaces the reviewed policy list and records you as its owner.</p>
+    <p role="alert"></p><div class="actions"><button data-save class="primary">Remove expired exceptions</button><button data-back>Back</button></div></section>`;
+   confirmChanges(next,list,'Expired exceptions removed.');
+  };
   for(const button of body.querySelectorAll('[data-edit]'))button.onclick=()=>edit(layers[Number(button.dataset.edit)]);
   for(const button of body.querySelectorAll('[data-remove]'))button.onclick=()=>review(layers[Number(button.dataset.remove)],null,list);
  }
@@ -156,10 +179,18 @@ async function firmwarePolicies(page,offset,notice=''){
    <label>Pinned version<input name="pin_version" maxlength="128" placeholder="Inherit" pattern="v?[0-9]+([.][0-9]+){0,5}"></label>
    <p class="help">Use dotted numbers such as 1.2.3. A pin must meet the minimum.</p>
    <label>Reboot rule<select name="reboot_rule"><option value="">Inherit</option><option value="manual">Manual</option><option value="forbid">Forbid</option><option value="allow">Allow</option></select></label>
+   <fieldset><legend>Temporary exception</legend>
+    <p class="help">Excepted devices do not count as compliant. Clear both fields to inherit any broader exception.</p>
+    <label>Expires (UTC)<input type="datetime-local" name="expires" step="1"></label>
+    <label>Reason<textarea name="reason" maxlength="128"></textarea></label>
+   </fieldset>
    <label>Note (optional)<textarea name="note" maxlength="200"></textarea></label>
    <p role="alert"></p><div class="actions"><button type="submit" class="primary">Review changes</button><button type="button">Cancel</button></div></form>`;
   const form=body.querySelector('form'),controls=form.elements;
   for(const key of Object.keys(fields))controls[key].value=values[key]||'';
+  controls.expires.value=expiryDate(values.exception);
+  controls.reason.value=values.exception?.reason||'';
+  const originalDate=controls.expires.value,originalReason=controls.reason.value;
   controls.note.value=draft?.note||'';
   if(!old&&draft){
    controls.server.value=draft.host_id?String(page.items.findIndex(item=>item.host_id===draft.host_id)):'fleet';
@@ -183,31 +214,43 @@ async function firmwarePolicies(page,offset,notice=''){
     if(controls[key].value)row.policy[key]=controls[key].value;
     else delete row.policy[key];
    }
+   const reason=values.exception&&controls.reason.value===originalReason?values.exception.reason:controls.reason.value.trim();
+   if(reason||controls.expires.value){
+    const time=values.exception&&controls.expires.value===originalDate?values.exception.expires_at:controls.expires.valueAsNumber/1000;
+    if(!reason||!Number.isFinite(time)||time<=snapshot){
+     error.textContent='Enter a future UTC expiry and a reason, or clear both exception fields.';return;
+    }
+    row.policy.exception={expires_at:time,reason};
+   }else delete row.policy.exception;
    row.note=controls.note.value.trim();
-   if(!Object.keys(row.policy).length){error.textContent='Set a version or reboot rule, or remove the rule from the list.';return;}
+   if(!Object.keys(row.policy).length){error.textContent='Set a version, reboot rule or exception, or remove the rule from the list.';return;}
    review(old,row,()=>edit(old,row));
   };
  }
  function review(old,row,back){
   const target=row||old;
+  const blocked=layers.some(item=>item!==old&&expired(item));
   body.innerHTML=`<section class="firmware-inventory"><h3>${row?'Review rule':'Remove rule'} · ${esc(label(target))}</h3>
    <p>${esc(target.host_id||'Entire fleet')} · ${esc(target.device_class||'All device classes')}</p>
    ${old?`<h4>Current</h4><dl class="server-facts">${facts(old)}</dl>`:''}
    ${row?`<h4>Proposed</h4><dl class="server-facts">${facts(row)}</dl>`:'<p>Removing this rule can expose inherited settings.</p>'}
    ${advanced(target).length?'<p>These additional fields will be preserved.</p><pre>'+esc(JSON.stringify(Object.fromEntries(advanced(target)),null,2))+'</pre>':''}
    <p class="help">Saving replaces the policy list at the reviewed revision and records you as its owner. This does not authorize installation.</p>
-   <p role="alert"></p><div class="actions"><button data-save class="primary">${row?'Save rule':'Confirm removal'}</button><button data-back>Back</button></div></section>`;
+   <p role="alert">${blocked?'Review expired exceptions on the policy list before saving this change.':''}</p><div class="actions"><button data-save class="primary" ${blocked?'disabled':''}>${row?'Save rule':'Confirm removal'}</button><button data-back>Back</button></div></section>`;
+  const next=layers.filter(item=>item!==old);
+  if(row)next.push(row);
+  confirmChanges(next,back,row?'Rule saved.':'Rule removed.');
+ }
+ function confirmChanges(next,back,message){
   const save=body.querySelector('[data-save]'),cancel=body.querySelector('[data-back]');
   cancel.onclick=back;
   save.onclick=async()=>{
    if(!active()||locked||save.disabled)return;
-   const next=layers.filter(item=>item!==old);
-   if(row)next.push(row);
    const payload=next.map(item=>{const copy={...item};delete copy.key;delete copy.owner;return copy;});
    save.disabled=cancel.disabled=true;
    try{
     await api(path,'PUT',{expected_revision:data.revision,layers:payload});
-    if(active())await firmwarePolicies(page,offset,row?'Rule saved.':'Rule removed.');
+    if(active())await firmwarePolicies(page,offset,message);
    }catch(error){
     if(!active()||!save.isConnected)return;
     cancel.disabled=false;
