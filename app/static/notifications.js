@@ -20,8 +20,9 @@ window.NotificationShell=(()=>{
  function preview(){
   return items.filter((_,i)=>node('notification-list').children[i]?.hidden===false);
  }
+ const exits=new Map();
  function fitPreview(){
-  if(!open)return;
+  if(!open||exits.size)return;
   const box=panel(),rows=node('notification-list').children;
   box.style.setProperty('--preview-height',Math.floor(window.innerHeight-box.getBoundingClientRect().top-12)+'px');
   for(const row of rows)row.hidden=false;
@@ -348,6 +349,7 @@ window.NotificationShell=(()=>{
   const run=generation,request=++requestRevision;
   try{
    const [count,page,arrivals]=await Promise.all([api('/notifications/unread-count'),api('/notifications?limit=8'),toastArrivals().catch(()=>null)]);
+   await finishExits();
    if(run!==generation||request!==requestRevision)return;
    items=Array.isArray(page.items)?page.items.slice(0,8):[];setCount(count.unread,items);render();noteToasts(items,arrivals);
    lastSync=Date.now();syncDelayed=false;renderSync();
@@ -361,6 +363,30 @@ window.NotificationShell=(()=>{
    setCount(null);syncDelayed=true;renderSync();status('Notification updates are temporarily delayed. '+error.message);
   }finally{if(run===generation)schedule(run);}
  }
+ // Keep live refreshes and read actions from replacing rows mid-dismissal.
+ async function finishExits(){
+  while(exits.size)await Promise.allSettled(exits.values());
+ }
+ async function slideOut(row){
+  if(!open||!row?.offsetHeight||!row.animate||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  const list=row.parentElement;
+  // Keep the grid track full size until the whole row has cleared the list.
+  const away='translateX(100%)';
+  const animation=row.animate([
+   {transform:'translateX(0)',marginBottom:'0px',easing:'ease-in'},
+   {transform:away,marginBottom:'0px',offset:0.5,easing:'ease-out'},
+   {transform:away,marginBottom:-row.getBoundingClientRect().height+'px'}
+  ],{duration:340,fill:'forwards'});
+  row.inert=true;
+  list.style.overflow='clip';
+  exits.set(animation,animation.finished);
+  try{await animation.finished;}catch{/* Closing the preview cancels motion only. */}
+  finally{
+   exits.delete(animation);
+   if(!exits.size)list.style.removeProperty('overflow');
+  }
+ }
+ function cancelExits(){for(const animation of exits.keys())animation.cancel();}
  async function mutate(item,action,control){
   const run=generation;
   requestRevision++;
@@ -368,8 +394,24 @@ window.NotificationShell=(()=>{
   try{
    await api(`/notifications/${encodeURIComponent(item.id)}/${action}`,'POST',{revision:item.revision});
    if(run!==generation||!started)return;
-   if(action==='dismiss')items=items.filter(candidate=>candidate!==item);else item.read=true;
-   render();fitPreview();
+   // A poll may have replaced the object and its button during the POST.
+   const index=items.findIndex(entry=>entry.id===item.id&&entry.revision===item.revision);
+   if(index<0)return;
+   requestRevision++;
+   const current=items[index],row=node('notification-list').children[index];
+   if(action==='dismiss'){
+    await slideOut(row);
+    if(run!==generation||!started)return;
+    items=items.filter(entry=>entry!==current);
+    row.remove();
+    if(!items.length)render();
+   }else{
+    await finishExits();
+    if(run!==generation||!started)return;
+    current.read=true;
+    render();
+   }
+   fitPreview();
    status(action==='dismiss'?'Notification dismissed for your account.':'Notification marked read for your account.');
    const count=await api('/notifications/unread-count');
    if(run!==generation||!started)return;
@@ -377,12 +419,13 @@ window.NotificationShell=(()=>{
    if(isCenterHash())await refreshCenterList(renderRevision);
   }catch(error){if(run===generation&&started){status(error.message);if(control.isConnected)control.disabled=false;}}
  }
- function close({focus=false}={}){open=false;panel().hidden=true;button().setAttribute('aria-expanded','false');if(focus)button().focus();}
+ function close({focus=false}={}){open=false;cancelExits();panel().hidden=true;button().setAttribute('aria-expanded','false');if(focus)button().focus();}
  function toggle(){
   if(open){close();return;}
   open=true;panel().hidden=false;button().setAttribute('aria-expanded','true');fitPreview();refresh();
  }
  function reset(){
+  cancelExits();
   generation++;requestRevision++;centerRequestRevision++;centerDrawnRevision=null;pendingCenterRefresh=null;started=false;clearTimeout(timer);timer=0;items=[];open=false;toastSeen=null;clearToasts();clearToastClaims();
   if(stream){stream.close();stream=null;}
   panel().hidden=true;button().setAttribute('aria-expanded','false');setCount(null,[]);
