@@ -609,7 +609,16 @@ SPOOL_READY_LOCK=threading.Lock()
 @contextmanager
 def spool_db():
     path=ROOT/'events.db'
-    fresh=str(path) not in SPOOL_READY or not path.exists()
+    # Opening a read-only WAL database can create mode 0400 sidecars.
+    # The shared memory file can then block writes even after recovery.
+    # Never widen existing permissions or delete a potentially live WAL.
+    try:
+        info=path.stat()
+    except FileNotFoundError:
+        info=None
+    if info is not None and (not info.st_mode & stat.S_IWUSR or not os.access(path,os.W_OK)):
+        raise PermissionError(errno.EACCES,'Event spool is not writable')
+    fresh=str(path) not in SPOOL_READY or info is None
     db=sqlite3.connect(path,timeout=5)
     try:
         # FULL is connection-local. Do not depend on the distribution's WAL defaults.
