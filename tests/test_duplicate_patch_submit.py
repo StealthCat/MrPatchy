@@ -60,3 +60,23 @@ def test_rollout_refuses_a_queued_selection_and_queues_nothing(admin):
     assert patch_jobs(first) == [] and len(patch_jobs(second)) == 1
     accepted = admin.post('/api/operations/rollouts', json={'hosts': [first, second], 'packages': ['vim']})
     assert accepted.status_code == 200 and len(accepted.json()['jobs']) == 2
+
+
+def test_running_patch_names_the_conflict_without_bypassing_the_host_hold(admin):
+    first, second = ready_host(admin, 'first'), ready_host(admin, 'second')
+    body = {'packages': ['curl']}
+    job_id = admin.post(f'/api/hosts/{second}/patch', json=body).json()['job_id']
+    with Session() as s:
+        s.get(Job, job_id).state = 'running'
+        s.commit()
+    single = admin.post(f'/api/hosts/{second}/patch', json=body)
+    assert single.status_code == 409 and 'curl' in single.json()['detail']
+    rollout = admin.post('/api/operations/rollouts', json={**body, 'hosts': [first, second]})
+    assert rollout.status_code == 409 and 'curl' in rollout.json()['detail'] and 'second' in rollout.json()['detail']
+    other = admin.post(f'/api/hosts/{second}/patch', json={'packages': ['vim']})
+    assert other.status_code == 409 and 'running or unreconciled' in other.json()['detail']
+    assert patch_jobs(first) == [] and patch_jobs(second) == [('running', ['curl=1.1'])]
+    with Session() as s:
+        s.get(Job, job_id).state = 'complete'
+        s.commit()
+    assert admin.post(f'/api/hosts/{second}/patch', json=body).status_code == 200

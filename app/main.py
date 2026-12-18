@@ -1457,12 +1457,18 @@ class PatchInput(BaseModel):
     expected_versions:dict[str,str]|None=None
     expected_recovery_policy:dict[str,bool]|None=None
 
-def reviewed_policy(s,host_id,expected,*,policy=None):
+def reviewed_policy(s,host_id,expected,*,packages,policy=None,label=''):
     if policy is None:policy=operations.recovery_policy(s,host_id)
     if expected is None:
         if any(policy.values()):raise HTTPException(409,'Review the current reboot and rollback policy before submitting')
     elif expected!=policy:raise HTTPException(409,'Recovery policy changed; reopen the patch confirmation')
-    if operations.host_quarantined(s,host_id):raise HTTPException(409,'Host has a running or unreconciled operation')
+    if operations.host_quarantined(s,host_id):
+        # A running patch also holds the host. Explain an exact conflict before
+        # returning the general hold, without allowing any work through it.
+        candidates=s.execute(select(Package.name,Package.candidate).where(
+            Package.host_id==host_id,Package.name.in_(packages),Package.candidate!=''))
+        refuse_queued_patch(s,host_id,[name+'='+version for name,version in candidates],label)
+        raise HTTPException(409,'Host has a running or unreconciled operation')
     return policy
 
 def refuse_queued_patch(s,host_id,specs,label=''):
@@ -1510,7 +1516,7 @@ def patch(host_id:str,body:PatchInput,user=Depends(operator_user)):
     with Session() as s:
         h=host_or_404(s,host_id)
         cfg,policy=operations.patch_configuration(s,host_id)
-        reviewed_policy(s,host_id,body.expected_recovery_policy,policy=policy)
+        reviewed_policy(s,host_id,body.expected_recovery_policy,packages=body.packages,policy=policy)
         try: worker.validate_patch(s,h,[],cfg)
         except ValueError as e: raise HTTPException(409,str(e))
         specs=[]
@@ -3766,7 +3772,7 @@ def rollout(body:RolloutInput,user=Depends(admin_user)):
         for host_id in body.hosts:
             h=host_or_404(s,host_id);specs=[]
             if not host_lifecycle.active(h):raise HTTPException(409,'A selected server is disabled or deleted')
-            policy=reviewed_policy(s,host_id,(body.expected_recovery_policies or {}).get(host_id))
+            policy=reviewed_policy(s,host_id,(body.expected_recovery_policies or {}).get(host_id),packages=body.packages,label=' on '+h.name)
             worker.ensure_queue_capacity(s,host_id)
             for name in body.packages:
                 p=s.get(Package,host_id+':'+name)
