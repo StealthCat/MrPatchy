@@ -121,3 +121,32 @@ def test_old_agent_sample_interrupts_clear_streak(client):
             host.telemetry = payload
             session.flush()
         assert by_name(trends.report(session,host,now+6))['disk_available_percent']['level'] == 'attention'
+
+
+def test_pending_reboot_review_is_current_scoped_and_admin_only(admin):
+    now = time.time()
+    with Session() as session:
+        host = create(session)
+        host.inventory = {'collected': now, 'reboot': {'required': True, 'packages': [], 'packages_truncated': False}}
+        worker.ingest(session, host, {'telemetry': sample(now)})
+        session.commit()
+        stale = trends.reboot_review(session, host, now + 1800)
+        assert stale['collected'] is None
+        assert all(row == {'value': None, 'status': 'unknown'} for row in stale['signals'].values())
+    url = '/api/hosts/one/summary'
+    review = admin.get(url).json()['reboot']['health']
+    assert review['authorization'] is False
+    assert review['signals']['disk_available_percent']['status'] == 'attention'
+    assert review['signals']['cpu_pressure_avg60']['status'] == 'attention'
+    assert review['signals']['clock_synchronized']['status'] == 'unknown'
+    assert 'history' not in review
+    for role in ('viewer', 'operator'):
+        assert 'health' not in session_for(admin, role).get(url).json()['reboot']
+    with Session() as session:
+        host = session.get(Host, 'one')
+        host.lifecycle_revision = 'new-enrollment'
+        session.commit()
+        assert trends.reboot_review(session, host, now)['collected'] is None
+        host.enabled = False
+        session.commit()
+    assert 'health' not in admin.get(url).json()['reboot']

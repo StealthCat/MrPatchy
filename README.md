@@ -68,6 +68,7 @@ In **Overview → OS support**, group the migration queue by release, owner, sit
 A supported Fedora upgrade path alone does not confirm an upgrade offer.
 On each server, **OS lifecycle** shows the reported upgrade destination and whether Ubuntu has confirmed an offer. Administrators can review the plan before making changes. For Raspberry Pi OS, follow the links to the OS report and image upgrade guide.
 Patch warnings link to the affected server's patching timeline and packages. Administrators can open **Agent health** directly from a verification warning.
+When an active server needs a reboot, administrators can review [device health](docs/checkpoints/342.md#pending-reboot-review) in **Pending reboot**. Check any warnings and missing readings before scheduling a restart.
 Open a server’s **System** section to see stored Python dependency evidence and coverage gaps.
 
 Overview summary cards reflow to the available content width. Decorative imagery stays clear of text and actions, and multi-line link buttons retain a complete border on narrow screens.

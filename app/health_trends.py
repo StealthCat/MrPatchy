@@ -98,6 +98,19 @@ def observe(session, host, telemetry, now):
                                                 'states': states}))
 
 
+def reboot_review(session, host, now):
+    """Expose only current, enrollment-bound readings for a pending reboot."""
+    data = report(session, host, now)
+    return {
+        'collected': data['last_collected'] if data['current'] else None,
+        'signals': {row['name']: {'value': row['value'], 'status': row['status']}
+                    for row in data['signals']},
+        'low_percent': data['low_percent'],
+        'pressure_percent': data['pressure_percent'],
+        'authorization': False,
+    }
+
+
 def report(session, host, now=None):
     now = time.time() if now is None else now
     data = _load(session, host)

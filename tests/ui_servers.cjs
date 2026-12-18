@@ -18,7 +18,7 @@ module.exports=async(page,capture)=>{
   if(request.method()!=='GET'&&(id||p.startsWith('/api/investigations/'))){writes.push({path:p,body:request.postDataJSON()});return route.fulfill({json:{ok:true,detail:'Queued'}});}
   if(id&&p.endsWith('/summary')){
    if(id===alpha&&lateStarted){const started=lateStarted;lateStarted=null;started();await new Promise(resolve=>lateRelease=resolve);}
-   return route.fulfill({json:{host:hosts.find(h=>h.id===id),system:{os:'PRETTY_NAME="Debian GNU/Linux 13"',architecture:'amd64',package_manager:id===alpha?'apt':'rpm',machine_id:scope(id)+'-machine',collected:now},collector:{collected:now,hashed_at:now,processes:143,managed_files:8},counts:{packages:1432,updates:1,held:2,overdue:0,unapproved:1,pending_ai:1,investigations:1},jobs:{queued:1,recovery_required:recoveryCount},last_patch:{state:'complete',created:now-86400},lifecycle:{state:'standard',coverage:'vendor_standard',vendor:'Debian',release:'13',label:'Debian 13 (trixie)',standard_until:'2028-08-09',extended_until:'2030-06-30',catalog_reviewed:'2026-11-04',coverage_gaps:[],message:'The vendor reports this release in standard support.',source:{name:'Debian releases',url:'https://www.debian.org/releases/',reviewed:'2026-11-04'}}}});
+   return route.fulfill({json:{host:hosts.find(h=>h.id===id),system:{os:'PRETTY_NAME="Debian GNU/Linux 13"',architecture:'amd64',package_manager:id===alpha?'apt':'rpm',machine_id:scope(id)+'-machine',collected:now},collector:{collected:now,hashed_at:now,processes:143,managed_files:8},counts:{packages:1432,updates:1,held:2,overdue:0,unapproved:1,pending_ai:1,investigations:1},reboot:{state:'required',health:{collected:now,low_percent:10,pressure_percent:50,signals:{disk_available_percent:{status:'attention',value:7},clock_synchronized:{status:'attention',value:false}}}},jobs:{queued:1,recovery_required:recoveryCount},last_patch:{state:'complete',created:now-86400},lifecycle:{state:'standard',coverage:'vendor_standard',vendor:'Debian',release:'13',label:'Debian 13 (trixie)',standard_until:'2028-08-09',extended_until:'2030-06-30',catalog_reviewed:'2026-11-04',coverage_gaps:[],message:'The vendor reports this release in standard support.',source:{name:'Debian releases',url:'https://www.debian.org/releases/',reviewed:'2026-11-04'}}}});
   }
   if(id&&p.endsWith('/security/ai-policy'))return route.fulfill({json:{paused:false,state:'eligible',global_enabled:true,revision:'',reason:''}});
   if(id&&p.endsWith('/packages'))return route.fulfill({json:[packageRow(id)]});
@@ -82,6 +82,11 @@ module.exports=async(page,capture)=>{
   recoveryCount=0;await page.locator('#refresh-page').click();await page.getByRole('alert').filter({hasText:'Recovery is required'}).waitFor({state:'hidden'});
   assert.equal(await page.getByRole('heading',{name:'Collector & freshness',exact:true}).count(),0);
   await page.getByRole('link',{name:'Summary',exact:true}).click();await page.getByRole('heading',{name:'At a glance',exact:true}).waitFor();
+  const rebootReview=page.locator('[data-reboot-state="required"]');
+  assert.match(await rebootReview.innerText(),/Root space available · 7%.*Free root space/);
+  assert.match(await rebootReview.innerText(),/Unsynchronized.*Restore time synchronization/);
+  assert.match(await rebootReview.innerText(),/Unknown · Root inodes available/);
+  assert.equal(await rebootReview.getByRole('link',{name:/Review device health/}).getAttribute('href'),'#servers/'+alpha+'/maintenance');
   for(const width of [320,768,1440]){
    await page.setViewportSize({width,height:1000});
    for(const [label,key] of [['Summary','summary'],['System & collector','system'],['Patching status','patching']]){
