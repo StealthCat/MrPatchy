@@ -34,19 +34,21 @@ module.exports=async(page,capture)=>{
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'output must not stretch the page at '+width);
    await capture('operation-output-'+width);
   }
-  await page.getByRole('button',{name:'Copy output',exact:true}).click();
-  await page.locator('.command-output-status').filter({hasText:'Output copied.'}).waitFor();
-  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),output,'copy keeps the exact original text');
+  await page.locator('.command-output').getByRole('button',{name:'Copy Text',exact:true}).click();
+  await page.locator('.command-output-status').filter({hasText:'Copied to clipboard.'}).waitFor();
+  // Chromium puts CRLF on the Windows clipboard. Keep every other byte significant.
+  const clipboard=await page.evaluate(()=>navigator.clipboard.readText());
+  assert.equal(process.platform==='win32'?clipboard.replaceAll('\r\n','\n'):clipboard,output,'copy keeps the exact original text');
   await page.goto(new URL('/#activity',page.url()).href);
   const row=page.locator('#content details.source').first();await row.locator('summary').click();
   await check(row);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   job.output='';await page.goto(new URL('/#activity/jobs/output-operation',page.url()).href);await page.getByText('No output recorded yet.').waitFor();
-  assert.equal(await page.getByRole('button',{name:'Copy output',exact:true}).count(),0,'no copy control for missing output');
+  assert.equal(await page.locator('.command-output').getByRole('button',{name:'Copy Text',exact:true}).count(),0,'no copy control for missing output');
   assert.equal(await page.evaluate(()=>window.__outputInjected),undefined);
   // Non-secure origins use the textarea fallback. Inside an open modal dialog (the package-operation
   // modal) everything outside the dialog is inert, so the fallback must select text within the dialog
-  // rather than report a false "Output copied." with an empty clipboard.
+  // rather than report a false "Copied to clipboard." with an empty clipboard.
   const fallback=await page.evaluate(async text=>{
    const result={};
    Object.defineProperty(navigator,'clipboard',{value:undefined,configurable:true});
@@ -60,6 +62,6 @@ module.exports=async(page,capture)=>{
    }finally{dialog.close();dialog.remove();delete navigator.clipboard;delete document.execCommand;}
    return result;
   },'line1\n  line2\twith tab');
-  assert.deepEqual(fallback,{copied:'line1\n  line2\twith tab',status:'Output copied.',leftover:0},'fallback copy inside a modal dialog copies the exact text');
+  assert.deepEqual(fallback,{copied:'line1\n  line2\twith tab',status:'Copied to clipboard.',leftover:0},'fallback copy inside a modal dialog copies the exact text');
  }finally{job.output=output;await page.unroute('**/api/jobs/output-operation*',detail);await page.unroute('**/api/jobs',list);await page.unroute('**/api/jobs?*',list);await page.unroute('**/api/hosts',hostsDelay);await page.context().clearPermissions();await page.setViewportSize({width:1440,height:1000});}
 };
