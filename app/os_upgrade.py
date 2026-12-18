@@ -4,9 +4,7 @@ Listing and status reads make no target or provider calls. The only target
 call is the read-only Ubuntu offer probe (#1940) that the worker's ``refresh``
 job makes through the bridge; this module classifies its raw outcome.
 
-Fedora (#2440) is report-only: a reviewed ``dnf system-upgrade`` path is shown
-as ``supported`` because nothing verifies that the target release is offered to
-this server, and release plans remain APT-only (``target.release.TRANSITIONS``).
+RPM paths describe native planning eligibility. Only the runner checks host prerequisites.
 """
 import math
 import re
@@ -33,17 +31,9 @@ OFFER_REASONS={
     'probe_failed':'the offer check could not be run on the server',
     'unexpected_version':'Ubuntu offered a release other than the supported next LTS',
 }
-# Reviewed Fedora in-place paths whose target has reached general availability
-# (Fedora 45: 2026-11-03). Kept apart from target.release.TRANSITIONS, which the
-# APT release planner executes; nothing plans or runs a Fedora upgrade.
-FEDORA_TRANSITIONS={'43':'44','44':'45'}
-# Explicit standard releases only. No inferred derivative, EUS, SAP or RHUI
-# eligibility. See docs/checkpoints/305.md for sources and refresh limits.
-LEAPP_PATHS={'rhel':{'8.10':'9.8','9.8':'10.2'},'almalinux':{'8.10':'9','9.8':'10','9.9':'10'}}
-# Editions and spins that upgrade with dnf system-upgrade. rpm-ostree variants
-# (Silverblue, Kinoite, CoreOS, IoT, atomic desktops), containers and unknown
-# variants are never asserted to have that path.
-FEDORA_DNF_VARIANTS=frozenset({'','server','workstation','cloud','kde','xfce','lxqt','cinnamon','i3','budgie','sway','matecompiz','soas','lxde'})
+FEDORA_TRANSITIONS=release.FEDORA_TRANSITIONS
+LEAPP_PATHS=release.LEAPP_PATHS
+FEDORA_DNF_VARIANTS=release.FEDORA_DNF_VARIANTS
 OFFERED_VERSION=re.compile(r"^New release '(\d{2}\.\d{2}(?:\.\d{1,3})?)(?: LTS)?' available\.$",re.M)
 # ubuntu-release-upgrader-core 1:26.04.27 emits this even without -d
 # when Prompt=lts and no new distribution is selected.
@@ -112,13 +102,13 @@ def _rpm_path(os_text):
                 'message':f'{name} documents a {tool} path from {version} to {target}. '
                           'Tooling, architecture, subscription, workload eligibility and an offer for this server are unverified.'}
     if kind!='fedora':return None
-    if variant not in FEDORA_DNF_VARIANTS:
+    if variant not in FEDORA_DNF_VARIANTS or info.get('IMAGE_ID') or info.get('OSTREE_VERSION'):
         return {'status':'unsupported','message':'This Fedora variant is not upgraded with dnf system-upgrade; no in-place path is asserted.'}
     target=FEDORA_TRANSITIONS.get(version)
     if not target:
         return {'status':'unsupported','message':'No reviewed dnf system-upgrade path for fedora '+str(version)[:32]}
     return {'status':'supported','distribution':'fedora','from_version':version,'to_version':target,
-            'message':f"Fedora {version} to {target} is a supported dnf system-upgrade path; Mr Patchy does not verify the offer or run the upgrade."}
+            'message':f"Fedora {version} to {target} is a supported dnf system-upgrade path; Mr Patchy does not verify the offer during inventory. Prepare a DNF5 plan to check this host."}
 
 
 def _offer_target(value):

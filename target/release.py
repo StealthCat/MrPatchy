@@ -72,8 +72,10 @@ def safe_file(name):
         parent_info=parent.stat()
         if parent_info.st_uid!=0 or parent_info.st_mode & 0o022:raise ValueError('Configuration parent is writable by non-root: '+str(parent))
     info=p.stat()
-    if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_mode & 0o022 or info.st_size>131072:
-        raise ValueError('Configuration must be a root-owned regular file <=128 KiB: '+name)
+    # The deployed bridge exceeds 128 KiB. Keep configuration and local hook limits unchanged.
+    limit=1_000_000 if p==LIB/'bridge.py' else 131072
+    if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_mode & 0o022 or info.st_size>limit:
+        raise ValueError('Expected a root-owned regular file within its size limit: '+name)
     return p,info
 
 def validator(name):
@@ -143,18 +145,147 @@ def automatic_packages():
     if len(names)>50000:raise ValueError('Unsupported automatic package inventory')
     return sorted(names)
 
+FEDORA_TRANSITIONS={'43':'44','44':'45'}
+# Explicit standard releases only. No inferred derivative, EUS, SAP or RHUI
+# eligibility. See docs/checkpoints/305.md for sources and refresh limits.
+LEAPP_PATHS={'rhel':{'8.10':'9.8','9.8':'10.2'},'almalinux':{'8.10':'9','9.8':'10','9.9':'10'}}
+# Editions and spins that upgrade with dnf system-upgrade. rpm-ostree variants
+# (Silverblue, Kinoite, CoreOS, IoT, atomic desktops), containers and unknown
+# variants are never asserted to have that path.
+FEDORA_DNF_VARIANTS=frozenset({'','server','workstation','cloud','kde','xfce','lxqt','cinnamon','i3','budgie','sway','matecompiz','soas','lxde'})
+
+MIGRATION_HOOK='/etc/mrpatchy/release-migrate'
+NATIVE_ENV={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'}
+
+
+def rpm_route(info):
+    """Only explicit, mutable RPM releases qualify for native execution."""
+    kind=info.get('ID')
+    version=info.get('VERSION_ID','')
+    variant=info.get('VARIANT_ID','')
+    if info.get('IMAGE_ID') or info.get('OSTREE_VERSION'):
+        return None
+    if kind=='fedora' and variant in FEDORA_DNF_VARIANTS:
+        dest=FEDORA_TRANSITIONS.get(version)
+    elif kind in LEAPP_PATHS and not variant:
+        dest=LEAPP_PATHS[kind].get(version)
+    else:
+        return None
+    if dest:
+        return {'distribution':kind,'from_version':version,'version':dest,
+                'executor':'dnf5' if kind=='fedora' else 'leapp'}
+
+
+def migration_route(inv):
+    """Local policy supplies the image or vendor workflow, never a command from the API."""
+    info=os_info(inv['os'])
+    if inv.get('package_manager')=='rpm' and not Path('/run/ostree-booted').exists():
+        route=rpm_route(info)
+        if route:
+            return route
+    hook,mode=safe_file(MIGRATION_HOOK)
+    if not mode.st_mode & stat.S_IXUSR:
+        raise ValueError('Migration adapter is not executable')
+    output,_=bridge().bounded([str(hook),'probe'],env=NATIVE_ENV,limit=4096,timeout=60,stdin=subprocess.DEVNULL)
+    data=json.loads(output)
+    if not isinstance(data,dict) or data.get('ready') is not True:
+        raise ValueError('Migration adapter is not ready')
+    source=info.get('VERSION_ID','')
+    dest=data.get('version')
+    kind=info.get('ID','')
+    if (not re.fullmatch(r'[a-z0-9_.-]{1,40}',kind) or not isinstance(dest,str)
+            or not all(re.fullmatch(r'[0-9]{1,4}(?:\.[0-9]{1,4}){0,3}',v) for v in (source,dest))
+            or tuple(map(int,dest.split('.')))<=tuple(map(int,source.split('.')))
+            or not isinstance(data.get('artifact'),str) or not re.fullmatch('[0-9a-f]{64}',data['artifact'])):
+        raise ValueError('Invalid migration adapter destination or artifact')
+    return {'distribution':kind,'from_version':source,'version':dest,'executor':'adapter',
+            'artifact':data['artifact'],'adapter_sha256':digest(hook.read_bytes())}
+
+
+def audit_packages(inv):
+    if inv.get('package_manager')=='rpm':
+        bridge().run(['rpm','--verifydb'],timeout=60)
+    elif bridge().run(['dpkg','--audit'],timeout=60).strip():
+        raise ValueError('dpkg audit failed')
+
+
+def native_preflight(inv,target):
+    if not inv.get('machine_id'):
+        raise ValueError('Missing machine identity')
+    audit_packages(inv)
+    if target['executor']=='adapter':
+        return
+    if inv.get('architecture') not in ('x86_64','aarch64'):
+        raise ValueError('Unreviewed RPM architecture')
+    if any(row.get('held') for row in inv['rpm_packages']):
+        raise ValueError('Resolve RPM version locks before upgrading')
+    if any(p.is_symlink() or p.exists() for p in (Path('/system-update'),Path('/etc/system-update'))):
+        raise ValueError('An offline transaction is already scheduled')
+    if target['executor']=='dnf5':
+        if Path('/usr/lib/sysimage/libdnf5/offline/transaction.json').exists():
+            raise ValueError('Review the existing staged DNF transaction first')
+        bridge().run(['dnf5','system-upgrade','--help'],timeout=20)
+        check=['dnf5','--refresh','check-upgrade']
+    else:
+        bridge().run(['leapp','preupgrade','--help'],timeout=20)
+        check=['dnf','--refresh','check-update']
+    # Exit 100 means there is work on the current release. Never install it implicitly.
+    _,_,code=bridge().bounded(check,timeout=120,env=NATIVE_ENV,allowed_codes=(0,100),
+                              return_status=True,stdin=subprocess.DEVNULL)
+    if code:
+        raise ValueError('Install pending RPM updates and reboot before planning')
+
+
+def native_upgrade(plan,folder,state):
+    target=plan['target']
+    executor=target['executor']
+    state['state']='upgrading'
+    save(folder,state)
+    if executor=='dnf5':
+        command(['dnf5','-y','system-upgrade','download','--releasever',target['version']],folder)
+        # DNF owns this reboot. Persist the receipt before it can drop SSH.
+        state.update(state='reboot_pending',boot_before=bridge().boot_id())
+        save(folder,state)
+        command(['dnf5','-y','system-upgrade','reboot'],folder,120)
+        return
+    if executor=='leapp':
+        args=['--target',target['version']] if target['distribution']=='rhel' else []
+        command(['leapp','preupgrade',*args],folder,3600)
+        command(['leapp','upgrade',*args],folder)
+    elif executor=='adapter':
+        command([MIGRATION_HOOK,'stage',target['version'],target['artifact']],folder)
+    else:
+        raise ValueError('Unsupported native release executor')
+    schedule(folder,state)
+
+
+def matches_destination(target,info):
+    if target['distribution']!=info.get('ID'):
+        return False
+    actual=info.get('VERSION_ID','')
+    if target.get('executor')=='leapp' and target['distribution']=='almalinux':
+        return bool(re.fullmatch(re.escape(target['version'])+r'(?:\.[0-9]+)?',actual))
+    return actual==target['version']
+
+
 def inspection():
     b=bridge();inv=b.handle({'action':'inventory'});blockers=[]
-    try:destination=transition(inv)
-    except ValueError as e:destination={};blockers.append(str(e))
-    if Path('/usr/sbin/policy-rc.d').exists() or Path('/usr/sbin/policy-rc.d').is_symlink():blockers.append('An existing policy-rc.d needs a dedicated release adapter')
+    try:
+        if inv.get('package_manager')=='rpm':raise ValueError('No native RPM path for this release or edition')
+        destination=transition(inv)
+    except ValueError as e:
+        destination={}
+        try:destination=migration_route(inv)
+        except Exception:blockers.append(str(e)+'; install a verified local release-migrate adapter for this migration')
+    native=bool(destination.get('executor')) or inv.get('package_manager')=='rpm'
+    if not native and (Path('/usr/sbin/policy-rc.d').exists() or Path('/usr/sbin/policy-rc.d').is_symlink()):blockers.append('An existing policy-rc.d needs a dedicated release adapter')
     if not Path('/run/systemd/system').is_dir():blockers.append('A systemd host is required')
     if shutil.disk_usage('/').free<8*1024**3:blockers.append('At least 8 GiB free on / is required')
     if shutil.disk_usage('/boot').free<512*1024**2:blockers.append('At least 512 MiB free on /boot is required')
     services=[];reboot_required=False
     try:
         services=service_inventory(b.run(['systemctl','list-units','--type=service','--state=running','--no-legend','--plain'],timeout=30))
-        if b.run(['dpkg','--audit'],timeout=30).strip():blockers.append('dpkg reports unfinished package configuration')
+        if not native and b.run(['dpkg','--audit'],timeout=30).strip():blockers.append('dpkg reports unfinished package configuration')
         health=b.handle({'action':'health'})
         if health['failed_units'] or not health['collector_active']:blockers.append('Resolve failed services before a release upgrade')
         # A pending reboot is not a blocker: the plan carries it as a reviewed prerequisite step (#3197).
@@ -172,6 +303,15 @@ def inspection():
     try:files=execution_files()
     except (OSError,ValueError) as error:files={};blockers.append('Unable to bind release helpers: '+str(error)[:300])
     # Coverage hints (#3200). A host that cannot answer still gets a plan; the plan says what is unknown.
+    if native:
+        if reboot_required:blockers.append('Complete the pending reboot before planning a release upgrade')
+        if destination:
+            try:native_preflight(inv,destination)
+            except ValueError as error:blockers.append(str(error)[:240])
+            except Exception:blockers.append('Check native upgrade tooling, package database and repository access')
+        return {'inventory':inv,'target':destination,'fingerprint':fingerprint(inv),'blockers':blockers,
+                'execution_files':files,'services':services,'runner_sha256':digest(Path(__file__).read_bytes()),
+                'custom_validator':custom_validator(),'reboot_required':reboot_required}
     try:owners=service_packages(services)
     except Exception:owners=None
     try:automatic=automatic_packages()
@@ -251,7 +391,12 @@ def validate_plan(plan,expiry=True):
     if plan.get('runner_sha256')!=digest(Path(__file__).read_bytes()):raise ValueError('Release runner changed since planning')
     check_execution_files(plan)
     target=plan['target']
-    if TRANSITIONS.get(target['distribution'],{}).get(target['from_version'])!=(target['version'],target['from_suite'],target['suite']):raise ValueError('Unsupported release transition')
+    if target.get('executor'):
+        if (target['executor'] not in ('dnf5','leapp','adapter')
+                or any(plan.get(k) for k in ('sources','edits','configs','transaction','additions','prerequisites'))
+                or 'services_after' in plan):
+            raise ValueError('Unexpected native release plan fields')
+    elif TRANSITIONS.get(target['distribution'],{}).get(target['from_version'])!=(target['version'],target['from_suite'],target['suite']):raise ValueError('Unsupported release transition')
     for edit in plan['edits']:
         if not allowed_config(edit['path']) or len(edit['after'].encode())>131072:raise ValueError('Invalid configuration edit')
     for name in plan['sources']:bridge().repo_path(name)
@@ -277,6 +422,10 @@ def addition_names(plan):
 def check_drift(plan,expected=None):
     inv=bridge().handle({'action':'inventory'})
     if fingerprint(inv)!=(expected or plan['inventory_hash']):raise ValueError('Target inventory/repository/trust changed; regenerate and approve a new plan')
+    if plan.get('target',{}).get('executor'):
+        if inv.get('package_manager','apt')!=plan.get('package_manager'):raise ValueError('Package backend changed')
+        if migration_route(inv)!=plan['target'] or inv.get('machine_id')!=plan.get('machine_id'):
+            raise ValueError('Native release path or identity changed')
     for entry in plan['configs']:
         path,info=safe_file(entry['path'])
         if digest(path.read_bytes())!=entry['sha256'] or [info.st_uid,info.st_gid,stat.S_IMODE(info.st_mode)]!=[entry['uid'],entry['gid'],entry['mode']]:raise ValueError('Configuration changed: '+entry['path'])
@@ -404,16 +553,27 @@ def run_upgrade(identifier):
     if state['state'] not in ('accepted','prepared'):raise RuntimeError('Refusing to replay a release upgrade')
     guarded=False
     try:
+        if plan.get('target',{}).get('executor') and (
+                state['state']!='accepted' or digest(canonical(plan))!=state.get('digest')):
+            raise ValueError('Invalid native release receipt or changed plan')
         if state['state']=='accepted':
             validate_plan(plan);check_drift(plan)
             updates,reboot=prerequisites(plan)
             check=inspection()
             if check['blockers']:raise ValueError('; '.join(check['blockers']))
             if check.get('reboot_required') and not reboot:raise ValueError('A reboot became pending after planning; prepare a new plan')
+            native=plan['target'].get('executor')
+            if native and (check['target']!=plan['target'] or check['fingerprint']!=plan['inventory_hash']
+                           or check['services']!=plan['services']):
+                raise ValueError('Native upgrade scope changed since approval')
             state['state']='snapshotting';save(folder,state)
             snapshot=bridge().recovery_hook('snapshot',identifier).get('snapshot')
             if not isinstance(snapshot,str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,100}',snapshot):raise ValueError('Invalid recovery snapshot')
             state['snapshot']=snapshot
+            if native:
+                save(folder,state)
+                check_drift(plan)
+                return native_upgrade(plan,folder,state)
             if reboot:
                 # Reviewed prerequisites (#3197) run after the snapshot, so the one rollback restores the original system.
                 state['state']='preparing';save(folder,state)
@@ -540,9 +700,15 @@ def verify(identifier):
     if state['state']=='complete':return state
     if state['state']!='reboot_pending' or state['boot_before']==bridge().boot_id():raise ValueError('Release reboot has not been observed')
     inv=bridge().handle({'action':'inventory'});info=os_info(inv['os'])
-    if info.get('VERSION_ID')!=plan['target']['version'] or info.get('ID')!=plan['target']['distribution']:raise ValueError('Post-reboot release mismatch')
+    if plan['target'].get('executor') and digest(canonical(plan))!=state.get('digest'):
+        raise ValueError('Native release receipt mismatch')
+    if not matches_destination(plan['target'],info):raise ValueError('Post-reboot release mismatch')
     validate_configs(plan,folder)
-    if bridge().run(['dpkg','--audit'],timeout=60).strip():raise ValueError('dpkg audit failed after reboot')
+    if plan['target'].get('executor'):
+        if inv.get('machine_id')!=plan['machine_id'] or inv.get('package_manager','apt')!=plan['package_manager']:
+            raise ValueError('Post-upgrade host identity or backend mismatch')
+        audit_packages(inv)
+    elif bridge().run(['dpkg','--audit'],timeout=60).strip():raise ValueError('dpkg audit failed after reboot')
     health=bridge().handle({'action':'health'})
     if health['failed_units'] or not health['collector_active']:raise ValueError('Services not healthy after reboot')
     # services_after (#3200) replaces units retired with a removed package by their successor's unit.
@@ -558,7 +724,8 @@ def restored(plan):
     Recovery must work after approval expiry; no mutation or AI call happens here.
     """
     check_execution_files(plan);check_drift(plan)
-    if bridge().run(['dpkg','--audit'],timeout=60).strip():raise ValueError('Restored package state is not clean')
+    if plan.get('target',{}).get('executor'):audit_packages(plan)
+    elif bridge().run(['dpkg','--audit'],timeout=60).strip():raise ValueError('Restored package state is not clean')
     health=bridge().handle({'action':'health'})
     if health.get('failed_units') or not health.get('collector_active'):raise ValueError('Restored service health failed')
     for unit in plan.get('services',[]):

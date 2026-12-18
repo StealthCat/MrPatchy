@@ -10,9 +10,9 @@ Mr Patchy can prepare and execute an adjacent release transition from a single *
 | Ubuntu 24.04 LTS | Ubuntu 26.04 LTS | Official `do-release-upgrade`, only when Ubuntu offers that stable LTS path |
 | Debian 11 | Debian 12 | Minimal APT upgrade, followed by the reviewed version-pinned package transaction |
 | Debian 12 | Debian 13 | Minimal APT upgrade, followed by the reviewed version-pinned package transaction |
-| Raspberry Pi OS / Raspbian | Next major image | Migration required; in-place execution is blocked |
+| Raspberry Pi OS / Raspbian | Next major image | Local image migration adapter only. No in-place APT conversion. |
 
-Execution supports single-architecture amd64 and arm64 systemd hosts. It does not skip releases, enable development releases, or guess a derivative's upgrade procedure. Raspberry Pi OS is detected through OS identity, vendor packages and repository definitions, including 64-bit installations identifying as Debian.
+APT execution supports single-architecture amd64 and arm64 systemd hosts. It does not skip releases, enable development releases, or guess a derivative's upgrade procedure. Raspberry Pi OS is detected through OS identity, vendor packages and repository definitions, including 64-bit installations identifying as Debian.
 
 Ubuntu's native upgrader can make additional package decisions through vendor migration hooks. The plan clearly labels the central APT package list as an **estimate** for Ubuntu; GO authorizes the named release transition. Debian re-simulates the complete transaction on the target, verifies that the minimal stage is a subset of approval, and pins exact versions in both stages. Each pinned stage is simulated before execution; additions/removals outside its approved transaction trigger recovery. Installed versions are verified afterward. Existing automatic/manual dependency markings are preserved, and newly introduced dependencies are marked automatic.
 
@@ -121,3 +121,28 @@ Primary references:
 - [Ubuntu noninteractive upgrader implementation](https://git.launchpad.net/ubuntu-release-upgrader/tree/DistUpgrade/DistUpgradeViewNonInteractive.py)
 - [Debian 13 upgrade procedure](https://www.debian.org/releases/trixie/release-notes/upgrading.html)
 - [Raspberry Pi OS major-version guidance](https://www.raspberrypi.com/documentation/computers/os.html)
+
+## Native RPM and image migrations
+
+Update the controller and run **Finish / verify installation** on each host to deploy the matching release runner. Open the server overview or **Distribution upgrade plans**, prepare a plan and review the destination, method, recovery requirements and blockers. Preparing a plan may refresh package metadata. Only an administrator's **GO** authorizes a snapshot, the native migration, service interruption, reboots and one recovery attempt. Native plans require no AI review. The vendor tool determines the final package and configuration changes.
+
+| Source | Destination | Required on the target |
+| --- | --- | --- |
+| Fedora 43 / 44 (mutable DNF editions) | 44 / 45 respectively | DNF5 system-upgrade |
+| RHEL 8.10 / 9.8 (standard paths) | 9.8 / 10.2 respectively | Leapp, correct repositories and subscription |
+| AlmaLinux 8.10 / 9.8 or 9.9 | 9 / 10 respectively | ELevate with the correct AlmaLinux data and Leapp |
+| Other managed RPM or APT systems without a built-in path, including Raspberry Pi OS | Exact release selected locally | Site-provided migration adapter described below |
+
+Native RPM paths require x86_64 or aarch64, a healthy package database, a fully patched host, no pending reboot or version locks, systemd, a working collector and a release-capable rollback adapter. Keep console access and test recovery on a clone first. Install vendor prerequisites and verify the exact edition, architecture and subscription before GO. A catalog entry does not establish eligibility.
+
+- [Fedora](https://dnf5.readthedocs.io/en/latest/commands/system-upgrade.8.html) downloads the next release and owns its offline reboot. The runner never requests package erasure overrides or disables signature verification.
+- [RHEL](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/10/html/upgrading_from_rhel_9_to_rhel_10/) and [AlmaLinux](https://wiki.almalinux.org/elevate/ELevate-quickstart-guide.html) run Leapp preupgrade and upgrade after snapshotting. Inhibitors are never auto-answered. Rehearse the vendor preupgrade check before approval. If blocked, resolve the report on the original release and plan again.
+- The worker observes the existing job after a disconnect. It checks for a changed boot ID, matching distribution and destination, unchanged machine ID and package backend, package database health, collector and expected services. If the host remains unreachable or a normal reboot cannot be confirmed, inspect it from the console before reconciliation. Do not resubmit a staged upgrade.
+
+### Local migration adapter
+
+For distributions without a reviewed native path, install a site-specific executable at `/etc/mrpatchy/release-migrate`. It and all parent directories must be root-owned, free of symlinks and not group/world writable. The regular executable must be at most 128 KiB. This is a privileged integration point. Never install an unreviewed script.
+
+1. `release-migrate probe` must be read-only and finish in 60 seconds. Return a JSON object on stdout with `ready` set to true, `version` set to a higher numeric release string and `artifact` set to the 64 lowercase hexadecimal digits of the approved image or manifest SHA-256. The adapter is responsible for vendor signature verification, hardware compatibility, storage checks, and the allowed upgrade sequence. Return false for readiness if any requirement is unmet.
+2. Approval binds the local executable hash, destination version, artifact digest and source inventory. After the snapshot, the runner calls `release-migrate stage VERSION SHA256`. Reverify the signed artifact against both arguments, stage the alternate boot environment and return zero without rebooting. The runner schedules the reboot. Never overwrite the running image in place.
+3. Preserve the distribution ID, machine ID, SSH trust, controller connectivity, agent, release runner, rollback hook, required services and durable job directory across boots. Use a separate tested recovery path for an unbootable image. A site without a suitable adapter gets a blocked plan. Mr Patchy does not supply a universal disk layout or image installer.

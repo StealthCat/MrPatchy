@@ -3937,7 +3937,6 @@ def release_plans(host_id:str,user=Depends(admin_user)):
 def plan_release(host_id:str,user=Depends(admin_user)):
     with host_change(host_id),Session() as s:
         h=host_or_404(s,host_id)
-        if package_backend.is_rpm(h.inventory):raise HTTPException(409,'RPM major release upgrades require a distribution-specific migration plan; regular RPM patching is supported')
         required='/usr/local/lib/mrpatchy/release.py'
         if h.baseline.get(required)!=hashlib.sha256((ssh.TARGET/'release.py').read_bytes()).hexdigest():
             raise HTTPException(409,'Finish / verify installation to install the current release runner first')
@@ -3946,7 +3945,7 @@ def plan_release(host_id:str,user=Depends(admin_user)):
         row_id=str(uuid.uuid4())
         payload={'plan_id':row_id,'_host_revision':h.lifecycle_revision}
         # Freeze the model route so a later settings change cannot redirect this plan's reviews (#1939).
-        try:ai_route=releases.frozen_route(s)
+        try:ai_route=None if package_backend.is_rpm(h.inventory) else releases.frozen_route(s)
         except ValueError as error:raise HTTPException(409,str(error)) from error
         if ai_route:payload['ai_route']=ai_route
         row=releases.ReleasePlan(id=row_id,host_id=host_id)

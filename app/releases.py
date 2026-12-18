@@ -424,11 +424,47 @@ def cover(s,host,identifier,plan,cfg,inv,inspection,frozen,progress,cached,check
     plan['coverage']={'packages':coverage.summary(outcomes,transaction,installed),'attention':attention[:coverage.MAX_LISTED],'services':services}
     return found,retiring,optional
 
+def native_plan(host_id,inspection):
+    """A vendor-managed transaction authorizes one named transition, never arbitrary argv."""
+    from target import release
+    inv=inspection['inventory']
+    target=inspection['target']
+    blockers=list(inspection['blockers'])
+    executor=target.get('executor')
+    if executor in ('dnf5','leapp'):
+        if inv.get('package_manager')!='rpm' or target!=release.rpm_route(release.os_info(inv['os'])):
+            blockers.append('The reported native target does not match a reviewed RPM route')
+    elif executor!='adapter':
+        blockers.append('No release executor is configured for this system')
+    if inspection['fingerprint']!=release.fingerprint(inv) or not inv.get('machine_id'):
+        blockers.append('Unverified inventory or machine identity')
+    if inspection.get('reboot_required'):blockers.append('Reboot before planning')
+    steps={'dnf5':'DNF5 downloads the next Fedora release and reboots into its offline transaction.',
+           'leapp':'Leapp runs preupgrade and upgrade. Unresolved inhibitors stop the migration. No answers are supplied automatically.',
+           'adapter':'The local release-migrate adapter stages the approved artifact before reboot.'}
+    now=time.time()
+    return {'format':1,'host_id':host_id,'target':target,'created':now,'expires':now+86400,
+            'runner_sha256':inspection['runner_sha256'],'inventory_hash':inspection['fingerprint'],
+            'machine_id':inv.get('machine_id'),'package_manager':inv.get('package_manager','apt'),
+            'execution_files':inspection['execution_files'],'custom_validation':bool(inspection.get('custom_validator')),
+            'services':inspection['services'],'sources':{},'transaction':[],'configs':[],'edits':[],'reviews':[],
+            'prerequisites':[],'blockers':blockers,'warnings':[steps.get(executor,'No matching migration path.'),
+            'The native tool selects packages and configuration changes at execution time. No AI configuration review or exact package list is available.'],
+            'authorization':'GO authorizes the named migration, vendor package and configuration changes, service interruption, reboots and one snapshot rollback.'}
+
+
 def build(s,host,identifier,frozen=None):
     from .worker import save_inventory
     row=s.get(ReleasePlan,identifier)
     inspection=ssh.call(host,{'action':'release-inspect'},timeout=300)
     inv=inspection['inventory'];save_inventory(s,host,inv);s.commit()
+    if inv.get('package_manager')=='rpm' or inspection['target'].get('executor'):
+        plan=native_plan(host.id,inspection)
+        store(row,plan)
+        row.state='blocked' if plan['blockers'] else 'ready'
+        row.error=''
+        s.commit()
+        return {'plan_id':identifier,'state':row.state,'blockers':plan['blockers']}
     # One checked route covers every review in this plan, so the recorded model is
     # the model each call uses. An unavailable route stays frozen (or unresolved)
     # and is refused at the first review call, before anything is sent (#1939).
@@ -683,7 +719,7 @@ def execute(s,host,job):
             key=phase+':'+str(state.get('boot_before',''))
             health=job.payload.get('_release_health',{})
             if health.get('key')!=key:
-                health={'key':key,'deadline':time.time()+900}
+                health={'key':key,'deadline':min(deadline,time.time()+7200) if plan.get('target',{}).get('executor') and phase=='reboot_pending' else time.time()+900}
                 job.payload={**job.payload,'_release_health':health};s.commit()
             try:
                 if phase=='rollback_reboot_pending':
@@ -711,6 +747,8 @@ def execute(s,host,job):
                 # A lost reply or journal reverted by a snapshot cannot replay it.
                 boot=ssh.call(host,{'action':'recovery-status'},timeout=15)
                 if not boot.get('boot_id'):raise RuntimeError('Cannot record pre-rollback boot identity')
+                if plan.get('target',{}).get('executor') and boot['boot_id']==state.get('boot_before'):
+                    raise RuntimeError('Native upgrade reboot not observed. Check staged work before recovery')
                 state={**state,'state':'rollback_reboot_pending','boot_before':boot['boot_id'],'rollback_attempted':True}
                 remember(state)
                 try:state=ssh.call(host,{'action':'release-rollback','job_id':job.id},timeout=1900)
