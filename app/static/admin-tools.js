@@ -798,7 +798,7 @@ const AdminTools=(()=>{
   const c=data.connections[0]||{},active=data.active_feature_routes;
   let staged=data.staged_feature_routes;
   const routable=active&&staged?data.features.filter(f=>(data.live_routing_features||[]).includes(f.id)):[];
-  live.innerHTML=`${routable.length?`<form id="ai-live-routes-form" aria-labelledby="ai-live-routes-title" aria-describedby="ai-live-routes-help"><h3 id="ai-live-routes-title">Live model routes</h3><p class="help" id="ai-live-routes-help">Checked features send their saved staged model on new work. Unchecked features inherit the default model (${esc(c.default_model||'not set')}). First-pass and follow-up triage are independent. Select both to override both stages. Activation rechecks pricing, is audited, and fails queued work that was routed to a different model instead of switching it. Unsaved staged edits are not activated.</p>
+  live.innerHTML=`${routable.length?`<form id="ai-live-routes-form" aria-labelledby="ai-live-routes-title" aria-describedby="ai-live-routes-help"><h3 id="ai-live-routes-title">Live model routes</h3><p class="help" id="ai-live-routes-help">Checked features send their saved staged model on new work. Unchecked features inherit the default model (${esc(c.default_model||'not set')}). First-pass and follow-up triage are independent. Select both to override both stages. Activation is audited. Queued work fails if its model changes. Unsaved staged edits are not activated.</p>
    <fieldset><legend>Use the saved staged model for</legend><div class="form-grid" data-live-routes></div></fieldset>
    <div class="actions"><button class="primary" type="submit">Apply live routes</button><button type="button" id="ai-live-routes-reload" hidden>Reload routes</button></div><p class="help" role="status">${esc(notice)}</p></form>`:''}${liveTable(data)}`;
   const routes=live.querySelector('#ai-live-routes-form');
@@ -833,7 +833,9 @@ const AdminTools=(()=>{
    grid.innerHTML=routable.map(f=>{
     const model=staged.overrides[f.id]||'',current=active.overrides[f.id];
     const on=model&&(initial?Boolean(current):checked.has(f.id));
-    const detail=(model?'staged '+model:'no staged model')+' · live now '+(current?current+' (override)':'default');
+    const unknown=[...new Set([model,current].filter(id=>id&&!(data.model_choices||[]).includes(id)))];
+     const warning=unknown.length?' · Cannot calculate spend for '+unknown.join(', ')+'. Charges are excluded from the daily cap.':'';
+     const detail=(model?'staged '+model:'no staged model')+' · live now '+(current?current+' (override)':'default')+warning;
     return `<label class="check"><input type="checkbox" name="feature" value="${esc(f.id)}"${on?' checked':''}${model?'':' disabled'} aria-describedby="ai-live-route-${esc(f.id)}"><span>${esc(featureLabels[f.id]||f.id)}<br><span class="help" id="ai-live-route-${esc(f.id)}">${esc(detail)}</span></span></label>`;
    }).join('');
   };
@@ -904,7 +906,7 @@ const AdminTools=(()=>{
   }
   function showPricing(){
    const missing=[...new Set(fields.map(field=>field.value).filter(id=>id&&!priced.has(id)))];
-   form.querySelector('[data-model-pricing]').textContent=missing.length?'No verified price for '+missing.join(', ')+'. Choose a priced model or inherit the default before saving.':'';
+   form.querySelector('[data-model-pricing]').textContent=missing.length?'Warning: Mr Patchy cannot calculate spend for '+missing.join(', ')+'. You can save and activate these models. Their charges are excluded from spend totals and the daily cap.':'';
   }
   filter.oninput=render;
   filter.onkeydown=event=>{if(event.key==='Enter')event.preventDefault();};
@@ -940,7 +942,7 @@ const AdminTools=(()=>{
   const modelSelect=id=>`<select name="${esc(id)}"><option value="">Inherit default</option>${[...choices].sort().map(model=>
    `<option value="${esc(model)}" ${staged.overrides[id]===model?'selected':''}>${esc(model)}</option>`).join('')}</select>`;
   root.innerHTML=`<h2>AI model configuration</h2><p>Connection: <strong>${esc(c.provider||'none')}</strong> · key ${c.credential_saved?'saved':'not saved'} · default model ${esc(c.default_model||'not set')}</p>
-   ${staged?`<form id="ai-staged-models-form" aria-labelledby="ai-staged-models-title" aria-describedby="ai-staged-models-help"><h3 id="ai-staged-models-title">Staged model overrides</h3><p class="help" id="ai-staged-models-help">Live requests continue to use the models shown below. Saving staged models changes nothing live; activate them under Live model routes. Only models with a verified price can be saved. Choose Inherit default to clear an override.</p>
+   ${staged?`<form id="ai-staged-models-form" aria-labelledby="ai-staged-models-title" aria-describedby="ai-staged-models-help"><h3 id="ai-staged-models-title">Staged model overrides</h3><p class="help" id="ai-staged-models-help">Live requests continue to use the models shown below. Saving staged models changes nothing live; activate them under Live model routes. Choose Inherit default to clear an override.</p>
    <div class="actions"><label>Filter models<input type="search" data-model-filter placeholder="Model ID" autocomplete="off"></label>
    <button type="button" data-model-refresh ${paused||!c.credential_saved?'disabled':''}>Refresh models</button>
    <span class="help" data-model-count></span></div>

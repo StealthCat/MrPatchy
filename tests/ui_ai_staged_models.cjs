@@ -24,13 +24,16 @@ module.exports=async(page,capture)=>{
  await page.locator('[data-switch-status]').filter({hasText:'allowed'}).waitFor();
  await field.evaluate(select=>select.add(new Option('unpriced-example','unpriced-example')));
  await field.selectOption('unpriced-example');
+ const warning=form.locator('[data-model-pricing]');
+ await warning.filter({hasText:'unpriced-example'}).waitFor();
+ assert.match(await warning.textContent(),/cannot calculate spend/);
  await save.click();
- await status.filter({hasText:'no verified price'}).waitFor();
- assert.equal(await field.inputValue(),'unpriced-example');
- assert.deepEqual((await request()).staged_feature_routes,baseline.staged_feature_routes);
+ await status.filter({hasText:'Staged models saved'}).waitFor();
+ assert.equal((await request()).staged_feature_routes.overrides.triage_first,'unpriced-example');
 
  await field.selectOption('gpt-4.1-mini');
- await save.click();
+ assert.equal(await warning.textContent(),'');
+ await Promise.all([page.waitForResponse(r=>r.url().endsWith(path)&&r.request().method()==='PUT'),save.click()]);
  await status.filter({hasText:'Staged models saved'}).waitFor();
  const saved=await request();
  assert.equal(saved.staged_feature_routes.overrides.triage_first,'gpt-4.1-mini');

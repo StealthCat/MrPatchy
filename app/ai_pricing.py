@@ -439,7 +439,8 @@ def reservation(payload, now=None):
         return {'ok': False, 'reason': catalog['reason'], 'catalog': catalog}
     requested = identifier(payload.get('model'))
     model = ALIASES.get(requested, requested)
-    if model not in effective['rates']:
+    rates = effective['rates'].get(model)
+    if not requested:
         return {'ok': False, 'reason': UNPRICED_MODEL_REASON}
     output = payload.get('max_output_tokens')
     if type(output) is not int or not 1 <= output <= 1_000_000:
@@ -447,8 +448,8 @@ def reservation(payload, now=None):
     if payload.get('tools'):
         return {'ok': False, 'reason': 'Tool fees are not available for a safe reservation.'}
     tier = payload.get('service_tier', 'default')
-    rates = effective['rates'][model]; modern = rates[3] is not None
-    multipliers = tier_multipliers(model)
+    modern = rates is None or rates[3] is not None
+    multipliers = tier_multipliers(model) if rates is not None else {'default': '1'}
     if tier not in multipliers:
         return {'ok': False, 'reason': 'The requested processing tier has no verified price for a safe reservation.'}
     held = _measured_input.get()
@@ -461,6 +462,8 @@ def reservation(payload, now=None):
     ttl = options.get('ttl', '30m') if isinstance(options, dict) else ''
     if ttl not in ('30m', '12h'):
         return {'ok': False, 'reason': 'Prompt-cache pricing is not available for a safe reservation.'}
+    if rates is None:
+        return {'ok': False, 'reason': UNPRICED_MODEL_REASON, 'unpriced_model': requested}
     factor = Decimal(multipliers[tier])
     prices = [Decimal(value) * factor if value is not None else Decimal(0) for value in rates]
     if ttl == '12h' and modern: prices[3] *= 2

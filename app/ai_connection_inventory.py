@@ -78,8 +78,7 @@ def check_transmission(config, active, feature, frozen=None):
     """Return the route for an outbound call, or raise ValueError without sending.
 
     A frozen route must still resolve to exactly the same route; any change
-    fails safe instead of sending to another model. A feature override must have
-    a verified price."""
+    fails safe instead of sending to another model. An absent model price is advisory. Catalog errors still block overrides."""
     if feature in (active or {}).get('disabled', ()):
         raise ValueError(f'AI is disabled for {feature}. No AI call sent.')
     current = resolve(config, active, feature)
@@ -100,7 +99,7 @@ def check_transmission(config, active, feature, frozen=None):
     route = current['route']
     if route['source'] == 'feature':
         pricing = ai_pricing.model_status(route['model'])
-        if not pricing['ok']:
+        if not pricing['ok'] and pricing.get('code') != 'model':
             raise ValueError(f'The {feature} model {route["model"]} cannot be priced: {pricing["reason"]} No AI call sent.')
     return route
 
@@ -127,7 +126,7 @@ def triage_models(config, active):
 
 
 def validated_overrides(overrides):
-    """Normalize a complete staged replacement using currently verified prices."""
+    """Normalize a complete staged replacement while checking catalog health."""
     result = {}
     for feature, selection in overrides.items():
         if feature not in HOST_FEATURES:
@@ -138,7 +137,7 @@ def validated_overrides(overrides):
         if not MODEL_ID.fullmatch(model):
             raise ValueError(f'Enter a valid API model ID for {feature}.')
         pricing = ai_pricing.model_status(model)
-        if not pricing['ok']:
+        if not pricing['ok'] and pricing.get('code') != 'model':
             raise ValueError(f'{feature}: {pricing["reason"]}')
         result[feature] = model
     return result

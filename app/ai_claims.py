@@ -472,7 +472,8 @@ def _admit(s,subject,host_id,cfg,secret,owner,signature,now,free_only,claim_lock
                 quote=ai_pricing.reservation(payload)
                 cap=Decimal(str(cfg['ai_daily_cap_usd']))
                 over=quote['ok'] and quote['amount_usd']>cap
-                if ((over or ai_budget.waiting(s,now,quote=quote)) and
+                if ((over or (not ai_budget.unpriced_override(s, quote, payload)
+                              and ai_budget.waiting(s,now,quote=quote))) and
                     not known_good.route_hit_available(s,row,cfg['ai_model'],cfg.get('ai_followup_model'))):
                     if over:ai_retry.over_cap(s,row,signature,quote['amount_usd'],cap,retry);s.commit();return None
                     # Leave it queued and unchanged; the caller probes for a free hit.

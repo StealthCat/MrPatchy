@@ -1,3 +1,7 @@
+## 1.339.0 — 2026-12-17
+
+1. [PR #3323](https://github.com/StealthCat/MrPatchy/pull/3323) — Warn when a feature model has no published price and allow explicit activation without a dollar reservation.
+
 ## 1.338.0 — 2026-12-17
 
 1. [PR #3353](https://github.com/StealthCat/MrPatchy/pull/3353) — Download the reviewed firmware policy page with server coverage gaps and a check for changed results.

@@ -94,6 +94,27 @@ def test_no_active_override_sends_the_default_model_unchanged(admin, host, monke
     assert features['release_configuration']['live_routing'] is True
 
 
+def test_unpriced_release_model_can_run_under_a_daily_cap(admin, host, monkeypatch):
+    from app import ai_budget
+
+    with Session.begin() as session:
+        row = session.get(Setting, 'config')
+        row.value = {**row.value, 'ai_control_mode': 'daily_cap', 'ai_daily_cap_usd': 1}
+    model = 'gpt-6.3-astra'
+    staged = stage(admin, {'release_configuration': model})
+    assert activate(admin, ['release_configuration'], staged).status_code == 200
+    calls = capture(monkeypatch)
+    with pytest.raises(ai.AIError, match='no verified price'):
+        ai.request({'model': model, 'input': 'unrelated', 'max_output_tokens': 10}, 'fixture-key')
+    queued = queue(admin, host)
+    assert queued.status_code == 200, queued.text
+    outcome, plan = build(queued)
+    assert outcome['state'] == 'ready', outcome
+    assert calls == [model] and plan['ai_model'] == model
+    with Session() as session:
+        assert session.query(ai_budget.BudgetEntry).count() == 0
+
+
 def test_activated_override_is_frozen_recorded_and_sent(admin, host, monkeypatch):
     staged = stage(admin, {'release_configuration': OVERRIDE, 'incident_plan': OVERRIDE})
     activated = activate(admin, ['release_configuration'], staged)

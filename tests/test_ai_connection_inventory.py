@@ -129,9 +129,8 @@ def test_concurrent_first_stage_has_one_winner(admin):
     assert len(edits) == 1
 
 
-def test_staged_replacement_validates_features_and_verified_model_prices(admin, monkeypatch):
-    for overrides in ({'connection_test': 'gpt-4.1-mini'}, {'startup_plan': 'bad model'},
-                      {'startup_plan': 'unknown-model'}):
+def test_staged_replacement_validates_features_and_catalog_health(admin, monkeypatch):
+    for overrides in ({'connection_test': 'gpt-4.1-mini'}, {'startup_plan': 'bad model'}):
         assert admin.put(PATH, json={'expected_revision': 0, 'overrides': overrides}).status_code == 400
 
     monkeypatch.setattr(ai_pricing, 'model_status', lambda model: {'ok': False, 'reason': 'Catalog expired.'})
