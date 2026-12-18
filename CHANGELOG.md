@@ -1,3 +1,7 @@
+## 1.342.0 — 2026-12-18
+
+1. [PR #3387](https://github.com/StealthCat/MrPatchy/pull/3387) — Notify administrators about urgent firmware offers, pending activation and expired exceptions.
+
 ## 1.341.0 — 2026-12-18
 
 1. [PR #3385](https://github.com/StealthCat/MrPatchy/pull/3385) — Review and edit firmware version and reboot rules in Fleet firmware.
