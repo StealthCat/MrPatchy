@@ -1,3 +1,7 @@
+## 1.352.0 — 2026-12-18
+
+1. [PR #3411](https://github.com/StealthCat/MrPatchy/pull/3411) — Edit firmware channels, deferrals and exclusions with explicit inheritance.
+
 ## 1.351.0 — 2026-12-18
 
 1. [PR #3409](https://github.com/StealthCat/MrPatchy/pull/3409) — Save reviewed device classes for firmware compliance reporting.
