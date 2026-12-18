@@ -128,18 +128,27 @@ async function firmwarePolicies(page,offset,notice=''){
   return Number.isFinite(date.getTime())&&date.getUTCFullYear()<=9999?date.toISOString().slice(0,19):'';
  };
  const invalidException=layers.some(({policy:{exception:e}})=>e!==undefined&&(!expiryDate(e)||typeof e.reason!=='string'||!e.reason.trim()||e.reason.length>128||Object.keys(e).some(key=>!['expires_at','reason'].includes(key))));
+ const deferred=p=>expiryDate({expires_at:p.deferred_until});
+ const invalidLimits=layers.some(({policy:p})=>
+  (p.deferred_until!==undefined&&!deferred(p))||
+  (p.excluded!==undefined&&typeof p.excluded!=='boolean')||
+  (p.approved_channels!==undefined&&(!Array.isArray(p.approved_channels)||p.approved_channels.length>64||
+   p.approved_channels.some(c=>typeof c!=='string'||!c.trim()||[...c].length>128||/[\r\n]/.test(c)))));
  const fields={min_version:'Minimum version',pin_version:'Pinned version',reboot_rule:'Reboot rule'};
  const facts=row=>Object.entries(fields).map(([key,title])=>serverFact(title,row.policy[key]||'Inherit')).join('')+
+  serverFact('Channels',Array.isArray(row.policy.approved_channels)?row.policy.approved_channels.join(' · ')||'Empty list':'Inherit')+
+  serverFact('Deferral',deferred(row.policy)?deferred(row.policy).replace('T',' ')+' UTC'+(row.policy.deferred_until<=snapshot?' (ended)':''):'Inherit')+
+  serverFact('Exclusion',row.policy.excluded?'Excluded':row.policy.excluded===false?'No local exclusion':'Inherit')+
   serverFact('Note',row.note||'None')+(row.policy.exception?serverFact(expired(row)?'Exception expired':'Exception expires',expiryDate(row.policy.exception).replace('T',' ')+' UTC')+serverFact('Exception reason',row.policy.exception.reason):serverFact('Exception','Inherit'));
- const advanced=row=>Object.entries(row.policy).filter(([key])=>key!=='exception'&&!Object.hasOwn(fields,key));
- const locked=invalidException||!data.policy_valid||data.orphaned.length||layers.some(row=>row.policy.unattended?.enabled);
+ const advanced=row=>Object.entries(row.policy).filter(([key])=>!['exception','approved_channels','deferred_until','excluded'].includes(key)&&!Object.hasOwn(fields,key));
+ const locked=invalidLimits||invalidException||!data.policy_valid||data.orphaned.length||layers.some(row=>row.policy.unattended?.enabled);
  function list(){
   body.innerHTML=`<section class="firmware-inventory">
    <div class="actions"><button data-fleet>Back to fleet firmware</button><button class="primary" data-create ${locked?'disabled':''}>Add rule</button></div>
    ${notice?'<p role="status">'+esc(notice)+'</p>':''}
    <p>More specific settings take precedence in this order: fleet, device class, server, then server and class. Blank fields inherit earlier settings.</p>
    <p class="help">Changing policy does not run a firmware operation. Review effective rules on a saved device.</p>
-   ${locked?'<p class="notice">Read only. '+esc(data.error||(invalidException?'Review invalid exception fields':data.orphaned.length?'Resolve missing server references':'Review existing unattended permissions'))+' using the policy API before editing here.</p>':''}
+   ${locked?'<p class="notice">Read only. '+esc(data.error||(invalidLimits?'Review invalid channel, exclusion or deferral fields':invalidException?'Review invalid exception fields':data.orphaned.length?'Resolve missing server references':'Review existing unattended permissions'))+' using the policy API before editing here.</p>':''}
    ${!locked&&layers.some(expired)?'<div class="notice">Expired exceptions must be renewed or removed before other edits. <button data-clean>Review expired exceptions</button></div>':''}
    ${!layers.length&&data.policy_valid?'<p>No saved rules yet.</p>':''}
    ${layers.map((row,i)=>`<article class="card"><h3>${esc(label(row))}</h3>
@@ -179,6 +188,15 @@ async function firmwarePolicies(page,offset,notice=''){
    <label>Pinned version<input name="pin_version" maxlength="128" placeholder="Inherit" pattern="v?[0-9]+([.][0-9]+){0,5}"></label>
    <p class="help">Use dotted numbers such as 1.2.3. A pin must meet the minimum.</p>
    <label>Reboot rule<select name="reboot_rule"><option value="">Inherit</option><option value="manual">Manual</option><option value="forbid">Forbid</option><option value="allow">Allow</option></select></label>
+   <details class="policy-limits" ${values.approved_channels||values.deferred_until!==undefined||values.excluded!==undefined?'open':''}>
+    <summary>Channels, deferral and exclusion</summary>
+    <label>Approved channels<select name="channelMode"><option value="">Inherit</option><option value="list">Specify channels</option><option value="empty">Override with an empty list</option></select></label>
+    <label data-channels>One channel per line<textarea name="channels" rows="3"></textarea></label>
+    <p class="help">Up to 64 channels of 128 characters each. These settings do not approve a release.</p>
+    <label>Defer until (UTC)<input type="datetime-local" step="1" name="defer"></label>
+    <label>Exclusion<select name="exclusion"><option value="">Inherit</option><option value="yes">Exclude at this scope</option><option value="no">No local exclusion</option></select></label>
+    <p class="help">A broader exclusion still applies. An excluded device cannot count as compliant.</p>
+   </details>
    <fieldset><legend>Temporary exception</legend>
     <p class="help">Excepted devices do not count as compliant. Clear both fields to inherit any broader exception.</p>
     <label>Expires (UTC)<input type="datetime-local" name="expires" step="1"></label>
@@ -188,6 +206,13 @@ async function firmwarePolicies(page,offset,notice=''){
    <p role="alert"></p><div class="actions"><button type="submit" class="primary">Review changes</button><button type="button">Cancel</button></div></form>`;
   const form=body.querySelector('form'),controls=form.elements;
   for(const key of Object.keys(fields))controls[key].value=values[key]||'';
+  controls.channelMode.value=values.approved_channels?.length?'list':values.approved_channels?'empty':'';
+  controls.channels.value=values.approved_channels?.join('\n')||'';
+  controls.channelMode.onchange=()=>form.querySelector('[data-channels]').hidden=controls.channelMode.value!=='list';
+  controls.channelMode.onchange();
+  controls.exclusion.value=values.excluded===undefined?'':values.excluded?'yes':'no';
+  controls.defer.value=deferred(values);
+  const originalDeferral=controls.defer.value;
   controls.expires.value=expiryDate(values.exception);
   controls.reason.value=values.exception?.reason||'';
   const originalDate=controls.expires.value,originalReason=controls.reason.value;
@@ -214,6 +239,20 @@ async function firmwarePolicies(page,offset,notice=''){
     if(controls[key].value)row.policy[key]=controls[key].value;
     else delete row.policy[key];
    }
+   const invalidLimit=message=>{form.querySelector('.policy-limits').open=true;error.textContent=message;};
+   if(controls.channelMode.value==='list'){
+    const channels=[...new Set(controls.channels.value.split('\n').map(c=>c.trim()).filter(Boolean))];
+    if(!channels.length||channels.length>64||channels.some(c=>[...c].length>128))return invalidLimit('Enter 1 to 64 channels, up to 128 characters each.');
+    row.policy.approved_channels=channels.sort();
+   }else if(controls.channelMode.value==='empty')row.policy.approved_channels=[];
+   else delete row.policy.approved_channels;
+   if(controls.exclusion.value)row.policy.excluded=controls.exclusion.value==='yes';
+   else delete row.policy.excluded;
+   if(controls.defer.value){
+    const time=controls.defer.valueAsNumber/1000;
+    if(controls.defer.value!==originalDeferral&&(!Number.isFinite(time)||time<=snapshot))return invalidLimit('Choose a future UTC deferral or clear it.');
+    row.policy.deferred_until=controls.defer.value===originalDeferral?values.deferred_until:time;
+   }else delete row.policy.deferred_until;
    const reason=values.exception&&controls.reason.value===originalReason?values.exception.reason:controls.reason.value.trim();
    if(reason||controls.expires.value){
     const time=values.exception&&controls.expires.value===originalDate?values.exception.expires_at:controls.expires.valueAsNumber/1000;
@@ -223,7 +262,7 @@ async function firmwarePolicies(page,offset,notice=''){
     row.policy.exception={expires_at:time,reason};
    }else delete row.policy.exception;
    row.note=controls.note.value.trim();
-   if(!Object.keys(row.policy).length){error.textContent='Set a version, reboot rule or exception, or remove the rule from the list.';return;}
+   if(!Object.keys(row.policy).length){error.textContent='Set at least one policy field or remove the rule from the list.';return;}
    review(old,row,()=>edit(old,row));
   };
  }
@@ -533,6 +572,9 @@ function savedFirmwareReview(form,review,host,request){
    result.innerHTML=`<p><strong>${esc(labels[record.category]||'Cannot verify')}</strong> · Installed ${esc(record.installed_version||'unknown')}</p>
     ${requirements.length?'<p>'+esc(requirements.join(' · '))+'</p>':''}
     ${reasons.length?'<p>'+esc(reasons.join(' · '))+'</p>':''}
+    ${policy.approved_channels?.length?'<dl class="server-facts">'+serverFact('Effective channels',policy.approved_channels.join(' · '))+'</dl>':''}
+    ${policy.deferred_active?'<p>Deferred until '+esc(date(policy.deferred_until))+'</p>':''}
+    ${policy.excluded?'<p>Excluded by '+esc(policy.excluded_by.join(' · '))+'</p>':''}
     <p class="help">Applied layers · ${esc(data.layers_applied.map(layer=>layer.layer).join(' → ')||'None')}</p>`;
   }catch(error){if(current===revision)result.textContent=error.message;}
   finally{if(current===revision)button.disabled=false;}
