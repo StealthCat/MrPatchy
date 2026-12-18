@@ -25,7 +25,7 @@ def test_agent_never_returns_boot_id(value):
 def test_kernel_name_comparison_is_fresh_private_and_not_a_fix(admin, monkeypatch):
     seed()
     release = '6.1.0-28-amd64'
-    monkeypatch.setattr(agent.os, 'uname', lambda: SimpleNamespace(release=release))
+    monkeypatch.setattr(agent.os, 'uname', lambda: SimpleNamespace(release=release), raising=False)
     digest = agent.inventory_kernel_release()
     assert digest and release not in digest
     with Session() as s:

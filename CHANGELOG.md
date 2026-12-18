@@ -1,3 +1,7 @@
+## 1.353.14 — 2026-12-18
+
+1. [PR #3469](https://github.com/StealthCat/MrPatchy/pull/3469) — Show Linux CPU microcode observations separately from installed package versions.
+
 ## 1.353.13 — 2026-12-18
 
 1. [PR #3467](https://github.com/StealthCat/MrPatchy/pull/3467) — Compare a local firmware artifact with a verified offline catalog.

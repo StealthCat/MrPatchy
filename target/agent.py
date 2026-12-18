@@ -291,11 +291,47 @@ def inventory_kernel_release():
     return None
 
 
+def inventory_microcode():
+    """Project only the x86 revisions that Linux reports for visible logical CPUs."""
+    try:
+        if os.uname().machine not in ('x86_64','i386','i486','i586','i686'):
+            return {}
+        limit = 2 * 1024 * 1024
+        with open('/proc/cpuinfo', 'rb') as stream:
+            data = stream.read(limit + 1)
+        if len(data) > limit or not data.endswith(b'\n\n'):
+            return {}
+        seen, vendors, revisions = set(), set(), set()
+        for section in data.rstrip(b'\n').split(b'\n\n'):
+            fields = {}
+            for line in section.split(b'\n'):
+                key, _, value = line.partition(b':')
+                key = key.strip()
+                if key in (b'processor', b'vendor_id', b'microcode'):
+                    if key in fields:
+                        return {}
+                    fields[key] = value.strip()
+            cpu = fields[b'processor']
+            version = fields[b'microcode']
+            if (not re.fullmatch(rb'[0-9]{1,6}', cpu) or int(cpu) in seen or len(seen) >= 4096
+                    or not re.fullmatch(rb'0x[0-9a-fA-F]{1,8}', version) or not int(version, 16)):
+                return {}
+            seen.add(int(cpu))
+            vendors.add({b'GenuineIntel':'Intel', b'AuthenticAMD':'AMD'}[fields[b'vendor_id']])
+            revisions.add(hex(int(version, 16)))
+        if len(vendors) != 1:
+            return {}
+        return {'cpu_microcode':{'vendor':vendors.pop(), 'logical_cpus':len(seen),
+                                 'revision':revisions.pop() if len(revisions) == 1 else 'mixed'}}
+    except (AttributeError, OSError, KeyError):
+        return {}
+
+
 def inventory():
     # The bridge holds the one rpm/dpkg detection and rpm_support loader (#190).
     bridge=_bridge()
     if bridge.rpm_backend():
-        return {**bridge.rpm_module().local_inventory(),'reboot':reboot_state(),'ssh_posture':inventory_posture(bridge),'mac_posture':inventory_mac_posture(bridge),'posture_checks':inventory_posture_checks(bridge)}
+        return {**bridge.rpm_module().local_inventory(),**inventory_microcode(),'reboot':reboot_state(),'ssh_posture':inventory_posture(bridge),'mac_posture':inventory_mac_posture(bridge),'posture_checks':inventory_posture_checks(bridge)}
     files = {}
     for pattern in ['/etc/apt/sources.list', '/etc/apt/sources.list.d/*', '/etc/apt/preferences', '/etc/apt/preferences.d/*']:
         for name in glob.glob(pattern):
@@ -315,7 +351,7 @@ def inventory():
                 keys[name]=base64.b64encode(p.read_bytes()).decode()
     arch = subprocess.check_output(['dpkg', '--print-architecture'], text=True).strip()
     foreign = subprocess.check_output(['dpkg', '--print-foreign-architectures'], text=True).split()
-    return {'os': read('/etc/os-release'), 'architecture': arch, 'foreign_architectures': foreign, 'status': read('/var/lib/dpkg/status'), 'boot_digest': inventory_boot(bridge), 'kernel_release_digest': inventory_kernel_release(), 'files': files, 'keys': keys, 'machine_id': read('/etc/machine-id').strip(), 'reboot': reboot_state(), 'collected': time.time(), 'ssh_posture':inventory_posture(bridge), 'mac_posture':inventory_mac_posture(bridge),'posture_checks':inventory_posture_checks(bridge)}
+    return {**inventory_microcode(), 'os': read('/etc/os-release'), 'architecture': arch, 'foreign_architectures': foreign, 'status': read('/var/lib/dpkg/status'), 'boot_digest': inventory_boot(bridge), 'kernel_release_digest': inventory_kernel_release(), 'files': files, 'keys': keys, 'machine_id': read('/etc/machine-id').strip(), 'reboot': reboot_state(), 'collected': time.time(), 'ssh_posture':inventory_posture(bridge), 'mac_posture':inventory_mac_posture(bridge),'posture_checks':inventory_posture_checks(bridge)}
 def address(value, ipv6):
     ip, port = value.split(':')
     raw = bytes.fromhex(ip)

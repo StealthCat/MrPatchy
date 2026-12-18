@@ -92,6 +92,15 @@ def stage_job(s,host_id,action,payload=None):
 def _enqueue_active(s,host_id,action,payload=None):
     job_id=stage_job(s,host_id,action,payload); s.commit(); return job_id
 
+def valid_microcode(value):
+    if not isinstance(value,dict) or set(value)!={'vendor','logical_cpus','revision'}:
+        return False
+    count,revision=value['logical_cpus'],value['revision']
+    return (type(count) is int and 1<=count<=4096 and value['vendor'] in ('Intel','AMD')
+            and isinstance(revision,str) and (bool(re.fullmatch(r'0x[1-9a-f][0-9a-f]{0,7}',revision))
+                                            or (revision=='mixed' and count>1)))
+
+
 def save_inventory(s,h,inv):
     from . import posture,posture_evidence,boot_observations
     # Reject before any write: an int this large cannot be converted to a float, bound to
@@ -104,15 +113,17 @@ def save_inventory(s,h,inv):
     posture_evidence.store_checks(s,h.id,inv.get('posture_checks'))
     boot_observations.observe(s,h,inv,inv.get('boot_digest'),time.time())
     inv={key:value for key,value in inv.items() if key not in ('ssh_posture','mac_posture','posture_checks','boot_digest')}
+    if not valid_microcode(inv.get('cpu_microcode')):
+        inv.pop('cpu_microcode',None)
     kernel_digest=inv.get('kernel_release_digest')
     if not isinstance(kernel_digest,str) or not re.fullmatch('[0-9a-f]{64}',kernel_digest) or kernel_digest=='0'*64:
         inv.pop('kernel_release_digest',None)
     items=package_backend.installed(inv)
     if h.inventory and any(h.inventory.get(key)!=inv.get(key) for key in ('status','files','keys','architecture','foreign_architectures','machine_id','package_manager','rpm_vars','module_platform_id')):
         h.last_repo=0
-    # Reboot and running kernel observations alone do not create a full inventory revision.
-    previous={k:v for k,v in h.inventory.items() if k not in ('collected','reboot','kernel_release_digest')}
-    current={k:v for k,v in inv.items() if k not in ('collected','reboot','kernel_release_digest')}
+    # Reboot, CPU microcode and running kernel observations alone do not create a full inventory revision.
+    previous={k:v for k,v in h.inventory.items() if k not in ('collected','reboot','kernel_release_digest','cpu_microcode')}
+    current={k:v for k,v in inv.items() if k not in ('collected','reboot','kernel_release_digest','cpu_microcode')}
     old={p.name:p for p in s.scalars(select(Package).where(Package.host_id==h.id))}
     package_history.record(s,h,inv,old,items)
     if previous!=current or not s.scalar(select(InventoryRevision.id).where(InventoryRevision.host_id==h.id).limit(1)):

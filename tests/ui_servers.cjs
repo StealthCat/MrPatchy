@@ -18,7 +18,7 @@ module.exports=async(page,capture)=>{
   if(request.method()!=='GET'&&(id||p.startsWith('/api/investigations/'))){writes.push({path:p,body:request.postDataJSON()});return route.fulfill({json:{ok:true,detail:'Queued'}});}
   if(id&&p.endsWith('/summary')){
    if(id===alpha&&lateStarted){const started=lateStarted;lateStarted=null;started();await new Promise(resolve=>lateRelease=resolve);}
-   return route.fulfill({json:{host:hosts.find(h=>h.id===id),system:{os:'PRETTY_NAME="Debian GNU/Linux 13"',architecture:'amd64',package_manager:id===alpha?'apt':'rpm',machine_id:scope(id)+'-machine',collected:now},collector:{collected:now,hashed_at:now,processes:143,managed_files:8},counts:{packages:1432,updates:1,held:2,overdue:0,unapproved:1,pending_ai:1,investigations:1},reboot:{state:'required',health:{collected:now,low_percent:10,pressure_percent:50,signals:{disk_available_percent:{status:'attention',value:7},clock_synchronized:{status:'attention',value:false}}}},jobs:{queued:1,recovery_required:recoveryCount},last_patch:{state:'complete',created:now-86400},lifecycle:{state:'standard',coverage:'vendor_standard',vendor:'Debian',release:'13',label:'Debian 13 (trixie)',standard_until:'2028-08-09',extended_until:'2030-06-30',catalog_reviewed:'2026-11-04',coverage_gaps:[],message:'The vendor reports this release in standard support.',source:{name:'Debian releases',url:'https://www.debian.org/releases/',reviewed:'2026-11-04'}}}});
+   return route.fulfill({json:{host:hosts.find(h=>h.id===id),cpu_microcode:id===alpha?{vendor:'Intel',logical_cpus:4,revision:'0x21'}:null,system:{os:'PRETTY_NAME="Debian GNU/Linux 13"',architecture:'amd64',package_manager:id===alpha?'apt':'rpm',machine_id:scope(id)+'-machine',collected:now},collector:{collected:now,hashed_at:now,processes:143,managed_files:8},counts:{packages:1432,updates:1,held:2,overdue:0,unapproved:1,pending_ai:1,investigations:1},reboot:{state:'required',health:{collected:now,low_percent:10,pressure_percent:50,signals:{disk_available_percent:{status:'attention',value:7},clock_synchronized:{status:'attention',value:false}}}},jobs:{queued:1,recovery_required:recoveryCount},last_patch:{state:'complete',created:now-86400},lifecycle:{state:'standard',coverage:'vendor_standard',vendor:'Debian',release:'13',label:'Debian 13 (trixie)',standard_until:'2028-08-09',extended_until:'2030-06-30',catalog_reviewed:'2026-11-04',coverage_gaps:[],message:'The vendor reports this release in standard support.',source:{name:'Debian releases',url:'https://www.debian.org/releases/',reviewed:'2026-11-04'}}}});
   }
   if(id&&p.endsWith('/security/ai-policy'))return route.fulfill({json:{paused:false,state:'eligible',global_enabled:true,revision:'',reason:''}});
   if(id&&p.endsWith('/packages'))return route.fulfill({json:[packageRow(id)]});
@@ -70,9 +70,11 @@ module.exports=async(page,capture)=>{
   await capture('server-overview');
   await page.getByRole('link',{name:'System & collector',exact:true}).click();
   await page.getByRole('heading',{name:'Collector & freshness',exact:true}).waitFor();
+  await page.getByText('Intel · 0x21 · 4 logical CPUs',{exact:true}).waitFor();
   assert.match(page.url(),/overview\/system$/);
   assert.equal(await page.getByRole('heading',{name:'At a glance',exact:true}).count(),0);
   await page.locator('#server-workspace-select').selectOption(beta);await page.getByText('Borealis-machine',{exact:true}).waitFor();
+  assert.equal(await page.locator('dt').filter({hasText:'CPU microcode at inventory'}).locator('+ dd').innerText(),'Not reported');
   assert.match(page.url(),/overview\/system$/);
   await page.goBack();await page.getByText('Atlas-machine',{exact:true}).waitFor();
   await page.reload();await page.getByRole('heading',{name:'Collector & freshness',exact:true}).waitFor();
