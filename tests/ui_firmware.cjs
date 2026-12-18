@@ -23,6 +23,9 @@ module.exports=async page=>{
    requests.push(route.request().method());
    return route.fulfill({json:{hsi:'HSI:1!',fwupd_version:'2.0.1',observed_at:1800000000,
     baseline:{approved_by:'<img src=x>',approved_at:1799999999,reason:'Reviewed'},
+    history:[{action:'comparison',at:1799999999,status:'drifted',actor:'Admin',reason:'<img src=x>',
+     current_baseline:false,hsi:{before:'HSI:2',after:'HSI:1!'},total_changes:1,
+     counts:{regressed:1,coverage_lost:0,improved:0},changes:[{id:'Old',kind:'regressed',before:'passed',after:'failed'}]}],
     review:'a'.repeat(64),reviewed_at:1800000000,comparison:{status:'drifted',requires_review:true,
      changes:[{appstream_id:'Example',kind:'regressed',before:{status:'passed'},after:{status:'failed'}}]},
     summary:{counts:{failed:1},disclaimer:'Measurements only.'},attributes:[
@@ -31,12 +34,28 @@ module.exports=async page=>{
   try{
    await body.getByText('Host security',{exact:true}).click();
    assert.deepEqual(requests,[]);
-   await body.getByText('Read security attributes').click();
+   await body.getByRole('button',{name:'Read security attributes',exact:true}).click();
    await body.getByText('<img src=x> · failed').click();
    assert.match(await body.innerText(),/HSI:1![\s\S]*1 failed[\s\S]*Rule version · 2.0/);
    assert.deepEqual(requests,['GET']);
    await body.getByText('Example · regressed').click();
    assert.equal(await body.locator('.hsi-comparison img').count(),0);
+   await body.getByText('Comparison history · 1').click();
+   await body.locator('.hsi-history details summary').click();
+   assert.match(await body.innerText(),/Earlier baseline · Admin · <img src=x>/);
+   await body.getByText('Record comparison',{exact:true}).click();
+   await body.getByLabel('Comparison note').fill('Check drift');
+   const recordPath=hsi+'/comparisons';
+   await page.route(recordPath,route=>{
+    assert.equal(route.request().method(),'POST');
+    assert.equal(route.request().postDataJSON().reason,'Check drift');
+    return route.fulfill({json:{recorded:true,authorizes_change:false}});
+   });
+   try{
+    await body.getByText('Save comparison',{exact:true}).click();
+    await body.getByText(/Comparison recorded/).waitFor();
+   }finally{await page.unroute(recordPath);}
+   await body.getByRole('button',{name:'Read security attributes',exact:true}).click();
    await body.getByText('Replace baseline',{exact:true}).click();
    await body.getByLabel('Reason for approval').fill('Reviewed change');
    const path=hsi+'/baseline';

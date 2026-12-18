@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.326.0"
+APP_VERSION = "1.327.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -2823,6 +2823,14 @@ def firmware_security_approve(host_id:str,body:FirmwareSecurityApproval,user=Dep
     from . import firmware_security_review
     with host_change(host_id):
         return firmware_security_review.review(host_id,*firmware_security_capture(host_id),body,user['username'])
+
+
+@app.post('/api/hosts/{host_id}/firmware/security/comparisons')
+def firmware_security_record(host_id:str,body:FirmwareSecurityApproval,user=Depends(admin_user)):
+    from . import firmware_security_review
+    with host_change(host_id):
+        return firmware_security_review.review(host_id,*firmware_security_capture(host_id),body,
+                                               user['username'],record_only=True)
 
 
 @app.get('/api/hosts/{host_id}/firmware/inventory')

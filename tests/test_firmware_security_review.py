@@ -114,3 +114,48 @@ def test_approval_does_not_survive_reverted_replacement(admin, live):
     live['payload']['SecurityAttributes'].append(live['payload']['SecurityAttributes'][0])
     report = read(admin)
     assert report['review'] is None and report['comparison']['status'] == 'not_comparable'
+
+
+def test_recorded_drift_survives_reset_without_changing_baseline(admin, live, monkeypatch):
+    from app import firmware_security_review as review
+    monkeypatch.setattr(review, 'HISTORY_LIMIT', 2)
+    url = URL + '/comparisons'
+    first = approval(read(admin))
+    assert admin.post(url, json=first).status_code == 409
+    assert admin.put(URL + '/baseline', json=first).status_code == 200
+    report = read(admin)
+    assert report['history'] == []
+    assert admin.post(url, json=approval(report)).status_code == 200
+    assert admin.post(url, json=approval(report)).status_code == 409
+    assert admin.put(URL + '/baseline', json=approval(report)).status_code == 409
+    live['payload']['SecurityAttributes'][0].update(Flags=[], HsiResult='not-enabled')
+    assert admin.post(url, json=approval(read(admin))).json() == {'recorded': True, 'authorizes_change': False}
+    recorded = read(admin)
+    assert recorded['baseline'] == report['baseline']
+    assert recorded['comparison']['status'] == 'drifted'
+    current, prior = recorded['history']
+    assert prior['status'] == 'unchanged' and current['current_baseline']
+    assert current['counts']['regressed'] == 1
+    assert current['changes'][0]['before'] == 'passed' and current['changes'][0]['after'] == 'failed'
+    assert admin.put(URL + '/baseline', json=approval(recorded)).status_code == 200
+    changed = read(admin)
+    assert changed['comparison']['status'] == 'unchanged'
+    reset, saved = changed['history']
+    assert reset['action'] == 'replacement' and saved['id'] == current['id']
+    assert not reset['current_baseline'] and not saved['current_baseline']
+    with Session() as session:
+        assert session.query(Audit).filter_by(action='firmware.hsi_baseline.compare').count() == 2
+        session.get(Host, 'fw-host').lifecycle_revision = 'replacement'
+        session.commit()
+    assert read(admin)['history'] == []
+
+
+def test_comparison_summary_limits_changes_and_prioritizes_regressions(admin, live):
+    assert admin.put(URL + '/baseline', json=approval(read(admin))).status_code == 200
+    attrs = live['payload']['SecurityAttributes']
+    attrs[0].update(Flags=[], HsiResult='not-enabled')
+    attrs.extend(dict(attrs[0], AppstreamId=f'org.fwupd.hsi.A{n}') for n in range(24))
+    assert admin.post(URL + '/comparisons', json=approval(read(admin))).status_code == 200
+    entry, = read(admin)['history']
+    assert entry['total_changes'] == 25 and len(entry['changes']) == 20
+    assert entry['changes'][0]['kind'] == 'regressed'

@@ -1,3 +1,7 @@
+## 1.327.0 — 2026-12-17
+
+1. [PR #3320](https://github.com/StealthCat/MrPatchy/pull/3320) — Record host security comparisons without replacing the approved baseline.
+
 ## 1.326.0 — 2026-12-17
 
 1. [PR #3317](https://github.com/StealthCat/MrPatchy/pull/3317) — Approve host security baselines after a fresh read and review drift from the server firmware page.

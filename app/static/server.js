@@ -123,6 +123,19 @@ function addPiStatus(body,host,request){
  };
 }
 
+function securityHistory(history){
+ if(!history?.length)return '';
+ return `<details class="hsi-history"><summary>Comparison history · ${history.length}</summary>
+  <p class="help">Up to ten records. Replacements show the comparison before approval.</p>
+  ${history.map(item=>`<details><summary>${date(item.at)} · ${item.action==='replacement'?'Baseline replaced':esc(item.status)} · ${item.total_changes} changed</summary>
+   <p>${item.current_baseline?'Current baseline':'Earlier baseline'} · ${esc(item.actor)} · ${esc(item.reason)}</p>
+   <p>${esc(item.hsi.before||'Unknown')} → ${esc(item.hsi.after||'Unknown')} · fwupd ${esc(item.fwupd_version||'unknown')}</p>
+   <p>${item.counts.regressed} regressed · ${item.counts.coverage_lost} lost coverage · ${item.counts.improved} improved</p>
+   ${item.changes.map(c=>`<p>${esc(c.id)} · ${esc(c.kind.replaceAll('_',' '))}<br>${esc(c.before||'Not reported')} → ${esc(c.after||'Not reported')}</p>`).join('')}
+   ${item.total_changes>item.changes.length?'<p>Showing the first 20 changes with regressions first.</p>':''}
+  </details>`).join('')}</details>`;
+}
+
 function securityBaseline(report){
  const diff=report.comparison,baseline=report.baseline;
  if(!diff)return '';
@@ -136,6 +149,11 @@ function securityBaseline(report){
   ${diff.requires_review?'<p class="notice">Review the differences and any missing measurements before relying on this comparison.</p>':''}
   ${changes.map(c=>`<details><summary>${esc(c.appstream_id)} · ${esc(c.kind==='unchanged'?'result changed':c.kind.replaceAll('_',' '))}</summary>
    <p>Approved · ${summary(c.before)}<br>Current · ${summary(c.after)}</p>${c.rule_changed?'<p>Measurement rules changed.</p>':''}</details>`).join('')}
+  ${securityHistory(report.history)}
+  ${report.review&&baseline?`<details><summary>Record comparison</summary>
+   <p>Save a summary against the current baseline without replacing it.</p>
+   <form data-hsi-record><label>Comparison note<input name="reason" required maxlength="240" autocomplete="off"></label>
+    <button type="submit">Save comparison</button><p role="status"></p></form></details>`:''}
   ${report.review?`<details><summary>${baseline?'Replace baseline':'Save baseline'}</summary>
    <p>This records the current results, including failures, for comparison. It makes no changes to the server.</p>
    <form data-hsi-approval><label>Reason for approval<input name="reason" required maxlength="240" autocomplete="off"></label>
@@ -162,18 +180,19 @@ async function showFirmwareSecurity(button,host,request){
     <p>${esc(attr.appstream_id)} · Level ${esc(attr.hsi_level??'unknown')}</p>
     <p>Reported · ${esc(attr.result||'unknown')} · Expected · ${esc(attr.result_success||'unknown')}</p>
     <p>Plugin · ${esc(attr.plugin||'unknown')} · Rule version · ${esc(attr.rule_version||'unknown')}</p></details>`).join('')}`;
-  const form=output.querySelector('[data-hsi-approval]');
-  if(form)form.onsubmit=async event=>{
+  for(const form of output.querySelectorAll('[data-hsi-approval],[data-hsi-record]'))form.onsubmit=async event=>{
+   const record=form.hasAttribute('data-hsi-record');
    event.preventDefault();
    const submit=form.querySelector('button'),status=form.querySelector('[role=status]');
-   if(!request.active()||!form.isConnected||submit.disabled)return;
+   if(!request.active()||!form.isConnected||button.disabled||submit.disabled)return;
    button.disabled=submit.disabled=true;status.textContent='Checking the server again…';
    try{
-    await api('/hosts/'+encodeURIComponent(host.id)+'/firmware/security/baseline','PUT',{
+    const url='/hosts/'+encodeURIComponent(host.id)+'/firmware/security/';
+    await api(url+(record?'comparisons':'baseline'),record?'POST':'PUT',{
      review:report.review,reviewed_at:report.reviewed_at,reason:form.elements.reason.value
     });
     if(request.active()&&form.isConnected){
-     output.textContent='Baseline saved. Read security attributes again to compare.';
+     output.textContent=record?'Comparison recorded. Read security attributes again to see history.':'Baseline saved. Read security attributes again to compare.';
     }
    }catch(error){if(request.active())status.textContent=error.message;submit.disabled=false;}
    finally{button.disabled=false;}
