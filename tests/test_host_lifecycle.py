@@ -269,12 +269,12 @@ def test_existing_host_schema_is_upgraded_idempotently(tmp_path,monkeypatch):
     with legacy.begin() as connection:
         # The legacy hosts table predates both the lifecycle columns and this index.
         connection.execute(text('DROP INDEX ix_hosts_deleted_name_id'))
-        for column in ('enabled','deleted_at','lifecycle_revision'):connection.execute(text('ALTER TABLE hosts DROP COLUMN '+column))
+        for column in ('enabled','deleted_at','lifecycle_revision','created_at'):connection.execute(text('ALTER TABLE hosts DROP COLUMN '+column))
     monkeypatch.setattr(db,'engine',legacy)
     db.init();db.init()
     with legacy.connect() as connection:
-        row=connection.execute(text('SELECT enabled,deleted_at,lifecycle_revision FROM hosts WHERE id=\'legacy\'')).one()
-        assert row==(1,0,'')
+        row=connection.execute(text('SELECT enabled,deleted_at,lifecycle_revision,created_at FROM hosts WHERE id=\'legacy\'')).one()
+        assert row==(1,0,'',0)
         assert 'ix_hosts_deleted_name_id' in {index['name'] for index in inspect(connection).get_indexes('hosts')}
     legacy.dispose()
 
