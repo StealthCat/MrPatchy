@@ -1,3 +1,7 @@
+## 1.338.0 — 2026-12-17
+
+1. [PR #3353](https://github.com/StealthCat/MrPatchy/pull/3353) — Download the reviewed firmware policy page with server coverage gaps and a check for changed results.
+
 ## 1.337.0 — 2026-12-17
 
 1. [PR #3351](https://github.com/StealthCat/MrPatchy/pull/3351) — Show current resource and clock evidence, coverage gaps and corrective guidance beside pending reboots.

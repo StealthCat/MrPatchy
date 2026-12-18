@@ -64,6 +64,7 @@ Administrators can attach ticket and recovery links to an incident case.
 Links are references only. Adding a link does not perform a recovery action.
 
 Under **Servers**, saved queries can filter on owner, site, environment and criticality. Administrators can filter by [asset group and recorded SHA-256](docs/ASSET_GROUPS.md#saved-fleet-queries) and export a current page of evidence as JSON.
+In **Fleet firmware**, administrators can [check policy and download the current page](docs/checkpoints/400.md#saved-policy-checks-by-page) as JSON. Each page covers up to 20 active servers and lists coverage gaps.
 In **Overview → OS support**, group the migration queue by release, owner, site or criticality.
 A supported Fedora upgrade path alone does not confirm an upgrade offer.
 On each server, **OS lifecycle** shows the reported upgrade destination and whether Ubuntu has confirmed an offer. Administrators can review the plan before making changes. For Raspberry Pi OS, follow the links to the OS report and image upgrade guide.
