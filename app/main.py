@@ -2157,6 +2157,7 @@ def ai_key_revision(secret):
     return hashlib.sha256(secret.value['encrypted'].encode()).hexdigest()[:32] if secret else ''
 
 class AISettingsInput(BaseModel):
+    resume_ai_revision:str|None=Field(default=None,max_length=36)
     model_config={'extra':'forbid'}
     ai_enabled:bool=False
     ai_model:str=Field(default='',max_length=100)
@@ -2220,16 +2221,22 @@ class HistorySettingsInput(BaseModel):
     model_config={'extra':'forbid'}
     history_days:int=Field(ge=1,le=3650)
 
-def save_settings_section(values,section,expected_ai_controls_revision=None,confirm_ai_expansion=None):
+def save_settings_section(values,section,expected_ai_controls_revision=None,confirm_ai_expansion=None,resume_ai_revision=None):
     with worker.Lock('settings-config'):
         with Session() as s:
             previous=configured_settings(s)
             if section=='ai':
                 check_ai_controls_revision(previous,expected_ai_controls_revision)
+                if resume_ai_revision is not None:
+                    if values.get('ai_enabled') is not True or not previous['ai_integration_paused'] or previous.get('ai_pause_revision','')!=resume_ai_revision:
+                        raise HTTPException(409,'AI pause state changed. Reload Usage limits before enabling AI.')
                 # Omitted AI fields keep their stored values instead of silently reverting to defaults (#708).
                 values=previous|values
-                values={key:values[key] for key in AISettingsInput.model_fields if key not in ('expected_ai_controls_revision','confirm_ai_expansion')}
-                check_ai_expansion_confirmed(previous,values,confirm_ai_expansion)
+                values={key:values[key] for key in AISettingsInput.model_fields if key not in ('expected_ai_controls_revision','confirm_ai_expansion','resume_ai_revision')}
+                baseline=previous if resume_ai_revision is None else previous|{'ai_enabled':False}
+                check_ai_expansion_confirmed(baseline,values,confirm_ai_expansion)
+                if resume_ai_revision is not None:
+                    values.update(ai_integration_paused=False,ai_pause_revision=str(uuid.uuid4()))
             if section=='ai' and values['ai_enabled'] and (not values['ai_model'] or not s.get(Setting,'openai_key')):
                 raise HTTPException(400,'Save an API key and select a model before enabling AI. You can save a key independently above.')
             previous_spool=None
@@ -2242,6 +2249,7 @@ def save_settings_section(values,section,expected_ai_controls_revision=None,conf
                 values=values|{'spool_warning_percent':warning,'spool_critical_percent':critical}
             s.merge(Setting(key='config',value=previous|values))
             detail='Saved '+section+' configuration; no provider test was performed'
+            if resume_ai_revision is not None:detail+='; resumed previously paused workspace AI'
             if previous_spool is not None and previous_spool!=(warning,critical):
                 detail+=f'; spool warning and critical thresholds changed from {previous_spool[0]}%/{previous_spool[1]}% to {warning}%/{critical}%'
             from . import ai_control_preview;detail+=ai_control_preview.audit_suffix(previous,values) if section=='ai' else ''
@@ -2293,7 +2301,7 @@ def ai_settings_save(body:AISettingsInput,user=Depends(admin_user)):
     if body.ai_model and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}',body.ai_model):
         raise HTTPException(400,'Enter an API model ID without whitespace, not a ChatGPT display label')
     if not ai_budget.valid_timezone(body.ai_budget_timezone):raise HTTPException(400,'Enter a valid IANA timezone for the daily AI budget reset')
-    return save_settings_section(body.model_dump(include=supplied),'ai',body.expected_ai_controls_revision,body.confirm_ai_expansion)
+    return save_settings_section(body.model_dump(include=supplied-{'resume_ai_revision'}),'ai',body.expected_ai_controls_revision,body.confirm_ai_expansion,body.resume_ai_revision)
 
 @app.post('/api/settings/ai/preview')
 def ai_settings_preview(body:AISettingsInput,user=Depends(admin_user)):
@@ -2303,6 +2311,8 @@ def ai_settings_preview(body:AISettingsInput,user=Depends(admin_user)):
     proposed=body.model_dump(include=set(body.model_fields_set)&set(ai_control_preview.PREVIEW_FIELDS))
     with Session() as s:
         previous=configured_settings(s)
+        if body.resume_ai_revision is not None and previous['ai_integration_paused']:
+            previous=previous|{'ai_enabled':False}
         result=ai_control_preview.compare(previous,proposed);revision=ai_controls_revision(previous)
         # Concrete window boundaries (#1267) stay outside the expansion texts, so the confirmation never depends on the clock.
         return result|{'ai_controls_revision':revision,'expansion_confirmation':ai_control_preview.expansion_confirmation(revision,result['expansions']),

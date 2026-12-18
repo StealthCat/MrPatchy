@@ -323,48 +323,16 @@ function aiConnectionPage(data,revision,container){
  const fact=(label,value)=>`<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`;
  const attention=aiAttentionItems(data);
  const attentionHtml=attention.length?`<div class="notice ai-attention" id="ai-attention" role="status"><strong>Needs attention</strong><ul>${attention.map(item=>`<li data-attention="${item.kind}">${item.html}</li>`).join('')}</ul><a href="#settings/ai/limits">Review and resolve on Usage limits →</a></div>`:'';
- container.innerHTML=`<form class="card" id="ai-key-form"><h2>API key</h2><p class="help">Save your key independently—even if the old model is invalid. Saving does not call OpenAI.</p><fieldset><label>OpenAI API key <span id="ai-key-state">${data.api_key_configured?'· saved':'· not configured'}</span><input name="api_key" type="password" autocomplete="new-password" placeholder="Enter a new key to replace the saved key" required maxlength="1000"></label><button class="primary" type="submit">Save API key</button></fieldset><p id="ai-key-result" class="help" role="status"></p></form> <form class="card" id="ai-model-form"><h2>Model</h2><p id="ai-saved-model" class="settings-saved">Saved model: ${esc(data.ai_model||'None')}</p><fieldset>${modelPicker(data)}<div class="actions ai-save-actions"><button type="submit" class="primary">Save model</button><button type="submit" id="ai-test">Save and test selected model</button></div><p id="ai-save-result" class="help" role="status"></p><p id="ai-test-result" class="help" role="status"></p><p class="help">Save and test first saves the selected model, then sends one small structured-output request. No server evidence is included. The result identifies the exact model tested. An accessible model may still lack Responses API or JSON-schema support.</p></fieldset></form><section class="card" id="ai-status-summary"><h2>Configured AI use</h2><dl class="server-facts">${fact('Server AI',data.ai_enabled?'On':'Off')}${fact('Update scoring preference',data.ai_updates_enabled?'On':'Off')}${fact('Admission mode',esc(AI_CONTROL_MODES[data.ai_control_mode]||data.ai_control_mode))}${capped?fact('Daily cap remaining','$'+esc(budget.remaining_usd||data.ai_daily_cap_usd)+' of $'+esc(data.ai_daily_cap_usd)):''}</dl><div class="actions"><a class="button" href="#settings/ai/limits">Change usage limits</a><a class="button" href="#settings/ai/spend">Spend reports</a><a class="button" href="#settings/ai/usage">Where AI is used</a><a class="button" href="#ai-logs">AI run logs</a></div></section>`;
+ container.innerHTML=`<form class="card" id="ai-key-form"><h2>API key</h2><p class="help">Save your key independently—even if the old model is invalid. Saving does not call OpenAI.</p><fieldset><label>OpenAI API key <span id="ai-key-state">${data.api_key_configured?'· saved':'· not configured'}</span><input name="api_key" type="password" autocomplete="new-password" placeholder="Enter a new key to replace the saved key" required maxlength="1000"></label><button class="primary" type="submit">Save API key</button></fieldset><p id="ai-key-result" class="help" role="status"></p></form> <form class="card" id="ai-model-form"><h2>Model</h2><p id="ai-saved-model" class="settings-saved">Saved model: ${esc(data.ai_model||'None')}</p><fieldset>${modelPicker(data)}<div class="actions ai-save-actions"><button type="submit" class="primary">Save model</button><button type="submit" id="ai-test">Save and test selected model</button></div><p id="ai-save-result" class="help" role="status"></p><p id="ai-test-result" class="help" role="status"></p><p class="help">Save and test first saves the selected model, then sends one small structured-output request. No server evidence is included. The result identifies the exact model tested. An accessible model may still lack Responses API or JSON-schema support.</p></fieldset></form><section class="card" id="ai-status-summary"><h2>Configured AI use</h2><dl class="server-facts">${fact('AI',data.ai_integration_paused?'Paused':data.ai_enabled?'On':'Off')}${fact('Update scoring preference',data.ai_updates_enabled?'On':'Off')}${fact('Admission mode',esc(AI_CONTROL_MODES[data.ai_control_mode]||data.ai_control_mode))}${capped?fact('Daily cap remaining','$'+esc(budget.remaining_usd||data.ai_daily_cap_usd)+' of $'+esc(data.ai_daily_cap_usd)):''}</dl><div class="actions"><a class="button" href="#settings/ai/limits">Change usage limits</a><a class="button" href="#settings/ai/spend">Spend reports</a><a class="button" href="#settings/ai/usage">Where AI is used</a><a class="button" href="#ai-logs">AI run logs</a></div></section>`;
  const keyForm=$('#ai-key-form'),form=$('#ai-model-form'),select=$('#ai-model'),manual=$('#ai-model-manual');
  const keyResult=$('#ai-key-result'),saveResult=$('#ai-save-result'),testResult=$('#ai-test-result'),status=$('#ai-model-status'),refresh=$('#ai-model-refresh');
  const alive=()=>currentView(revision,'settings')&&container.isConnected;
  let keyRevision=data.api_key_revision||'',listGeneration=0,busy=false;
- let paused=Boolean(data.ai_integration_paused),pauseRevision=data.ai_pause_revision||'';
- container.insertAdjacentHTML('afterbegin',`<section class="card" aria-labelledby="ai-integration-title">
-  <h2 id="ai-integration-title">AI integration</h2><p id="ai-pause-status" role="status"></p>
-  <p class="help">Pausing stops new AI requests across all servers, including connection tests and model discovery. Requests already admitted may finish. Resuming restores your existing settings.</p>
-  <button type="button" id="ai-pause-toggle"></button><p class="help" id="ai-pause-feedback" role="status"></p></section>`);
+ const paused=Boolean(data.ai_integration_paused);
  if(attentionHtml)container.insertAdjacentHTML('afterbegin',attentionHtml);
- const pauseButton=$('#ai-pause-toggle'),pauseFeedback=$('#ai-pause-feedback');
- function showPauseState(){
-  $('#ai-pause-status').textContent=paused?'Paused across the workspace':data.ai_enabled===false?'Workspace pause is off. Server AI is disabled under Usage limits. Connection tests and model discovery remain available.':'Available under configured policies';
-  pauseButton.textContent=paused?'Resume AI integration':'Pause all AI';
-  refresh.disabled=paused;
-  $('#ai-test').disabled=paused;
-  if(paused)status.textContent='Model discovery is paused. You can still save a model ID manually.';
- }
- showPauseState();
- pauseButton.onclick=async()=>{
-  pauseButton.disabled=true;
-  pauseFeedback.textContent='';
-  try{
-   const result=await api('/settings/ai-pause','PUT',{paused:!paused,expected_revision:pauseRevision});
-   if(!alive())return;
-   paused=result.paused;pauseRevision=result.revision;
-   ++listGeneration;status.textContent='Refresh available models to check the saved connection.';
-   showPauseState();
-  }catch(error){
-   if(!alive())return;
-   pauseFeedback.textContent=error.message;
-   if(error.status===409){
-    try{
-     const latest=await api('/settings');
-     if(!alive())return;
-     paused=Boolean(latest.ai_integration_paused);pauseRevision=latest.ai_pause_revision||'';
-     ++listGeneration;showPauseState();
-    }catch{if(alive())pauseFeedback.textContent+=' Reload Settings to check the current state.';}
-   }
-  }finally{if(alive())pauseButton.disabled=false;}
- };
+ refresh.disabled=paused;
+ $('#ai-test').disabled=paused;
+ if(paused)status.textContent='AI is paused. Enable AI in Usage limits to resume. You can still save a model ID manually.';
  const chosen=()=>select.value==='__manual__'?manual.value.trim():select.value;
  const toggleManual=()=>{const enabled=select.value==='__manual__';$('#ai-manual-label').hidden=!enabled;manual.required=enabled;manual.disabled=!enabled;};
  const markChanged=()=>{saveResult.textContent='Unsaved changes.';testResult.textContent='';toggleManual();};
@@ -462,8 +430,9 @@ function aiLimitsPage(data,revision,container){
  const budgetCarryover=budget.next_reset&&budgetRecheck?'<br>Spend from an earlier budget window may still count after this time.':'';
  container.innerHTML=`<form class="card" id="ai-settings-form"><h2>AI activity</h2>
   <p class="help">Manage your API key and default model in <a href="#settings/ai">Connection &amp; model</a>.</p>
+  <p class="notice" id="ai-legacy-pause" ${data.ai_integration_paused?'':'hidden'}>Workspace AI is paused. Select Enable AI and save to resume all eligible AI requests, including connection tests and model discovery.</p>
   <fieldset>
-   <div class="form-grid ai-work-options"><div><label class="check"><input name="ai_enabled" type="checkbox" ${data.ai_enabled?'checked':''}>Enable AI for server features</label><p class="help">Required for investigations, update scoring and planning, including distribution upgrades. Enabling this can resume queued work. Individual use case switches and server pauses still apply. Investigations share executable paths, hashes, user IDs and network endpoints.</p><details><summary>What gets sent</summary><p class="help">Hashes use SHA-256. Investigations may request fixed read-only package, executable and service checks. Arguments, environment variables and arbitrary file contents are excluded. Each investigation uses up to two calls. Responses use store: false; your API organization’s data policies still apply.</p></details></div><div><label class="check"><input name="ai_updates_enabled" type="checkbox" ${data.ai_updates_enabled?'checked':''}>Automatically score pending updates</label><p class="help">Shares package names, versions, OS release and priority. Scores are estimates and never authorize installation.</p></div></div>
+   <div class="form-grid ai-work-options"><div><label class="check"><input name="ai_enabled" type="checkbox" ${data.ai_enabled&&!data.ai_integration_paused?'checked':''}>Enable AI</label><p class="help">Controls server investigations, update scoring and planning, including distribution upgrades. Enabling this can resume queued work. Individual use case switches and server pauses still apply. Investigations share executable paths, hashes, user IDs and network endpoints.</p><details><summary>What gets sent</summary><p class="help">Hashes use SHA-256. Investigations may request fixed read-only package, executable and service checks. Arguments, environment variables and arbitrary file contents are excluded. Each investigation uses up to two calls. Responses use store: false; your API organization’s data policies still apply.</p></details></div><div><label class="check"><input name="ai_updates_enabled" type="checkbox" ${data.ai_updates_enabled?'checked':''}>Automatically score pending updates</label><p class="help">Shares package names, versions, OS release and priority. Scores are estimates and never authorize installation.</p></div></div>
    <h3>Rate and spending</h3>
    <div class="form-grid"><label>Limit type<select name="ai_control_mode"><option value="rate" ${data.ai_control_mode==='rate'?'selected':''}>Shared smooth rate throttle</option><option value="daily_cap" ${data.ai_control_mode==='daily_cap'?'selected':''}>Daily spend cap</option><option value="rate_and_daily" ${data.ai_control_mode==='rate_and_daily'?'selected':''}>Rate throttle + daily spend cap</option><option value="unthrottled" ${data.ai_control_mode==='unthrottled'?'selected':''}>Unthrottled by Mr Patchy</option></select></label><label>Shared AI work starts per hour<input name="ai_rate_per_hour" type="number" min="1" max="1000" value="${data.ai_rate_per_hour}" required></label></div>
    <div data-cap-fields><div class="form-grid"><label>Daily AI cap · USD<input name="ai_daily_cap_usd" type="number" min="0.01" max="1000000" step="0.01" value="${esc(data.ai_daily_cap_usd)}" required></label><label>Budget reset · IANA timezone<input name="ai_budget_timezone" maxlength="64" value="${esc(data.ai_budget_timezone)}" required placeholder="America/New_York"></label><label>Advance cap warning · % of cap<input name="ai_daily_cap_warning_percent" type="number" min="0" max="99" step="1" value="${esc(data.ai_daily_cap_warning_percent??80)}" required aria-describedby="ai-cap-warning-help"></label></div><p class="help" id="ai-cap-warning-help">Administrators get one in-app notification per budget day when counted spend reaches this share of the cap. Enter 0 to turn the advance warning off; the cap-reached notification and admission are unchanged.</p></div>
@@ -561,7 +530,7 @@ function aiLimitsPage(data,revision,container){
   clearTimeout(effectsTimer);const ticket=++effectsGeneration;
   if(!controlsValid()){effectsPanel.hidden=false;effectsPanel.textContent='Effects of this change: correct the highlighted control values to preview them.';return;}
   effectsTimer=setTimeout(async()=>{
-   try{const result=await api('/settings/ai/preview','POST',controlBody());if(!alive()||ticket!==effectsGeneration)return;effectsPanel.hidden=false;effectsPanel.innerHTML=effectsHtml(result);}
+   try{const result=await api('/settings/ai/preview','POST',{...controlBody(),...(data.ai_integration_paused&&form.elements.ai_enabled.checked?{resume_ai_revision:data.ai_pause_revision||''}:{})});if(!alive()||ticket!==effectsGeneration)return;effectsPanel.hidden=false;effectsPanel.innerHTML=effectsHtml(result);}
    catch(error){if(alive()&&ticket===effectsGeneration){effectsPanel.hidden=false;effectsPanel.textContent='Effects could not be previewed. '+error.message;}}
   },250);
  };
@@ -569,6 +538,7 @@ function aiLimitsPage(data,revision,container){
  form.addEventListener('input',onControlEdit);form.addEventListener('change',onControlEdit);
  const confirmExpansion=async body=>{
   const controls=Object.fromEntries(CONTROL_KEYS.map(key=>[key,body[key]]));
+  if(body.resume_ai_revision!==undefined)controls.resume_ai_revision=body.resume_ai_revision;
   let result;
   try{result=await api('/settings/ai/preview','POST',controls);}
   catch(error){if(alive())saveResult.textContent='Usage limits were not saved. Effects could not be previewed: '+error.message;return false;}
@@ -589,6 +559,10 @@ function aiLimitsPage(data,revision,container){
   event.preventDefault();if(busy)return;
   const body={...controlBody(),ai_daily_cap_warning_percent:+(new FormData(form).get('ai_daily_cap_warning_percent')??data.ai_daily_cap_warning_percent??80)};
   if(controlsRevision)body.expected_ai_controls_revision=controlsRevision;
+  if(data.ai_integration_paused){
+   if(body.ai_enabled)body.resume_ai_revision=data.ai_pause_revision||'';
+   else delete body.ai_enabled; // Editing limits alone preserves the pre-pause preference.
+  }
   const confirmed=await confirmExpansion(body);
   if(!confirmed){if(alive()&&!saveResult.textContent.startsWith('Usage limits were not saved'))saveResult.textContent='Save cancelled. Nothing was saved; your entries are still in the form.';return;}
   Object.assign(body,confirmed);
@@ -596,10 +570,14 @@ function aiLimitsPage(data,revision,container){
   try{
    const response=await api('/settings/ai','PUT',body);if(!alive())return;
    if(response.ai_controls_revision)controlsRevision=response.ai_controls_revision;
+   if(body.resume_ai_revision!==undefined){
+    data.ai_integration_paused=false;
+    $('#ai-legacy-pause').hidden=true;
+   }
    clearTimeout(effectsTimer);effectsGeneration++;
    effectsPanel.hidden=true;effectsPanel.textContent='';
    for(const key of [...CONTROL_KEYS,'ai_daily_cap_warning_percent']){
-    data[key]=body[key];
+    if(key in body)data[key]=body[key];
     if(form.elements[key].disabled&&form.elements[key].type!=='checkbox')form.elements[key].value=body[key];
    }
    saveResult.textContent='Usage limits saved.';settingsFormSaved(form);
