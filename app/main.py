@@ -1455,6 +1455,12 @@ def reviewed_policy(s,host_id,expected,*,policy=None):
     if operations.host_quarantined(s,host_id):raise HTTPException(409,'Host has a running or unreconciled operation')
     return policy
 
+def refuse_queued_patch(s,host_id,specs,label=''):
+    """Refuse a selection already in an open patch operation: the later job would fail once the first installs it (#3357)."""
+    queued={name+'='+candidate for _,name,candidate in fleet_queued_keys(s,[host_id])}
+    for spec in specs:
+        if spec in queued:raise HTTPException(409,'Already in a queued or running patch operation'+label+': '+spec.split('=',1)[0]+'. Wait for it to finish or cancel it in Activity.')
+
 @app.get('/api/hosts/{host_id}/patch-policy')
 def patch_policy(host_id:str,user=Depends(viewer_user)):
     with Session() as s:
@@ -1511,7 +1517,13 @@ def patch(host_id:str,body:PatchInput,user=Depends(operator_user)):
             specs.append(spec)
         try: worker.validate_packages(s,h,specs)
         except ValueError as error: raise HTTPException(400,str(error))
-        return {'job_id':worker.enqueue(s,host_id,'patch',{'packages':specs,'_recovery_policy':policy,'_actor':user['username']})}
+        with host_lifecycle.activity([host_id],'queue') as revisions:
+            # Check under the queue lock, on a fresh read, so two submissions cannot both pass.
+            s.rollback();refuse_queued_patch(s,host_id,specs)
+            payload={'packages':specs,'_recovery_policy':policy,'_actor':user['username']}
+            if host_id in revisions:payload['_host_revision']=revisions[host_id]
+            job_id=worker.stage_job(s,host_id,'patch',payload);s.commit()
+        return {'job_id':job_id}
 @app.get('/api/hosts/{host_id}/repositories')
 def repositories(host_id:str,user=Depends(admin_user)):
     with Session() as s:
@@ -3699,7 +3711,8 @@ def rollout(body:RolloutInput,user=Depends(admin_user)):
                 p=s.get(Package,host_id+':'+name)
                 if not p or not p.candidate:raise HTTPException(400,'Missing candidate on '+h.name+': '+name)
                 specs.append(name+'='+p.candidate)
-            worker.validate_patch(s,h,specs);prepared.append((h.id,specs,policy,h.lifecycle_revision))
+            worker.validate_patch(s,h,specs);refuse_queued_patch(s,host_id,specs,' on '+h.name)
+            prepared.append((h.id,specs,policy,h.lifecycle_revision))
         # One transaction: no partial rollout submission. The first server is the canary.
         ids=[]
         for host_id,specs,policy,revision in prepared:
