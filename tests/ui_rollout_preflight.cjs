@@ -24,6 +24,7 @@ module.exports=async(page)=>{
    'pre-d':'fail'};
   await page.locator('#rollout-form button[type=submit], #rollout-form .primary').first().click();
   await page.locator('#confirm-rollout').waitFor();
+  assert.match(await page.locator('#modal-body').innerText(),/results received within five minutes/);
   const summaries=page.locator('#modal-body .preflight-summary');
   assert.equal(await summaries.count(),4);
   assert.deepEqual(await summaries.evaluateAll(nodes=>nodes.map(n=>n.dataset.preflightState)),['attention','clear','unknown','unavailable']);
