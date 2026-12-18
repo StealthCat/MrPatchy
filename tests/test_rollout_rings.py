@@ -150,6 +150,23 @@ def _gate(health, now=800, **kw):
     return r.admit(r.plan(definition(), INV), {**SOAK, 'health': health}, now, **kw)
 
 
+@pytest.mark.parametrize('cursor,recovered', [(0, 'advance'), (1, 'start'), (2, 'complete')])
+def test_current_outage_overrides_prior_success_until_recovery(cursor, recovered):
+    plan = r.plan(definition(), INV)
+    state = {**SOAK, 'ring': cursor, 'health': {'h0': _obs('healthy', 795)}}
+    decision = r.admit(plan, {**state, 'unavailable': ['h0']}, 800)
+    assert decision['action'] == 'wait'
+    assert decision['blocked'] == ['h0']
+    assert r.admit(plan, state, 800)['action'] == recovered
+
+
+def test_outage_does_not_mask_unhealthy_soak_or_exceeded_failure_threshold():
+    plan = r.plan(definition(), INV)
+    state = {**SOAK, 'unavailable': ['h0'], 'health': {'h0': _obs('unhealthy', 795)}}
+    assert r.admit(plan, state, 800)['action'] == 'halt'
+    assert r.admit(plan, {**state, 'ring': 1, 'failed': ['h4', 'h5']}, 800)['action'] == 'halt'
+
+
 def test_fresh_post_soak_health_advances():
     s = _gate({'h0': _obs('healthy', 700)})
     assert (s['action'], s['blocked']) == ('advance', [])
