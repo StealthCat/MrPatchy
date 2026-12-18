@@ -3868,16 +3868,23 @@ ROLLBACK_ADAPTER_GUIDANCE={
 }
 
 
+def _operation_call(host, request):
+    try:
+        return ssh.call(host, request, lifecycle_blocking=False)
+    except ssh.TransportUnavailable:
+        raise HTTPException(502, 'The server could not be contacted. Check SSH connectivity and verify the target state before retrying.') from None
+
+
 @app.put('/api/operations/{host_id}/recovery')
 def recovery_policy(host_id:str,body:RecoveryPolicy,user=Depends(admin_user)):
     with host_change(host_id),Session() as s:
         h=host_or_404(s,host_id)
-        status=ssh.call(h,{'action':'recovery-status'},lifecycle_blocking=False)
+        status=_operation_call(h,{'action':'recovery-status'})
         if body.rollback and status.get('rollback_adapter') is not True:
             reason=status.get('rollback_adapter_error')
             guidance=ROLLBACK_ADAPTER_GUIDANCE.get(reason) if isinstance(reason,str) else None
             raise HTTPException(409,guidance or 'The target did not confirm a rollback adapter at /etc/mrpatchy/rollback. Check that a root-owned executable is installed on this server.')
-        if body.reboot and not status['systemd']:raise HTTPException(409,'Automatic reboot requires systemd')
+        if body.reboot and status.get('systemd') is not True:raise HTTPException(409,'Automatic reboot requires systemd')
         s.merge(Setting(key='rollback-check:'+host_id,value={'adapter':status.get('rollback_adapter') is True,'at':time.time()}))
         s.merge(Setting(key='recovery:'+host_id,value=body.model_dump()));audit(s,'set recovery policy',host_id);s.commit()
     return {'ok':True,'capabilities':status}
@@ -3906,7 +3913,7 @@ class ObservabilityInput(BaseModel): ebpf:bool=False
 @app.put('/api/operations/{host_id}/observability')
 def observability(host_id:str,body:ObservabilityInput,user=Depends(admin_user)):
     with host_change(host_id),Session() as s:
-        h=host_or_404(s,host_id);result=ssh.call(h,{'action':'observability','ebpf':body.ebpf},lifecycle_blocking=False)
+        h=host_or_404(s,host_id);result=_operation_call(h,{'action':'observability','ebpf':body.ebpf})
         from target.bridge import AGENT_DROPIN as path
         baseline=dict(h.baseline)
         if body.ebpf:baseline[path]=hashlib.sha256(b'[Service]\nProtectSystem=false\nNoNewPrivileges=false\nRestrictAddressFamilies=AF_UNIX AF_NETLINK\n').hexdigest()
@@ -3950,8 +3957,12 @@ def configure_spool(host_id:str,body:SpoolBatchInput,user=Depends(admin_user)):
         rejected = False
         try:
             result = ssh.call(h, request, lifecycle_blocking=False)
+        except (host_lifecycle.Busy, host_lifecycle.Inactive):
+            raise
         except Exception as error:
             if ssh.request_unstarted(error):
+                if isinstance(error, ssh.TransportUnavailable):
+                    raise HTTPException(502, 'The server could not be contacted. Check SSH connectivity before retrying.') from None
                 raise
             rejected = isinstance(error, ssh.RemoteFailure)
             result = None
@@ -4005,13 +4016,16 @@ def reconcile_job(job_id:str,body:ReconcileInput,user=Depends(admin_user)):
     with host_change(host_id,allow_quarantined=True),Session() as s:
         job=s.get(Job,job_id);h=host_or_404(s,host_id)
         if job.state not in operations.QUARANTINE_STATES:raise HTTPException(409,'Only running or recovery-required jobs require reconciliation')
-        if not advisory and ssh.call(h,{'action':'operation-status'},lifecycle_blocking=False).get('busy'):raise HTTPException(409,'Target operation is still running')
+        if not advisory and _operation_call(h,{'action':'operation-status'}).get('busy'):raise HTTPException(409,'Target operation is still running')
         if job.action in ('release-plan','release-upgrade'):
             plan=s.get(worker.releases.ReleasePlan,job.payload.get('plan_id'))
             if plan:plan.state='interrupted'
         job.state='interrupted'
-        job.output=('Operator reviewed retained AI run, call usage, and spend reservation after worker interruption; the advisory request was not replayed'
+        note=('Operator reviewed retained AI run, call usage, and spend reservation after worker interruption; the advisory request was not replayed'
             if advisory else 'Operator reviewed target after worker interruption; operation was not automatically replayed')
+        # Preserve the original reason and as much receipt evidence as fits.
+        suffix = ('\n' if job.output else '') + note
+        job.output = (job.output or '').encode()[:48000-len(suffix.encode())].decode(errors='ignore') + suffix
         audit(s,'reconcile job',user['username']+' '+job_id);s.commit()
     return {'ok':True}
 

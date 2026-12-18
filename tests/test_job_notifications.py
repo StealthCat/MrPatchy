@@ -318,3 +318,16 @@ def test_worker_skipped_automatic_plan_publishes_nothing(admin, monkeypatch):
         job = s.get(Job, job_id)
         assert job.state == 'failed' and job.output.startswith(job_notifications.AUTOMATIC_PLAN_STALE)
     assert revisions() == before
+
+
+def test_scheduled_success_resolves_only_existing_patch_failure(admin):
+    seed()
+    schedule = {'_schedule': {'id':'schedule-a'}}
+    assert not finish('first', state='complete', payload=schedule)
+    assert finish('manual')
+    assert not finish('other', state='complete', host='two', payload=schedule)
+    assert not finish('failed', payload=schedule)
+    assert finish('later', state='complete', payload=schedule)
+    [item] = items()
+    assert item['lifecycle'] == 'resolved' and item['deep_link'] == '#activity/jobs/later'
+    assert not finish('again', state='complete', payload=schedule)
