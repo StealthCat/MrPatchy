@@ -1453,7 +1453,7 @@
     "app/os_upgrade.py": "f5c45b02bd5d0dda20ecb88adf77730be63ddd03988dd88537dc4d75804082cb",
     "app/security.py": "1cf0194a6b56a238637c45a4c56fbdcf023deb9c7ba798fdb1dbde876d686982",
     "app/tls.py": "504cc044fb331f0f842b2e112fa5e4149bd0a0fcf2c11ce5a822ec8f92dc3099",
-    "app/update_scores.py": "fe53cee75643dfcf1079e249245cee75007f64fcdcc3a3f3526051347dfd163c",
+    "app/update_scores.py": "ccf2d7ee8307472262c9f374642d09f6442658e31b0b69dad45defa3f86e026c",
     "app/worker_health.py": "67d4f5a7c45bb4a32c44bf0c14176e95785207f26d084699a48456cdba883a72",
     "app/worker_preflight.py": "25aee882e12fc7dc0561873afef69d2bed4f5670a5d4c024173ba5676ba898e4",
     "app/worker_registry.py": "0d49b825029a50d9d3c07697d8808026c827b3ee130ef1bd53e19cfeac9ba9c3",

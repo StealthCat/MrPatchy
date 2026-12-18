@@ -330,8 +330,8 @@ def test_planner_freezes_ai_diff_and_configuration_hashes(admin,monkeypatch,tmp_
         assert row.digest==release.digest(release.canonical(plan))
 
 
-@pytest.mark.parametrize('change_completed_evidence',[False,True])
-def test_release_plan_deferral_resumes_only_exact_completed_reviews(admin,monkeypatch,tmp_path,change_completed_evidence):
+@pytest.mark.parametrize('change_completed_evidence,exhaust',[(False,False),(True,False),(False,True)])
+def test_release_plan_deferral_resumes_only_exact_completed_reviews(admin,monkeypatch,tmp_path,change_completed_evidence,exhaust):
     first='/etc/nginx/one.conf';second='/etc/nginx/two.conf'
     inv=inventory();inv['status']='Package: nginx\nStatus: install ok installed\nArchitecture: amd64\nVersion: 1\nConffiles:\n'
     for path,content in ((first,'old one\n'),(second,'old two\n')):
@@ -358,6 +358,8 @@ def test_release_plan_deferral_resumes_only_exact_completed_reviews(admin,monkey
         calls.append(path)
         if calls == [first, second]:
             raise releases.ai.AIError('Daily cap reached.', policy_wait=True, retry_after=90)
+        if exhaust and path==second:
+            raise releases.ai.AIError('Provider timeout.',transient=True,retry_after=60)
         return request(payload, *args, **kwargs)
 
     def provider(url, **kwargs):
@@ -383,6 +385,22 @@ def test_release_plan_deferral_resumes_only_exact_completed_reviews(admin,monkey
         assert [review['path'] for review in partial['reviews']]==[first]
         assert ai_runs.status(session)['plan_deferred']==1
         job.next_at=0;session.commit()
+    if exhaust:
+        from app import ai_retry
+        for attempt in range(1,ai_retry.MAX_ATTEMPTS+1):
+            worker.execute(job_id)
+            with Session() as session:
+                job=session.get(Job,job_id);row=session.get(releases.ReleasePlan,plan_id)
+                assert calls==[first]+[second]*(attempt+1)  # Includes the initial cap wait.
+                if attempt<ai_retry.MAX_ATTEMPTS:
+                    assert job.state=='queued' and row.state=='planning'
+                    job.next_at=0;session.commit()
+                else:
+                    assert job.state==row.state=='failed' and job.next_at==0
+                    assert '_ai_deferred' not in job.payload
+                    assert 'sent and billed' in row.error and row.error in job.output
+                    assert ai_runs.status(session)['plan_deferred']==0
+        return
     if change_completed_evidence:
         configs[first]={**configs[first],'content':'changed one\n','sha256':release.digest(b'changed one\n')}
     worker.execute(job_id)
@@ -1050,3 +1068,87 @@ def test_release_blocker_cancellation_resolves_saved_plan(admin):
     with Session() as s:
         assert s.get(releases.ReleasePlan,rid).state=='cancelled'
         assert s.get(Job,'waiting').state=='cancelled'
+
+
+def test_rolled_back_release_reports_the_verification_refusal(admin,monkeypatch):
+    with Session() as s:
+        h,row,job=release_job(s)
+        job.payload={**job.payload,'_release_health':{'key':'reboot_pending:old','deadline':time.time()-1}};s.commit()
+        def call(h,req,**kw):
+            action=req['action']
+            if action=='release-status':return {'state':'reboot_pending','digest':row.digest,'boot_before':'old'}
+            if action=='release-verify':raise ssh.RemoteFailure('Previously running service did not recover: nginx.service')
+            if action=='recovery-status':return {'boot_id':'upgraded'}
+            if action=='release-rollback':return {'state':'rolled_back','digest':row.digest,'snapshot':'42','rollback_attempted':True}
+            assert action=='release-restored';return {'state':'rolled_back'}
+        monkeypatch.setattr(ssh,'call',call)
+        result=releases.execute(s,h,job)
+        assert result=={'outcome':'rolled_back','release_plan':row.id,'reason':'Previously running service did not recover: nginx.service'}
+        assert row.state=='rolled_back' and row.error==result['reason'] and job.payload['_release_reason']==result['reason']
+
+
+def test_rolled_back_release_reports_the_target_error(admin,monkeypatch):
+    with Session() as s:
+        h,row,job=release_job(s)
+        def call(h,req,**kw):
+            if req['action']=='release-status':return {'state':'rolled_back','digest':row.digest,'error':'Upgrade command failed; inspect protected runner.log on target'}
+            assert req['action']=='release-restored';return {'state':'rolled_back'}
+        monkeypatch.setattr(ssh,'call',call)
+        result=releases.execute(s,h,job)
+        assert result['reason']=='Upgrade command failed; inspect protected runner.log on target' and row.error==result['reason']
+
+
+def test_rolled_back_release_without_a_target_answer_still_states_a_reason(admin,monkeypatch):
+    with Session() as s:
+        h,row,job=release_job(s)
+        job.payload={**job.payload,'_release_health':{'key':'reboot_pending:old','deadline':time.time()-1}};s.commit()
+        def call(h,req,**kw):
+            action=req['action']
+            if action=='release-status':return {'state':'reboot_pending','digest':row.digest,'boot_before':'old'}
+            if action=='release-verify':raise OSError('unreachable')
+            if action=='recovery-status':return {'boot_id':'old'}
+            if action=='release-rollback':return {'state':'rolled_back','digest':row.digest}
+            return {'state':'rolled_back'}
+        monkeypatch.setattr(ssh,'call',call)
+        assert 'did not pass verification' in releases.execute(s,h,job)['reason']
+
+
+def test_completed_release_reports_no_reason(admin,monkeypatch):
+    with Session() as s:
+        h,row,job=release_job(s)
+        monkeypatch.setattr(ssh,'call',lambda h,req,**kw:{'state':'complete','digest':row.digest})
+        assert releases.execute(s,h,job)=={'outcome':'complete','release_plan':row.id} and row.error==''
+
+
+def test_inactive_services_are_named_after_reboot_and_after_rollback(tmp_path,monkeypatch):
+    monkeypatch.setattr(release,'ROOT',tmp_path);monkeypatch.setattr(release,'execution_files',lambda:{})
+    inv=inventory();plan=ready_plan();plan['services']=['cron.service','nginx.service']
+    identifier=str(uuid.uuid4());folder=release.directory(identifier)
+    (folder/'plan.json').write_text(json.dumps(plan))
+    (folder/'state.json').write_text(json.dumps({'state':'reboot_pending','boot_before':'old','job':identifier}))
+    def run(cmd,**kw):
+        # bridge.run raises on the non-zero exit status that is-active uses for an inactive unit.
+        if cmd[:2]==['systemctl','is-active'] and cmd[-1]=='nginx.service':raise RuntimeError('inactive\n')
+        return 'active\n' if cmd[0]=='systemctl' else ''
+    monkeypatch.setattr(release,'bridge',lambda:SimpleNamespace(run=run,boot_id=lambda:'new',
+        handle=lambda req:inv if req['action']=='inventory' else {'collector_active':True,'failed_units':''}))
+    with pytest.raises(ValueError,match='Restored service is not active: nginx.service'):release.restored(plan)
+    monkeypatch.setattr(release,'validate_configs',lambda plan,folder:None)
+    monkeypatch.setattr(release,'matches_destination',lambda target,info:True)
+    with pytest.raises(ValueError,match='Previously running service did not recover: nginx.service'):release.verify(identifier)
+
+
+def test_rollback_verification_timeout_names_inactive_service(admin,monkeypatch):
+    with Session() as s:
+        h,row,job=release_job(s)
+        receipt={'state':'rollback_reboot_pending','digest':row.digest,'job':job.id,'boot_before':'old','rollback_attempted':True}
+        job.payload={**job.payload,'_release_receipt':receipt,
+                     '_release_health':{'key':'rollback_reboot_pending:old','deadline':time.time()-1}}
+        s.commit()
+        def call(host,req,**kw):
+            if req['action']=='recovery-status':return {'boot_id':'restored'}
+            assert req['action']=='release-restored'
+            raise ssh.RemoteFailure('Previously running service did not recover: nginx.service')
+        monkeypatch.setattr(ssh,'call',call)
+        with pytest.raises(RuntimeError,match=r'original-system verification failed: .*nginx\.service'):
+            releases.execute(s,h,job)

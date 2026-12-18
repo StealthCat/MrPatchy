@@ -321,6 +321,8 @@ def behavior_evidence(p):
     evidence={'executable':p['executable'],'sha256':p['sha256'],'uid':p['uid'],'network_namespace':p.get('network_namespace'),'provenance':p.get('provenance',[]),'capture':p.get('capture','sample'),'connections':[json.loads(c) for c in connections]}
     if p.get('capture')=='ebpf' or 'identity_verified' in p:
         evidence['identity_verified']=p.get('identity_verified') is True
+    # The collector reduces the connection list of a record too large to spool; never present it as complete.
+    if type(p.get('connections_omitted')) is int and p['connections_omitted']>0:evidence['connections_truncated']=True
     identity=p.get('process_identity')
     positive=('pid','pid_namespace','proc_device','proc_inode')
     if isinstance(identity,dict) and set(identity)=={*positive,'start_ticks','boot_id'} and all(type(identity[key]) is int and identity[key]>0 for key in positive) and type(identity['start_ticks']) is int and identity['start_ticks']>=0 and isinstance(identity['boot_id'],str) and re.fullmatch('[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',identity['boot_id']):
@@ -1003,9 +1005,20 @@ def execute_locked(job_id):
             # A plan larger than the whole cap can never fit any window (#2734): fail it once.
             if over_cap:e=ai.AIError(over_cap)
             eligible=ai.defer_until(e) if planning else None
+            attempts=job.payload.get('_ai_transient_attempts')
+            attempts=attempts if type(attempts) is int and attempts>0 else 0
+            # Release builds checkpoint before raising. On exhaustion the terminal
+            # path below fails both the job and its ReleasePlan in one transaction.
+            if eligible is not None and e.transient and not e.policy_wait:
+                # A timeout follows transmission, so an unbounded retry keeps sending possibly billed requests (#3431).
+                attempts+=1
+                if attempts>=ai_retry.MAX_ATTEMPTS:
+                    e=ai.AIError('AI planning stopped after '+str(attempts)+' transient provider failures in a row. Requests may have been '
+                        'sent and billed. Check the provider status and the selected model, then request the plan again. Last failure: '+e.diagnostic)
+                    eligible=None
             if eligible is not None:
                 job.state='queued';job.next_at=eligible
-                job.payload={**job.payload,'_ai_deferred':True}
+                job.payload={**job.payload,'_ai_deferred':True,**({'_ai_transient_attempts':attempts} if attempts else {})}
                 job.output=plan_deferral.output(e,eligible)
                 audit(s,'deferred '+job.action,job.host_id+' controlled AI wait')
                 s.commit();return

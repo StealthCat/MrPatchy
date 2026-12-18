@@ -281,7 +281,7 @@ dialog::backdrop { background: #030d16b8; backdrop-filter: blur(8px); }
 #patch-readiness summary { cursor: pointer; }
 #patch-readiness .table-wrap { margin-block: 12px; }
 .schedule-stats { display: grid; grid-template-columns: 1fr 1fr 2fr; gap: 16px; }.schedule-stats strong { display: block; font-size: 32px; color: var(--mint); margin: 8px 0; }.schedule-stats .eyebrow { font-size: 9px; letter-spacing: 1px; }.schedule-stats p { margin: 14px 0 0; }
-.schedule-list { display: grid; gap: 16px; }.schedule-item { display: flex; justify-content: space-between; align-items: start; gap: 16px; border-top: 1px solid var(--line); padding-top: 18px; }.schedule-item h3 { margin-bottom: 8px; }.schedule-item p { margin: 6px 0; }
+.schedule-list { display: grid; gap: 16px; }.schedule-item { display: flex; justify-content: space-between; align-items: start; gap: 16px; border-top: 1px solid var(--line); padding-top: 18px; }.schedule-item h3 { margin-bottom: 8px; }.schedule-item p { margin: 6px 0; }.schedule-item, .schedule-item>div { min-width: 0; }.schedule-item h3, .schedule-item p { overflow-wrap: anywhere; }
 #patch-calendar { overflow: auto; max-height: 760px; border: 1px solid var(--line); border-radius: 14px; margin-bottom: 14px; }
 .calendar-month { display: grid; grid-template-columns: repeat(7, minmax(92px, 1fr)); min-width: 680px; }.calendar-weekday { position: sticky; top: 0; z-index: 1; padding: 12px; color: var(--muted); text-align: center; background: #0e222dd9; font-size: 11px; font-weight: 600; }.calendar-cell { min-height: 120px; padding: 8px; border-top: 1px solid var(--line); border-right: 1px solid var(--line); }.calendar-cell.outside { background: #08192475; }.calendar-cell.today { box-shadow: inset 0 0 0 1px var(--mint); background: #36635726; }.calendar-day { padding: 4px 8px; background: transparent; border: 0; font-size: 12px; }
 .calendar-event { border-left: 3px solid var(--mint); background: #294c40; border-radius: 6px; padding: 8px; margin-top: 6px; font-size: 10px; overflow-wrap: anywhere; }.calendar-event strong, .calendar-event small { display: block; }.calendar-event small { margin-top: 4px; color: #d0dfdb; }.calendar-event.high { border-color: var(--amber); background: #473c2c; }.calendar-event.critical { border-color: var(--red); background: #4c303a; }
@@ -353,7 +353,7 @@ body:not([data-role="admin"]) [data-admin], body[data-role="viewer"] [data-opera
 .installation-cell { min-width:180px; max-width:260px; }.installation-cell strong { font-size:12px; }.installation-cell summary { font-size:11px; margin-top:10px; }.installation-cell p { margin-top:10px; }
 .status-facts { display:flex; flex-wrap:wrap; gap:22px; margin-bottom:16px; color:var(--muted); font-size:12px; }.status-facts strong { font-size:19px; color:var(--mint); margin-right:4px; }
 .log-message { max-width:450px; overflow-wrap:anywhere; }.role-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:24px; }
-#ai-log-table td { vertical-align:top; }#package-history-table td { vertical-align:top; overflow-wrap:anywhere; }
+#ai-log-table td { vertical-align:top; }#package-history-table td { vertical-align:top; overflow-wrap:anywhere; }#package-history-table td:first-child { overflow-wrap:normal; }
 @media(max-width:760px) { .role-grid { grid-template-columns:1fr; gap:10px; }.selection-bar { align-items:flex-start; }.selection-bar .actions { width:100%; }.status-facts { gap:12px; } }
 @media(max-height:1000px) and (min-width:761px) { .patchy-note { display:none; }.aside-bottom { padding-top:16px; }.nav-label { padding-top:10px; }.workspace { padding-top:16px; }nav a { padding-top:9px; padding-bottom:9px; } }
 
@@ -721,6 +721,7 @@ button.danger { border-color: var(--red); color: var(--red); }
 .compact-list { margin:0; padding-left:18px; }.compact-list li { margin:2px 0; }
 .fleet-query-table td small, .freeze-table td small, .deferral-table td small { display:block; color:var(--muted); }
 #triage-queue-results td { overflow-wrap:anywhere; vertical-align:top; }
+#triage-queue-results td:last-child, #triage-queue-results td small { overflow-wrap:normal; }
 #triage-queue-results a { text-decoration:underline; text-underline-offset:.15em; }
 .fleet-query-table td, .freeze-table td, .deferral-table td { vertical-align:top; }
 #freeze-form .table-wrap { position:relative; }
@@ -1008,3 +1009,7 @@ tbody tr:hover { background-color: #a2c8d309; }
 #modal-body .firmware-rule :is(select,input,textarea) {width:100%;min-width:0;max-width:100%}
 #modal-body .firmware-inventory pre {white-space:pre-wrap;overflow-wrap:anywhere}
 #modal-body .firmware-inventory [role=alert]:empty {display:none}
+/* Declarations that were inline style attributes; the style-src 'self' policy discards those (#3423). */
+.wrap-anywhere {overflow-wrap:anywhere}
+.signal-meter {width:5rem}
+#token-options {max-height:14rem;overflow:auto;overflow-wrap:anywhere}
