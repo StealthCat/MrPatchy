@@ -42,7 +42,7 @@ Kernel packages may coexist. Automatic pruning of old install-only kernels is di
 
 **Repair broken package state** rebuilds and verifies the RPM database. It does not run an unreviewed `distro-sync` or repair arbitrary dependency problems. Existing snapshot/recovery policies still require your tested provider adapter and original-state verification.
 
-RPM **distribution release upgrades are not included**. The release-upgrade button and API are blocked for these hosts; the existing Ubuntu/Debian upgrade workflows remain available for their supported targets.
+Distribution upgrades are separate from routine package patching. [Review the native upgrade paths and migration adapter](RELEASE_UPGRADES.md#native-rpm-and-image-migrations). The controller plans the transition. After explicit GO and a recovery snapshot the target runs DNF5 system-upgrade, Leapp or a site-installed migration adapter.
 
 ## Validation
 

@@ -1450,7 +1450,7 @@
     "app/db.py": "39ce01fb9260e40f34cf6d202c83b4d81e215135892e9c4cd434b4438f9f96e2",
     "app/host_assets.py": "c3e8d645b435d35b16a7cf0925fe30f8ef876aa3ed7345acb0f5926e04baa96a",
     "app/notifications.py": "5c206f6598065bca4e9b3c7728237e552fd0f1aa3684901dbb7d083808a703bd",
-    "app/os_upgrade.py": "3f1c2708b4e8e5dbcf2f90d977d561e156a570b12d8cd45a49319ac1893c6ea9",
+    "app/os_upgrade.py": "f5c45b02bd5d0dda20ecb88adf77730be63ddd03988dd88537dc4d75804082cb",
     "app/security.py": "1cf0194a6b56a238637c45a4c56fbdcf023deb9c7ba798fdb1dbde876d686982",
     "app/tls.py": "504cc044fb331f0f842b2e112fa5e4149bd0a0fcf2c11ce5a822ec8f92dc3099",
     "app/update_scores.py": "fe53cee75643dfcf1079e249245cee75007f64fcdcc3a3f3526051347dfd163c",

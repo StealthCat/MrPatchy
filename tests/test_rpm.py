@@ -1,5 +1,3 @@
-import base64
-import json
 import sys
 from types import SimpleNamespace
 
@@ -44,6 +42,28 @@ def test_rpm_api_repository_dispatch_and_release_guard(admin):
     with Session() as s: assert s.get(Job,r.json()['job_id']).payload['path'].endswith('vendor.repo')
     assert admin.post(f'/api/hosts/{host_id}/releases').status_code==409
     assert admin.get('/api/hosts').json()[0]['package_manager']=='rpm'
+
+
+def test_rpm_api_allows_release_planning_with_installed_runner(admin,monkeypatch):
+    import hashlib
+    from app import releases, ssh
+    host_id=admin.post('/api/hosts',json={'name':'Fedora','address':'192.0.2.111'}).json()['id']
+    with Session() as s:
+        host=s.get(Host,host_id)
+        host.inventory=inventory()
+        host.baseline={'/usr/local/lib/mrpatchy/release.py':hashlib.sha256((ssh.TARGET/'release.py').read_bytes()).hexdigest()}
+        s.commit()
+    monkeypatch.setattr(releases,'frozen_route',lambda s:pytest.fail('RPM planning needs no AI route'))
+    result=admin.post(f'/api/hosts/{host_id}/releases')
+    assert result.status_code==200
+    with Session() as s:
+        job=s.get(Job,result.json()['job_id'])
+        assert job.action=='release-plan'
+        assert not worker.ai_plan_waiting(s,job,{host_id})
+        monkeypatch.setattr(ssh,'call',lambda *args,**kwargs:{'inventory':{'package_manager':'apt'}})
+        with pytest.raises(ValueError,match='Package manager changed'):
+            releases.build(s,s.get(Host,host_id),job.payload['plan_id'])
+        assert packages.is_rpm(s.get(Host,host_id).inventory)
 
 
 def test_bridge_dispatch_avoids_apt_and_blocks_invalid_rpm_paths(monkeypatch):
