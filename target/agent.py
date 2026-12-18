@@ -8107,6 +8107,18 @@ def runit_runtime(deadline, proc=Path('/proc')):
                                 or response_proc_read(directory, 'cmdline') != argv):
                             return result
                         found = int(uid[1])
+                        # Reduce the initial environment locally. No names or values enter inventory.
+                        environment = None
+                        try:
+                            initial = response_proc_read(directory, 'environ', 8192)
+                            if not initial:
+                                environment = 'empty'
+                            elif initial.endswith(b'\0'):
+                                environment = ('path_only' if initial.startswith(b'PATH=') and initial.count(b'\0') == 1
+                                               else 'other')
+                            del initial
+                        except (OSError, ValueError):
+                            pass
                     finally:
                         os.close(directory)
                 except (FileNotFoundError, ProcessLookupError):
@@ -8115,6 +8127,8 @@ def runit_runtime(deadline, proc=Path('/proc')):
         return result
     if found is not None and 0 <= found < 4294967295 and time.monotonic() < stop:
         result['service_uid'] = found
+        if environment:
+            result['initial_environment'] = environment
     return result
 
 

@@ -1,3 +1,7 @@
+## 1.346.1 — 2026-12-18
+
+1. [PR #3397](https://github.com/StealthCat/MrPatchy/pull/3397) — Classify runit program changes in requested startup reviews.
+
 ## 1.346.0 — 2026-12-18
 
 1. [PR #3395](https://github.com/StealthCat/MrPatchy/pull/3395) — Show systemd activation and unit origin alongside local runit links.

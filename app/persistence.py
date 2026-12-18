@@ -2851,7 +2851,9 @@ def validate(inventory,*,entry_limit=None):
     if 'runit_runtime' in inventory:
         runtime = inventory['runit_runtime']
         if ('/etc/service' not in scope or not isinstance(runtime, dict) or not runtime
-                or runtime.keys() - {'pid1', 'service_uid'}
+                or runtime.keys() - {'pid1', 'service_uid', 'initial_environment'}
+                or ('initial_environment' in runtime and ('service_uid' not in runtime
+                    or runtime['initial_environment'] not in ('path_only', 'empty', 'other')))
                 or ('pid1' in runtime and runtime['pid1'] not in ('runit', 'systemd'))
                 or ('service_uid' in runtime and (type(runtime['service_uid']) is not int
                                                  or not 0 <= runtime['service_uid'] < 4294967295))):

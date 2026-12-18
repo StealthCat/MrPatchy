@@ -2037,8 +2037,10 @@ function startupRunitBoot(b){
  const notes=local||dropins?`<ul>${local}${dropins}</ul>`:'';
  const m=b.manager;
  const manager=m?`<p>Systemd reports <strong>${esc(m.active)}</strong> · Unit file ${esc(m.enabled)} · Load state ${esc(m.load)} · Source ${esc(m.origin)}</p>`:'';
+ const environment=({empty:'Empty',path_only:'PATH only',other:'Other variables present'})[b.runtime?.initial_environment];
+ const env=environment?`<br>Initial supervisor environment · ${esc(environment)}. Child processes can change it.`:'';
  const uid=b.runtime?.service_uid;
- const runtime=b.runtime?`<p>PID 1 · ${esc(b.runtime.pid1||'Unknown')}<br>runsvdir for /etc/service · ${uid===0?'root':Number.isInteger(uid)?'UID '+esc(uid):'Unknown'}</p><p class="help">Observed at inspection time in the agent’s view of the system. Program behavior is inferred from metadata.</p>`:'';
+ const runtime=b.runtime?`<p>PID 1 · ${esc(b.runtime.pid1||'Unknown')}<br>runsvdir for /etc/service · ${uid===0?'root':Number.isInteger(uid)?'UID '+esc(uid):'Unknown'}${env}</p><p class="help">Observed at inspection time in the agent’s view of the system. Program behavior is inferred from metadata.</p>`:'';
  return `<div class="startup-runit-boot">${runtime}${manager}<p><strong>Boot: <code>${esc(b.unit)}</code></strong> in <code>${esc(b.directory)}</code> · <span class="startup-runit-boot-state">${esc(state[b.state]||b.state)}</span></p>${links}${notes}<p class="help">${esc(b.not_evaluated)}</p></div>`;
 }
 
