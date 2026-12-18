@@ -1,3 +1,7 @@
+## 1.353.17 — 2026-12-18
+
+1. [PR #3475](https://github.com/StealthCat/MrPatchy/pull/3475) — Pause rollout rings while successful targets are unavailable.
+
 ## 1.353.16 — 2026-12-18
 
 1. [PR #3473](https://github.com/StealthCat/MrPatchy/pull/3473) — Require correlated device and history evidence for firmware journal success.
