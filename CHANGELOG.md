@@ -1,3 +1,7 @@
+## 1.343.0 — 2026-12-18
+
+1. [PR #3389](https://github.com/StealthCat/MrPatchy/pull/3389) — Preserve a verified offline firmware catalog across failed replacements.
+
 ## 1.342.0 — 2026-12-18
 
 1. [PR #3387](https://github.com/StealthCat/MrPatchy/pull/3387) — Notify administrators about urgent firmware offers, pending activation and expired exceptions.
