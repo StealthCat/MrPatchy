@@ -8,7 +8,7 @@ module.exports=async(page,capture)=>{
   last_seen:now-30,integrity:[],error:'',repo_error:'',package_manager:'apt',os_upgrade,...extra});
  const ubuntu=(status,extra={})=>({status,distribution:'ubuntu',from_version:'22.04',to_version:'24.04',checked:now-600,message:'Ubuntu note '+status,...extra});
  const none={status:'unsupported',message:'No supported adjacent stable release path'};
- const rows=[mk(0,'Aardvark',none),mk(1,'Badger',none),mk(2,'Civet',none),mk(3,'Dormouse',none),
+ const rows=[mk(0,'Aardvark',none,{error:'Agent verification unavailable; telemetry ingestion paused. Review Agent health.'}),mk(1,'Badger',none),mk(2,'Civet',none),mk(3,'Dormouse',none),
   mk(4,'Web <img src=x onerror="window.__upgradeInjected=true">',ubuntu('available',{offered_version:'24.04.3',offer_checked:now-60,message:'Ubuntu has offered 24.04.3 <img src=x onerror="window.__upgradeInjected=true">'})),
   mk(5,'Database',{status:'available',distribution:'debian',from_version:'12',to_version:'13',checked:now-600,message:'Debian 12 can move to Debian 13 (trixie) through a reviewed release plan.'}),
   mk(6,'Unchecked',ubuntu('supported')),
@@ -23,7 +23,8 @@ module.exports=async(page,capture)=>{
   if(p==='/api/identity'){const response=await route.fetch();return route.fulfill({response,json:{...await response.json(),role}});}
   const summary=p.match(/^\/api\/hosts\/(up-\d+)\/summary$/);
   if(summary){const host=rows.find(row=>row.id===summary[1]);
-   return route.fulfill({json:{host,system:{os:'Fixture OS',architecture:'amd64'},collector:{processes:0,managed_files:0},counts:{packages:0,updates:0,held:0,overdue:0,unapproved:0,pending_ai:0},jobs:{},last_patch:null}});}
+   const lifecycle=host.id==='up-0'?{state:'unknown',raspberry_pi_inventory:true}:{state:'ended',label:'Old release'};
+   return route.fulfill({json:{host,lifecycle,system:{os:'Fixture OS',architecture:'amd64'},collector:{processes:0,managed_files:0},counts:{packages:0,updates:0,held:0,overdue:0,unapproved:0,pending_ai:0},jobs:{},last_patch:null}});}
   if(/^\/api\/hosts\/up-\d+\/releases$/.test(p)){planLists++;return route.fulfill({json:[]});}
   if(p.endsWith('/security/ai-policy'))return route.fulfill({json:{paused:false,state:'eligible',global_enabled:true,revision:'',reason:''}});
   return route.fallback();
@@ -58,6 +59,7 @@ module.exports=async(page,capture)=>{
   assert.match(await page.locator('.server-card-upgrade .upgrade-badge').first().innerText(),/Upgrade available/);
   await page.locator('#server-list-upgrade').selectOption('unverified');
   assert.deepEqual(await page.locator('.server-directory-card .server-name strong').allTextContents(),['Unchecked','Toolless','Withheld']);
+  assert.equal(await page.getByText('Review upgrade path →').count(),3);
   assert.equal(await page.locator('.server-card-upgrade').count(),0,'an unverified path is not labelled as available');
   await page.locator('#server-list-clear').click();
   assert.equal(await page.locator('#server-list-upgrade').inputValue(),'all');
@@ -87,6 +89,13 @@ module.exports=async(page,capture)=>{
   assert.equal(planLists,1,'the action opens the saved plans without starting one');
   await page.locator('#close-modal').click();
 
+  const lifecycle=page.locator('[data-os-lifecycle]');
+  assert.match(await lifecycle.innerText(),/Upgrade available[\s\S]*Ubuntu 22\.04 → 24\.04\.3/);
+  await lifecycle.getByRole('button',{name:'Review upgrade plan'}).click();
+  await page.getByRole('heading',{name:/Distribution upgrades$/}).waitFor();
+  assert.equal(planLists,2);
+  await page.locator('#close-modal').click();
+
   // An Ubuntu path with an unchecked or unverifiable offer is explained with its reason and next step.
   await openServer('up-7');
   const offer=page.locator('.upgrade-offer');
@@ -96,7 +105,11 @@ module.exports=async(page,capture)=>{
   assert.equal(await page.locator('.upgrade-notice,.heading .upgrade-badge').count(),0,'availability is not asserted');
   await openServer('up-6');
   assert.equal(await offer.getAttribute('data-upgrade-state'),'unverified');
+  assert.match(await lifecycle.innerText(),/offer not verified[\s\S]*Ubuntu 22\.04 → 24\.04/);
+  assert.equal(await lifecycle.locator('[data-action=refresh]').getAttribute('data-id'),'up-6');
   await openServer('up-8');
+  assert.match(await lifecycle.innerText(),/not offered yet/);
+  assert.equal(await lifecycle.locator('[data-plan-upgrade]').count(),0);
   assert.equal(await offer.getAttribute('data-upgrade-state'),'not_offered');
   assert.match(await offer.innerText(),/not offered yet/);
   assert.equal(await offer.getByRole('button').count(),0);
@@ -107,6 +120,11 @@ module.exports=async(page,capture)=>{
   await openServer('up-0');
   assert.equal(await page.locator('.upgrade-offer,.upgrade-notice,.upgrade-path,.heading .upgrade-badge').count(),0);
 
+  assert.equal(await lifecycle.getByText('Inspect OS report →').getAttribute('href'),'#servers/up-0/overview/system');
+  assert.match(await lifecycle.innerText(),/Raspberry Pi OS upgrade guide/);
+  assert.equal(await lifecycle.locator('button').count(),0);
+  assert.equal(await page.getByText('Open Agent health →').getAttribute('href'),'#servers/up-0/agent');
+
   // Other roles see the status without the administrator action.
   role='viewer';
   await openServer('up-4');
@@ -114,6 +132,7 @@ module.exports=async(page,capture)=>{
   assert.equal(await page.locator('[data-plan-upgrade]').count(),0);
   await openServer('up-7');
   assert.equal(await page.locator('[data-plan-upgrade]').count(),0);
+  assert.equal(await lifecycle.locator('button').count(),0);
   role='admin';
   assert.equal(writes,0,'reporting never writes');
   assert.equal(await page.evaluate(()=>window.__upgradeInjected===true),false);

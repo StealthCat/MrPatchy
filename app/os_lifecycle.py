@@ -180,7 +180,9 @@ def evaluate(inventory, now, max_age_seconds):
     except (TypeError,AttributeError):
         return _unknown('invalid_inventory','Distribution provenance cannot be verified from malformed package/source inventory.',observed=observed)
     if derivative:
-        return _unknown('unsupported_distribution','Raspberry Pi vendor inventory does not establish Debian/Ubuntu lifecycle coverage.',observed=observed)
+        return {**_unknown('unsupported_distribution',
+                           'Raspberry Pi vendor inventory does not establish Debian/Ubuntu lifecycle coverage.',
+                           observed=observed), 'raspberry_pi_inventory': True}
     vendor, source = VENDORS[distro]
     if (distro, release) not in CATALOG:
         return _unknown('unknown_release', 'This exact release is not in the reviewed lifecycle catalog.', observed=observed, vendor=vendor, release=release or None, source=source)
