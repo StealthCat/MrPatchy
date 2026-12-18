@@ -1,5 +1,4 @@
 import datetime as dt
-import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
