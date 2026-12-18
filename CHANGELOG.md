@@ -1,3 +1,7 @@
+## 1.334.1 — 2026-12-17
+
+1. [PR #3340](https://github.com/StealthCat/MrPatchy/pull/3340) — Exercise durable event receipts during sustained mixed traffic over loopback TCP.
+
 ## 1.334.0 — 2026-12-17
 
 1. [PR #3336](https://github.com/StealthCat/MrPatchy/pull/3336) — Search retained firmware observations by device and version.
