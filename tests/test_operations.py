@@ -58,6 +58,15 @@ def test_mfa_enable_invalidates_sessions(admin):
     assert admin.get('/api/hosts').status_code==401
     assert admin.post('/api/login',json={'password':'test-password-long-enough'}).status_code==401
 
+def test_mfa_confirmation_code_is_not_accepted_again_at_sign_in(admin):
+    # The confirmed code is spent (#3434): the UI tells the user to wait for the next one.
+    password='test-password-long-enough'
+    secret=admin.post('/api/identity/mfa',json={'password':password}).json()['secret']
+    step=int(time.time()//30)
+    assert admin.post('/api/identity/mfa/confirm',json={'otp':code(secret,step)}).status_code==200
+    assert admin.post('/api/login',json={'password':password,'otp':code(secret,step)}).status_code==401
+    assert admin.post('/api/login',json={'password':password,'otp':code(secret,step+1)}).status_code==200
+
 def test_window_boundaries():
     # 2024-01-01 Monday at midnight UTC
     now=1704067200
