@@ -178,6 +178,7 @@ const assert=require('assert/strict');
     await require('./ui_release_prerequisites.cjs')(page,ids.a);
     await require('./ui_release_coverage.cjs')(page,ids.a);
     await require('./ui_patch_attention.cjs')(page,ids.a);
+    await require('./ui_inline_styles.cjs')(page);
     // A delayed progress response must never rebind a newer plan's GO button.
     const oldId='b'.repeat(36),newId='c'.repeat(36),newDigest='c'.repeat(64);
     let resolveJob,jobStarted;const delayedJob=new Promise(resolve=>resolveJob=resolve),jobStart=new Promise(resolve=>jobStarted=resolve);

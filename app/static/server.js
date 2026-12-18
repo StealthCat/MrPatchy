@@ -2325,8 +2325,8 @@ function startupIfplugdEvidence(info){
   <p class="help">The process check looks for /usr/sbin/ifplugd. A limited process list can miss a running daemon. Local package records cannot verify that a file is safe.</p>
   ${states[info.state]?`<p class="help">${esc(states[info.state])}</p>`:''}
   ${files||info.udev_sha256?`<details><summary>File origins (${info.files.length})</summary>
-    ${info.udev_sha256?`<p>udev helper SHA-256 <code style="overflow-wrap:anywhere">${esc(info.udev_sha256)}</code></p>`:''}
-    <ul style="overflow-wrap:anywhere">${files}</ul></details>`:''}</article>`;
+    ${info.udev_sha256?`<p>udev helper SHA-256 <code class="wrap-anywhere">${esc(info.udev_sha256)}</code></p>`:''}
+    <ul class="wrap-anywhere">${files}</ul></details>`:''}</article>`;
 }
 function startupIfplugd(row){return startupIfplugdDefaults(row)+startupIfplugdActions(row);}
 function startupIfplugdActions(row){
@@ -2550,7 +2550,7 @@ function startupPamNamespace(row){
  const build={observed:`Linux-PAM build: <code>${esc(rel.package)} ${esc(rel.version)}</code> ${tab.model_verified?`(pam_namespace verified natively; ${esc(tab.model)} rules)`:'(not a natively verified build; argv shown for 1.7)'}.`,not_installed:`Linux-PAM build: <code>${esc(rel.package)}</code> is not installed according to the package database.`,unavailable:'Linux-PAM build: the package query did not complete.',unrecognized:'Linux-PAM build: the package query output was not recognized.',not_reported:'Linux-PAM build: not reported by this agent version.'}[rel.state]||'';
  const outcome=outcomes[tab.config_outcome]?`<div class="notice warning startup-pam-namespace-outcome" role="note">${outcomes[tab.config_outcome]}${tab.config_fatal?` <small><code>${esc(tab.config_fatal.path)}</code> cannot be opened.</small>`:''}</div>`:'';
  const stops=tab.session_stops_at?`<div class="notice warning startup-pam-namespace-stops" role="note">A session fails at <code>${esc(tab.session_stops_at.path)}:${esc(tab.session_stops_at.line)}</code>; scripts for earlier directories have already run.</div>`:'';
- const services=tab.services?`<section class="pam-services" style="overflow-wrap:anywhere">
+ const services=tab.services?`<section class="pam-services wrap-anywhere">
   <h4>Session services</h4><p class="help">These services reference pam_namespace.so. Stack controls and login context determine whether each call runs.</p>
   ${tab.services.calls.length?'<ul>'+tab.services.calls.map(c=>`<li><strong>${esc(c.service)}</strong> · ${esc(c.control)}${c.fallback?' · fallback to other':''}
    <p><code>${esc(c.source.path)}:${esc(c.source.line)}</code> ${esc(c.args.join(' '))}</p>
@@ -2573,9 +2573,9 @@ function startupFail2ban(row){
   if(!r.complete)return `<p class="help">Action unavailable · ${esc(r.reason.replace(/_/g,' '))}</p>`;
   return `<details class="startup-action-templates"><summary>Root command templates (${esc(Object.keys(r.commands).length)})</summary>
    <p class="help">Client configuration only. Runtime tags depend on the server and the triggering event.</p>
-   ${Object.entries(r.commands).map(([key,value])=>`<strong>${esc(key)}</strong><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(value)}</pre>${r.runtime_tags[key]?.length?`<small>Runtime tags · ${esc(r.runtime_tags[key].join(', '))}</small>`:''}`).join('')}
-   ${Object.entries(r.families||{}).map(([family,commands])=>`<details><summary>${family==='inet6'?'IPv6':'IPv4'} templates</summary>${Object.entries(commands).map(([key,value])=>`<strong>${esc(key)}</strong><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(value)}</pre>`).join('')}</details>`).join('')}
-   ${r.example?`<details><summary>Example with a synthetic ticket</summary><p class="help">Illustration using 192.0.2.1. No event data was collected. Other tags may remain unresolved.</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(r.example)}</pre></details>`:''}
+   ${Object.entries(r.commands).map(([key,value])=>`<strong>${esc(key)}</strong><pre>${esc(value)}</pre>${r.runtime_tags[key]?.length?`<small>Runtime tags · ${esc(r.runtime_tags[key].join(', '))}</small>`:''}`).join('')}
+   ${Object.entries(r.families||{}).map(([family,commands])=>`<details><summary>${family==='inet6'?'IPv6':'IPv4'} templates</summary>${Object.entries(commands).map(([key,value])=>`<strong>${esc(key)}</strong><pre>${esc(value)}</pre>`).join('')}</details>`).join('')}
+   ${r.example?`<details><summary>Example with a synthetic ticket</summary><p class="help">Illustration using 192.0.2.1. No event data was collected. Other tags may remain unresolved.</p><pre>${esc(r.example)}</pre></details>`:''}
    ${Object.entries(r.flags).map(([k,v])=>`<p>${esc(k)} · ${esc(String(v))}</p>`).join('')}</details>`;
  };
  const action=a=>`<code>${esc(a.name)}</code>${a.kind==='python'?' <small>(Python code loaded into the root server)</small>':''}${opts(a.options)?`<br><small>${esc(opts(a.options))}</small>`:''}<br><small>${esc((a.files||[a.path]).join(', '))}</small>${templates(a.resolution)}`;
@@ -2668,7 +2668,7 @@ function startupHaproxy(row){
  const checks=tab.external_checks.length?`<div class="table-wrap"><table class="startup-haproxy-checks"><thead><tr><th>Proxy</th><th>Command</th><th>Runs as</th><th>Servers</th><th>Line</th></tr></thead><tbody>${tab.external_checks.map(c=>`<tr><td><code>${esc(c.proxy)}</code> <small>${esc(c.proxy_type)}</small></td><td><code>${esc(c.command)}</code>${c.path_env?`<br><small>PATH ${esc(c.path_env)}</small>`:''}${c.chroot?`<br><small>inside chroot ${esc(c.chroot)}</small>`:''}</td><td>${who(c.runs_as)}</td><td>${esc(c.servers.map(v=>v.name).join(', ')||'None listed')}</td><td>${at(c.command_location)}</td></tr>`).join('')}</tbody></table></div>`:'';
  const lua=tab.lua_loads.length?`<div class="table-wrap"><table class="startup-haproxy-lua"><thead><tr><th>Keyword</th><th>File</th><th>Arguments</th><th>Line</th></tr></thead><tbody>${tab.lua_loads.map(l=>`<tr><td><code>${esc(l.keyword)}</code></td><td><code>${esc(l.resolved_path||l.relative_to_start_directory)}</code>${l.resolved_path?'':'<br><small>relative to the startup directory</small>'}</td><td>${argv(l.args)}</td><td>${at(l.location)}</td></tr>`).join('')}</tbody></table></div>`:'';
  const selection=tab.selection;
- const command=selection?`<section class="haproxy-selection" style="overflow-wrap:anywhere">
+ const command=selection?`<section class="haproxy-selection wrap-anywhere">
   <h4>${selection.observed?'Merged service command':'Packaged command assumption'}</h4>
   <p>${argv(selection.argv)}</p>
   <p>${selection.user?'Service account · '+esc(selection.user)+(selection.group?' / '+esc(selection.group):''):''}</p>
@@ -2893,7 +2893,7 @@ function startupExim(row){
    ${s.routers?.length?'<p>Referenced by '+esc(s.routers.join(', '))+'</p>':''}
    ${s.transport?'<p>Pipe transport · '+esc(s.transport)+'</p>':''}</li>`;
  }).join('');
- return `<section class="startup-exim" style="overflow-wrap:anywhere"><h4>Exim command sites</h4>
+ return `<section class="startup-exim wrap-anywhere"><h4>Exim command sites</h4>
   <p>${esc(x.config||'Configuration unavailable')} · ${esc(runtime[x.runtime])}${x.split==null?'':x.split?' · split configuration':' · single template'}</p>
   <p class="help">Configuration evidence only. Arguments and expansion bodies are withheld. The live configuration and effective account may differ.</p>
   ${x.gaps.length?'<p>Coverage limits · '+esc(x.gaps.join(', ').replaceAll('_',' '))+'</p>':''}
@@ -2910,7 +2910,7 @@ function startupTuned(row){
    <p><code>${esc(item.path)}</code></p><p>${args}</p>
    ${!item.runs?'<p>Relative device script cannot run.</p>':item.conditions.length?'<p>Conditional · '+esc(item.conditions.join(' and '))+'</p>':''}</li>`;
  }).join('');
- return `<section class="startup-tuned" style="overflow-wrap:anywhere"><h4>TuneD profile scripts</h4>
+ return `<section class="startup-tuned wrap-anywhere"><h4>TuneD profile scripts</h4>
   <p><strong>${esc(labels[t.status]||t.status)}</strong> ${esc(t.mode||'')}</p>
   <p class="help">Modeled root activity for TuneD 2.21 at startup and profile changes. Service activity is unverified.</p>
   ${t.recommendation?'<p>Recommendation · '+esc(t.recommendation.status)+' · possible profiles '+esc(t.recommendation.possible.join(', '))+'</p>'+
@@ -2928,7 +2928,7 @@ function startupMercurial(row){
   const items=hg.items.filter(item=>item.group===group);
   return items.length?`<h5>${title}</h5><ol>${items.map(i=>`<li><strong>${esc(i.name)}</strong> · ${esc(i.kind)}${i.priority==null?'':' · priority '+esc(i.priority)}<br><code>${esc(i.path)}:${esc(i.line)}</code> · ${esc(i.provenance)}</li>`).join('')}</ol>`:'';
  }).join('');
- return `<section class="startup-mercurial" style="overflow-wrap:anywhere"><h4>System Mercurial configuration</h4>
+ return `<section class="startup-mercurial wrap-anywhere"><h4>System Mercurial configuration</h4>
  <p>${hg.assumed?'Assumed invocation':'Collector PATH'} · <code>${esc(hg.binary)}</code> · ${esc(hg.backend||'no package evidence')}</p>
  ${hg.gaps.length?`<p class="notice">${hg.starts===false?'Configuration prevents startup':'Incomplete coverage'} · ${esc(hg.gaps.join(', '))}</p>`:''}
  ${groups||(!hg.gaps.length?'<p>No configured hooks, extensions or shell aliases in this system scope.</p>':'')}
