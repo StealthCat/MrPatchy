@@ -46,8 +46,9 @@ WRAPPERS={'sudo':({'-u','-g','-C','-h','-p','-U','-r','-t','-D'},0),'nice':({'-n
     'env':({'-u','-C','-S'},0),'timeout':({'-s','-k','--signal','--kill-after'},1),'flock':({'-w','-E','--timeout','--conflict-exit-code'},1),
     'chronic':(set(),0),'setsid':(set(),0),'systemd-cat':({'-t','-p'},0),'run-one':(set(),0),'cronic':(set(),0)}
 SHELLS={'sh','bash','dash'}
-MANAGED_CONFIG=re.compile(r'(/etc/apt/sources\.list(\.d)?|/etc/apt/apt\.conf\.d|/etc/yum\.repos\.d|/etc/dnf/dnf\.conf|/etc/zypp/repos\.d)\b')
-WRITE_TOOLS={'cp','mv','rm','tee','ln','install','rsync','truncate','curl','wget'}
+MANAGED_CONFIG=re.compile(r'(/etc/apt/sources\.list(\.d)?|/etc/apt/apt\.conf\.d|/etc/yum\.repos\.d|/etc/dnf/dnf\.conf|/etc/zypp/repos\.d)(?:/|$)')
+COPY_TOOLS={'cp','ln','install','rsync'}
+WRITE_TOOLS={'mv','rm','tee','truncate','curl','wget'}
 LOCK_PATTERNS=(
     re.compile(r'Could not get lock|Unable to acquire the dpkg frontend lock|Waiting for cache lock'),
     re.compile(r'Waiting for process with pid \d+ to finish|Another app is currently holding the yum lock|Existing lock /var/run/yum\.pid'),
@@ -72,7 +73,11 @@ def _segments(command):
     for word in words:
         if word and set(word)<=set(';&|()<>'):
             # A redirection's target is a file name, not a command or an argument.
-            if set(word)&set('<>'):redirect=True;continue
+            if set(word)&set('<>'):
+                if current and current[-1] in ('0', '1', '2'):
+                    current.pop()
+                redirect=True
+                continue
             if current:out.append(current)
             current=[];continue
         if redirect:redirect=False;continue
@@ -97,10 +102,59 @@ def _resolve(words):
     return None,[]
 
 
+def _copy_writes_config(tool, args):
+    """Identify literal destinations of common local copy and backup commands."""
+    operands = []
+    target = None
+    directories = remove_source = False
+    options = True
+    words = iter(args)
+    for word in words:
+        if options and word == '--':
+            options = False
+        elif not options or not word.startswith('-') or word == '-':
+            operands.append(word)
+        elif word in ('--help', '--version'):
+            return False
+        elif tool == 'rsync':
+            if word == '--dry-run' or (re.fullmatch(r'-[avzrhPLHAXqctpulgoDSn]+', word) and 'n' in word):
+                return False
+            if word == '--remove-source-files':
+                remove_source = True
+            if word in ('-e', '--rsh', '--exclude', '--include', '--files-from', '--exclude-from', '--include-from'):
+                next(words, None)
+        elif word == '--target-directory':
+            target = next(words, None)
+        elif word.startswith('--target-directory='):
+            target = word.partition('=')[2]
+        elif word == '--directory' and tool == 'install':
+            directories = True
+        elif word in ('--suffix', '--mode', '--group', '--owner', '--context'):
+            next(words, None)
+        elif not word.startswith('--'):
+            for index, flag in enumerate(word[1:], 2):
+                if flag == 't':
+                    target = word[index:] or next(words, None)
+                    break
+                if flag == 'S' or (tool == 'install' and flag in 'mgo'):
+                    if not word[index:]:
+                        next(words, None)
+                    break
+                if tool == 'install' and flag == 'd':
+                    directories = True
+    if directories or remove_source:
+        return any(MANAGED_CONFIG.match(path) for path in operands)
+    if target is not None:
+        return bool(operands and MANAGED_CONFIG.match(target))
+    return len(operands) >= 2 and bool(MANAGED_CONFIG.match(operands[-1]))
+
+
 def behaviors(command):
     """Return the sorted contract behavior tags a command line's known tools establish."""
     tags=set()
-    if MANAGED_CONFIG.search(command) and re.search(r'>>?\s*'+MANAGED_CONFIG.pattern,command):tags.add('rewrites_managed_config')
+    for output in re.finditer(r'''>>?\s*["']?([^\s;&|<>"']+)''', command):
+        if MANAGED_CONFIG.match(output.group(1)):
+            tags.add('rewrites_managed_config')
     for words in _segments(command):
         tool,args=_resolve(words)
         if tool is None or tool in ('test','['):continue
@@ -122,6 +176,8 @@ def behaviors(command):
         if tool in FIREWALL_TOOLS and not (set(args)&FIREWALL_READ_ONLY):tags.add('changes_access_network')
         if tool=='ip' and 'link' in args and 'down' in args:tags.add('changes_access_network')
         if tool=='nmcli' and set(args)&{'down','off'}:tags.add('changes_access_network')
+        if tool in COPY_TOOLS and _copy_writes_config(tool, args):
+            tags.add('rewrites_managed_config')
         if (tool in WRITE_TOOLS or (tool=='sed' and any(a.startswith('-i') or a=='--in-place' for a in args))) and any(MANAGED_CONFIG.match(a) for a in args):
             tags.add('rewrites_managed_config')
     return sorted(tags)
