@@ -73,6 +73,7 @@ module.exports=async page=>{
    assert(overflow[1]<=overflow[0]+1,JSON.stringify([width,overflow]));
   }
   await page.keyboard.press('Escape');
+  await page.locator('.server-command summary').click();
   await page.locator('#server-firmware').click();
   await body.getByText(/fwupdmgr is not installed/).waitFor();
   assert.equal(await body.locator('article').count(),0);

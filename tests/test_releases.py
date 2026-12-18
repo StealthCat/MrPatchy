@@ -738,6 +738,25 @@ def test_inspection_reports_a_pending_reboot_as_a_fact_not_a_blocker(monkeypatch
     assert result['reboot_required'] is pending
     assert not any('eboot' in blocker for blocker in result['blockers'])
 
+@pytest.mark.parametrize('source,suite,offered', [
+    ('20.04','focal','22.04.5 LTS'), ('25.10','questing','26.04 LTS'), ('26.04','resolute','26.10')])
+def test_runner_requires_positive_offer_on_new_ubuntu_paths(monkeypatch,source,suite,offered):
+    inv=inventory('ubuntu',source,suite)
+    raw={'result':'completed','exit':0,'output':f"New release '{offered}' available.\n"}
+    stub=SimpleNamespace(handle=lambda req:inv if req['action']=='inventory' else
+                         {'failed_units':'','collector_active':True,'reboot_required':False},
+                         run=lambda *a,**kw:'',boot_id=lambda:'boot',upgrade_offer=lambda:raw,
+                         recovery_hook=lambda *a:{'ready':True,'release_upgrade_ready':True})
+    monkeypatch.setattr(release,'bridge',lambda:stub)
+    monkeypatch.setattr(release,'execution_files',lambda:{})
+    monkeypatch.setattr(release.shutil,'disk_usage',lambda path:SimpleNamespace(free=10**12))
+    baseline=release.inspection()['blockers']
+    assert not any('Ubuntu' in reason or 'stable upgrade' in reason for reason in baseline)
+    assert release.inspection()['target']['version']==offered[:5]
+    raw['output']=f"Release '{offered}' is unavailable."
+    assert release.inspection()['blockers']==baseline+['Ubuntu has not offered the expected stable upgrade']
+
+
 def prerequisite_runner(tmp_path,monkeypatch,steps,*,simulated=None,installs=True,boot=None):
     """A runner fixture whose package database follows the commands it is given."""
     monkeypatch.setattr(release,'execution_files',lambda:{})

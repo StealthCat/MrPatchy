@@ -20,7 +20,6 @@ PREFIX='os-upgrade:'
 _UNSET=object()
 TIMESTAMP_LIMIT=2**53   # far beyond any real epoch second; larger values are malformed
 OFFER_STALE_AFTER=7*86400
-OFFER_OUTPUT_LIMIT=4096   # the bridge returns at most this tail of the check's output
 OFFER_STATES=('available','not_offered','unknown')
 OFFER_REASONS={
     'missing_tool':'do-release-upgrade is not installed (install update-manager-core)',
@@ -44,16 +43,6 @@ LEAPP_PATHS={'rhel':{'8.10':'9.8','9.8':'10.2'},'almalinux':{'8.10':'9','9.8':'1
 # (Silverblue, Kinoite, CoreOS, IoT, atomic desktops), containers and unknown
 # variants are never asserted to have that path.
 FEDORA_DNF_VARIANTS=frozenset({'','server','workstation','cloud','kde','xfce','lxqt','cinnamon','i3','budgie','sway','matecompiz','soas','lxde'})
-OFFERED_VERSION=re.compile(r"^New release '(\d{2}\.\d{2}(?:\.\d{1,3})?)(?: LTS)?' available\.$",re.M)
-# ubuntu-release-upgrader-core 1:26.04.27 emits this even without -d
-# when Prompt=lts and no new distribution is selected.
-LTS_NO_OFFER=(
-    'Checking for a new Ubuntu release',
-    'There is no development version of an LTS available.',
-    'To upgrade to the latest non-LTS development release',
-    'set Prompt=normal in /etc/update-manager/release-upgrades.',
-)
-NOT_OFFERED=re.compile(r'^No new release found\.?$',re.M)
 
 
 def _timestamp(value):
@@ -136,28 +125,7 @@ def probe_applicable(inventory):
 
 
 def classify_offer(raw,now=None):
-    """Classify the bridge's raw ``upgrade-offer`` outcome; endpoint text is never stored."""
-    now=time.time() if now is None else now
-    def unknown(reason):return {'state':'unknown','reason':reason,'probed_at':now}
-    if not isinstance(raw,dict):return unknown('malformed_output')
-    result=raw.get('result')
-    if result in ('missing_tool','timeout','output_limit','failed','unsupported','probe_failed'):return unknown(result)
-    code=raw.get('exit');output=raw.get('output')
-    if result!='completed' or type(code) is not int or not isinstance(output,str) or len(output)>OFFER_OUTPUT_LIMIT:
-        return unknown('malformed_output')
-    # Keep every match: duplicate identical lines are malformed, not one offer (#1940).
-    if LTS_NO_OFFER[1] in output:
-        if code==1 and tuple(line.rstrip(' ') for line in output.splitlines())==LTS_NO_OFFER:
-            return {'state':'not_offered','probed_at':now}
-        return unknown('malformed_output')
-    offered=OFFERED_VERSION.findall(output)
-    if offered and NOT_OFFERED.search(output):
-        return unknown('malformed_output')
-    if code==0:
-        return {'state':'available','version':offered[0],'probed_at':now} if len(offered)==1 else unknown('malformed_output')
-    if code==1:
-        return {'state':'not_offered','probed_at':now} if not offered and NOT_OFFERED.search(output) else unknown('malformed_output')
-    return unknown('non_zero_exit')
+    return release.classify_offer(raw,time.time() if now is None else now)
 
 
 def store(session,host,inventory):

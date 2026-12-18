@@ -9,11 +9,25 @@ from sqlalchemy import event, inspect
 
 from app import host_lifecycle, os_upgrade, os_upgrade_notifications, ssh, worker
 from app.db import Host, Session, Setting, engine
-from target import bridge
+from target import bridge, release
 
 NOW = 1_800_000_000.0
 JAMMY = 'ID=ubuntu\nVERSION_ID="22.04"\n'
 OFFERED = "Checking for a new Ubuntu release\nNew release '24.04.1 LTS' available.\nRun 'do-release-upgrade' to upgrade to it.\n"
+
+
+def test_execution_requires_one_complete_matching_offer():
+    raw = {'result': 'completed', 'exit': 0, 'output': OFFERED}
+    assert release.ubuntu_offered(raw, '24.04')
+    assert not release.ubuntu_offered(raw, '26.04')
+    for invalid in (dict(raw, exit=1), dict(raw, exit=False), dict(raw, result='timeout')):
+        assert not release.ubuntu_offered(invalid, '24.04')
+    for output in ("Release '24.04' is unavailable.", OFFERED * 2,
+                   OFFERED + "New release '26.10' available. trailing junk",
+                   "No new release found.\n" + OFFERED,
+                   OFFERED.ljust(bridge.UPGRADE_OFFER_TAIL)):
+        assert not release.ubuntu_offered(dict(raw, output=output), '24.04')
+        assert os_upgrade.classify_offer(dict(raw, output=output))['state'] == 'unknown'
 
 
 def inventory(os_text=JAMMY, collected=NOW - 60):

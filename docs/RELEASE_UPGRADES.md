@@ -15,7 +15,7 @@ Mr Patchy can prepare and execute an adjacent release transition from a single *
 | Debian 12 | Debian 13 | Minimal APT upgrade, followed by the reviewed version-pinned package transaction |
 | Raspberry Pi OS / Raspbian | Next major image | Migration required; in-place execution is blocked |
 
-After updating the controller and target runner, run a repository check. The server overview shows the reviewed path and whether Ubuntu offers it. Mr Patchy respects the host’s release channel. An end-of-life source may require archive remediation before package checks can pass. See [Ubuntu’s Questing announcement](https://lists.ubuntu.com/archives/ubuntu-security-announce/2026-July/010877.html).
+After updating the controller and target runner, run a repository check. The server overview shows the reviewed path and whether Ubuntu offers it. Mr Patchy respects the host’s release channel. The runner repeats the check during preflight. It requires a successful check with one explicit offer for the planned destination. Conflicting offers and output reaching the 4,096-character bridge limit require a fresh, unambiguous result. An end-of-life source may require archive remediation before package checks can pass. See [Ubuntu’s Questing announcement](https://lists.ubuntu.com/archives/ubuntu-security-announce/2026-July/010877.html).
 
 Execution supports single-architecture amd64 and arm64 systemd hosts. It does not skip releases, enable development releases, or guess a derivative's upgrade procedure. Raspberry Pi OS is detected through OS identity, vendor packages and repository definitions, including 64-bit installations identifying as Debian.
 
