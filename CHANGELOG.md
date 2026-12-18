@@ -1,3 +1,7 @@
+## 1.350.0 — 2026-12-18
+
+1. [PR #3407](https://github.com/StealthCat/MrPatchy/pull/3407) — Review and edit time-limited firmware policy exceptions.
+
 ## 1.349.0 — 2026-12-18
 
 1. [PR #3405](https://github.com/StealthCat/MrPatchy/pull/3405) — Include DHCP, PostgreSQL and autofs risk counts in requested startup reviews.
