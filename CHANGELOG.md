@@ -1,3 +1,7 @@
+## 1.353.3 — 2026-12-18
+
+1. [PR #3448](https://github.com/StealthCat/MrPatchy/pull/3448) — Integrates [PR #3432](https://github.com/StealthCat/MrPatchy/pull/3432) — Apply layout rules through classes permitted by the content security policy.
+
 ## 1.353.2 — 2026-12-18
 
 1. [PR #3446](https://github.com/StealthCat/MrPatchy/pull/3446) — Prevent duplicate host action submissions while a request is pending. [PR #3429](https://github.com/StealthCat/MrPatchy/pull/3429) — Prevent duplicate host action submissions while a request is pending.
