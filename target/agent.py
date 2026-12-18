@@ -8029,13 +8029,64 @@ def hg_capture(report, captured, directories, deadline):
     report['mercurial']=info
 
 
-RUNIT_UNIT_VALUES = {
+STARTUP_UNIT_VALUES = {
     'load': ('loaded', 'not-found', 'masked', 'error', 'bad-setting', 'merged', 'stub'),
     'active': ('active', 'reloading', 'inactive', 'failed', 'activating', 'deactivating', 'maintenance', 'refreshing'),
     'enabled': ('enabled', 'enabled-runtime', 'linked', 'linked-runtime', 'alias', 'masked', 'masked-runtime',
                 'static', 'disabled', 'indirect', 'generated', 'transient', 'bad', 'unknown'),
     'origin': ('vendor', 'local', 'runtime', 'unknown'),
 }
+
+
+def clamav_unit_name(path):
+    units = {'/etc/clamav/clamd.conf': 'clamav-daemon.service',
+             '/etc/clamav/freshclam.conf': 'clamav-freshclam.service',
+             '/etc/freshclam.conf': 'clamav-freshclam.service'}
+    match = re.fullmatch(r'/etc/clamd\.d/([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})\.conf', path)
+    return 'clamd@' + match[1] + '.service' if match else units.get(path)
+
+
+def clamav_units(entries, deadline):
+    """Only request fixed properties of recognized, literal unit names."""
+    remaining = min(2, deadline - time.monotonic())
+    candidates = [(row, clamav_unit_name(row['path'])) for row in entries if 'clamav' in row]
+    units = sorted({name for _, name in candidates if name})
+    if not units or len(units) > 16 or remaining <= 0:
+        return
+    fields = 'Id,LoadState,ActiveState,UnitFileState,User,DynamicUser'
+    try:
+        output, errors = _bridge().bounded(
+            ['systemctl', 'show', '--no-pager', '--property=' + fields, *units],
+            timeout=remaining, limit=16384, env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C'})
+        if errors:
+            return
+        found = {}
+        for block in output.rstrip('\n').split('\n\n'):
+            lines = block.splitlines()
+            data = dict(line.split('=', 1) for line in lines)
+            if len(lines) != 6 or set(data) != set(fields.split(',')):
+                return
+            name = data['Id']
+            if name not in units or name in found or data['DynamicUser'] not in ('yes', 'no'):
+                return
+            state = {'load': data['LoadState'], 'active': data['ActiveState'],
+                     'enabled': data['UnitFileState'] or 'unknown'}
+            if any(value not in STARTUP_UNIT_VALUES[key] for key, value in state.items()):
+                return
+            account = None
+            if state['load'] == 'loaded' and data['DynamicUser'] == 'no':
+                user = data['User']
+                if user in ('', '0', 'root'):
+                    account = 'root'
+                elif re.fullmatch(r'[a-zA-Z_][a-zA-Z0-9_.-]{0,63}', user):
+                    account = user
+            found[name] = dict(state, account=account)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        return
+    if set(found) == set(units):
+        for row, name in candidates:
+            if name:
+                row['clamav_unit'] = found[name]
 
 
 def runit_systemd(deadline):
@@ -8059,7 +8110,7 @@ def runit_systemd(deadline):
               '/etc/systemd/system/runit.service': 'local', '/run/systemd/system/runit.service': 'runtime'}
     result = {'load': values['LoadState'], 'active': values['ActiveState'],
               'enabled': values['UnitFileState'] or 'unknown', 'origin': origin.get(values['FragmentPath'], 'unknown')}
-    return result if all(value in RUNIT_UNIT_VALUES[key] for key, value in result.items()) else None
+    return result if all(value in STARTUP_UNIT_VALUES[key] for key, value in result.items()) else None
 
 
 def runit_runtime(deadline, proc=Path('/proc')):
@@ -8542,6 +8593,8 @@ def persistence_inventory(deadline,custom_paths=None,cron_jobs=False,*,entry_lim
     if support_reports:report["fail2ban_support"]=support_reports
     if action_reports:report["fail2ban_actions"]=action_reports
     if cron_jobs:rsnapshot_alternates(report,deadline)
+    if cron_jobs:
+        clamav_units(report['entries'], deadline)
     if git_digests:startup_config_package(report,'git',GIT_SYSTEM_CONFIG,git_digests[GIT_SYSTEM_CONFIG],deadline)
     if rsnapshot_digests:
         rsnapshot_package(report,rsnapshot_digests[RSNAPSHOT_CONF],deadline)

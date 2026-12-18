@@ -13,7 +13,7 @@ module.exports=async(page,capture)=>{
  const handler=route=>route.fulfill({json:{inspection_id:'clamav-receipt',created:Date.now()/1000,state:'collected',baseline_state:'not_compared',digest:'clamav-digest',
   items:[row('/etc/clamav/clamd.conf',{clamav_state:'parsed',clamav:clamd}),row('/etc/clamav/freshclam.conf',{clamav_state:'parsed',clamav:fresh}),row('/etc/clamav/clamd.conf.rejected',{clamav_state:'parsed',clamav:rejected}),
    row('/etc/clamav/clamd.conf.older',{clamav_state:'not_reported'}),row('/etc/clamd.d/scan.conf',{mechanism:'clamav_clamd_d',mechanism_label:'ClamAV clamd configuration',clamav_state:'parsed',clamav:scan}),
-   row('/etc/clamav/clamd.conf.nul',{clamav_state:'parsed',clamav:{...view('clamd',[]),parsed:false,accepted:false}})],
+   row('/etc/clamav/clamd.conf.nul',{clamav_state:'parsed',clamav:{...view('clamd',[]),instance:'<b>literal</b>',unit:{name:'clamd@demo.service',active:'active',enabled:'enabled',account:'scanner'},parsed:false,accepted:false}})],
   total:6,more:false,cron:{files:0,jobs:0,unparsed:0,truncated:false,not_reported:0},scope:['/etc/clamav','/etc/clamd.d','/etc/freshclam.conf'],
   catalog:[{id:'clamav',label:'ClamAV configuration · 5 parsed event commands · rejected by the option parser · not reported by this agent version',observed_files:5}],missing_roots:[],skipped:0,gaps:['ClamAV gap'],note:'Bounded stored metadata.'}});
  await page.route('**/api/hosts/*/security/startup-inventory?*',handler);
@@ -40,6 +40,8 @@ module.exports=async(page,capture)=>{
   await page.getByText('The clamd@scan service loads this file; whether that instance is enabled or running is not observed',{exact:false}).waitFor();
   assert.equal(await page.getByText('hashed but not yet parsed',{exact:false}).count(),0);
   await page.getByText('The file contained NUL bytes or was over 1 MiB, so no commands are shown.',{exact:false}).waitFor();
+  await page.getByRole('heading',{name:'clamd@<b>literal</b> event commands',exact:true}).waitFor();
+  assert.match(await page.locator('.startup-clamav-unit').innerText(),/active · enabled · Start account scanner/);
   assert.equal(await page.locator('#content img[src=x]').count(),0);assert.equal(await page.evaluate(()=>window.__clamInjected),undefined);
   for(const width of [320,768,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await capture('startup-clamav-'+width);}
   await page.getByRole('link',{name:'Coverage',exact:true}).click();await page.getByText('ClamAV configuration · 5 parsed event commands · rejected by the option parser · not reported by this agent version',{exact:true}).waitFor();
