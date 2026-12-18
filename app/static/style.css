@@ -353,7 +353,7 @@ body:not([data-role="admin"]) [data-admin], body[data-role="viewer"] [data-opera
 .installation-cell { min-width:180px; max-width:260px; }.installation-cell strong { font-size:12px; }.installation-cell summary { font-size:11px; margin-top:10px; }.installation-cell p { margin-top:10px; }
 .status-facts { display:flex; flex-wrap:wrap; gap:22px; margin-bottom:16px; color:var(--muted); font-size:12px; }.status-facts strong { font-size:19px; color:var(--mint); margin-right:4px; }
 .log-message { max-width:450px; overflow-wrap:anywhere; }.role-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:24px; }
-#ai-log-table td { vertical-align:top; }#package-history-table td { vertical-align:top; overflow-wrap:anywhere; }
+#ai-log-table td { vertical-align:top; }#package-history-table td { vertical-align:top; overflow-wrap:anywhere; }#package-history-table td:first-child { overflow-wrap:normal; }
 @media(max-width:760px) { .role-grid { grid-template-columns:1fr; gap:10px; }.selection-bar { align-items:flex-start; }.selection-bar .actions { width:100%; }.status-facts { gap:12px; } }
 @media(max-height:1000px) and (min-width:761px) { .patchy-note { display:none; }.aside-bottom { padding-top:16px; }.nav-label { padding-top:10px; }.workspace { padding-top:16px; }nav a { padding-top:9px; padding-bottom:9px; } }
 
@@ -721,6 +721,7 @@ button.danger { border-color: var(--red); color: var(--red); }
 .compact-list { margin:0; padding-left:18px; }.compact-list li { margin:2px 0; }
 .fleet-query-table td small, .freeze-table td small, .deferral-table td small { display:block; color:var(--muted); }
 #triage-queue-results td { overflow-wrap:anywhere; vertical-align:top; }
+#triage-queue-results td:last-child, #triage-queue-results td small { overflow-wrap:normal; }
 #triage-queue-results a { text-decoration:underline; text-underline-offset:.15em; }
 .fleet-query-table td, .freeze-table td, .deferral-table td { vertical-align:top; }
 #freeze-form .table-wrap { position:relative; }
