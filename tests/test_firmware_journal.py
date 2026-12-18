@@ -78,7 +78,7 @@ def test_write_phase_does_not_override_contradictory_receipt(client, started):
     assert result['state'] == 'recovery_required'
 
 
-def test_only_verified_activation_can_succeed(client):
+def test_only_verified_activation_can_succeed(client, monkeypatch):
     writing()
     receipt = {'receipt_valid': True, 'device_present': True, 'activation_pending': True, 'write_started': True}
     journal.record_observation(key(), 'writing', receipt)
@@ -86,8 +86,79 @@ def test_only_verified_activation_can_succeed(client):
     journal.advance(key(), 'pending_activation', 'verifying')
     with pytest.raises(journal.JournalConflict):
         journal.advance(key(), 'verifying', 'succeeded')
-    journal.record_observation(key(), 'verifying', dict(receipt, activation_pending=False,
-                               running_version='2.0', history_confirms=True))
+    with pytest.raises(journal.JournalConflict):
+        journal.record_observation(key(), 'verifying', dict(receipt, activation_pending=False,
+                                   running_version='2.0', history_confirms=True))
+    assert snapshot()[0] == 'verifying'
+    from tests.test_firmware_verification import NOW
+    monkeypatch.setattr(journal.time, 'time', lambda: NOW)
+    journal.record_activation(key(), req(), **evidence())
+    assert snapshot()[:2] == ('succeeded', 'verified')
+    with pytest.raises(journal.JournalConflict):
+        journal.record_activation(key(), req(), **evidence())
+
+
+def evidence():
+    from tests.test_firmware_verification import SUBMITTED, before_device, collection, history_row
+    return dict(receipt=dict(operation_id=key(), receipt_valid=True, submitted_at=SUBMITTED, write_started=True),
+                before=before_device(DeviceId='d1'), after=collection([before_device(DeviceId='d1', Version='2.0')]),
+                history=collection([history_row(DeviceId='d1', release={'Checksum':['a'*64]})]))
+
+
+@pytest.mark.parametrize('case', ['wrong_operation', 'no_receipt', 'no_write', 'checksum', 'before_write',
+                                  'nonfinite', 'other_device', 'missing_history', 'old_release'])
+def test_journal_requires_correlated_activation_evidence(client, monkeypatch, case):
+    from tests.test_firmware_verification import NOW, SUBMITTED
+    monkeypatch.setattr(journal.time, 'time', lambda: NOW)
+    writing()
+    journal.advance(key(), 'writing', 'verifying')
+    data = evidence()
+    if case == 'wrong_operation':
+        data['receipt']['operation_id'] = 'f'*64
+    elif case == 'no_receipt':
+        data['receipt'] = None
+    elif case == 'no_write':
+        data['receipt']['write_started'] = False
+    elif case == 'checksum':
+        data['history']['devices']['Devices'][0]['Releases'][0]['Checksum'] = ['b'*64]
+        data['receipt']['artifact_checksums'] = ['b'*64]
+    elif case == 'before_write':
+        data['after']['observed_at'] = SUBMITTED + 1
+    elif case == 'nonfinite':
+        data['receipt']['submitted_at'] = float('nan')
+    elif case == 'other_device':
+        data['after']['devices']['Devices'][0]['Plugin'] = 'different'
+    elif case == 'missing_history':
+        data['history'] = None
+    else:
+        data['after']['devices']['Devices'][0]['Version'] = '1.0'
+    report = journal.record_activation(key(), req(), **data)
+    assert report['outcome']['state'] == snapshot()[0] == 'recovery_required'
+    if case == 'before_write':
+        assert 'device_read_predates_write' in report['reasons']
+
+
+def test_wrong_binding_cannot_change_journal_and_pending_is_not_success(client, monkeypatch):
+    from tests.test_firmware_verification import NOW
+    monkeypatch.setattr(journal.time, 'time', lambda: NOW)
+    writing()
+    journal.advance(key(), 'writing', 'verifying')
+    before = snapshot()
+    with pytest.raises(journal.JournalConflict):
+        journal.record_activation(key(), req(enrollment_id='new'), **evidence())
+    data = evidence()
+    data['before']['DeviceId'] = 'other'
+    with pytest.raises(journal.JournalConflict):
+        journal.record_activation(key(), req(), **data)
+    with pytest.raises(journal.JournalConflict):
+        journal.advance(key(), 'verifying', 'pending_activation')
+    assert snapshot() == before
+    data = evidence()
+    data['history']['devices']['Devices'][0]['UpdateState'] = 'needs-reboot'
+    journal.record_activation(key(), req(), **data)
+    assert snapshot()[0] == 'pending_activation'
+    journal.advance(key(), 'pending_activation', 'verifying')
+    journal.record_activation(key(), req(), **evidence())
     assert snapshot()[:2] == ('succeeded', 'verified')
 
 

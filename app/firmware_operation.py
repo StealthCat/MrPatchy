@@ -28,7 +28,7 @@ _TRANSITIONS = {
     'staged': {'writing', 'pending_activation', 'failed'},
     'writing': {'pending_activation', 'verifying', 'failed', 'recovery_required'},
     'pending_activation': {'verifying', 'failed', 'recovery_required'},
-    'verifying': {'succeeded', 'failed', 'recovery_required'},
+    'verifying': {'pending_activation', 'succeeded', 'failed', 'recovery_required'},
     'succeeded': set(),
     'failed': set(),
     'recovery_required': set(),
