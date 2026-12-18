@@ -17,6 +17,24 @@ module.exports=async page=>{
   assert.equal(calls,0);
   await page.locator('#server-firmware').click();
   const body=page.locator('#modal-body');
+  const bios='**/api/hosts/*/firmware/bios';
+  let biosReads=0;
+  await page.route(bios,route=>{
+   assert.equal(route.request().method(),'GET');
+   biosReads++;
+   return route.fulfill({json:{status:'reported',reboot_pending:true,summary:{disclaimer:'Reported only.'},settings:[
+    {id:'<img src=x>',type:'integer',current:0,min:0,max:12,step:1,read_only:true,reasons:[]},
+    {id:'AdminPassword',sensitive:true,type:'string',reasons:['sensitive']}] }});
+  });
+  try{
+   await body.getByText('BIOS and UEFI settings',{exact:true}).click();
+   assert.equal(biosReads,0);
+   await body.getByText('Read BIOS settings',{exact:true}).click();
+   await body.getByText('<img src=x> · 0',{exact:true}).click();
+   assert.equal(biosReads,1);
+   assert.equal(await body.locator('img').count(),0);
+   assert.match(await body.innerText(),/Reboot pending · Yes[\s\S]*Range · 0 to 12[\s\S]*AdminPassword · Withheld/);
+  }finally{await page.unroute(bios);}
   const hsi='**/api/hosts/*/firmware/security';
   const requests=[];
   await page.route(hsi,route=>{

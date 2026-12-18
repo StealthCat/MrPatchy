@@ -2349,6 +2349,66 @@ def firmware_security_fields(data):
     return {'SecurityAttributes':result}
 
 
+def firmware_bios_fields(data):
+    """Keep bounded identifiers and typed values only. Never project free text."""
+    rows=data.get('BiosSettings') if isinstance(data,dict) else None
+    if not isinstance(rows,list):return {}
+    result=[]
+    secret=re.compile(r'pass(?:word|wd|phrase)|secret|token|key|recovery|credential|pin\b|serial|asset.?tag|psid|uuid|certificate',re.I)
+    for row in rows[:513]:
+        item={}
+        result.append(item)
+        if not isinstance(row,dict):continue
+        identifiers=('Name','BiosSettingId','AppstreamId')
+        if any(k in row and (not isinstance(row[k],str) or not 0<len(row[k])<=256 or not row[k].isprintable())
+               for k in identifiers):continue
+        item.update({k:row[k] for k in identifiers if k in row})
+        if 'Name' not in item:continue
+        if type(row.get('BiosSettingReadOnly')) is bool:item['BiosSettingReadOnly']=row['BiosSettingReadOnly']
+        kind=row.get('BiosSettingType')
+        if type(kind) is int:item['BiosSettingType']=kind
+        if any(secret.search(row.get(k,'')) for k in identifiers):continue
+        value=row.get('BiosSettingCurrentValue')
+        if item['Name']=='pending_reboot':
+            if value in ('0','1'):item['BiosSettingCurrentValue']=value
+            continue
+        if type(kind) is not int:continue
+        if kind in (2,3):
+            for k in ('BiosSettingLowerBound','BiosSettingUpperBound','BiosSettingScalarIncrement'):
+                if type(row.get(k)) is int and 0<=row[k]<2**64:item[k]=row[k]
+        if kind==2 and isinstance(value,str) and re.fullmatch(r'(?:0x[0-9A-Fa-f]{1,16}|[0-9]{1,20})',value):
+            item['BiosSettingCurrentValue']=value
+        if kind==1:
+            options=row.get('BiosSettingPossibleValues')
+            if isinstance(options,list) and 0<len(options)<=128 and all(
+                    isinstance(v,str) and 0<len(v)<=128 and v.isprintable() for v in options):
+                item['BiosSettingPossibleValues']=options
+                if value in options:item['BiosSettingCurrentValue']=value
+    return {'BiosSettings':result}
+
+
+def firmware_bios():
+    binary=next((name for name in FIRMWARE_BINARIES if Path(name).is_file()),None)
+    report={'version':1,'observed_at':time.time(),'tool_present':bool(binary)}
+    if not binary:return report
+    command=[binary,'get-bios-settings','--json','--no-unreported-check','--no-metadata-check','--no-authenticate']
+    try:
+        out,err,code=bounded(command,timeout=FIRMWARE_TIMEOUT,limit=1048576,env=dict(AUDIT_ENV),
+            allowed_codes=tuple(range(256)),return_status=True,stdin=subprocess.DEVNULL)
+    except (TimeoutError,subprocess.TimeoutExpired,OSError,RuntimeError):return report
+    report['exit_code']=code
+    if code:
+        message=(err+' '+out).lower()
+        report['permission_denied']=any(x in message for x in ('permission denied','not authorized','not authorised',
+            'polkit','authentication is required','access denied','operation not permitted'))
+        report['unsupported']=any(x in message for x in ("doesn't support firmware settings",'does not support firmware settings'))
+        return report
+    try:data=json.loads(out)
+    except (ValueError,RecursionError):return report
+    if isinstance(data,dict) and 'Error' not in data:report['payload']=firmware_bios_fields(data)
+    return report
+
+
 def firmware_security():
     """Explicit read with all repair, authentication and reporting prompts disabled."""
     binary=next((name for name in FIRMWARE_BINARIES if Path(name).is_file()),None)
@@ -3020,6 +3080,9 @@ def handle(req):
     if action=='jar-dependencies':
         if set(req)!={'action'}:raise ValueError('JAR dependency inventory accepts no arguments')
         return jar_dependencies()
+    if action=='firmware-bios':
+        if set(req)!={'action'}:raise ValueError('BIOS inventory accepts no arguments')
+        return firmware_bios()
     if action=='firmware-security':
         if set(req)!={'action'}:raise ValueError('Host security accepts no arguments')
         return firmware_security()
