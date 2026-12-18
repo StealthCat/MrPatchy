@@ -402,7 +402,7 @@ def collect_alerts(now=None,observing_since=None):
             publication=publication_holds.get(host.id)
             if publication:record(host,'publication hold','Server changes paused for replacement publication '+publication+'. Verify the published inode and retained original, review service impact or record trusted-console recovery in Security.')
             failed_runs=failed_counts.get(host.id,0)
-            if failed_runs:record(host,'scheduled patching',str(failed_runs)+' scheduled run(s) failed, were blocked, or missed their start window in the last 24 hours. Review Patch schedules and Activity.')
+            if host.id in unpatched and failed_runs:record(host,'scheduled patching',str(failed_runs)+' scheduled run(s) failed, were blocked, or missed their start window in the last 24 hours. Review Patch schedules and Activity.')
             elif host.id in unpatched:record(host,'scheduled patching','The most recent scheduled run failed, was blocked, or missed its start window, and no later run or package update has completed. Review Patch schedules and Activity.')
             recovery=recoveries.get(host.id,[])
             if recovery:record(host,'recovery',str(len(recovery))+' operation(s) require console recovery/reconciliation. See Activity: '+', '.join(recovery[:10]))
