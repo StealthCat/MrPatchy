@@ -51,6 +51,7 @@ CAPABILITIES = MappingProxyType({
     'evidence-preserve': Capability('evidence', True, 'medium', SSH_ONLY),
     'evidence-status': Capability('evidence', False, 'medium', SSH_ONLY),
     'firmware-security': Capability('inventory', False, 'large', SSH_ONLY),
+    'firmware-bios': Capability('inventory', False, 'large', SSH_ONLY),
     'firmware-inventory-passive': Capability('inventory', False, 'large', SSH_ONLY),
     'firmware-inventory': Capability('inventory', False, 'large', SSH_ONLY),
     'health': Capability('inventory', False, 'medium', SSH_ONLY),

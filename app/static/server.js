@@ -184,6 +184,30 @@ function securityBaseline(report){
  </section>`;
 }
 
+async function showFirmwareBios(button,host,request){
+ const output=button.nextElementSibling;
+ button.disabled=true;output.textContent='Reading BIOS settings…';
+ try{
+  const result=await api('/hosts/'+encodeURIComponent(host.id)+'/firmware/bios');
+  if(!request.active()||!output.isConnected)return;
+  const pending=result.reboot_pending==null?'Unknown':result.reboot_pending?'Yes':'No';
+  const rows=result.settings.map(s=>{
+   const current=s.sensitive||s.type==='string'?'Withheld':s.current??'Unavailable';
+   const lock=s.read_only?'Read only':s.locked?'Restricted':'Reported writable';
+   return `<details><summary>${esc(s.id)} · ${esc(String(current))}</summary>
+    <p>${esc(s.setting_id||'No native ID')} · ${esc(s.type)} · ${lock}</p>
+    ${s.allowed?'<p>Allowed · '+esc(s.allowed.join(', '))+'</p>':''}
+    ${s.min!=null?'<p>Range · '+esc(String(s.min))+' to '+esc(String(s.max))+(s.step?' · Step '+esc(String(s.step)):'')+'</p>':''}
+    ${s.reasons.length?'<p>'+esc(s.reasons.join(' · ').replaceAll('_',' '))+'</p>':''}</details>`;
+  });
+  output.innerHTML=`<p><strong>${result.status==='reported'?rows.length+' settings':'BIOS settings unavailable'}</strong> · ${esc(result.status.replaceAll('_',' '))}</p>
+    ${result.reason?'<p class="notice">'+esc(result.reason)+'</p>':''}
+    ${result.truncated?'<p class="notice">Only the first 512 entries were checked.</p>':''}
+    <p>Reboot pending · ${pending}</p><p class="help">${esc(result.summary.disclaimer)}</p>${rows.join('')}`;
+ }catch(error){if(request.active())output.textContent=error.message;}
+ finally{button.disabled=false;}
+}
+
 async function showFirmwareSecurity(button,host,request){
  const output=button.nextElementSibling;
  button.disabled=true;output.textContent='Reading fwupd security attributes…';
@@ -401,6 +425,8 @@ async function serverFirmware(host,saved=null,offset=0){
    ${reviewForm}
    ${!saved?`<details><summary>Host security</summary><p class="help">Read current fwupd measurements. This does not apply fixes or submit a report.</p>
     <button type="button" data-read-hsi>Read security attributes</button><div role="status"></div></details>`:''}
+   ${!saved?`<details><summary>BIOS and UEFI settings</summary><p class="help">Read only. Sensitive and free-text values are withheld. Nothing is saved or changed.</p>
+    <button type="button" data-read-bios>Read BIOS settings</button><div role="status"></div></details>`:''}
    ${observationChanges()}
    ${catalogs()}
    ${operationChecks()}
@@ -409,6 +435,8 @@ async function serverFirmware(host,saved=null,offset=0){
    ${devices.length?'<p>'+devices.length+' devices · '+count+' with available updates</p>':'<p>No devices reported.</p>'}
    ${[...devices].sort((a,b)=>Number(b.status==='pending_activation'||!!b.available_releases.length)-Number(a.status==='pending_activation'||!!a.available_releases.length)).map(device).join('')}
   </section>`;
+  const bios=body.querySelector('[data-read-bios]');
+  if(bios)bios.onclick=()=>showFirmwareBios(bios,host,request);
   const security=body.querySelector('[data-read-hsi]');
   if(security)security.onclick=()=>showFirmwareSecurity(security,host,request);
   if(review)savedFirmwareReview(body.querySelector('.firmware-policy-review form'),review,host,request);

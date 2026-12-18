@@ -1,3 +1,7 @@
+## 1.331.0 — 2026-12-17
+
+1. [PR #3329](https://github.com/StealthCat/MrPatchy/pull/3329) — Inspect BIOS settings on demand with sensitive values withheld on the server.
+
 ## 1.330.0 — 2026-12-17
 
 1. [PR #3327](https://github.com/StealthCat/MrPatchy/pull/3327) — Require independent review for expiring firmware security exceptions.

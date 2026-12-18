@@ -81,7 +81,7 @@ async def lifespan(app):
                 ai.transport.close()
             finally:
                 presence.close()
-APP_VERSION = "1.330.0"
+APP_VERSION = "1.331.0"
 app=FastAPI(title='Mr Patchy',version=APP_VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(RequestSizeLimit)
 from starlette.middleware.sessions import SessionMiddleware
@@ -2802,6 +2802,33 @@ def firmware_snapshot_refresh(host_id:str,user=Depends(admin_user)):
             audit(s,'firmware snapshot',host_id+' '+snapshot['outcome'])
             s.commit()
             return snapshot
+
+
+@app.get('/api/hosts/{host_id}/firmware/bios')
+def firmware_bios_read(host_id:str,user=Depends(admin_user)):
+    from . import firmware_bios_inventory as bios, firmware_evidence
+    from target.bridge import firmware_bios_fields
+    with Session() as s:
+        host=host_or_404(s,host_id)
+        if not host_lifecycle.active(host):raise HTTPException(409,'Server management is disabled or deleted')
+        scope=firmware_evidence.scope(host)
+        try:raw=ssh.call(host,{'action':'firmware-bios'},timeout=50,lifecycle_blocking=False)
+        except (host_lifecycle.Busy,host_lifecycle.Inactive):raise
+        except Exception:raise HTTPException(502,'BIOS query failed. Check connectivity and the server helper version.') from None
+    with Session() as s:
+        host=host_or_404(s,host_id)
+        if not host_lifecycle.active(host) or firmware_evidence.scope(host)!=scope:
+            raise HTTPException(409,'Server identity changed. Read BIOS settings again.')
+    if not isinstance(raw,dict) or type(raw.get('version')) is not int or raw['version']!=1:
+        raise HTTPException(502,'Unsupported BIOS inventory response. Verify the server helper.')
+    report={k:raw.get(k) for k in ('tool_present','permission_denied','observed_at','exit_code')}
+    if type(report['observed_at']) not in (int,float) or not 0<report['observed_at']<2**53:
+        report['observed_at']=None
+    if raw.get('unsupported') is True:report['error']='fwupd does not support firmware settings'
+    if raw.get('tool_present') is not True or type(raw.get('exit_code')) is not int:
+        report['exit_code']=None
+    report['output']=json.dumps(firmware_bios_fields(raw.get('payload')))
+    return bios.classify_collection(report,max_age=300)
 
 
 def firmware_security_capture(host_id):
