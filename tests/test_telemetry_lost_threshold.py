@@ -178,3 +178,19 @@ def test_first_report_restarts_configured_silence_interval(admin):
     with Session() as s:
         [event] = telemetry_events(s)
         assert current(s, event).reason == operations.telemetry_lost_message(5)
+
+
+def test_legacy_creation_time_migration_preserves_alerts(admin):
+    from sqlalchemy import text
+    from app import db
+    add_host(0)
+    with db.engine.begin() as connection:
+        connection.execute(text('ALTER TABLE hosts DROP COLUMN created_at'))
+    db.init()
+    db.init()
+    with Session() as s:
+        legacy = s.get(Host, HOST)
+        assert legacy.created_at == legacy.last_seen == 0
+    operations.collect_alerts(time.time(), observing_since=time.time()-86400)
+    with Session() as s:
+        assert len(telemetry_events(s)) == 1
