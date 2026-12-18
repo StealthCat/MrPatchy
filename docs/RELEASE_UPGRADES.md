@@ -102,6 +102,8 @@ Execution order with steps: recovery snapshot, pending updates, reboot, then the
 
 Blockers that describe an unsafe or unsupported state (failed services, unfinished dpkg configuration, held packages, missing recovery adapter, disk space, unsupported path) remain blockers.
 
+The detached runner repeats these checks before its snapshot step. A blocker found there is recorded as a `refused` receipt: nothing was changed, the job fails with the target's reason and the server needs no recovery reconciliation. Failures from the snapshot step onwards use the rollback or stop for recovery.
+
 ## Execution and recovery states
 
 The detached systemd service holds the target mutation lock while upgrading. It journals snapshot creation, any reviewed steps before the upgrade (`preparing`, `prepare_reboot_pending`, `prepared`), package execution, configuration application and reboot intent. A temporary `policy-rc.d` returns 101 to defer maintainer-script service starts until configuration is ready; its exact owned content is removed and the directory synced **before** any reboot is scheduled or rollback hook is called. A replaced guard is preserved and quarantines the operation for console recovery. Package maintainer scripts may still stop services or perform other migrations.

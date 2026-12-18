@@ -689,7 +689,8 @@ def run_upgrade(identifier):
         if state.get('snapshot'):
             try:rollback(identifier);return
             except Exception as rollback_error:state=read_state(identifier);state['rollback_error']=str(rollback_error)[:500]
-        state['state']='recovery_required';save(folder,state)
+        # Still 'accepted' on disk: the failure came from revalidation, before the snapshot step or any change.
+        state['state']='refused' if state['state']=='accepted' else 'recovery_required';save(folder,state)
 
 def parse_transaction(output):
     rows=[]
