@@ -1,3 +1,7 @@
+## 1.325.2 — 2026-12-17
+
+1. [PR #3313](https://github.com/StealthCat/MrPatchy/pull/3313) — Measure queued event delivery through database commit and acknowledgment under steady, burst and delayed input.
+
 ## 1.325.1 — 2026-12-17
 
 1. [PR #3311](https://github.com/StealthCat/MrPatchy/pull/3311) — Keep collecting after a full spool also prevents saving the diagnostic file.
