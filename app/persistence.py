@@ -2766,8 +2766,12 @@ def validate(inventory,*,entry_limit=None):
         if 'ifplugd_defaults' in row:
             if row['kind']!='regular':raise ValueError('ifplugd defaults require a regular file')
             validate_ifplugd_defaults(row['ifplugd_defaults'],path)
-        if 'clamav_unit' in row:
-            unit = row['clamav_unit']
+        for field in ('clamav_unit', 'clamav_once_unit'):
+            if field not in row:
+                continue
+            if field == 'clamav_once_unit' and (path != '/etc/freshclam.conf' or 'clamav_unit' not in row):
+                raise ValueError('Invalid ClamAV unit evidence')
+            unit = row[field]
             if ('clamav' not in row or not clamav_unit_name(path) or not isinstance(unit, dict)
                     or set(unit) != {'load', 'active', 'enabled', 'account'}
                     or any(unit[k] not in STARTUP_UNIT_VALUES[k] for k in ('load', 'active', 'enabled'))

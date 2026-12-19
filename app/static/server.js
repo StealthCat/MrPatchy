@@ -2822,7 +2822,9 @@ function startupClamav(row){
  if(states[row.clamav_state])return `<p class="help">${esc(states[row.clamav_state])}</p>`;
  const tab=row.clamav;if(!tab)return '';
  const unit=tab.unit;
- const state=unit?`<p class="help startup-clamav-unit"><code>${esc(unit.name)}</code> · ${esc(unit.active)} · ${esc(unit.enabled)} · Start account ${esc(unit.account??'unknown')}</p>`:'';
+ const state=[unit,tab.once_unit].filter(Boolean).map(unit=>
+  `<p class="help startup-clamav-unit"><code>${esc(unit.name)}</code> · ${unit.load?esc(unit.load)+' · ':''}${esc(unit.active)} · ${esc(unit.enabled)} · Start account ${esc(unit.account??'unknown')}</p>`
+ ).join('')+(tab.once_unit?'<p class="help">The one-shot updater may run on a timer. Service state alone cannot establish the update schedule or which service ran a hook.</p>':'');
  const name=tab.tool==='clamd'?(tab.instance!==null&&tab.instance!==undefined?`clamd@${tab.instance}`:'clamd'):'freshclam';
  if(!tab.parsed)return `<h4>${esc(name)} event commands</h4>${state}<p class="help">The file contained NUL bytes or was over 1 MiB, so no commands are shown. Nothing was guessed.</p>`;
  const reasons={example_config:'an Example line',missing_argument:'an option without a value',missing_closing_quote:'a value with no closing quote',empty_argument:'an empty quoted value',unknown_option:'an unknown option',incorrect_argument_format:'a value in the wrong format',parser_crash:'a value of only # characters, which crashes the parser'};
