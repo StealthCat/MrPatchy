@@ -3006,7 +3006,7 @@ async function startupConflicts(root,hostId,alive){
  const label=value=>esc(value.replaceAll('_',' '));
  const card=item=>{
   const evidence=item.evidence.map(ref=>`<li>${date(ref.observed_at)} · ${label(ref.kind)} during ${label(ref.operation)}${ref.job_id?' · Job '+esc(ref.job_id):''}</li>`).join('');
-  return `<article class="card" style="overflow-wrap:anywhere"><h3>${esc(item.entry_id)}</h3>
+  return `<article class="card wrap-anywhere"><h3>${esc(item.entry_id)}</h3>
    <p>${item.state==='insufficient_evidence'?'Insufficient evidence':badge(item.state)} · ${label(item.mechanism)}</p>
    <p>${item.state==='insufficient_evidence'&&item.behaviors.length?'The stored command matches a rule. No linked job evidence establishes interference.':esc(item.reason)}</p>
    ${item.behaviors.length?'<p>Detected behavior · '+item.behaviors.map(label).join(', ')+'</p>':''}

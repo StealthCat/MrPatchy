@@ -319,7 +319,8 @@ body:not([data-role="admin"]) [data-admin], body[data-role="viewer"] [data-opera
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 @media (prefers-reduced-transparency: reduce) { .card, .stat, .sidebar, .login-card, dialog, .heading-overview, #notification-panel { background: var(--panel); backdrop-filter: none; -webkit-backdrop-filter: none; } }
 @media (forced-colors: active) { button, input, select, textarea, .card, .stat, .sidebar, .badge, nav a.active { border: 1px solid CanvasText; }nav a.active { outline: 2px solid Highlight; }.primary { background: ButtonFace; color: ButtonText; }.live-dot { background: CanvasText; } }
-@media (max-width:640px) {
+/* The header wraps at 760px. Anchor the preview to the viewport in that layout. */
+@media (max-width:760px) {
   #notification-panel { position:fixed;right:16px;top:min(132px,15dvh);padding:12px; }
 }
 @media (max-height:450px) {
