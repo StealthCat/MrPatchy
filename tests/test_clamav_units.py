@@ -66,3 +66,55 @@ def test_advisory_no_command_or_account_text(admin, monkeypatch):
     assert labels['events'][0]['trigger'] == 'virus_found'
     assert labels['events'][0]['account_source'] == 'systemd'
     assert not any(value in json.dumps(labels) for value in ('private', 'localuser', 'scanner'))
+
+
+@pytest.mark.parametrize('daemon,once,expected', [
+    ('scanner', 'scanner', 'scanner'), ('scanner', 'other', None), ('root', 'other', None),
+    ('root', 'root', 'dbuser'), ('scanner', None, 'scanner'), (None, 'other', 'other'), (None, None, None)])
+def test_epel_freshclam_units(monkeypatch, daemon, once, expected):
+    data = stored_inventory({'/etc/freshclam.conf': 'DatabaseOwner dbuser\nOnUpdateExecute /bin/test\n'})
+
+    def block(name, user):
+        value = OUTPUT.replace('clamd@scan.service', name).replace('scanner', user or '')
+        return value if user else value.replace('loaded', 'not-found')
+
+    def query(argv, **kw):
+        assert argv[4:] == ['clamav-freshclam-once.service', 'clamav-freshclam.service']
+        return (block(argv[5], daemon) + '\n' + block(argv[4], once).replace('=active', '=inactive'), '')
+
+    monkeypatch.setattr(agent._bridge(), 'bounded', query)
+    agent.clamav_units(data['entries'], time.monotonic() + 5)
+    persistence.validate(data)
+    row = data['entries'][0]
+    view = startup_inventory.clamav_view(row)
+    assert view['once_unit']['name'] == 'clamav-freshclam-once.service'
+    assert view['once_unit']['active'] == 'inactive'
+    assert view['commands'][0]['account']['name'] == expected
+    assert not view['authorizes_response']
+    del row['clamav_unit']
+    with pytest.raises(ValueError, match='ClamAV unit'):
+        persistence.validate(data)
+
+
+def test_once_evidence_cannot_attach_to_clamd(monkeypatch):
+    data = capture(monkeypatch)
+    row = data['entries'][0]
+    row['clamav_once_unit'] = row['clamav_unit']
+    with pytest.raises(ValueError, match='ClamAV unit'):
+        persistence.validate(data)
+
+
+def test_extra_epel_unit_never_displaces_primary_observations(monkeypatch):
+    files = {f'/etc/clamd.d/a{i}.conf': '' for i in range(15)}
+    files['/etc/freshclam.conf'] = 'OnUpdateExecute /bin/test\n'
+    data = stored_inventory(files)
+
+    def query(argv, **kw):
+        assert len(argv[4:]) == 16 and 'clamav-freshclam.service' in argv
+        assert 'clamav-freshclam-once.service' not in argv
+        return '\n'.join(OUTPUT.replace('clamd@scan.service', name) for name in argv[4:]), ''
+
+    monkeypatch.setattr(agent._bridge(), 'bounded', query)
+    agent.clamav_units(data['entries'], time.monotonic() + 5)
+    persistence.validate(data)
+    assert all('clamav_unit' in row and 'clamav_once_unit' not in row for row in data['entries'])

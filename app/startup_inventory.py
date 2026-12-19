@@ -599,6 +599,13 @@ def clamav_view(entry):
           'contract_version':clamav_event_commands.CONTRACT_VERSION}
     unit = entry.get('clamav_unit')
     start = unit['account'] if unit else 'root'
+    once = entry.get('clamav_once_unit')
+    if once:
+        view['once_unit'] = {**once, 'name': 'clamav-freshclam-once.service'}
+        # An inactive oneshot can still run later. Never pick an account
+        # based on which service happens to be active at inspection time.
+        possible = {u['account'] for u in (unit, once) if u and u['load'] != 'not-found'}
+        start = possible.pop() if len(possible) == 1 else None
     root = None if start is None else start == 'root'
     if unit:
         view['unit'] = {**unit, 'name': persistence.clamav_unit_name(entry['path'])}

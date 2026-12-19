@@ -8105,6 +8105,12 @@ def clamav_units(entries, deadline):
     remaining = min(2, deadline - time.monotonic())
     candidates = [(row, clamav_unit_name(row['path'])) for row in entries if 'clamav' in row]
     units = sorted({name for _, name in candidates if name})
+    # EPEL ships a timer-driven service alongside the daemon. Keep the
+    # existing query and unit limits even on hosts with many clamd instances.
+    once = 'clamav-freshclam-once.service'
+    if len(units) < 16 and any(row['path'] == '/etc/freshclam.conf' for row, _ in candidates):
+        units.append(once)
+        units.sort()
     if not units or len(units) > 16 or remaining <= 0:
         return
     fields = 'Id,LoadState,ActiveState,UnitFileState,User,DynamicUser'
@@ -8141,6 +8147,8 @@ def clamav_units(entries, deadline):
         for row, name in candidates:
             if name:
                 row['clamav_unit'] = found[name]
+                if row['path'] == '/etc/freshclam.conf' and once in found:
+                    row['clamav_once_unit'] = found[once]
 
 
 def runit_systemd(deadline):
