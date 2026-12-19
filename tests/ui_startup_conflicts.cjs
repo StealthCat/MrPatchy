@@ -19,6 +19,7 @@ module.exports=async(page,capture)=>{
   await view.getByText('Job evidence (1)').click();
   assert.match(await cards.first().innerText(),/job-123/);
   assert.equal(await cards.count(),2);
+  assert.equal(await cards.first().evaluate(card=>getComputedStyle(card).overflowWrap),'anywhere');
   assert.equal(await view.locator('img').count(),0);
   assert.doesNotMatch(await view.innerHTML(),/EXCLUDED_COMMAND/);
   await capture('startup-conflict-evidence');

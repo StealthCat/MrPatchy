@@ -25,7 +25,7 @@ module.exports=async(page,capture)=>{
     const panel=page.locator('#notification-panel'),dismiss=panel.getByRole('button',{name:'Dismiss all'});
     await page.locator('#notification-button').click();
     await panel.locator('.notification-item').first().waitFor();
-    for(const [width,height] of [[1440,900],[696,734],[641,600],[360,640],[320,568],[640,360],[1280,734]]){
+    for(const [width,height] of [[1440,900],[761,700],[760,700],[696,734],[660,600],[641,600],[360,640],[320,568],[640,360],[1280,734]]){
       await page.setViewportSize({width,height});
       await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)))));
       const bounds=await panel.evaluate(p=>{
