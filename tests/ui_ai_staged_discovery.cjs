@@ -16,7 +16,9 @@ module.exports=async page=>{
  ];
  for(const pair of routes)await page.route(...pair);
  try{
-  await page.goto(usage);
+  // The preceding editor test can leave this same hash mounted with its real connection.
+  if(page.url()===usage)await page.reload();
+  else await page.goto(usage);
   const form=page.locator('#ai-staged-models-form'),field=form.locator('select').first();
   await field.selectOption('gpt-4.1-mini');
   release();
@@ -25,7 +27,9 @@ module.exports=async page=>{
   assert.equal(await form.locator('option[value="ft:private:model"]').count(),6);
   assert.equal(await form.locator('option[value="gpt-4.1-mini"]').count(),6);
   await field.selectOption('ft:private:model');
-  await form.getByText(/No verified price for ft/).waitFor();
+  const warning=form.locator('[data-model-pricing]');
+  await warning.getByText(/cannot calculate spend for ft:private:model/).waitFor();
+  assert.match(await warning.innerText(),/excluded from spend totals and the daily cap/);
   await form.getByLabel('Filter models').fill('4.1-mini');
   assert.equal(await field.inputValue(),'ft:private:model');
   assert.equal(await form.locator('option[value="ft:private:model"]').count(),1);
