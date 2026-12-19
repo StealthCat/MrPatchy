@@ -1,3 +1,7 @@
+## 1.353.21 — 2026-12-18
+
+1. [PR #3485](https://github.com/StealthCat/MrPatchy/pull/3485) — Reload staged model discovery when the editor is already open.
+
 ## 1.353.20 — 2026-12-18
 
 1. [PR #3481](https://github.com/StealthCat/MrPatchy/pull/3481) — Verify RPM DHCPv6 service arguments independently of IPv4.
