@@ -208,7 +208,8 @@ def test_read_only_and_rejected_payload_never_blocks_alert_collection(admin, mon
         raise ValueError('rejected')
     monkeypatch.setattr(coverage.notifications, 'publish', reject)
     with Session() as s:
-        s.get(Host, HOST).last_seen = 0.0
+        # Zero denotes a new host with no telemetry. Give this host a real, stale check-in.
+        s.get(Host, HOST).last_seen = time.time() - HOUR
         s.commit()
     collect()
     with Session() as s:

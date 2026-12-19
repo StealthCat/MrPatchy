@@ -35,6 +35,8 @@ def test_agent_counts_rpm_marker_only_for_the_current_boot(tmp_path):
 
 def test_agent_inventory_includes_reboot_report(monkeypatch):
     posture = {'version': 1, 'collected_at': 123, 'settings': {}}
+    # Exercise the valid inventory without microcode, independent of the runner CPU.
+    monkeypatch.setattr(agent, 'inventory_microcode', lambda: {})
     monkeypatch.setattr(agent, 'inventory_posture', lambda bridge: posture)
     monkeypatch.setattr(agent, 'inventory_mac_posture', lambda bridge: {'version': 1})
     monkeypatch.setattr(agent, 'reboot_state', lambda: {'required': True, 'packages': [], 'packages_truncated': False})

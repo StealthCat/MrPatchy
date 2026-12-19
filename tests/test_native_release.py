@@ -159,7 +159,10 @@ def test_changed_receipt_stops_before_snapshot(runner):
     req['plan']['target']['version']='99'
     (release.directory(JOB)/'plan.json').write_bytes(release.canonical(req['plan']))
     release.run_upgrade(JOB)
-    assert release.read_state(JOB)['state']=='recovery_required'
+    state = release.read_state(JOB)
+    assert state['state'] == 'refused'
+    assert state['error'] == 'Invalid native release receipt or changed plan'
+    assert not state.get('snapshot')
     assert ['snapshot'] not in calls
 
 
