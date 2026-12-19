@@ -171,9 +171,15 @@ module.exports=async page=>{
   await page.keyboard.press('Escape');
   assert.equal(calls,2);
   await page.goto(new URL('/#servers',page.url()).href);
+  const listing=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/firmware/inventory');
   await page.locator('#fleet-firmware').click();
-  await body.getByText(/not collected/).waitFor();
-  assert(await body.getByText('View saved').isDisabled());
+  // The fleet can contain several uncollected servers. Exercise the same
+  // server as the live inventory and history checks throughout the test.
+  const target=(await (await listing).json()).items.find(item=>item.host_id===id);
+  assert.ok(target);
+  const serverRow=body.locator('#firmware-rows article').filter({has:page.getByText(target.name,{exact:true})});
+  await serverRow.getByText(/not collected/).waitFor();
+  assert(await serverRow.getByText('View saved').isDisabled());
   await body.getByRole('button',{name:'Manage policies'}).click();
   const rulesButton=name=>body.getByRole('button',{name,exact:true});
   const readRules=async()=>await (await page.request.get(new URL('/api/firmware/policies',page.url()).href)).json();
@@ -370,9 +376,9 @@ module.exports=async page=>{
    return route.fulfill({json:{enabled:data.enabled}});
   });
   try{
-   await body.getByText('Enable daily collection').click();
-   await body.getByText('Disable daily collection').click();
-   await body.getByText('Enable daily collection').waitFor();
+   await serverRow.getByText('Enable daily collection').click();
+   await serverRow.getByText('Disable daily collection').click();
+   await serverRow.getByText('Enable daily collection').waitFor();
    assert.deepEqual(changes,[['PUT',true],['PUT',false]]);
    assert.equal(calls,2);
   }finally{await page.unroute(schedule);}
@@ -389,7 +395,7 @@ module.exports=async page=>{
     {limit:10,items:[{id:4,attempted:1800001000,outcome:'transport_failed',summary:{}},entry]}});
   });
   try{
-   await body.getByText('History',{exact:true}).click();
+   await serverRow.getByText('History',{exact:true}).click();
    await body.getByText(/No device list saved/).waitFor();
    assert.match(await body.innerText(),/1 version change\b/);
    await body.getByLabel('Device name, ID, vendor or version').fill('NIC & board');
@@ -411,7 +417,7 @@ module.exports=async page=>{
    await body.getByText('Clear search').click();
    await body.getByText(/No device list saved/).waitFor();
    await body.getByText('Back to fleet firmware').click();
-   await body.getByText(/not collected/).waitFor();
+   await serverRow.getByText(/not collected/).waitFor();
    assert.deepEqual(reads,[['GET',false],['GET',true],['GET',false]]);
    assert.equal(calls,2);
   }finally{await page.unroute(historyRoute);}
@@ -427,12 +433,12 @@ module.exports=async page=>{
     evidence:{observed_at:1700000000,collection:{},classification:{devices:[device]}}}});
   });
   try{
-   await body.getByText('Collect',{exact:true}).click();
+   await serverRow.getByText('Collect',{exact:true}).click();
    await body.getByText(/Stale or unavailable/).waitFor();
    assert.match(await body.innerText(),/transport failed/);
    assert.match(await body.innerText(),/Operation checks unavailable/);
    await body.getByText('Back to fleet firmware').click();
-   await body.getByText(/not collected/).waitFor();
+   await serverRow.getByText(/not collected/).waitFor();
    assert.deepEqual(methods,['POST']);
    const preview='**/api/firmware/policies/preview?*';
    await page.route(preview,route=>{
@@ -446,7 +452,7 @@ module.exports=async page=>{
      effective:{min_version:'2.0'},layers_applied:[{layer:'class:nvme'}],conflicts:[]}});
    });
    try{
-    await body.getByText('Collect',{exact:true}).click();
+    await serverRow.getByText('Collect',{exact:true}).click();
     const review=body.locator('.firmware-policy-review');
     await review.locator('summary').click();
     await review.locator('[name=device_index]').selectOption('1');

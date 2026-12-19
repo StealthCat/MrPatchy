@@ -35,5 +35,9 @@ module.exports=async(page,capture)=>{
   assert.equal(await cards.count(),0);
   await page.getByRole('link',{name:'Files',exact:true}).click();
   await page.locator('#startup-file-search').waitFor();
- }finally{await page.unroute(url,handler);}
+ }finally{
+  await page.unroute(url,handler);
+  // Leave Files so the next inventory fixture can mount with its own route.
+  await page.goto(new URL('/#activity',page.url()).href);
+ }
 };

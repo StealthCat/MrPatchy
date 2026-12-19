@@ -242,6 +242,7 @@ code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 .error-text { color: var(--red); }
 .source { border-top: 1px solid var(--line); padding-top: 18px; margin-top: 18px; }.source summary { cursor: pointer; font: 12px/1.7 ui-monospace, monospace; overflow-wrap: anywhere; }.source textarea { margin-top: 15px; }
 summary { cursor: pointer; color: #c9dcdf; }summary::marker { color: var(--mint); }
+#investigation-filter { scroll-margin-block: 6px; }
 .investigation { display: grid; grid-template-columns: 1fr auto; gap: 16px; }.investigation>button { align-self: start; }.investigation code { overflow-wrap: anywhere; font-size: 13px; }.investigation .description { font-size: 13px; color: #bfd1d9; white-space: pre-wrap; grid-column: 1/-1; border-top: 1px solid var(--line); padding-top: 16px; }.investigation details { grid-column: 1/-1; }
 .investigation-target { border-color: var(--mint); box-shadow: 0 0 0 1px var(--mint), var(--shadow); }.investigation-target:focus { outline: none; }.investigation-target:focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
 /* Mascot guidance, loading and dialogs */
