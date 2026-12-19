@@ -84,3 +84,11 @@ def test_rpm_v6_unobserved_environment_and_family_validation():
     assert result['defaults_path'] == '/etc/sysconfig/dhcpd6'
     with pytest.raises(ValueError):
         dc.assess_rpm_command_line(UNIT6, None, family=5)
+
+
+@pytest.mark.parametrize('space', ['\u00a0', '\u2003', '\u202f'])
+def test_rpm_preserves_non_shell_whitespace_as_data(space):
+    result = assess(f'DHCPDARGS={space}-user admin{space}\n')
+    assert not result['complete'] and result['process_user'] is None
+    assert result['gaps'][0]['code'] == 'rpm_arguments_unsupported'
+    assert assess('DHCPDARGS= \t-user admin \t\r\n')['process_user']['user'] == 'admin'

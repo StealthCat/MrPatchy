@@ -6571,7 +6571,8 @@ _DHCPD_ASSIGN = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)=(.*)')
 
 
 def _dhcpd_defaults_value(raw):
-    value=raw.strip()
+    # Match EnvironmentFile and app/dhcpd_command_line.py. Unicode spaces are data.
+    value=raw.strip(' \t\r')
     if '\\' in value or '$' in value:return None
     if len(value)>=2 and value[0]==value[-1] and value[0] in '"\'':
         inner=value[1:-1]
@@ -7021,7 +7022,7 @@ def parse_dhcpd_defaults(data):
     except UnicodeDecodeError:return result
     values={}
     for line in text.split('\n'):
-        stripped=line.strip()
+        stripped=line.strip(' \t\r')
         if not stripped or stripped[0] in '#;':continue
         if stripped.endswith('\\'):return result
         match=_DHCPD_ASSIGN.fullmatch(stripped)

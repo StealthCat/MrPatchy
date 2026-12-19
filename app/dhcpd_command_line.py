@@ -116,7 +116,8 @@ def _gap(gaps: list[dict[str, Any]], code: str, detail: str = '') -> None:
 
 def _value(raw: str) -> str | None:
     """The value of one plain assignment, or ``None`` when it is not safely parseable here."""
-    value = raw.strip()
+    # EnvironmentFile trims space, tab and carriage return. Other whitespace is data.
+    value = raw.strip(' \t\r')
     if '\\' in value or '$' in value:
         return None
     if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
@@ -135,7 +136,7 @@ def parse_defaults(text: str) -> dict[str, str] | None:
         return None
     values: dict[str, str] = {}
     for line in text.split('\n'):
-        stripped = line.strip()
+        stripped = line.strip(' \t\r')
         if not stripped or stripped[0] in '#;':
             continue
         if stripped.endswith('\\'):
