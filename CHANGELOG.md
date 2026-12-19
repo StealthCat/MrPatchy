@@ -1,3 +1,7 @@
+## 1.353.27 — 2026-12-18
+
+1. [PR #3495](https://github.com/StealthCat/MrPatchy/pull/3495) — Wait for the current startup inventory before counting its rows.
+
 ## 1.353.26 — 2026-12-18
 
 1. [PR #3493](https://github.com/StealthCat/MrPatchy/pull/3493) — Preserve DHCP argument boundaries around Unicode spaces.
