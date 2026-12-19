@@ -290,3 +290,12 @@ def test_startup_files_api_reports_defaults_state_and_command_line(admin):
     tab = rows[CONF]['dhcpd']
     assert tab['process_user']['user'] == 'root' and tab['command_line']['source'] == 'reported'
     assert SECRET not in repr(body)
+
+
+def test_environment_whitespace_does_not_create_a_user_override():
+    text = 'INTERFACESv4= \t\u00a0-user admin\u00a0 \t\r\n'
+    assert _reported(text)['interfaces']['INTERFACESv4'] == '\u00a0-user admin\u00a0'
+    direct = dcl.assess_command_line({'state': 'regular', 'text': text}, ltsp_config={'state': 'absent'})
+    for result in (direct, _via_agent(text)):
+        assert result['process_user']['user'] == 'dhcpd'
+        assert result['interfaces'] == ['\u00a0-user', 'admin\u00a0']
