@@ -1,3 +1,7 @@
+## 1.353.24 — 2026-12-18
+
+1. [PR #3491](https://github.com/StealthCat/MrPatchy/pull/3491) — Correct Linux inventory and upgrade fixtures and exercise logout during settings loading.
+
 ## 1.353.23 — 2026-12-18
 
 1. [PR #3487](https://github.com/StealthCat/MrPatchy/pull/3487) — Keep notification previews on screen and wrap startup conflict paths.
