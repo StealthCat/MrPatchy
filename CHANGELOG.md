@@ -1,3 +1,7 @@
+## 1.353.22 — 2026-12-18
+
+1. [PR #3483](https://github.com/StealthCat/MrPatchy/pull/3483) — Compare PostgreSQL startup configuration across five server versions.
+
 ## 1.353.21 — 2026-12-18
 
 1. [PR #3485](https://github.com/StealthCat/MrPatchy/pull/3485) — Reload staged model discovery when the editor is already open.
