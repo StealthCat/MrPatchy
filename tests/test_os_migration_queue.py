@@ -79,7 +79,8 @@ def test_lts_and_interim_phases_deadlines_and_candidate_paths():
     kind, row = classify(UBUNTU_2004)
     assert kind == 'queue' and row['phase'] == 'subscription_required' and row['deadline'] == '2025-05-31'
     assert row['days_remaining'] < 0 and row['extended_until'] == '2030-05-31'
-    assert row['candidate'] is None  # no reviewed adjacent path from 20.04: "none known"
+    assert row['candidate']['version'] == '22.04' and row['candidate']['suite'] == 'jammy'
+    assert not row['candidate']['conditional']
     kind, row = classify(DEBIAN_12)
     assert kind == 'queue' and row['phase'] == 'debian_lts' and row['deadline'] == '2028-06-30'
     assert row['candidate']['version'] == '13' and row['candidate']['suite'] == 'trixie'
@@ -170,9 +171,9 @@ def test_api_groups_sorts_paginates_and_separates_evidence(admin):
     rows = queue_rows(result)
     # Unverified Pro coverage must not move Ubuntu behind Debian LTS.
     assert [row['host_id'] for row in rows] == ['u20-a', 'u20-b', 'offline', 'd12']
-    assert rows[2]['prerequisites'] == ['contact', 'entitlement', 'no_path']
+    assert rows[2]['prerequisites'] == ['contact', 'entitlement', 'offer', 'review']
     assert [(g['vendor'], g['release'], len(g['servers'])) for g in result['groups']] == [('Ubuntu', '20.04', 3), ('Debian', '12', 1)]
-    assert result['groups'][0]['candidate'] is None and result['groups'][1]['candidate']['version'] == '13'
+    assert result['groups'][0]['candidate'] == rows[2]['candidate'] and result['groups'][1]['candidate']['version'] == '13'
     found = evidence(result)
     assert set(found) == {'unmapped', 'stale', 'legacy', 'pi'}
     assert found['legacy']['coverage'] == 'derivative_unverified' and found['stale']['coverage'] == 'stale_inventory'
@@ -276,7 +277,7 @@ def test_group_by_owner_site_and_criticality(admin):
         ('No owner assigned', None, False, ['u20-bad', 'd12-none'])]
     ops = owner['groups'][1]
     assert ops['deadline'] == '2025-05-31' and ops['releases'] == ['Ubuntu 20.04 LTS', 'Debian 12 (bookworm)']
-    assert ops['servers'][1]['candidate']['version'] == '13' and ops['servers'][0]['candidate'] is None
+    assert ops['servers'][1]['candidate']['version'] == '13' and ops['servers'][0]['candidate']['version'] == '22.04'
     site = admin.get(URL, params={'group_by': 'site'}).json()
     assert [(g['label'], len(g['servers'])) for g in site['groups']] == [
         ('lon', 2), ('nyc', 1), ('No site assigned', 2)]

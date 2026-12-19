@@ -1,3 +1,7 @@
+## 1.353.24 — 2026-12-18
+
+1. [PR #3491](https://github.com/StealthCat/MrPatchy/pull/3491) — Keep fleet counts visible on mobile, wrap long deployment health entries and keep the investigation filter in view. Correct Linux inventory, migration and browser regression checks.
+
 ## 1.353.23 — 2026-12-18
 
 1. [PR #3487](https://github.com/StealthCat/MrPatchy/pull/3487) — Keep notification previews on screen and wrap startup conflict paths.

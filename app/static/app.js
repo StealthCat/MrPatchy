@@ -333,6 +333,7 @@ async function overview(revision=renderRevision){
  if(section==='summary'){
   const integrityCount=integrityRows().length;
   content=`<div class="stats">${stat('Recent contact',recent,'No stored integrity findings; not readiness','servers','accent','#overview/recent')}${stat('Servers to review',attention,'Contact gaps or stored findings','investigations',attention?'warn':'','#overview/review')}${stat('Updates available',d.updates,esc(d.packages.toLocaleString())+' installed package records','packages','','#updates')}${stat('Past patch deadline',d.overdue,'Based on configured priority deadlines','schedules',d.overdue?'warn':'')}</div>
+   ${notice}
    <div class="quick-links" aria-label="Fleet shortcuts"><a href="#overview/review">${PatchyUI.icon('servers')} Review server attention ${PatchyUI.icon('arrow')}</a><a href="#updates">${PatchyUI.icon('packages')} Review updates</a><a href="#investigations">${PatchyUI.icon('investigations')} Investigate behaviors</a><a href="#schedules" data-admin>${PatchyUI.icon('schedules')} Plan patching</a></div>
    ${fleetUpgradeCard(snapshot)}
    ${patchAttentionCard(snapshot)}
@@ -354,7 +355,7 @@ async function overview(revision=renderRevision){
    ${appCoverageSummary(workloadCoverage,pythonCoverage,snapshot)}
    <section class="card fleet-reading"><h2>Coverage has boundaries</h2><p>Recent contact is not proof that patching succeeded, a reboot took effect, an endpoint is clean, or every collector is current. Package totals describe retained inventory for enabled servers; held packages may still have candidates.</p><p>Review target errors, individual collection timestamps and operation outcomes. The deployment-health dashboard, remote readiness and expanded automatic protection remain unfinished.</p><div class="quick-links"><a href="#activity">${PatchyUI.icon('activity')} Review operation outcomes</a><a href="#servers">${PatchyUI.icon('servers')} Open server details</a>${isAdmin()?'<a href="#security">'+PatchyUI.icon('shield')+' Review security coverage</a><a href="#activity/workers">'+PatchyUI.icon('activity')+' Inspect worker reports</a>':''}</div></section>`;
  }
- root.innerHTML=intro+navigation+(section==='findings'?'':notice)+`<div data-fleet-section="${section}">${content}</div>`;
+ root.innerHTML=intro+navigation+(['summary','findings'].includes(section)?'':notice)+`<div data-fleet-section="${section}">${content}</div>`;
  if(section==='findings'){
   root.querySelector('.heading').classList.add('fleet-integrity-heading');
   renderFleetIntegrityFindings(root.querySelector('#fleet-integrity-findings'),integrityRows());
