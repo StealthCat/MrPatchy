@@ -10,7 +10,15 @@ module.exports=async(page,hosts,capture)=>{
     await page.locator('[data-nav=servers]').click();
     await page.getByText('Fedora build server',{exact:true}).waitFor();
     await page.getByRole('button',{name:'Manage ↗'}).first().click();
-    assert.equal(await page.locator('#release-upgrade').isDisabled(),true);
+    // RPM now has a review-only entry point. Opening it must not queue an upgrade.
+    assert.equal(await page.evaluate(()=>selected),id);
+    const history=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/hosts/'+id+'/releases');
+    await page.locator('#release-upgrade').click();
+    assert.equal((await history).request().method(),'GET');
+    await page.getByText('Native RPM and image migrations delegate', {exact:false}).waitFor();
+    assert.equal(await page.locator('#build-release').count(),1);
+    await page.locator('#close-modal').click();
+    await page.getByRole('button',{name:'Manage ↗'}).first().click();
     await page.locator('#repair-packages').click();
     await page.getByText('Rebuild and verify the RPM database',{exact:false}).waitFor();
     await page.locator('#close-modal').click();
