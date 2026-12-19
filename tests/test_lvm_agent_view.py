@@ -105,6 +105,7 @@ def test_reduced_tree_matches_full_text(text):
 def test_packaged_configuration_shows_build_defaults_and_drops_other_values():
     view = _same(PACKAGED_LVM_CONF, local='local {\n\tsystem_id = "host-7"\n}\n')
     assert view['complete'] is True and view['lvm_starts'] is True and view['gaps'] == []
+    assert view['source_versions'] == list(lc.SOURCE_VERSIONS)
     assert {s['source'] for s in view['settings']} == {'build_default'}
     report = _report('devices { filter = [ "secret" ] }\nlocal { system_id = "x" }\n'
                      'tags { db { other = "hidden" host_list = [ "vm" ] } }\n')

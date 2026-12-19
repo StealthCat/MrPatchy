@@ -9,6 +9,8 @@ const ORIGINS={"/etc/lvm/lvm.conf":{"state":"evaluated","provenance":"unverifiab
 // An injected gap checks escaping; the view is then incomplete.
 TAGGED.provenance.gaps=[{code:'setting_file_unclassified',detail:'<img src=x onerror=window.__lvmInjected=true> gap',path:'/etc/lvm/<b>lvm_x</b>.conf'}];TAGGED.provenance.complete=false;
 VIEWS.bad.provenance={records:{},settings:[],review:[],complete:false,gaps:[{code:'provenance_not_reported',detail:'The agent did not report package-database evidence for LVM configuration files (older agent or a host without dpkg).'}],safety:'not_assessed',authorizes_response:false,state:'not_reported'};
+VIEWS.ok.source_versions=['lvm2 2.03.16 (Ubuntu 24.04 lvm2 2.03.16-3ubuntu3.2)'];
+TAGGED.source_versions=['<img src=x onerror=window.__lvmInjected=true>'];
 module.exports=async(page,capture)=>{
  const host=await page.evaluate(async()=>(await(await fetch('/api/hosts')).json())[0].id);
  const row=(path,extra)=>({path,mechanism:'lvm',mechanism_label:'LVM configuration',kind:'regular',uid:0,gid:0,mode:420,sha256:'d'.repeat(64),change:'not_compared',jobs_state:'not_crontab',...extra});
@@ -20,11 +22,15 @@ module.exports=async(page,capture)=>{
  await page.route('**/api/hosts/*/security/startup-inventory?*',handler);
  try{
   await page.goto(new URL('/#servers/'+host+'/startup/files',page.url()).href);await page.locator('#startup-file-items').waitFor();
-  await page.getByRole('heading',{name:'LVM programs and libraries run as root (17 settings · 4 changed from the build default)',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'LVM programs and libraries (17 settings · 4 differ from reference defaults)',exact:true}).waitFor();
+  const refs=page.locator('.startup-lvm-reference');
+  assert.match(await refs.first().innerText(),/Reference defaults come from lvm2 2\.03\.16 .*Ubuntu 24\.04/);
+  assert.equal(await refs.filter({hasText:'The reference build is unknown.'}).count(),1);
+  assert.equal(await refs.filter({hasText:'<img src=x'}).count(),1);
   const table=await page.locator('.startup-lvm-settings').first().innerText();
   assert.match(table,/global\/thin_check_executable\s+<img src=x onerror=window\.__lvmInjected=true>\s+thin pool activation and deactivation gate\s+\/etc\/lvm\/lvm\.conf/);
   assert.match(table,/dmeventd\/thin_command\s+\/usr\/local\/bin\/grow pool\s+thin pool fill above 50 percent each 5 percent · execvp\(\) of the whole value, with vg\/lv as its argument/);
-  assert.match(table,/dmeventd\/mirror_library\s+libdevmapper-event-lvm2mirror\.so\s+mirror monitoring dlopen · dlopen\(\) library search path\s+Build default/);
+  assert.match(table,/dmeventd\/mirror_library\s+libdevmapper-event-lvm2mirror\.so\s+mirror monitoring dlopen · dlopen\(\) library search path\s+Reference default/);
   assert.match(table,/global\/lvmlockctl_kill_command\s+\/usr\/sbin\/kill-vg --tag <b>x<\/b>\s+shared vg lost locks vg name appended · lvmlockctl reads it back through lvm config and runs it without a shell\s+argv \["\/usr\/sbin\/kill-vg","--tag","<b>x<\/b>","<vg>"\]\s+Exit 0 drops the VG's locks; a failure leaves them held/);
   assert.match(await page.locator('.startup-lvm-invoker').innerText(),/^Run by the sanlock daemon as \/usr\/sbin\/lvmlockctl --kill <vg><img src=x onerror=window\.__lvmInjected=true> when a sanlock VG's lease cannot be renewed \(dlm VGs register no kill path\), or by an administrator; it reads the setting with \/usr\/sbin\/lvm config --typeconfig full global\/lvmlockctl_kill_command\. The account sanlock runs it as is not verified$/);
   assert.equal(await page.locator('.startup-lvm-invoker').count(),1);
@@ -44,7 +50,7 @@ module.exports=async(page,capture)=>{
   assert.match(await tagRow.innerText(),/Origin: Custom: no installed package owns this file/);
   assert.equal(await tagRow.locator('.startup-lvm-provenance').count(),0);
   assert.match(await tagged.locator('.startup-lvm-settings').innerText(),/global\/thin_check_executable\s+\/opt\/db\/thin_check\s+thin pool activation and deactivation gate\s+\/etc\/lvm\/lvm_db\.conf\s+Custom: no installed package owns this file/);
-  assert.match(await tagged.locator('.startup-lvm-settings').innerText(),/global\/thin_dump_executable\s+\/usr\/sbin\/thin_dump\s+thin pool metadata dump\s+Build default\n/);
+  assert.match(await tagged.locator('.startup-lvm-settings').innerText(),/global\/thin_dump_executable\s+\/usr\/sbin\/thin_dump\s+thin pool metadata dump\s+Reference default\n/);
   await tagged.getByRole('heading',{name:'Package provenance of the LVM files (3)',exact:true}).waitFor();
   const files=await tagged.locator('.startup-lvm-provenance-files').innerText();
   assert.match(files,/\/etc\/lvm\/lvm\.conf\s+lvm\.conf\s+Package-owned, not verified\s+Its md5 matches the conffile digest in the target's own package database\. That database is not authenticated, so the file is not verified as the vendor default\.\s+Verification: unauthenticated package database\./);
