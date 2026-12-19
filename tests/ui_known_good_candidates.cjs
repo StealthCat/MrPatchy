@@ -66,10 +66,11 @@ module.exports=async(page,capture)=>{
   assert.equal(await page.locator('.known-good-candidates').count(),0);
   // Viewers never see or request the list.
   const before=reads.length;
-  const identity=async route=>{const response=await route.fetch();route.fulfill({response,json:{...await response.json(),role:'viewer'}});};
+  const identity=async route=>{const response=await route.fetch();return route.fulfill({response,json:{...await response.json(),role:'viewer'}});};
   await page.route('**/api/identity',identity);
   try{
    await page.goto(new URL('/#ai-logs',page.url()).href);
+   await page.waitForFunction(()=>document.body.dataset.role==='viewer'&&location.hash==='#overview');
    await page.getByRole('heading',{name:'Fleet overview'}).waitFor();
    assert.equal(await page.locator('.known-good-candidates').count(),0);
    assert.equal(reads.length,before,'viewers must not request candidates');

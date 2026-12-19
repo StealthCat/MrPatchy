@@ -60,7 +60,7 @@ def test_stop_drains_complete_records_and_reports_gaps(tmp_path,monkeypatch,tail
     monkeypatch.setattr(selectors,'DefaultSelector',lambda:selector)
     chunks=iter([b'{"type":"printf","data":1}\n{"type":"pri',
                  b'ntf","data":2}\n'+(b'{' if tail=='partial' else b''),b''])
-    monkeypatch.setattr(agent,'os',SimpleNamespace(read=lambda *a:next(chunks)))
+    monkeypatch.setattr(agent,'os',SimpleNamespace(read=lambda *a:next(chunks),access=os.access,W_OK=os.W_OK))
     def observe(data,cache):
         stop.requested=True
         return {'pid':data}

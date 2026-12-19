@@ -93,9 +93,15 @@ module.exports=async function reviewUI(page,ids,capture){
   releaseHistory();await page.waitForTimeout(100);assert.equal(await page.locator('#modal').evaluate(x=>x.open),false);
   await page.unroute('**/api/hosts/*/history?*');
   for(const role of ['viewer','operator'])assert.equal((await api('/users','PUT',{username:role,role,password:'role-test-password-long'})).status,200);
-  let releaseSettings,settingsStarted;const startSettings=new Promise(r=>settingsStarted=r);
-  await page.route('**/api/settings',async route=>{settingsStarted();const response=await route.fetch();await new Promise(r=>releaseSettings=r);await route.fulfill({response});});
-  await page.locator('[data-nav=settings]').click();await startSettings;
+  // The hub is local. Open a section that actually requests settings and
+  // hold its response across logout, even when the fetch itself is slow.
+  let releaseSettings;const delayedSettings=new Promise(resolve=>releaseSettings=resolve);
+  await page.route('**/api/settings',async route=>{const response=await route.fetch();await delayedSettings;await route.fulfill({response});});
+  await page.locator('[data-nav=settings]').click();
+  await Promise.all([
+    page.waitForRequest('**/api/settings'),
+    page.locator('#settings-hub [href="#settings/ai"]').click()
+  ]);
   await page.locator('#logout').click();await page.locator('#login').waitFor();releaseSettings();await page.waitForTimeout(100);
   assert.equal(await page.locator('#content').innerHTML(),'');assert.equal(await page.locator('#modal-body').innerHTML(),'');
   await page.unroute('**/api/settings');
