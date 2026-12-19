@@ -76,6 +76,7 @@ main { margin-left: calc(var(--sidebar) + 32px); padding: 0 32px; max-width: 190
 .topbar { min-height: 88px; display: flex; justify-content: space-between; align-items: center; gap: 18px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line); }
 .breadcrumb-wrap, #header-actions, .control-status { display: flex; align-items: center; gap: 10px; }
 .breadcrumb-wrap { min-width: 0; }
+#breadcrumb { min-width: 0; overflow-wrap: anywhere; }
 .breadcrumb-wrap>.icon, .breadcrumb-wrap .icon { width: 16px; color: #96bdbb; }
 #header-actions { flex-shrink: 0; gap: 8px; }
 .control-status { margin-right: 8px; font-size: 11px; }
