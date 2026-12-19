@@ -755,7 +755,8 @@ def lvm_view(inventory):
         if entry is not None and lvm_state(entry)=='not_followed':
             gaps.append({'reason':'symlink_not_followed','path':entry['path'],'blocking':True})
     gaps+=[{'reason':'agent_value_inexact','path':i['path'],'setting':i['setting'][:300],'blocking':True} for i in inexact[:64]]
-    return {'settings':result['settings'],'tags':result['tags'][:64],'files':[{k:f[k] for k in ('path','state','parse_error','parsed') if k in f} for f in result['files']],
+    return {'source_versions':result['source_versions'],
+            'settings':result['settings'],'tags':result['tags'][:64],'files':[{k:f[k] for k in ('path','state','parse_error','parsed') if k in f} for f in result['files']],
             'warnings':result['warnings'][:64],'lvm_starts':result['lvm_starts'],'run_as':result['run_as'],'nodename':nodename,
             'complete':result['complete'] and not gaps,'gaps':gaps[:100],'not_modelled':result['not_modelled'],
             'origin':'not_assessed','authorizes_response':False,'contract_version':result['contract_version'],

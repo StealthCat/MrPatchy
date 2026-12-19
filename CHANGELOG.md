@@ -1,3 +1,7 @@
+## 1.353.28 — 2026-12-18
+
+1. [PR #3497](https://github.com/StealthCat/MrPatchy/pull/3497) — Identify the LVM reference build in Startup Files.
+
 ## 1.353.27 — 2026-12-18
 
 1. [PR #3495](https://github.com/StealthCat/MrPatchy/pull/3495) — Wait for the current startup inventory before counting its rows.
