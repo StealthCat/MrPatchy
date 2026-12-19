@@ -1,3 +1,7 @@
+## 1.353.20 — 2026-12-18
+
+1. [PR #3481](https://github.com/StealthCat/MrPatchy/pull/3481) — Verify RPM DHCPv6 service arguments independently of IPv4.
+
 ## 1.353.19 — 2026-12-18
 
 1. [PR #3479](https://github.com/StealthCat/MrPatchy/pull/3479) — Show stored automation conflict evidence under Startup files.
