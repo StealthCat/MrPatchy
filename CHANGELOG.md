@@ -1,3 +1,7 @@
+## 1.353.26 — 2026-12-18
+
+1. [PR #3493](https://github.com/StealthCat/MrPatchy/pull/3493) — Preserve DHCP argument boundaries around Unicode spaces.
+
 ## 1.353.25 — 2026-12-18
 
 1. [PR #3489](https://github.com/StealthCat/MrPatchy/pull/3489) — Show the EPEL FreshClam one-shot service alongside the daemon.
