@@ -302,16 +302,20 @@ def _finish(result: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def assess_rpm_command_line(unit_argv: list[str], sysconfig: dict[str, Any] | None) -> dict[str, Any]:
-    """Interpret an observed, direct IPv4 service invocation with a final $DHCPDARGS.
+def assess_rpm_command_line(unit_argv: list[str], sysconfig: dict[str, Any] | None, *,
+                            family: int = 4) -> dict[str, Any]:
+    """Interpret an observed, direct RPM service invocation with a final $DHCPDARGS.
 
     Input is tokenized unit metadata before expansion. No shell, globbing, file reads
     or assumptions about a missing EnvironmentFile. This uses the existing dhcpd
     argument model and does not imply the unit started or owns the selected file.
     """
+    if family not in (4, 6):
+        raise ValueError('family must be 4 or 6')
+    service = 'dhcpd6' if family == 6 else 'dhcpd'
     gaps: list[dict[str, Any]] = []
     result: dict[str, Any] = {
-        'contract_version': CONTRACT_VERSION, 'unit': 'dhcpd.service', 'defaults_path': '/etc/sysconfig/dhcpd',
+        'contract_version': CONTRACT_VERSION, 'unit': service + '.service', 'defaults_path': '/etc/sysconfig/' + service,
         'argv': None, 'config_path': None, 'process_user': None, 'reads_config': None, 'config_test': None,
         'stop_reason': None, 'interfaces': [], 'gaps': gaps, 'complete': False,
         'origin': 'not_assessed', 'authorizes_response': False,
@@ -347,8 +351,9 @@ def assess_rpm_command_line(unit_argv: list[str], sysconfig: dict[str, Any] | No
     argv = [*unit_argv[:-1], *raw.split()]
     if len(argv) > MAX_WORDS:
         return unknown('too_many_words')
+    # The binary defaults to IPv4 even when invoked by dhcpd6.service.
     parsed = parse_arguments(argv, 4)
-    if parsed['stops_before_config'] or parsed['family'] != 4:
+    if parsed['stops_before_config'] or parsed['family'] != family:
         return unknown('rpm_arguments_unsupported')
     if parsed['trace_playback']:
         return unknown('trace_playback')
