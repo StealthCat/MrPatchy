@@ -1,3 +1,7 @@
+## 1.353.29 — 2026-12-18
+
+1. [PR #3499](https://github.com/StealthCat/MrPatchy/pull/3499) — Release overview fixtures before later browser tests edit host assets.
+
 ## 1.353.28 — 2026-12-18
 
 1. [PR #3497](https://github.com/StealthCat/MrPatchy/pull/3497) — Identify the LVM reference build in Startup Files.
