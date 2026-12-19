@@ -15,12 +15,13 @@ module.exports=async(page,capture)=>{
  try{
   await page.goto(new URL('/#servers/'+host+'/startup/files',page.url()).href);await page.locator('#startup-file-items').waitFor();
   const cards=page.locator('#startup-file-items article');
+  // Same-document navigation can leave the preceding defaults inventory visible.
+  const stock=cards.nth(0);
+  await stock.getByRole('heading',{name:'ifplugd action programs (3 from action.d)',exact:true}).waitFor();
   assert.equal(await cards.count(),6);
   // Only rows that carry the evaluation show it.
   assert.equal(await page.locator('.startup-ifplugd-actions-facts').count(),5);
   assert.equal(await cards.nth(5).locator('.startup-ifplugd-actions-facts').count(),0);
-  const stock=cards.nth(0);
-  await stock.getByRole('heading',{name:'ifplugd action programs (3 from action.d)',exact:true}).waitFor();
   const facts=await stock.locator('.startup-ifplugd-actions-facts').innerText();
   assert.match(facts,/Run program\s+\/etc\/ifplugd\/ifplugd\.action/);
   assert.match(facts,/State\s+The shipped ifplugd\.action script/);

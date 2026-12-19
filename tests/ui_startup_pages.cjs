@@ -6,7 +6,7 @@ module.exports=async(page,capture)=>{
  await page.route('**/api/hosts/*/security/startup-inventory?*',handler);
  try{
   await page.goto(new URL(base+'files',page.url()).href);await page.locator('#startup-file-items').waitFor();
-  const jobs=page.locator('.startup-cron-jobs tbody tr');assert.equal(await jobs.count(),3);await page.getByRole('heading',{name:'Cron jobs (3)',exact:true}).waitFor();
+  const jobs=page.locator('.startup-cron-jobs tbody tr');await page.getByRole('heading',{name:'Cron jobs (3)',exact:true}).waitFor();assert.equal(await jobs.count(),3);
   const env=page.locator('.startup-cron-environment');await page.getByRole('columnheader',{name:'Shell and PATH set by this file',exact:true}).waitFor();assert.equal(await env.nth(0).locator('code').first().textContent(),'/bin/bash');assert.equal(await env.nth(0).locator('code').nth(1).textContent(),'/tmp/<img src=x onerror=window.__pathInjected=true>:/usr/bin');assert.match(await env.nth(0).textContent(),/Truncated/);assert.equal(await env.nth(1).textContent(),'SHELL cron default, not evaluatedPATH set empty');assert.equal(await env.nth(2).textContent(),'Not reported by this agent version');assert.equal(await page.evaluate(()=>window.__pathInjected),undefined);
   await page.getByText('Credentials redacted',{exact:true}).waitFor();await page.getByText('1 unparsed lines · 2 environment assignments (only SHELL and PATH values are shown)',{exact:true}).waitFor();
   assert.equal(await page.locator('#content img[src=x]').count(),0);assert.equal(await page.evaluate(()=>window.__cronInjected),undefined);
