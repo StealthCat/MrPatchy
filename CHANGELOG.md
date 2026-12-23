@@ -1,3 +1,14 @@
+## 1.353.31 — 2026-12-23
+
+1. [PR #3511](https://github.com/StealthCat/MrPatchy/pull/3511) — Refresh runtime dependencies, Playwright, Ruff and CodeQL.
+2. [PR #3501](https://github.com/StealthCat/MrPatchy/pull/3501) — Bump the codeql-actions group with 2 updates.
+3. [PR #3502](https://github.com/StealthCat/MrPatchy/pull/3502) — Bump playwright from 1.65.2 to 1.66.0.
+4. [PR #3503](https://github.com/StealthCat/MrPatchy/pull/3503) — Bump fastapi from 0.166.0 to 0.168.1.
+5. [PR #3504](https://github.com/StealthCat/MrPatchy/pull/3504) — Bump pyyaml from 6.0.4 to 6.0.5.
+6. [PR #3505](https://github.com/StealthCat/MrPatchy/pull/3505) — Bump authlib from 1.9.11 to 1.9.12.
+7. [PR #3506](https://github.com/StealthCat/MrPatchy/pull/3506) — Bump uvicorn from 0.55.0 to 0.58.0.
+8. [PR #3507](https://github.com/StealthCat/MrPatchy/pull/3507) — Bump ruff from 0.17.6 to 0.17.7.
+
 ## 1.353.30 — 2026-12-23
 
 1. [PR #3508](https://github.com/StealthCat/MrPatchy/pull/3508) — Use exactly representable fractional times in boot evidence tests.
