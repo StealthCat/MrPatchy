@@ -1,13 +1,13 @@
-fastapi==0.166.0
+fastapi==0.168.1
 # Test FastAPI and the telemetry API together to catch logger signature regressions (#2153).
 opentelemetry-api==1.46.1
-uvicorn==0.55.0
+uvicorn==0.58.0
 SQLAlchemy==2.1.10
 PyMySQL[rsa]==1.2.4
 paramiko==5.1.0
 httpx==0.29.0
 cryptography==51.0.1
 python-multipart==0.0.34
-Authlib==1.9.11
+Authlib==1.9.12
 itsdangerous==2.2.0
 zstandard==0.26.0

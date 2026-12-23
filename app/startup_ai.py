@@ -149,10 +149,10 @@ def file_review(s, host_id, inventory):
         host = inventory['collectd_host']
         configs = (host['config'],) if host['config'] else COLLECTD_CONFIGS
         captured = {e['path'] for e in inventory['entries'] if 'collectd' in e}
-        for config in configs:
-            if config not in captured:
+        for config_path in configs:
+            if config_path not in captured:
                 continue
-            view = collectd_view(inventory, config)
+            view = collectd_view(inventory, config_path)
             for program in view['programs']:
                 path = program['file']
                 if len(path)>=300:
