@@ -219,6 +219,8 @@ const AdminTools=(()=>{
      `<small>Boot identity changed between ${esc(when(i.boot_change.before))} and ${esc(when(i.boot_change.after))} after version resolution. Running code remains unverified.</small>`:
      '<small>No confirmed boot change after version resolution.</small>';
     root.innerHTML=`<p>${esc(when(data.window.start))} – ${esc(when(data.as_of))}</p>
+     ${Number.isFinite(data.inventory_fresh_after)&&Number.isFinite(data.inventory_checked_at)?
+      `<p class="help timing-inventory">Inventory checked ${esc(when(data.inventory_checked_at))}. Both server contact and inventory collection must be on or after ${esc(when(data.inventory_fresh_after))}. Each page and export checks again.</p>`:''}
      <h3>${data.cohort} valid exposures · ${data.servers_in_window} servers in window</h3>
      <p>Each exposure is one server, package and advisory. Only enabled servers count. Open evidence older than seven days is stale. Invalid rows are excluded from the denominator.</p>
      <p>${stats?'Median '+elapsed(stats.median_seconds)+' · 90th percentile '+elapsed(stats.p90_seconds)+' · '+stats.count+' measured resolutions':'No measured resolutions'}</p>
