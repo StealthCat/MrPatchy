@@ -1,3 +1,7 @@
+## 1.353.32 — 2026-12-23
+
+1. [PR #3512](https://github.com/StealthCat/MrPatchy/pull/3512) — Show the live inventory cutoff in time-to-fix reports.
+
 ## 1.353.31 — 2026-12-23
 
 1. [PR #3511](https://github.com/StealthCat/MrPatchy/pull/3511) — Refresh runtime dependencies, Playwright, Ruff and CodeQL.
