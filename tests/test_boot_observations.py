@@ -51,9 +51,16 @@ def test_kernel_name_comparison_is_fresh_private_and_not_a_fix(admin, monkeypatc
         assert agent.inventory_kernel_release() is None
 
 
-def test_post_resolution_change_requires_same_source_and_identity(admin):
+@pytest.fixture
+def sample_clock():
+    # MySQL JSON can round a wall-clock float by one ULP. Keep the fractional
+    # second exact across storage so the assertions compare the same sample.
+    return int(time.time()) - 0.25
+
+
+def test_post_resolution_change_requires_same_source_and_identity(admin, sample_clock):
     seed()
-    now = time.time()
+    now = sample_clock
     with Session() as s:
         h = s.get(Host, '0')
         h.fingerprint = 'PRIVATE'
@@ -107,9 +114,9 @@ def test_worker_strips_agent_digest_and_older_inventory_breaks_chain(admin):
         assert not s.get(Setting, 'boot-change:'+h.id)
 
 
-def test_pre_resolution_sample_and_clock_gaps_are_not_proof(admin):
+def test_pre_resolution_sample_and_clock_gaps_are_not_proof(admin, sample_clock):
     seed()
-    now = time.time()
+    now = sample_clock
     with Session() as s:
         h = s.get(Host, '0')
         item = {'host_id': h.id, 'resolved_at': now-60}
@@ -124,4 +131,6 @@ def test_pre_resolution_sample_and_clock_gaps_are_not_proof(admin):
         assert sample(50, 'c', 301) is None
         assert sample(40, 'd') is None
         assert sample(41, 'e') is None
-        assert sample(30, 'f') is not None
+        assert sample(30, 'f') == {'before': now-41, 'after': now-30}
+        other = {'machine_id': 'a'*32, 'os': 'ID=debian', 'status': STATUS, 'collected': now-30.25}
+        assert boots.transition(s, item, other, identity, now) is None
