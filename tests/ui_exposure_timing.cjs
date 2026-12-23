@@ -6,6 +6,7 @@ module.exports=async page=>{
  const result=page.locator('#timing-results');
  await result.filter({hasText:'valid exposures'}).waitFor();
  assert.match(await result.innerText(),/No effective fixes verified/);
+ assert.match(await result.locator('.timing-inventory').innerText(),/Inventory checked .+on or after .+Each page and export checks again/);
  await page.setViewportSize({width:320,height:810});
  await result.locator('[data-timing=fixed]').click();
  await result.locator('[data-timing=fixed][aria-pressed=true]').waitFor();
@@ -15,6 +16,7 @@ module.exports=async page=>{
  let text='';
  for await(const part of stream)text+=part;
  const data=JSON.parse(text);
+ assert.ok(data.inventory_fresh_after>0&&data.inventory_fresh_after<data.inventory_checked_at);
  assert.equal(data.definition_version,2);assert.equal(data.bucket,'fixed');
  assert.equal(data.matching_rows,data.fixed);assert.equal(data.effective_fix_verified,0);
  assert.ok(data.items.every(i=>i.category==='fixed'));

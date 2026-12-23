@@ -28,6 +28,20 @@ def seed():
         s.commit()
 
 
+def test_inventory_cutoff_tracks_live_policy_on_pinned_and_empty_pages(admin, monkeypatch):
+    seed()
+    monkeypatch.setattr(exposure_timing.fleet_queries, 'freshness_window', lambda cfg: 7200)
+    first = admin.get(URL).json()
+    assert first['inventory_fresh_after'] == first['inventory_checked_at'] - 7200
+    pinned = {key: first[key] for key in ('revision', 'as_of')}
+    monkeypatch.setattr(exposure_timing.fleet_queries, 'freshness_window', lambda cfg: 600)
+    for offset in (0, 100):
+        page = admin.get(URL, params={**pinned, 'offset': offset}).json()
+        assert page['revision'] == first['revision'] and page['as_of'] == first['as_of']
+        assert page['inventory_fresh_after'] == page['inventory_checked_at'] - 600
+        assert bool(page['items']) == (offset == 0)
+
+
 def test_exposure_cohort_and_paged_drilldown_match_without_loading_host_objects(admin):
     seed()
     loaded = []

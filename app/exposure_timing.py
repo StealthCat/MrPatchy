@@ -132,9 +132,12 @@ def report(s, days, bucket='', offset=0, limit=50, as_of=None, revision='', insp
     if inspect_id and not any(key == inspect_id and category in ('fixed', 'resolved_after_reopen')
                               for key, category, _ in page):
         raise HTTPException(409, 'Select an explicitly resolved exposure on this page')
+    # The exposure cohort is pinned across pages. Inventory is evaluated again
+    # for each request, including exports and pages with no matching rows.
+    fresh_after = current - fleet_queries.freshness_window(config(s))
     details = {}
     if page:
-        fresh = fleet_queries.fresh_condition(s, current, current-fleet_queries.freshness_window(config(s)))
+        fresh = fleet_queries.fresh_condition(s, current, fresh_after)
         extra = []
         if inspect_id:
             extra.extend([Host.fingerprint, Host.lifecycle_revision])
@@ -167,5 +170,6 @@ def report(s, days, bucket='', offset=0, limit=50, as_of=None, revision='', insp
             'bucket': bucket, 'offset': offset, 'limit': limit, 'matching_rows': len(selected),
             'servers_in_window': len({row['host_id'] for row in rows}),
             'reboot_coverage': reboot_status.GAP, 'inventory_checked_at': current,
+            'inventory_fresh_after': fresh_after,
             'items': [dict(details[key], category=category, duration_seconds=duration)
                       for key, category, duration in page]}
