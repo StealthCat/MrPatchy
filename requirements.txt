@@ -8,6 +8,6 @@ paramiko==5.1.0
 httpx==0.29.0
 cryptography==51.0.1
 python-multipart==0.0.34
-Authlib==1.9.11
+Authlib==1.9.12
 itsdangerous==2.2.0
 zstandard==0.26.0
