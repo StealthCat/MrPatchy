@@ -1,3 +1,7 @@
+## 1.353.30 — 2026-12-23
+
+1. [PR #3508](https://github.com/StealthCat/MrPatchy/pull/3508) — Use exactly representable fractional times in boot evidence tests.
+
 ## 1.353.29 — 2026-12-18
 
 1. [PR #3499](https://github.com/StealthCat/MrPatchy/pull/3499) — Release overview fixtures before later browser tests edit host assets.
