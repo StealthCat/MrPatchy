@@ -9,6 +9,7 @@ module.exports=async(page)=>{
   await page.getByRole('button',{name:'Account',exact:true}).click();
   await page.locator('#operations-panel').click();
   await page.locator('#expert-workflows').click();
+  await page.locator('#rollout-form textarea[name=hosts]').fill('canary\nfollower');
   await page.locator('#rollout-form textarea[name=packages]').fill('openssl:amd64');
   await page.locator('#rollout-form button[type=submit], #rollout-form .primary').first().click();
   await page.locator('#confirm-rollout').waitFor();

@@ -17,6 +17,30 @@ module.exports=async(page)=>{
   const open=async()=>{await page.getByRole('button',{name:'Account',exact:true}).click();await page.locator('#operations-panel').click();await page.locator('#expert-workflows').click();
    await page.locator('#rollout-form textarea[name=hosts]').fill(hosts.join('\n'));await page.locator('#rollout-form textarea[name=packages]').fill('openssl:amd64');};
   await open();
+  const form=page.locator('#rollout-form'),requests=[];
+  const track=request=>{if(/\/patch-(policy|preflight)$/.test(request.url()))requests.push(request.url());};
+  page.on('request',track);
+  try{
+   for(const [field,value,message] of [
+    ['hosts','pre-a',/2 to 50/],
+    ['hosts','pre-a\n\n pre-a ',/Duplicate server ID on line 3/],
+    ['hosts',Array.from({length:51},(_,i)=>'pre-'+i).join('\n'),/2 to 50/],
+    ['packages',' \n',/1 to 500/],
+    ['packages','openssl:amd64\n openssl:amd64 ',/Duplicate package on line 2/],
+    ['packages',Array.from({length:501},(_,i)=>'pkg'+i).join('\n'),/1 to 500/]
+   ]){
+    const input=form.locator('textarea[name='+field+']');
+    await input.fill(value);
+    await form.locator('.primary').click();
+    assert.equal(await input.count(),1);
+    assert.match(await input.evaluate(el=>el.validationMessage),message);
+    assert.equal(await input.inputValue(),value);
+    assert.equal(await input.evaluate(el=>el===document.activeElement),true);
+    await input.fill(field==='hosts'?hosts.join('\n'):'openssl:amd64');
+   }
+   assert.deepEqual(requests,[]);
+   assert.equal(body,null);
+  }finally{page.off('request',track);}
   responses={
    'pre-a':{state:'attention',threshold_percent:10,collected:now-30,warnings:[{code:'boot-space-low',title:'The /boot file system space is low',guidance:'Remove old kernels. <b>x</b>',available_percent:3}],gaps:['These warnings are advisory.']},
    'pre-b':{state:'clear',threshold_percent:10,collected:now-30,warnings:[],gaps:['These warnings are advisory.']},
