@@ -1512,6 +1512,13 @@ def patch_health_policy(host_id:str,body:PatchHealthInput,user=Depends(admin_use
         except ValueError as exc:raise HTTPException(409,str(exc))
 
 
+def selected_patch_packages(s,host_id,names):
+    # Keep the rows alive through validation so Session.get reuses this batch.
+    package_ids=[host_id+':'+name for name in names]
+    return {row.id:row for row in s.scalars(select(Package).where(
+        Package.host_id==host_id,Package.id.in_(package_ids)))}
+
+
 @app.post('/api/hosts/{host_id}/patch')
 def patch(host_id:str,body:PatchInput,user=Depends(operator_user)):
     with Session() as s:
@@ -1523,9 +1530,7 @@ def patch(host_id:str,body:PatchInput,user=Depends(operator_user)):
         specs=[]
         if len(set(body.packages))!=len(body.packages): raise HTTPException(400,'Duplicate package selections')
         if body.expected_versions is not None and set(body.expected_versions)!=set(body.packages): raise HTTPException(400,'Expected versions must match selected packages')
-        package_ids=[host_id+':'+name for name in body.packages]
-        packages={row.id:row for row in s.scalars(select(Package).where(
-            Package.host_id==host_id,Package.id.in_(package_ids)))}
+        packages=selected_patch_packages(s,host_id,body.packages)
         for name in body.packages:
             p=packages.get(host_id+':'+name)
             if not p or not p.candidate: raise HTTPException(400,'Package missing, held, broken, or has no available update: '+name)
@@ -3765,6 +3770,7 @@ class RolloutInput(BaseModel):
 @app.post('/api/operations/rollouts')
 def rollout(body:RolloutInput,user=Depends(admin_user)):
     if len(set(body.hosts))!=len(body.hosts):raise HTTPException(400,'Duplicate servers')
+    if len(set(body.packages))!=len(body.packages):raise HTTPException(400,'Duplicate package selections')
     if body.expected_recovery_policies is not None and set(body.expected_recovery_policies)!=set(body.hosts):raise HTTPException(400,'Review recovery policies for every server')
     with Session() as s:
         for host_id in body.hosts:host_or_404(s,host_id)
@@ -3775,8 +3781,9 @@ def rollout(body:RolloutInput,user=Depends(admin_user)):
             if not host_lifecycle.active(h):raise HTTPException(409,'A selected server is disabled or deleted')
             policy=reviewed_policy(s,host_id,(body.expected_recovery_policies or {}).get(host_id),packages=body.packages,label=' on '+h.name)
             worker.ensure_queue_capacity(s,host_id)
+            packages=selected_patch_packages(s,host_id,body.packages)
             for name in body.packages:
-                p=s.get(Package,host_id+':'+name)
+                p=packages.get(host_id+':'+name)
                 if not p or not p.candidate:raise HTTPException(400,'Missing candidate on '+h.name+': '+name)
                 specs.append(name+'='+p.candidate)
             worker.validate_patch(s,h,specs);refuse_queued_patch(s,host_id,specs,' on '+h.name)
