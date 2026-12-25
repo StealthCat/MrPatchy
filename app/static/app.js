@@ -1224,7 +1224,26 @@ document.addEventListener('click',event=>{const link=event.target.closest('[data
 function expertWorkflows(){
  modal('Reviewed fleet workflows',`<form id="rollout-form"><label>Server IDs in rollout order (first is canary, one per line)<textarea name="hosts">${esc(hosts.map(h=>h.id).join('\n'))}</textarea></label><p class="help">${hosts.map(h=>esc(h.id+' = '+h.name)+PatchyUI.upgradeBadge(h)).join('<br>')}</p><label>Package names including architecture (one per line)<textarea name="packages" placeholder="openssl:amd64"></textarea></label><p class="help">Each server uses its current reviewed candidate. Later servers wait for successful patching and service-health checks on the preceding server. Maintenance windows apply. Review each server’s current reboot and rollback policy before submitting.</p><button class="primary">Queue staged rollout</button></form><h3>Advisory matching</h3><form id="advisory-form"><label>Server<select name="host">${hosts.map(h=>`<option value="${esc(h.id)}">${esc(PatchyUI.upgradeOption(h))}</option>`).join('')}</select></label><label>Installed package names (up to 100, one per line)<textarea name="packages"></textarea></label><p class="help">This sends selected source package names/versions and distro release to OSV. Unsupported derivatives are reported rather than assumed safe.</p><button>Query advisory IDs</button></form><div id="advisory-applicability" aria-live="polite"></div><details><summary>Raw advisory result</summary><pre id="advisory-result"></pre></details>`);
  const lines=value=>value.split('\n').map(x=>x.trim()).filter(Boolean);
- $('#rollout-form').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target),hostIds=lines(f.get('hosts')),packageNames=lines(f.get('packages'));try{
+ const rolloutForm=$('#rollout-form');
+ const checkList=(field,items,min,max,label)=>{
+  if(items.length<min||items.length>max)field.setCustomValidity(`Enter ${min} to ${max} ${label}s, one per line.`);
+  else{
+   const seen=new Set();
+   const duplicate=field.value.split('\n').findIndex(line=>{
+    const item=line.trim();
+    if(!item)return false;
+    if(seen.has(item))return true;
+    seen.add(item);return false;
+   });
+   field.setCustomValidity(duplicate<0?'':`Duplicate ${label} on line ${duplicate+1}. Enter each ${label} only once.`);
+  }
+  return field.reportValidity();
+ };
+ rolloutForm.oninput=e=>e.target.setCustomValidity('');
+ rolloutForm.onsubmit=async e=>{e.preventDefault();
+ const {hosts,packages}=rolloutForm.elements,hostIds=lines(hosts.value),packageNames=lines(packages.value);
+ if(!checkList(hosts,hostIds,2,50,'server ID')||!checkList(packages,packageNames,1,500,'package'))return;
+ try{
  const [policyPairs,preflights]=await Promise.all([Promise.all(hostIds.map(async id=>[id,await api('/hosts/'+id+'/patch-policy')])),Promise.all(hostIds.map(id=>advisoryWithin(api('/hosts/'+id+'/patch-preflight'),PREFLIGHT_DEADLINE_MS)))]);const policies=Object.fromEntries(policyPairs);
  modal('Review staged rollout',`<p>Servers run in this order, with the first acting as canary. A failed or unreconciled server blocks later stages. If the previous server has required application probes, the next installation needs results received within five minutes. A long wait or changed probe configuration can stop the rollout.</p>${rolloutPreflightCount(preflights)}${hostIds.map((id,i)=>`<h3>${esc(hostName(id))}</h3>${recoverySummary(policies[id])}${preflightSummary(preflights[i],{alert:false})}`).join('')}<pre>${esc(packageNames.join('\n'))}</pre><button class="primary" id="confirm-rollout">Approve staged rollout</button>`);
  $('#confirm-rollout').onclick=async()=>{const confirmButton=$('#confirm-rollout');confirmButton.disabled=true;try{const result=await api('/operations/rollouts','POST',{hosts:hostIds,packages:packageNames,expected_recovery_policies:policies});$('#modal').close();toast('Rollout queued: '+result.jobs.length+' servers');}catch(error){confirmButton.disabled=false;toast(error.message);}};
