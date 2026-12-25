@@ -424,6 +424,20 @@ def cover(s,host,identifier,plan,cfg,inv,inspection,frozen,progress,cached,check
     plan['coverage']={'packages':coverage.summary(outcomes,transaction,installed),'attention':attention[:coverage.MAX_LISTED],'services':services}
     return found,retiring,optional
 
+def _valid_adapter_target(target,info):
+    """Check the release.migration_route receipt without running the host's local adapter."""
+    fields={'executor','distribution','from_version','version','artifact','adapter_sha256'}
+    if set(target)!=fields or not all(isinstance(value,str) for value in target.values()):
+        return False
+    source,destination=target['from_version'],target['version']
+    if (target['distribution']!=info.get('ID') or source!=info.get('VERSION_ID')
+            or not re.fullmatch(r'[a-z0-9_.-]{1,40}',target['distribution'])
+            or not all(re.fullmatch(r'[0-9]{1,4}(?:\.[0-9]{1,4}){0,3}',v) for v in (source,destination))
+            or not all(re.fullmatch(r'[0-9a-f]{64}',target[k]) for k in ('artifact','adapter_sha256'))):
+        return False
+    return tuple(map(int,destination.split('.')))>tuple(map(int,source.split('.')))
+
+
 def native_plan(host_id,inspection):
     """A vendor-managed transaction authorizes one named transition, never arbitrary argv."""
     from target import release
@@ -434,7 +448,10 @@ def native_plan(host_id,inspection):
     if executor in ('dnf5','leapp'):
         if inv.get('package_manager')!='rpm' or target!=release.rpm_route(release.os_info(inv['os'])):
             blockers.append('The reported native target does not match a reviewed RPM route')
-    elif executor!='adapter':
+    elif executor=='adapter':
+        if not _valid_adapter_target(target,release.os_info(inv['os'])):
+            blockers.append('Invalid migration proposal. Check the source and destination releases and both the artifact and adapter digests, then prepare a new plan.')
+    else:
         blockers.append('No release executor is configured for this system')
     if inspection['fingerprint']!=release.fingerprint(inv) or not inv.get('machine_id'):
         blockers.append('Unverified inventory or machine identity')
