@@ -62,6 +62,51 @@ def test_rollout_refuses_a_queued_selection_and_queues_nothing(admin):
     assert accepted.status_code == 200 and len(accepted.json()['jobs']) == 2
 
 
+def test_rollout_rejects_repeated_packages_before_staging(admin):
+    hosts = [ready_host(admin, name) for name in ('canary', 'follower')]
+    response = admin.post('/api/operations/rollouts', json={'hosts': hosts, 'packages': ['curl', 'vim', 'curl']})
+    assert response.status_code == 400 and 'Duplicate package selections' in response.json()['detail']
+    assert all(not patch_jobs(host) for host in hosts)
+
+
+def test_rollout_batches_candidates_per_host_and_preserves_order(admin):
+    from sqlalchemy import event
+    from app.db import engine
+
+    names = ['libdemo:amd64'] + [f'pkg{i}' for i in range(12)]
+    hosts = [ready_host(admin, name, names) for name in ('canary', 'follower')]
+    with Session() as s:
+        s.get(Package, hosts[1] + ':pkg3').candidate = '1.2'
+        s.commit()
+    reads = []
+
+    def count_packages(conn, cursor, statement, *args):
+        if 'FROM packages' in statement:
+            reads.append(statement)
+
+    event.listen(engine, 'before_cursor_execute', count_packages)
+    try:
+        response = admin.post('/api/operations/rollouts', json={'hosts': hosts, 'packages': names})
+    finally:
+        event.remove(engine, 'before_cursor_execute', count_packages)
+    assert response.status_code == 200
+    assert len(reads) == len(hosts)
+    ids = response.json()['jobs']
+    with Session() as s:
+        for index, host in enumerate(hosts):
+            job = s.get(Job, ids[index])
+            assert job.host_id == host and job.payload['_depends_on'] == ids[:index]
+            assert job.payload['packages'] == [
+                name + ('=1.2' if index and name == 'pkg3' else '=1.1') for name in names]
+
+
+def test_rollout_missing_follower_candidate_stages_nothing(admin):
+    hosts = [ready_host(admin, 'canary'), ready_host(admin, 'follower', ['curl'])]
+    response = admin.post('/api/operations/rollouts', json={'hosts': hosts, 'packages': ['curl', 'vim']})
+    assert response.status_code == 400 and 'follower: vim' in response.json()['detail']
+    assert all(not patch_jobs(host) for host in hosts)
+
+
 def test_running_patch_names_the_conflict_without_bypassing_the_host_hold(admin):
     first, second = ready_host(admin, 'first'), ready_host(admin, 'second')
     body = {'packages': ['curl']}
