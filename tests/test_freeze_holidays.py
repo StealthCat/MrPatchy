@@ -1,6 +1,7 @@
 """Annually recurring holiday change freezes (#2328, part of #340)."""
 import datetime as dt
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -54,7 +55,7 @@ def test_dst_transitions_keep_whole_local_days():
     assert end==at('2026-11-01T00:00:00-04:00')
 
 
-def test_holiday_blocks_dispatch_including_urgent_and_manual(admin):
+def test_holiday_blocks_dispatch_including_urgent_and_manual(admin,monkeypatch):
     policy={'critical':{'bypass_window':True,'after_minutes':0}}
     inside,outside=at('2026-12-25T12:00:00-05:00'),at('2026-12-27T00:00:00-05:00')
     with Session() as s:
@@ -70,11 +71,14 @@ def test_holiday_blocks_dispatch_including_urgent_and_manual(admin):
         assert freezes.blocked(s,at('2027-12-25T12:00:00-05:00'))
         active=freezes.active(s,inside,'h')
         assert len(active)==1 and active[0]['holiday'] is True and active[0]['reason']=='Winter holidays'
+    # Check dispatch against this same holiday even when CI itself runs during the freeze.
+    monkeypatch.setattr(operations,'time',SimpleNamespace(time=lambda:inside))
+    with Session() as s:
+        assert not operations.eligible(s,s.get(Job,'hjob'))
+    monkeypatch.setattr(operations,'time',SimpleNamespace(time=lambda:outside))
     with Session() as s:
         assert operations.eligible(s,s.get(Job,'hjob'))
-    # An occurrence of at least 31 days starting on today's date (clamped to the 28th) is in force now.
-    today=dt.datetime.now(dt.timezone.utc)
-    store_holidays([holiday(month=today.month,day=min(today.day,28),days=31,timezone='UTC')])
+    store_holidays([holiday(month=12,day=1,days=31,timezone='UTC')])
     with Session() as s:
         assert not operations.eligible(s,s.get(Job,'hjob'))
 
