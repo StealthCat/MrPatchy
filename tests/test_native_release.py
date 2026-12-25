@@ -47,7 +47,7 @@ def runner(monkeypatch,tmp_path):
     monkeypatch.setattr(release,'command',lambda args,*a:calls.append(args))
     monkeypatch.setattr(release.shutil,'disk_usage',lambda p:SimpleNamespace(free=50*1024**3))
     original=Path.is_dir
-    monkeypatch.setattr(Path,'is_dir',lambda p:str(p)=='/run/systemd/system' or original(p))
+    monkeypatch.setattr(Path,'is_dir',lambda p:p.as_posix()=='/run/systemd/system' or original(p))
     return inv,boot,calls,stub
 
 
@@ -140,6 +140,69 @@ def test_controller_refuses_a_different_native_target(runner):
     check=release.inspection()
     check['target']['version']='99'
     assert releases.native_plan('host',check)['blockers']
+
+
+def adapter_inspection():
+    inv=inventory('fedora','44')
+    inv['os']+='VARIANT_ID=silverblue\n'
+    target={'executor':'adapter','distribution':'fedora','from_version':'44','version':'45',
+            'artifact':'a'*64,'adapter_sha256':'b'*64}
+    return {'inventory':inv,'target':target,'fingerprint':release.fingerprint(inv),
+            'runner_sha256':release.digest(Path(release.__file__).read_bytes()),
+            'services':[],'execution_files':{},'blockers':[]}
+
+
+@pytest.mark.parametrize('change',[
+    {'distribution':'other'}, {'from_version':'43'}, {'version':'44'}, {'version':'43'},
+    {'version':'45beta'}, {'version':45}, {'artifact':'A'*64}, {'adapter_sha256':None},
+    {'unexpected':True},
+])
+def test_controller_blocks_inconsistent_adapter_target(change):
+    check=adapter_inspection()
+    check['target'].update(change)
+    assert releases.native_plan('host',check)['blockers']
+
+
+def test_adapter_compares_numeric_release_components():
+    check=adapter_inspection()
+    inv=check['inventory']
+    inv['os']='ID=raspbian\nVERSION_ID="9.9"\n'
+    inv.pop('package_manager')
+    check['fingerprint']=release.fingerprint(inv)
+    check['target'].update(distribution='raspbian',from_version='9.9',version='10.1')
+    assert not releases.native_plan('host',check)['blockers']
+
+
+@pytest.mark.parametrize('missing_artifact',[True,False])
+def test_adapter_release_review_and_go(admin,monkeypatch,missing_artifact):
+    from app import ssh,worker
+    from app.db import Host,Job,Session
+    check=adapter_inspection()
+    if missing_artifact:
+        del check['target']['artifact']
+    with Session() as s:
+        s.add(Host(id='image',name='Image',address='192.0.2.1',fingerprint='fixture',
+                   inventory=check['inventory'],baseline={'/usr/local/lib/mrpatchy/release.py':check['runner_sha256']}))
+        s.commit()
+    def inspect(host,request,**kwargs):
+        assert request['action']=='release-inspect'
+        return check
+    monkeypatch.setattr(ssh,'call',inspect)
+    # The inspected snapshot is already stored. Avoid invoking native RPM inventory tools.
+    monkeypatch.setattr(worker,'save_inventory',lambda *args:None)
+    url='/api/hosts/image/releases'
+    submitted=admin.post(url)
+    assert submitted.status_code==200
+    worker.execute(submitted.json()['job_id'])
+    url+='/'+submitted.json()['plan_id']
+    review=admin.get(url).json()
+    assert review['state'] in ('ready','blocked'),review['error']
+    decision=admin.post(url+'/decision',json={'decision':'go','digest':review['digest']})
+    assert decision.status_code==(409 if missing_artifact else 200),review
+    assert review['state']==('blocked' if missing_artifact else 'ready')
+    assert bool(review['plan']['blockers'])==missing_artifact
+    with Session() as s:
+        assert s.query(Job).filter_by(host_id='image',action='release-upgrade').count()==(0 if missing_artifact else 1)
 
 
 def test_preflight_held_packages_and_pending_reboot(runner):
